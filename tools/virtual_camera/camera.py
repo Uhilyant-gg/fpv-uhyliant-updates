@@ -250,6 +250,12 @@ class VirtualCamera:
         if self.streamer:
             self.streamer.idr()
 
+    def _send_settings(self):
+        """(connected UDP, the largest RTP payload) of the push: Waybeam's on our image, majestic's otherwise."""
+        if self.ours and self.encoder:
+            return self.encoder.send_settings()
+        return False, video.MTU_PAYLOAD
+
     def _outgoing(self):
         if self.ours:  # Waybeam: outgoing.server while outgoing.enabled, as taken at its last start
             return self.encoder.target() if self.encoder else None
@@ -487,7 +493,7 @@ class VirtualCamera:
         if self.encoder:
             self.encoder.reload()
         key = sshd.host_key(self.state / "ssh_host_rsa_key")
-        self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing)
+        self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing, self._send_settings)
         self.streamer.start()
         if self.ours:  # our image 0.2.8+: the microphone's sound beside the video (a test tone)
             self.audio = rtsp.AudioStreamer(self.video_link, self._outgoing, self.encoder.audio_on)

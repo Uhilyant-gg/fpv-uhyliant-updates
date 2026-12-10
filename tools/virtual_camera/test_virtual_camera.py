@@ -475,14 +475,16 @@ def test_json_cli_gets_and_sets_like_our_image_s(tmp_path):
     assert cli("-s", ".video0.note", 'say "hi" \\ there')[0] == 0
     assert cli("-s", ".new.key", "1.5")[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": True, "server": "udp://192.168.1.5:5600", "audioPort": 0}
+    assert config["outgoing"] == dict(
+        waybeam.default_config()["outgoing"], enabled=True, server="udp://192.168.1.5:5600"
+    )
     assert config["video0"]["bitrate"] == 3000 and config["video0"]["note"] == 'say "hi" \\ there'
     assert config["new"] == {"key": 1.5}
     assert waybeam.target(config) == ("192.168.1.5", 5600)
     # S01uhforget's own two lines: the station's address gone at every power-on.
     assert cli("-s", ".outgoing.enabled", "false")[0] == 0 and cli("-s", ".outgoing.server", '""')[0] == 0
     config = json.loads(path.read_text(encoding="utf-8"))
-    assert config["outgoing"] == {"enabled": False, "server": "", "audioPort": 0} and waybeam.target(config) is None
+    assert config["outgoing"] == waybeam.default_config()["outgoing"] and waybeam.target(config) is None
     assert path.read_text(encoding="utf-8") == waybeam.dump(config), "the layout stays json.dumps(indent=2)"
     assert _json_cli(tmp_path / "missing.json")("-g", ".a.b")[0] == 1
 
@@ -620,11 +622,9 @@ def test_waybeam_api_sets_live_values_and_refuses_bad_ones(tmp_path):
         status, answer = get(server_url)
         assert status == 200 and "reinit_pending" not in answer.get("data", {})
         assert camera.encoder.target() == ("192.0.2.7", 5600) and not flag.exists()
-        assert json.loads(path.read_text())["outgoing"] == {
-            "enabled": True,
-            "server": "udp://192.0.2.7:5600",
-            "audioPort": 0,
-        }
+        assert json.loads(path.read_text())["outgoing"] == dict(
+            waybeam.default_config()["outgoing"], enabled=True, server="udp://192.0.2.7:5600"
+        )
         assert get("/api/v1/set?outgoing.server=udp%3A%2F%2Fx%3B%20reboot%3A5600")[0] == 409
         # A key outside Waybeam's live groups: it starts itself again, even for the same value.
         status, answer = get("/api/v1/set?video0.size=1280x720")
@@ -813,6 +813,36 @@ def test_waybeam_never_runs_under_its_floor(tmp_path):
     assert seen.read_text().strip() == "1000" and old.running_kbps() == 1000, "refused: the old floor, said so"
     old.set("video0.bitrate", "2048")
     assert old.running_kbps() == 2048
+
+
+def test_push_like_waybeam_connected_or_not_and_its_payload_size():
+    """Our image 0.2.13+: unconnected UDP and payloads ≤ 1360 (a packet whole in the WireGuard tunnel). Waybeam's own
+    connectedUdp re-points ONE connected socket (the source address of its first connect stays: 2026-12-10)."""
+    import socket
+
+    from virtual_camera import impair, rtsp, video, waybeam
+
+    assert waybeam.default_config()["outgoing"]["connectedUdp"] is False
+    assert waybeam.default_config()["outgoing"]["maxPayloadSize"] + 12 + 28 <= 1420
+    for connected, payload in ((False, 1360), (True, 900)):
+        receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        receiver.bind(("127.0.0.1", 0))
+        receiver.settimeout(0.5)
+        target = ("127.0.0.1", receiver.getsockname()[1])
+        streamer = rtsp.Streamer(video.Clip(), impair.Link("t"), lambda: target, lambda c=connected, p=payload: (c, p))
+        streamer.start()
+        sizes = []
+        try:
+            while len(sizes) < 60:
+                try:
+                    sizes.append(len(receiver.recv(4096)))
+                except OSError:
+                    break
+        finally:
+            streamer.stop()
+            receiver.close()
+        assert len(sizes) >= 60 and max(sizes) <= payload + 12, (connected, max(sizes, default=0))
+        assert (streamer._connected.get(streamer._push) == target) is connected
 
 
 def test_the_frames_really_delivered_are_written_like_sigmastars_proc(tmp_path):

@@ -608,6 +608,15 @@
   Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
   with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
   proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
+- VIDEO OVER «WIREGUARD» (owner's drone 2026-12-10, 2.1.3 + Uhiles 0.2.12: «відео так і не з’явилось»; firmware fix released in 2.1.4, NOT verified on hardware):
+  NOT hairpin NAT and NOT MTU (pings 64…1450 B through the tunnel pass). Waybeam kept a CONNECTED UDP socket and the
+  station points it at the tunnel live: Linux keeps the source address of the first connect() (the camera's LAN), the
+  hub drops a packet whose source is not the camera's tunnel address. Firmware PR fpv-uhyliant-firmware#31 → image
+  v0.2.13 (in 2.1.4): outgoing.connectedUdp false + maxPayloadSize 1360 (whole in wg0's 1420, the agent's spares too;
+  waybeam-image.conf), uhwg tries the PC's LAN address first when it answers ARP on the camera's own network. Station:
+  the virtual camera models connectedUdp/maxPayloadSize; e2e 10г-WG (wg_video.py) = a REAL tunnel in a network
+  namespace (sudo, wireguard-tools): LAN → tunnel live, whole packets at 1420, still video at MTU 1280, old Waybeam = 0.
+  Test day: the WireGuard type on the SSC30KQ, /proc/net/udp, `uhwg status`.
 - «ЧІТКІСТЬ ВІДЕО» У ТЕМРЯВІ («Тести 2.1.3» пункт 17, «черв’яки» на стіні в темряві; NOT released, NOT verified on
   hardware): at a gain of ≈85× the sharpening (CAS) doubled the sensor noise (changed pixels off/on: 0.2/1.0 % at
   100 kbit/s, 11.6/17.6 % at 2, 18.9/37.5 % at 4 Mbit/s). camera_gain.py reads the active Uhiles camera's gain from
