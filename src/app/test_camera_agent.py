@@ -7,11 +7,12 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_agent as ca
 import fc_link as fl
@@ -348,6 +349,18 @@ class Sock:
 
     def close(self):
         pass
+
+
+class FlightStartDevices(QObject):
+    """The devices model at «Почати політ» (module level: a QObject class with a Signal made again inside every test
+    run crashed PySide on Windows, 2.1.10's release: the same class name in a dozen test files)."""
+
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.activeId = ""
+        self.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {"ours": True}}}]
 
 
 def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True):
@@ -2201,13 +2214,32 @@ def test_a_full_frame_goes_over_ssh_while_the_agent_does_not_answer(tmp_path):
 
 
 def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_path):
+    """Run in a process of its own: it is the file's only test that runs Qt's event loop, and in the shared process
+    that loop first delivered events earlier tests had left for objects already gone (an access violation on the
+    Windows release runner, 2.1.10)."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import pathlib, sys, test_camera_agent as t; t.flight_start_timing(pathlib.Path(sys.argv[1]))",
+            str(tmp_path),
+        ],
+        cwd=Path(__file__).resolve().parent,
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def flight_start_timing(tmp_path):
     """Measured with a real camera's timings (SSH login 0.4 s, the FC port's stty 2.2 s, the agent's START 2 s): the
     active camera's agent is started at once (not at the next 5-s look) and the full frame the waiting video asks for
     goes over SSH before the agent answers. Before: ≈5 + 0.4 + 2.2 + 2 + 0.5 s ≈ 10 s and more (14 s on the drone)."""
     import hashlib
     import threading
-
-    from PySide6.QtCore import QObject, Signal
 
     import key_frame as kf
 
@@ -2222,19 +2254,14 @@ def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_pat
         with lock:
             seen.setdefault(what, time.monotonic() - t0[0])
 
-    class Devices(QObject):
-        changed = Signal()
-
-        def __init__(self):
-            super().__init__()
-            self.activeId = ""
-            self.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {"ours": True}}}]
+    released = threading.Event()  # the slow fake SSH calls end the moment the test is done (no thread left behind)
+    threads_before = set(threading.enumerate())
 
     class Camera:
         """One SSH login with the real SSC30KQ's timings."""
 
         def __enter__(self):
-            time.sleep(0.4)
+            released.wait(0.4)
             return self
 
         def __exit__(self, *a):
@@ -2246,7 +2273,7 @@ def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_pat
                 return 0, ""
             if "start-stop-daemon" in command:
                 mark("agent starting")
-                time.sleep(2.2 + 2.0)
+                released.wait(2.2 + 2.0)
                 return 0, ""
             if command.startswith("md5sum"):
                 return 0, md5 + "\n"
@@ -2255,7 +2282,7 @@ def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_pat
         def put(self, path, data, mode):
             time.sleep(0.05)
 
-    devices = Devices()
+    devices = FlightStartDevices()
     agent = ca.CameraAgent(
         devices,
         Obj(control_host=lambda d: "10.1.1.2" if d == "cam" else ""),
@@ -2278,10 +2305,18 @@ def test_the_first_full_frame_is_asked_within_2_s_of_starting_the_flight(tmp_pat
         app.processEvents()
         key.observe(0, waiting=True)  # the video comes, no picture yet: the relay/player waits for a full frame
         time.sleep(0.05)
-    print(f"«Почати політ» → повний кадр запитано за {seen.get('full frame asked', -1):.2f} с; агент: {seen}")
-    assert seen.get("full frame asked", 99) <= 2.0, seen
-    assert seen.get("agent starting", 99) <= 1.5, "the agent's start begins at once, not at the next 5-s look"
-    agent._ensure_timer.stop()
+    try:
+        print(f"«Почати політ» → повний кадр запитано за {seen.get('full frame asked', -1):.2f} с; агент: {seen}")
+        assert seen.get("full frame asked", 99) <= 2.0, seen
+        assert seen.get("agent starting", 99) <= 1.5, "the agent's start begins at once, not at the next 5-s look"
+    finally:
+        agent._ensure_timer.stop()
+        devices.changed.disconnect()
+        released.set()
+        for thread in threading.enumerate():
+            if thread not in threads_before:
+                thread.join(2.0)
+        app.processEvents()
 
 
 # --- «Тримати останні команди» in seconds, «Керування» says why it cannot switch on («Тести 2.1.3») -----------------
