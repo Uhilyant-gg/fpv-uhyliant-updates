@@ -233,7 +233,7 @@ class CameraReflash(QObject):
             self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
             self.changed.emit()
             return
-        self._states[device_id] = {"state": "working", "text": TEXT["download-own"]}
+        self._states[device_id] = {"state": "working", "text": TEXT["download-own"], "step": "send"}
         self.changed.emit()
         if self._run_async:
             threading.Thread(
@@ -244,14 +244,16 @@ class CameraReflash(QObject):
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
-            self._states[device_id] = {"state": "working", "text": TEXT[key], "percent": -1, "detail": ""}
+            # step: which of the window's steps this is (send / write); the camera's own stage comes with _on_live.
+            step = "write" if key == "write" else "send"
+            self._states[device_id] = {"state": "working", "text": TEXT[key], "percent": -1, "detail": "", "step": step}
             self.changed.emit()
 
     def _on_live(self, device_id, live):
         """The camera's real step (upgrade_progress): the text, a percent where known, its own last line."""
         if self.busy(device_id):
             state = dict(self._states[device_id])
-            state.update({k: live[k] for k in ("text", "percent", "detail") if k in live})
+            state.update({k: live[k] for k in ("text", "percent", "detail", "stage") if k in live})
             self._states[device_id] = state
             self.changed.emit()
 

@@ -267,6 +267,7 @@ def build(rt):
         if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
         else None,
         log_path=DATA / 'camera-updates.log',
+        times_path=DATA / 'camera-update-times.json',
     )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)

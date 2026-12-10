@@ -12,11 +12,14 @@ Item {
  readonly property bool known: typeof cameraAdd !== "undefined" && cameraAdd !== null
  readonly property string phase: known ? cameraAdd.phase : ""
  readonly property bool adapter: phase === "adapter"
+ // The window is only as tall as what it shows (no empty half): Main.qml sizes the popup by it.
+ readonly property real contentHeight: mainColumn.implicitHeight
 
  function icon(state) { return ({ok: "✓", skip: "—", work: "●", ask: "?", fail: "✗", wait: "○"})[state] || "○" }
  function tone(state) { return state === "ok" ? theme.ok : (state === "fail" ? theme.bad : (state === "work" || state === "ask" ? theme.accent : (state === "skip" ? theme.textDim : theme.textFaint))) }
 
  ColumnLayout {
+  id: mainColumn
   anchors.fill: parent
   spacing: 14
 
@@ -37,7 +40,8 @@ Item {
    }
   }
 
-  // The steps, each with its state.
+  // The steps in plain Ukrainian, each with its state (owner, 2026-12-10, option «А»): ✓ done with the time it took,
+  // ● the current one with its bar and the time left (the station's own estimate, update_timing), ○ still to come.
   Rectangle {
    visible: !root.adapter
    Layout.fillWidth: true
@@ -49,24 +53,71 @@ Item {
     spacing: 10
     Repeater {
      model: root.known ? cameraAdd.steps : []
-     delegate: Row {
+     delegate: Column {
       objectName: "cameraAddStep"
       required property var modelData
-      spacing: 12
-      Text { width: 22; horizontalAlignment: Text.AlignHCenter; text: root.icon(modelData.state); color: root.tone(modelData.state); font.pixelSize: 17; font.bold: true }
+      width: stepsColumn.width
+      spacing: 6
+      Row {
+       spacing: 12
+       Text { width: 22; horizontalAlignment: Text.AlignHCenter; text: root.icon(modelData.state); color: root.tone(modelData.state); font.pixelSize: 17; font.bold: true }
+       Text {
+        width: stepsColumn.width - 34
+        wrapMode: Text.WordWrap
+        text: modelData.title + (modelData.state === "skip" && modelData.note ? " — " + modelData.note : "")
+        color: modelData.state === "wait" ? theme.textFaint : theme.text
+        font.pixelSize: 15; font.bold: modelData.state === "work" || modelData.state === "ask" || modelData.state === "fail"
+       }
+      }
+      // The running step: its bar and the time left («ще трохи…» past the usual time; never full before it ends).
+      RowLayout {
+       objectName: "cameraAddProgress"
+       visible: modelData.bar >= 0
+       x: 34; width: stepsColumn.width - 34
+       spacing: 12
+       Item {
+        Layout.fillWidth: true
+        implicitHeight: 8
+        Rectangle { anchors.fill: parent; radius: 4; color: theme.line }
+        Rectangle {
+         width: parent.width * Math.max(0, Math.min(1, modelData.bar)); height: parent.height; radius: 4
+         color: theme.accent
+         Behavior on width { NumberAnimation { duration: 900 } }
+        }
+       }
+       Text { objectName: "cameraAddLeft"; text: modelData.left; color: theme.text; font.pixelSize: 14; font.bold: true }
+      }
+      // What the camera does inside the step, in Ukrainian («Стираю місце під прошивку»).
       Text {
-       width: stepsColumn.width - 34
+       visible: text !== ""
+       x: 34; width: stepsColumn.width - 34
+       text: modelData.sub
+       color: theme.textDim; font.pixelSize: 13
        wrapMode: Text.WordWrap
-       text: modelData.title + (modelData.state === "skip" && modelData.note ? " — " + modelData.note : "")
-       color: modelData.state === "wait" ? theme.textFaint : theme.text
-       font.pixelSize: 15; font.bold: modelData.state === "work" || modelData.state === "ask" || modelData.state === "fail"
       }
      }
     }
    }
   }
 
-  // What happens now (or why it stopped).
+  // Never switch the camera off while it writes and boots; the window may be closed, the station finishes by itself.
+  Column {
+   objectName: "cameraAddPower"
+   visible: !root.adapter && root.known && cameraAdd.powerWarning
+   Layout.fillWidth: true
+   spacing: 4
+   Text { text: root.known ? cameraAdd.powerText : ""; color: theme.warn; font.pixelSize: 15; font.bold: true }
+   Text {
+    objectName: "cameraAddCloseNote"
+    visible: text !== ""
+    width: parent.width
+    text: root.known ? cameraAdd.closeNote : ""
+    color: theme.textDim; font.pixelSize: 13
+    wrapMode: Text.WordWrap
+   }
+  }
+
+  // What happens now when it is more than a step (why it stopped, the camera late or looked for elsewhere).
   Text {
    objectName: "cameraAddText"
    visible: !root.adapter && text !== ""
@@ -76,26 +127,14 @@ Item {
    font.pixelSize: 15; font.bold: root.phase === "failed" || root.phase === "done"
    wrapMode: Text.WordWrap
   }
-  // How far the camera's current step is, where it says so (sending the file, writing the flash); else a spinner.
-  RowLayout {
-   objectName: "cameraAddProgress"
-   visible: root.known && cameraAdd.percent >= 0
-   Layout.fillWidth: true
-   spacing: 12
-   ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: root.known ? Math.max(0, cameraAdd.percent) : 0 }
-   Text { text: (root.known ? Math.max(0, cameraAdd.percent) : 0) + " %"; color: theme.text; font.pixelSize: 15; font.bold: true }
-  }
-  BusyIndicator { visible: ["check", "flash", "reboot", "prepare", "video"].indexOf(root.phase) >= 0 && !(root.known && cameraAdd.percent >= 0); running: visible; Layout.preferredHeight: 34; Layout.preferredWidth: 34 }
-  // The camera's own words (a line the station does not translate is shown as the camera said it), or a hint.
   Text {
    objectName: "cameraAddDetail"
    visible: !root.adapter && text !== ""
    Layout.fillWidth: true
    text: root.known ? cameraAdd.detail : ""
    color: theme.textDim
-   font.pixelSize: 13; font.family: root.phase === "flash" ? "Consolas" : Qt.application.font.family
-   wrapMode: Text.WrapAnywhere
-   maximumLineCount: 3; elide: Text.ElideRight
+   font.pixelSize: 13
+   wrapMode: Text.WordWrap
   }
 
   // The one question, before the camera is wiped.

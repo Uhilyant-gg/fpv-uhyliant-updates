@@ -31,7 +31,7 @@ add.start("c1")
 prepare.say("c1", "needs-flash")
 settle()
 root = v.rootObject()
-assert len(find(root, "cameraAddStep")) == 6
+assert len(find(root, "cameraAddStep")) == 5, "the first setup step only when it comes"
 assert find(root, "cameraAddQuestion")[0].property("visible")
 assert not find(root, "cameraAddAction")[0].property("visible"), "no action while asking"
 assert not find(root, "cameraAddOurs"), "no choice of firmware: only Uhiles (2026-12-08)"
@@ -71,23 +71,34 @@ if shot:
     v.grabWindow().save(shot)
 add2.knowsNot(); settle()
 assert find(root, "cameraAddReset")[0].property("visible") and not find(root, "cameraAddLogin")[0].property("visible")
-# «Оновити»: the camera's real step with its percent and its own line; no «Перше налаштування» step.
+# «Оновити» (owner 2026-12-10, option «А»): plain steps, ✓ with the seconds, the running one with a bar and the time
+# left, the power warning, never the camera's own English lines.
 add3, devices3, prepare3, reflash3, now3 = t.make_update()
 v.rootContext().setContextProperty("cameraAdd", add3)
 add3.update("c1"); add3.confirm()
-reflash3.finish(state="working", text="Записую прошивку у флеш-пам’ять", percent=45, detail="Written: 45% (3.1 of 6.8 MB)")
-settle()
-assert len(find(root, "cameraAddStep")) == 4, "no check, no first setup"
-assert find(root, "cameraAddProgress")[0].property("visible")
-assert find(root, "cameraAddDetail")[0].property("text") == "Written: 45% (3.1 of 6.8 MB)"
+now3[0] = 12.0
+reflash3.finish(state="working", step="write", text="Записую прошивку у флеш-пам’ять", percent=45, detail="Written: 45% (3.1 of 6.8 MB)")
+now3[0] = 82.0
+add3.changed.emit(); settle()
+steps = find(root, "cameraAddStep")
+assert len(steps) == 6, "send, write, reboot, prepare, video, ready"
+bars = [x for x in find(root, "cameraAddProgress") if x.property("visible")]
+assert len(bars) == 1, "one bar: the running step"
+left = [x for x in find(root, "cameraAddLeft") if x.isVisible()]
+assert left and left[0].property("text") == "~1 хв 20 с", left[0].property("text")
+assert find(root, "cameraAddDetail")[0].property("text") == "", "never the camera's English line"
+assert find(root, "cameraAddText")[0].property("text") == ""
+assert find(root, "cameraAddPower")[0].property("visible")
+assert "оновлення продовжиться" in find(root, "cameraAddCloseNote")[0].property("text")
+assert root.property("contentHeight") < 420, root.property("contentHeight")
 shot = os.environ.get("CAMERA_UPDATE_SHOT")
 if shot:
+    v.resize(600, int(root.property("contentHeight")) + 40); settle()
     v.grabWindow().save(shot)
-now3[0] = 20.0
 reflash3.finish(state="done", text="Камеру прошито")
-now3[0] = 47.0; add3._second(); settle()
-assert not find(root, "cameraAddProgress")[0].property("visible")
-assert find(root, "cameraAddText")[0].property("text") == "Камера записує прошивку й перезапускається · 27 с"
+now3[0] = 109.0; add3._second(); settle()
+assert find(root, "cameraAddText")[0].property("text") == ""
+assert any(x.property("visible") for x in find(root, "cameraAddProgress")), "the reboot's bar"
 print("ok")
 """
 
