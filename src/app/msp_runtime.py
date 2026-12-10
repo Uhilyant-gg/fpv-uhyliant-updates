@@ -34,7 +34,34 @@ READ_ONLY_COMMANDS = (
     MSP_BATTERY_STATE,
     MSP_STATUS_EX,
     MSP_MODE_RANGES,
+    MSP_RC,  # reads the channels the controller takes (the write is MSP_SET_RAW_RC 200, never sent)
 )
+
+# What the station asks, one question every 250 ms (fc_link over the camera, serial_telemetry on a PC port).
+# MSP_STATUS (ARM, the GPS module) every other question: «armed» decides the controls over IP and every ground-only
+# rule, so a live link never lets it go unknown (STALE_SECONDS 3 s = six status answers lost in a row); before, it
+# came once in 2.5 s and went unknown after one late answer. The live values share the other slots (3.5 s a round,
+# FIELD_STALE_SECONDS 8 s = one answer lost is no gap); the controller's identity and settings take one slot of seven.
+POLL_LIVE = (MSP_RC, MSP_RAW_GPS, MSP_ATTITUDE, MSP_ALTITUDE, MSP_ANALOG, MSP_BATTERY_STATE)
+POLL_SLOW = (MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BATTERY_CONFIG, MSP_MODE_RANGES)
+
+
+def poll_command(index: int) -> int:
+    """The question number ``index`` of the polling schedule (index 0 = MSP_API_VERSION)."""
+    if index % 2:
+        return MSP_STATUS
+    slot = index // 2
+    position = slot % (len(POLL_LIVE) + 1)
+    if position == 0:
+        return POLL_SLOW[(slot // (len(POLL_LIVE) + 1)) % len(POLL_SLOW)]
+    return POLL_LIVE[position - 1]
+
+
+def msp_fix_type(raw: int) -> int:
+    """MSP_RAW_GPS's fix byte as a fix type like MAVLink's (0/1 none, 2 = 2D, 3 = 3D). Betaflight sends
+    STATE(GPS_FIX) = 2 when it has its (3D) fix, else 0; INAV sends its fixType: 0 none, 1 = 2D, 2 = 3D. Both read
+    the same way, so no controller variant is needed: before, a real outdoor fix showed as «2D» and never green."""
+    return {0: 0, 1: 2}.get(int(raw), 3)
 
 
 def crc8_dvb_s2(data):
@@ -146,10 +173,9 @@ class MspRuntime(QObject):
     changed = Signal()
     _wake = Signal()
     STALE_SECONDS = 3.0
-    # A value is kept this long after its last answer while the link is alive. The station asks the controller its
-    # values in turn, one every 250 ms (fc_link._ask_msp: 10 questions = 2.5 s a round), so a value answered 2.5 s
-    # apart lost its place at 3 s after one late or lost answer: GPS «немає фіксу» flickered amber ↔ «усе працює»
-    # (owner's drone 2026-12-10). 8 s = three rounds. The link itself (any frame) and «armed» keep STALE_SECONDS.
+    # A value is kept this long after its last answer while the link is alive (poll_command: each live value once in
+    # 3.5 s): GPS «немає фіксу» flickered amber ↔ «усе працює» when it went at 3 s (owner's drone 2026-12-10). The
+    # link itself (any frame) and «armed» keep STALE_SECONDS (MSP_STATUS is asked every 0.5 s).
     FIELD_STALE_SECONDS = 8.0
 
     def __init__(self, clock=time.monotonic):
@@ -347,7 +373,8 @@ class MspRuntime(QObject):
                 values.update({'cellCount': cells, 'cellVoltage': round(volts / cells, 2)})
             self._set(values)
         elif command == MSP_RAW_GPS and len(payload) >= 16:
-            fix, sats, lat, lon, alt, speed, course = struct.unpack_from('<BBiihHH', payload)
+            raw_fix, sats, lat, lon, alt, speed, course = struct.unpack_from('<BBiihHH', payload)
+            fix = msp_fix_type(raw_fix)
             self._set(
                 {
                     'gpsFix': fix,
