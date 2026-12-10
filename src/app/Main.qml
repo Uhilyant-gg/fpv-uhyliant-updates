@@ -129,6 +129,9 @@ ApplicationWindow {
     // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
     property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.fields
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
+    // What «Скільки ще летіти» and the compass tape show while setting up the flight screen (no drone).
+    readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "FLY 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
+    readonly property var setupCompassMarks: [{name: "Дім", kind: "home", bearing: 251, distance: 872, distanceText: "872 м"}, {name: "1", kind: "point", bearing: 20, distance: 1400, distanceText: "1,4 км"}]
     property var sd: secondaryVideoRuntime.diagnostics
     property var ext: linkDiagnostics.externalNavigation
     property var net: linkDiagnostics.network
@@ -1399,6 +1402,10 @@ ApplicationWindow {
                     telemetry: t
                     video: vd
                     landingZone: landingZoneRuntime
+                    // «Скільки ще летіти» and the compass tape's marks; still samples while setting up the screen.
+                    timeLeft: w.setupMode ? w.setupTimeLeft : (typeof flightTimeLeft !== "undefined" && flightTimeLeft !== null ? flightTimeLeft.state : ({}))
+                    compassMarks: w.setupMode ? w.setupCompassMarks : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.marks : [])
+                    compassReason: w.setupMode ? "" : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.reason : "")
                     starlinkAvailable: starlinkDish.available
                     starlinkStatus: starlinkDish.status
                     starlinkSafety: starlinkDish.safety

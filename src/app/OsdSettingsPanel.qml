@@ -25,7 +25,9 @@ Item {
   {name:"starlinkSignal", label:"Starlink: сигнал і GPS антени", shortLabel:"Starlink сигнал", hint:"Сила сигналу супутника («добрий», «слабкий», «довго слабкий») і скільки GPS-супутників бачить сама антена. Дані — від антени Starlink."},
   {name:"homeDistance", label:"Відстань до точки повернення", shortLabel:"Відстань додому", hint:"Скільки метрів до точки повернення (звідки злетів дрон) і стрілка — у який бік до неї летіти. Дані — з польотника."},
   {name:"reticle", label:"Приціл", hint:"Позначка в центрі картинки: туди дивиться камера. Вигляд — у картці 5. Даних не потребує."},
-  {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт", hint:"Лінія штучного горизонту: нахиляється разом із дроном, показує крен і тангаж. Вигляд — у картці 5. Дані — з польотника."}
+  {name:"horizon", label:"Лінія горизонту", shortLabel:"Горизонт", hint:"Лінія штучного горизонту: нахиляється разом із дроном, показує крен і тангаж. Вигляд — у картці 5. Дані — з польотника."},
+  {name:"timeLeft", group:"Живлення", label:"Скільки ще летіти", shortLabel:"Час польоту", defaultX:5, defaultY:95, hint:"Скільки хвилин і секунд ще можна летіти, перш ніж повертати додому: що лишилось в акумуляторі (до порогів з картки 6), мінус дорога додому зі швидкістю польоту і запасом. Точно — з датчиком струму польотника; без нього — за відсотком заряду; без обох — за напругою (грубо, «≈»). Жовтий — менше 2 хв, червоний — менше 45 с. Наведіть мишку на значення в польоті — побачите, на чому оцінка. Дані — з польотника."},
+  {name:"compass", group:"Політ", label:"Компас зі стрічкою і мітками мапи", shortLabel:"Компас", defaultX:50, defaultY:6, hint:"Стрічка компаса вгорі: куди дивиться ніс дрона, а на ній — дім і ваші точки з мапи з відстанню до них; точка поза стрічкою — стрілкою на краю, у бік повороту. Без напрямку чи GPS стрічка сіра і пише чому. Дані — з польотника (напрямок, GPS) і мапи станції."}
  ]
  Rectangle {
   anchors.fill: parent
@@ -288,13 +290,13 @@ Item {
        Text { objectName: "osdMarksTitle"; visible: false; text: "Горизонт і приціл" }
        MarkEditor {
         element: "reticle"; title: "Приціл"; kindKey: "shape"
-        kinds: [{value: "cross", label: "Хрестик"}, {value: "dot", label: "Крапка"}, {value: "circle", label: "Коло з крапкою"}, {value: "brackets", label: "Кутові дужки"}, {value: "fpm", label: "«Пташка»"},
-                {value: "tee", label: "Т-подібний"}, {value: "chevron", label: "Шеврон «^»"}, {value: "diamond", label: "Ромб з крапкою"}]
+        kinds: [{value: "cross", label: "Хрестик з просвітом: центр відкритий, ціль видно"}, {value: "dot", label: "Точка: найменше закриває"}, {value: "circle", label: "Коло з точкою (як коліматор): ціль у колі"},
+                {value: "brackets", label: "Кутові дужки: рамка навколо цілі"}, {value: "fpm", label: "«Пташка» (як у HUD літака)"}, {value: "ticks", label: "Хрестик зі шкалою: оцінити розмір і відстань"}]
        }
        MarkEditor {
         element: "horizon"; title: "Лінія горизонту"; kindKey: "type"
-        kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Зі шкалою нахилу"}, {value: "rollarc", label: "Зі шкалою крену (дуга)"},
-                {value: "dotted", label: "Пунктирна (як у Betaflight)"}, {value: "sidebars", label: "З бічними рамками (як в INAV)"}]
+        kinds: [{value: "wings", label: "Лінія з «крилами»"}, {value: "ladder", label: "Шкала тангажу (як у HUD винищувача)"}, {value: "rollarc", label: "Зі шкалою крену (дуга)"},
+                {value: "hud", label: "Повний HUD: лінія на весь екран, шкала тангажу і крену"}, {value: "sidebars", label: "З бічними шкалами (як в INAV)"}]
        }
       }
 
@@ -564,7 +566,7 @@ Item {
        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, width, height); ctx.clip()
        if (editor.element === "horizon") {
         if (kind === "rollarc") markPainter.horizon(ctx, kind, width / 2, height - 9, width * 0.62, height * 0.7, 12, 0, true, ink, 1.5, 7)
-        else if (kind === "ladder") markPainter.horizon(ctx, kind, width / 2 - 6, height / 2, width * 0.7, height * 2.6, 12, 0, true, ink, 1.5, 7)
+        else if (kind === "ladder" || kind === "hud") markPainter.horizon(ctx, kind, width / 2 - 6, height / 2, width * 0.7, height * 2.6, 12, 0, true, ink, 1.5, 7)
         else markPainter.horizon(ctx, kind, width / 2, height / 2 + 4, width * 0.78, height * 0.7, 12, 0, true, ink, 1.5, 7)
        } else {
         var side = Math.min(width, height) - 6
@@ -581,6 +583,19 @@ Item {
   }
   Text { text: "Колір"; color: theme.textDim }
   ComboBox { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
+  // How far up the camera looks (only the pilot knows): the horizon lies where the real one is in the picture.
+  Text { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.textDim }
+  SpinBox {
+   objectName: "osdMark-" + editor.element + "-tilt"
+   visible: editor.element === "horizon"
+   Layout.fillWidth: true
+   from: 0; to: 60; stepSize: 5; editable: true
+   value: Number(editor.look.tilt) || 0
+   textFromValue: function(v) { return v + "°" }
+   valueFromText: function(t) { return parseInt(t) || 0 }
+   onValueModified: station.setOSDMark("horizon", "tilt", value)
+   HoverHint { delay: 400; text: "На скільки градусів камера дивиться вгору від корпусу дрона (видно на рамі). Тоді лінія горизонту лягає на справжній горизонт на відео." }
+  }
   Text { text: "Розмір"; color: theme.textDim }
   ComboBox { objectName: "osdMark-" + editor.element + "-size"; Layout.fillWidth: true; model: editor.sizes.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.sizes, editor.look.size); onActivated: function(i) { station.setOSDMark(editor.element, "size", editor.sizes[i].value); station.setOSDMark(editor.element, "thickness", editor.lines[i].value) } }
  }
