@@ -1,4 +1,5 @@
 import socket
+import time
 
 from PySide6.QtCore import QCoreApplication
 
@@ -858,3 +859,65 @@ def test_the_line_names_the_receiver_port(tmp_path):
     )
     rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
     assert "rc" not in rt._link("cam"), "a port set by hand: as set"
+
+
+def test_a_flight_controller_from_the_stations_old_search_gets_the_cameras_receiver_input(tmp_path):
+    """Owner's drone, 2.1.9 + Uhiles 0.2.14 (2026-12-10): the station kept ttyS3 MSP found by its own older SSH search
+    (no scan record in fc-link.json), the camera had found and saved its CRSF receiver input on ttyS2, the controls
+    went over MSP and Betaflight took no channel. The station now reads the camera's scan (read-only) for such a record,
+    and again after every camera restart, never while a port is set by hand."""
+
+    class Agent:
+        uptime = None
+
+        def report_for(self, _device):
+            return {"uptimeS": self.uptime} if self.uptime else {}
+
+        def fc_ready(self, _link):
+            return False
+
+    agent = Agent()
+    clock = [1000.0]
+    rt, camera = scanning_station(tmp_path, SCAN_TWO_PORTS_OLD + "rc=/dev/ttyS2 420000 CRSF\n", clock, agent=agent)
+    rt._store["cam"] = {
+        "ports": ["/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS3"],
+        "found": {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": ""},
+        "streams": ["/dev/ttyS2"],
+    }
+    assert "rc" not in rt._link("cam")
+    rt._active = True
+    rt.refreshScan()
+    assert camera.commands == [], "no login while the camera starts (its agent does not answer yet)"
+    agent.uptime = 600
+    rt.refreshScan()
+    assert rt._link("cam")["rc"] == {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}
+    assert touched(camera) == [], "only read: no port opened, no speed changed"
+    assert rt._entry("cam")["scan"]["at"]
+    reads = camera.commands.count(fl.SCAN_COMMAND)
+    clock[0] += fl.SCAN_REFRESH_S + 1
+    rt.refreshScan()
+    assert camera.commands.count(fl.SCAN_COMMAND) == reads, "read once a boot"
+    agent.uptime = 5  # the camera restarted: its scan may name another flight controller
+    rt._store["cam"]["scan"]["at"] = time.time() - 120
+    camera.scan = SCAN_BETAFLIGHT
+    rt.refreshScan()
+    assert camera.commands.count(fl.SCAN_COMMAND) == reads + 1
+    assert "rc" not in rt._link("cam"), "the new boot's scan is the truth"
+    assert touched(camera) == []
+
+
+def test_an_image_without_the_scanner_keeps_the_stations_find_and_is_never_searched_again(tmp_path):
+    clock = [1000.0]
+    agent = type("A", (), {"report_for": lambda _s, _d: {"uptimeS": 600}, "fc_ready": lambda _s, _l: False})()
+    rt, camera = scanning_station(tmp_path, None, clock, agent=agent)
+    found = {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": ""}
+    rt._store["cam"] = {"found": dict(found)}
+    rt._active = True
+    rt.refreshScan()
+    assert rt._entry("cam")["found"] == found and rt._entry("cam")["scanAbsent"]
+    clock[0] += fl.SCAN_REFRESH_S + 1
+    rt.refreshScan()
+    assert camera.commands.count(fl.SCAN_COMMAND) == 1 and touched(camera) == [], "no search, no second read"
+    rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
+    rt._store["cam"].pop("scanAbsent")
+    assert not rt._scan_due("cam"), "a port set by hand is the pilot's"
