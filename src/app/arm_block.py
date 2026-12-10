@@ -62,19 +62,23 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(("battery", "Батарея", "ok", f"{round(left)} %"))
     else:
         items.append(("battery", "Батарея", "unknown", "польотник не надсилає"))
-    # gps: (quiet, text, source) from gps_source.py — a drone without GPS / ignored / the position from Starlink is no
-    # warning: green when Starlink gives the position, grey otherwise.
-    gps_quiet, gps_text, gps_from = tuple(gps or (False, "", ""))
-    gps = problem(("GPS",), level="attention")
-    fix = _number(t.get("gpsFix"))
-    if gps_quiet and not (fix is not None and fix >= 2 and fc_live):
-        items.append(("gps", "GPS", "ok" if gps_from == "starlink" else "unknown", gps_text or "не потрібен"))
-    elif gps is not None:
-        items.append(("gps", "GPS", "warn", "лише 2D" if fix == 2 else "немає фіксу"))
-    elif fc_live and fix is not None:
-        items.append(("gps", "GPS", "ok", "3D-фікс" if fix >= 3 else "2D"))
+    # gps: gps_source's state (its one verdict, owner 2026-12-10: no module / no fix on the ground = grey, amber only
+    # when a fix is lost or the drone flies without one); an old (quiet, text, source) tuple is still taken.
+    if isinstance(gps, dict) and gps.get("gpsLevel"):
+        level = {"ok": "ok", "warn": "warn"}.get(gps["gpsLevel"], "unknown")
+        items.append(("gps", "GPS", level, str(gps.get("gpsBrief") or gps.get("gpsValue") or "").removeprefix("GPS: ")))
     else:
-        items.append(("gps", "GPS", "unknown", "польотник не надсилає"))
+        gps_quiet, gps_text, gps_from = tuple(gps or (False, "", ""))[:3]
+        found = problem(("GPS",), level="attention")
+        fix = _number(t.get("gpsFix"))
+        if gps_quiet and not (fix is not None and fix >= 2 and fc_live):
+            items.append(("gps", "GPS", "ok" if gps_from == "starlink" else "unknown", gps_text or "не потрібен"))
+        elif found is not None:
+            items.append(("gps", "GPS", "warn", str(found.get("short") or "немає фіксу").removeprefix("GPS: ")))
+        elif fc_live and fix is not None and fix >= 3:
+            items.append(("gps", "GPS", "ok", "3D-фікс"))
+        else:
+            items.append(("gps", "GPS", "unknown", "польотник не надсилає" if fix is None else "немає фіксу"))
     temp = _number(camera_temp)
     if temp is None:
         items.append(("temp", "Камера", "unknown", "температура ще невідома"))

@@ -421,7 +421,7 @@ def build(rt):
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
         telemetry=lambda: telemetry.telemetry or {},
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
-        gps=lambda: (gps_source.quiet, gps_source.text, gps_source.source),
+        gps=lambda: gps_source.state,
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
     # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.

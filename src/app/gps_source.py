@@ -28,7 +28,7 @@ DECIDE_AFTER_S = 5.0
 HOLD_S = 10.0
 GPS_KEYS = ("gpsFix", "satellites", "hdop", "gpsPresent", "latitude", "longitude")
 TICK_MS = 1000
-NO_GPS_TEXT = "дрон без GPS"
+NO_GPS_TEXT = "немає модуля GPS"
 
 
 def _num(value):
@@ -81,19 +81,26 @@ def _fix_words(tel: dict) -> str:
     return " · ".join(parts)
 
 
-def verdict(tel: dict, live: bool, quiet: bool, source: str, text: str = "") -> dict:
+def verdict(
+    tel: dict, live: bool, quiet: bool, source: str, text: str = "", had_fix: bool = False, ignored: bool = False
+) -> dict:
     """THE one decision on the drone's GPS: «Обладнання» (line, dot, the «Дрон» header), the flight bar, the
-    preflight check and «ARM» all take it from here. level: ok (green) / warn (amber) / off (grey: not used, no data,
-    or the pilot said «Не вважати за проблему»); brief: the bar's words; value: the line's text."""
+    preflight check and «ARM» all take it from here. level: ok (green) / warn (amber) / off (grey); brief: the bar's
+    words; value: the line's text.
+
+    Owner 2026-12-10: no GPS module, or no fix on the ground (indoors, 0 satellites) = steady GREY, never a warning.
+    Amber only for a real problem: the fix this drone had in this connection is lost, or it flies (armed) without a
+    fix. «Не вважати за проблему» silences those too."""
     fix = _num(tel.get("gpsFix")) if live else None
     value = text or (_fix_words(tel) if live else "польотник не надсилає дані GPS")
-    if quiet and not (fix is not None and fix >= 3):
-        return {"level": "ok" if source == "starlink" else "off", "brief": "", "value": value}
-    if fix is None:
-        return {"level": "off", "brief": "", "value": value}
-    if fix >= 3:
+    if fix is not None and fix >= 3:
         return {"level": "ok", "brief": "", "value": value}
-    return {"level": "warn", "brief": "GPS: лише 2D" if fix == 2 else "GPS: немає фіксу", "value": value}
+    if live and not ignored and source != "starlink":
+        if had_fix and (fix is not None or tel.get("gpsPresent") is False):
+            return {"level": "warn", "brief": "GPS: фікс втрачено", "value": "фікс втрачено · " + _fix_words(tel)}
+        if tel.get("armed") is True and not quiet:
+            return {"level": "warn", "brief": "GPS: політ без фіксу", "value": value}
+    return {"level": "ok" if quiet and source == "starlink" else "off", "brief": "", "value": value}
 
 
 class GpsSource(QObject):
@@ -122,8 +129,8 @@ class GpsSource(QObject):
         self._seen = False  # a GPS was seen in this connection: watched again for good
         self._no_gps = False
         self._state = {}
-        self._held = {}  # the GPS values the controller sent last in this connection
-        self._held_at = None
+        self._held = {}  # key -> (the GPS value the controller sent last in this connection, when)
+        self._had_fix = False  # a 3D fix was seen in this connection: losing it is a warning
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
         self._timer.timeout.connect(self.tick)
@@ -159,19 +166,21 @@ class GpsSource(QObject):
         device = self._active()
         if device != self._device:
             self._device, self._since, self._seen, self._no_gps = device, None, False, False
-            self._held, self._held_at = {}, None
+            self._held, self._had_fix = {}, False
         tel = dict(self._telemetry() or {})
         live = tel.get("connected") is True and tel.get("health") != "stale" and tel.get("provider") != "setup"
         if not live:
             self._since = None if tel.get("connected") is not True else self._since
             if tel.get("connected") is not True:
-                self._held, self._held_at = {}, None
+                self._held, self._had_fix = {}, False
         else:
             tel = self._hold(tel)
             if self._since is None:
                 self._since = self._clock()
             if gps_seen(tel):
                 self._seen = True
+            if (_num(tel.get("gpsFix")) or 0) >= 3:
+                self._had_fix = True
             self._no_gps = (not self._seen and self._clock() - self._since >= DECIDE_AFTER_S and says_no_gps(tel)) or (
                 tel.get("gpsPresent") is False and not has_fix(tel)
             )
@@ -182,15 +191,20 @@ class GpsSource(QObject):
         return state
 
     def _hold(self, tel: dict) -> dict:
-        """The last GPS values stand in for a sample that lacks them, ≤ HOLD_S (one late answer is no change)."""
-        if tel.get("gpsFix") is not None:
-            self._held = {k: tel.get(k) for k in GPS_KEYS if tel.get(k) is not None}
-            self._held_at = self._clock()
-            return tel
-        if self._held_at is not None and self._clock() - self._held_at <= HOLD_S:
-            return {**self._held, **{k: v for k, v in tel.items() if v is not None}}
-        self._held, self._held_at = {}, None
-        return tel
+        """Each GPS value the controller sent last stands in for a sample that lacks it, ≤ HOLD_S: one late answer is
+        no change (MSP_STATUS's «GPS module present» and RAW_GPS's fix come in different answers)."""
+        now = self._clock()
+        out = dict(tel)
+        for key in GPS_KEYS:
+            if tel.get(key) is not None:
+                self._held[key] = (tel[key], now)
+            elif key in self._held:
+                value, at = self._held[key]
+                if now - at <= HOLD_S:
+                    out[key] = value
+                else:
+                    del self._held[key]
+        return out
 
     def judge(self, tel: dict, live: bool) -> dict:
         dish = dict(self._starlink_position() or {})
@@ -206,21 +220,24 @@ class GpsSource(QObject):
         # The GPS warnings stay quiet: no GPS on this drone, the pilot said so, or Starlink gives the position.
         quiet = self._no_gps or ignored or source == "starlink"
         if source == "starlink":
-            text = ("дрон без GPS" if self._no_gps else "GPS без фіксу") + " · координати — від антени Starlink"
+            text = ("немає модуля GPS" if self._no_gps else "GPS без фіксу") + " · координати — від антени Starlink"
         elif self._no_gps:
             if self._starlink_seen():
                 text = (
-                    "дрон без GPS; антена Starlink координат не дає — можливо, треба дозволити розташування "
+                    "немає модуля GPS; антена Starlink координат не дає — можливо, треба дозволити розташування "
                     "в локальній мережі в додатку Starlink"
                 )
             else:
-                text = "дрон без GPS: координат немає — потрібен GPS-модуль на польотнику або антена Starlink на дроні"
+                text = "немає модуля GPS: координат немає (їх може дати GPS-модуль на польотнику або антена Starlink на дроні)"
         elif ignored and not fix:
-            text = "GPS не вважається проблемою для цього дрона"
+            text = (_fix_words(tel) if live else "польотник не надсилає дані GPS") + " · не вважається проблемою"
         else:
             text = ""
         return {
-            **{"gps" + k.capitalize(): v for k, v in verdict(tel, live, quiet, source, text).items()},
+            **{
+                "gps" + k.capitalize(): v
+                for k, v in verdict(tel, live, quiet, source, text, self._had_fix, ignored).items()
+            },
             "noGps": self._no_gps,
             "ignored": ignored,
             "source": source,
