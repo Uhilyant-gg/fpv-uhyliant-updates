@@ -134,7 +134,7 @@ Rectangle {
   settings: source.kind !== "map"
   hint: isZone
         ? "Зона — збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
-          + (onCamera ? "Клік — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
+          + (onCamera ? "Клік або Z — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
           + (root.zoneModel.message !== "" ? " " + root.zoneModel.message : "")
         : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
         + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
@@ -206,7 +206,7 @@ Rectangle {
  }
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
- readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "" })
+ readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
 
  // The zone composed on the camera: the same menu as the USB picture's (owner, 2026-12-10).
  Popup {
@@ -236,7 +236,29 @@ Rectangle {
    spacing: 8
    Text { text: "Зона у відео"; color: root.fg; font.pixelSize: 14; font.bold: true }
    // No on/off switch here (owner 2026-12-10): a click on the «Зона» tile switches it.
-   Text { text: "Збільшення: ×" + zoomSlider.value.toLocaleString(Qt.locale("uk_UA"), "f", 1); color: root.fg; font.pixelSize: 12 }
+   // «Збільшення: Авто» (owner 2026-12-10, default): the station picks it so the target takes about a third of the
+   // window; the pilot's own zoom (this slider, the wheel, the remote) stops it until the next target.
+   RowLayout {
+    Layout.fillWidth: true
+    Text {
+     text: "Збільшення: ×" + zoomSlider.value.toLocaleString(Qt.locale("uk_UA"), "f", 1)
+     color: root.fg; font.pixelSize: 12; Layout.fillWidth: true
+    }
+    Text { text: root.zoneModel.autoZoom ? "Авто" : "вручну"; color: root.sub; font.pixelSize: 12 }
+    Switch {
+     objectName: "zoneAutoZoom"
+     palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
+     checked: root.zoneModel.autoZoom === true
+     enabled: root.hasZone && cameraZone.available
+     onToggled: cameraZone.setAutoZoom(checked)
+    }
+   }
+   Text {
+    objectName: "zoneAutoPaused"
+    visible: root.zoneModel.autoZoom === true && root.zoneModel.autoZoomNow !== true
+    text: "Ви змінили збільшення самі: «Авто» повернеться з новою ціллю."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
    Slider {
     id: zoomSlider
     objectName: "zoneZoom"
@@ -297,7 +319,7 @@ Rectangle {
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    text: "Вікно є лише з ціллю: правий клік на відео — ціль (вимкнену зону правий клік вмикає сам), станція веде її сама; ціль зникла, правий клік на вікні або Esc — вікно закривається. Колесо над вікном — збільшення. Вікно саме не рухається."
+    text: "Вікно є лише з ціллю: правий клік на відео — ціль (вимкнену зону правий клік вмикає сам), станція веде її сама; правий клік на вікні або Esc — вікно закривається; ціль зникла — станція шукає її до 5 с. Колесо над вікном — збільшення. Z — увімкнути чи вимкнути зону. Вікно саме не рухається."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

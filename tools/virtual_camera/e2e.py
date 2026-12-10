@@ -25,6 +25,7 @@ import struct
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -367,6 +368,7 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
         def __init__(self):
             super().__init__()
             self.x, self.y, self.following, self.lost = 0.5, 0.5, True, False
+            self.size, self.searchable = 0.0, True
 
         def move(self, x, y):
             self.x, self.y = x, y
@@ -407,7 +409,29 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
         zone.wants_tracking() and st.get("active") is True and st.get("target") is True and st.get("error") == "",
         st,
     )
-    zone.setZoom(8)  # at most ×6
+    # «Збільшення: Авто» (owner 2026-12-10): the target (6 % of the frame wide) takes a third of the window
+    tracker.size = 0.06
+    tracker.move(0.3, 0.4)
+    st = ask()
+    t.check("«Авто»: ціль займає третину вікна (×5,5)", zone.autoZoomNow and st.get("zoom") == 55, st)
+    # the target lost: the window stays on its place while the station searches; found again it goes on by itself
+    tracker.lost = True
+    tracker.move(0.3, 0.4)
+    st = ask()
+    t.check(
+        "ціль втрачено: вікно лишається, станція шукає її",
+        zone.searching and zone.hasTarget and st.get("active") is True,
+        st,
+    )
+    tracker.lost = False
+    time.sleep(camera_zone.SEND_GAP_S)
+    tracker.move(0.35, 0.4)
+    zone._send_timer.stop()
+    zone._send_target()
+    st = ask()
+    t.check("ціль знайдено знову: зона веде її далі сама", not zone.searching and st.get("active") is True, st)
+    zone.setZoom(8)  # at most ×6; the pilot's own zoom: «Авто» waits for the next target
+    t.check("свій зум пілота вимикає «Авто» до нової цілі", not zone.autoZoomNow and zone.autoZoom)
     zone.setSize(25)
     zone.setPlace("tl")
     with shell(host, *login) as session:
@@ -447,6 +471,146 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
         answers,
     )
     bridge.encoder_json(host, camera_zone.PATH + "?enabled=0")
+
+
+class FastZoneBridge(AgentBridge):
+    """AgentBridge plus the agent's type 6 (the zone's target every frame); every target sent is noted with the time
+    of the tracker's frame it came from (the e2e measures the lag)."""
+
+    def __init__(self, agent, fast=True):
+        super().__init__(agent)
+        self.fast = fast
+        self.frame_at = 0.0  # the tracker's newest frame (wall clock)
+        self.sent: dict[int, float] = {}  # x sent -> the tracker frame's time it came from
+
+    def zone_fast_at(self, h):
+        return self.fast and self.agent.zone_fast_at(h)
+
+    def zone_target(self, h, x, y, vx=0, vy=0, off=False):
+        if not self.fast:
+            return False
+        ok = self.agent.zone_target(h, x, y, vx, vy, off)
+        if ok and not off:
+            self.sent.setdefault(int(x), self.frame_at)
+        return ok
+
+    def encoder_json_many(self, h, paths):
+        for path in paths:
+            query = urllib.parse.parse_qs(path.partition("?")[2])
+            if "x" in query:
+                self.sent.setdefault(int(query["x"][0]), self.frame_at)
+        return super().encoder_json_many(h, paths)
+
+
+def zone_follow(t, host, devices, connections, agent, fast, seconds=3.0, fps=30):
+    """The station follows a target moving across the picture at `fps` for `seconds`: how often the camera's uh_zone
+    got a new target and how late (from the tracker's frame to the camera), and how old the camera's target was on
+    average at each frame (the window's lag behind the ground)."""
+    from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+    import camera_zone
+
+    class Tracker(QObject):
+        changed = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.x, self.y, self.following, self.lost = 0.2, 0.5, True, False
+
+        def aim(self, x, y):
+            pass
+
+        def setShown(self, *a):
+            pass
+
+        def clearShown(self):
+            pass
+
+    bridge = FastZoneBridge(agent, fast)
+    tracker = Tracker()
+    zone = camera_zone.CameraZone(devices, connections, bridge, tracker=tracker, run_async=False, poll_ms=0)
+    zone.refresh()
+    if not zone.enabled:
+        zone.setEnabled(True)
+    bridge.frame_at = time.time()
+    zone.aim(0.2, 0.5)
+    started = time.time()
+    frames = []
+    i = 0
+    while True:
+        due = started + i / fps
+        now = time.time()
+        if now < due:
+            time.sleep(due - now)
+        now = time.time()
+        if now - started >= seconds:
+            break
+        tracker.x = 0.2 + 0.5 * (now - started) / seconds  # across half the picture: every x different
+        bridge.frame_at = now
+        frames.append(now)
+        tracker.changed.emit()
+        QCoreApplication.processEvents()  # the bridge's send timer
+        agent._read_answers()
+        i += 1
+    time.sleep(0.3)
+    QCoreApplication.processEvents()
+    zone.clearTarget()
+    log = [a for a in (t.admin.state().get("zoneLog") or []) if started <= a[0] <= started + seconds + 0.3]
+    got = sorted((a[0], bridge.sent[a[2]]) for a in log if a[2] in bridge.sent)  # (arrived, its frame's time)
+    lags = sorted(arrived - frame for arrived, frame in got)
+    ages, k, newest = [], 0, None
+    for frame in frames:
+        while k < len(got) and got[k][0] <= frame:
+            newest = got[k][1] if newest is None else max(newest, got[k][1])
+            k += 1
+        if newest is not None:
+            ages.append(frame - newest)
+    return {
+        "via": sorted({a[1] for a in log}),
+        "rate": round(len(got) / seconds, 1),
+        "lagMs": round(1000 * lags[len(lags) // 2]) if lags else None,
+        "lagMaxMs": round(1000 * lags[-1]) if lags else None,
+        "staleMs": round(1000 * sum(ages) / len(ages)) if ages else None,
+    }
+
+
+def run_ours_zone_rate(t, host, devices, connections, agent):
+    """10d+++++. «Зона» keeps up with its target (owner 2026-12-10): before, the target went through the agent's HTTP
+    bridge ≤5 times a second; now the agent takes it as type 6 with every tracked frame and passes it at once to
+    uh_zone's UDP port. Measured on the real agent: rate and lag, before vs after."""
+    log = t.log
+    log("10d+++++. Зона встигає за ціллю: ціль з кожним кадром (тип 6) замість ≤5 разів на секунду")
+
+    def fast_known():
+        agent._ask_status()
+        time.sleep(0.1)
+        agent._read_answers()
+        return agent.zone_fast_at(host)
+
+    t.check("агент каже, що бере ціль зони типом 6", t.wait(fast_known, 5, 0.3), agent._status.get("zoneFast"))
+    before = zone_follow(t, host, devices, connections, agent, fast=False)
+    after = zone_follow(t, host, devices, connections, agent, fast=True)
+    log(f"    до (міст агента): {before}")
+    log(f"    після (тип 6):    {after}")
+    t.check(
+        "до: ціль іде мостом агента, не частіше 6 разів на секунду",
+        before["via"] == ["http"] and before["rate"] <= 6,
+        before,
+    )
+    t.check(
+        "після: ціль доходить до камери з кожним кадром (≥ 25 з 30 на секунду), UDP",
+        "udp" in after["via"] and after["rate"] >= 25,
+        after,
+    )
+    t.check(
+        "після: камера має ціль не старшу за ~2 кадри (у середньому < 70 мс) і швидше, ніж мостом",
+        after["staleMs"] is not None
+        and after["staleMs"] < 70
+        and (before["staleMs"] is None or after["staleMs"] < before["staleMs"]),
+        {"до": before, "після": after},
+    )
+    bridge = AgentBridge(agent)
+    bridge.encoder_json(host, "/api/v1/zone?enabled=0")
 
 
 def run_ours_picture(t, host, devices, connections, agent, shell, login):
@@ -969,6 +1133,7 @@ def run_ours(t, host):
     t.check("станція знає хвилю камери: 23 кадри на 720p (≈0,4 с)", wave == 23, wait)
     run_ours_picture(t, host, devices, connections, agent, shell, login)
     run_ours_zone(t, host, devices, connections, agent, shell, login)
+    run_ours_zone_rate(t, host, devices, connections, agent)
     run_ours_presets(t, devices, connections, agent)
     t.check(
         "агент, картинка й пресети — без жодного перезапуску Waybeam (розмір картинки не змінювався)",

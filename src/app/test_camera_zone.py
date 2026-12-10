@@ -96,6 +96,8 @@ class Tracker(QObject):
         super().__init__()
         self.x, self.y = 0.5, 0.5
         self.following, self.lost = True, False
+        self.searchable = True
+        self.size = 0.0
         self.aimed = []
         self.shown = None
 
@@ -241,24 +243,131 @@ def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
     assert tracker.shown is None, "no corner marks without a target"
 
 
-def test_a_lost_target_closes_the_window_after_a_moment(qapp):
+def test_a_lost_target_is_searched_for_and_followed_again(qapp):
+    """Owner 2026-12-10: a lost target keeps the window on its last place for SEARCH_S («шукаю ціль…») while the
+    tracker searches the whole frame; found again, the zone goes on by itself."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.move(0.52, 0.5)
+    tracker.lost = True
+    tracker.move(0.52, 0.5)
+    assert zone.hasTarget and zone.searching
+    clock.t += camera_zone.SEARCH_S - 0.5
+    zone._check_lost()
+    assert zone.hasTarget and zone.searching, "still searched: the window stays"
+    assert "off=1" not in agent.calls[-1]
+    tracker.lost = False
+    tracker.move(0.7, 0.3)  # found again elsewhere in the frame
+    assert zone.hasTarget and not zone.searching
+    zone._check_lost()
+    assert zone.hasTarget
+    zone._send_timer.stop()
+    zone._send_target()  # the send gap's timer (no event loop here)
+    assert targets(agent)[-1].startswith("/api/v1/zone?x=7000&y=3000"), "the camera follows it there"
+
+
+def test_a_target_not_found_in_time_closes_the_window(qapp):
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
     zone.aim(0.5, 0.5)
     tracker.lost = True
     tracker.move(0.5, 0.5)
-    assert zone.hasTarget, "one bad match never closes it"
-    clock.t += 0.3
-    tracker.lost = False
-    tracker.move(0.5, 0.5)
+    clock.t += camera_zone.SEARCH_S + 0.01
     zone._check_lost()
-    assert zone.hasTarget
+    assert not zone.hasTarget and not zone.searching and agent.calls[-1] == "/api/v1/zone?off=1"
+
+
+def test_a_click_on_plain_ground_closes_at_once(qapp):
+    """Nothing to search for (no look of the target): the window closes after LOST_GRACE_S as before."""
+    tracker = Tracker()
+    tracker.searchable = False
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
     tracker.lost = True
     tracker.move(0.5, 0.5)
     clock.t += camera_zone.LOST_GRACE_S + 0.01
     zone._check_lost()
-    assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
+    assert not zone.hasTarget
+
+
+def test_esc_or_a_right_click_close_a_searched_target_at_once(qapp):
+    tracker = Tracker()
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.lost = True
+    tracker.move(0.5, 0.5)
+    assert zone.searching
+    zone.clearTarget()
+    assert not zone.hasTarget and not zone.searching and agent.calls[-1] == "/api/v1/zone?off=1"
+
+
+def zooms(agent):
+    return [c for c in agent.calls if "zoom=" in c]
+
+
+def test_auto_zoom_makes_the_target_a_third_of_the_window(qapp, tmp_path):
+    tracker = Tracker()
+    tracker.size = 0.06
+    agent = Agent()
+    clock = Clock()
+    zone = CameraZone(
+        Devices(),
+        Connections(),
+        agent,
+        tracker=tracker,
+        run_async=False,
+        poll_ms=0,
+        clock=clock,
+        store_path=tmp_path / "camera-zone.json",
+    )
+    zone.refresh()
+    assert zone.autoZoom and zone.autoZoomNow and zone.zoomText == "×4"
+    zone.aim(0.5, 0.5)
+    tracker.move(0.5, 0.5)
+    assert zooms(agent)[-1] == "/api/v1/zone?zoom=55" and zone.zoomText == "×5,5"
+    # the pilot turns the wheel: «Авто» stops for this target
+    zone.zoomBy(-1)
+    assert zooms(agent)[-1] == "/api/v1/zone?zoom=50" and not zone.autoZoomNow and zone.autoZoom
+    tracker.size = 0.2
+    for _ in range(40):
+        clock.t += 0.1
+        tracker.move(0.5, 0.5)
+    assert zooms(agent)[-1] == "/api/v1/zone?zoom=50", "the pilot's zoom stays"
+    # a new target: «Авто» again
+    zone.aim(0.4, 0.4)
+    tracker.move(0.4, 0.4)
+    assert zooms(agent)[-1] == "/api/v1/zone?zoom=20"
+    # «вручну» is kept
+    zone.setAutoZoom(False)
+    assert not zone.autoZoom and not zone.autoZoomNow
+    again = CameraZone(
+        Devices(), Connections(), Agent(), run_async=False, poll_ms=0, store_path=tmp_path / "camera-zone.json"
+    )
+    assert again.autoZoom is False
+    zone.aim(0.5, 0.5)
+    tracker.size = 0.06
+    tracker.move(0.5, 0.5)
+    assert zooms(agent)[-1] == "/api/v1/zone?zoom=20", "manual: the station never zooms by itself"
+
+
+def test_the_remotes_knob_at_rest_keeps_auto(qapp):
+    tracker = Tracker()
+    tracker.size = 0.06
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.move(0.5, 0.5)
+    zone.setZoomFraction(0.0)  # the knob's first value: where it happens to stand
+    assert zone.autoZoomNow and zooms(agent)[-1] == "/api/v1/zone?zoom=55"
+    zone.setZoomFraction(0.004)  # the same half step
+    assert zone.autoZoomNow
+    zone.setZoomFraction(0.5)  # the pilot turns it
+    assert not zone.autoZoomNow and zooms(agent)[-1] == "/api/v1/zone?zoom=40"
 
 
 def test_switched_off_the_target_is_gone():
@@ -307,6 +416,60 @@ def test_the_tracked_target_goes_to_the_camera_with_its_motion(qapp):
     tracker.move(0.52, 0.5)
     flush(zone, clock)
     assert len(targets(agent)) == n, "an unchanged still target is not sent again"
+
+
+class FastAgent(Agent):
+    """An agent that takes the target as type 6 (camera_agent.zone_target): every frame, no answer."""
+
+    def __init__(self, fast=True, **over):
+        super().__init__(**over)
+        self.fast = fast
+        self.datagrams = []
+
+    def zone_fast_at(self, host):
+        return self.fast
+
+    def zone_target(self, host, x, y, vx=0, vy=0, off=False):
+        if not self.fast:
+            return False
+        self.datagrams.append("off" if off else (x, y, vx, vy))
+        return True
+
+
+def test_an_agent_that_takes_type_6_gets_the_target_every_frame(qapp):
+    tracker = Tracker()
+    agent = FastAgent()
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.setAutoZoom(False)  # the send path alone (a zoom change's answer sends the target once more)
+    zone.aim(0.5, 0.5)
+    assert targets(agent) == ["/api/v1/zone?x=5000&y=5000&vx=0&vy=0"], "the first through the bridge: its answer opens"
+    before = len(agent.datagrams)
+    for i in range(1, 31):  # one second of frames at 30 a second
+        clock.t += 1 / 30
+        tracker.move(0.5 + i * 0.002, 0.5)
+    assert len(agent.datagrams) - before == 30, "every tracked frame, no gap"
+    assert len(targets(agent)) == 1 and not zone._send_timer.isActive(), "nothing through the bridge meanwhile"
+    x, y, vx, vy = agent.datagrams[-1]
+    # 0.002 of the width each 1/30 s = 0.06 a second → vx 600, sent LEAD_S ahead
+    lead = round((0.56 + 0.06 * camera_zone.LEAD_S) * 10000)
+    assert abs(vx - 600) <= 2 and abs(x - lead) <= 2 and y == 5000, agent.datagrams[-1]
+    zone.clearTarget()
+    assert agent.datagrams[-1] == "off" and agent.calls[-1] == "/api/v1/zone?off=1", "forgotten both ways"
+
+
+def test_an_older_agent_keeps_the_bridge(qapp):
+    tracker = Tracker()
+    agent = FastAgent(fast=False)
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    for i in range(1, 7):
+        clock.t += 1 / 30
+        tracker.move(0.5 + i * 0.01, 0.5)
+    assert agent.datagrams == [] and zone._send_timer.isActive(), "≤5 a second, the bridge's way"
+    flush(zone, clock)
+    assert len(targets(agent)) == 2 and "vx=" in targets(agent)[-1]
 
 
 def test_corner_marks_lie_on_what_the_camera_window_shows():
@@ -443,3 +606,24 @@ def test_a_right_click_that_opens_no_window_says_why(qapp):
     assert not zone.enabled and not zone.hasTarget and zone.notice, zone.notice
     zone._notice_timer.timeout.emit()
     assert zone.notice == "", "gone after a moment"
+
+
+def test_fast_wheel_steps_are_never_lost(qapp):
+    """Drone test 2.1.13: fast scrolling over the zone window lost steps (a step while the last one was on its way to
+    the camera was dropped). Every notch counts now: they go one after another."""
+    zone, agent, _ = make()
+    zone.refresh()
+    zone.setAutoZoom(False)
+    waiting = []
+    real_run = zone._run
+    zone._run = lambda *a: waiting.append(a)  # the camera answers later
+    zone.zoomBy(1)  # ×4 → ×4,5 on its way
+    zone.zoomBy(1)
+    zone.zoomBy(1)  # ×5,5 wanted
+    assert len(waiting) == 1
+    while waiting:
+        real_run(*waiting.pop(0))
+    assert zone.zoom == 5.5 and [c for c in agent.calls if "zoom=" in c] == [
+        "/api/v1/zone?zoom=45",
+        "/api/v1/zone?zoom=55",
+    ]

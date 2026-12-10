@@ -7,9 +7,15 @@ of the 720p picture. The station keeps choosing the target (right click) and fol
 sends the camera where the target is, how it moves and the window's settings: on/off, zoom ×2–×6, size 20–50 %, one
 of the 4 corners, «Поміняти місцями» (the zone full screen, the whole field small).
 
-The zone shows ONLY a target (owner 2026-12-10): a right click on the main video picks it, the window opens; the
-tracker losing it (out of the frame, no match) for LOST_GRACE_S, a right click on the window or Esc clear it and the
-window closes (the camera forgets it: off=1). No target, no window. The «Зона» tile switches the whole feature.
+The zone shows ONLY a target (owner 2026-12-10): a right click on the main video picks it, the window opens; a right
+click on the window or Esc clear it and the window closes (the camera forgets it: off=1). No target, no window. The
+«Зона» tile (or the Z key) switches the whole feature. The tracker losing it (out of the frame, no match): the window
+stays on the last good place for SEARCH_S («шукаю ціль…», amber on screen) while the tracker searches the whole frame;
+found again, it goes on by itself, else it closes (a click on plain ground, nothing to search for: LOST_GRACE_S).
+
+«Збільшення: Авто» (owner 2026-12-10, default; kept in camera-zone.json): the station picks the zoom so the target
+takes about a third of the window (zone_autozoom); the pilot's own zoom (wheel, remote, the ⚙ slider) turns it off
+until the next target.
 
 ONE zoom window, the camera's (owner 2026-12-10: «вікна призумлювання 2, потрібно залишити 1, яке з камери … щоб воно
 не гуляло по екрану … прибрати щілинки»): the station has no zone window of its own any more. The camera's window stays
@@ -28,8 +34,12 @@ from __future__ import annotations
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import json_store
+from zone_autozoom import AutoZoom
 
 PATH = "/api/v1/zone"
 POLL_MS = 3000
@@ -38,8 +48,11 @@ UNIT = 10000  # the camera's coordinates: the main picture's width / height
 SIZE_MIN, SIZE_MAX, SIZE_DEFAULT = 20, 50, 30  # owner 2026-12-10
 ZOOM_MIN, ZOOM_MAX, ZOOM_DEFAULT = 2.0, 6.0, 4.0
 PLACES = ("tr", "tl", "br", "bl")  # corners only: no free place (owner 2026-12-10)
-LOST_GRACE_S = 0.8  # the tracker lost the target this long: it is gone, the window closes (one bad match never)
-SEND_GAP_S = 0.2  # the target goes to the camera at most this often (the agent's bridge: one HTTP request each)
+LOST_GRACE_S = 0.8  # nothing to search for (a click on plain ground) this long: the window closes
+SEARCH_S = 5.0  # a lost target is searched for this long (the window stays, amber), then the window closes
+SEND_GAP_S = 0.2  # through the agent's bridge (an older agent): the target at most this often, one HTTP request each
+# An agent that takes type 6 (camera_agent.zone_target) gets the target with every tracked frame instead: one datagram,
+# no answer, no queue, passed at once to the camera's uh_zone (owner 2026-12-10: the window keeps up with the target).
 RESEND_S = 1.0  # an unchanged target is sent again this often while it moves (the camera extrapolates ≤ 0.3 s)
 MOVE_MIN = 12  # units: a smaller change of the target is not sent
 VEL_MAX = 40000  # units a second (as the camera's limit)
@@ -97,7 +110,15 @@ class CameraZone(QObject):
     _reaim = Signal()
 
     def __init__(
-        self, devices, connections, agent, tracker=None, run_async=True, poll_ms=POLL_MS, clock=time.monotonic
+        self,
+        devices,
+        connections,
+        agent,
+        tracker=None,
+        run_async=True,
+        poll_ms=POLL_MS,
+        clock=time.monotonic,
+        store_path: Path | None = None,
     ):
         super().__init__()
         self._clock = clock
@@ -134,6 +155,12 @@ class CameraZone(QObject):
         # A swap (or the zoom while swapped) was asked: the picture the tracker follows changes under it, so no target
         # is sent until the tracker starts anew on the new picture (else the crop would jump to a wrong place).
         self._hold = False
+        self._store_path = Path(store_path) if store_path else None
+        self._auto_zoom = self._load().get("autoZoom", True) is not False  # the pilot's choice (default Авто)
+        self._manual = False  # the pilot changed the zoom himself: no «Авто» until the next target
+        self._auto = AutoZoom(clock)
+        self._knob: float | None = None  # the remote's zoom knob, last half step
+        self._pending_zoom: int | None = None  # a zoom (×10) asked while another setting was on its way
         self._got.connect(self._take)
         self._reaim.connect(self._do_reaim)
         self._send_timer = QTimer(self)
@@ -200,6 +227,27 @@ class CameraZone(QObject):
     def hasTarget(self):
         """A target is picked and followed: the window is there (or comes as soon as the camera shows it)."""
         return self._has_target
+
+    @Property(bool, notify=changed)
+    def searching(self):
+        """The target is lost: the window stays on its last place while the station searches the frame for it."""
+        return self._has_target and self._lost_since is not None
+
+    @Property(bool, notify=changed)
+    def autoZoom(self):
+        """«Збільшення: Авто» chosen (the pilot's setting, kept)."""
+        return self._auto_zoom
+
+    @Property(bool, notify=changed)
+    def autoZoomNow(self):
+        """The station picks the zoom now (Авто chosen and the pilot did not change it for this target)."""
+        return self._auto_zoom and not self._manual
+
+    @Property(str, notify=changed)
+    def zoomText(self):
+        """The window's zoom as the camera shows it, «×3,5»."""
+        z10 = int(self._s("zoomNow") or 0) or int(round(self.zoom * 10))
+        return f"×{z10 / 10:g}".replace(".", ",")
 
     @Property(str, notify=changed)
     def mode(self):
@@ -305,6 +353,8 @@ class CameraZone(QObject):
         self._aim_point = (x, y)
         self._lost_since = None
         self._lost_timer.stop()
+        self._manual = False  # a new target: «Авто» picks its zoom again
+        self._auto.reset()
         self._last_point = None
         self._vel = (0.0, 0.0)
         if not switched:
@@ -346,6 +396,9 @@ class CameraZone(QObject):
         if target is None or self._mode == "off":
             return
         camera, host = target
+        fast = getattr(self._agent, "zone_target", None)
+        if fast is not None:
+            fast(host, 0, 0, off=True)  # at once, in order after the targets sent that way; the bridge says it too
         self._sending = True
         self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?off=1"), "", True)
 
@@ -361,8 +414,10 @@ class CameraZone(QObject):
             return
         if not tr.lost:
             self._lost_since = None
+            self.changed.emit()
             return
-        left = LOST_GRACE_S - (self._clock() - self._lost_since)
+        limit = SEARCH_S if getattr(tr, "searchable", True) else LOST_GRACE_S
+        left = limit - (self._clock() - self._lost_since)
         if left > 0:
             self._lost_timer.start(int(left * 1000) + 1)
         else:
@@ -391,20 +446,72 @@ class CameraZone(QObject):
 
     @Slot(float)
     def setZoom(self, f):
+        """The pilot's own zoom (the ⚙ slider, the wheel, the remote): «Авто» stops until the next target."""
         z10 = int(round(_clamp(float(f), ZOOM_MIN, ZOOM_MAX) * 10))
+        if z10 != int(self._s("zoom") or 0) and self._auto_zoom and not self._manual:
+            self._manual = True
+            self.changed.emit()
+        self._set_zoom(z10)
+
+    def _set_zoom(self, z10: int):
+        if self._busy and self._state is not None:
+            # another setting is on its way (drone test 2.1.13: fast wheel steps were lost): this zoom goes right after
+            self._pending_zoom = z10
+            return
+        self._pending_zoom = None
         if z10 != int(self._s("zoom") or 0):
             self._settings({"zoom": z10}, {"zoom": z10})
+
+    @Slot(bool)
+    def setAutoZoom(self, on):
+        """«Збільшення: Авто / вручну» in the zone's ⚙ (kept). Авто again: it picks the zoom at once."""
+        on = bool(on)
+        if on == self._auto_zoom and not (on and self._manual):
+            return
+        self._auto_zoom = on
+        self._manual = False
+        self._auto.reset()
+        self._save({"autoZoom": on})
+        self.changed.emit()
+        self._auto_step()
+
+    def _auto_step(self):
+        """«Авто»: the zoom that makes the target about a third of the window, moved slowly (zone_autozoom)."""
+        tr = self._tracker
+        if tr is None or not self._auto_zoom or self._manual or self._busy or self.swapped:
+            return
+        if not self.wants_tracking() or self._lost_since is not None or self._hold:
+            return
+        speed = (self._vel[0] ** 2 + self._vel[1] ** 2) ** 0.5
+        zoom = self._auto.step(float(getattr(tr, "size", 0.0) or 0.0), speed, self.zoom)
+        if zoom is not None:
+            self._set_zoom(int(round(_clamp(zoom, ZOOM_MIN, ZOOM_MAX) * 10)))
+
+    def _load(self) -> dict:
+        return json_store.read_json_dict(self._store_path) if self._store_path is not None else {}
+
+    def _save(self, values: dict):
+        if self._store_path is None:
+            return
+        try:
+            json_store.write_json_atomic(self._store_path, {**self._load(), **values}, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
 
     @Slot(float)
     def zoomBy(self, steps):
         """The mouse wheel over the window: half a step of zoom a notch."""
-        self.setZoom(self.zoom + 0.5 * float(steps))
+        base = self._pending_zoom / 10 if self._pending_zoom is not None else self.zoom
+        self.setZoom(base + 0.5 * float(steps))  # every notch counts, also while the last one is on its way
 
     @Slot(float)
     def setZoomFraction(self, f):
         """The remote's zoom knob: 0..1 over ×2–×6, in half steps (sent only when that half step changed)."""
-        z = ZOOM_MIN + _clamp(float(f), 0.0, 1.0) * (ZOOM_MAX - ZOOM_MIN)
-        self.setZoom(round(z * 2) / 2)
+        z = round((ZOOM_MIN + _clamp(float(f), 0.0, 1.0) * (ZOOM_MAX - ZOOM_MIN)) * 2) / 2
+        before, self._knob = self._knob, z
+        if z == before or (before is None and self.autoZoomNow):
+            return  # the knob did not move a half step / its position at the start is no choice: «Авто» keeps it
+        self.setZoom(z)
 
     @Slot(str)
     def setPlace(self, place):
@@ -462,19 +569,26 @@ class CameraZone(QObject):
                 self._vel = (0.5 * vx + 0.5 * self._vel[0], 0.5 * vy + 0.5 * self._vel[1])
         else:
             self._vel = (0.0, 0.0)
+        was_searching = self._lost_since is not None
         if tr.lost:
-            self._vel = (0.0, 0.0)  # the zone stands on the last good spot until the target counts as gone
+            self._vel = (0.0, 0.0)  # the zone stands on the last good spot while the target is searched for
             if self._lost_since is None:
                 self._lost_since = now
-                self._lost_timer.start(int(LOST_GRACE_S * 1000) + 1)
+                limit = SEARCH_S if getattr(tr, "searchable", True) else LOST_GRACE_S
+                self._lost_timer.start(int(limit * 1000) + 1)
         else:
             self._lost_since = None
+        if was_searching != (self._lost_since is not None):
+            self.changed.emit()  # «шукаю ціль…» on / off
+        self._auto_step()
         self._last_point = (x, y, now)
         self._target = (x, y)
         self._update_shown()
         self._schedule()
 
     def _schedule(self):
+        if self._send_fast():
+            return
         if self._sending or self._send_timer.isActive():
             return
         wait = SEND_GAP_S - (self._clock() - self._sent_at)
@@ -483,13 +597,37 @@ class CameraZone(QObject):
         else:
             self._send_timer.start(int(wait * 1000) + 1)
 
-    def _query_for_target(self) -> dict | None:
+    def _target_values(self) -> dict | None:
+        """The target as the camera takes it: sent LEAD_S ahead along its speed (the station sees the ground late)."""
         if self._target is None:
             return None
         vx = int(_clamp(self._vel[0] * UNIT, -VEL_MAX, VEL_MAX))
         vy = int(_clamp(self._vel[1] * UNIT, -VEL_MAX, VEL_MAX))
         x = int(_clamp((self._target[0] + self._vel[0] * LEAD_S) * UNIT, 0, UNIT))
         y = int(_clamp((self._target[1] + self._vel[1] * LEAD_S) * UNIT, 0, UNIT))
+        return {"x": x, "y": y, "vx": vx, "vy": vy}
+
+    def _send_fast(self) -> bool:
+        """Every tracked frame straight to the camera (type 6); False = an older agent: the bridge's way. The first
+        target after a pick goes through the bridge too: its answer brings the window's state at once."""
+        fast = getattr(self._agent, "zone_target", None)
+        if fast is None or self._sent is None or not self.wants_tracking() or self._target is None:
+            return False
+        target = self._target_camera()
+        if target is None or not self._agent.zone_fast_at(target[1]):
+            return False
+        query = self._target_values()
+        if not fast(target[1], query["x"], query["y"], query["vx"], query["vy"]):
+            return False
+        self._sent = (query["x"], query["y"], query["vx"], query["vy"])
+        self._sent_at = self._clock()
+        return True
+
+    def _query_for_target(self) -> dict | None:
+        values = self._target_values()
+        if values is None:
+            return None
+        x, y, vx, vy = values["x"], values["y"], values["vx"], values["vy"]
         moving = vx != 0 or vy != 0
         if self._sent is not None:
             sx, sy, svx, svy = self._sent
@@ -690,6 +828,10 @@ class CameraZone(QObject):
         self.changed.emit()
         if self.wants_tracking() and not self._sending:
             self._schedule()  # a newer target came while this one was on its way
+        if was_busy and self._pending_zoom is not None:
+            pending, self._pending_zoom = self._pending_zoom, None
+            if state is not None:  # refused: the steps on top of it are dropped too
+                self._set_zoom(pending)
 
     def _fix_old_values(self):
         """A camera saved with older ranges (15 %, ×8, a dragged place; Uhiles ≤0.2.16 keeps them): put into the

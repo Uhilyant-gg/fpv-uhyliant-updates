@@ -196,6 +196,24 @@ def build_status_request(
 PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 
 
+ZONE_KIND = 6
+ZONE_OFF = 1  # flags bit 0: the camera forgets the target
+ZONE_UNIT = 10000  # uh_zone's coordinates: the main picture's width / height
+ZONE_VEL_MAX = 32767  # units a second (int16 on the wire; uh_zone itself takes up to 40000)
+
+
+def build_zone_target(seq: int, x: int, y: int, vx: int, vy: int, key: bytes, off: bool = False) -> bytes:
+    """«Зона»'s target for the agent (type 6, owner 2026-12-10): x, y in 0..10000 of the main picture, vx, vy in units
+    a second, sent with every tracked frame. Its sequence is its own (zone_seq), never the controls' one: a target that
+    overtakes a control frame on the way must not make that frame «old» on the agent."""
+    x = max(0, min(ZONE_UNIT, int(x)))
+    y = max(0, min(ZONE_UNIT, int(y)))
+    vx = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vx)))
+    vy = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vy)))
+    body = b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2hH", seq & 0xFFFFFFFF, 5, x, y, vx, vy, int(off))
+    return body + mac(key, body)
+
+
 def build_presets_table(seq: int, text: str, key: bytes) -> bytes:
     """The station's video presets for the camera to keep (type 5): their text, NUL-padded to whole values."""
     raw = text.encode("ascii")
@@ -311,6 +329,8 @@ _CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
 # gives, read on the camera from SigmaStar's /proc (Waybeam's own figures give the configured rate, never the real).
 _FPS_LINE = re.compile(r"^uh_fps (-?\d+) (-?\d+) (-?\d+) (\d+) (\d+)$", re.M)
 FPS_REASONS = {1: "sensor-fixing", 2: "sensor-stuck", 3: "encoder"}
+# «uh_zone_fast <forwarded> <dropped as old>» (agents from 2026-12-10): the agent takes «Зона»'s target as type 6.
+_ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)$", re.M)
 
 
 def _fps_line(metrics: str) -> dict:
@@ -403,6 +423,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         # The presets on the camera (agents from 2026-12-09): what its encoder holds and what «Авто» does.
         "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
         "fps": _fps_line(metrics),
+        "zoneFast": bool(_ZONE_LINE.search(metrics)),
         "fc": {
             "configured": bool(fc_flags & 1),
             "reading": bool(fc_flags & 2),
@@ -682,6 +703,7 @@ class CameraAgent(QObject):
         self._host = ""
         self._device = ""  # the camera the agent runs on: its address is followed, not another camera's
         self._seq = 0
+        self._zone_seq = 0  # «Зона»'s targets (type 6): a sequence of their own
         self._sock = None
         self._status: dict = {}
         self._status_at = 0.0
@@ -1362,6 +1384,7 @@ class CameraAgent(QObject):
                 self._started_at = time.monotonic()
                 self._next_try = 0.0
                 self._seq = 0
+                self._zone_seq = 0
                 self._status = {}
                 self._sent_count = 0
                 self._counts = []
@@ -1586,6 +1609,23 @@ class CameraAgent(QObject):
             and self._runs_ours(self._device)
             and self._status.get("encoderBridge")
         )
+
+    def zone_fast_at(self, host) -> bool:
+        """The agent at this address takes «Зона»'s target as type 6 (every frame, no answer, no queue)."""
+        return self.runs_ours_at(host) and bool(self._status.get("zoneFast"))
+
+    def zone_target(self, host, x, y, vx=0, vy=0, off=False) -> bool:
+        """«Зона»'s target to the camera at once (GUI thread; one datagram, never waits). False = not sent: the caller
+        uses the encoder bridge then."""
+        if not self.zone_fast_at(host) or self._sock is None or not self._key:
+            return False
+        self._zone_seq += 1
+        try:
+            frame = build_zone_target(self._zone_seq, x, y, vx, vy, self._key, off)
+            self._sock.sendto(frame, (self._host, UDP_PORT))
+        except (OSError, ValueError, struct.error):
+            return False
+        return True
 
     def _send_encoder(self, path, wait):
         """GUI thread: the request joins the queue (a queued one of the same kind is replaced: its waiters get the
