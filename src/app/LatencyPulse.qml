@@ -66,7 +66,7 @@ Item {
   id: plot
   objectName: "latencyPulseLine"
   visible: root.lineShown
-  width: root.lineShown ? 110 : 0; height: root.height
+  width: root.lineShown ? 90 : 0; height: root.height
   anchors.verticalCenter: parent.verticalCenter
   radius: 3; color: theme.surface2
   Canvas {
