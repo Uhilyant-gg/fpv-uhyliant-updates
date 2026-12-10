@@ -48,7 +48,7 @@ def test_battery_config_is_a_read_only_ask_on_both_paths():
 
 def test_mavlink_parameters_give_thresholds_when_they_go_by():
     telemetry = {"cellCount": 6, "fcLowVolt": 21.0, "fcLowMah": 1000, "fcCapacityMah": 5000}
-    assert flight_alerts.fc_thresholds(telemetry) == {"cellCount": 6, "cellVoltageMin": 3.5, "batteryRemainingMin": 20}
+    assert flight_alerts.fc_thresholds(telemetry) == {"cellCount": 6, "cellVoltageMin": 3.5}, "no «% заряду» any more"
     assert flight_alerts.fc_thresholds({"fcLowVolt": 21.0}) == {}, "no cell count: the pack voltage says nothing"
     assert flight_alerts.fc_thresholds({"fcWarnCellVoltage": 9}) == {}, "out of range: ignored"
 
@@ -75,9 +75,10 @@ def test_station_takes_the_controllers_thresholds_unless_the_pilot_typed_his_own
     station.resetAlertThresholds()
     assert station.alertThresholds["cellVoltageMin"] == 3.3 and default == 3.5
     # A fresh station reads the pilot's own back.
-    station.setAlertThreshold("batteryRemainingMin", 25)
+    station.setAlertThreshold("cellCount", 6)
     again = Station(QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
-    assert again.alertSources["batteryRemainingMin"] == "manual"
+    assert again.alertSources["cellCount"] == "manual"
+    assert not station.setAlertThreshold("batteryRemainingMin", 25), "gone (owner 2026-12-10)"
 
 
 def test_auto_is_the_default_source_and_unknown_values_fall_back():

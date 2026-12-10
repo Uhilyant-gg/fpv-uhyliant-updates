@@ -56,7 +56,7 @@ class StationThresholdTests(unittest.TestCase):
         self.assertFalse(station.setAlertThreshold("linkQualityMin", 150))
         self.assertFalse(station.setAlertThreshold("nope", 1))
         self.assertEqual(station.alertThresholds, DEFAULT_THRESHOLDS)
-        station.setAlertThreshold("batteryRemainingMin", 35)
+        station.setAlertThreshold("homeDistanceMax", 3500)
         self.assertTrue(station.resetAlertThresholds())
         self.assertEqual(Station(settings).alertThresholds, DEFAULT_THRESHOLDS)
 
@@ -144,4 +144,34 @@ class SessionAlertsTests(unittest.TestCase):
         telemetry.set(connected=True, gpsFix=3)
         telemetry.set(connected=True, gpsFix=1)
         self.assertIn("GPS втрачено", runtime.text)
-        self.assertTrue(any(s["key"] == "showGps" for s in runtime.switches))
+        self.assertFalse(any(s["key"] == "showGps" for s in runtime.switches), "no switch: shown only when it applies")
+
+    def test_gps_lost_quiet_when_gps_source_says_so(self):
+        """gps_source.quiet (no GPS on this drone, the pilot's «Не вважати за проблему», Starlink's position)."""
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+
+        class Gps(QObject):
+            changed = Signal()
+            quiet = True
+
+        gps = Gps()
+        runtime.attach(gps=gps)
+        telemetry.set(connected=True, gpsFix=3)
+        telemetry.set(connected=True, gpsFix=1)
+        self.assertNotIn("GPS втрачено", runtime.text)
+        gps.quiet = False
+        gps.changed.emit()
+        self.assertIn("GPS втрачено", runtime.text)
+
+    def test_link_quality_seen_only_when_the_controller_reports_it(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        telemetry.set(connected=True, batteryVoltage=16.0)
+        self.assertFalse(runtime.linkQualitySeen, "control over IP: no LQ, no threshold row")
+        telemetry.set(connected=True, linkQuality=None)
+        self.assertFalse(runtime.linkQualitySeen)
+        telemetry.set(connected=True, linkQuality=98)
+        self.assertTrue(runtime.linkQualitySeen)
+        telemetry.set(connected=False)
+        self.assertTrue(runtime.linkQualitySeen, "kept: the row does not blink away with the data")

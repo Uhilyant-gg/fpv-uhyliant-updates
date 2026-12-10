@@ -401,6 +401,7 @@ def build(rt):
         timer=not x.first_run_acceptance_smoke,
     )
     d.deviceForgotten.connect(gps_source.forget)
+    flight_alerts.attach(gps=gps_source)  # «GPS втрачено» only for a drone that had GPS, not with Starlink
     flight_track.fallback = gps_source.fallback  # the trail and the take-off point from Starlink without GPS
     preflight_check = PreflightCheck(
         link_test,

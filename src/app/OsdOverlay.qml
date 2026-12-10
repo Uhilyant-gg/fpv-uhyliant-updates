@@ -200,12 +200,9 @@ Item {
   if (telemetry.connected !== true) return ""
   var th = thresholds || {}
   if (name === "battery") {
-   var remaining = Number(telemetry.batteryRemaining), cells = Number(telemetry.cellCount) > 0 ? Number(telemetry.cellCount) : Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
-   var minRemaining = Number(th.batteryRemainingMin), minCell = Number(th.cellVoltageMin)
-   if (isFinite(remaining) && telemetry.batteryRemaining !== null && telemetry.batteryRemaining !== undefined && isFinite(minRemaining)) {
-    if (remaining < minRemaining) return "bad"
-    if (remaining < minRemaining + 10) return "warn"
-   }
+   // The voltage per cell is the battery warning (owner 2026-12-10: no «% заряду» threshold).
+   var cells = Number(telemetry.cellCount) > 0 ? Number(telemetry.cellCount) : Number(th.cellCount), volts = Number(telemetry.batteryVoltage)
+   var minCell = Number(th.cellVoltageMin)
    if (cells > 0 && isFinite(volts) && isFinite(minCell) && telemetry.batteryVoltage !== null && telemetry.batteryVoltage !== undefined) {
     if (volts / cells < minCell) return "bad"
     if (volts / cells < minCell + 0.15) return "warn"

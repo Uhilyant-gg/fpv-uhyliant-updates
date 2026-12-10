@@ -511,10 +511,23 @@ ApplicationWindow {
         target: dvrRuntime
         function onStatusChanged() {
             if (dvrRuntime.status !== "") {
+                w.dvrNoticeWarn = false;
+                dvrNoticeTimer.interval = 6000;
                 dvrNotice.text = dvrRuntime.status;
                 dvrNoticeTimer.restart();
             }
         }
+    }
+    // «Мало місця для запису» (owner 2026-12-10): said once at «Почати політ», only when the recording disk is really
+    // short of space (dvr_runtime.lowSpace: under about half an hour left); never an OSD warning in flight.
+    property bool dvrNoticeWarn: false
+    function sayLowSpaceOnce() {
+        if (!dvrRuntime.lowSpace)
+            return;
+        w.dvrNoticeWarn = true;
+        dvrNoticeTimer.interval = 10000;
+        dvrNotice.text = "Мало місця для запису (" + dvrRuntime.freeSpaceText + "): запис польоту може зупинитися. Звільніть диск або виберіть іншу теку: «Налаштування станції» → «Запис відео».";
+        dvrNoticeTimer.restart();
     }
     Component.onCompleted: {
         attachDvrSink();
@@ -969,8 +982,10 @@ ApplicationWindow {
                     return;
                 setupScreen.stop();
                 w.connectDevice(deviceId);
-                if (connected)
+                if (connected) {
                     preflightCheck.start();
+                    w.sayLowSpaceOnce();
+                }
             }
             onRunNextAction: function (action) {
                 if (action === "calibrate-controller") {
@@ -1642,7 +1657,7 @@ ApplicationWindow {
                     height: dvrNotice.implicitHeight + 20
                     radius: 10
                     color: theme.overlay
-                    border.color: dvrRuntime.statusLevel === "error" ? theme.overlayBad : theme.overlayOk
+                    border.color: w.dvrNoticeWarn ? theme.warn : (dvrRuntime.statusLevel === "error" ? theme.overlayBad : theme.overlayOk)
                     Text {
                         id: dvrNotice
                         anchors.centerIn: parent
