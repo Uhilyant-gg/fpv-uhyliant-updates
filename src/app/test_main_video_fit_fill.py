@@ -159,7 +159,8 @@ def test_main_qml_has_both_buttons_with_keys_and_follows_the_choice():
     assert 'objectName: "videoFullShortcut"' in main and 'objectName: "videoFillShortcut"' in main
     assert "(F)." in tools and "(F11)" in tools and "(F11 або Esc)" in tools
     # Esc: windows on the whole screen first, then the main video; never together with the OSD arranging's Esc.
-    assert "enabled: pages.currentIndex === 1 && !w.osdMoving" in main
+    # One Esc on the flight screen (ZoneKeys: the zone's target first, then escapeFlight; never while arranging)
+    assert "active: pages.currentIndex === 1 && !w.osdMoving" in main and "onEscaped: w.escapeFlight()" in main
     assert "if (!any && w.videoFull)" in main
     # Back as it was: the window's state, its place and size, the panel.
     for part in ("visibility: w.visibility", "barHidden: w.flightBarHidden", "w.x = before.x", "w.showMaximized()"):

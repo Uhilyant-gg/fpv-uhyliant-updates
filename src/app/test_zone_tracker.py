@@ -413,3 +413,41 @@ def test_a_target_hidden_under_the_window_too_long_is_lost():
     for _ in range(zt.COAST_MAX + 2):
         tracker.update(_view(ground, 600, 600))
     assert tracker.lost
+
+
+def _with_window(frame, window, ground, cx, cy):
+    """The camera lays its zone window into the frame (a corner): there the ground is covered by the enlarged zone."""
+    x0, y0, x1, y1 = int(window[0] * W), int(window[1] * H), int(window[2] * W), int(window[3] * H)
+    inside = _view(ground, cx, cy, scale=4.0)  # the zone: the same ground ×4 (worst case: the target itself)
+    out = frame.copy()
+    out[y0:y1, x0:x1] = inside[(H - (y1 - y0)) // 2 : (H + (y1 - y0)) // 2, (W - (x1 - x0)) // 2 : (W + (x1 - x0)) // 2]
+    return out
+
+
+def test_target_crossing_the_corner_window_coasts_and_is_found_on_the_other_side():
+    """Owner 2.1.13: «ціль не тримається за вікном зони». The window in the bottom-right corner really covers the
+    ground (the zone's own picture is there): the target runs diagonally under its inner corner and out above it.
+    It must coast under the window (never lost, never matched inside it) and be followed again once out."""
+    ground = _ground()
+    window = (0.6, 0.55, 1.0, 1.0)
+    tracker = zt.ZoneTracker()
+    tracker.mask = window
+    start = (600.0, 600.0)
+    click = (0.5, 0.82)
+    gx, gy = start[0] + (click[0] - 0.5) * W, start[1] + (click[1] - 0.5) * H
+    step = (-1.2, 0.8)  # the drone moves: the target crosses the frame up and to the right
+    frame = _with_window(_view(ground, *start), window, ground, *start)
+    tracker.aim(*click)
+    tracker.update(frame)
+    hidden = out_errors = 0
+    for i in range(1, 101):
+        cx, cy = start[0] + step[0] * i, start[1] + step[1] * i
+        pos = tracker.update(_with_window(_view(ground, cx, cy), window, ground, cx, cy))
+        truth = _where(gx, gy, cx, cy)
+        under = window[0] <= truth[0] <= window[2] and window[1] <= truth[1] <= window[3]
+        hidden += under
+        assert not tracker.lost, (i, truth)
+        if not under and truth[1] < window[1] - 0.08:  # well out above the window: followed again
+            out_errors += 1
+            assert np.hypot((pos[0] - truth[0]) * W, (pos[1] - truth[1]) * H) < 6, (i, pos, truth)
+    assert hidden > 10 and out_errors > 5
