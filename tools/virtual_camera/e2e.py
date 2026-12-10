@@ -1713,6 +1713,7 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
         _, scanner = session.run(cmdlines)
     t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
     run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
+    run_ours_corrupt_picture(t, host, shell, login, agent, ask_status)
     # The next steps start from a camera without the station's agent (as after a boot before 2.1.7): an agent that
     # answers on the LAN tells the WireGuard hub the camera is there (10g looks for it through the rendezvous).
     import camera_journal
@@ -1721,6 +1722,81 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
     with shell(host, *login) as session:
         session.run(camera_agent.STOP)
     t.wait(lambda: not camera_journal.device_agent_alive(DEVICE_ID), camera_journal.AGENT_FRESH_S + 3, 0.3)
+
+
+def run_ours_corrupt_picture(t, host, shell, login, agent, ask_status):
+    """12г. Grey «haze» at 0 % loss (owner's drone 2026-12-10, 2.1.14 on a LAN): the decoder lost a reference nobody
+    counted and FFmpeg marked every following frame corrupt. The station's real path (rtp_relay decoder_frame → the
+    DAMAGE listener → key_frame through the agent): the corrupt frame is hidden, a whole full frame reaches the relay
+    within 1 s; the firmer ask (Waybeam's bitrate one step aside and back) leaves the bitrate as it was."""
+    import camera_setup
+    import key_frame
+    import rtp_relay
+
+    t.log("12г. «Димка» без втрат: биті кадри декодера → повний кадр ≤1 с, бітрейт після «сильнішого» запиту той самий")
+    t.admin.cmd("кадр на запит")
+    t.wait(lambda: bool(ask_status()) and agent.runs_ours_at(host), 10, 0.3)
+
+    # The station's KeyFrameRequester with camera_agent's encoder bridge, driven on this thread (the e2e reads the
+    # agent's answers by hand: agent_ask), as camera_agent.encoder_call / encoder_text do from a worker thread.
+    def text(h, path):
+        wait = agent_ask(agent, h, [path])[0]
+        return int(wait["status"] or 0), str(wait["body"] or "")
+
+    def call(h, path):
+        return {"state": "applied" if 200 <= text(h, path)[0] < 300 else "failed"}
+
+    requester = key_frame.KeyFrameRequester(call, lambda: host, run_async=False, text=text)
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind((own_ip, 0))
+    receiver.settimeout(0.2)
+    gate = rtp_relay.FrameGate("h265")
+    gate.refresh_frames = 15
+    healed, hidden, asked, damaged_at = None, None, 0.0, None
+    try:
+        written = camera_setup.configure_push(
+            host, own_ip, receiver.getsockname()[1], [login], lambda h, u, p: shell(h, u, p)
+        )
+        t.check("адресу відео записано", written.get("state") == "configured", written)
+        started = time.monotonic()
+        while time.monotonic() - started < 12 and healed is None:
+            now = time.monotonic()
+            if damaged_at is None and gate.wants_key is False and now - started > 2:
+                # The player's check: FFmpeg said «corrupt» while nothing was lost on the way.
+                damaged_at = now
+                hidden, ask = gate.decoder_frame(True, now)
+                if ask:
+                    requester.damaged(gate.key_wait_s(now))
+            elif gate.wants_key and now - asked >= rtp_relay.KEY_ASK_S:
+                asked = now
+                requester.damaged(gate.key_wait_s(now))  # the DAMAGE listener (a worker thread asks)
+            try:
+                data, _ = receiver.recvfrom(65536)
+            except OSError:
+                continue
+            if rtp_relay.is_audio(data) or rtp_relay.parse_rtp(data) is None:
+                continue
+            frame, _ = gate.feed(data, now, now)
+            whole_key = frame and any(rtp_relay.starts_keyframe(p[12:], "h265") for p, _ in frame)
+            if whole_key and damaged_at is not None:
+                healed = time.monotonic() - damaged_at
+    finally:
+        receiver.close()
+    t.check("битий кадр декодера сховано («⏸ втрати»), а не показано", hidden is True, hidden)
+    t.check(
+        "повний кадр цілим дійшов до станції за ≤1 с після битого кадру", healed is not None and healed <= 1.0, healed
+    )
+    before = (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate")
+    firm = requester._nudge(host)
+    after = (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate")
+    t.check(
+        "«сильніший» запит: бітрейт Waybeam на крок убік і назад", firm and before == after and before, (before, after)
+    )
+    t.admin.cmd("кадр на запит вимк")
 
 
 def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder):

@@ -473,6 +473,7 @@ def build(rt):
     key_frame = KeyFrameRequester(
         camera_agent.encoder_call,
         lambda: connections.control_host(d.activeId) if d.activeId else '',
+        text=camera_agent.encoder_text,
     )
     app._runtime_refs = app._runtime_refs + (key_frame,)
     import rtp_relay
@@ -480,7 +481,8 @@ def build(rt):
     def video_damaged(relay):
         # A broken frame was hidden (owner, 2026-12-05, «А + Г»): only the active camera's video asks its camera.
         if d.activeId and connections.relay_for(d.activeId) is relay:
-            key_frame.damaged()
+            wait = getattr(relay, 'key_wait_s', None)
+            key_frame.damaged(wait() if wait is not None else 0.0)
 
     rtp_relay.DAMAGE['listener'] = video_damaged
 

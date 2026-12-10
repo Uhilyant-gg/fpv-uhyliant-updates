@@ -27,6 +27,13 @@ preset switch, i.e. at a full frame; x265 offline never healed either), so after
 a full frame at once and every KEY_ASK_S until a whole one came (KEY_ASK_MAX_S at most): one request lost, or its
 answer lost on the way, never leaves the picture smeared.
 
+Damage nobody counted (owner's drone 2026-12-10, 2.1.14 on a LAN: a grey washed-out «haze» with smeared blocks for
+many seconds at 0 % loss, gone only at a preset change): the decoder had lost a reference frame without any packet
+missing on the way to the relay, and FFmpeg drew every following frame over its grey stand-in for it. FFmpeg marks
+such frames «corrupt»; the player now tells the relay about every decoded frame (decoder_frame): a corrupt one is
+never shown (≤ CORRUPT_HIDE_MAX_S, «⏸ втрати» meanwhile), and the camera is asked for a full frame at once and every
+KEY_ASK_S, as after a lost packet (key_frame asks Waybeam more firmly when that brings nothing).
+
 Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's Waybeam sends Opus (RTP type 98) in
 the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
 video's figures, spares and gate.
@@ -290,6 +297,9 @@ JOIN_ASK_S = KEY_ASK_S
 JOIN_MAX_S = 3.0
 TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
+# The longest the screen keeps the last clean frame while the decoder hands out only «corrupt» ones (a lost reference
+# nobody counted); then its pictures are shown again (never stuck), the camera still being asked.
+CORRUPT_HIDE_MAX_S = 3.0
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
 # relay, from the relay's thread.
 DAMAGE = {"listener": None}
@@ -319,6 +329,9 @@ class FrameGate:
         self._held_set = set()
         self._clean = False  # a whole key frame reached the decoder since it opened (join) or the stream began
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
+        self._corrupt_since = None  # the decoder hands out only «corrupt» frames since then (decoder_frame)
+        self._corrupt_counted = 0.0  # up to when that pause is in counts["frozenMs"]
+        self.corrupt_runs = 0  # how many times that began (tests, the flight log)
         self._reset_window()
 
     def _reset_window(self):
@@ -328,11 +341,52 @@ class FrameGate:
     def frozen(self) -> bool:
         return self.frozen_since is not None
 
+    def _corrupt_pause(self, now) -> float:
+        """Seconds of the corrupt run's pause not counted yet (the screen waits at most CORRUPT_HIDE_MAX_S)."""
+        end = min(now, self._corrupt_since + CORRUPT_HIDE_MAX_S)
+        took = max(0.0, end - self._corrupt_counted)
+        self._corrupt_counted = max(self._corrupt_counted, end)
+        return took
+
+    def corrupt_hidden(self, now) -> bool:
+        """The screen keeps the last clean frame because the decoder hands out only corrupt ones (see decoder_frame)."""
+        return self._corrupt_since is not None and now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+
+    def decoder_frame(self, corrupt, now) -> tuple[bool, bool]:
+        """The player decoded a frame (FFmpeg's own «corrupt» mark): (hide it, ask the camera for a full frame now).
+
+        A corrupt frame without any gap the gate saw is a reference the decoder lost some other way (owner's drone
+        2026-12-10: grey haze at 0 % loss until a preset change): treated as damage, like a lost packet."""
+        if not corrupt:
+            if self._corrupt_since is not None:
+                if self.frozen_since is None:
+                    self.counts["frozenMs"] += self._corrupt_pause(now) * 1000
+                    self.thawed_at = now
+                self._corrupt_since = None
+            return False, False
+        ask = False
+        if self._corrupt_since is None:
+            self._corrupt_since = self._corrupt_counted = now
+            self.corrupt_runs += 1
+            if self.frozen_since is None:
+                self.counts["freezes"] += 1
+        if self._key_wanted is None:
+            # At once (also when a full frame came and the decoder still hands out corrupt ones); the gate asks
+            # again every KEY_ASK_S while it waits.
+            self._key_wanted, self._key_asked = now, now
+            ask = True
+        hide = now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+        if hide:
+            self.counts["hiddenFrames"] += 1
+        return hide, ask
+
     def window(self, now) -> dict:
         out = dict(self.counts)
         if self.frozen_since is not None:  # the running pause counts in its own second
             out["frozenMs"] += (now - self.frozen_since) * 1000
             self.frozen_since = now
+        elif self._corrupt_since is not None:
+            out["frozenMs"] += self._corrupt_pause(now) * 1000
         out["frozenMs"] = round(out["frozenMs"])
         out["frozen"] = self.frozen
         self._reset_window()
@@ -383,6 +437,7 @@ class FrameGate:
         self._join_until = now + JOIN_MAX_S
         self._key_wanted, self._key_asked = now, None
         self._clean = False
+        self._corrupt_since = None  # a new decoder: its own corrupt frames start their own pause
         if self.refresh_frames and self.frozen_since is None:
             self.frozen_since = now
             self.counts["freezes"] += 1
@@ -406,6 +461,10 @@ class FrameGate:
     @property
     def joining(self) -> bool:
         return self._join_until is not None
+
+    def key_wait_s(self, now) -> float:
+        """How long a whole key frame has been wanted (0 when none is)."""
+        return 0.0 if self._key_wanted is None else max(0.0, now - self._key_wanted)
 
     @property
     def wants_key(self) -> bool:
@@ -790,7 +849,27 @@ class RtpRelay:
     @property
     def frozen(self) -> bool:
         """The screen keeps the last clean frame now (a hidden broken frame, waiting for a key frame)."""
-        return self._gate.frozen
+        return self._gate.frozen or self._gate.corrupt_hidden(self._clock())
+
+    def key_wait_s(self) -> float:
+        """How long the picture has waited for a whole key frame (key_frame asks Waybeam more firmly after a while)."""
+        with self._lock:
+            return self._gate.key_wait_s(self._clock())
+
+    def decoder_frame(self, corrupt) -> bool:
+        """The main player decoded a frame; FFmpeg says whether it is «corrupt» (drawn over a lost reference). True:
+        never show it (the screen keeps the last clean frame). The first such frame asks the camera for a full frame
+        at once (DAMAGE listener), then the gate asks every KEY_ASK_S, as after a lost packet. Never raises."""
+        with self._lock:
+            hide, ask = self._gate.decoder_frame(bool(corrupt), self._clock())
+        if ask:
+            listener = DAMAGE["listener"]
+            if listener is not None:
+                try:
+                    listener(self)
+                except Exception:  # noqa: BLE001 - a key frame request never breaks the video
+                    pass
+        return hide
 
     def last_packet_age(self):
         """Seconds since the camera's last packet (None before the first); reads nothing else, resets nothing."""
@@ -803,7 +882,8 @@ class RtpRelay:
         gate = self._gate
         now = self._clock()
         recent = gate.thawed_at is not None and now - gate.thawed_at < recent_s
-        return gate.frozen, gate.frozen or recent
+        held = gate.frozen or gate.corrupt_hidden(now)
+        return held, held or recent
 
     def fec_window(self) -> dict:
         """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
