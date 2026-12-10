@@ -6,6 +6,8 @@ import QtPositioning
 
 // Satellite map (Esri World Imagery) for a flight window. Mouse wheel zooms, dragging pans.
 // Tiles are kept on this PC, so places already seen open without the internet.
+// Its look is the ⚙ of the «Мапа» tile (mapTiles): «Супутник» or «Схема», layers ticked over it (roads, names
+// and borders) and «Затемнення мапи»; the dimming darkens only the map's picture, never the drone, trail or marks.
 // The drone is drawn from its flight controller's GPS: an arrow along its heading, the trail it
 // flew (kept by the station: flightTrack) and its home point (can be hidden). Without a fresh position
 // the arrow stays where the drone was last seen, grey, with the seconds since. "Follow" keeps it in the middle (dragging the map turns
@@ -16,8 +18,12 @@ Item {
  property var telemetry: (typeof telemetryRuntime !== "undefined" && telemetryRuntime) ? telemetryRuntime.fields : ({})
  // The drone's position: the flight controller's GPS first; the Starlink dish's own position when
  // there is no GPS (Starlink stopped giving it in May 2026; it shows up by itself if it comes back).
- readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
+ // Without a GPS fix the flight controller's numbers are no place (often 0, 0: the map flew to the ocean, owner
+ // 2026-12-10): the drone is not drawn until the fix comes.
+ readonly property bool noFix: telemetry.connected === true && telemetry.gpsFix !== undefined && telemetry.gpsFix !== null && Number(telemetry.gpsFix) < 2
+ readonly property bool fcHasDrone: telemetry.connected === true && !noFix && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
                                     && telemetry.latitude !== null && telemetry.longitude !== null
+                                    && !(Number(telemetry.latitude) === 0 && Number(telemetry.longitude) === 0)
                                     // a stale position is the last known one: grey, where the trail ends
                                     && (telemetry.freshness || {}).latitude !== false && (telemetry.freshness || {}).longitude !== false
  readonly property var starlinkPosition: (typeof starlinkDish !== "undefined" && starlinkDish) ? starlinkDish.position : ({})
@@ -65,8 +71,9 @@ Item {
  }
  Connections { target: root.trackKnown ? flightTrack : null; function onTrailChanged() { root.syncTrail() } }
  Component.onCompleted: syncTrail()
+ // Also to the last known place (the drawn line may skip the last few metres of a long flight).
  readonly property var tailPath: {
-  if (!fcHasDrone || drawnCount === 0) return []
+  if (!(fcHasDrone || lastKnown) || drawnCount === 0) return []
   var last = trailLine.coordinateAt(drawnCount - 1)
   return [last, drone]
  }
@@ -125,16 +132,41 @@ Item {
   onTriggered: { saved.lat = map.center.latitude; saved.lon = map.center.longitude; saved.zoom = map.zoomLevel }
  }
 
- Plugin {
-  id: satellite
-  name: "osm"
-  // The station's own map server on this PC keeps every tile it once loaded and fills the area
-  // around the drone ahead of time; without it the map asks Esri directly.
-  PluginParameter { name: "osm.mapping.custom.host"; value: typeof mapTiles !== "undefined" && mapTiles ? mapTiles.url : "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x" }
-  PluginParameter { name: "osm.mapping.providersrepository.disabled"; value: true }
-  // A real folder path from the station (a file:// URL turned into a path breaks on Windows: "/C:/...").
-  PluginParameter { name: "osm.mapping.cache.directory"; value: typeof mapTilesDir !== "undefined" ? mapTilesDir : StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation).toString().replace("file://", "") + "/map-tiles" }
-  PluginParameter { name: "osm.useragent"; value: "FPV-Uhyliant-ground-station" }
+ // The station's own map server on this PC (mapTiles: every layer's address) keeps every tile it once loaded and
+ // fills the area around the drone ahead of time; without it the map asks Esri directly. Qt's own cache: a real
+ // folder path from the station (a file:// URL turned into a path breaks on Windows: "/C:/...").
+ // The map's look, the same in every open map window (the station keeps it in this map's own file).
+ readonly property bool lookKnown: typeof mapTiles !== "undefined" && mapTiles !== null
+ readonly property string baseMap: lookKnown ? mapTiles.baseMap : "imagery"
+ readonly property var layers: lookKnown ? mapTiles.layers : []
+ readonly property int dim: lookKnown ? mapTiles.dim : 0
+ readonly property var baseChoices: lookKnown ? mapTiles.baseChoices
+     : [{ key: "imagery", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x", cache: "" }]
+ readonly property var layerChoices: lookKnown ? mapTiles.layerChoices : []
+ readonly property string cacheRoot: typeof mapTilesDir !== "undefined" ? mapTilesDir : StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation).toString().replace("file://", "") + "/map-tiles"
+ // One picture layer of the map (the base or a layer over it): Qt's own map with its own tile cache, turned and
+ // zoomed exactly with the map the drone is drawn on; it takes no mouse.
+ component TileLayer: Map {
+  required property var choice
+  required property Map master  // the map the drone is drawn on (an inline component sees no ids of this file)
+  required property string cacheRoot
+  property bool base: false
+  objectName: "flightMapLayer_" + choice.key
+  anchors.fill: parent
+  enabled: false
+  color: base ? "#0b1420" : "transparent"
+  copyrightsVisible: false
+  plugin: Plugin {
+   name: "osm"
+   PluginParameter { name: "osm.mapping.custom.host"; value: choice.url }
+   PluginParameter { name: "osm.mapping.providersrepository.disabled"; value: true }
+   PluginParameter { name: "osm.mapping.cache.directory"; value: choice.cache === "" ? cacheRoot : cacheRoot + "/" + choice.cache }
+   PluginParameter { name: "osm.useragent"; value: "FPV-Uhyliant-ground-station" }
+  }
+  activeMapType: supportedMapTypes.length > 0 ? supportedMapTypes[supportedMapTypes.length - 1] : null
+  center: master.center
+  zoomLevel: master.zoomLevel
+  bearing: master.bearing
  }
 
  // Once a second the map follows the drone (the trail itself is kept by the station).
@@ -158,13 +190,48 @@ Item {
   anchors.fill: parent
   property alias map: map
   Component.onDestruction: { saved.lat = map.center.latitude; saved.lon = map.center.longitude; saved.zoom = map.zoomLevel }
+  // The base (only the chosen one is loaded), then the ticked layers in a fixed order, then the dimming.
+  Repeater {
+   model: root.baseChoices
+   delegate: Loader {
+    id: baseLoader
+    required property var modelData
+    anchors.fill: parent
+    active: root.baseMap === modelData.key
+    sourceComponent: Component { TileLayer { choice: baseLoader.modelData; master: map; cacheRoot: root.cacheRoot; base: true } }
+   }
+  }
+  Repeater {
+   model: root.layerChoices
+   delegate: Loader {
+    id: layerLoader
+    required property var modelData
+    anchors.fill: parent
+    active: root.layers.indexOf(modelData.key) >= 0
+    sourceComponent: Component { TileLayer { choice: layerLoader.modelData; master: map; cacheRoot: root.cacheRoot } }
+   }
+  }
+  Rectangle {
+   // «Затемнення мапи» (for night flights): over the map's picture, under the drone, its trail, home and marks.
+   objectName: "flightMapDim"
+   anchors.fill: parent
+   color: "black"
+   opacity: root.dim / 100
+   visible: root.dim > 0
+  }
+  // The map the drone, trail, home and marks are drawn on: no picture of its own (the layers above are it).
   Map {
    id: map
+   objectName: "flightMapItems"
    anchors.fill: parent
-   plugin: satellite
-   activeMapType: supportedMapTypes.length > 0 ? supportedMapTypes[supportedMapTypes.length - 1] : null
-   center: QtPositioning.coordinate(saved.lat, saved.lon)
-   zoomLevel: saved.zoom
+   plugin: Plugin { name: "itemsoverlay" }
+   color: "transparent"
+   // Never deeper than Esri has real pictures where the map looks (else its grey «Map data not yet available»).
+   maximumZoomLevel: root.lookKnown ? mapTiles.detailZoom : 19
+   // A view saved at 0, 0 (an older station followed a drone without a GPS fix there): the overview instead.
+   readonly property bool savedNowhere: Math.abs(saved.lat) < 1 && Math.abs(saved.lon) < 1
+   center: savedNowhere ? QtPositioning.coordinate(48.5, 31.2) : QtPositioning.coordinate(saved.lat, saved.lon)
+   zoomLevel: savedNowhere ? 6 : saved.zoom
    onCenterChanged: viewSave.restart()
    onZoomLevelChanged: viewSave.restart()
    bearing: saved.courseUp && root.hasDrone ? root.heading : 0
@@ -454,12 +521,14 @@ Item {
 
  Rectangle {
   objectName: "flightMapNoDrone"
-  visible: !root.hasDrone && !(typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading)
+  // No GPS fix: said always (also over the last known grey arrow), above the «Мапа навколо дрона» line.
+  readonly property bool loading: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
+  visible: root.noFix || (!root.hasDrone && !loading)
   anchors.horizontalCenter: parent.horizontalCenter
-  anchors.bottom: parent.bottom; anchors.bottomMargin: 18
+  anchors.bottom: parent.bottom; anchors.bottomMargin: loading ? 46 : 18
   width: noDrone.implicitWidth + 16; height: noDrone.implicitHeight + 8; radius: 6
   color: "#cc0b1420"
-  Text { id: noDrone; anchors.centerIn: parent; text: "Чекаю координати від польотника"; color: "#dddddd"; font.pixelSize: 11 }
+  Text { id: noDrone; anchors.centerIn: parent; text: root.noFix ? "GPS: немає фіксу — дрон з’явиться на мапі, щойно буде" : "Чекаю координати від польотника"; color: "#dddddd"; font.pixelSize: 11 }
  }
  Rectangle {
   objectName: "flightMapFromStarlink"
@@ -647,6 +716,6 @@ Item {
   anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: credit.implicitWidth + 8; height: credit.implicitHeight + 2
   color: "#99000000"
-  Text { id: credit; anchors.centerIn: parent; text: "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
+  Text { id: credit; anchors.centerIn: parent; text: root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
  }
 }

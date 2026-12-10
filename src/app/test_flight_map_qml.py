@@ -59,6 +59,9 @@ engine.rootContext().setContextProperty("mapMarks", marks)
 from flight_track import FlightTrackRuntime
 track = FlightTrackRuntime(tel, interval_ms=100)
 engine.rootContext().setContextProperty("flightTrack", track)
+from map_tiles import MapTilesRuntime
+tiles = MapTilesRuntime(pathlib.Path(tempfile.mkdtemp()), tel, serve=False, run_async=False, fetcher=lambda *a, **k: b"")
+engine.rootContext().setContextProperty("mapTiles", tiles)
 track.setActive(True)
 component = QQmlComponent(engine, QUrl.fromLocalFile(sys.argv[1]))
 item = component.create()
@@ -88,6 +91,15 @@ def pump(seconds):
 pump(0.3)
 assert not item.property("hasDrone")
 assert child("flightMapNoDrone").isVisible(), "the pilot is told the map waits for coordinates"
+# No GPS fix (indoors): the flight controller's 0, 0 is no place; the map stays and says why in one line.
+tel.set(connected=True, latitude=0, longitude=0, gpsFix=0)
+pump(0.5)
+assert not item.property("hasDrone") and item.property("noFix")
+assert child("flightMapNoDrone").isVisible()
+assert child("flightMapNoDrone").childItems()[0].property("text").startswith("GPS: ")
+assert abs(item.property("centerLatitude")) > 1, "the map did not fly to 0, 0"
+tel.set(connected=False)
+pump(0.2)
 
 tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90, homeLatitude=50.44, homeLongitude=30.52)
 pump(0.3)
@@ -203,7 +215,7 @@ tel.set(connected=False)
 pump(2.5)
 assert item.property("hasDrone") and item.property("lastKnown") and not item.property("fromStarlink")
 assert child("flightMapLostSeconds").isVisible() and item.property("lostSeconds") >= 2
-assert abs(item.property("trailLength") - 2) == 0, "the trail stays"
+assert item.property("trailLength") == 3, "the trail stays and still reaches the grey arrow"
 # Leaving the flight screen forgets it.
 track.setActive(False)
 pump(0.2)
@@ -218,6 +230,37 @@ assert child("flightMapFromStarlink").isVisible()
 tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90)
 pump(0.2)
 assert not item.property("fromStarlink"), "the flight controller's GPS comes first"
+# The map's look (the ⚙ of the «Мапа» tile): the base, layers ticked over it, the dimming under the drone.
+assert child("flightMapLayer_imagery") is not None and child("flightMapLayer_roads") is None
+assert not child("flightMapDim").isVisible()
+tiles.setLayer("roads", True)
+tiles.setLayer("places", True)
+pump(0.3)
+assert child("flightMapLayer_roads").isVisible() and child("flightMapLayer_places").isVisible()
+tiles.setBaseMap("streets")
+pump(0.3)
+assert child("flightMapLayer_streets") is not None and child("flightMapLayer_imagery") is None, "only the chosen base"
+assert child("flightMapLayer_roads") is not None, "the layers stay over the new base"
+tiles.setLayer("roads", False)
+tiles.setDim(50)
+pump(0.3)
+assert child("flightMapLayer_roads") is None and child("flightMapLayer_places") is not None
+dim = child("flightMapDim")
+assert dim.isVisible() and abs(dim.property("opacity") - 0.5) < 1e-6
+order = child("flightMapView").childItems()
+assert order.index(dim) < order.index(child("flightMapItems")), "the drone, trail and marks stay bright over the dimming"
+assert child("flightMapDrone").isVisible()
+assert child("flightMapCredit").childItems()[0].property("text").startswith("© Esri, HERE")
+# Never deeper than Esri has pictures where the map looks.
+tiles._detail = 17
+tiles.detailChanged.emit()
+item.zoomAt(5, QPointF(100, 100))
+pump(0.3)
+assert item.property("zoom") <= 17.001, item.property("zoom")
+tiles._detail = 15
+tiles.detailChanged.emit()
+pump(0.3)
+assert item.property("zoom") <= 15.001, ("a map already deeper pulls back", item.property("zoom"))
 print("ok")
 """
 

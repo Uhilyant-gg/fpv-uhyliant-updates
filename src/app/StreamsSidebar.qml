@@ -131,7 +131,8 @@ Rectangle {
   enabled: isZone || on || extraWindows.openCount < 3
   muted: isZone && !onCamera
   dot: isZone ? (root.zoneModel.active ? root.green : (on ? root.amber : "transparent")) : root.dotFor(source, source.slot)
-  settings: source.kind !== "map"
+  // The map's ⚙ (owner 2026-12-10): its look — the base, layers over it, the dimming.
+  settings: source.kind !== "map" || root.hasMapLook
   hint: isZone
         ? "Зона — збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
           + (onCamera ? "Клік або Z — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
@@ -139,12 +140,16 @@ Rectangle {
         : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
         + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
                             : (enabled ? "клік показує у вікні." : "вже відкрито три вікна."))
+          + (source.kind === "map" && root.hasMapLook ? " ⚙ — вигляд мапи: супутник чи схема, дороги, назви, затемнення." : "")
   onClicked: isZone ? (onCamera ? root.zoneModel.toggle() : settingsRequested())
                     : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
   onSettingsRequested: {
    if (isZone) {
     zonePopup.tileY = sourceTile.mapToItem(root, 0, 0).y
     zonePopup.open()
+   } else if (source.kind === "map") {
+    mapPopup.tileY = sourceTile.mapToItem(root, 0, 0).y
+    mapPopup.open()
    } else root.openStreamSettings(source)
   }
  }
@@ -323,6 +328,73 @@ Rectangle {
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
+  }
+ }
+
+ // The map's look (owner 2026-12-10): the base, what is drawn over it (each layer by itself), the dimming.
+ // Kept by the station; every open map window follows it at once.
+ readonly property bool hasMapLook: typeof mapTiles !== "undefined" && mapTiles !== null
+ Popup {
+  id: mapPopup
+  objectName: "mapPopup"
+  x: root.width + 6
+  property real tileY: 6
+  y: root.popupY(tileY, height)
+  margins: 6
+  padding: 12
+  width: 300
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+  contentItem: ColumnLayout {
+   spacing: 8
+   Text { text: "Мапа"; color: root.fg; font.pixelSize: 14; font.bold: true }
+   Text { text: "Основа"; color: root.fg; font.pixelSize: 12 }
+   RowLayout {
+    spacing: 6
+    Layout.fillWidth: true
+    Repeater {
+     model: root.hasMapLook ? mapTiles.baseChoices : []
+     Button {
+      required property var modelData
+      objectName: "mapBase_" + modelData.key
+      text: modelData.name
+      Layout.fillWidth: true
+      highlighted: mapTiles.baseMap === modelData.key
+      onClicked: mapTiles.setBaseMap(modelData.key)
+      HoverHint { text: modelData.hint; delay: 500 }
+     }
+    }
+   }
+   Text { text: "Що показати на мапі"; color: root.fg; font.pixelSize: 12 }
+   Repeater {
+    model: root.hasMapLook ? mapTiles.layerChoices : []
+    CheckBox {
+     required property var modelData
+     objectName: "mapLayer_" + modelData.key
+     palette.windowText: root.fg  // readable on the dark menu
+     text: modelData.name
+     checked: mapTiles.layers.indexOf(modelData.key) >= 0
+     onToggled: mapTiles.setLayer(modelData.key, checked)
+     Layout.fillWidth: true
+     HoverHint { text: modelData.hint; delay: 500 }
+    }
+   }
+   Text {
+    text: "Затемнення мапи: " + dimSlider.value + " %"
+    color: root.fg; font.pixelSize: 12
+    HoverHint { text: "Для польотів уночі: темнішає лише сама мапа, а дрон, його слід, дім і точки лишаються яскравими."; delay: 500 }
+   }
+   Slider {
+    id: dimSlider
+    objectName: "mapDim"
+    from: 0; to: 70; stepSize: 5; snapMode: Slider.SnapAlways
+    value: root.hasMapLook ? mapTiles.dim : 0
+    Layout.fillWidth: true
+    onMoved: mapTiles.setDim(value)
+   }
+   Text {
+    text: "Діє одразу в усіх вікнах мапи; станція це запам’ятовує. Мапи — Esri; те, що вже бачили, лишається на цьому ПК."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
   }
  }
 
