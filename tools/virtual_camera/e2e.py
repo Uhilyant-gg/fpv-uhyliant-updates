@@ -1079,6 +1079,8 @@ def run_ours(t, host):
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")
 
+    run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly)
+
     log("12а. Вимкнути й увімкнути: камера забула адресу станції і знайшла польотники на нових швидкостях")
     # Owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»: Betaflight now at 115200, the
     # MAVLink one at 57600; the camera finds both by itself at the next power-on, the station only reads it.
@@ -1275,6 +1277,74 @@ def run_ours_fc_scan(t, host, shell, login):
         scan.get("quick") == "1" and int(scan.get("ms") or 9999) < 1000,
         scan,
     )
+
+
+def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
+    """12в. The flight controller's receiver is CRSF on a second camera UART (owner 2026-12-10: «на польотнику режим
+    crsf, тож камера має автоматично це виявити і посилати сигнал crsf. на камері задіяно 2 порта»): the camera's scan
+    finds it by itself, the agent sends the channels there as CRSF RC_CHANNELS_PACKED, and they stop at failsafe."""
+    import camera_agent
+    import fc_link
+
+    log = t.log
+    log("12в. Приймач польотника — CRSF на другому порту камери: канали йдуть по CRSF")
+    agent.setEnabled(False)
+    t.admin.cmd("crsf увімк")
+    # As the owner's camera: its flight controller saved by an older scan (no «rc=» line) → one full scan.
+    with shell(host, *login) as session:
+        session.run("sed -i '/^rc=/d' /etc/uhfc.conf")
+    t.admin.cmd("перезавантажити")
+    scan, conf = scan_now(host, shell, login)
+    rc = {"port": "/dev/ttyS4", "baud": 420000, "protocol": "CRSF"}
+    t.check(
+        "камера сама знайшла CRSF-вхід польотника на ttyS4 (420000) і запам’ятала",
+        scan.get("rc") == "/dev/ttyS4 420000 CRSF" and "rc=/dev/ttyS4 420000 CRSF" in conf,
+        (scan, conf),
+    )
+    link = fc_link.scan_link(scan) or {}
+    t.check(
+        "станція: дані польотника — як були, канали — на CRSF-вхід",
+        link.get("port") == "/dev/ttyS3" and link.get("protocol") == "MSP" and link.get("rc") == rc,
+        link,
+    )
+    fc.link = link
+    agent._ensure()  # on the ground: the agent goes on with the receiver input in its config
+    t.wait(lambda: ask_status() and agent._fc_conf == camera_agent.fc_conf(link), 30, 0.5)
+    t.check("агент знає порт каналів ttyS4 (CRSF)", (agent._fc_conf or {}).get("rc") == rc, agent._fc_conf)
+    agent.setEnabled(True)
+    t.check("керування ввімкнено", agent.enabled, agent.message)
+    mavlink_before = t.admin.state()["fc"]["frames"]
+    fly(1.5)
+    st = t.admin.state()
+    t.check(
+        "кадри CRSF дійшли до польотника (≈50 за секунду, CRC вірний)",
+        st["crsf"]["frames"] > 20 and not st["crsf"]["badCrc"],
+        st["crsf"],
+    )
+    got = st["crsf"]["channels"][: len(actions.channels)]
+    t.check(
+        "польотник бачить ті самі мікросекунди, що з пульта",
+        len(got) == len(actions.channels) and all(abs(a - b) <= 1 for a, b in zip(got, actions.channels)),
+        (got, actions.channels),
+    )
+    t.check("у порт MAVLink канали не йшли", t.admin.state()["fc"]["frames"] == mavlink_before)
+    t.check("рядок керування: «через CRSF (ttyS4)»", "через CRSF (ttyS4)" in agent.text, agent.text)
+    t.check("камера: порт каналів на своїй швидкості", not agent._status.get("rcBad"), agent._status)
+    # The station's frames stop: the agent's failsafe (500 ms, «Тримати» its time more), then nothing goes, so the
+    # flight controller's own receiver failsafe takes over.
+    hold = agent._hold_s if agent.failsafe == "hold" else 0
+    time.sleep(0.5 + hold + 0.5)
+    before = t.admin.state()["crsf"]["frames"]
+    time.sleep(1.0)
+    ask_status()
+    t.check(
+        "зв’язок зник → кадри CRSF зупинились (failsafe приймача на польотнику)",
+        t.admin.state()["crsf"]["frames"] == before and agent._status.get("state") == "failsafe",
+        (t.admin.state()["crsf"], agent._status.get("state")),
+    )
+    agent.setEnabled(False)
+    t.admin.cmd("crsf вимк")
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
 
 
 def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder):

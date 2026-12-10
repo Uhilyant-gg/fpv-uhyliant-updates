@@ -323,11 +323,17 @@ class Obj:
 
 
 class Fc:
-    def __init__(self, protocol="MSP"):
+    def __init__(self, protocol="MSP", rc=None):
         self.protocol = protocol
+        self.rc = rc
 
     def _link(self):
-        return {"port": "/dev/ttyS2", "baud": 115200, "protocol": self.protocol} if self.protocol else {}
+        if not self.protocol:
+            return {}
+        link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": self.protocol}
+        if self.rc:
+            link["rc"] = dict(self.rc)
+        return link
 
 
 class Sock:
@@ -376,9 +382,9 @@ def test_station_refuses_unsafe_or_impossible(tmp_path):
     agent, *_ = make(tmp_path, via="joystick")
     agent.setEnabled(True)
     assert not agent.enabled and "скрипт" in agent.message
-    agent, *_ = make(tmp_path, protocol="CRSF")
+    agent, *_ = make(tmp_path, protocol="")
     agent.setEnabled(True)
-    assert not agent.enabled and "MSP або MAVLink" in agent.message
+    assert not agent.enabled and "MSP, MAVLink або CRSF" in agent.message
 
 
 def test_station_switches_control_without_restarting_the_agent(tmp_path):
@@ -586,6 +592,7 @@ def test_status_parse_roundtrip():
         "metricsOk": True,
         "encoderBridge": False,
         "switchable": False,
+        "rcBad": False,
         "holdLive": False,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
@@ -598,6 +605,7 @@ def test_status_parse_roundtrip():
             "speedBad": False,
             "openFailed": False,
             "protocol": "",
+            "rcCrsf": False,
             "bytes": 0,
             "packets": 0,
             "asks": 0,
@@ -2326,6 +2334,219 @@ def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
         == "Керування не ввімкнулось: процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
     )
     assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+
+
+# --- CRSF: the channels on the flight controller's receiver input (owner 2026-12-10: «на польотнику режим crsf, тож
+# камера має автоматично це виявити і посилати сигнал crsf. на камері задіяно 2 порта») ---------------------------
+RC_CRSF = {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}
+
+
+def crsf_crc8(data: bytes) -> int:
+    c = 0
+    for a in data:
+        c ^= a
+        for _ in range(8):
+            c = ((c << 1) ^ 0xD5) & 0xFF if c & 0x80 else (c << 1) & 0xFF
+    return c
+
+
+def crsf_channels(data: bytes) -> list[list[int]]:
+    """Every RC_CHANNELS_PACKED frame in the bytes, as 16 raw 11-bit values; anything else fails the test."""
+    frames, i = [], 0
+    while i < len(data):
+        assert data[i] == 0xC8 and data[i + 1] == 24 and data[i + 2] == 0x16, data[i : i + 26].hex()
+        frame = data[i : i + 26]
+        assert crsf_crc8(frame[2:25]) == frame[25], "CRC-8 DVB-S2 over type + payload"
+        acc = int.from_bytes(frame[3:25], "little")
+        frames.append([(acc >> (11 * k)) & 0x7FF for k in range(16)])
+        i += 26
+    return frames
+
+
+def betaflight_us(value: int) -> float:
+    """What Betaflight makes of a CRSF value (rx/crsf.c: 0.62477120195241 · value + 881)."""
+    return 0.62477120195241 * value + 881
+
+
+def start_crsf(tmp_path, binary, failsafe="stop", control=True, switchable=False):
+    telemetry, receiver = tmp_path / "uart-msp", tmp_path / "uart-crsf"
+    telemetry.write_bytes(b"")
+    receiver.write_bytes(b"")
+    port = free_port()
+    link = {
+        "port": str(telemetry),
+        "baud": 115200,
+        "protocol": "MSP",
+        "rc": {"port": str(receiver), "baud": 420000, "protocol": "CRSF"},
+    }
+    conf = ca.config_text(link, KEY, failsafe, [], control=control, switchable=switchable, hold_ms=1000)
+    (tmp_path / "conf").write_text(conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}"))
+    proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    return proc, sock, ("127.0.0.1", port), telemetry, receiver
+
+
+def test_the_crsf_frame_matches_known_vectors(tmp_path, agent_binary):
+    """All 16 channels in the middle = the CRSF spec's well-known frame; the ends and the clamping."""
+    proc, sock, addr, telemetry, receiver = start_crsf(tmp_path, agent_binary)
+    try:
+        sock.sendto(ca.build_frame(1, [1500] * 16, KEY), addr)
+        time.sleep(0.1)
+        first = receiver.read_bytes()[:26]
+        assert first.hex() == "c81816e0031ff8c0073ef0810f7ce0031ff8c0073ef0810f7cad"
+        sock.sendto(ca.build_frame(2, [1000, 2000, 1500, 1234, 988, 2012, 900, 2100], KEY), addr)
+        time.sleep(0.1)
+    finally:
+        proc.kill()
+    last = receiver.read_bytes()[-26:]
+    assert last.hex() == "c81816c00038f86cd48a89b362e2e0031ff8c0073ef0810f7c8c"
+    values = crsf_channels(last)[0]
+    assert values[:8] == [192, 1792, 992, 566, 173, 1811, 172, 1811], "the ends kept to CRSF's 172…1811"
+    assert values[8:] == [992] * 8, "channels the station did not send stay in the middle"
+    # The flight controller reads the same µs as over MSP (to its own rounding).
+    for us, value in zip([1000, 2000, 1500, 1234], values):
+        assert abs(betaflight_us(value) - us) <= 1.5, (us, value)
+    assert telemetry.read_bytes() == b"", "nothing goes to the telemetry port (no MSP_SET_RAW_RC beside CRSF)"
+
+
+def test_crsf_channels_go_to_the_receiver_port_then_stop_at_failsafe(tmp_path, agent_binary):
+    proc, sock, addr, telemetry, receiver = start_crsf(tmp_path, agent_binary)
+    try:
+        st = status(sock, addr, 1)
+        assert st["fc"]["rcCrsf"] and not st["rcBad"]
+        assert receiver.read_bytes() == b"", "nothing on the wire before the station sends"
+        channels = [1500, 1600, 1000, 1400, 1000, 1500, 1500, 1500]
+        for seq in range(2, 22):
+            sock.sendto(ca.build_frame(seq, channels, KEY), addr)
+            time.sleep(0.02)
+        assert status(sock, addr, 22)["state"] == "active"
+        frames = crsf_channels(receiver.read_bytes())
+        assert len(frames) >= 15, "≈50 a second"
+        assert all(abs(betaflight_us(v) - us) <= 1.5 for v, us in zip(frames[-1], channels)), frames[-1]
+        time.sleep(0.8)
+        assert status(sock, addr, 23)["state"] == "failsafe"
+        size = len(receiver.read_bytes())
+        time.sleep(0.3)
+        assert len(receiver.read_bytes()) == size, "«Без сигналу»: nothing is sent, the receiver's failsafe on the FC"
+        assert telemetry.read_bytes() == b""
+    finally:
+        proc.kill()
+
+
+def test_crsf_hold_keeps_the_last_frame_then_stops(tmp_path, agent_binary):
+    proc, sock, addr, _telemetry, receiver = start_crsf(tmp_path, agent_binary, failsafe="hold")
+    try:
+        sock.sendto(ca.build_frame(1, [1600] * 4, KEY), addr)
+        time.sleep(0.8)
+        assert status(sock, addr, 2)["state"] == "hold"
+        assert crsf_channels(receiver.read_bytes())[-1][:4] == [1152] * 4
+        time.sleep(1.0)
+        assert status(sock, addr, 3)["state"] == "failsafe"
+        size = len(receiver.read_bytes())
+        time.sleep(0.2)
+        assert len(receiver.read_bytes()) == size
+    finally:
+        proc.kill()
+
+
+def test_crsf_control_is_switched_by_the_status_request(tmp_path, agent_binary):
+    proc, sock, addr, _telemetry, receiver = start_crsf(tmp_path, agent_binary, control=False, switchable=True)
+
+    def ask(seq, on):
+        sock.sendto(ca.build_status_request(seq, 0, KEY, control=on), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    try:
+        assert ask(1, False)["switchable"]
+        sock.sendto(ca.build_frame(2, [1700] * 4, KEY), addr)
+        time.sleep(0.1)
+        assert receiver.read_bytes() == b"", "off: nothing to the receiver input"
+        assert ask(3, True)["control"]
+        for seq in range(4, 9):
+            sock.sendto(ca.build_frame(seq, [1600] * 4, KEY), addr)
+            time.sleep(0.02)
+        assert crsf_channels(receiver.read_bytes())[-1][:4] == [1152] * 4
+    finally:
+        proc.kill()
+
+
+def test_a_receiver_port_at_another_speed_gets_nothing(tmp_path, agent_binary):
+    """The scan set 420000 and holds it; the agent never sets a speed: a port at another one gets no garbage."""
+    master, slave, path = open_pty()  # a pseudo-terminal at its default speed, not 420000
+    port = free_port()
+    link = {"port": str(tmp_path / "msp"), "baud": 115200, "protocol": "MSP", "rc": {**RC_CRSF, "port": path}}
+    (tmp_path / "msp").write_bytes(b"")
+    conf = ca.config_text(link, KEY, "stop", [], control=True)
+    (tmp_path / "conf").write_text(conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}"))
+    proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    addr = ("127.0.0.1", port)
+    try:
+        for seq in range(1, 6):
+            sock.sendto(ca.build_frame(seq, [1600] * 4, KEY), addr)
+            time.sleep(0.02)
+        st = status(sock, addr, 6)
+        assert st["rcBad"], "the station is told"
+        assert read_all(master) == b""
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
+
+
+def test_the_config_names_the_receiver_input_and_control_is_possible_with_crsf():
+    link = {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "rc": RC_CRSF}
+    conf = ca.config_text(link, KEY, "stop", [], control=False, switchable=True)
+    assert "port=/dev/ttyS3\nbaud=115200\nprotocol=msp\n" in conf
+    assert "rc_port=/dev/ttyS2\nrc_baud=420000\nrc_protocol=crsf\n" in conf and "control=2" in conf
+    only = ca.config_text({"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}, KEY, "stop", [], switchable=True)
+    assert "protocol=crsf" in only and "control=1" in only and "rc_port" not in only, "a CRSF-only FC: the same port"
+    assert ca.rc_route(link) == "CRSF (ttyS2)"
+    assert ca.rc_route({"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP"}) == "MSP (ttyS3)"
+    assert ca.fc_conf({**link, "rc": {**RC_CRSF, "port": "/dev/ttyS2 key=0"}}) == {
+        "port": "/dev/ttyS3",
+        "baud": 115200,
+        "protocol": "MSP",
+    }, "one path on one line only"
+    start = ca.start_command(link)
+    assert "ttyS3" in start and "ttyS2" not in start, "the receiver port's speed is never set by the station"
+
+
+RC_OTHER = {"port": "/dev/ttyS3", "baud": 420000, "protocol": "CRSF"}  # beside the stub's MSP on ttyS2
+
+
+def test_the_control_line_says_crsf_and_the_msp_hint_only_for_msp(tmp_path):
+    agent, _shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._fc_link.rc = RC_OTHER
+    agent._fc_link.protocol = "MSP"
+    agent._enabled = True
+    agent._status = {"state": "active"}
+    agent._status_at = time.monotonic()
+    assert "керування йде · через CRSF (ttyS3)" in agent.text
+    telemetry.telemetry = {"armed": False, "rcChannels": [1000] * 4}
+    agent._sent = [1500, 1600, 1800, 1400]
+    assert agent.takes is False
+    assert "MSP RX" not in agent.fixHint and "CRSF" in agent.fixHint and "ttyS3" in agent.fixHint
+    agent._fc_link.rc = None
+    assert "MSP RX input" in agent.fixHint
+    agent._status = {"state": "active", "rcBad": True}
+    agent._fc_link.rc = RC_OTHER
+    assert "порт ttyS3 не на швидкості 420000" in agent.text
+
+
+def test_control_switches_on_with_a_crsf_receiver_port(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    agent._fc_link.rc = RC_OTHER
+    agent.setEnabled(True)
+    conf = shell.files[ca.CONF][0].decode()
+    assert agent.enabled and "rc_port=/dev/ttyS3" in conf and "rc_protocol=crsf" in conf
+    agent, *_ = make(tmp_path, protocol="CRSF")  # a CRSF-only flight controller: the channels on the same port
+    agent.setEnabled(True)
+    assert agent.enabled
 
 
 def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_never_a_steering_one_replaced(

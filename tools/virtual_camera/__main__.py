@@ -51,6 +51,7 @@ HELP = """Команди:
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
   польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
   betaflight швидкість 115200  швидкість тихого Betaflight на ttyS3
+  crsf увімк | вимк            вхід приймача CRSF того ж Betaflight на ttyS4 (420000): телеметрія + канали від агента
   команда <shell>              виконати команду на камері (як по SSH)
   ipv6 <адреса> | вимк         публічна IPv6-адреса камери (SSH і агент відповідають і там)
   журнал                       останні дії станції на камері
@@ -153,6 +154,13 @@ def command(camera, line: str) -> str:
             return "Швидкості: " + ", ".join(map(str, fakefc.SPEEDS))
         camera.betaflight.line.set_baud(baud)
         return f"Betaflight на ttyS3 тепер на {baud} (камера знайде його при наступному ввімкненні)."
+    if head in ("crsf", "црсф") and len(words) > 1:
+        camera.crsf.on = words[1] not in ("вимк", "off")
+        return (
+            "CRSF-вхід польотника на ttyS4 (420000) "
+            + ("увімкнено" if camera.crsf.on else "вимкнено")
+            + " — камера знайде його при наступному ввімкненні."
+        )
     if head == "ipv6":
         address = words[1] if len(words) > 1 and words[1] not in ("вимк", "off") else ""
         return "IPv6 камери: " + (camera.set_ipv6(address) or "немає")
