@@ -919,7 +919,7 @@ Item {
            readonly property color tone: theme.bad
            background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(updateButton.tone, 1.1) : updateButton.tone }
            contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           HoverHint { text: updateButton.pinned ? "Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈3 хв, лише на землі, без пропелерів)." : "" }
+           HoverHint { text: updateButton.pinned ? "Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
           }
           Button {
            objectName: "cameraSettings"

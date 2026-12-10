@@ -87,7 +87,7 @@ now3[0] = 20.0
 reflash3.finish(state="done", text="Камеру прошито")
 now3[0] = 47.0; add3._second(); settle()
 assert not find(root, "cameraAddProgress")[0].property("visible")
-assert find(root, "cameraAddText")[0].property("text") == "Камера перезапускається з новою прошивкою · 27 с"
+assert find(root, "cameraAddText")[0].property("text") == "Камера записує прошивку й перезапускається · 27 с"
 print("ok")
 """
 

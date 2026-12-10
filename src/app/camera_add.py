@@ -24,7 +24,7 @@ asks to reset it on its page (or the adapter), and goes on by itself.
 
 «Оновити» (owner, 2026-12-07 «Б»): a camera of ours (flashed by this station or its group) on an OLDER build of the
 pinned family stays on the home screen with «Є нова прошивка · Оновити»; one press opens this window for it with ONE
-question (what happens, ~3 min, props off), then the same network flash with the pinned build of the SAME family (the
+question (what happens, ~5 min, props off), then the same network flash with the pinned build of the SAME family (the
 token, the station's mark, «Підготовка» afterwards); the camera never leaves the home screen. Only on the ground,
 never by itself.
 
@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
@@ -52,12 +53,17 @@ STEPS = (
 QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Продовжити?"
 QUESTION_ADAPTER = "Камеру буде прошито прошивкою Uhiles з нуля, все на ній зітреться. Продовжити?"
 PLATFORM = "ssc30kq"
-WAIT_S = 360.0  # after a flash: the camera writes it (1–3 min) and boots again
+WAIT_S = 420.0  # after a flash: the camera writes it and boots again (owner's SSC30KQ, 2026-12-10: ~4 min)
 CHECK_S = 90.0  # the first look at the camera
 TICK_MS = 3000
 CLOCK_MS = 1000  # the seconds in «Камера перезапускається · N с» move on so often
-REFIND_AFTER_S = 40.0  # after a flash: the camera is looked for elsewhere when its address does not answer
+REFIND_AFTER_S = 40.0  # after a flash: the camera is looked for elsewhere (quietly) when its address does not answer
 REFIND_EVERY_S = 15.0
+# The usual time from the flash's hand-off to the camera answering again (owner's update 2026-12-10: ~4 min: SSH goes
+# at sysupgrade's RAM hand-off, the writing goes on, then the boot). Only after it the window says the camera is late
+# and that it is looked for elsewhere; before, the search runs without alarming anyone.
+REBOOT_EXPECT_S = 240.0
+LOG_LINES = 200  # camera-updates.log keeps the newest lines only
 RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
 
 TEXT = {
@@ -81,16 +87,27 @@ TEXT = {
 }
 # After the flash (owner, 2026-12-08: «потрібно відображати реальні дії камери»): what happens, with the seconds.
 AFTER = {
-    "boot": "Камера перезапускається з новою прошивкою · {s} с",
+    "boot": "Камера записує прошивку й перезапускається · {s} с",
     "silent": "Камера ще не відповідає за адресою {host} · {s} с",
-    "refind": "Шукаю камеру в мережах цього ПК і за іменем {mdns} · {s} с",
     "found": "Камеру знайдено за адресою {host}",
     "check": "Перевіряю прошивку{label} і готую камеру: пароль, агент, сторож, ID · {s} с",
 }
 DETAIL = {
-    "boot": "Зазвичай це 30–90 с. Не вимикайте живлення камери.",
-    "refind": "Після прошивки роутер міг дати камері іншу адресу: станція впізнає її за міткою, записаною перед "
-    "прошивкою.",
+    "boot": "Зазвичай це 1–4 хв. Не вимикайте живлення камери.",
+    "refind": "Шукаю її в мережах цього ПК і за іменем {mdns}: роутер міг дати їй іншу адресу, станція впізнає її за "
+    "міткою, записаною перед прошивкою.",
+    "wait": "Станція чекає, поки вона відповість. Перевірте живлення камери й мережу.",
+}
+# What camera-updates.log says for each step (the developer reads it on the owner's PC: how long each one took).
+STEP_LOG = {
+    "flash": "запис почато",
+    "flashed": "камера пішла на перезапуск",
+    "offline": "не відповідає",
+    "failed": "не відповідає",
+    "elsewhere": "шукаю за іншою адресою",
+    "checked": "відповіла",
+    "video": "перевірка відео",
+    "done": "готово",
 }
 FAIL = {
     "unreachable": "Камера не відповідає. Перевірте живлення й мережу.",
@@ -110,13 +127,15 @@ LOGIN = {
 }
 UPDATE_QUESTION = "Оновити прошивку камери до {label}?"
 UPDATE_TEXT = (
-    "Станція сама запише нову прошивку по мережі й підготує камеру знову (≈3 хв). Камера перезапуститься, налаштування "
+    "Станція сама запише нову прошивку по мережі й підготує камеру знову (≈5 хв). Камера перезапуститься, налаштування "
     "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
 )
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
-UPDATE_WAIT_S = 240.0  # after the update's flash: back and prepared within ~4 min, else said with one action
+# After the update's flash: back and prepared within 7 min, else said with one action (the owner's camera needed ~4 min
+# on 2026-12-10, so the old 4 min nearly said «не повернулась» about a camera that was fine).
+UPDATE_WAIT_S = 420.0
 NOT_BACK = (
-    "Камера не повернулась після оновлення за 4 хв. Перевірте живлення камери й мережу — станція шукає її й на інших "
+    "Камера не повернулась після оновлення за 7 хв. Перевірте живлення камери й мережу — станція шукає її й на інших "
     "адресах."
 )
 ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
@@ -145,8 +164,13 @@ class CameraAdd(QObject):
         copy_text=None,
         run_async=True,
         on_ours=None,
+        log_path=None,
     ):
         super().__init__()
+        self._log_path = log_path  # DATA/camera-updates.log: one line per flash, the seconds of each step
+        self._timeline = []  # [(seconds since the flash started, step)]
+        self._timeline_at = 0.0
+        self._logged_state = ""
         # «Наша (тестова)» chosen: the group's WireGuard hub is set up meanwhile (one «Так» from Windows, the person
         # is at the PC now), so the camera can fly over the internet once it is added (wireguard_hub).
         self._on_ours = on_ours
@@ -266,7 +290,11 @@ class CameraAdd(QObject):
         if self._phase == "reboot":
             if self._found_host:
                 return ""
-            return DETAIL["refind" if self._looking or self._seconds_since_flash() >= REFIND_AFTER_S else "boot"]
+            if self._seconds_since_flash() < REBOOT_EXPECT_S:
+                return DETAIL["boot"]
+            if self._refind is not None and (self._looking or self._token()):
+                return DETAIL["refind"].format(mdns=camera_refind.MDNS_NAMES[0])
+            return DETAIL["wait"]
         if self._phase in ("prepare", "video") and self._flashed and self._found_host:
             return AFTER["found"].format(host=self._found_host)
         return ""
@@ -285,7 +313,8 @@ class CameraAdd(QObject):
         return max(0, int(self._clock() - self._flashed_at)) if self._flashed else 0
 
     def _after(self) -> str:
-        """After the flash: «перезапускається · N с» → «шукаю…» → «знайдено за адресою X» → «перевіряю прошивку»."""
+        """After the flash: «записує й перезапускається · N с» (the usual time, the search runs quietly) → «ще не
+        відповідає за адресою X» → «знайдено за адресою X» → «перевіряю прошивку»."""
         if not self._flashed or self._phase not in ("reboot", "prepare"):
             return ""
         seconds = self._seconds_since_flash()
@@ -294,9 +323,7 @@ class CameraAdd(QObject):
             return AFTER["check"].format(label=label, s=seconds)
         if self._found_host:
             return AFTER["found"].format(host=self._found_host)
-        if self._looking:
-            return AFTER["refind"].format(mdns=camera_refind.MDNS_NAMES[0], s=seconds)
-        if seconds >= REFIND_AFTER_S and self._host:
+        if seconds >= REBOOT_EXPECT_S and self._host:
             return AFTER["silent"].format(host=self._host, s=seconds)
         return AFTER["boot"].format(s=seconds)
 
@@ -577,12 +604,44 @@ class CameraAdd(QObject):
 
     def _set(self, phase):
         self._phase = phase
+        if phase == "done":
+            self._note("done")
+            self._write_timeline("")
         self.changed.emit()
 
     def _fail(self, step, reason, action):
         self._failed_at, self._reason, self._action = step, reason, action
         self._give_back()
+        self._write_timeline(reason)
         self._set("failed")
+
+    # --- how long each step took (camera-updates.log, read by the developer) -----------------------------
+    def _note(self, step):
+        if self._timeline and step != self._timeline[-1][1]:
+            self._timeline.append((max(0, int(self._clock() - self._timeline_at)), step))
+
+    def _note_state(self):
+        """camera_prepare's answers while the window waits for the flashed camera: each change once."""
+        state = str((self._prepare.states or {}).get(self._id, "") or "")
+        if state != self._logged_state and state in STEP_LOG and self._phase in ("reboot", "prepare", "video"):
+            self._logged_state = state
+            self._note(state)
+
+    def _write_timeline(self, failure):
+        timeline, self._timeline = self._timeline, []
+        if not timeline or self._log_path is None:
+            return
+        what = f"оновлення до {self._update_label}" if self._updating else "прошивка з нуля"
+        steps = " · ".join(f"{s} с {STEP_LOG.get(k, k)}" for s, k in timeline)
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {self._id} {self._host} {what}: {steps}"
+        if failure:
+            line += f" · {timeline[-1][0]} с НЕ ВДАЛОСЬ: {failure}"
+        try:
+            path = Path(self._log_path)
+            old = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+            path.write_text("\n".join((old + [line])[-LOG_LINES:]) + "\n", encoding="utf-8")
+        except OSError:
+            pass  # only a measurement: the window goes on
 
     def _give_back(self):
         """Back to «Пристрої» with «Додати»: nothing half-added stays on the home screen. A camera being updated
@@ -596,6 +655,7 @@ class CameraAdd(QObject):
     def _flash(self):
         self._flashed = False
         self._found_host = ""
+        self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
         self._set("flash")
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
             self._reflash.start(self._id, True)
@@ -621,10 +681,14 @@ class CameraAdd(QObject):
             if self._phase == "reboot" and self._flashed and not self._found_host:
                 self._found_host = str(self._item().get("host") or self._host)  # answered where it was
             if self._phase in ("check", "reboot", "prepare"):
+                if self._flashed:
+                    self._note("checked")
                 self._set("prepare")
                 if not self._updating:
                     self._devices.set_onboarding(self._id, "adding")
         elif what == "video":
+            if self._flashed:
+                self._note("video")
             self._set("video")
 
     @Slot()
@@ -653,6 +717,7 @@ class CameraAdd(QObject):
             return
         if self._prepare.busy_with(self._id) or self._reflash.busy(self._id):
             return
+        self._note_state()
         if self._phase == "reboot" and self._flashed and self._should_refind():
             self._look("refind", "")
         if self._phase == "check":
@@ -695,6 +760,7 @@ class CameraAdd(QObject):
             job = self._reflash.stateFor(self._id) or {}
             if job.get("state") == "done":
                 self._flashed = True
+                self._note("flashed")
                 self._prepare_now()
             elif job.get("state") == "failed":
                 if job.get("adapter"):

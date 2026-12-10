@@ -491,6 +491,44 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     assert add.phase == "done" and "Прошивку оновлено до Uhiles v0.2.1" in add.text
 
 
+def test_an_update_writes_its_timeline_with_the_seconds_of_each_step(tmp_path):
+    # The owner's update (2026-12-10) took ~4 min after the flash: which step took how long is measured from now on.
+    log = tmp_path / "camera-updates.log"
+    now = [0.0]
+    devices, reflash = Devices(), Reflash()
+    prepare = UpdatePrepare({"family": "uhyliant", "label": "Uhiles v0.2.1", "to": "0.2.1-x"}, False)
+    devices.items[0].update(onboardingState="ready", openipcIdentity={"prepared": {"v": 3}})
+    add = camera_add.CameraAdd(devices, prepare, reflash, clock=lambda: now[0], timer=False, log_path=log)
+    add.update("c1")
+    now[0] = 5.0
+    add.confirm()
+    now[0] = 80.0
+    reflash.finish(state="done", text="Камеру прошито")
+    now[0] = 90.0
+    prepare.say("c1", "offline")
+    add.tick()
+    now[0] = 200.0
+    prepare.progress.emit("c1", "checked")
+    now[0] = 205.0
+    prepare.progress.emit("c1", "video")
+    now[0] = 210.0
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "done"
+    line = log.read_text(encoding="utf-8").strip()
+    assert "оновлення до Uhiles v0.2.1" in line and "c1" in line
+    for part in (
+        "0 с запис почато",
+        "75 с камера пішла на перезапуск",
+        "85 с не відповідає",
+        "195 с відповіла",
+        "200 с перевірка відео",
+        "205 с готово",
+    ):
+        assert part in line, part
+    assert len(line.splitlines()) == 1
+
+
 def test_update_never_starts_while_the_drone_may_fly():
     add, devices, prepare, reflash, now = make_update(armed=True)
     add.update("c1")
@@ -560,10 +598,14 @@ def test_after_the_flash_the_seconds_go_on_then_found_then_checked():
     now[0] = 10.0
     reflash.finish(state="done", text="Камеру прошито")
     now[0] = 35.0
-    assert add.phase == "reboot" and add.text == "Камера перезапускається з новою прошивкою · 25 с"
-    assert "30–90 с" in add.detail and add.percent == -1
+    assert add.phase == "reboot" and add.text == "Камера записує прошивку й перезапускається · 25 с"
+    assert "1–4 хв" in add.detail and add.percent == -1
     now[0] = 10.0 + camera_add.REFIND_AFTER_S + 5
-    assert add.text.startswith("Камера ще не відповідає за адресою 192.168.1.10 · 45 с")
+    assert add.text == "Камера записує прошивку й перезапускається · 45 с", "still within the usual time: no alarm"
+    now[0] = 10.0 + camera_add.REBOOT_EXPECT_S + 5
+    assert add.text.startswith(
+        f"Камера ще не відповідає за адресою 192.168.1.10 · {int(camera_add.REBOOT_EXPECT_S) + 5} с"
+    )
     prepare.progress.emit("c1", "checked")
     assert add.phase == "prepare" and add.text.startswith("Перевіряю прошивку Uhiles v0.2.1 і готую камеру")
     assert add.detail == "Камеру знайдено за адресою 192.168.1.10"
@@ -584,9 +626,13 @@ def test_the_camera_looked_for_elsewhere_says_so_and_where_it_was_found():
     reflash.finish(state="done")
     prepare.say("c1", "failed")
     add._looking = True
-    assert "Шукаю камеру в мережах цього ПК" in add.text and "ssc30kq-imx335.local" in add.text
-    add._looking = False
     now[0] = camera_add.REFIND_AFTER_S + 1
+    # Looked for quietly while the camera usually still writes and boots (owner's camera, 2026-12-10: ~4 min).
+    assert add.text.startswith("Камера записує прошивку й перезапускається") and "Шукаю" not in add.detail
+    now[0] = camera_add.REBOOT_EXPECT_S + 1
+    assert add.text.startswith("Камера ще не відповідає за адресою 192.168.1.10")
+    assert "Шукаю її в мережах цього ПК" in add.detail and "ssc30kq-imx335.local" in add.detail
+    add._looking = False
     found.update(host="192.168.0.2", setup=False)
     read["192.168.0.2"] = {"state": "ok", "token": "00112233aabbccdd"}
     add.tick()
