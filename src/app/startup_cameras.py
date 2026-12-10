@@ -532,6 +532,11 @@ def build(rt):
     camera_zone.trackingChanged.connect(_zone_mode)
     _zone_mode()
     camera_zone.changed.connect(lambda: zone_runtime.set_mask(camera_zone.window if camera_zone.showing else None))
+    from target_look import TargetLook
+
+    # «Захват цілі» on/off and the held target's box look (owner 2026-12-11): the pilot's, kept station-wide.
+    target_look = TargetLook(ACCOUNT_DATA / 'target-look.json')
+    target_look.released.connect(lambda: camera_zone.clearTarget() if camera_zone.hasTarget else None)
     from camera_picture import CameraPicture
 
     # «Картинка» of an Uhiles camera (owner, 2026-12-09): brightness … WDR, kept per camera, applied live and again
@@ -567,6 +572,7 @@ def build(rt):
         camera_night,
         camera_pip,
         camera_zone,
+        target_look,
         camera_picture,
         camera_gain,
         radio_setup,
