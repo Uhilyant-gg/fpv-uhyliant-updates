@@ -144,7 +144,13 @@ def test_found_mavlink_is_brought_to_the_station_over_ssh(tmp_path, monkeypatch)
     assert again.text == "MAVLink · порт ttyS2 · 115200 · ArduPilot", "remembered for this camera"
 
 
-def test_no_search_while_armed_and_manual_settings(tmp_path):
+def set_found(rt, port, baud, protocol, device="cam"):
+    """What the camera's scan (or the station's search) found, as the station keeps it."""
+    found = {"port": port, "baud": baud, "protocol": protocol}
+    rt._store[device] = {**rt._store.get(device, {}), "found": found, "scanAbsent": time.time()}
+
+
+def test_no_search_while_armed_and_a_found_link_is_used(tmp_path):
     calls = []
     armed = [True]
 
@@ -157,9 +163,10 @@ def test_no_search_while_armed_and_manual_settings(tmp_path):
     )
     rt.setActive(True)
     assert calls == [], "listening on the ports only while the drone is not armed"
-    rt.setManual("/dev/ttyS2", 57600, "MAVLink")
-    assert calls, "set by hand: no search needed, the data is brought at once"
-    assert rt.manual == {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink"}
+    set_found(rt, "/dev/ttyS2", 57600, "MAVLink")
+    rt._restart()
+    assert calls, "found: no search needed, the data is brought at once"
+    assert not hasattr(rt, "setManual"), "no port by hand (owner 2026-12-10)"
 
 
 def test_msp_answers_reach_the_msp_reader_and_questions_are_asked(tmp_path):
@@ -168,21 +175,23 @@ def test_msp_answers_reach_the_msp_reader_and_questions_are_asked(tmp_path):
     rt = fl.FcLinkRuntime(
         Devices(), Connections(), lambda h: Shell(Session(), channel), tmp_path / "fc.json", msp=msp, run_async=False
     )
-    rt.setManual("/dev/ttyS2", 115200, "MSP")
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
     rt.setActive(True)
     assert msp.telemetry["link"]["fcVariant"] == "INAV"
 
 
 def test_one_camera_from_its_settings_on_the_home_screen(tmp_path):
-    """«Менше кнопок» (owner, 2026-12-05): «Задати порт вручну…» and «Перевірити UART» moved to the camera's ⚙,
-    shown only while the station found no flight controller for that camera."""
+    """«Задати порт вручну…» and «Перевірити UART» are gone (owner 2026-12-10): the camera finds its flight controller
+    itself; an old port set by hand is read and ignored; an image without the scanner is told to update."""
     rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False)
     assert rt.hasFcFor("other") is False
-    rt.setManualFor("other", "/dev/ttyS2", 115200, "MSP")
-    assert rt.hasFcFor("other") is True and rt.manualFor("other")["protocol"] == "MSP"
-    assert rt.manual == {}, "the flying camera's settings are its own"
-    rt.setManualFor("other", "", 0, "")
-    assert rt.hasFcFor("other") is False
+    rt._store["other"] = {"manual": {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}}
+    assert rt.hasFcFor("other") is False and rt._link("other") == {}, "an old port by hand: ignored"
+    for gone in ("setManualFor", "manualFor", "portsFor", "auditUartsFor", "uartAuditText"):
+        assert not hasattr(rt, gone)
+    rt._store["cam"] = {"scanAbsent": 1.0}
+    rt._state = "none"
+    assert "оновіть прошивку камери" in rt.lineFor("cam")["text"]
     rt._store["found-one"] = {"found": {"port": "/dev/ttyS2", "baud": 57600, "protocol": "MAVLink"}}
     assert rt.hasFcFor("found-one") is True
 
@@ -310,7 +319,7 @@ def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
     rt = fl.FcLinkRuntime(Devices(), Connections(), shell, tmp_path / "fc.json", msp=msp, run_async=False)
     agent = FakeAgent()
     rt.use_agent(agent)
-    rt.setManual("/dev/ttyS2", 115200, "MSP")
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
     shells.clear()
     rt.setActive(True)
     assert shells == [] and rt.route == "agent", "no SSH session reads the port"
@@ -344,7 +353,7 @@ def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stop
     )
     agent = FakeAgent(ready=False)
     rt.use_agent(agent)
-    rt.setManual("/dev/ttyS2", 115200, "MAVLink")
+    set_found(rt, "/dev/ttyS2", 115200, "MAVLink")
     channel = Channel([])
     rt._shell_for = lambda h: Shell(Session(), channel)
     rt.setActive(True)
@@ -395,7 +404,7 @@ def test_no_ssh_reader_login_while_the_agent_answers(tmp_path):
     )
     agent = ReportingAgent()
     rt.use_agent(agent)
-    rt.setManual("/dev/ttyS2", 115200, "MSP")
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
     rt.setActive(True)
     APP.processEvents()
     assert logins == [] and rt._calm_timer.isActive(), "the agent answers: no login at all"
@@ -513,7 +522,7 @@ def test_with_no_agent_the_reader_retries_after_30_s_as_before(tmp_path):
     rt = fl.FcLinkRuntime(
         Devices(), Connections(), lambda h: Shell(Session(), WaitChannel([])), tmp_path / "fc.json", run_async=False
     )
-    rt.setManual("/dev/ttyS3", 115200, "MSP")
+    set_found(rt, "/dev/ttyS3", 115200, "MSP")
     rt.setActive(True)
     APP.processEvents()
     assert not rt._calm_timer.isActive()
@@ -775,10 +784,10 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     rt._store["cam"] = {"found": {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": ""}}
     rt._searched_at.clear()
     rt._active = True
-    rt._search("cam", "10.0.0.9", {})
+    rt._search("cam", "10.0.0.9")
     assert not rt.hasFcFor("cam") and touched(camera) == []
     assert rt.lineFor("cam") == {
-        "text": "не знайдено: на ttyS2 невідомий потік; задайте порт і швидкість вручну",
+        "text": "не знайдено: на ttyS2 невідомий потік, а камера його не розпізнала",
         "ok": False,
     }
     rt._store["cam"]["scan"] = {"status": "none", "hung": "/dev/ttyS3 57600", "found": []}
@@ -858,7 +867,7 @@ def test_the_line_names_the_receiver_port(tmp_path):
         "Betaflight (MSP) · ttyS3 · 115200 · приймач CRSF: ttyS2 · камера знайшла сама"
     )
     rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
-    assert "rc" not in rt._link("cam"), "a port set by hand: as set"
+    assert rt._link("cam")["port"] == "/dev/ttyS3" and rt._link("cam")["rc"], "an old port by hand: ignored"
 
 
 def test_a_flight_controller_from_the_stations_old_search_gets_the_cameras_receiver_input(tmp_path):
@@ -920,4 +929,4 @@ def test_an_image_without_the_scanner_keeps_the_stations_find_and_is_never_searc
     assert camera.commands.count(fl.SCAN_COMMAND) == 1 and touched(camera) == [], "no search, no second read"
     rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
     rt._store["cam"].pop("scanAbsent")
-    assert not rt._scan_due("cam"), "a port set by hand is the pilot's"
+    assert rt._scan_due("cam"), "an old port by hand is ignored (owner 2026-12-10: no port by hand)"

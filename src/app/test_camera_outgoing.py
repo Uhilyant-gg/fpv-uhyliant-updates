@@ -41,6 +41,10 @@ WGET = """
 import json, sys, urllib.parse
 config, state, calls = sys.argv[1], sys.argv[2], sys.argv[3]
 url = sys.argv[-1]
+if url == "http://127.0.0.1/request/idr":  # a full frame asked: noted, never counted as an API call
+    open(config + ".idr", "a").write("idr ")
+    print('{"ok":true}')
+    sys.exit(0)
 n = int(open(calls).read() or 0) + 1 if __import__("os").path.exists(calls) else 1
 open(calls, "w").write(str(n))
 mode = open(state).read().split()
@@ -103,6 +107,8 @@ def camera(tmp_path):
     sh.config, sh.state, sh.calls = config, state, calls
     sh.restarts = lambda: restarts.read_text().split() if restarts.exists() else []
     sh.data = lambda: json.loads(config.read_text())
+    idr = Path(config.as_posix() + ".idr")
+    sh.idr = lambda: len(idr.read_text().split()) if idr.exists() else 0
     return sh
 
 
@@ -188,3 +194,15 @@ def test_overheat_is_amber_from_80_and_red_from_90():
         return alerts[0]["level"] if alerts else ""
 
     assert level(79) == "" and level(80) == "warning" and level(89.9) == "warning" and level(90) == "critical"
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+def test_the_new_destination_gets_a_full_frame_at_once(camera):
+    """Owner's drone 2026-12-10 (power cycle in flight): the stream reached the station mid-way and Uhiles sends a full
+    frame only when asked; the ask waited for an agent not up yet (picture 9 s after the camera answered). The write
+    asks Waybeam for one in the same login, only once the address was taken."""
+    camera(co.set_command("udp://10.0.0.9:5601"))
+    assert camera.idr() == 1
+    camera.state.write_text("stopped")
+    assert camera(co.set_command("udp://10.0.0.9:5602"), check=False) == 3
+    assert camera.idr() == 1, "not taken: no full frame asked"

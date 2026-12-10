@@ -27,7 +27,11 @@ import urllib.parse
 OWN_CONFIG = "/etc/waybeam.json"  # our own firmware
 OWN = f"[ -f {OWN_CONFIG} ]"
 API = "http://127.0.0.1/api/v1/set"  # Waybeam's own HTTP API, on the camera itself only
-API_TRIES = 3  # Waybeam still starting: tried this many times, a second apart (the SSH command's 10 s cover them)
+API_TRIES = 3
+# The new destination gets a full frame at once (owner's drone 2026-12-10, a power cycle in flight: Uhiles sends a full
+# frame only when asked, the stream reached the station mid-way, and every ask waited for an agent not up yet: the
+# picture came 9 s after the camera answered). Asked in the same login, right after the socket was re-pointed.
+IDR = "http://127.0.0.1/request/idr"  # Waybeam still starting: tried this many times, a second apart (the SSH command's 10 s cover them)
 TARGET_PATTERN = r"udp://(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\]):\d{4,5}"  # never a shell word
 _TARGET = re.compile(TARGET_PATTERN)
 
@@ -49,7 +53,8 @@ def set_command(target: str) -> str:
     live = (
         "i=0; while :; do"
         f" r=$(wget -q -T 2 -O - '{API}?{query}' 2>/dev/null);"
-        " case \"$r\" in *reinit_pending*) exit 5;; *'\"ok\":true'* | *'\"ok\": true'*) exit 0;; esac;"
+        " case \"$r\" in *reinit_pending*) exit 5;; *'\"ok\":true'* | *'\"ok\": true'*)"
+        f" wget -q -T 2 -O /dev/null '{IDR}' 2>/dev/null; exit 0;; esac;"
         " pidof waybeam >/dev/null || exit 3;"
         f" i=$((i+1)); [ $i -ge {API_TRIES} ] && exit 4; sleep 1;"
         " done"

@@ -519,7 +519,7 @@ assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map fro
 assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
 assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
-assert hw.findChild(QObject, 'fcLinkPort') is None, 'the port by hand is in the camera settings on the home screen'
+assert hw.findChild(QObject, 'fcLinkPort') is None, 'no port by hand at all (owner 2026-12-10)'
 assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw)
 assert 'звук грає' in value_texts(hw), 'the camera microphone (Uhiles 0.2.8+, owner 2026-12-09): the «Звук» line'
 

@@ -150,6 +150,7 @@ class VirtualCamera:
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
         self.streamer = None
+        self.keys_on_request = False  # console `кадр на запит`: a full frame only when asked (Uhiles' intra refresh)
         self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
         self.control = None
         self.boots = 0
@@ -500,6 +501,7 @@ class VirtualCamera:
             self.encoder.reload()
         key = sshd.host_key(self.state / "ssh_host_rsa_key")
         self.streamer = rtsp.Streamer(self.clip, self.video_link, self._outgoing, self._send_settings)
+        self.streamer.keys_on_request = self.keys_on_request
         self.streamer.start()
         if self.ours:  # our image 0.2.8+: the microphone's sound beside the video (a test tone)
             self.audio = rtsp.AudioStreamer(self.video_link, self._outgoing, self.encoder.audio_on)

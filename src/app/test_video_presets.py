@@ -90,7 +90,7 @@ def test_the_whole_table_goes_to_the_camera_and_its_id_changes_with_any_edit(tmp
     rt.setAutoLimit("maxDelayMs", 200)
     assert agent.table[1] != first and "lim=100 6144 10 60 200 1" in agent.table[0]
     second = agent.table[1]
-    rt.saveSlot("9", {"name": "Ніч", "size": "1920x1080", "fps": 60, "bitrateKbps": 5000, "gopS": 1})
+    rt.saveSlot("9", {"name": "Ніч", "size": "1920x1080", "fps": 60, "bitrateKbps": 5000})
     assert agent.table[1] != second and "9=1920x1080 60 5000" in agent.table[0]
     rt.clearSlot("9")
     assert "\n9=" not in agent.table[0]
@@ -161,7 +161,7 @@ def test_empty_slot_and_no_camera_are_explained(tmp_path):
 
 def test_saving_and_clearing_slots_validates_values(tmp_path):
     rt, agent, store = make(tmp_path)
-    good = {"name": "Ніч", "size": "1280x720", "fps": 60, "bitrateKbps": 4500, "gopS": 0.5}
+    good = {"name": "Ніч", "size": "1280x720", "fps": 60, "bitrateKbps": 4500}
     assert rt.saveSlot("9", good)
     assert rt.slots[7]["name"] == "Ніч" and store.load()[vp.STATION_SLOTS]["9"]["fps"] == 60
     assert "auto" not in store.load()[vp.STATION_SLOTS]["9"], "edited by the pilot"
@@ -181,7 +181,7 @@ def test_saving_and_clearing_slots_validates_values(tmp_path):
 
 def test_presets_are_the_stations_and_each_camera_keeps_only_its_last_choice(tmp_path):
     rt, agent, store = make(tmp_path)
-    rt.saveSlot("5", {"name": "Моє", "size": "1280x720", "fps": 30, "bitrateKbps": 3000, "gopS": 1})
+    rt.saveSlot("5", {"name": "Моє", "size": "1280x720", "fps": 30, "bitrateKbps": 3000})
     rt.apply("5")
     rt._devices.activeId = "c2"
     rt._devices.changed.emit()
@@ -207,7 +207,7 @@ def test_the_cleared_preset_is_no_longer_chosen_by_any_camera(tmp_path):
 def test_presets_are_edited_with_no_camera_picked(tmp_path):
     rt, _, store = make(tmp_path)
     rt._devices.activeId = ""
-    assert rt.saveSlot("4", {"name": "Без камери", "size": "1280x720", "fps": 30, "bitrateKbps": 1536, "gopS": 1})
+    assert rt.saveSlot("4", {"name": "Без камери", "size": "1280x720", "fps": 30, "bitrateKbps": 1536})
     assert store.load()[vp.STATION_SLOTS]["4"]["name"] == "Без камери"
     assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
 
@@ -253,19 +253,23 @@ def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
 
 def test_rebuild_brings_back_the_stations_presets(tmp_path):
     rt, _, _ = make(tmp_path)
-    rt.saveSlot("4", {"name": "Моє", "size": "1920x1080", "fps": 30, "bitrateKbps": 3000, "gopS": 2})
+    rt.saveSlot("4", {"name": "Моє", "size": "1920x1080", "fps": 30, "bitrateKbps": 3000})
     assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
 
 
 def test_auto_keeps_to_the_limits_shared_by_all_cameras(tmp_path):
     rt, _, _ = make(tmp_path)
-    assert rt.autoLimits == vp.AUTO_LIMIT_DEFAULTS
-    assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("minFps", 20) and rt.setAutoLimit("maxDelayMs", 200)
+    assert rt.autoLimits == vp.with_fps(dict(vp.AUTO_LIMIT_DEFAULTS))
+    assert rt.setAutoLimit("maxKbps", 2048) and rt.setAutoLimit("maxDelayMs", 200)
+    assert not rt.setAutoLimit(
+        "minFps", 20
+    ), "frames follow the bitrate: no frame limits of their own (owner 2026-12-10)"
     assert not rt.setAutoLimit("maxKbps", 99999) and not rt.setAutoLimit("reaction", "now")
     assert not rt.setAutoLimit("priority", "smooth")
     rt._devices.activeId = "c2"
     assert rt.autoLimits["maxKbps"] == 2048, "one set of limits for all the cameras"
-    assert rt.setAutoLimit("maxFps", 10) and rt.autoLimits["minFps"] == 10, "the upper limit takes the lower along"
+    assert rt.setAutoLimit("maxKbps", 100) and rt.autoLimits["minKbps"] == 100, "the upper limit takes the lower along"
+    assert rt.autoLimits["maxFps"] == 10
     assert rt.setAutoLimit("minKbps", 100) and not rt.setAutoLimit("minKbps", 99), "from 100 kbit/s (owner)"
     assert not rt.chooseFor(2, "1") and not rt.autoFor(2), "another stream than the camera's own: no presets"
 
@@ -313,13 +317,27 @@ def test_auto_limits_move_bitrate_and_frames_together(tmp_path):
     assert rt.autoLimits["minFps"] == 30, "a higher lowest bitrate carries more frames"
     rt.setAutoLimit("minKbps", 100)
     assert rt.autoLimits["minFps"] == 10, "down to 100: the lowest frames to 10 by themselves"
-    rt.setAutoLimit("minFps", 15)
-    assert rt.autoLimits["minKbps"] == 200, "frames set: the lowest bitrate that carries them"
+    rt.setAutoLimit("minKbps", 200)
+    assert rt.autoLimits["minFps"] == 15
     rt.setAutoLimit("maxKbps", 3000)
     assert rt.autoLimits["maxFps"] == 30
-    rt.setAutoLimit("maxFps", 60)
-    assert rt.autoLimits["maxKbps"] == 4096, "60 frames lift the highest bitrate"
+    rt.setAutoLimit("maxKbps", 4096)
+    assert rt.autoLimits["maxFps"] == 60, "from 4 Mbit/s: 60 frames"
     assert "lim=200 4096 15 60 150 1" in agent.table[0]
+
+
+def test_old_frame_limits_and_presets_are_read_as_today(tmp_path):
+    """Owner 2026-12-10: no frame sliders in «Авто», no 90/120 frames, no «кадр кожні … с»: old values read, ignored."""
+    rt, _, store = make(tmp_path)
+    data = store.load()
+    data[vp.STATION_LIMITS] = {"minKbps": 1000, "maxKbps": 6144, "minFps": 5, "maxFps": 120}
+    data[vp.STATION_SLOTS] = {"5": {"name": "Швидко", "size": "1280x720", "fps": 120, "bitrateKbps": 8000}}
+    store.save(data)
+    rt2 = vp.VideoPresetsRuntime(store, Devices(), Connections(), FakeAgent())
+    assert (rt2.autoLimits["minFps"], rt2.autoLimits["maxFps"]) == (30, 60)
+    slot = next(s for s in rt2.slots if s["key"] == "5")
+    assert slot["fps"] == 60 and "gopS" not in slot
+    assert vp.validate({"name": "x", "size": "1280x720", "fps": 90, "bitrateKbps": 6144})["fps"] == 60
 
 
 def test_the_flight_bar_gets_what_the_camera_holds(tmp_path):
@@ -349,15 +367,14 @@ def test_a_preset_of_another_size_is_marked(tmp_path):
     rt, agent, _ = make(tmp_path)
     rt.apply("6")
     agent.answer()
-    assert rt.saveSlot("9", {"name": "Деталі", "size": "1920x1080", "fps": 60, "bitrateKbps": 6144, "gopS": 1})
+    assert rt.saveSlot("9", {"name": "Деталі", "size": "1920x1080", "fps": 60, "bitrateKbps": 6144})
     assert [p["key"] for p in rt.presetsFor(0) if p["heavy"]] == ["9"]
-    assert not rt.saveSlot("9", {"name": "Х", "size": "1920x1080", "fps": 120, "bitrateKbps": 6144, "gopS": 1})
-    assert "60 к/с" in rt.message
+    assert vp.FPS == (10, 15, 30, 60), "no 90/120 (owner 2026-12-10)"
 
 
 def test_the_stations_old_presets_move_to_720p_and_the_pilots_stay(tmp_path):
     rt, _, store = make(tmp_path)
-    assert rt.saveSlot("3", {"name": "Моє", "size": "640x360", "fps": 30, "bitrateKbps": 768, "gopS": 1})
+    assert rt.saveSlot("3", {"name": "Моє", "size": "640x360", "fps": 30, "bitrateKbps": 768})
     data = store.load()
     data[vp.STATION_SLOTS]["2"] = {
         "name": "Мінімум",
@@ -372,9 +389,9 @@ def test_the_stations_old_presets_move_to_720p_and_the_pilots_stay(tmp_path):
     assert rt2.slots[0]["size"] == "1280x720" and rt2.slots[1]["size"] == "640x360"
 
 
-def test_every_station_preset_has_a_full_frame_every_second():
-    # Owner chose «А» (2026-12-06, the quality bench): 0.5 s loses detail in motion, 2 s gains nothing.
-    assert {p["gopS"] for p in vp.DEFAULTS.values()} == {1}
+def test_station_presets_have_no_full_frame_interval():
+    # The camera heals with its intra refresh; the table never sent a full-frame interval (owner 2026-12-10).
+    assert all("gopS" not in p for p in vp.DEFAULTS.values())
     saver = next(p for p in vp.DEFAULTS.values() if p["name"] == "Ощадливий")
     assert (saver["size"], saver["fps"], saver["bitrateKbps"]) == ("1280x720", 30, 1024)
 

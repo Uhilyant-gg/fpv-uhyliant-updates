@@ -208,6 +208,7 @@ for _ in range(20):
 popup = bar.findChild(QObject, 'zonePopup')
 assert popup is not None and popup.property('visible'), 'the ⚙ opens the zone menu'
 content = popup.property('contentItem')
+assert find(content, 'zoneEnabled') is None, 'no on/off switch: the tile click does it (owner 2026-12-10)'
 place = find(content, 'zonePlace_tl')
 QMetaObject.invokeMethod(place, 'clicked')
 QMetaObject.invokeMethod(find(content, 'zoneSwap'), 'clicked')

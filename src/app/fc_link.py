@@ -9,7 +9,7 @@ First every port is only listened to (nothing written) at its own speed and at 1
 streams is found with no write and no speed change. Then only the quiet ports are asked, each speed on all of them
 before the next; a speed changes only after listening again just before it (anything arriving = no change), and
 the old speed is put back after. A port with anything streaming never gets another speed (the camera's UART driver
-is what hung the owner's camera, see AUTO_BAUDS). The pilot can also set the port, speed and protocol by hand.
+is what hung the owner's camera, see AUTO_BAUDS). (No port by hand: owner 2026-12-10.)
 
 On the ground the station also looks by itself (owner, 2026-12-07: our firmware has no msposd, the station must
 find the Betaflight itself): every camera on the home screen whose flight controller is not known yet, not more
@@ -632,6 +632,10 @@ def link_text(link: dict) -> str:
     return f"{link['protocol']} · порт {port} · {link['baud']}{detail}"
 
 
+# A camera without the FC scanner (an older image): the way is to update it, never a port by hand (owner 2026-12-10).
+UPDATE_ADVICE = "оновіть прошивку камери (Uhiles 0.2.14+ сама знаходить польотник)"
+
+
 def scan_reason(scan: dict, streams=None) -> str:
     """Why the camera's own scan found no flight controller the station can read."""
     if scan.get("status") == "failed":
@@ -644,7 +648,7 @@ def scan_reason(scan: dict, streams=None) -> str:
     text = "на портах камери нічого не відповідає; підключіть польотник і перезапустіть камеру"
     names = [p.replace("/dev/", "") for p in streams or scan.get("unknown") or []]
     if names:
-        text = f"на {', '.join(names)} невідомий потік; задайте порт і швидкість вручну"
+        text = f"на {', '.join(names)} невідомий потік, а камера його не розпізнала"
     if hung:
         port, _, speed = hung.partition(" ")
         text += f" (камера колись зависла на {port.replace('/dev/', '')} {speed} — цю швидкість пропущено)"
@@ -659,7 +663,6 @@ class FcLinkRuntime(QObject):
     _data = Signal(int, bytes)
     rawData = Signal(bytes)  # everything the flight controller sends (for the port bridge)
     _ended = Signal(int)
-    _audited = Signal(object)
     _scan_read = Signal(str, object)
 
     def __init__(
@@ -698,7 +701,6 @@ class FcLinkRuntime(QObject):
         self._detected.connect(self._apply_detected)
         self._data.connect(self._route)
         self._ended.connect(self._stream_ended)
-        self._audited.connect(self._apply_audit)
         self._retry = QTimer(self)
         self._retry.setSingleShot(True)
         self._retry.setInterval(3000)
@@ -709,10 +711,6 @@ class FcLinkRuntime(QObject):
         self._poll_index = 0
         self._data_at = -1e9
         self._told_streaming = -1
-        self._audit_busy = False
-        self._audit_text = ""
-        self._audit_report: dict = {}
-        self._audit_for = ""  # the camera the last UART audit was about
         self._external = False
         self._surveying = ""  # the camera the ground search is listening on now
         self._survey = QTimer(self)
@@ -740,12 +738,12 @@ class FcLinkRuntime(QObject):
         """The camera agent (protocol v5) brings the flight controller's data when it can; SSH otherwise."""
         self._agent = agent
 
-    # --- saved per camera: what was found, and what the pilot set by hand ------------------
+    # --- saved per camera: what was found (old records may still carry a port set by hand: ignored) ---------
     def _load(self) -> dict:
         return read_json_dict(self._path)
 
     def forget(self, device_id):
-        """A camera deleted from the archive: what was found on its UART and set by hand goes."""
+        """A camera deleted from the archive: what was found on its UART goes."""
         if self._store.pop(device_id, None) is not None:
             self._save()
 
@@ -762,19 +760,18 @@ class FcLinkRuntime(QObject):
         return dict(self._store.get(self._device() if device is None else device, {}))
 
     def _link(self, device=None) -> dict:
-        """The port, speed and protocol to use: by hand where set, else what was found."""
+        """The port, speed and protocol to use: what was found (no port by hand any more, owner 2026-12-10)."""
         entry = self._entry(device)
         found = entry.get("found") or {}
-        manual = entry.get("manual") or {}
-        link = {k: manual.get(k) or found.get(k) for k in ("port", "baud", "protocol")}
-        link["detail"] = found.get("detail", "") if not manual.get("protocol") else ""
+        link = {k: found.get(k) for k in ("port", "baud", "protocol")}
+        link["detail"] = found.get("detail", "")
         try:
             check_port(link["port"])
             check_baud(link["baud"])
         except (TypeError, ValueError):
             return {}
-        # The receiver input the camera found goes with the camera's own find only (a port set by hand: as set).
-        rc = check_rc(found.get("rc")) if not manual.get("port") and not manual.get("protocol") else None
+        # The receiver input the camera found goes with the camera's own find.
+        rc = check_rc(found.get("rc"))
         if rc and rc["port"] != link["port"]:
             link["rc"] = rc
         return link if link.get("protocol") in PROTOCOLS else {}
@@ -794,7 +791,7 @@ class FcLinkRuntime(QObject):
         if self._state == "none":
             streams = [p.replace("/dev/", "") for p in self._entry().get("streams") or []]
             if streams:
-                return f"на {', '.join(streams)} невідомий потік (інша швидкість?): задайте швидкість вручну"
+                return f"на {', '.join(streams)} невідомий потік: " + UPDATE_ADVICE
             return "польотник на портах камери не знайдено"
         return "ще не шукали"
 
@@ -806,42 +803,11 @@ class FcLinkRuntime(QObject):
     def streaming(self):
         return self._state == "streaming"
 
-    @Property("QVariantMap", notify=changed)
-    def manual(self):
-        return dict(self._entry().get("manual") or {})
-
-    @Property("QVariantList", constant=True)
-    def bauds(self):
-        return list(BAUDS)
-
-    @Property("QVariantList", notify=changed)
-    def ports(self):
-        return list(self._entry().get("ports") or [])
-
-    @Property(bool, notify=changed)
-    def auditBusy(self):
-        return self._audit_busy
-
-    @Property(str, notify=changed)
-    def uartAuditText(self):
-        return self._audit_text
-
-    @Property("QVariantMap", notify=changed)
-    def uartAudit(self):
-        return dict(self._audit_report)
-
-    @Property(str, notify=changed)
-    def uartAuditFor(self):
-        """The camera the last UART audit was about (the camera's ⚙ shows only its own)."""
-        return self._audit_for
-
     # --- one camera from its ⚙ on the home screen (owner, 2026-12-05 «менше кнопок») ----------------
     @Slot(str, result=bool)
     def hasFcFor(self, device_id):
-        """The station found this camera's flight controller (or the pilot set its port by hand)."""
-        entry = self._entry(str(device_id or ""))
-        manual = entry.get("manual") or {}
-        return bool(entry.get("found")) or bool(manual.get("port") or manual.get("protocol"))
+        """The station (or the camera's own scan) found this camera's flight controller."""
+        return bool(self._entry(str(device_id or "")).get("found"))
 
     @Slot(str, result="QVariantMap")
     def lineFor(self, device_id):
@@ -859,9 +825,11 @@ class FcLinkRuntime(QObject):
             if live and self._state == "none":
                 streams = [p.replace("/dev/", "") for p in self._entry(device_id).get("streams") or []]
                 if streams:
-                    reason = f"на {', '.join(streams)} невідомий потік — інша швидкість? Задайте її вручну"
+                    reason = f"на {', '.join(streams)} невідомий потік — " + UPDATE_ADVICE
                 else:
                     reason = "на портах камери нічого не відповідає"
+                if self._entry(device_id).get("scanAbsent") and not streams:
+                    reason += "; " + UPDATE_ADVICE
                 return {"text": "не знайдено: " + reason, "ok": False}
             return {"text": "не знайдено: станція ще не шукала (шукає, коли камеру вибрано для польоту)", "ok": None}
         name = f"{link['detail']} ({link['protocol']})" if link.get("detail") else link["protocol"]
@@ -871,28 +839,17 @@ class FcLinkRuntime(QObject):
         text = " · ".join(parts)
         if live and self._state == "streaming":
             return {"text": text + " ✓" + (" · через агента камери" if self._via_agent else ""), "ok": True}
-        manual = (self._entry(device_id).get("manual") or {}).get("port")
         if live and self._state == "waiting":
-            if scan and not manual:
+            if scan:
                 return {
                     "text": text + " · даних немає: підключили інший польотник? Перезапустіть камеру, щоб вона його"
                     " знайшла",
                     "ok": None,
                 }
             return {"text": text + " · чекаю дані", "ok": None}
-        if manual:
-            return {"text": text + " · задано вручну", "ok": True}
         if scan:
             return {"text": text + " · камера знайшла сама", "ok": True}
         return {"text": text + " · знайдено раніше", "ok": True}
-
-    @Slot(str, result="QVariantMap")
-    def manualFor(self, device_id):
-        return dict(self._entry(str(device_id or "")).get("manual") or {})
-
-    @Slot(str, result="QVariantList")
-    def portsFor(self, device_id):
-        return list(self._entry(str(device_id or "")).get("ports") or [])
 
     # --- control -------------------------------------------------------------------------------
     @Slot(bool)
@@ -907,34 +864,6 @@ class FcLinkRuntime(QObject):
             self._state = "idle" if not self._link() else self._state
             self.changed.emit()
 
-    @Slot(str, int, str)
-    def setManual(self, port, baud, protocol):
-        """By hand: an empty port / 0 speed / empty protocol means "auto"."""
-        self.setManualFor(self._device(), port, baud, protocol)
-
-    @Slot(str, str, int, str)
-    def setManualFor(self, device_id, port, baud, protocol):
-        device_id = str(device_id or "")
-        if not device_id:
-            return
-        manual = {}
-        if port:
-            manual["port"] = check_port(port)
-        if baud:
-            manual["baud"] = check_baud(baud)
-        if protocol:
-            if protocol not in PROTOCOLS:
-                raise ValueError("protocol")
-            manual["protocol"] = protocol
-        entry = self._entry(device_id)
-        entry["manual"] = manual
-        self._store[device_id] = entry
-        self._save()
-        if device_id == self._device():
-            self._restart()
-        else:
-            self.changed.emit()
-
     @Slot()
     def search(self):
         """Look for the flight controller again (the pilot asked)."""
@@ -944,66 +873,6 @@ class FcLinkRuntime(QObject):
         self._searched_at.pop(self._device(), None)
         self._save()
         self._restart()
-
-    @Slot()
-    def auditUarts(self):
-        """Read-only report of every camera UART (the stream pauses while it listens)."""
-        self.auditUartsFor(self._device())
-
-    @Slot(str)
-    def auditUartsFor(self, device_id):
-        """«Перевірити UART» for one camera (its ⚙ on the home screen)."""
-        import uart_audit
-
-        device_id = str(device_id or "")
-        if self._audit_busy or self._surveying or (self._state == "searching" and device_id == self._device()):
-            return
-        self._audit_for = device_id
-        if not self._may_probe():
-            self._audit_text = "Аудит заборонено, поки дрон заармлено"
-            self.changed.emit()
-            return
-        host = self._connections.control_host(device_id) if device_id else ""
-        if not host:
-            self._audit_text = "Камера не підключена: нічого перевіряти"
-            self.changed.emit()
-            return
-        self._audit_busy = True
-        self._audit_text = "Перевіряю UART камери…"
-        self.changed.emit()
-        if device_id == self._device():
-            self._stop()
-
-        avoid = [tuple(pair) for pair in self._entry(device_id).get("avoid") or []]
-
-        def work():
-            report = None
-            try:
-                with self._shell_for(host) as session:
-                    report = uart_audit.audit(session, avoid=avoid)
-            except Exception:
-                report = None
-            self._audited.emit(report)
-
-        self._run(work)
-
-    def _apply_audit(self, report):
-        self._audit_busy = False
-        if report and report.get("hung") and self._audit_for:
-            entry = self._entry(self._audit_for)
-            avoid = [list(pair) for pair in entry.get("avoid") or []]
-            if list(report["hung"]) not in avoid:
-                entry["avoid"] = avoid + [list(report["hung"])]
-                self._store[self._audit_for] = entry
-                self._save()
-        if report:
-            self._audit_report = {"rows": report["rows"], "verdict": report["verdict"]}
-            self._audit_text = report["text"]
-        else:
-            self._audit_text = "Не вдалося перевірити UART: камера не відповідає"
-        self.changed.emit()
-        if self._active and self._audit_for == self._device():
-            self._restart()
 
     # --- on the ground, by itself: cameras on the home screen ------------------------------------
     def startSurvey(self):
@@ -1028,10 +897,9 @@ class FcLinkRuntime(QObject):
     def _scan_due(self, device) -> bool:
         """The camera's own scan should be read (again): a flight controller known without it (the station's own
         older search, before the camera scanned by itself), or the camera restarted since it was read (a camera that
-        had no scanner then: since that was seen). A port set by hand is the pilot's: never."""
+        had no scanner then: since that was seen)."""
         entry = self._entry(device)
-        manual = entry.get("manual") or {}
-        if manual.get("port") or manual.get("protocol") or not entry.get("found") or device != self._device():
+        if not entry.get("found") or device != self._device():
             return False
         if entry.get("scan"):
             return self._booted_since(entry["scan"].get("at"))
@@ -1116,7 +984,7 @@ class FcLinkRuntime(QObject):
 
     @Slot()
     def surveyOnce(self):
-        if self._surveying or self._audit_busy or self._state == "searching" or not self._may_probe():
+        if self._surveying or self._state == "searching" or not self._may_probe():
             return
         for item in list(getattr(self._devices, "items", []) or []):
             if not self._wants_survey(item):
@@ -1174,19 +1042,18 @@ class FcLinkRuntime(QObject):
             self._retry.start()
             return
         link = self._link()
-        manual = self._entry().get("manual") or {}
-        stale = not manual and self._scan_stale(self._device())
-        if stale or not link or (manual and not all(k in manual for k in ("port", "baud", "protocol"))):
+        stale = self._scan_stale(self._device())
+        if stale or not link:
             device = self._device()
             # Searching listens on every port: never while armed, and not more than once a minute.
             settled = self._clock() >= self._wait_until.get(device, -1e9)
             if settled and self._may_probe() and self._clock() - self._searched_at.get(device, -1e9) > 60:
-                self._search(device, host, manual)
+                self._search(device, host)
             return
         self._open_stream(host, link)
         self.refreshScan()
 
-    def _search(self, device, host, manual):
+    def _search(self, device, host):
         self._state = "searching"
         self._searched_at[device] = self._clock()
         self.changed.emit()
@@ -1197,9 +1064,7 @@ class FcLinkRuntime(QObject):
                 with self._shell_for(host) as session:
                     _code, text = session.run(LIST_COMMAND)
                     ports = parse_ports(text)
-                    try_ports = [manual["port"]] if manual.get("port") else ports
-                    bauds = (manual["baud"],) if manual.get("baud") else AUTO_BAUDS
-                    result = self._detect(session, device, ports, try_ports, bauds, manual.get("protocol", ""))
+                    result = self._detect(session, device, ports)
             except Exception:
                 result = None
             self._detected.emit(device, result)

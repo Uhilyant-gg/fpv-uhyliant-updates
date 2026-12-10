@@ -46,6 +46,7 @@ HELP = """Команди:
   зона відмова <код> | вимк    вікно зони відмовляє з цією причиною (usb-priority, overlay…)
   сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
   сенсор повільно 5 | вимк     сенсор дає стільки кадрів, хоч задано більше (SSC30KQ 2026-12-10: 5 замість 30)
+  кадр на запит | вимк         повний кадр лише на запит станції (як Uhiles з intra refresh), без кадрів кліпу
   кодер відмовляє 1000 | 0     кодер SigmaStar не бере бітрейт нижче 1000: наш Waybeam іде на 1000 і пише /tmp/uhvenc-floor
   сценарій                     список сценаріїв (політ, втрати, failsafe…; їх вмикає й панель «Сценарії» станції)
   сценарій flight [вимк]       увімкнути / вимкнути сценарій; «сценарій усі вимк» — вимкнути всі
@@ -114,6 +115,11 @@ def command(camera, line: str) -> str:
         kind = words[1] if len(words) > 1 else ""
         camera.usb_camera = kind if kind in ("yuyv", "mjpg") else ""
         return "USB-камера: " + (camera.usb_camera or "немає")
+    if head in ("кадр", "keys") and len(words) > 1:
+        camera.keys_on_request = words[-1] not in ("вимк", "off")
+        if camera.streamer:
+            camera.streamer.keys_on_request = camera.keys_on_request
+        return "Повний кадр: " + ("лише на запит" if camera.keys_on_request else "як у кліпі")
     if head in ("кодер", "encoder") and len(words) > 2 and words[1] in ("відмовляє", "refuses"):
         below = int(words[2]) if words[2].isdigit() else 0
         camera.encoder.refuse_below = below if camera.encoder else 0

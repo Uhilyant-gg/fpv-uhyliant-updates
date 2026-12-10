@@ -98,7 +98,9 @@ AGENT = "/usr/bin/uhagent"
 CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
-FAILSAFE_MODES = ("stop", "hold", "values")
+FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
+# What the station offers: «Задані положення» is gone (owner 2026-12-10); an old saved «values» reads as «stop».
+STATION_FAILSAFES = ("stop", "hold")
 # «Тримати останні команди» (owner, 2026-12-10): how long the agent keeps the last channels after the link is gone
 # (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. The agent takes 0…HOLD_MAX_S.
 HOLD_DEFAULT_S = 3.0
@@ -444,8 +446,8 @@ def encoder_key(host, path) -> tuple:
 # stty and its own start). Meanwhile Waybeam is asked over SSH: one login, a wget on the camera's 127.0.0.1. At most
 # SSH_IDR_TRIES times, SSH_IDR_GAP_S apart, until the agent carries the asks again.
 SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
-SSH_IDR_GAP_S = 3.0
-SSH_IDR_TRIES = 3
+SSH_IDR_GAP_S = 1.0
+SSH_IDR_TRIES = 6
 
 
 def config_text(
@@ -699,7 +701,7 @@ class CameraAgent(QObject):
         self._table: tuple[str, int] | None = None
         self._table_sent_at = 0.0
         self._message = ""
-        self._failsafe, self._values = self._load()
+        self._failsafe = self._load()
         # The encoder bridge, one request at a time (GUI thread): the queue, the one sent ({"seq", "item"}; seq None
         # while a «busy» one waits to be sent again). An item = {"path", "key", "waits": [waiter...], "tries"}.
         self._enc_queue: list[dict] = []
@@ -779,13 +781,12 @@ class CameraAgent(QObject):
     # --- settings: the failsafe stays, control itself is off at every start ------------------
     def _load(self):
         data = read_json(self._settings_path, {})
-        mode = data.get("failsafe") if data.get("failsafe") in FAILSAFE_MODES else "stop"
-        values = [int(v) for v in data.get("values", []) if isinstance(v, (int, float))][:CHANNELS]
+        mode = data.get("failsafe") if data.get("failsafe") in STATION_FAILSAFES else "stop"
         self._hold_s = clean_hold(data.get("holdS"))
         # The station's agent had the controls when the station last stopped (a crash, or «Вийти» from the station in
         # the air): an agent left on the camera may be steering the drone, it is replaced only on the known ground.
         self._steering = data.get("steering") is True
-        return mode, values
+        return mode
 
     def _save(self):
         if not self._settings_path:
@@ -797,7 +798,6 @@ class CameraAgent(QObject):
             json.dumps(
                 {
                     "failsafe": self._failsafe,
-                    "values": self._values,
                     "holdS": self._hold_s,
                     "steering": self._steering,
                 }
@@ -900,10 +900,6 @@ class CameraAgent(QObject):
     @Property(str, notify=changed)
     def failsafe(self):
         return self._failsafe
-
-    @Property("QVariantList", notify=changed)
-    def failsafeValues(self):
-        return list(self._values)
 
     @Property(str, notify=changed)
     def message(self):
@@ -1093,7 +1089,7 @@ class CameraAgent(QObject):
             self._session
             and self._status.get("switchable")
             and fc_conf(link) == self._fc_conf
-            and self._running_fs == (self._failsafe, tuple(self._values))
+            and self._running_fs == self._failsafe
         ):
             # The agent runs with this port and control=2: switched on by the next status request, no restart.
             self._control_on(live=True)
@@ -1143,27 +1139,11 @@ class CameraAgent(QObject):
 
     @Slot(str)
     def setFailsafe(self, mode):
-        if mode in FAILSAFE_MODES and mode != self._failsafe:
+        if mode in STATION_FAILSAFES and mode != self._failsafe:
             self._failsafe = mode
             self._save()
             self._message = "Новий failsafe діятиме, коли знову ввімкнете керування." if self._enabled else ""
             self.changed.emit()
-
-    @Slot()
-    def captureFailsafe(self):
-        """The radio's present positions become the failsafe positions."""
-        channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
-        if not channels or getattr(self._actions, "via", "") != "script":
-            self._refuse("Пульт не підключено через наш скрипт: нема що запам’ятати.")
-            return
-        if len(channels) > 4 and channels[4] > 1500:
-            # Channel 5 (AUX1) is the usual arm switch: a failsafe must never arm the drone.
-            self._refuse("Канал 5 (зазвичай тумблер ARM) увімкнено. Вимкніть ARM на пульті й запам’ятайте ще раз.")
-            return
-        self._values = [int(round(v)) for v in channels]
-        self._save()
-        self._message = "Положення стіків і тумблерів запам’ятовано як failsafe."
-        self.changed.emit()
 
     # --- on the camera ------------------------------------------------------------------
     def _control_host(self, device=None):
@@ -1221,12 +1201,12 @@ class CameraAgent(QObject):
             return
         self._device = device
         key = self._random(16)
-        self._installing_fs = (self._failsafe, tuple(self._values))
+        self._installing_fs = self._failsafe
         conf = config_text(
             link,
             key,
             self._failsafe,
-            self._values,
+            [],
             control=control,
             ours=self._runs_ours(device),
             ircut_pins=self._ircut_pins(device),
@@ -1569,6 +1549,7 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            self._idr_ssh_left = SSH_IDR_TRIES  # the agent answers: a later silence may ask over SSH again
             if status.get("uptimeS"):
                 camera_pace.note_uptime(self._host, status["uptimeS"])  # a young camera's SSH work is spaced
             self._send_table()
@@ -1592,6 +1573,10 @@ class CameraAgent(QObject):
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
 
     # --- the camera's encoder through the agent (our own firmware) ---------------------------
+    def _answering(self, host) -> bool:
+        """The agent runs at this address and answered its last status requests (2 a second)."""
+        return self.runs_ours_at(host) and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+
     def runs_ours_at(self, host) -> bool:
         """The agent answers from this address on a camera with our firmware (its encoder only through the agent)."""
         return bool(
@@ -1774,15 +1759,23 @@ class CameraAgent(QObject):
     def encoder_call(self, host, path) -> dict:
         """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}. A full frame
         asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only."""
+        idr = (
+            path == "/request/idr"
+            and threading.current_thread() is not threading.main_thread()
+            and self.ours_host(host)
+        )
+        if idr and not self._answering(host):
+            # The agent went silent (a power cycle in flight, owner's drone 2026-12-10: the station's session still
+            # stood for 20 s, every ask waited for an agent that was gone and the picture came 9 s after the camera
+            # answered): the ask goes over SSH at once instead.
+            return self._idr_over_ssh(host)
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
-            if (
-                path == "/request/idr"
-                and self.ours_host(host)
-                and threading.current_thread() is not threading.main_thread()
-            ):
+            if idr:
                 return self._idr_over_ssh(host)
             return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
+        if idr and status == 0:
+            return self._idr_over_ssh(host)  # the agent did not pass it on: over SSH too
         self._idr_ssh_left = SSH_IDR_TRIES  # the agent carries the asks again
         if status is None or 200 <= status < 300:
             return {"state": "applied"}

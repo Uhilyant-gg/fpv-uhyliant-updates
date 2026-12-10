@@ -41,6 +41,14 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
+  2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
+  ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command
+  asks Waybeam for /request/idr in the same login right after the target is taken; camera_agent.encoder_call sends
+  /request/idr over SSH at once when the agent has not answered for ANSWER_MAX_AGE (or gave no answer), SSH_IDR_GAP_S
+  1 s, ≤6 tries, reset on every status answer. Virtual camera console `кадр на запит` (full frame only when asked);
+  e2e 12в uses it with a silent agent and the station's real KeyFrameRequester (≤5 s). Test day: power cycle in flight,
+  picture ≤3 s after the camera answers.
 - PC STAYS ON IN FLIGHT (owner 2026-12-10; version 2.1.10; NOT verified on a real sleep/Windows Update restart):
   pc_power.PcPowerRuntime («pcPower», Main.qml pcHoldActive = connected && !setupMode): keep_awake.PowerHold = ONE
   shared SetThreadExecutionState holder, reference-counted by name (broadcast = system only, flight = system + display),

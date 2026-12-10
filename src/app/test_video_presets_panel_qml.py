@@ -97,15 +97,9 @@ field.setProperty('text', '50')
 field.accepted.emit()
 app.processEvents()
 assert runtime.autoLimits['minKbps'] == 100 and field.property('text') == '100', 'a value out of the limits is not taken'
-fps_field = all_named('autoMinFpsField')[0]
-fps_field.setProperty('text', '30')
-fps_field.accepted.emit()
-app.processEvents()
-assert runtime.autoLimits['minKbps'] == 400 and field.property('text') == '400', 'frames set: the bitrate follows'
-field.setProperty('text', '100')
-field.accepted.emit()
-app.processEvents()
-assert runtime.autoLimits['minFps'] == 10 and fps_field.property('text') == '10', 'down to 100 kbit/s: 10 frames'
+assert not all_named('autoMinFps') and not all_named('autoMaxFps'), 'no frame limits: frames follow the bitrate (owner 2026-12-10)'
+assert runtime.autoLimits['minFps'] == 10, 'down to 100 kbit/s: 10 frames'
+assert not all_named('videoPresetGop'), 'no «кадр кожні … с»'
 assert all_named('autoFpsRule'), 'the rule is said in the window'
 field = all_named('autoMaxKbpsField')[0]
 field.setProperty('text', '4,5')

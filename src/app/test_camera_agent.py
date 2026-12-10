@@ -437,13 +437,12 @@ def test_station_switches_control_without_restarting_the_agent(tmp_path):
 
 def test_station_installs_sends_and_checks(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
-    agent.setFailsafe("values")
-    agent.captureFailsafe()
+    agent.setFailsafe("hold")
     agent.setEnabled(True)
-    assert agent.enabled and agent.failsafe == "values"
+    assert agent.enabled and agent.failsafe == "hold"
     conf = shell.files[ca.CONF][0].decode()
-    assert shell.files[ca.CONF][1] == 0o600 and "key=" + "6b" * 16 in conf and "failsafe=values" in conf
-    assert "fs=1500,1600,1000,1400,1000" in conf and "protocol=msp" in conf and "port=/dev/ttyS2" in conf
+    assert shell.files[ca.CONF][1] == 0o600 and "key=" + "6b" * 16 in conf and "failsafe=hold" in conf
+    assert "fs=" not in conf and "protocol=msp" in conf and "port=/dev/ttyS2" in conf
     assert shell.files[ca.AGENT][1] == 0o755 and ca.INIT not in shell.files, "nothing starts it at boot"
     start_cmd = next(c for c in shell.ran if "start-stop-daemon" in c)
     assert f"rm -f {ca.CONF}" in start_cmd and f"rm -f {ca.INIT}" in start_cmd, "the key does not stay on disk"
@@ -474,7 +473,7 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert actions.feeding is False
     # The failsafe stays; control itself is off at the next start.
     again, *_ = make(tmp_path)
-    assert again.failsafe == "values" and again.failsafeValues == [1500, 1600, 1000, 1400, 1000] and not again.enabled
+    assert again.failsafe == "hold" and not again.enabled
 
 
 def test_every_control_frame_goes_twice(tmp_path):
@@ -521,11 +520,13 @@ def test_old_channels_are_not_sent(tmp_path):
     assert len(sock.sent) == 1
 
 
-def test_failsafe_never_stores_an_armed_switch(tmp_path):
+def test_no_failsafe_positions_any_more(tmp_path):
+    """«Задані положення» + «Запам’ятати положення» are gone (owner 2026-12-10); an old saved choice reads as «stop»."""
     agent, shell, sock, telemetry, actions = make(tmp_path)
-    actions.channels = [1500, 1500, 1000, 1500, 1900]
-    agent.captureFailsafe()
-    assert agent.failsafeValues == [] and "ARM" in agent.message
+    agent.setFailsafe("values")
+    assert agent.failsafe == "stop" and not hasattr(agent, "captureFailsafe")
+    agent._settings_path.write_text('{"failsafe": "values", "values": [1500, 1500]}', encoding="utf-8")
+    assert agent._load() == "stop"
 
 
 def test_agent_follows_a_new_camera_address(tmp_path):
@@ -1097,6 +1098,30 @@ def test_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
     assert agent.encoder_call("10.1.1.9", "/request/idr")["state"] == "unsupported", "another camera"
     assert agent.encoder_call("10.1.1.2", "/request/idr") == {"state": "applied"}, "main thread: sent, not waited"
     assert sock.paths[-1] == "/request/idr"
+
+
+def test_a_full_frame_goes_over_ssh_at_once_when_the_agent_went_silent(tmp_path):
+    """Owner's drone 2026-12-10, a power cycle in flight: the station's session still stood (20 s) and every ask waited
+    for an agent that was gone; the picture came 9 s after the camera answered. A silent agent = SSH at once."""
+    import threading
+
+    sock = EncoderSock()
+    agent = ours_agent(tmp_path, sock)
+    shell = agent._shell_for("10.1.1.2")
+    shell.ran.clear()
+    sent = list(sock.paths)
+    agent._status_at -= ca.ANSWER_MAX_AGE + 1  # no status answer since: the camera restarted
+    out = {}
+    started = time.monotonic()
+    worker = threading.Thread(target=lambda: out.update(r=agent.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join(5)
+    assert out["r"] == {"state": "applied"} and shell.ran == [ca.SSH_IDR], shell.ran
+    assert time.monotonic() - started < ca.ENCODER_WAIT_S, "never waited for the silent agent"
+    assert sock.paths == sent, "nothing sent to the agent that is gone"
+    agent._status_at = time.monotonic()
+    agent._idr_ssh_left = ca.SSH_IDR_TRIES
+    assert agent._answering("10.1.1.2"), "answering again: the agent carries the asks"
 
 
 def test_official_firmware_takes_nothing(tmp_path):

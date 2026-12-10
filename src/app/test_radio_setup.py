@@ -20,12 +20,12 @@ def test_the_script_goes_onto_the_radio_by_itself(tmp_path):
     assert setup.installed and "Скрипт записано" in setup.message
 
 
-def test_save_a_copy(tmp_path):
+def test_no_radio_no_script(tmp_path):
+    """No «Записати скрипт» / «Зберегти скрипт…» (owner 2026-12-10): written by itself when the radio shows up."""
     script = tmp_path / "uhpult.lua"
     script.write_text("x", encoding="utf-8")
     setup = RadioSetup(find=lambda: [], script=script)
-    setup.saveScript(str(tmp_path / "copy.lua"))
-    assert (tmp_path / "copy.lua").read_text(encoding="utf-8") == "x"
+    assert not hasattr(setup, "saveScript")
     setup.install()
     assert "не видно як флешку" in setup.message
 

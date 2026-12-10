@@ -41,3 +41,17 @@ intra-refresh, кадр-інтервал, 60 к/с), на кожному кро�
 python tools\test_day\motion.py --host 192.168.1.10 --steps base,noflicker,exp8,exp4,exp2
 python tools\test_day\motion.py --host 192.168.1.10 --restore .\motion-20261210-101500
 ```
+
+## Сире відео камери (`video_capture.py`) — лише слухає
+
+Для «битої» картинки: записує відео, яке камера шле на ПК (станцію спершу повністю закрити — вона тримає порт 5600;
+камера має знати адресу ПК, тобто перед цим був «Почати політ»), і розбирає його: втрати в мережі, кадри, які камера
+не надіслала, скарги програмного декодера і кадри, де декодер відеокарти (D3D11VA) розходиться з програмним.
+
+```powershell
+python tools\test_day\video_capture.py capture --seconds 40 --out fan.rtpdump
+python tools\test_day\video_capture.py analyze fan.rtpdump --params "%LOCALAPPDATA%\FPV-Uhyliant\accounts\<id>\push-video\<…>-ps.sdp"
+```
+
+`--params` — коли в записі немає повного кадру (камера шле його лише на прохання): VPS/SPS/PPS зі станційного SDP.
+Так 2026-12-10 знайдено «мозаїку»: її давав 3DNR камери, не мережа, не станція і не декодер.

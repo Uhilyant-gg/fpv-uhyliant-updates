@@ -41,13 +41,14 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertEqual(self.home.count('Налаштування польотного екрана'), 1, 'one entry, the flight-screen setup')
         self.assertNotIn('симуляц', self.home.lower())
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
-        self.assertIn('"⟳  Перезапустити: " + updater.availableVersion', self.home)
+        # Owner 2026-12-10: a new version downloads by itself (never in flight); one button + «Що нового».
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
-        self.assertIn('objectName: "homeUpdate"', header, 'update button sits next to the build version')
+        self.assertIn('"⟳  Перезапустити й оновити"', header, 'the restart sits next to the build version')
+        self.assertIn('objectName: "homeUpdateNotes"', header)
+        self.assertNotIn('objectName: "homeUpdate"', header)
+        self.assertNotIn('updater.download()', self.home)
         self.assertNotIn('key:"update"', self.main)
-        self.assertIn('visible: updater.updateState === "available"', self.home)
         self.assertIn('visible: updater.updateState === "ready"', self.home)
-        self.assertIn('onClicked: { updateAsk.close(); updater.download() }', self.home)
         self.assertNotIn('Button{text:"Оновлення"', self.home)
         self.assertIn('Shortcut{sequence:"Ctrl+Shift+D";onActivated:w.openService("")}', self.main)
         self.assertNotIn('{key:"timeline"', self.main, 'events were removed by the owner')
@@ -98,8 +99,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('videoWorkspaceRuntime.setPipEnabled(true);startSecondary()', self.main)
 
     def test_update_ui_uses_existing_guarded_updater_only(self):
-        for call in ('updater.check()', 'updater.download()', 'updater.install()'):
-            self.assertIn(call, self.update)
+        # Owner 2026-12-10: the station looks and downloads by itself; the panel only restarts into the new version.
+        self.assertIn('updater.install()', self.update)
+        self.assertNotIn('updater.download()', self.update)
 
     def test_navigation_stop_clears_media_sources(self):
         self.assertIn('player.source=""', self.main)

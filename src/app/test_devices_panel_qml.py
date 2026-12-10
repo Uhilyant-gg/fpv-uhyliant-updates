@@ -66,7 +66,8 @@ assert len(find(root, "foundCard")) == 1, "only the camera not saved yet"
 assert not find(root, "otherDevice"), "routers and PCs stay folded"
 other = find(root, "devicesOther")[0]
 assert other.property("visible") and other.property("text").startswith("Є ще 2 пристрої, не схожих на камеру"), other.property("text")
-assert find(root, "devicesSearchText")[0].property("text") == "Знайдено камер: 2"
+assert find(root, "devicesSearchText")[0].property("text") == "Знайдено камер: 2 · шукаю знову сам"
+assert not find(root, "devicesSearchAgain"), "no «Шукати ще раз»: the search repeats by itself (owner 2026-12-10)"
 assert not find(root, "savedCard"), "saved devices are on the home screen only"
 # The found device described (owner, 2026-12-06, «А»): what it is, what the station will do; unknown said so.
 what = find(root, "foundCameraWhat")[0].property("text")

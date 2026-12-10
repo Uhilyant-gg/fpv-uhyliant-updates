@@ -42,6 +42,22 @@ def test_a_watchdog_restart_of_the_camera_is_red_with_its_time_and_seconds_witho
     assert verdict["noVideoS"] == 25
 
 
+def test_the_camera_s_own_planned_restart_is_named_not_a_power_cut():
+    """2026-12-10: uhguard restarted the camera 15 min after the station was closed; Uhiles 0.2.16 called it «power-on»."""
+    samples = lost(flight(), 660 - 600, 25, verdictCode="camera-unreachable")
+    events = [
+        {"t": 70, "time": "21:01:10", "kind": "camera-lost", "data": {"host": "10.0.0.5"}},
+        {
+            "t": 90,
+            "time": "21:01:30",
+            "kind": "camera-back",
+            "data": {"host": "10.0.0.5", "restarted": True, "reason": "guard"},
+        },
+    ]
+    texts = [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]]
+    assert texts == ["21:01 — камера перезапустилась сама: станції не було 3 хв (без відео 25 с)"]
+
+
 def test_a_camera_restarted_by_the_station_is_no_failure():
     samples = flight()
     events = [{"t": 70, "kind": "camera-lost", "data": {"host": "h", "expected": True}}]

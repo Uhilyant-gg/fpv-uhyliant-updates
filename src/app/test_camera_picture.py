@@ -23,12 +23,12 @@ class Connections:
 class Camera:
     """The camera's Waybeam through the agent: our uh_picture + uh_flicker + Waybeam's isp.shutterMaxUs."""
 
-    def __init__(self, picture=True):
+    def __init__(self, picture=True, nr3d=0):
         self.picture = picture
         self.ours = True
         self.calls = []
         self.levels = {"brightness": None, "contrast": None, "saturation": None}  # None = auto
-        self.switches = {"nr3d": None, "wdr": None}
+        self.switches = {"nr3d": nr3d, "wdr": None}  # 3DNR: as the station leaves it (DEFAULTS); None = the bin's
         self.on = {"nr3d": True, "wdr": False}
         self.hz = "50"
         self.shutter = 0
@@ -98,7 +98,7 @@ def test_the_window_shows_what_the_camera_has(tmp_path):
     pic.watch("cam")
     st = pic.stateFor("cam")
     assert st["known"] and st["keys"] == list(cp.KEYS)
-    assert st["brightness"] == "auto" and st["nr3d"] == "auto" and st["nr3dOn"] is True
+    assert st["brightness"] == "auto" and st["nr3d"] == 0 and st["nr3dOn"] is False
     assert st["flicker"] == "50" and st["shutter"] == 0
     assert sets(camera) == [], "looking changes nothing"
 
@@ -282,7 +282,7 @@ def test_a_failed_look_never_hides_a_row(tmp_path):
     pic._watched_at = -1e9
     pic.tick()
     st = pic.stateFor("cam")
-    assert st["keys"] == list(cp.KEYS) and st["brightness"] == "auto" and st["nr3dOn"] is True, "kept as known"
+    assert st["keys"] == list(cp.KEYS) and st["brightness"] == "auto" and st["nr3dOn"] is False, "kept as known"
     camera.silent = True  # and no answer at all
     pic._watched_at = -1e9
     pic.tick()
@@ -387,6 +387,26 @@ def test_lamps_are_always_50_hz(tmp_path):
     pic2, _ = make(tmp_path / "x" if (tmp_path / "x").mkdir() is None else tmp_path, fresh)
     pic2.tick()
     assert fresh.hz == "50", "a camera with no choices saved gets 50 too"
+
+
+def test_3dnr_is_off_until_the_pilot_switches_it_on(tmp_path):
+    """Owner (2026-12-10, «А»): the camera's 3DNR left stale square blocks over half the frame on fast motion (the
+    «мозаїка»; raw captures: gone with 3DNR off). The station switches it off on every camera of ours with no choice
+    saved; the pilot may switch it on again, and «Як у камери» brings the station's off back, not the bin's own."""
+    camera = Camera(nr3d=None)  # the bin's own: on
+    pic, _ = make(tmp_path, camera)
+    pic.tick()  # nobody looks: still put right when its agent is there
+    assert camera.switches["nr3d"] == 0 and "/api/v1/picture?nr3d=0" in sets(camera)
+    assert pic.stateFor("cam")["nr3d"] == 0
+    pic.set("cam", "nr3d", 1)
+    assert camera.switches["nr3d"] == 1 and pic.stateFor("cam")["nr3d"] == 1, "the pilot's choice wins"
+    pic2, again = make(tmp_path, Camera(nr3d=1))
+    pic2.tick()
+    assert again.switches["nr3d"] == 1, "kept across a restart, never switched off behind the pilot"
+    pic2.set("cam", "nr3d", "auto")
+    assert again.switches["nr3d"] is None, "«Авто» = the bin's own, when the pilot asks for it"
+    pic2.resetAll("cam")
+    assert again.switches["nr3d"] == 0 and again.switches["wdr"] is None
 
 
 def test_a_path_missing_just_after_a_boot_comes_back_with_the_agent(tmp_path):

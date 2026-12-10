@@ -28,6 +28,10 @@ class Streamer:
         self.timestamp = 0
         self.frames_sent = 0
         self._index = 0
+        # Uhiles (intra refresh): a full frame only when asked (console `кадр на запит`); the clip's own ones are left
+        # out then, the next one after an ask goes.
+        self.keys_on_request = False
+        self._key_asked = False
         self._keys = [i for i, f in enumerate(clip.frames) if video.is_key(f, clip.codec)] or [0]
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -84,6 +88,7 @@ class Streamer:
         """The next frame is a key frame (the last one before now: the clip goes back a little)."""
         with self._lock:
             self._index = max((k for k in self._keys if k <= self._index), default=0)
+            self._key_asked = True
 
     def _run(self):
         step = 1.0 / self.clip.fps
@@ -94,10 +99,13 @@ class Streamer:
             with self._lock:
                 frame = self.clip.frames[self._index]
                 self._index = (self._index + 1) % len(self.clip.frames)
+                skip = False
+                if self.keys_on_request and video.is_key(frame, self.clip.codec):
+                    skip, self._key_asked = not self._key_asked, False
                 viewers = list(self.viewers.values())
             target = self.outgoing()
             connected, payload = self.settings()
-            if viewers or target:
+            if (viewers or target) and not skip:
                 pieces = [p for nal in frame for p in video.payload_pieces(nal, self.clip.codec, payload)]
                 for i, piece in enumerate(pieces):
                     packet = video.rtp_packet(
