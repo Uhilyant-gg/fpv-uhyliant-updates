@@ -13,6 +13,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.17 (2026-12-10): «Зона» = one camera window only while a target is picked, flush in one of 4 corners, never
+    # moves by itself; refreshed every frame, RGB565 dithering, roiOn in the status (fw#42).
     # v0.2.16 (2026-12-10): «Зона» window shows the picture (GetBuf's own mapping, canvas always given back), a resize
     # applied after 0.6 s of calm (no MMU faults), uhwbwatch restarts a dead Waybeam (1/2/5 s, then every 10 s) (fw#41).
     # v0.2.15 (2026-12-10): Opus DTX — a camera without a microphone sends ≈1.6 kbit/s of sound instead of 19–43, real
@@ -52,12 +54,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.16",
-        "version": "0.2.16-2549f34",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.16/"
+        "build": "v0.2.17",
+        "version": "0.2.17-8ea797c",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.17/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "608c78e955c0f100cdf631e57ae5ac90bd70e2e9eb0d1d5ca6a42ef6f3c6ce6e",
-        "size": 7012263,
+        "sha256": "ea3d10fa43d57aee024a87c2b520d7f92381f1e0afb8aa071fbcc5519cf2fd90",
+        "size": 7011729,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
