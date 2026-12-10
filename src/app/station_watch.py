@@ -45,8 +45,18 @@ class StationWatch(QObject):
     resumeFlight = Signal(str)
     resumeChanged = Signal()
 
-    def __init__(self, data, crashes=None, reports=None, watched_by=None, pid=None, wall=time.time,
-                 clock=time.monotonic, spawn=wd.spawn, parent=None):
+    def __init__(
+        self,
+        data,
+        crashes=None,
+        reports=None,
+        watched_by=None,
+        pid=None,
+        wall=time.time,
+        clock=time.monotonic,
+        spawn=wd.spawn,
+        parent=None,
+    ):
         super().__init__(parent)
         self.data = Path(data)
         self._crashes = crashes

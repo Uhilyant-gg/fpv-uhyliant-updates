@@ -170,8 +170,18 @@ else:
 
 # --- the watch -----------------------------------------------------------------------------------------------------
 class Watchdog:
-    def __init__(self, data: Path, pid: int, cmd: list[str], cwd: str | None = None, clock=time.monotonic,
-                 wall=time.time, sleep=time.sleep, process=Process, start=spawn):
+    def __init__(
+        self,
+        data: Path,
+        pid: int,
+        cmd: list[str],
+        cwd: str | None = None,
+        clock=time.monotonic,
+        wall=time.time,
+        sleep=time.sleep,
+        process=Process,
+        start=spawn,
+    ):
         self.data = Path(data)
         self.cmd = list(cmd)
         self.cwd = cwd
@@ -209,14 +219,19 @@ class Watchdog:
             self.seen = self._clock()  # this process was asleep too: the station gets a fresh 5 s
         if self.beat.get('state') == 'exit':
             return 'done'
-        if self.resuming and (self.beat.get('flying') is True or self.beat.get('resume') == 'failed'
-                              or self._clock() - self.started >= RESUME_S):
+        if self.resuming and (
+            self.beat.get('flying') is True
+            or self.beat.get('resume') == 'failed'
+            or self._clock() - self.started >= RESUME_S
+        ):
             self.resuming = False
         flying = self.beat.get('flying') is True
         if not self.proc.alive():
             self._read()  # its very last beat (an «exit» written just before the end)
             if self.beat.get('state') == 'exit' or not (self.beat.get('flying') is True or self.resuming):
-                self.log(f'station {self.proc.pid} ended ({"exit" if self.beat.get("state") == "exit" else "on the ground"})')
+                self.log(
+                    f'station {self.proc.pid} ended ({"exit" if self.beat.get("state") == "exit" else "on the ground"})'
+                )
                 return 'done'
             return self._restart('crash', 'станція аварійно закрилась або її зупинили')
         if flying and self.seen is not None and self._clock() - self.seen >= HANG_S:

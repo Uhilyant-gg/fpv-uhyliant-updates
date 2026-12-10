@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
@@ -57,8 +56,15 @@ def dog(tmp_path):
         FakeProcess.alive_pids.add(pid)
         return pid
 
-    w = wd.Watchdog(tmp_path, 10, ['station.exe', '--install-root', 'X'], clock=clock, wall=lambda: 1000.0,
-                    process=FakeProcess, start=start)
+    w = wd.Watchdog(
+        tmp_path,
+        10,
+        ['station.exe', '--install-root', 'X'],
+        clock=clock,
+        wall=lambda: 1000.0,
+        process=FakeProcess,
+        start=start,
+    )
     w.clock, w.started_cmds = clock, started
     return w
 
@@ -179,7 +185,11 @@ def test_the_restarted_station_goes_back_and_reports_the_seconds(tmp_path, qapp=
     assert watch.resume == 'done'
     assert crashes.items[0][0] == 'flight-restart'
     kind, summary, extra = reports.items[0]
-    assert kind == 'station-restart' and 'відновлено за 3.4 с' in summary and extra['recoveredSeconds'] == pytest.approx(3.4)
+    assert (
+        kind == 'station-restart'
+        and 'відновлено за 3.4 с' in summary
+        and extra['recoveredSeconds'] == pytest.approx(3.4)
+    )
     assert wd.read_json(tmp_path / wd.BEAT)['flying'] is True
     watch.exit()
     assert wd.read_json(tmp_path / wd.BEAT)['state'] == 'exit'
@@ -194,8 +204,11 @@ def test_an_ordinary_start_starts_the_watchdog_and_resumes_nothing(tmp_path):
     wd.write_json(tmp_path / wd.RESTART, {'reason': 'crash', 'camera': 'cam1', 'newPid': 1})  # another process's
     spawned = []
     watch = StationWatch(tmp_path, pid=50, spawn=lambda cmd, cwd: spawned.append(cmd) or 99)
-    watch.start(argv=['C:/x/FPV-Uhyliant.exe', '--install-root', 'R', '--startup-token', 't'], frozen=True,
-                executable='C:/x/FPV-Uhyliant.exe')
+    watch.start(
+        argv=['C:/x/FPV-Uhyliant.exe', '--install-root', 'R', '--startup-token', 't'],
+        frozen=True,
+        executable='C:/x/FPV-Uhyliant.exe',
+    )
     cmd = spawned[0]
     assert cmd[:2] == ['C:/x/FPV-Uhyliant.exe', '--watchdog'] and cmd[cmd.index('--pid') + 1] == '50'
     assert cmd[cmd.index('--') + 1 :] == ['C:/x/FPV-Uhyliant.exe', '--install-root', 'R']
@@ -252,8 +265,20 @@ def test_real_watchdog_brings_the_station_back(tmp_path, how):
     script.write_text(STATION.format(here=str(HERE)), encoding='utf-8')
     station = subprocess.Popen([sys.executable, str(script), str(tmp_path), '5', how])
     dog = subprocess.Popen(
-        [sys.executable, str(HERE / 'station_watchdog.py'), '--pid', str(station.pid), '--data', str(tmp_path), '--',
-         sys.executable, str(script), str(tmp_path), '0', 'none']
+        [
+            sys.executable,
+            str(HERE / 'station_watchdog.py'),
+            '--pid',
+            str(station.pid),
+            '--data',
+            str(tmp_path),
+            '--',
+            sys.executable,
+            str(script),
+            str(tmp_path),
+            '0',
+            'none',
+        ]
     )
     try:
         assert dog.wait(timeout=30) == 0

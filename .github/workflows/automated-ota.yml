@@ -141,6 +141,9 @@ jobs:
         run: |
           $backend = Start-Process -FilePath "dist\FPV-Uhyliant\FPV-Uhyliant.exe" -ArgumentList '--mavlink-self-test' -PassThru -Wait
           if ($backend.ExitCode -ne 0) { throw "Packaged backend test failed: $($backend.ExitCode)" }
+          # The station's watchdog is the same program (station_watchdog.py): without its arguments it answers 2.
+          $watchdog = Start-Process -FilePath "dist\FPV-Uhyliant\FPV-Uhyliant.exe" -ArgumentList '--watchdog' -PassThru -Wait
+          if ($watchdog.ExitCode -ne 2) { throw "Packaged watchdog missing: $($watchdog.ExitCode)" }
           $root = Join-Path $env:RUNNER_TEMP 'fpv-smoke'; $marker = Join-Path $root 'smoke-test-ok.json'; New-Item -ItemType Directory -Force $root | Out-Null; $env:LOCALAPPDATA = $root
           $p = Start-Process -FilePath "dist\FPV-Uhyliant\FPV-Uhyliant.exe" -ArgumentList "--smoke-test --smoke-marker `"$marker`"" -PassThru
           $deadline = (Get-Date).AddSeconds(20)
