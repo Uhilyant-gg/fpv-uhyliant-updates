@@ -866,3 +866,19 @@ def test_the_frames_really_delivered_are_written_like_sigmastars_proc(tmp_path):
     enc.publish_fps()
     assert enc.delivered() == (5.0, 5) and "5.00" in (mi / "mi_venc" / "mi_venc0").read_text()
     assert uhfps.read_text().startswith("sensor 5 30 kicks 1"), "the watcher tries to put it back"
+
+
+def test_the_crsf_stand_in_decodes_the_agents_channel_frames():
+    """The CRSF spec's well-known frame (16 channels at 992 = 1500 µs), one cut in two pieces, one with a bad CRC."""
+    from virtual_camera import fakefc
+
+    frame = bytes.fromhex("c81816e0031ff8c0073ef0810f7ce0031ff8c0073ef0810f7cad")
+    assert fakefc.crsf_frame(0x16, frame[3:25]) == frame
+    rx = fakefc.FakeCrsfRx.__new__(fakefc.FakeCrsfRx)  # no pty: only the decoding
+    rx.frames, rx.bad, rx.channels, rx.last_at, rx._buf = 0, 0, [], 0.0, b""
+    rx.take(fakefc.crsf_frame(0x08, bytes(8)) + frame[:10])  # telemetry is not a channel frame
+    rx.take(frame[10:] + frame[:-1] + b"\x00")
+    assert rx.frames == 1 and rx.bad == 1 and rx.channels == [1500] * 16
+    ends = bytes.fromhex("c81816c00038f86cd48a89b362e2e0031ff8c0073ef0810f7c8c")
+    rx.take(ends)
+    assert rx.channels[:4] == [1000, 2000, 1500, 1234] and rx.frames == 2

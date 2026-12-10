@@ -241,6 +241,18 @@ class Drone:
 
 
 SPEEDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
+TCGETS2 = 0x802C542A  # _IOR('T', 0x2A, struct termios2): x86-64 (the virtual camera runs on a PC)
+
+
+def other_speed(fd) -> int:
+    """A speed with no termios code (CRSF's 420000), as the camera's scan sets it (termios2, BOTHER)."""
+    import fcntl
+
+    try:
+        raw = fcntl.ioctl(fd, TCGETS2, bytes(44))
+    except OSError:
+        return 0
+    return struct.unpack_from("<I", raw, 36)[0]
 
 
 def garbled(data: bytes) -> bytes:
@@ -273,7 +285,8 @@ class Line:
             code = termios.tcgetattr(self.slave)[5]
         except (OSError, termios.error):
             return 0
-        return next((b for b in SPEEDS if getattr(termios, f"B{b}", None) == code), 0)
+        known = next((b for b in SPEEDS if getattr(termios, f"B{b}", None) == code), 0)
+        return known or other_speed(self.slave)
 
     def matches(self) -> bool:
         return self.speed() == self.baud
@@ -526,3 +539,115 @@ class FakeBetaflight:
                 reply = self.answer(data)
                 if reply:
                     self.line.send(reply)
+
+
+# --- CRSF: the flight controller's receiver input -----------------------------------------------------------------
+CRSF_BAUD = 420000
+CRSF_SYNC = 0xC8
+RC_CHANNELS_PACKED = 0x16
+
+
+def crsf_crc8(data: bytes) -> int:
+    crc = 0
+    for a in data:
+        crc ^= a
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0xD5) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def crsf_frame(kind: int, payload: bytes) -> bytes:
+    body = bytes((kind,)) + payload
+    return bytes((CRSF_SYNC, len(body) + 1)) + body + bytes((crsf_crc8(body),))
+
+
+def crsf_us(value: int) -> int:
+    """A CRSF channel value as the flight controller's µs (Betaflight / INAV / ArduPilot / ExpressLRS: 992 = 1500)."""
+    return round(1500 + (value - 992) * 5 / 8)
+
+
+def crsf_decode(data: bytes) -> tuple[list[list[int]], int, bytes]:
+    """RC_CHANNELS_PACKED frames in the bytes: (each as 16 channels in µs, frames with a bad CRC, the bytes left)."""
+    frames, bad, i = [], 0, 0
+    while i < len(data):
+        if data[i] != CRSF_SYNC:
+            i += 1
+            continue
+        if i + 2 > len(data):
+            break
+        size = data[i + 1]
+        if size < 2 or size > 62:
+            i += 1
+            continue
+        if i + 2 + size > len(data):
+            break
+        body, crc = data[i + 2 : i + 1 + size], data[i + 1 + size]
+        if crsf_crc8(body) != crc:
+            bad += 1
+            i += 1
+            continue
+        if body[0] == RC_CHANNELS_PACKED and len(body) == 23:
+            acc = int.from_bytes(body[1:], "little")
+            frames.append([crsf_us((acc >> (11 * k)) & 0x7FF) for k in range(16)])
+        i += 2 + size
+    return frames, bad, data[i:]
+
+
+class FakeCrsfRx:
+    """Betaflight's CRSF receiver input on another UART (/dev/ttyS4 inside the camera, 420000), like the owner's drone
+    (2026-12-10: MSP on one camera UART, the receiver input on another). Off: an unused port (silent, takes nothing).
+    On: sends Betaflight's CRSF telemetry by itself (battery, attitude: how the camera's scan knows it) and decodes the
+    RC_CHANNELS_PACKED frames the camera's agent writes: a test sees what reached the drone, and when it stopped."""
+
+    def __init__(self, baud: int = CRSF_BAUD):
+        self.line = Line(baud)
+        self.slave_path = self.line.slave_path
+        self.on = False
+        self.frames = 0
+        self.bad = 0
+        self.channels: list[int] = []
+        self.last_at = 0.0
+        self._buf = b""
+        self._stop = threading.Event()
+        threading.Thread(target=self._read, name="fake-crsf-read", daemon=True).start()
+        threading.Thread(target=self._send_loop, name="fake-crsf-send", daemon=True).start()
+
+    def state(self) -> dict:
+        return {
+            "protocol": "CRSF",
+            "on": self.on,
+            "frames": self.frames,
+            "badCrc": self.bad,
+            "channels": list(self.channels),
+            "ageS": round(time.monotonic() - self.last_at, 2) if self.last_at else None,
+            **self.line.state(),
+        }
+
+    def take(self, data: bytes):
+        frames, bad, self._buf = crsf_decode(self._buf + data)
+        self.bad += bad
+        if frames:
+            self.frames += len(frames)
+            self.channels = frames[-1]
+            self.last_at = time.monotonic()
+
+    def _read(self):
+        while not self._stop.is_set():
+            try:
+                data = os.read(self.line.master, 4096)
+            except OSError:
+                time.sleep(0.01)
+                continue
+            if self.on and self.line.matches():
+                self.take(data)
+
+    def _send_loop(self):
+        tick = 0
+        while not self._stop.is_set():
+            time.sleep(0.1)
+            tick += 1
+            if not self.on:
+                continue
+            # BATTERY_SENSOR (0x08): 16.4 V, 2.1 A, 350 mAh used, 87 %; ATTITUDE (0x1E): level.
+            self.line.send(crsf_frame(0x08, struct.pack(">HH", 164, 21) + (350).to_bytes(3, "big") + bytes((87,))))
+            self.line.send(crsf_frame(0x1E, bytes(6)))

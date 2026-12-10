@@ -733,3 +733,44 @@ def test_the_scan_is_read_again_after_the_camera_restarted(tmp_path):
     rt._start()
     assert rt._link("cam")["port"] == "/dev/ttyS2" and rt._link("cam")["detail"] == "ArduPilot"
     assert touched(camera) == []
+
+
+# The owner's drone (2.1.5 + Uhiles 0.2.14, 2026-12-10): Betaflight's MSP telemetry on ttyS3, its CRSF receiver input on
+# ttyS2 (owner: «на польотнику режим crsf … на камері задіяно 2 порта»): the channels go there as CRSF.
+SCAN_TWO_PORTS_OLD = (
+    "status=found\nquick=0\nms=5120\nports=3\nport=/dev/ttyS3\nbaud=115200\nprotocol=MSP\nvariant=BTFL\n"
+    "found=/dev/ttyS3 115200 MSP BTFL\nfound=/dev/ttyS2 420000 CRSF -\n"
+)
+
+
+def test_the_flight_controllers_crsf_receiver_port_is_where_the_channels_go():
+    link = fl.scan_link(fl.parse_scan("scanner=1\n" + SCAN_TWO_PORTS_OLD))
+    assert link["port"] == "/dev/ttyS3" and link["protocol"] == "MSP", "telemetry stays on MSP"
+    assert link["rc"] == {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}
+    new = fl.parse_scan("scanner=1\n" + SCAN_TWO_PORTS_OLD + "rc=/dev/ttyS2 420000 CRSF\n")
+    assert fl.scan_link(new)["rc"] == link["rc"], "the scan's own «rc=» line (agents from 2026-12-10)"
+    none = fl.parse_scan("scanner=1\n" + SCAN_TWO_PORTS_OLD.replace(" CRSF -", " CRSF RX") + "rc=none\n")
+    assert "rc" not in fl.scan_link(none), "a receiver sending its channels TO the camera is never driven"
+    old_rx = fl.parse_scan("scanner=1\n" + SCAN_TWO_PORTS_OLD.replace(" CRSF -", " CRSF RX"))
+    assert "rc" not in fl.scan_link(old_rx)
+    only = fl.parse_scan(
+        "scanner=1\nstatus=found\nport=/dev/ttyS2\nbaud=420000\nprotocol=CRSF\nfound=/dev/ttyS2 420000 CRSF -\n"
+    )
+    assert fl.scan_link(only) == {
+        "port": "/dev/ttyS2",
+        "baud": 420000,
+        "protocol": "CRSF",
+        "detail": "",
+    }, "a CRSF-only flight controller: the channels on its own port, no «rc»"
+
+
+def test_the_line_names_the_receiver_port(tmp_path):
+    rt, camera = scanning_station(tmp_path, SCAN_TWO_PORTS_OLD)
+    rt.surveyOnce()
+    assert touched(camera) == [], "only read: no port opened, no speed changed"
+    assert rt._link("cam")["rc"] == {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}
+    assert rt.lineFor("cam")["text"] == (
+        "Betaflight (MSP) · ttyS3 · 115200 · приймач CRSF: ttyS2 · камера знайшла сама"
+    )
+    rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
+    assert "rc" not in rt._link("cam"), "a port set by hand: as set"

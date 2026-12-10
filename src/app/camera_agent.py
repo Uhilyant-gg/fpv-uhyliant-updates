@@ -371,6 +371,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "encoderBridge": bool(flags & 8),
         # control=2: the controls are switched by the status request, the agent is never restarted for it.
         "switchable": bool(flags & 16),
+        # The channels' port cannot be written: at another speed than the camera's scan set, or it does not open.
+        "rcBad": bool(flags & 128),
         "holdLive": bool(flags & 64),  # takes the hold time from the status request (no restart)
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
@@ -391,6 +393,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
             "speedBad": bool(fc_flags & 4),
             "openFailed": bool(fc_flags & 8),
             "protocol": "MSP" if fc_flags & 16 else "MAVLink" if fc_flags & 32 else "CRSF" if fc_flags & 64 else "",
+            "rcCrsf": bool(fc_flags & 128),  # the channels go as CRSF RC_CHANNELS_PACKED
             "bytes": fc_bytes,
             "packets": fc_packets,
             "asks": fc_asks,
@@ -446,7 +449,7 @@ def config_text(
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
     bridge to its encoder, the bitrate counted by the agent)."""
     link = fc_conf(link)
-    steer = bool(link and link["protocol"] in ("MSP", "MAVLink"))
+    steer = rc_of(link) is not None
     control = bool(control and steer)
     # switchable: started with the controls OFF, switched on and off by the station's signed status request (no
     # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
@@ -458,6 +461,12 @@ def config_text(
             f"baud={int(link['baud'])}",
             f"protocol={link['protocol'].lower()}",
         ]
+        if link.get("rc"):  # the flight controller's CRSF receiver input on another port: the channels go there
+            lines += [
+                f"rc_port={link['rc']['port']}",
+                f"rc_baud={int(link['rc']['baud'])}",
+                f"rc_protocol={link['rc']['protocol'].lower()}",
+            ]
     lines += [
         f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
         f"temp_cmd={camera_temp.COMMAND}",
@@ -485,7 +494,41 @@ def fc_conf(link) -> dict | None:
     except (TypeError, ValueError):
         return None
     protocol = (link or {}).get("protocol")
-    return {"port": port, "baud": baud, "protocol": protocol} if protocol in fc_link_mod.PROTOCOLS else None
+    if protocol not in fc_link_mod.PROTOCOLS:
+        return None
+    out = {"port": port, "baud": baud, "protocol": protocol}
+    rc = (link or {}).get("rc") or {}
+    rc_port = str(rc.get("port") or "") if isinstance(rc, dict) else ""
+    try:
+        rc_baud = int(rc.get("baud")) if rc_port else 0
+    except (TypeError, ValueError):
+        rc_baud = 0
+    if (
+        rc_port.startswith("/")
+        and not any(c.isspace() for c in rc_port)
+        and len(rc_port) <= 120
+        and rc_port != port
+        and rc_baud in fc_link_mod.RC_BAUDS
+        and rc.get("protocol") == "CRSF"
+    ):
+        out["rc"] = {"port": rc_port, "baud": rc_baud, "protocol": "CRSF"}
+    return out
+
+
+def rc_of(link) -> dict | None:
+    """Where the agent sends the channels: the flight controller's CRSF receiver input the camera found (link "rc"),
+    else the flight controller's own port in its protocol (MSP_SET_RAW_RC, MAVLink RC override, CRSF). None: no
+    flight controller known."""
+    link = fc_conf(link)
+    if not link:
+        return None
+    return dict(link.get("rc") or {k: link[k] for k in ("port", "baud", "protocol")})
+
+
+def rc_route(link) -> str:
+    """«CRSF (ttyS2)»: how and where the channels go, for the pilot."""
+    rc = rc_of(link)
+    return f"{rc['protocol']} ({rc['port'].replace('/dev/', '')})" if rc else ""
 
 
 def start_command(link) -> str:
@@ -819,8 +862,8 @@ class CameraAgent(QObject):
             link = self._fc_link._link() if hasattr(self._fc_link, "_link") else {}
         except Exception:  # noqa: BLE001 - no flight controller known
             link = {}
-        if not link or link.get("protocol") not in ("MSP", "MAVLink"):
-            return "Польотник не знайдено на порту камери (потрібен MSP або MAVLink)."
+        if not rc_of(link):
+            return "Польотник не знайдено на порту камери (потрібен MSP, MAVLink або CRSF)."
         left = self._fc_wait_until - time.monotonic()
         if self._fc_wait_why:  # until the port went in (busy: as soon as the camera is calm; once: after a restart)
             return "Порт польотника ще не налаштовано: " + wait_text(self._fc_wait_why, left)
@@ -859,6 +902,15 @@ class CameraAgent(QObject):
             "idle": "чекаю канали",
         }[st["state"]]
         parts = [state]
+        route = rc_route(self._fc_link_now())
+        if route:
+            parts.append("через " + route)
+        if st.get("rcBad"):
+            rc = rc_of(self._fc_link_now()) or {}
+            parts.append(
+                f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}: "
+                "перезапустіть камеру"
+            )
         if self._rtt_ms is not None:
             parts.append(f"затримка {self._rtt_ms} мс")
         takes = self.takes
@@ -949,9 +1001,15 @@ class CameraAgent(QObject):
     def fixHint(self):
         if self.takes is not False:
             return ""
-        protocol = (self._fc_link._link() or {}).get("protocol") if hasattr(self._fc_link, "_link") else ""
-        if protocol == "MAVLink":
+        rc = rc_of(self._fc_link_now()) or {}
+        if rc.get("protocol") == "MAVLink":
             return "ArduPilot: перевірте SYSID_MYGCS = 255 і що RC_OVERRIDE_TIME не 0."
+        if rc.get("protocol") == "CRSF":
+            port = str(rc.get("port", "")).replace("/dev/", "")
+            return (
+                f"Польотник має брати приймач CRSF з того UART, що з’єднаний з {port} камери "
+                "(Betaflight / INAV: «Receiver» → «Serial» · CRSF; «Ports» → «Serial Rx» на цьому UART)."
+            )
         return "Betaflight / INAV: «Receiver» → «MSP RX input» (вкладка «Конфігурація»), зберегти й перезавантажити."
 
     # --- what the pilot does ----------------------------------------------------------------
@@ -989,9 +1047,9 @@ class CameraAgent(QObject):
             self._refuse("У цій збірці станції немає програми для камери.")
         elif getattr(self._actions, "via", "") != "script":
             self._refuse("Спершу пульт через наш скрипт (усі канали): «Інструкції» на головному екрані.")
-        elif not link or link.get("protocol") not in ("MSP", "MAVLink"):
+        elif not rc_of(link):
             self._refuse(
-                "Польотник має бути знайдений на порту камери (MSP або MAVLink): «Обладнання» → «Порт польотника»."
+                "Польотник має бути знайдений на порту камери (MSP, MAVLink або CRSF): «Обладнання» → «Порт польотника»."
             )
         elif (
             self._session

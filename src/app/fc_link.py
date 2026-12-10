@@ -74,6 +74,13 @@ READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAI
 # came right in such a login's `stty -F /dev/ttyS3` while Betaflight streamed. The agent silent: the 30-s retry.
 AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight", "PX4": "PX4"}
+# A CRSF port where a radio receiver sends its channels TO the camera (the scan saw RC_CHANNELS / LINK_STATISTICS):
+# not the flight controller's receiver input, never driven.
+RECEIVER_OUT = "RX"
+VARIANTS[RECEIVER_OUT] = "приймач"
+# The flight controller's receiver input (CRSF) the camera's scan found: the channels go there as CRSF (owner
+# 2026-12-10: «на польотнику режим crsf, тож камера має автоматично це виявити і посилати сигнал crsf»).
+RC_BAUDS = (420000, 416666, 400000, 115200)
 AUTOPILOTS = {3: "ArduPilot", 12: "PX4"}
 
 
@@ -558,7 +565,8 @@ def parse_scan(text: str):
 
 def scan_link(scan: dict) -> dict | None:
     """The flight controller the station reads from the camera's scan: its chosen one when the station has a reader
-    for that protocol, else the first that has one (LTM / SmartPort are only shown)."""
+    for that protocol, else the first that has one (LTM / SmartPort are only shown). With "rc": the flight
+    controller's CRSF receiver input on another port (scan_rc), where the channels go."""
     found = list((scan or {}).get("found") or [])
     chosen = [f for f in found if f["port"] == scan.get("port") and str(f["baud"]) == str(scan.get("baud"))]
     for item in chosen + found:
@@ -568,8 +576,43 @@ def scan_link(scan: dict) -> dict | None:
                 check_baud(item["baud"])
             except (TypeError, ValueError):
                 continue
-            return dict(item)
+            link = dict(item)
+            rc = scan_rc(scan, link)
+            if rc:
+                link["rc"] = rc
+            return link
     return None
+
+
+def check_rc(rc) -> dict | None:
+    """A receiver-input port as {port, baud, protocol: "CRSF"}, or None."""
+    try:
+        port = check_port((rc or {}).get("port"))
+        baud = int((rc or {}).get("baud"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if baud not in RC_BAUDS or (rc or {}).get("protocol") != "CRSF":
+        return None
+    return {"port": port, "baud": baud, "protocol": "CRSF"}
+
+
+def scan_rc(scan: dict, link: dict) -> dict | None:
+    """The flight controller's CRSF receiver input the camera found on ANOTHER port than the telemetry link: the
+    scan's own «rc=<port> <speed> CRSF» (agents from 2026-12-10), else (an older scan) a CRSF port among «found=»
+    that is not a receiver's output. None: the channels go to the link's own port in its protocol."""
+    rc = None
+    words = str((scan or {}).get("rc") or "").split()
+    if len(words) >= 3:
+        rc = check_rc({"port": words[0], "baud": words[1], "protocol": words[2]})
+    elif "rc" not in (scan or {}):
+        for item in (scan or {}).get("found") or []:
+            if item.get("protocol") == "CRSF" and item.get("detail") != VARIANTS[RECEIVER_OUT]:
+                rc = check_rc(item)
+                if rc:
+                    break
+    if not rc or rc["port"] == (link or {}).get("port"):
+        return None
+    return rc
 
 
 def link_text(link: dict) -> str:
@@ -713,6 +756,10 @@ class FcLinkRuntime(QObject):
             check_baud(link["baud"])
         except (TypeError, ValueError):
             return {}
+        # The receiver input the camera found goes with the camera's own find only (a port set by hand: as set).
+        rc = check_rc(found.get("rc")) if not manual.get("port") and not manual.get("protocol") else None
+        if rc and rc["port"] != link["port"]:
+            link["rc"] = rc
         return link if link.get("protocol") in PROTOCOLS else {}
 
     # --- what QML shows ---------------------------------------------------------------------
@@ -802,6 +849,8 @@ class FcLinkRuntime(QObject):
             return {"text": "не знайдено: станція ще не шукала (шукає, коли камеру вибрано для польоту)", "ok": None}
         name = f"{link['detail']} ({link['protocol']})" if link.get("detail") else link["protocol"]
         parts = [name, link["port"].replace("/dev/", ""), str(link["baud"])]
+        if link.get("rc"):  # the channels go to the flight controller's CRSF receiver input on another port
+            parts.append(f"приймач CRSF: {link['rc']['port'].replace('/dev/', '')}")
         text = " · ".join(parts)
         if live and self._state == "streaming":
             return {"text": text + " ✓" + (" · через агента камери" if self._via_agent else ""), "ok": True}

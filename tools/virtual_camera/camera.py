@@ -130,6 +130,7 @@ class VirtualCamera:
         self.control_link = impair.Link("керування")
         self.fc = fakefc.FakeFc()
         self.betaflight = fakefc.FakeBetaflight()
+        self.crsf = fakefc.FakeCrsfRx()
         self.scenarios = scenarios.Scenarios(self)
         self.night = False
         self.powered = False
@@ -321,6 +322,7 @@ class VirtualCamera:
             "zone": self.zone.status() if self.ours and self.zone else None,
             "fc": self.fc.state(),
             "betaflight": self.betaflight.state(),
+            "crsf": self.crsf.state(),
             "scenarios": self.scenarios.describe(),
             "files": {
                 p: rootfs.inside(self.root, p).exists()
@@ -353,6 +355,9 @@ class VirtualCamera:
         port = rootfs.inside(self.root, rootfs.MSP_PORT)
         port.touch()
         self._mount(self.betaflight.slave_path, port, "--bind")
+        port = rootfs.inside(self.root, rootfs.CRSF_PORT)
+        port.touch()
+        self._mount(self.crsf.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
         # The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
         # U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout).
