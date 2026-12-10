@@ -6,6 +6,8 @@ Popup {
     id: quitConfirm
     objectName: "quitConfirm"
     modal: true
+    // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+    closePolicy: Popup.NoAutoClose
     anchors.centerIn: Overlay.overlay
     width: Math.min(460, w.width - 40)
     padding: 22

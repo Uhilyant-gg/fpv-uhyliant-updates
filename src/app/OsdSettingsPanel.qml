@@ -93,6 +93,8 @@ Item {
     HoverHint { text: "Перейменувати, копія, видалити." }
     Menu {
      id: presetMenu
+     // A click outside closes the list and does nothing else (owner 2.1.14).
+     modal: true; dim: false
      background: Rectangle { implicitWidth: 200; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
      MenuItem { objectName: "osdPresetRename"; text: "Перейменувати"; onTriggered: { nameDialog.mode = "rename"; presetName.text = osdPresets.activeName; nameDialog.open() } }
      MenuItem { objectName: "osdPresetCopy"; text: "Зробити копію"; onTriggered: osdPresets.duplicate(osdPresets.activeId) }
@@ -484,6 +486,9 @@ Item {
   objectName: "osdPresetNameDialog"
   property string mode: "new"
   anchors.centerIn: parent; modal: true; width: Math.min(420, root.width - 40); padding: 18
+  // A click outside or Esc closes it (owner 2.1.14), not with a name typed: only «Створити / Скасувати» then.
+  focus: true
+  closePolicy: presetName.text.trim() !== "" ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
   background: Rectangle { color: theme.glass; radius: 14; border.color: theme.lineStrong }
   onOpened: presetName.forceActiveFocus()
   ColumnLayout {

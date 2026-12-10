@@ -5,6 +5,7 @@ Popup {
     id: devices
     objectName: "devices"
     modal: true
+    focus: true  // Esc closes it (owner 2.1.14)
     anchors.centerIn: Overlay.overlay
     width: Math.min(960, w.width - 40)
     height: Math.min(660, w.height - 60)

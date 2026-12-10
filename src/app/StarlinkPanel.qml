@@ -77,9 +77,19 @@ Item {
    detail: typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.summary ? controllerRuntime.summary : "Немає даних"}
  ]
 
+ // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
+ RowLayout {
+  id: header
+  objectName: "starlinkHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+  Button { objectName: "closeStarlink"; flat: true; text: "Закрити"; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
+ }
  ScrollView {
   id: scroll
-  anchors.fill: parent
+  objectName: "starlinkScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 12
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
@@ -87,11 +97,6 @@ Item {
   width: scroll.availableWidth - theme.scrollGutter
   spacing: 12
 
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "closeStarlink"; flat: true; text: "Закрити"; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
-  }
   // Only the dish (owner decision): the link, video and control are in «Зв’язок» on the flight bar.
   RowLayout {
    spacing: 10

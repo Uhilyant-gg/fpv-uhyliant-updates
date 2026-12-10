@@ -4,7 +4,6 @@ import QtQuick.Controls
 SideSheet {
     id: connectionPopup
     objectName: "connectionPopup"
-    stays: true
     onAboutToShow: connectionContent.active = true
     onClosed: connectionContent.active = false
     contentItem: Loader {

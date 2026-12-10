@@ -4,7 +4,6 @@ import QtQuick.Controls
 SideSheet {
     id: hardwarePopup
     objectName: "hardwarePopup"
-    stays: true
     onAboutToShow: hardwareContent.active = true
     contentItem: Loader {
         id: hardwareContent

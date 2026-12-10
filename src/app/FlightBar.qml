@@ -313,6 +313,8 @@ Rectangle {
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
+   // A click outside closes the list and does nothing else (owner 2.1.14).
+   modal: true; dim: false
    background: Rectangle { implicitWidth: 470; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""

@@ -14,6 +14,8 @@ Item {
  // Inside «Налаштування станції» the hub has the one «Закрити» (it calls closePanel()).
  property bool inHub: false
  function closePanel() { clearSensitiveFields(); closeRequested() }
+ // Closed by a click outside or Esc (CenterPopup.saveEdits): the passwords are cleared, never kept.
+ function saveBeforeClose() { clearSensitiveFields(); return true }
  function clearSensitiveFields() { oldPassword.text = ""; lockPassword.text = ""; accountPassword.text = ""; dataTransfer.cancel() }
  function capital(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : "" }
 

@@ -78,6 +78,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ZoneNotice.qml",
                 "CameraZoneFrame.qml",
                 "ZoneKeys.qml",
+                "FlightCatcher.qml",
                 "RecordingPanel.qml",
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",

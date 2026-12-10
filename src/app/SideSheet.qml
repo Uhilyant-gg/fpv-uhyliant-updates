@@ -8,12 +8,14 @@ import QtQuick.Controls
 Popup {
     id: sheet
     property color fill: theme.glassDense
-    // Opened from the flight bar: stays open while the bar or the video is clicked (closed by «Закрити» or Esc).
-    property bool stays: false
     readonly property int slot: { var o = w.sideSheets || []; var i = o.indexOf(sheet); return i < 0 ? 0 : o.length - 1 - i }
     readonly property int shown: Math.max(1, (w.sideSheets || []).length)
     modal: false
-    closePolicy: stays ? Popup.CloseOnEscape : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+    // Closed by «Закрити», by Esc or by a click on the flight screen outside it (owner 2.1.14), both through Main.qml's
+    // flightCatcher (FlightCatcher.qml): the click closes it and does nothing else. The flight bar and the other side
+    // window still take their clicks (two side by side, toggled from the bar). A popup's own Esc would take the key
+    // from the flight screen's Esc and do nothing (not focused): never set here.
+    closePolicy: Popup.NoAutoClose
     width: Math.min(theme.sideSheet, shown > 1 ? Math.floor((w.width - 32) / 2) : w.width - 40)
     x: w.width - 12 - (slot + 1) * width - slot * 8
     y: (flightBar.visible ? flightBar.height : 0) + 8

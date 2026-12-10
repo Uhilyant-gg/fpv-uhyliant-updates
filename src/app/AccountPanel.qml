@@ -17,7 +17,16 @@ Item {
  property bool changingPassword: !account.hasPassword
  readonly property bool edited: callsignField.text !== account.callsign || emailField.text !== account.email
  // The window is only as tall as what it shows (owner, 2026-12-10).
- readonly property real wantedHeight: body.implicitHeight
+ readonly property real wantedHeight: header.implicitHeight + 12 + body.implicitHeight
+ // Closed by a click outside or Esc (CenterPopup.saveEdits): a change still being typed is saved first, as when typing
+ // stops; a wrong one keeps the window open with its reason.
+ function saveBeforeClose() {
+  if (!root.edited) return true
+  root.saveProfile()
+  return !root.edited
+ }
+ // «Видалити акаунт?» waits: only its buttons.
+ readonly property bool closeBlocked: danger.asking
  readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
  property string copyMessage: ""
  // No «Зберегти» (owner, 2026-12-10): a change is written by itself once typing stops or the field is left; «✓
@@ -42,9 +51,17 @@ Item {
  Timer { id: typingTimer; interval: 1200; onTriggered: root.saveProfile() }
  Timer { id: savedTimer; interval: 3000; onTriggered: if (root.message === "✓ Збережено") root.message = "" }
 
+ // The title and «Закрити» stand still; only the rest scrolls under them (owner 2.1.14).
+ RowLayout {
+  id: header
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+  Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+ }
  Flickable {
   id: scroll
-  anchors.fill: parent
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 12
   contentHeight: body.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
@@ -53,11 +70,6 @@ Item {
   id: body
   width: scroll.width - theme.scrollGutter
   spacing: 12
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
-  }
   GridLayout {
    columns: 2; columnSpacing: 12; rowSpacing: 10
    Layout.fillWidth: true

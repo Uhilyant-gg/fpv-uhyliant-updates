@@ -9,6 +9,8 @@ Item {
  id: root
  signal closeRequested()
  readonly property bool known: typeof cameraFlash !== "undefined" && cameraFlash !== null
+ // Flashing: only its own end closes the window (owner 2.1.14: no click outside, Esc breaks nothing off).
+ readonly property bool closeBlocked: known && cameraFlash.busy
  readonly property var steps: known ? cameraFlash.steps : []
  readonly property var cur: known && cameraFlash.step < steps.length ? steps[cameraFlash.step] : ({})
  property bool logOpen: false

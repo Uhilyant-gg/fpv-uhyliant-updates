@@ -166,6 +166,17 @@ assert dark == accent, 'on = the accent colour (Тести 2.1.3: on and off loo
 assert visible('videoSharpenNote') and item('videoSharpenNote').property('text') == 'Зараз вимкнено: темно'
 item('videoSharpen').setProperty('checked', False); item('videoSharpen').toggled.emit()
 assert sharpen == [False], sharpen
+# The title and ✕ stand still while the rest scrolls (owner 2.1.14).
+win.resize(600, 420)
+for _ in range(10): app.processEvents()
+flick = item('cameraSettingsScroll')
+flick.setProperty('contentY', flick.property('contentHeight') - flick.property('height'))
+for _ in range(5): app.processEvents()
+assert flick.property('contentY') > 50, flick.property('contentY')
+head = item('cameraSettingsHeader')
+from PySide6.QtCore import QPointF
+top = head.mapToScene(QPointF(0, 0)).y()
+assert 0 <= top < 80, ('the header stays at the top of the window', top)
 # The name is kept when the window closes: no «Зберегти».
 item('cameraNameField').setProperty('text', 'Розвідник')
 dialog.close()

@@ -10,7 +10,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     width: Math.min(620, w.width - 40)
     height: Math.min(620, w.height - 40)
-    closePolicy: Popup.NoAutoClose
+    focus: true  // a click outside or Esc closes it and stops the measurement (owner 2.1.14)
     background: Rectangle {
         color: "black"
         radius: 14

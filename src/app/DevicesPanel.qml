@@ -237,6 +237,9 @@ Item {
  Popup {
   id: manualPopup
   anchors.centerIn: parent; width: Math.min(500, root.width - 40); modal: true; padding: 20
+  // A click outside or Esc closes it (owner 2.1.14), not while a typed address waits for its button or is checked.
+  focus: true
+  closePolicy: step === "busy" || (manualIp.text.trim() !== "" && step !== "done") ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
   property string verifiedHost: ""
   property string addedHost: ""
   // Owner's option «Б» (2026-12-05): one action button at a time, never a disabled one.
@@ -295,6 +298,9 @@ Item {
  Popup {
   id: authPopup
   anchors.centerIn: parent; width: Math.min(440, root.width - 40); modal: true; padding: 20
+  // A click outside or Esc closes it (owner 2.1.14), not with a password typed: only its buttons then.
+  focus: true
+  closePolicy: authPassword.text !== "" ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 12

@@ -231,7 +231,10 @@ ApplicationWindow {
         for (var sheet of [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, starlinkPopup])
             if (sheet.opened || sheet.visible)
                 sheet.close();
+        flightCatcher.closeAll();
     }
+    // A window open over the flight screen (FlightCatcher.qml): a click outside it or Esc closes it (owner 2.1.14).
+    readonly property bool flightPopupOpen: pages.currentIndex === 1 && flightCatcher.anyOpen
     function disconnectDevice() {
         closeFlightSheets();
         w.restoringScreen = true;  // the station puts it back: the pilot's choice stays for the next flight
@@ -750,7 +753,7 @@ ApplicationWindow {
     }
     // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10).
     ZoneKeys {
-        active: pages.currentIndex === 1 && !w.osdMoving
+        active: pages.currentIndex === 1 && !w.osdMoving && !w.flightPopupOpen
         onEscaped: w.escapeFlight()
     }
     // Keys of the side panel's tiles (owner 2026-12-10: M map, O OSD, R record, Z zone, H clean screen). The camera's
@@ -1100,6 +1103,8 @@ ApplicationWindow {
             Popup {
                 id: streamSettingsPopup
                 objectName: "streamSettingsPopup"
+                // Closed by a click outside or Esc through flightCatcher (FlightCatcher.qml, owner 2.1.14).
+                closePolicy: Popup.NoAutoClose
                 x: streamsSidebar.width + 6
                 y: (flightBar.visible ? flightBar.height : 0) + 6
                 padding: 0
@@ -1119,6 +1124,8 @@ ApplicationWindow {
             Popup {
                 id: audioPopup
                 objectName: "audioPopup"
+                // Closed by a click outside or Esc through flightCatcher (FlightCatcher.qml, owner 2.1.14).
+                closePolicy: Popup.NoAutoClose
                 x: streamsSidebar.width + 6
                 y: (flightBar.visible ? flightBar.height : 0) + 6
                 padding: 0
@@ -1654,6 +1661,18 @@ ApplicationWindow {
                     }
                 }
             }
+            // A click outside a window open over the flight screen, or Esc, closes it and does nothing else (owner
+            // 2.1.14). With a side window open the flight bar keeps its clicks (its blocks toggle the windows, two may
+            // stand side by side); a side panel's menu alone covers the bar as well. Esc here goes first: the flight
+            // screen's own Esc (ZoneKeys) waits while a window is open (two enabled Esc both do nothing).
+            FlightCatcher {
+                id: flightCatcher
+                objectName: "flightCatcher"
+                anchors.fill: parent
+                anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
+                keys: pages.currentIndex === 1 && !w.osdMoving
+                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+            }
         }
     }
     // Calm colours on the dark panel: dark buttons with a thin frame, «Готово» in the panel's green.
@@ -1812,7 +1831,6 @@ ApplicationWindow {
         maxWidth: 1000
         maxHeight: 760
         fill: theme.glassDense
-        closePolicy: Popup.NoAutoClose
         onAboutToShow: flashContent.active = true
         onClosed: flashContent.active = false
         contentItem: Loader {
@@ -1835,8 +1853,9 @@ ApplicationWindow {
         maxWidth: cameraAddContent.item && cameraAddContent.item.adapter ? 1000 : 620
         maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : (cameraAddContent.item ? Math.min(640, Math.max(220, cameraAddContent.item.contentHeight + 70)) : 520)
         fill: theme.glassDense
-        closePolicy: Popup.NoAutoClose
         onWantedChanged: wanted ? open() : close()
+        // A click outside or Esc closes it the way its «Закрити» does (camera_add.close: flashing goes on by itself).
+        onClosed: if (wanted) cameraAdd.close()
         contentItem: Loader {
             id: cameraAddContent
             anchors.fill: parent
@@ -2046,6 +2065,8 @@ ApplicationWindow {
         id: leaveFlightConfirm
         objectName: "leaveFlightConfirm"
         modal: true
+        // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+        closePolicy: Popup.NoAutoClose
         anchors.centerIn: Overlay.overlay
         title: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
         standardButtons: Dialog.Yes | Dialog.No
@@ -2136,7 +2157,6 @@ ApplicationWindow {
     SideSheet {
         id: starlinkPopup
         objectName: "starlinkPopup"
-        stays: true
         onAboutToShow: starlinkContent.active = true
         contentItem: Loader {
             id: starlinkContent
@@ -2178,6 +2198,7 @@ ApplicationWindow {
     Popup {
         id: backupFailurePopup
         modal: true
+        focus: true  // Esc closes it (owner 2.1.14)
         anchors.centerIn: Overlay.overlay
         width: Math.min(500, w.width - 40)
         padding: 18

@@ -6,6 +6,8 @@ Dialog {
     id: lostConfirm
     objectName: "lostConfirm"
     modal: true
+    // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
+    closePolicy: Popup.NoAutoClose
     anchors.centerIn: Overlay.overlay
     title: "Дрон втрачено?"
     standardButtons: Dialog.Cancel

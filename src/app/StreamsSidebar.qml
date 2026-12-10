@@ -232,12 +232,16 @@ Rectangle {
  }
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
+ // The tiles' menus, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
+ readonly property var menus: [zonePopup, pipPopup, mapPopup]
  readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
 
  // The zone composed on the camera: the same menu as the USB picture's (owner, 2026-12-10).
  Popup {
   id: zonePopup
   objectName: "zonePopup"
+  // Closed by a click outside or Esc through Main.qml's flightCatcher (FlightCatcher.qml; owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   x: root.width + 6
   // Beside its tile, but always whole on the screen (owner 2.1.13: opened from the bottom tile it ran off the
   // screen, «Кут» cut off): moved up; a window too low for it scrolls (margins keep Qt's popup inside the window).
@@ -358,6 +362,8 @@ Rectangle {
  Popup {
   id: mapPopup
   objectName: "mapPopup"
+  // Closed by a click outside or Esc through Main.qml's flightCatcher (FlightCatcher.qml; owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   x: root.width + 6
   property real tileY: 6
   y: root.popupY(tileY, height)
@@ -422,6 +428,8 @@ Rectangle {
  Popup {
   id: pipPopup
   objectName: "pipPopup"
+  // Closed by a click outside or Esc through Main.qml's flightCatcher (FlightCatcher.qml; owner 2.1.14).
+  closePolicy: Popup.NoAutoClose
   x: root.width + 6
   y: root.popupY(usbTile.mapToItem(root, 0, 0).y, height)
   margins: 6

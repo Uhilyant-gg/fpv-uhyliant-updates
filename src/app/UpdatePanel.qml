@@ -11,6 +11,8 @@ Item {
  property color fg: theme.text
  property color sub: theme.textDim
  readonly property string st: updater.updateState
+ // Installing: only its own end closes the window (the download goes on by itself, the window may close).
+ readonly property bool closeBlocked: st === "installing"
  function stateText() {
   if (st === "download") return "Завантажую версію " + updater.availableVersion + ": " + updater.progress + "%"
   if (st === "installing") return "Встановлюю…"

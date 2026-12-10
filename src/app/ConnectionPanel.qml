@@ -173,19 +173,24 @@ Item {
   }
  }
 
+ // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
+ RowLayout {
+  id: header
+  objectName: "connectionHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  Text { text: "Зв’язок"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+  Button { objectName: "closeConnection"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
+ }
  ScrollView {
   id: scroll
-  anchors.fill: parent
+  objectName: "connectionScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 10
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
   ColumnLayout {
    width: scroll.availableWidth - theme.scrollGutter
    spacing: 10
-   RowLayout {
-    Layout.fillWidth: true
-    Text { text: "Зв’язок"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-    Button { objectName: "closeConnection"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
-   }
    // The main thing in one line: what is wrong + what the station does or what to do (owner 2026-12-10, point 1).
    Rectangle {
     objectName: "connectionHeadline"

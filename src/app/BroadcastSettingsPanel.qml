@@ -14,6 +14,13 @@ Item {
  function save() {
   if (broadcastRuntime.saveDestination(destinationField.text)) destinationField.text = ""
  }
+ // Closed by a click outside or Esc (CenterPopup.saveEdits): a typed address is saved first; a wrong one keeps the window open.
+ function saveBeforeClose() {
+  if (destinationField.text.trim() === "") return true
+  if (root.fieldProblem !== "" || root.locked) return false
+  save()
+  return destinationField.text === ""
+ }
 
  component Choice: RowLayout {
   id: choice
