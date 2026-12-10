@@ -104,15 +104,28 @@ HOLD_MIN_S = 0.5
 HOLD_MAX_S = 10.0
 STATES = {0: "idle", 1: "active", 2: "hold", 3: "failsafe"}
 
+# The image's own flight controller scan (Uhiles 0.2.14+, S00uhfc) is the same program: `uhagent --scan-fc --hold`,
+# and it stays after boot holding the UARTs open (a later open of a held port runs no driver start-up). It is NOT the
+# station's agent: never taken for one (2.1.5 on the owner's drone, 10 of 10 boots: `pidof uhagent` saw the scanner,
+# the station never started its own agent, nothing answered /request/idr, the screen waited for a full frame for
+# ever), never stopped by the station (its held ports would be opened afresh), and no reason for start-stop-daemon
+# to refuse the start («already running»: it matched /usr/bin/uhagent): the agent is matched by its own pid file.
+AGENT_PIDS = (
+    "for p in $(pidof uhagent); do "
+    "tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q -- --scan-fc || echo $p; done"
+)
+KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
+AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
+PID_FILE = "/tmp/uhagent.pid"
 # Start: the agent reads its config once, then the config (with the key) is deleted. No init script.
 START = (
-    f"killall uhagent 2>/dev/null; rm -f {INIT}; sleep 1; "
-    f"start-stop-daemon -S -b -q -x {AGENT} -- {CONF}; sleep 1; rm -f {CONF}; pidof uhagent >/dev/null"
+    f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
+    f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {AGENT} -- {CONF}; sleep 1; rm -f {CONF}; {AGENT_RUNS}"
 )
 # The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
 # and without the controls; the station puts the port in once the camera has settled.
 NO_FC = f"sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/' {CONF}"
-STOP = f"killall uhagent 2>/dev/null; rm -f {CONF} {INIT}; true"
+STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE}; true"
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
 
@@ -697,6 +710,9 @@ class CameraAgent(QObject):
         mode = data.get("failsafe") if data.get("failsafe") in FAILSAFE_MODES else "stop"
         values = [int(v) for v in data.get("values", []) if isinstance(v, (int, float))][:CHANNELS]
         self._hold_s = clean_hold(data.get("holdS"))
+        # The station's agent had the controls when the station last stopped (a crash, or «Вийти» from the station in
+        # the air): an agent left on the camera may be steering the drone, it is replaced only on the known ground.
+        self._steering = data.get("steering") is True
         return mode, values
 
     def _save(self):
@@ -706,7 +722,15 @@ class CameraAgent(QObject):
 
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
         self._settings_path.write_text(
-            json.dumps({"failsafe": self._failsafe, "values": self._values, "holdS": self._hold_s}), encoding="utf-8"
+            json.dumps(
+                {
+                    "failsafe": self._failsafe,
+                    "values": self._values,
+                    "holdS": self._hold_s,
+                    "steering": self._steering,
+                }
+            ),
+            encoding="utf-8",
         )
 
     # --- what QML shows ------------------------------------------------------------------
@@ -975,7 +999,22 @@ class CameraAgent(QObject):
         else:
             self._install(link, control=True, kill=True)
 
+    def _note_steering(self, on: bool):
+        if on != self._steering:
+            self._steering = on
+            try:
+                self._save()
+            except OSError:
+                pass
+
+    def _may_replace(self) -> bool:
+        """An agent on the camera that is not our session's may be stopped: the drone is known on the ground, or the
+        station never gave that agent the controls (status only: it steers nothing; the image's FC scanner is no agent
+        at all). Before, «maybe armed» (no telemetry, and with no agent none comes) left any agent there for ever."""
+        return not self._armed() or not self._steering
+
     def _control_on(self, live=False):
+        self._note_steering(True)
         self._enabled = True
         self._live = live
         self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
@@ -994,6 +1033,7 @@ class CameraAgent(QObject):
         self._copy = None
         self._enabled = False
         self._live = False
+        self._note_steering(False)
         self._message = "Керування через станцію вимкнено."
         self._ask_status()  # the bit goes off at once
         self.changed.emit()
@@ -1097,13 +1137,13 @@ class CameraAgent(QObject):
             try:
                 with self._shell_for(host) as shell:
                     if not kill:
-                        code, _ = shell.run("pidof uhagent >/dev/null")
-                        if code == 0:
+                        _code, pids = shell.run(AGENT_PIDS)  # an agent, never the image's FC scanner
+                        if str(pids or "").strip():
                             self._done.emit("start", ("running", control))
                             return
                     code, out = shell.run(f"md5sum {AGENT} 2>/dev/null | cut -d' ' -f1")
                     if binary is not None and str(out).strip() != hashlib.md5(binary).hexdigest():
-                        shell.run("killall uhagent 2>/dev/null; true")
+                        shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
                     code, out = shell.run(start_command(link))
@@ -1164,8 +1204,9 @@ class CameraAgent(QObject):
             return
         if not host:
             return
-        # An agent left running may be flying the drone: replaced only when the drone is known on the ground.
-        self._install(None, control=False, kill=not self._armed())
+        # An agent left running may be flying the drone: replaced only when the drone is known on the ground, or when
+        # the station never gave it the controls.
+        self._install(None, control=False, kill=self._may_replace())
 
     def _run_on_camera(self, lines, kind):
         host = self._control_host(self._device) or self._host
@@ -1267,6 +1308,8 @@ class CameraAgent(QObject):
         self._status_timer.stop()
         self._read_timer.stop()
         self._close_socket()
+        if self._enabled:
+            self._note_steering(False)
         self._enabled = False
         self._live = False
         self._session = False
@@ -1329,10 +1372,20 @@ class CameraAgent(QObject):
             self._open_socket()
 
     def _ask_status(self):
-        if self._session and not self._busy and (getattr(self._devices, "activeId", "") or "") != self._device:
-            # The pilot disconnected this camera (or picked another): its agent stops, with control on only on the
-            # ground. Maybe in the air control stays, so the drone is not handed to its failsafe by a click.
-            if not self._enabled or not self._armed():
+        active = getattr(self._devices, "activeId", "") or ""
+        if self._session and not self._busy and active != self._device:
+            if not active and not self._enabled:
+                # «Вийти» (home screen, no camera picked): the status-only agent STAYS on the camera and keeps
+                # answering (2.1.5 on the owner's drone: it was killed at every «Вийти», so every «Почати політ»
+                # started it again and fc_link meanwhile logged in to open the FC's UART, the open that hangs the
+                # SSC30KQ under Betaflight's stream ~1 in 10; every agent start opens that port again too).
+                pass
+            elif not active and self._live and not self._armed():
+                self._control_off_live()  # the controls off by the status request's bit; the agent stays
+                return
+            # The pilot picked another camera (or left this one with control on): its agent stops, with control on
+            # only on the ground. Maybe in the air control stays, so the drone is not handed to its failsafe by a click.
+            elif not self._enabled or not self._armed():
                 kind = "stop" if self._enabled else "drop"
                 self._stop_sending()
                 self._run_on_camera([STOP], kind)
@@ -1752,6 +1805,7 @@ class CameraAgent(QObject):
         armed = self._armed()
         self._ensure_timer.stop()
         self._stop_sending()
+        self._note_steering(was_on and armed)  # FORGET: that agent keeps the drone's failsafe, may still steer
         host = self._host
         if not running or not host:
             return

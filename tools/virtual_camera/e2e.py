@@ -1074,6 +1074,7 @@ def run_ours(t, host):
     t.admin.cmd("betaflight швидкість 115200")
     t.admin.cmd("перезавантажити")
     run_ours_fc_scan(t, host, shell, login)
+    run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
@@ -1262,6 +1263,36 @@ def run_ours_fc_scan(t, host, shell, login):
         scan.get("quick") == "1" and int(scan.get("ms") or 9999) < 1000,
         scan,
     )
+
+
+def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder):
+    """12б. After a power-on the image's FC scanner stays (`uhagent --scan-fc --hold`, holding the UARTs). 2.1.5 on the
+    owner's drone, 10 of 10 boots: the station's `pidof uhagent` took it for an agent «that may fly the drone» (no
+    telemetry without an agent), never started its own, nothing answered /request/idr: no picture ever. Here the
+    station after the boot: its session gone, the arm state unknown; its agent must start beside the scanner."""
+    import camera_agent
+
+    t.log("12б. Сканер польотника тримає порти після ввімкнення: станція запускає свого агента поруч")
+    cmdlines = "for p in $(pidof uhagent); do tr '\\000' ' ' < /proc/$p/cmdline; echo; done"
+    with shell(host, *login) as session:
+        _, scanner = session.run(cmdlines)
+        _, agents = session.run(camera_agent.AGENT_PIDS)
+    t.check("сканер польотника лишився й тримає порти (--scan-fc --hold)", "--scan-fc --hold" in scanner, scanner)
+    t.check("агента станції після ввімкнення ще немає (сканер — не агент)", not agents.strip(), (agents, scanner))
+    agent._stop_sending()
+    agent._next_try = agent._status_at = agent._started_at = 0.0
+    known = telemetry.telemetry
+    telemetry.telemetry = {}  # no agent = no flight controller data: the arm state is not known
+    try:
+        agent._ensure()
+        answered = t.wait(lambda: bool(ask_status()) and agent.runs_ours_at(host), 10, 0.3)
+    finally:
+        telemetry.telemetry = known
+    t.check("станція запустила свого агента, він відповідає", answered, agent.message)
+    t.check("повний кадр через агента", encoder("/request/idr") == 200)
+    with shell(host, *login) as session:
+        _, scanner = session.run(cmdlines)
+    t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
 
 
 def run_ours_ircut(t, host, shell, login):

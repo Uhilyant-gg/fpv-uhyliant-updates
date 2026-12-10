@@ -1162,9 +1162,13 @@ class FcLinkRuntime(QObject):
         if self._agent_can(link):
             self._open_agent(link)
             return
-        if not self._external and self._agent_report():
+        if not self._external and (self._agent_report() or self._camera_scans()):
             # The agent answers but has not got this port yet (the camera was young or busy at its start): no SSH
-            # login to the camera's UART meanwhile; the data come through the agent once it has the port.
+            # login to the camera's UART meanwhile; the data come through the agent once it has the port. A camera
+            # that finds its flight controller itself (S00uhfc, Uhiles 0.2.14+) is never read over SSH at all, also
+            # while its agent is still starting (2.1.5 on the owner's drone: at every «Почати політ» the SSH reader
+            # opened /dev/ttyS3 for ~5 s before the agent answered, the open that hangs the SSC30KQ under
+            # Betaflight's stream): the data wait for the agent.
             self._wait_for_agent()
             return
         self._generation += 1
@@ -1352,6 +1356,11 @@ class FcLinkRuntime(QObject):
         except Exception:  # noqa: BLE001 - no report: the camera itself says it, as before
             return {}
 
+    def _camera_scans(self, device=None) -> bool:
+        """The camera finds its flight controller itself (its scan result was read: S00uhfc, Uhiles 0.2.14+). Its FC
+        port is opened only by the camera (the scan, then the agent), never by an SSH login of the station."""
+        return bool(self._entry(device).get("scan"))
+
     def _wait_for_agent(self):
         self._waited_at = self._clock()
         self._state = "waiting"
@@ -1365,7 +1374,7 @@ class FcLinkRuntime(QObject):
             self._calm_timer.stop()
             return
         since = self._clock() - self._waited_at
-        if self._agent_report():
+        if self._agent_report() or self._camera_scans():
             ready = self._agent_can(self._link()) or self._external
         else:
             ready = since >= READER_WAIT_MS / 1000
