@@ -32,6 +32,19 @@ RISE = {"loss": (1.5, 1.5), "delay": (40.0, 100.0), "jitter": (12.0, 20.0)}
 HOLD_S = 5.0  # once said, kept this long after the rise stops: no flicker of the amber chip
 WORDS = {"loss": "втрати ростуть", "delay": "затримка росте", "jitter": "відео йде дедалі нерівніше"}
 UNITS = {"loss": " %", "delay": " мс", "jitter": " мс"}
+# «Затримка зараз» on the flight bar (owner 2026-12-10): the newest second clearly above the minute's own normal (its
+# median) — by the trend's rise and by half the normal (a slow link's +40 ms is noise) — is lit at once.
+SPIKE_LEAST = 4  # known seconds before it the minute must have to know its normal
+
+
+def spike(values) -> dict:
+    """{now, normal, spike} of a delay series: ``normal`` = the median of the known seconds before the newest."""
+    known = [v for v in list(values)[:-1] if v is not None]
+    now = list(values)[-1] if values else None
+    if now is None or len(known) < SPIKE_LEAST:
+        return {"now": now, "normal": median(known) if known else None, "spike": False}
+    normal = median(known)
+    return {"now": now, "normal": normal, "spike": now - normal >= max(RISE["delay"][0], normal * 0.5)}
 
 
 def level_of(name: str, value) -> str:
@@ -148,7 +161,10 @@ class LinkWatch(QObject):
                 "now": now,
                 "level": level_of(name, now) if now is not None else "",
                 "worseAt": worse_at(levels, s["at"]),
+                "bands": list(BANDS.get(name, ())),
             }
+        jump = spike(s["delay"])
+        out["delay"].update(normal=jump["normal"], spike=jump["spike"])
         return out
 
     @Property(bool, notify=changed)
