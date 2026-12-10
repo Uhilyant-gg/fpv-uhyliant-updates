@@ -21,6 +21,7 @@ Rectangle {
  property bool cleanScreen: false
  signal moveToScreenRequested()  // the window to the next display (owner, 2026-12-06), as on the home screen
  property int screenCount: 1
+ signal openHotkeys()  // «Гарячі клавіші» (owner 2026-12-11), also F1 / «?»
  signal openOsdSettings()  // setting up the flight screen: the station's OSD settings, over this screen
  property var telemetry: ({})
  property var video: ({})
@@ -322,7 +323,8 @@ Rectangle {
    property bool auto: false
    property string limitsText: ""
    function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
-   function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с · " + mbps(p.bitrateKbps) + " Мбіт/с" }
+   // The preset in use says the frames the camera really gives when they differ («60 к/с (камера дає 30)»).
+   function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с" + (p.givenFps > 0 ? " (камера дає " + p.givenFps + ")" : "") + " · " + mbps(p.bitrateKbps) + " Мбіт/с" }
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
     if (channel < 0) { items = []; auto = false; return }
@@ -470,6 +472,14 @@ Rectangle {
    text: root.compact ? "OSD" : "OSD, пресети, пороги"
    onClicked: root.openOsdSettings()
    HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
+  }
+  BarButton {
+   objectName: "flightBarHotkeys"
+   Layout.preferredWidth: 34
+   onClicked: root.openHotkeys()
+   Accessible.name: "Гарячі клавіші"
+   contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "keys"; color: theme.text } }
+   HoverHint { text: "Гарячі клавіші (F1)" }
   }
   // «⚠ Втрачено» left the bar for «Підсумок польоту» (owner, 2026-12-08): Main.qml flightSummaryLost.
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.

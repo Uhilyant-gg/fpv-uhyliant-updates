@@ -101,6 +101,19 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         runtime.resetSession()
         self.assertFalse(runtime.active, "a new flight starts clean")
 
+    def test_no_lost_alert_after_the_flight_ended_or_at_the_next_start(self):
+        # Bench 2026-12-11: the FC link stops on the ground, «Телеметрію втрачено» stayed on after the flight and the
+        # next flight's black box wrote it at t=0 every start.
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        runtime.resetSession()
+        telemetry.set(connected=True)
+        runtime.endSession()
+        telemetry.set(connected=False)  # the FC link stops with the flight screen
+        self.assertFalse(runtime.active, "nothing on the ground")
+        runtime.resetSession()
+        self.assertEqual(runtime.alerts, [], "a new flight starts without the old alert")
+
     def test_telemetry_seen_tells_the_screens_when_missing_data_is_a_fault(self):
         telemetry = Telemetry()
         runtime = FlightAlertsRuntime(telemetry, Station(Settings()))

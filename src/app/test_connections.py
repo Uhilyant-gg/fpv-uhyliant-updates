@@ -400,6 +400,42 @@ def test_a_write_that_missed_the_restarting_camera_is_tried_again_within_seconds
     assert len(rt.calls) == 2 and rt.cameraSetup["c1"]["state"] == "configured"
 
 
+def test_waybeam_still_starting_is_tried_every_two_seconds_then_the_usual_minute(setup_runtime):
+    # Bench 2026-12-11: the first write after the camera's reboot found Waybeam not up yet («код 3»), the next try came
+    # ≈60 s later and the picture 73 s after the camera was back. Now: every 2 s for the first 40 s.
+    rt = setup_runtime
+    rt.result = {"state": "starting", "message": "запускає"}
+    rt.refresh()
+    assert len(rt.calls) == 1
+    rt.clock.now += 1
+    rt.refresh()
+    assert len(rt.calls) == 1, "not at every look"
+    rt.clock.now += cr.SETUP_STARTING_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 2
+    for _ in range(int(cr.SETUP_STARTING_FAST_S / cr.SETUP_STARTING_RETRY_S)):
+        rt.clock.now += cr.SETUP_STARTING_RETRY_S
+        rt.refresh()
+    tries = len(rt.calls)
+    assert tries >= 15
+    rt.clock.now += cr.SETUP_STARTING_RETRY_S * 3
+    rt.refresh()
+    assert len(rt.calls) == tries, "Waybeam never came up: back to the usual minute"
+    rt.clock.now += cr.SETUP_RETRY_S
+    rt.result = {"state": "configured", "message": "ok", "codec": "h265"}
+    rt.refresh()
+    assert len(rt.calls) == tries + 1 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
+def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):
+    rt = setup_runtime
+    rt.result = {"state": "starting", "message": "запускає"}
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt.select("c1", "static")
+    rt.refresh()
+    assert rt.statuses["c1"]["static"]["label"] == "камера запускає відео"
+
+
 def test_a_camera_that_restarted_since_the_write_gets_its_target_at_once(setup_runtime):
     import camera_journal
 

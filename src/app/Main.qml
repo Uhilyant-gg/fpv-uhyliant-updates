@@ -417,9 +417,9 @@ ApplicationWindow {
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
-            flightOkNotice.close();
         } else {
             preflightCheck.stop();
+            flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight
         }
     }
     Connections {
@@ -764,7 +764,7 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
-    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10).
+    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10); T target capture (2026-12-11).
     ZoneKeys {
         active: pages.currentIndex === 1 && !w.osdMoving && !w.flightPopupOpen
         onEscaped: w.escapeFlight()
@@ -916,6 +916,13 @@ ApplicationWindow {
         enabled: connected
         onActivated: dvrRuntime.toggle()
     }
+    // F1 or «?» opens «Гарячі клавіші» (owner 2026-12-11): every key, from HotkeyList.qml. Not while arranging the OSD.
+    Shortcut {
+        objectName: "keyHotkeys"
+        sequences: ["F1", "?"]
+        enabled: !w.osdMoving
+        onActivated: hotkeysPopup.opened ? hotkeysPopup.close() : hotkeysPopup.open()
+    }
     // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
         sequence: "Ctrl+Shift+D"
@@ -953,6 +960,7 @@ ApplicationWindow {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
+            onOpenHotkeys: hotkeysPopup.open()
             onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
             onOpenServerSettings: w.openAccount("server")
@@ -1081,6 +1089,7 @@ ApplicationWindow {
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = !w.flightBarHidden
+                onOpenHotkeys: hotkeysPopup.open()
                 screenCount: Qt.application.screens.length
                 onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
@@ -1351,8 +1360,9 @@ ApplicationWindow {
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
                         // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
-                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged.
-                        pickEnabled: !videoOut.box && !w.osdMoving
+                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
+                        // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
+                        pickEnabled: !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
                                 cameraZone.aim(fx, fy);
@@ -1687,7 +1697,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
                 keys: pages.currentIndex === 1 && !w.osdMoving
-                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
             }
         }
     }
@@ -1930,6 +1940,18 @@ ApplicationWindow {
             onCloseRequested: whatsNewPopup.close()
         }
     }
+    CenterPopup {
+        id: hotkeysPopup
+        objectName: "hotkeysPopup"
+        maxWidth: 720
+        maxHeight: 760
+        contentItem: HotkeysPanel {
+            anchors.fill: parent
+            anchors.margins: 16
+            flight: pages.currentIndex === 1
+            onCloseRequested: hotkeysPopup.close()
+        }
+    }
     // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
     CenterPopup {
         id: accountSettingsPopup
@@ -2112,26 +2134,14 @@ ApplicationWindow {
             }
         }
     }
-    // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7): a flight without problems gets no window, only
-    // a 5-second notice; otherwise the coloured verdict, one line per real cause, four numbers (flight_verdict.py).
+    // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7; 2026-12-11: after EVERY flight): the coloured
+    // verdict (green «✓ Політ без проблем» with no cause lines), one line per real cause, four numbers
+    // (flight_verdict.py). blackBox says «finished» only for a flight of ≥ SHORT_FLIGHT_S (flight_log.py).
     Connections {
         target: blackBox
         function onFinished() {
-            if ((blackBox.lastVerdict.level || "") === "ok") {
-                flightOkNotice.open();
-                flightOkTimer.restart();
-            } else {
-                flightSummaryPopup.open();
-            }
+            flightSummaryPopup.open();
         }
-    }
-    FlightOkNotice {
-        id: flightOkNotice
-    }
-    Timer {
-        id: flightOkTimer
-        interval: 5000
-        onTriggered: flightOkNotice.close()
     }
     FlightSummaryPopup {
         id: flightSummaryPopup

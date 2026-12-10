@@ -30,7 +30,8 @@ Window {
         VideoZoom {
             id: detachedPrimaryZoom
             // A left click captures the target (owner 2026-12-11): the camera lays its zoom window into the video.
-            pickEnabled: true
+            // Not with «Захват цілі» switched off.
+            pickEnabled: (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
             onPicked: function (fx, fy) {
                 if (typeof cameraZone !== "undefined" && cameraZone)
                     cameraZone.aim(fx, fy);
