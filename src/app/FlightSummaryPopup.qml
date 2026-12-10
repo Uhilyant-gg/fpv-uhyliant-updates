@@ -8,7 +8,8 @@ Popup {
     modal: true
     focus: true  // Esc closes it (owner 2.1.14)
     anchors.centerIn: Overlay.overlay
-    width: Math.min(600, w.width - 40)
+    // As wide as its row of buttons (they went past the frame at 600), never wider than the window.
+    width: Math.min(Math.max(600, implicitContentWidth + leftPadding + rightPadding), w.width - 40)
     padding: 18
     readonly property string level: blackBox.lastVerdict.level || "warn"
     readonly property color levelColor: level === "bad" ? theme.bad : level === "ok" ? theme.ok : theme.warn

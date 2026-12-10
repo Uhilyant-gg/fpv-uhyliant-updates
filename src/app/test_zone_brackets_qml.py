@@ -70,8 +70,18 @@ try:
     assert marks.property('visible')
 
     def corner(i):
-        item = next(c for c in marks.childItems() if c.objectName() == 'zoneBracket%d' % i)
-        return item.property('x'), item.property('y'), item.property('width')
+        def find(it, name):
+            if it.objectName() == name:
+                return it
+            for c in it.childItems():
+                hit = find(c, name)
+                if hit is not None:
+                    return hit
+            return None
+
+        item = find(marks, 'zoneBracket%d' % i)
+        p = item.mapToItem(marks, 0, 0)
+        return p.x(), p.y(), item.property('width')
 
     # «Вписати»: 1920×1080 in 800×600 → 800×450 from y 75; the target (the middle of the shown part) at (400, 255); the
     # box 0.72 % of 800 px = 5.8 px → its least, 12 px

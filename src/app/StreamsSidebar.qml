@@ -233,7 +233,7 @@ Rectangle {
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
  // The tiles' menus, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
- readonly property var menus: [zonePopup, pipPopup, mapPopup]
+ readonly property var menus: [zonePopup, pipPopup, mapPopup, targetPopup]
  readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
 
  // The zone composed on the camera: the same menu as the USB picture's (owner, 2026-12-10).
@@ -417,6 +417,114 @@ Rectangle {
   }
  }
 
+ // The held target's box (owner 2026-12-11): capture on/off, shape, size as «a box N m at 40 m», opacity; no preview
+ // (owner: «живий перегляд не потрібно») — a change shows on the video at once. Kept by the station (targetLook).
+ readonly property bool hasLook: typeof targetLook !== "undefined" && targetLook !== null
+ Popup {
+  id: targetPopup
+  objectName: "targetPopup"
+  // Closed by a click outside or Esc through Main.qml's flightCatcher (FlightCatcher.qml).
+  closePolicy: Popup.NoAutoClose
+  x: root.width + 6
+  property real tileY: 6
+  y: root.popupY(tileY, height)
+  margins: 6
+  padding: 12
+  width: 330
+  readonly property real videoWidth: 1920
+  readonly property real px: root.hasLook ? Math.max(targetLook.minPx, targetLook.sideFraction * videoWidth) : 14
+  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
+  contentItem: Flickable {
+   implicitHeight: targetColumn.implicitHeight
+   contentHeight: targetColumn.implicitHeight
+   clip: true
+   boundsBehavior: Flickable.StopAtBounds
+   ScrollBar.vertical: ScrollBar { policy: targetPopup.availableHeight < targetColumn.implicitHeight - 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+  ColumnLayout {
+   id: targetColumn
+   width: targetPopup.availableWidth
+   spacing: 8
+   RowLayout {
+    Layout.fillWidth: true
+    Text { text: "Захват цілі"; color: root.fg; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
+    Switch {
+     objectName: "targetEnabled"
+     palette.dark: theme.accent
+     checked: root.hasLook && targetLook.enabled
+     onToggled: targetLook.setEnabled(checked)
+    }
+   }
+   Text {
+    text: root.hasLook && targetLook.enabled ? "Клік (ліва кнопка) на відео захоплює ціль. T — вимкнути."
+                                             : "Вимкнено: клік на відео нічого не захоплює. T — увімкнути."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Text { text: "Форма"; color: root.fg; font.pixelSize: 12 }
+   Flow {
+    spacing: 6
+    Layout.fillWidth: true
+    Repeater {
+     model: root.hasLook ? targetLook.shapeChoices : []
+     Button {
+      required property var modelData
+      objectName: "targetShape_" + modelData.key
+      text: modelData.name
+      highlighted: targetLook.shape === modelData.key
+      onClicked: targetLook.setShape(modelData.key)
+     }
+    }
+   }
+   Text {
+    objectName: "targetSizeText"
+    readonly property string m: root.hasLook ? targetLook.metres.toLocaleString(Qt.locale("uk_UA"), "f", targetLook.metres % 1 === 0 ? 0 : (targetLook.metres * 2 % 1 === 0 ? 1 : 2)) : "1"
+    text: "Розмір: як ящик " + m + " м з 40 м · ≈" + Math.round(targetPopup.px) + " px на відео 1920"
+    color: root.fg; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    HoverHint { text: "Рамка завжди одного розміру — не підлаштовується під предмет, щоб не закривати його. Розмір — як ящик стільки-то метрів з 40 м (об’єктив 120°); найменше 12 px."; delay: 500 }
+   }
+   RowLayout {
+    spacing: 6
+    Repeater {
+     model: root.hasLook ? targetLook.presets : []
+     Button {
+      required property var modelData
+      objectName: "targetPreset_" + String(modelData).replace(".", "_")
+      text: modelData.toLocaleString(Qt.locale("uk_UA"), "f", modelData % 1 === 0 ? 0 : 1) + " м"
+      implicitWidth: 54
+      highlighted: Math.abs(targetLook.metres - modelData) < 0.001
+      onClicked: targetLook.setMetres(modelData)
+     }
+    }
+   }
+   Slider {
+    objectName: "targetMetres"
+    from: root.hasLook ? targetLook.metresMin : 0.25; to: root.hasLook ? targetLook.metresMax : 8
+    stepSize: 0.25; snapMode: Slider.SnapAlways
+    value: root.hasLook ? targetLook.metres : 1
+    Layout.fillWidth: true
+    onMoved: targetLook.setMetres(value)
+   }
+   Text { text: "Прозорість рамки: " + (root.hasLook ? targetLook.opacity : 60) + " %"; color: root.fg; font.pixelSize: 12 }
+   Slider {
+    objectName: "targetOpacity"
+    from: 20; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+    value: root.hasLook ? targetLook.opacity : 60
+    Layout.fillWidth: true
+    onMoved: targetLook.setOpacity(value)
+   }
+   Button {
+    objectName: "targetReset"
+    text: "Як із заводу: кутики · 1 м · 60 %"
+    Layout.fillWidth: true
+    onClicked: targetLook.reset()
+   }
+   Text {
+    text: "Зелена — ціль тримається; жовта — загубилась («шукаю…» або «ціль за кадром»). Станція це запам’ятовує."
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+  }
+  }
+ }
+
  Popup {
   id: pipPopup
   objectName: "pipPopup"
@@ -493,6 +601,24 @@ Rectangle {
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   SourceTile { objectName: "sideZone"; source: root.zoneSource }
+  // Target capture on/off (owner 2026-12-11): off = a left click on the video captures nothing. ⚙ — the box's look.
+  Tile {
+   id: targetTile
+   objectName: "sideTarget"
+   visible: root.hasLook
+   iconKind: "target"
+   on: root.hasLook && targetLook.enabled
+   dot: !on || !root.hasZone || !cameraZone.hasTarget ? "transparent" : (cameraZone.searching ? root.amber : root.green)
+   hint: "Захват цілі (T): " + (on ? "увімкнено — клік (ліва кнопка) на відео захоплює ціль. Клік або T — вимкнути."
+                                    : "вимкнено — клік на відео нічого не захоплює. Клік або T — увімкнути.")
+         + " ⚙ — форма, розмір і прозорість рамки."
+         + root.dotWord(dot, "ціль тримається", "ціль загубилась, шукаю", "")
+   onClicked: targetLook.toggle()
+   onSettingsRequested: {
+    targetPopup.tileY = targetTile.mapToItem(root, 0, 0).y
+    targetPopup.open()
+   }
+  }
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {
    objectName: "sideOsd"

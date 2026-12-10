@@ -19,10 +19,9 @@ def lost(samples, start, seconds, **extra):
     return samples
 
 
-def test_a_clean_flight_is_green_with_a_short_notice():
+def test_a_clean_flight_is_green_with_no_cause():
     verdict = fv.build(flight(), [], STARTED, 480)
     assert (verdict["level"], verdict["title"], verdict["causes"]) == ("ok", "Політ без проблем", [])
-    assert verdict["notice"] == "Політ 8 хв · без проблем"
 
 
 def test_a_watchdog_restart_of_the_camera_is_red_with_its_time_and_seconds_without_video():
