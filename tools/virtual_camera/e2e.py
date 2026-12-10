@@ -24,7 +24,6 @@ import socket
 import struct
 import sys
 import tempfile
-import threading
 import time
 import urllib.parse
 import urllib.request
@@ -1737,7 +1736,17 @@ def run_ours_corrupt_picture(t, host, shell, login, agent, ask_status):
     t.log("12г. «Димка» без втрат: биті кадри декодера → повний кадр ≤1 с, бітрейт після «сильнішого» запиту той самий")
     t.admin.cmd("кадр на запит")
     t.wait(lambda: bool(ask_status()) and agent.runs_ours_at(host), 10, 0.3)
-    requester = key_frame.KeyFrameRequester(agent.encoder_call, lambda: host, text=agent.encoder_text)
+
+    # The station's KeyFrameRequester with camera_agent's encoder bridge, driven on this thread (the e2e reads the
+    # agent's answers by hand: agent_ask), as camera_agent.encoder_call / encoder_text do from a worker thread.
+    def text(h, path):
+        wait = agent_ask(agent, h, [path])[0]
+        return int(wait["status"] or 0), str(wait["body"] or "")
+
+    def call(h, path):
+        return {"state": "applied" if 200 <= text(h, path)[0] < 300 else "failed"}
+
+    requester = key_frame.KeyFrameRequester(call, lambda: host, run_async=False, text=text)
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     probe.connect((host, 9))
     own_ip = probe.getsockname()[0]
@@ -1782,11 +1791,7 @@ def run_ours_corrupt_picture(t, host, shell, login, agent, ask_status):
         "повний кадр цілим дійшов до станції за ≤1 с після битого кадру", healed is not None and healed <= 1.0, healed
     )
     before = (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate")
-    done = []
-    worker = threading.Thread(target=lambda: done.append(requester._nudge(host)))  # the agent: worker threads only
-    worker.start()
-    worker.join(10)
-    firm = bool(done and done[0])
+    firm = requester._nudge(host)
     after = (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate")
     t.check(
         "«сильніший» запит: бітрейт Waybeam на крок убік і назад", firm and before == after and before, (before, after)
