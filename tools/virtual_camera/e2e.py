@@ -569,7 +569,11 @@ def run_ours_zone_rate(t, host, devices, connections, agent):
     after = zone_follow(t, host, devices, connections, agent, fast=True)
     log(f"    до (міст агента): {before}")
     log(f"    після (тип 6):    {after}")
-    t.check("до: ціль іде мостом агента, не частіше 6 разів на секунду", before["via"] == ["http"] and before["rate"] <= 6, before)
+    t.check(
+        "до: ціль іде мостом агента, не частіше 6 разів на секунду",
+        before["via"] == ["http"] and before["rate"] <= 6,
+        before,
+    )
     t.check(
         "після: ціль доходить до камери з кожним кадром (≥ 25 з 30 на секунду), UDP",
         "udp" in after["via"] and after["rate"] >= 25,
