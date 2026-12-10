@@ -218,6 +218,40 @@ def claim_as_person(host, password) -> bool:
         return False
 
 
+def _dtx_silence(heard):
+    """One whole silence in the camera's sound: (arrival, RTP time, bytes, level dB) per packet. None until the sound,
+    a quiet run of ≥2 s with DTX in it and the sound again have all come. «kbps» = what the silence costs on the link
+    once DTX is on (from its first long pause, IP/UDP headers counted), «back_s» = how much later than its own place in
+    the stream the first sound after it arrived."""
+    rate, frame = 48000, 960
+    base = heard[0][1]
+    rows = [(at, ((ts - base) & 0xFFFFFFFF) / rate, size, level) for at, ts, size, level in heard]
+    loud = [level > -30 for *_, level in rows]
+    i = 0
+    while i < len(rows):
+        if loud[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(rows) and not loud[j]:
+            j += 1
+        if i > 0 and j < len(rows) and rows[j - 1][1] - rows[i][1] >= 2.0:
+            pauses = [k for k in range(i, j - 1) if rows[k + 1][1] - rows[k][1] >= 10 * frame / rate]
+            if pauses:
+                first = pauses[0]
+                span = rows[j - 1][1] + frame / rate - rows[first][1]
+                cost = sum(size + 28 for _, _, size, _ in rows[first + 1 : j])
+                ahead = min(at - when for at, when, _, _ in rows[:j])
+                return {
+                    "kbps": round(cost * 8 / span / 1000, 2),
+                    "silence_s": round(rows[j - 1][1] - rows[i][1], 2),
+                    "packets": j - first - 1,
+                    "back_s": round(rows[j][0] - rows[j][1] - ahead, 3),
+                }
+        i = j
+    return None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Станція проти віртуальної камери, від пошуку до «Втрачено»")
     parser.add_argument("--host", required=True, help="адреса віртуальної камери")
@@ -831,26 +865,44 @@ def run_ours(t, host):
         (starts, t.admin.state().get("waybeamStarts")),
     )
 
-    log("10c+. Звук з мікрофона в потоці відео (Opus, тип 98)")
+    log("10c+. Звук з мікрофона в потоці відео (Opus, тип 98), тиша — майже нічого (DTX)")
     import camera_audio
     import rtp_relay
 
-    stream, pieces, video_too = camera_audio.OpusStream(), [], False
-    deadline = time.monotonic() + 5
-    while len(pieces) < 50 and time.monotonic() < deadline:
+    # The clip loops 2 s of beeps and 4 s of the board's empty input (build_tone.py). Read until one whole silence
+    # with sound on both sides came (≤14 s): its cost on the link and how soon the sound is back after it.
+    stream, decode, heard, video_too = camera_audio.OpusStream(), camera_audio.pyav_decoder(), [], False
+    deadline = time.monotonic() + 14
+    dtx = None
+    while dtx is None and time.monotonic() < deadline:
         try:
             data, _ = receiver.recvfrom(4096)
         except OSError:
             break
         if rtp_relay.is_audio(data):
-            pieces += stream.feed(data, time.monotonic())
+            now = time.monotonic()
+            stream.feed(data, now)
+            ts = int.from_bytes(data[4:8], "big")
+            heard.append((now, ts, len(data), camera_audio.level_db(decode(data[12:]))))
+            if len(heard) % 25 == 0:
+                dtx = _dtx_silence(heard)
         else:
             video_too = video_too or (len(data) > 12 and data[0] >> 6 == 2)
-    loud = max((camera_audio.level_db(p) for p in pieces), default=camera_audio.LEVEL_FLOOR_DB)
+    loud = max((level for *_, level in heard), default=camera_audio.LEVEL_FLOOR_DB)
     t.check(
         "звук іде тим самим портом, що й відео, станція його розбирає (тестовий тон)",
-        len(pieces) >= 50 and video_too and loud > -20,
-        f"шматків {len(pieces)}, відео {video_too}, рівень {loud:.1f} дБ",
+        len(heard) >= 50 and video_too and loud > -20,
+        f"пакетів {len(heard)}, відео {video_too}, рівень {loud:.1f} дБ",
+    )
+    t.check(
+        "тиша: камера майже нічого не шле (< 3 кбіт/с), станція не рахує її втратами",
+        dtx is not None and dtx["kbps"] < 3 and stream.lost == 0,
+        {**(dtx or {}), "втрачено": stream.lost},
+    )
+    t.check(
+        "звук після тиші повертається одразу (< 1 с)",
+        dtx is not None and dtx["back_s"] < 1.0,
+        dtx,
     )
 
     log("10d. Агент: міст до Waybeam")

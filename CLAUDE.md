@@ -31,7 +31,13 @@
   WireGuard e2e #493). Items below marked «NOT released» from these PRs are in those releases. Check list «Тести 2.1.5»:
   https://claude.ai/artifact/SRcG65UtwiSWLtkXpdrMMo (carries 2.1.4's). The test session «Тести 2.1.2 на дроні власника»
   (branch claude/sad-davinci-94966d, reports ЗВІТ_ТЕСТИ_*.md) waits for the owner's «увімкнув» to update and run it.
-  Proposed, not built: Opus DTX in the firmware (silent sound costs 19–43 kbit/s).
+  SOUND DTX (owner 2026-12-10: «вимикається сам і вмикається сам, якщо є звук»; NOT verified on hardware): firmware
+  PR fpv-uhyliant-firmware#39 (OPUS_SET_DTX 4016 + Waybeam skips ≤2-byte frames, RTP time moves on, seq unbroken) →
+  image v0.2.15 (to pin): silence ≈1.6 kbit/s with headers instead of 19–43, sound back from its first 20 ms. Station
+  needed no change (pauses ≤0.4 s < PLAYING_S, no seq gap; DVR/broadcast fill silence); test_camera_audio real-DTX test,
+  virtual camera clip beeps 2 s + empty input 4 s with DTX, e2e 10c+ (silence < 3 kbit/s, back < 1 s). Changelog line
+  (with the pin): «Звук камери без мікрофона чи в тиші майже не займає канал (≈2 кбіт/с замість 19–43): прошивка
+  Uhiles 0.2.15 сама вимикає передачу тиші й одразу вмикає, щойно є звук.»
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
@@ -655,7 +661,7 @@
   closed 30 s after the last); every login's journal line names its thread («так · fc-link»).
   Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
   with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
-  proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
+  built 2026-12-10 as Opus DTX (see «SOUND DTX» at the top).
 - VIDEO OVER «WIREGUARD» (owner's drone 2026-12-10, 2.1.3 + Uhiles 0.2.12: «відео так і не з’явилось»; firmware fix released in 2.1.4, NOT verified on hardware):
   NOT hairpin NAT and NOT MTU (pings 64…1450 B through the tunnel pass). Waybeam kept a CONNECTED UDP socket and the
   station points it at the tunnel live: Linux keeps the source address of the first connect() (the camera's LAN), the

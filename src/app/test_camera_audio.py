@@ -97,7 +97,8 @@ def runtime(tmp_path, relay=None, sinks=None, clock=None):
 def test_real_opus_from_the_virtual_camera_decodes_to_the_beeping_tone():
     stream = ca.OpusStream()
     pieces = []
-    for k, payload in enumerate(tone_packets()):
+    sent = [payload for payload in tone_packets() if len(payload) > 2]  # DTX frames never leave the camera
+    for k, payload in enumerate(sent):
         pieces += stream.feed(rtp(k, payload), k * 0.02)
     assert len(pieces) >= 95 and all(len(p) == ca.FRAME_BYTES for p in pieces)
     levels = [ca.level_db(p) for p in pieces[2:30]]
@@ -400,4 +401,66 @@ def test_the_tile_never_flashes_for_a_board_without_microphone_at_any_flight_sta
     assert shown and not any(shown), "the tile never showed, not even for a moment"
     send(b"l", 0.04)
     assert r.available and r.state == "playing", "real sound shows it at once"
+    r.shutdown()
+
+
+def opus_with_dtx(frames):
+    """Opus as Uhiles 0.2.15 sends it (``frames``: the encoder's packets, 20 ms each, DTX ones included): a frame of 2
+    bytes or less is not sent, its 20 ms still move the RTP time on, the sequence stays unbroken. Returns (RTP packet,
+    its place in seconds) for the packets that go out."""
+    out, seq = [], 0
+    for k, payload in enumerate(frames):
+        if len(payload) > 2:
+            out.append((struct.pack("!BBHII", 0x80, 98, seq & 0xFFFF, k * 960, 7) + payload, k * 0.02))
+            seq += 1
+    return out
+
+
+def test_silence_costs_almost_nothing_and_the_tile_hides_and_comes_back_by_itself(tmp_path):
+    """Owner 2026-12-10: «вимикається сам і вмикається сам, якщо є звук». A board without a microphone sent Opus of
+    its empty input 50 times a second (≈19 kbit/s on a LAN, ≈43 over WireGuard); with Uhiles 0.2.15's DTX a silence
+    is a packet about every 0.4 s. The station: those pauses are no loss and no dropout, the tile hides after
+    SILENCE_S of silence and is back with the first real sound."""
+    # The virtual camera's clip, encoded with our firmware's libopus settings + DTX (build_tone.py; CI's PyAV may not
+    # take the «dtx» option, so never encoded here): beeps 2 s, the board's empty input (−60 dBFS) 4 s. Its steady
+    # quiet part (from 3 s on) is repeated to 13 s of silence, then the beeps again.
+    clip = tone_packets()
+    frames = clip[:300] + clip[150:300] * 3 + clip[:50]
+    assert sum(1 for f in clip[150:300] if len(f) <= 2) > 120, "the clip carries DTX"
+    packets = opus_with_dtx(frames)
+    clock, relay = Clock(), Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=Sink,
+        clock=clock,
+        run_async=False,
+    )
+    r._look()
+    start = clock.t
+    states, tile_at, hidden_at = set(), None, None
+    shown_first = False
+    for data, place in packets:
+        clock.t = start + place
+        relay.on_audio(data, clock.t)
+        r.tick()
+        if place < 2:
+            shown_first = shown_first or r.available
+            continue
+        states.add(r.state)
+        if place < 15:
+            hidden_at = hidden_at or (place if not r.available else None)
+        elif tile_at is None and r.available:
+            tile_at = place
+
+    quiet = [(data, place) for data, place in packets if 4 <= place < 15]
+    cost = sum(len(data) + 28 for data, _ in quiet) * 8 / 11 / 1000
+    assert cost < 3, f"the silence costs {cost:.1f} kbit/s with IP/UDP/RTP headers"
+    assert r._stream.lost == 0, "DTX pauses are no lost packets"
+    assert "waiting" not in states, "a DTX pause is no dropout: the sound is still there"
+    assert shown_first, "the beeps show the tile"
+    assert hidden_at is not None and hidden_at - 2 <= ca.SILENCE_S + 1.5, "the tile hides after the silence"
+    assert tile_at is not None and tile_at - 15 < 0.1, "the first real sound shows it again"
+    assert r.state == "playing" and r.text == "звук грає"
     r.shutdown()

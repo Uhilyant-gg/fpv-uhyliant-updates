@@ -134,7 +134,9 @@ def tone_packets(path=TONE) -> list[bytes]:
 
 class AudioStreamer:
     """Our image's microphone: Opus every 20 ms (RTP type 98, its own source id) to the video's own destination, the
-    way Waybeam sends it (outgoing.audioPort 0). The sound is a looped test tone (beeps twice a second)."""
+    way Waybeam sends it (outgoing.audioPort 0). The sound is a looped test clip (build_tone.py: beeps, then the board's
+    empty input). Uhiles 0.2.15's DTX: a packet of 2 bytes or less is not sent, its 20 ms still move the RTP time on and
+    the sequence stays unbroken (fpv-uhyliant-firmware uhyliant/waybeam/apply.py)."""
 
     def __init__(self, link, outgoing, enabled, packets=None):
         self.link, self.outgoing, self.enabled = link, outgoing, enabled
@@ -170,7 +172,9 @@ class AudioStreamer:
         while not self._stop.is_set():
             nxt += 0.02
             target = self.outgoing()
-            if target and self.enabled():
+            if len(self.packets[index]) <= 2:
+                pass  # DTX: nothing on the link
+            elif target and self.enabled():
                 header = struct.pack("!BBHII", 0x80, AUDIO_PT, self.seq, self.timestamp, AUDIO_SSRC)
                 self.link.send(self._sender(target), header + self.packets[index], target)
                 self.seq = (self.seq + 1) & 0xFFFF
