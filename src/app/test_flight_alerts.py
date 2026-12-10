@@ -15,8 +15,9 @@ class EvaluateTests(unittest.TestCase):
     def test_low_values_raise_alerts_most_severe_first(self):
         telemetry = {"connected": True, "linkQuality": 40, "batteryRemaining": 10, "batteryVoltage": 13.6}
         alerts = evaluate_alerts(telemetry, {"cellCount": 4})
-        self.assertEqual(codes(alerts), ["link-quality-low", "cell-voltage-low", "battery-remaining-low"])
-        self.assertEqual([a["level"] for a in alerts], ["critical", "critical", "warning"])
+        # Owner 2026-12-10: the voltage per cell is the battery warning; no «% заряду» one any more.
+        self.assertEqual(codes(alerts), ["link-quality-low", "cell-voltage-low"])
+        self.assertEqual([a["level"] for a in alerts], ["critical", "critical"])
         self.assertIn("3.40 В на банку", alerts[1]["text"])
 
     def test_cell_voltage_needs_operator_cell_count(self):
@@ -83,11 +84,14 @@ class NewAlertsTests(unittest.TestCase):
         self.assertIn("2,4 км", alerts[3]["text"])
         # A drone that never had a fix is not «GPS втрачено».
         self.assertNotIn("gps-lost", codes(evaluate_alerts(telemetry, {}, {"gpsSeen": False})))
+        # Nor one whose position Starlink gives, or the pilot's «Не вважати за проблему» (gps_source.quiet).
+        self.assertNotIn("gps-lost", codes(evaluate_alerts(telemetry, {}, {"gpsSeen": True, "gpsQuiet": True})))
 
     def test_station_alerts_and_switches(self):
         station = {"lowSpace": True, "freeSpaceText": "вільно 0,4 ГБ", "cameraTempC": 92}
         alerts = evaluate_alerts({"connected": True}, {}, None, station)
-        self.assertEqual(codes(alerts), ["camera-hot", "disk-low"])
+        # «Мало місця для запису» is said once at «Почати політ», never on the OSD (owner 2026-12-10).
+        self.assertEqual(codes(alerts), ["camera-hot"])
         self.assertEqual(alerts[0]["level"], "critical")
         self.assertEqual(codes(evaluate_alerts({}, {}, None, {"cameraTempC": 80})), ["camera-hot"])
         self.assertEqual(alerts[0]["text"], "Камера перегріта: 92 °C · вона пригальмовує, дайте їй охолонути")
@@ -95,11 +99,37 @@ class NewAlertsTests(unittest.TestCase):
         self.assertEqual(warm[0]["level"], "warning")
         self.assertEqual(warm[0]["text"], "Камера гаряча: 83 °C · стежте, від 90 °C вона пригальмовує")
         self.assertEqual(evaluate_alerts({}, {}, None, {"cameraTempC": 79}), [])
-        hidden = evaluate_alerts({"connected": True}, {"showCameraHot": 0, "showDiskSpace": 0}, None, station)
+        hidden = evaluate_alerts({"connected": True}, {"showCameraHot": 0}, None, station)
         self.assertEqual(hidden, [])
 
     def test_switches_are_thresholds_of_the_preset(self):
-        self.assertEqual(DEFAULT_THRESHOLDS["showGps"], 1)
-        self.assertEqual(validate_threshold("showGps", 0), 0)
+        self.assertEqual(DEFAULT_THRESHOLDS["showFailsafe"], 1)
+        self.assertEqual(validate_threshold("showFailsafe", 0), 0)
         with self.assertRaises(ValueError):
-            validate_threshold("showGps", 2)
+            validate_threshold("showFailsafe", 2)
+
+    def test_removed_switches_and_battery_percent_are_gone_and_old_values_still_load(self):
+        """Owner 2026-12-10: no «Заряд батареї нижче, %», no switches for LQ, GPS, battery % and recording space."""
+        for name in ("batteryRemainingMin", "showBatteryRemaining", "showDiskSpace", "showLinkQuality", "showGps"):
+            self.assertNotIn(name, DEFAULT_THRESHOLDS)
+            with self.assertRaises(ValueError):
+                validate_threshold(name, 1)
+        old = {"batteryRemainingMin": 30, "showGps": 0, "showLinkQuality": 0, "showDiskSpace": 0, "linkQualityMin": 60}
+        loaded = validate_thresholds(old)
+        self.assertEqual(loaded["linkQualityMin"], 60)
+        self.assertFalse(set(old) - {"linkQualityMin"} & set(loaded))
+        # An old «LQ hidden» switch no longer hides the warning: it shows whenever the controller reports LQ.
+        telemetry = {"connected": True, "linkQuality": 20, "batteryRemaining": 1, "gpsFix": 1}
+        self.assertEqual(codes(evaluate_alerts(telemetry, old, {"gpsSeen": True})), ["link-quality-low", "gps-lost"])
+
+
+def test_low_space_is_said_once_at_the_flight_start_never_on_the_osd():
+    """Owner 2026-12-10: «Мало місця для запису» once at «Почати політ» (only when the disk is really short)."""
+    from pathlib import Path
+
+    main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
+    start = main.index("preflightCheck.start();")
+    assert "w.sayLowSpaceOnce();" in main[start : start + 120]
+    body = main[main.index("function sayLowSpaceOnce()") :][:400]
+    assert "if (!dvrRuntime.lowSpace)" in body and "return;" in body
+    assert "disk-low" not in Path(__file__).with_name("flight_alerts.py").read_text(encoding="utf-8")

@@ -20,9 +20,12 @@ class FlightAlertsRuntime(QObject):
         self._telemetry = telemetry
         self._station = station
         self._clock = clock
-        self._dvr = None
         self._camera = None
+        self._gps = None  # gps_source.GpsSource: «GPS втрачено» only for a drone that has GPS and no Starlink position
         self._gps_seen = False
+        # The controller reported a radio link quality (CRSF LQ) since the station started: only then the LQ
+        # threshold row in «Налаштування OSD» and its warning (owner 2026-12-10; none with control over IP).
+        self._lq_seen = False
         self._armed = None
         self._disarmed_at = None
         # «Мотори вимкнено» goes away by itself: one look a second is enough.
@@ -37,19 +40,16 @@ class FlightAlertsRuntime(QObject):
         station.changed.connect(self.refresh)
         self.refresh()
 
-    def attach(self, dvr=None, camera=None):
-        """The recording disk and the camera's health, for «Мало місця» and «Камера перегріта»."""
-        for source in (dvr, camera):
+    def attach(self, camera=None, gps=None):
+        """The camera's health («Камера перегріта») and where the drone's position comes from (gps_source)."""
+        for source in (camera, gps):
             if source is not None:
                 source.changed.connect(self.refresh)
-        self._dvr, self._camera = dvr or self._dvr, camera or self._camera
+        self._camera, self._gps = camera or self._camera, gps or self._gps
         self.refresh()
 
     def _station_state(self):
         state = {}
-        if self._dvr is not None:
-            state["lowSpace"] = bool(self._dvr.lowSpace)
-            state["freeSpaceText"] = self._dvr.freeSpaceText
         if self._camera is not None:
             state["cameraTempC"] = ((self._camera.features or {}).get("health") or {}).get("tempC")
         return state
@@ -57,6 +57,10 @@ class FlightAlertsRuntime(QObject):
     def _follow_session(self, telemetry):
         if telemetry.get("connected") is not True:
             return
+        quality = telemetry.get("linkQuality")
+        if not self._lq_seen and isinstance(quality, (int, float)) and not isinstance(quality, bool):
+            self._lq_seen = True
+            self.changed.emit()
         fresh = (telemetry.get("freshness") or {}).get("gpsFix") is not False
         if fresh and isinstance(telemetry.get("gpsFix"), (int, float)) and telemetry["gpsFix"] >= 3:
             self._gps_seen = True
@@ -83,7 +87,8 @@ class FlightAlertsRuntime(QObject):
             self._expiry.start()
         elif not recent:
             self._expiry.stop()
-        session = {"gpsSeen": self._gps_seen, "disarmedRecently": recent}
+        quiet = bool(getattr(self._gps, "quiet", False)) if self._gps is not None else False
+        session = {"gpsSeen": self._gps_seen, "gpsQuiet": quiet, "disarmedRecently": recent}
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
         if not self._seen_connected:
             alerts = [a for a in alerts if a["code"] != "telemetry-lost"]
@@ -105,6 +110,11 @@ class FlightAlertsRuntime(QObject):
     def switches(self):
         """The «показувати» switches of the OSD preset: [{key, label}]."""
         return [{"key": key, "label": label} for key, label in SWITCHES]
+
+    @Property(bool, notify=changed)
+    def linkQualitySeen(self):
+        """The flight controller reports a radio link quality (LQ): the LQ threshold applies."""
+        return self._lq_seen
 
     @Property("QVariantList", notify=changed)
     def alerts(self):

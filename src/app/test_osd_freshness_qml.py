@@ -246,8 +246,11 @@ assert overlay is not None, [e.toString() for e in component.errors()]
 overlay.setProperty('width', 800); overlay.setProperty('height', 450)
 overlay.setProperty('telemetry', {'connected': True, 'batteryVoltage': 14.0, 'batteryRemaining': 15, 'linkQuality': 60,
                                   'freshness': {'batteryVoltage': True, 'batteryRemaining': True, 'linkQuality': True}})
-overlay.setProperty('thresholds', {'batteryRemainingMin': 20, 'linkQualityMin': 50, 'cellCount': 0, 'cellVoltageMin': 3.5})
-assert overlay.tileLevel('battery') == 'bad' and overlay.tileLevel('link') == 'warn' and overlay.tileLevel('gps') == ''
+overlay.setProperty('thresholds', {'linkQualityMin': 50, 'cellCount': 0, 'cellVoltageMin': 3.5})
+# 15 % left is no warning by itself (owner 2026-12-10: the voltage per cell is the battery warning).
+assert overlay.tileLevel('battery') == '' and overlay.tileLevel('link') == 'warn' and overlay.tileLevel('gps') == ''
+overlay.setProperty('thresholds', {'linkQualityMin': 50, 'cellCount': 4, 'cellVoltageMin': 3.6})
+assert overlay.tileLevel('battery') == 'bad', '3,50 В на банку under 3,6'
 assert overlay.property('tilesShown') and not overlay.property('fcShown'), 'no controller screen yet: tiles'
 overlay.setProperty('fcActive', True)
 app.processEvents()

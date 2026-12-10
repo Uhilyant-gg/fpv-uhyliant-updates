@@ -323,7 +323,7 @@ def build(rt):
     camera_metrics = CameraMetrics(d, connections)  # what the camera really sends (the agent's report)
     if not x.first_run_acceptance_smoke:
         camera_metrics.start()
-    flight_alerts.attach(dvr=dvr_runtime, camera=camera_features)
+    flight_alerts.attach(camera=camera_features)
     from pc_network import PcNetwork
 
     def active_camera_host():

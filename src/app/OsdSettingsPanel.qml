@@ -378,7 +378,9 @@ Item {
       id: alertsCard
       objectName: "osdCardAlerts"
       title: "Попередження"
-      hint: "Свої для кожного пресета OSD, тобто для кожного дрона. Пороги батареї станція бере з польотника сама («з польотника»), можна вписати свої. Перемикач ховає або показує попередження, 0 у порозі теж вимикає. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють."
+      hint: "Свої для кожного пресета OSD, тобто для кожного дрона. Поріг напруги на банку станція бере з польотника сама («з польотника»), можна вписати свій. Перемикач ховає або показує попередження, 0 у порозі теж вимикає. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють. Слабкий радіолінк і GPS станція показує сама, лише коли вони є на дроні."
+      // LQ only when the controller reports it (CRSF); with control over IP there is none (owner 2026-12-10).
+      readonly property bool lqShown: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.linkQualitySeen
       readonly property var sources: station.alertSources
       readonly property var fcValues: station.fcAlertValues
       Text {
@@ -391,22 +393,15 @@ Item {
        columns: 3
        Layout.fillWidth: true
        columnSpacing: 10
-       Text { text: "Якість лінку (LQ) нижче, %"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+       Text { visible: alertsCard.lqShown; text: "Якість лінку (LQ) нижче, %"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
        SpinBox {
         objectName: "alertLinkQualityMin"
+        visible: alertsCard.lqShown
         from: 0; to: 100; stepSize: 5; editable: true
         value: station.alertThresholds.linkQualityMin
         onValueModified: station.setAlertThreshold("linkQualityMin", value)
        }
-       Item { width: 1 }
-       Text { text: "Заряд батареї нижче, %"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
-       SpinBox {
-        objectName: "alertBatteryRemainingMin"
-        from: 0; to: 100; stepSize: 5; editable: true
-        value: station.alertThresholds.batteryRemainingMin
-        onValueModified: station.setAlertThreshold("batteryRemainingMin", value)
-       }
-       FromFc { key: "batteryRemainingMin"; shown: String(alertsCard.fcValues.batteryRemainingMin) + "%" }
+       Item { visible: alertsCard.lqShown; width: 1 }
        Text { text: "Напруга на банку нижче, В"; color: theme.text; Layout.fillWidth: true; wrapMode: Text.WordWrap }
        SpinBox {
         objectName: "alertCellVoltageMin"

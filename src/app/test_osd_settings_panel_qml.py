@@ -74,6 +74,18 @@ class FakeGain(QObject):
 
 gain = FakeGain()
 engine.rootContext().setContextProperty("cameraGain", gain)
+from flight_alerts import SWITCHES
+
+
+class FakeAlerts(QObject):
+    changed = Signal()
+    lq = False
+    switches = Property("QVariantList", lambda self: [{"key": k, "label": t} for k, t in SWITCHES], constant=True)
+    linkQualitySeen = Property(bool, lambda self: self.lq, notify=changed)
+
+
+alerts = FakeAlerts()
+engine.rootContext().setContextProperty("flightAlerts", alerts)
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
@@ -87,6 +99,7 @@ for gone in ("osdLayoutSelector", "osdOutline", "alertCellCount", "osdFcOpacity"
              "osdFcFontLicences", "osdFcColor-custom", "osdMark-reticle-thickness", "osdMark-reticle-opacity"):
     assert panel.findChild(QObject, gone) is None, gone
 from PySide6.QtQuick import QQuickItem
+
 
 
 import shiboken6
@@ -110,6 +123,16 @@ def item(node, name):
     return None
 
 
+# «Попередження» (owner 2026-12-10, 4 points): no «Заряд батареї нижче, %»; no switches for LQ, GPS, battery % and
+# recording space; the LQ row only once the controller reports LQ (none with control over IP).
+assert item(panel, "alertBatteryRemainingMin") is None
+for gone in ("showBatteryRemaining", "showDiskSpace", "showLinkQuality", "showGps"):
+    assert item(panel, "alertSwitch-" + gone) is None, gone
+for kept in ("showFailsafe", "showDisarmed", "showTelemetry", "showCellVoltage", "showCameraHot"):
+    assert item(panel, "alertSwitch-" + kept) is not None, kept
+assert item(panel, "alertLinkQualityMin").property("visible") is False
+alerts.lq = True; alerts.changed.emit(); app.processEvents()
+assert item(panel, "alertLinkQualityMin").property("visible") is True
 # Owner 2026-12-10, point 2: four cards; the preset is in the header, the marks and the logo are element rows.
 for card in ("osdCardSource", "osdCardLook", "osdCardElements", "osdCardAlerts"):
     assert item(panel, card) is not None, card
