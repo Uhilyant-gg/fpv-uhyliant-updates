@@ -397,7 +397,26 @@ def build(rt):
     pc_power = PcPowerRuntime()
     if not x.first_run_acceptance_smoke:
         pc_power.start()
+    # «Зв’язок» (owner 2026-12-10): the last minute's graph + «зв’язок погіршується», and the fixes the station
+    # makes by itself (firewall once on the ground, the router's port, WireGuard, the PC's new network).
+    from link_autofix import LinkAutoFix
+    from link_watch import LinkWatch
+
+    link_watch = LinkWatch(link_doctor, link_monitor, d, connections, timer=not x.first_run_acceptance_smoke)
+    link_autofix = LinkAutoFix(
+        d,
+        connections,
+        link_monitor,
+        firewall=rt.video_firewall,
+        reach=rt.station_reach,
+        hub=wireguard_hub,
+        follow=rt.camera_follow,
+        flying=lambda: link_doctor._active,
+        timer=not x.first_run_acceptance_smoke,
+    )
     app._runtime_refs = app._runtime_refs + (
+        link_watch,
+        link_autofix,
         starlink_dish,
         camera_features,
         arm_block,
