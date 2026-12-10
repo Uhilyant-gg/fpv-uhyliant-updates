@@ -62,6 +62,7 @@ import socket
 import struct
 import threading
 import time
+import weakref
 import urllib.parse
 from pathlib import Path
 
@@ -691,6 +692,62 @@ def control_loss(counts) -> float | None:
     return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
 
 
+class ControlLoop:
+    """Sends the control frames every SEND_MS (and each one's copy COPY_MS later) from its own «control» thread.
+
+    Bench 2026-12-10 (2.1.15): the frames went from a timer on the screen's thread; the screen stood ~1 s and the
+    drone got no frame for 983 ms («hold»). Now the screen can stand: the frames still go. Same calls as the QTimer
+    it replaces (start / stop / isActive); stop never waits for the thread (it ends at its next tick by itself).
+    Without a thread (tests) it only says whether it runs: the tests send the frames themselves."""
+
+    def __init__(self, tick, copy, threaded=True, every_s=SEND_MS / 1000, copy_s=COPY_MS / 1000):
+        # Weak: the agent (a QObject) must not sit in a reference cycle with its own loop; Python would then free it
+        # in whatever thread collects next, and Qt crashes on Linux (conftest.py, 2026-12-07).
+        self._tick = weakref.WeakMethod(tick) if hasattr(tick, "__self__") else (lambda: tick)
+        self._copy = weakref.WeakMethod(copy) if hasattr(copy, "__self__") else (lambda: copy)
+        self._threaded = threaded
+        self._every_s, self._copy_s = every_s, copy_s
+        self._stop: threading.Event | None = None
+        self.ticks = 0  # frames tried (tests, the flight log)
+
+    def isActive(self) -> bool:  # noqa: N802 - QTimer's name
+        return self._stop is not None
+
+    def start(self):
+        if self._stop is not None:
+            return
+        self._stop = stop = threading.Event()
+        if self._threaded:
+            threading.Thread(target=self._run, args=(stop,), name="control", daemon=True).start()
+
+    def stop(self):
+        if self._stop is not None:
+            self._stop.set()
+        self._stop = None
+
+    def _run(self, stop):
+        due = time.monotonic()
+        while not stop.is_set():
+            tick, copy = self._tick(), self._copy()
+            if tick is None or copy is None:
+                return  # the agent is gone
+            try:
+                tick()
+                self.ticks += 1
+                del tick
+                if stop.wait(self._copy_s):
+                    break
+                copy()
+                del copy
+            except Exception:  # noqa: BLE001 - one bad tick must not end the drone's controls
+                pass
+            due += self._every_s
+            now = time.monotonic()
+            if due < now - self._every_s:
+                due = now  # fell far behind (the PC stood): no burst of old frames, the next one now
+            stop.wait(max(0.0, due - now))
+
+
 class CameraAgent(QObject):
     changed = Signal()
     _done = Signal(str, object)
@@ -788,9 +845,11 @@ class CameraAgent(QObject):
         self._enc_retry.setInterval(ENCODER_BUSY_PAUSE_MS)
         self._enc_retry.timeout.connect(self._enc_resend)
         self._done.connect(self._finish)
-        self._send_timer = QTimer(self)
-        self._send_timer.setInterval(SEND_MS)
-        self._send_timer.timeout.connect(self._send)
+        # The control frames go from their own thread (ControlLoop), never paced by the screen's thread: a 1-s screen
+        # stall held them 983 ms (bench 2026-12-10). The lock keeps the numbers, the sent frames and the judge whole.
+        self._ctl_lock = threading.Lock()
+        self._armed_seen = None  # the flight controller's last «armed» the control thread could read
+        self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
         self._copy_timer = QTimer(self)
         self._copy_timer.setSingleShot(True)
@@ -1173,8 +1232,9 @@ class CameraAgent(QObject):
             return
         read = (getattr(self._telemetry, "telemetry", None) or {}).get("rcChannels")
         protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
-        before = self._judge.verdict
-        after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
+        with self._ctl_lock:
+            before = self._judge.verdict
+            after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
         if after is not before:
             self.changed.emit()
 
@@ -1304,7 +1364,8 @@ class CameraAgent(QObject):
         self._note_steering(True)
         self._enabled = True
         self._live = live
-        self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
+        with self._ctl_lock:
+            self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = ""
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed):
@@ -1558,10 +1619,11 @@ class CameraAgent(QObject):
                 self._session = True
                 self._started_at = time.monotonic()
                 self._next_try = 0.0
-                self._seq = 0
+                with self._ctl_lock:
+                    self._seq = 0
+                    self._sent_count = 0
                 self._zone_seq = 0
                 self._status = {}
-                self._sent_count = 0
                 self._counts = []
                 self._open_socket()
                 self._status_timer.start()
@@ -1623,41 +1685,81 @@ class CameraAgent(QObject):
         self._live = False
         self._session = False
         self._key = b""
-        self._sent = []
-        self._judge.reset()
-        self._sent_count = 0
+        with self._ctl_lock:
+            self._sent = []
+            self._judge.reset()
+            self._sent_count = 0
         self._counts = []
         self._status = {}
         self._rtt_ms = None
 
+    def _next_seq(self) -> int:
+        """The next number for anything sent to the agent (any thread: the control thread numbers frames too)."""
+        with self._ctl_lock:
+            self._seq += 1
+            return self._seq
+
     def _send(self):
-        """The radio's channels as they are; nothing is sent without them (the agent's failsafe then)."""
+        """One control frame now (tests; the control thread calls _send_frame itself)."""
         self._read_answers()
-        if self._sock is None or getattr(self._actions, "via", "") != "script":
-            return
-        age = getattr(self._actions, "channelsAge", None)
-        age = age() if callable(age) else None
+        self._send_frame()
+        if not self._run_async and self._copy is not None:
+            self._copy_timer.start()
+
+    def _channels_now(self):
+        """The radio's channels for the drone and how old they are, read without the screen's thread when the
+        radio gives them so (controller_actions.liveChannels); None = nothing to send."""
+        live = getattr(self._actions, "liveChannels", None)
+        if callable(live):
+            got = live()
+            if got is None:
+                return None
+            channels, age = got
+        else:
+            if getattr(self._actions, "via", "") != "script":
+                return None
+            age = getattr(self._actions, "channelsAge", None)
+            age = age() if callable(age) else None
+            channels = list(getattr(self._actions, "channels", []) or [])
         if age is None or age > CHANNELS_MAX_AGE:
-            return  # old channels are never sent: the agent's failsafe takes over
-        channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
-        if not channels:
+            return None  # old channels are never sent: the agent's failsafe takes over
+        return list(channels)[:CHANNELS] or None
+
+    def _armed_for_hold(self):
+        """The flight controller's «armed» for «Заборона арму» (control thread): its last readable value."""
+        try:
+            self._armed_seen = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        except Exception:  # noqa: BLE001 - read while the screen changed it: the last value stands
+            pass
+        return self._armed_seen
+
+    def _send_frame(self):
+        """The radio's channels as they are; nothing is sent without them (the agent's failsafe then). Runs in the
+        control thread (ControlLoop): it never waits for the screen."""
+        sock, host, key = self._sock, self._host, self._key
+        if sock is None:
+            return
+        channels = self._channels_now()
+        if channels is None:
             return
         hold = self.arm_hold
         if hold is not None:
             # «Заборона арму» (arm_block): a critical problem keeps the arm switch low while the drone is known disarmed.
-            armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
-            channels = hold.apply(channels, armed)
-        self._seq += 1
-        self._sent = [int(round(v)) for v in channels]
-        self._judge.note_sent(time.monotonic(), self._sent)
-        frame = build_frame(self._seq, self._sent, self._key)
+            channels = hold.apply(channels, self._armed_for_hold())
+        sent = [int(round(v)) for v in channels]
+        with self._ctl_lock:
+            self._seq += 1
+            seq = self._seq
+            self._sent = sent
+            self._judge.note_sent(time.monotonic(), sent)
+        frame = build_frame(seq, sent, key)
         try:
-            self._sock.sendto(frame, (self._host, UDP_PORT))
-            self._sent_count += 1
-        except OSError:
+            sock.sendto(frame, (host, UDP_PORT))
+            with self._ctl_lock:
+                self._sent_count += 1
+        except (OSError, ValueError):
             pass
-        self._copy = (self._sock, self._host, frame)
-        self._copy_timer.start()
+        self._copy = (sock, host, frame)
 
     def _send_copy(self):
         """The same frame again (same number and tag): the agent takes whichever comes first."""
@@ -1669,7 +1771,7 @@ class CameraAgent(QObject):
             return  # the session or the address changed meanwhile
         try:
             sock.sendto(frame, (host, UDP_PORT))
-        except OSError:
+        except (OSError, ValueError):
             pass
 
     def _retarget(self):
@@ -1705,10 +1807,10 @@ class CameraAgent(QObject):
         if self._sock is None:
             return
         self._judge_read()
-        self._seq += 1
-        self._pings[self._seq] = (time.monotonic(), self._sent_count)
+        seq = self._next_seq()
+        self._pings[seq] = (time.monotonic(), self._sent_count)
         request = build_status_request(
-            self._seq,
+            seq,
             self._fec_pct,
             self._key,
             fc_data=self._fc_on,
@@ -1843,14 +1945,14 @@ class CameraAgent(QObject):
     def _enc_transmit(self, item) -> bool:
         if not self._enc_live(item):
             return False
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_encoder_request(self._seq, item["path"], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_encoder_request(seq, item["path"], self._key), (self._host, UDP_PORT))
         except (OSError, ValueError):
             self._enc_finish(item, 0)
             return False
         item["tries"] += 1
-        self._enc_flight = {"seq": self._seq, "item": item}
+        self._enc_flight = {"seq": seq, "item": item}
         wait_s = max(float(w.get("wait_s") or ENCODER_WAIT_S) for w in item["waits"])
         self._enc_timer.start(int(wait_s * 1000))
         return True
@@ -2092,9 +2194,9 @@ class CameraAgent(QObject):
         """One MSP read question to the flight controller through the agent."""
         if not self._fc_on or self._sock is None or not self._key or int(command) not in MSP_READS:
             return False
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_msp_ask(self._seq, [command], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_msp_ask(seq, [command], self._key), (self._host, UDP_PORT))
             return True
         except (OSError, ValueError):
             return False
@@ -2186,9 +2288,9 @@ class CameraAgent(QObject):
         if video.get("tableId") == table_id or time.monotonic() - self._table_sent_at < 1.0:
             return
         self._table_sent_at = time.monotonic()
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_presets_table(self._seq, text, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_presets_table(seq, text, self._key), (self._host, UDP_PORT))
         except (OSError, ValueError):
             pass
 
@@ -2274,7 +2376,9 @@ class CameraAgent(QObject):
         self._running_fs = record.get("failsafe")
         self._epoch = float(record.get("epoch") or 0.0)
         # The agent only takes numbers above the last it saw: the first session counted ≤ 1000 a second.
-        self._seq = int(max(0.0, self._wall() - self._epoch) * 1000) + 1000
+        with self._ctl_lock:
+            self._seq = int(max(0.0, self._wall() - self._epoch) * 1000) + 1000
+            self._sent_count = 0
         self._zone_seq = self._seq
         self._session = True
         self._started_at = time.monotonic()

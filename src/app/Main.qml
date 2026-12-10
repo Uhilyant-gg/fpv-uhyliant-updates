@@ -916,6 +916,13 @@ ApplicationWindow {
         enabled: connected
         onActivated: dvrRuntime.toggle()
     }
+    // F1 or «?» opens «Гарячі клавіші» (owner 2026-12-11): every key, from HotkeyList.qml. Not while arranging the OSD.
+    Shortcut {
+        objectName: "keyHotkeys"
+        sequences: ["F1", "?"]
+        enabled: !w.osdMoving
+        onActivated: hotkeysPopup.opened ? hotkeysPopup.close() : hotkeysPopup.open()
+    }
     // Ctrl+Shift+D opens «Зв’язок» (the station's state and the file for the developer; owner, 2.0.46 tests).
     Shortcut {
         sequence: "Ctrl+Shift+D"
@@ -953,6 +960,7 @@ ApplicationWindow {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
+            onOpenHotkeys: hotkeysPopup.open()
             onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
             onOpenServerSettings: w.openAccount("server")
@@ -1081,6 +1089,7 @@ ApplicationWindow {
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = !w.flightBarHidden
+                onOpenHotkeys: hotkeysPopup.open()
                 screenCount: Qt.application.screens.length
                 onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
@@ -1687,7 +1696,8 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
                 keys: pages.currentIndex === 1 && !w.osdMoving
-                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+                passThrough: [flightBar.leaveButton]
             }
         }
     }
@@ -1928,6 +1938,18 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.margins: 16
             onCloseRequested: whatsNewPopup.close()
+        }
+    }
+    CenterPopup {
+        id: hotkeysPopup
+        objectName: "hotkeysPopup"
+        maxWidth: 720
+        maxHeight: 760
+        contentItem: HotkeysPanel {
+            anchors.fill: parent
+            anchors.margins: 16
+            flight: pages.currentIndex === 1
+            onCloseRequested: hotkeysPopup.close()
         }
     }
     // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).

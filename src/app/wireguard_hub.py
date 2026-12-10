@@ -37,6 +37,7 @@ import threading
 import time
 from pathlib import Path
 
+import gui_offload
 from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, Slot
 from json_store import read_json, write_json_atomic
 
@@ -761,6 +762,8 @@ class WireGuardHub(QObject):
         self._net_look = net_look or (lambda: (*(gather or _gather)(), _gateway()))
         self._net_seen = None
         self._net_busy = False
+        self._net_worker = gui_offload.Worker("wireguard-net")
+        self._meet_worker = gui_offload.Worker("wireguard-meet")
         self._fast_until = -1e18
         # A small packet to every camera through the tunnel each second: the camera (uhwg) sees within 3 s that the
         # hub is gone when they stop, instead of the 2-minute handshake.
@@ -1438,7 +1441,7 @@ class WireGuardHub(QObject):
             self._met.emit(moved)
 
         if self._run_async:
-            threading.Thread(target=work, name="wireguard-meet", daemon=True).start()
+            self._meet_worker.submit(work)  # one long-lived thread (its HTTP may take 30 s: not the network look's)
         else:
             work()
 
@@ -1509,7 +1512,7 @@ class WireGuardHub(QObject):
             self._netLooked.emit(seen)
 
         if self._run_async:
-            threading.Thread(target=work, name="wireguard-net", daemon=True).start()
+            self._net_worker.submit(work)  # one long-lived thread: no Thread.start() on the screen every 2 s
         else:
             work()
 

@@ -19,8 +19,11 @@ Rectangle {
  signal hideRequested()
  // «Чистий екран» (H): the bar is shown only while the mouse is at the screen's edge; its ▾ brings the panels back.
  property bool cleanScreen: false
+ // «⏏ Вийти»: Main.qml's flightCatcher lets its click through after closing the open windows (one click leaves).
+ readonly property Item leaveButton: leaveButton
  signal moveToScreenRequested()  // the window to the next display (owner, 2026-12-06), as on the home screen
  property int screenCount: 1
+ signal openHotkeys()  // «Гарячі клавіші» (owner 2026-12-11), also F1 / «?»
  signal openOsdSettings()  // setting up the flight screen: the station's OSD settings, over this screen
  property var telemetry: ({})
  property var video: ({})
@@ -474,9 +477,18 @@ Rectangle {
    onClicked: root.openOsdSettings()
    HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
   }
+  BarButton {
+   objectName: "flightBarHotkeys"
+   Layout.preferredWidth: 34
+   onClicked: root.openHotkeys()
+   Accessible.name: "Гарячі клавіші"
+   contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "keys"; color: theme.text } }
+   HoverHint { text: "Гарячі клавіші (F1)" }
+  }
   // «⚠ Втрачено» left the bar for «Підсумок польоту» (owner, 2026-12-08): Main.qml flightSummaryLost.
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
+   id: leaveButton
    objectName: "flightBarLeave"
    readonly property bool sim: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
    text: root.compact ? "⏏" : "⏏ Вийти"

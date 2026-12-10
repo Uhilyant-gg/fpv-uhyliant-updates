@@ -21,6 +21,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import account as account_module
+import gui_offload
 from station_backup import PERSONAL_FILES, SERVER_FILES, read_meta
 from json_store import write_json_atomic
 
@@ -314,14 +315,21 @@ class DataTransfer(QObject):
             'station': self._account.stationName or '',
         }
 
+    # The daily copy is written in a thread (main.py sets this): it reads every data file and may take 0.5 s, maybe
+    # in flight (audit after the bench run 2026-12-10). The copy before an update / a restore stays on the spot.
+    background = False
+
     def make_automatic(self, kind):
         """An automatic copy ('daily', 'update', 'restore'), kept next to the data itself, so its
         🔒 part stays open; the last KEEP stay. True when made."""
+        return self._write_automatic(kind, self._meta(), self._servers_for_copy())
+
+    def _write_automatic(self, kind, meta, servers):
         stamp = int(self._clock())
         path = self._auto_dir / ('auto-%d-%s%s' % (stamp, kind, SUFFIX))
         try:
             self._auto_dir.mkdir(parents=True, exist_ok=True)
-            made = self._backup.write_file(str(path), self._meta(), None, self._servers_for_copy())
+            made = self._backup.write_file(str(path), meta, None, servers)
         except OSError:
             made = False
         # The copy «Повернути як було» needs is kept for its 7 days anyway.
@@ -338,8 +346,19 @@ class DataTransfer(QObject):
     @Slot()
     def dailyCheck(self):
         copies = self._copies()
-        if not copies or self._clock() - copies[0][0] >= DAY:
+        if copies and self._clock() - copies[0][0] < DAY:
+            return
+        if not self.background:
             self.make_automatic('daily')
+            return
+        meta, servers = self._meta(), self._servers_for_copy()
+
+        def job():
+            self._write_automatic('daily', meta, servers)
+
+        if not hasattr(self, '_daily_worker'):
+            self._daily_worker = gui_offload.Worker('daily-copy')
+        self._daily_worker.submit(job)
 
     def before_update(self):
         """True when the update may go on: a fresh copy is there or was just made."""
