@@ -178,10 +178,31 @@ def build(rt):
     # The full flight recorder (owner, 2026-12-08, «А»): 10×/s, a cheap dict here, JSON + gzip in its own thread.
     import flight_recorder
     import low_latency_player
+    import threading
+    import time
+
     import psutil
 
     station_process = psutil.Process()
     station_process.cpu_percent(None)
+    # The station's own CPU / RAM / threads, read once a second in a thread of its own: num_threads walks every
+    # process of the PC on Windows (audit after the bench run 2026-12-10); the 1-s sample only takes the last values.
+    process_stats = {'cpu': None, 'ram': None, 'threads': None}
+
+    def read_process_stats():
+        while True:
+            try:
+                with station_process.oneshot():
+                    process_stats.update(
+                        cpu=station_process.cpu_percent(None),
+                        ram=station_process.memory_info().rss / 1048576,
+                        threads=station_process.num_threads(),
+                    )
+            except psutil.Error:
+                process_stats.update(cpu=None, ram=None, threads=None)
+            time.sleep(1.0)
+
+    threading.Thread(target=read_process_stats, name='station-stats', daemon=True).start()
 
     def recorder_sample(slow):
         device_id = d.activeId
@@ -221,13 +242,7 @@ def build(rt):
         fec = video_fec.last_window()
         dish = starlink_dish.status if starlink_dish.available else {}
         pc = pc_network.state
-        try:
-            with station_process.oneshot():
-                cpu = station_process.cpu_percent(None)
-                ram = station_process.memory_info().rss / 1048576
-                threads = station_process.num_threads()
-        except psutil.Error:
-            cpu = ram = threads = None
+        cpu, ram, threads = process_stats['cpu'], process_stats['ram'], process_stats['threads']
         sample.update(
             {
                 'lossPct': details.get('lossPct'),

@@ -44,9 +44,10 @@ HISTORY_SECONDS = 60
 class LinkMonitor(QObject):
     changed = Signal()
     retryNeeded = Signal()
+    _frameSaved = Signal(int, str)  # (loss episode, file) of the last video frame, saved in a thread
     _photoDone = Signal(int, str)  # (loss episode, file) from the photo thread to the GUI thread
 
-    def __init__(self, clock=time.monotonic, tick_ms=500, snapshot_dir=None):
+    def __init__(self, clock=time.monotonic, tick_ms=500, snapshot_dir=None, run_async=True):
         super().__init__()
         self._clock = clock
         self._sink = None
@@ -75,6 +76,8 @@ class LinkMonitor(QObject):
         self._photo_at = None  # when the shown camera photo was taken (None: the video frame is shown)
         self._photo_n = 0
         self._photoDone.connect(self._photo_arrived)
+        self._frameSaved.connect(self._frame_saved)
+        self._run_async = run_async
         # () -> (held now, held now or a moment ago): the main video's relay (main.py); never raises.
         self.paused = lambda: (False, False)
         # () -> how many times the main video's camera started its stream again (rtp_relay.stream_restarts): a new
@@ -146,12 +149,27 @@ class LinkMonitor(QObject):
         if image is None or image.isNull():
             return
         self._snapshot_n += 1
-        path = self._snapshot_dir / f"fpv-last-frame-{self._snapshot_n % 2}.jpg"
-        try:
-            if image.save(str(path), "JPG", 92):
-                self._snapshot_url = QUrl.fromLocalFile(str(path)).toString() + f"?n={self._snapshot_n}"
-        except (OSError, RuntimeError):
-            pass
+        n, episode = self._snapshot_n, self._episode
+        path = self._snapshot_dir / f"fpv-last-frame-{n % 2}.jpg"
+
+        def save():  # the JPEG (30–150 ms at 1080p) in a thread: the loss is exactly when the screen must not stand
+            url = ""
+            try:
+                if image.save(str(path), "JPG", 92):
+                    url = QUrl.fromLocalFile(str(path)).toString() + f"?n={n}"
+            except (OSError, RuntimeError):
+                pass
+            self._frameSaved.emit(episode, url)
+
+        if self._run_async:
+            threading.Thread(target=save, name="last-frame", daemon=True).start()
+        else:
+            save()
+
+    def _frame_saved(self, episode, url):
+        if url and episode == self._episode and self._lost_since is not None and not self._snapshot_url:
+            self._snapshot_url = url  # a camera photo that came first stays
+            self.changed.emit()
 
     @Property(bool, notify=changed)
     def held(self):

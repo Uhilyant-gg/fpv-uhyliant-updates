@@ -202,7 +202,7 @@ def test_the_last_frame_stays_under_the_osd_when_the_link_is_lost(tmp_path):
             return image
 
     clock = Clock()
-    monitor = LinkMonitor(clock=clock, snapshot_dir=tmp_path)
+    monitor = LinkMonitor(clock=clock, snapshot_dir=tmp_path, run_async=False)
     sink = Sink()
     monitor.setVideoSink(sink)
     monitor.setActive(True)

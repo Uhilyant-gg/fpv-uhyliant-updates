@@ -464,7 +464,7 @@ class BroadcastEncoder:
         process = self._process
         if process is not None and process.poll() is not None and not self._stop_requested:
             if self._drain is not None:
-                self._drain.join(timeout=0.5)
+                self._drain.join(timeout=0.05)  # its last log lines; the screen's thread never waits longer
             self._fail()
         if self._state == STATE_CONNECTING and self._spawned_at is not None:
             waited = self._clock() - self._spawned_at
@@ -502,21 +502,51 @@ class BroadcastEncoder:
                 process.terminate()
             except OSError:
                 pass
+            self._finish(process)
+        self._state = STATE_STOPPED
+
+    def stop_soon(self):
+        """stop() for the screen's thread: ffmpeg is told to end at once, the waiting for it (up to 1.5 s when it hangs)
+        goes on in a thread of its own (audit after the bench run 2026-12-10: a bitrate change in flight stood the
+        screen)."""
+        self._stop_requested = True
+        self._new.set()
+        process, self._process = self._process, None
+        if process is not None:
             try:
-                process.wait(timeout=0.5)
+                process.terminate()
+            except OSError:
+                pass
+            # Usually ffmpeg and the writer end within a few ms: waited for here (≤0.1 s), so nothing of this broadcast
+            # outlives the stop; only a hung ffmpeg is left to a thread.
+            try:
+                process.wait(timeout=0.05)
             except subprocess.TimeoutExpired:
-                try:
-                    process.kill()
-                    process.wait(timeout=0.5)
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
+                pass
             writer = self._writer
             if writer is not None and writer is not threading.current_thread():
-                writer.join(timeout=0.5)
-            if writer is None or not writer.is_alive():
-                try:
-                    if process.stdin is not None:
-                        process.stdin.close()
-                except (OSError, ValueError):
-                    pass
+                writer.join(timeout=0.05)
+            if process.poll() is not None and (writer is None or not writer.is_alive()):
+                self._finish(process)
+            else:
+                threading.Thread(target=self._finish, args=(process,), name='broadcast-stop', daemon=True).start()
         self._state = STATE_STOPPED
+
+    def _finish(self, process):
+        try:
+            process.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+                process.wait(timeout=0.5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        writer = self._writer
+        if writer is not None and writer is not threading.current_thread():
+            writer.join(timeout=0.5)
+        if writer is None or not writer.is_alive():
+            try:
+                if process.stdin is not None:
+                    process.stdin.close()
+            except (OSError, ValueError):
+                pass
