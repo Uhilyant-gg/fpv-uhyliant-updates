@@ -109,7 +109,7 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "lossMaxPct": max(loss) if loss else None,
         "causes": causes[:5],
         "events": len(events),
-        "verdict": {key: verdict[key] for key in ("level", "title", "causes", "notice")},
+        "verdict": {key: verdict[key] for key in ("level", "title", "causes")},
     }
 
 

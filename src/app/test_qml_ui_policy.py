@@ -59,7 +59,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FlightLogsPopup.qml",
                 "QuitConfirm.qml",
                 "LostConfirmDialog.qml",
-                "FlightOkNotice.qml",
                 "FlightSummaryPopup.qml",
                 "HardwareSheet.qml",
                 "VideoDelayPopup.qml",

@@ -745,7 +745,8 @@
   flight_verdict.py = the verdict + cause lines (thresholds there): red «Серйозні збої» = >5 s without video (one
   outage or in total), the camera gone/restarted («Камера зникла»: camera_blackbox.cameraEvent → blackBox.noteCamera;
   one the station itself restarted is no failure), failsafe, video never came; amber «Були збої» = any other cause
-  line; green = none → no window, a 5-s notice «Політ 8 хв · без проблем» (flightOkNotice). One line per cause with
+  line; green = none → the window too (owner 2026-12-11: after EVERY flight ≥ SHORT_FLIGHT_S 20 s, «✓ Політ без
+  проблем», no cause lines; the 5-s FlightOkNotice is gone). One line per cause with
   its time, duplicates merged («21:11 — камера зависла і перезапустилась сама (без відео 25 с)»); packet loss only
   when the picture really paused/hid frames (frozenMs/hiddenFrames); flight alerts (sample «alerts», far-from-home
   skipped) and preflight problems (problemFound → notePreflight) are causes too; video lost at the very end while
