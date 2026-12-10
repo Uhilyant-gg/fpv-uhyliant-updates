@@ -151,8 +151,8 @@ Rectangle {
   // The map's ⚙ (owner 2026-12-10): its look — the base, layers over it, the dimming.
   settings: source.kind !== "map" || root.hasMapLook
   hint: isZone
-        ? "Зона (Z). Збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
-          + (onCamera ? "Клік або Z — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
+        ? "Зона (Z). Збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Клік (ліва кнопка) на відео — захопити ціль, вікно відкривається; клік на ціль, на вікно або Esc — відпустити. Колесо над вікном — збільшення. "
+          + (onCamera ? "Клік або Z — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут." : "")
           + (root.zoneModel.message !== "" ? " " + root.zoneModel.message : "")
           + root.dotWord(dot, "зона працює", "камера не може показати зону зараз", "камера не показує зону")
         : (source.kind === "map" ? "Мапа (M). " : (source.number ? source.number + " · " : "") + (source.name || "") + ". ")
@@ -234,7 +234,7 @@ Rectangle {
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
  // The tiles' menus, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
  readonly property var menus: [zonePopup, pipPopup, mapPopup]
- readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", swapped: false, zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
+ readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
 
  // The zone composed on the camera: the same menu as the USB picture's (owner, 2026-12-10).
  Popup {
@@ -328,14 +328,6 @@ Rectangle {
     text: "Вікно стоїть у цьому куті впритул до країв відео. Або перетягніть його в інший кут, коли розставляєте OSD."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Button {
-    objectName: "zoneSwap"
-    text: root.zoneModel.swapped ? "⇄ Повернути: усе поле — велике" : "⇄ Поміняти місцями"
-    enabled: zonePopup.can
-    highlighted: root.zoneModel.swapped
-    Layout.fillWidth: true
-    onClicked: cameraZone.swap()
-   }
    Text {
     objectName: "zoneInfo"
     visible: text !== ""
@@ -349,7 +341,7 @@ Rectangle {
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    text: "Вікно є лише з ціллю: правий клік на відео — ціль (вимкнену зону правий клік вмикає сам), станція веде її сама; правий клік на вікні або Esc — вікно закривається; ціль зникла — станція шукає її до 5 с. Колесо над вікном — збільшення. Z — увімкнути чи вимкнути зону. Вікно саме не рухається."
+    text: "Вікно є лише з ціллю: клік (ліва кнопка) на відео — захопити (вимкнену зону клік вмикає сам), станція тримає ціль сама; клік на іншу ціль — захопити її, на ту саму, на вікно або Esc — відпустити. Ціль зникла в кадрі — станція шукає її, скільки треба; вийшла з кадру — 2 с «ціль за кадром», потім відпускається. Колесо над вікном — збільшення. Z — увімкнути чи вимкнути зону. Вікно саме не рухається."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

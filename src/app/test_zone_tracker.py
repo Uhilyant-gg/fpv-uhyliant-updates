@@ -1,4 +1,4 @@
-"""The zone follows the ground the pilot right-clicked (zone_tracker.py) on made-up moving ground."""
+"""The zone follows the ground the pilot clicked (zone_tracker.py) on made-up moving ground."""
 
 import os
 import time
@@ -451,3 +451,77 @@ def test_target_crossing_the_corner_window_coasts_and_is_found_on_the_other_side
             out_errors += 1
             assert np.hypot((pos[0] - truth[0]) * W, (pos[1] - truth[1]) * H) < 6, (i, pos, truth)
     assert hidden > 10 and out_errors > 5
+
+
+def _dark_room(size=1200):
+    """The owner's recording of 2026-12-10: a dim wall of boxes in a dark room, lit by one lamp (a bright slope over
+    the whole wall, far stronger than the boxes' own texture), a small printed logo on one box at (600, 600)."""
+    wall = _ground(seed=4, size=size) / 255 * 30 + 10  # dim, low-contrast boxes
+    ys, xs = np.mgrid[0:size, 0:size].astype(float)
+    lamp = 1.0 + 4.0 * np.exp(-((xs - 760) ** 2 + (ys - 520) ** 2) / (2 * 140.0**2))
+    wall = wall * lamp
+    logo = np.zeros((size, size))
+    logo[590:610, 588:612] = 35.0
+    logo[596:604, 594:606] = -20.0  # a ring: something small to recognise
+    return np.clip(wall + logo, 0, 255)
+
+
+def _jolted(ground, cx, cy, step, exposure, rng):
+    """A frame taken while the drone jerked by `step` (working px): smeared along it, its exposure changed."""
+    n = max(1, int(round(np.hypot(*step))))
+    frame = np.zeros((H, W))
+    for k in range(n):  # the shutter stays open while the picture moves
+        t = (k + 0.5) / n - 0.5
+        frame += _view(ground, cx + step[0] * t, cy + step[1] * t)
+    frame = frame / n * exposure + rng.normal(0, 2.0, (H, W))
+    return np.clip(frame, 0, 255).astype(np.float32)
+
+
+def test_holds_a_small_target_on_a_lamp_lit_wall_through_jolts():
+    """Owner 2026-12-10 «ремонтуй захват правою кнопкою»: on a dark wall lit by a lamp the hand-held drone jerked, each
+    smeared frame with another exposure. The zone stood where the target had been through every jerk (15–28 px off
+    here; on his recording it then slid onto the plain lit wall: 14 % of the frames on the target). Now the target's
+    surroundings carry the zone through the smeared frame and the patch finds it exactly again in the next one."""
+    ground = _dark_room()
+    rng = np.random.default_rng(11)
+    tracker = zt.ZoneTracker()
+    cx, cy = 600.0, 600.0
+    tracker.aim(0.5, 0.5)
+    tracker.update(_view(ground, cx, cy))
+    calm, jolts = [], []
+    for i in range(1, 121):
+        if i % 12 == 0:  # a jerk: 12–30 px at once, smeared, brighter or darker
+            angle = rng.uniform(0, 2 * np.pi)
+            step = rng.uniform(12, 30) * np.array([np.cos(angle), np.sin(angle)])
+            exposure = rng.choice([0.6, 1.6])
+        else:  # the slow drift of a hand-held drone
+            step = rng.uniform(-1.5, 1.5, 2)
+            exposure = 1.0
+        cx, cy = float(np.clip(cx + step[0], 560, 640)), float(np.clip(cy + step[1], 570, 630))
+        pos = tracker.update(_jolted(ground, cx, cy, step, exposure, rng))
+        truth = _where(600, 600, cx, cy)
+        (jolts if i % 12 == 0 else calm).append(np.hypot((pos[0] - truth[0]) * W, (pos[1] - truth[1]) * H))
+    assert not tracker.lost
+    assert np.percentile(calm, 95) < 0.5, np.percentile(calm, 95)  # back on it exactly right after every jerk
+    assert np.median(jolts) < 5.0 and max(jolts) < 10.0, jolts  # in the smeared frame itself: close (was 15–28 px)
+
+
+def test_target_carried_out_of_the_frame_under_the_window_is_lost_not_held_at_the_edge():
+    """2026-12-10 recording, 23–26 s: the target went under the camera's window and on out of the frame; the zone
+    stood at the frame's edge above the window, marking nothing. Out of the frame = lost (searched for again)."""
+    ground = _ground()
+    window = (0.6, 0.55, 1.0, 1.0)
+    tracker = zt.ZoneTracker()
+    tracker.mask = window
+    cx, cy = 600.0, 600.0
+    tracker.aim(0.55, 0.6)
+    tracker.update(_view(ground, cx, cy))
+    gx, gy = cx + 0.05 * W, cy + 0.1 * H
+    for i in range(1, 80):
+        cx, cy = 600.0 - 2.0 * i, 600.0 - 1.0 * i  # the target goes right and down: under the window, then out
+        pos = tracker.update(_with_window(_view(ground, cx, cy), window, ground, cx, cy))
+        truth = _where(gx, gy, cx, cy)
+        if truth[0] > 1.05:
+            break
+    assert truth[0] > 1.0
+    assert tracker.lost, pos

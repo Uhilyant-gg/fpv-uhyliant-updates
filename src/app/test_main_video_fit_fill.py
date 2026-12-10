@@ -2,7 +2,7 @@
 
 «Вписати» = the whole frame with black bars; «Заповнити» = no bars, the frame's edges cut off, never stretched.
 Everything laid on the video follows what is SEEN: the controller's OSD grid, the landing ring (over the whole
-frame), the right click that sets the zone and the wheel zoom. Both choices are remembered."""
+frame), the click that captures the zone's target and the wheel zoom. Both choices are remembered."""
 
 import json
 import os
@@ -98,7 +98,7 @@ for item in osd.findChildren(QQuickItem):
     if item.objectName() == "osdLandingMarker":
         ring = item
 assert abs(ring.x() - fx) < 1 and abs(ring.y() - fy) < 1 and abs(ring.width() - fw) < 1, "the ring: the whole frame"
-# The right click (zone) and the wheel zoom: a point of the screen is the frame's point seen there.
+# The click (zone target) and the wheel zoom: a point of the screen is the frame's point seen there.
 zoom = root.findChild(QQuickItem, "zoom")
 def frame_at(px, py):
     p = zoom.itemToFrame(px / W, py / H)

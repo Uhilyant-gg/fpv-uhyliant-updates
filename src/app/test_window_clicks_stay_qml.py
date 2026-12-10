@@ -108,6 +108,9 @@ def middle(slot):
 def right_click(point):
     QTest.mouseClick(window, Qt.RightButton, Qt.NoModifier, point); pump(0.3)
 
+def left_click(point):
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, point); pump(0.3)
+
 def middle_click(point):
     QTest.mouseClick(window, Qt.MiddleButton, Qt.NoModifier, point); pump(0.3)
 
@@ -120,16 +123,21 @@ main_zoom = find("mainZoom")
 def picks():
     return window.property("picks")
 
-# Outside every window the main video takes the right click (the zone's place) and the wheel.
+# Outside every window the main video takes the left click (the zone's target, owner 2026-12-11) and the wheel; a right
+# click there does nothing.
 outside = QPoint(30, 560)
 right_click(outside)
-assert picks() == 1, ("a right click on the main video aims the zone", picks())
+assert picks() == 0, ("a right click on the main video does nothing", picks())
+left_click(outside)
+assert picks() == 1, ("a left click on the main video captures the zone's target", picks())
 
 m = rt.open("map"); pump(0.6)
 assert find("extraMap%d" % m).property("item") is not None, "the map is there"
 right_click(middle(m))
 assert picks() == 1, "a right click on the map never reaches the main video below"
 assert marks.added == 1, ("the map itself still takes the right click (a point)", marks.added)
+left_click(middle(m))
+assert picks() == 1, "a left click on the map never reaches the main video below"
 middle_click(middle(m))
 assert picks() == 1
 wheel(middle(m))
