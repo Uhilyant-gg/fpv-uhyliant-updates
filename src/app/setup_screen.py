@@ -73,6 +73,11 @@ class SetupScreen(QObject):
         """The OSD's sample numbers while setting up; empty otherwise."""
         return dict(PLACEHOLDER) if self._active else {}
 
+    @Property('QVariantMap', constant=True)
+    def sample(self):
+        """The same still numbers for the «Налаштування OSD» preview while no drone sends any (always there)."""
+        return dict(PLACEHOLDER)
+
     @Property('QVariantMap', notify=changed)
     def video(self):
         """The OSD's «Відео» element while setting up: the photo stands for a playing video."""

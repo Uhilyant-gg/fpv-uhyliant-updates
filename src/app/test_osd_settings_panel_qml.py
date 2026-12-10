@@ -38,11 +38,32 @@ class FakeFcOsd(QObject):
         return self._variant
 
     variant = Property(str, _get, notify=changed)
-    active = Property(bool, lambda self: False, notify=changed)
+    _active = False
+    active = Property(bool, lambda self: self._active, notify=changed)
+    frame = Property(int, lambda self: 0, notify=changed)
+    columns = Property(int, lambda self: 30, notify=changed)
+    rows = Property(int, lambda self: 16, notify=changed)
 
 
 fc_osd = FakeFcOsd()
 engine.rootContext().setContextProperty("fcOsd", fc_osd)
+
+
+class FakeTelemetry(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.values = {"connected": False}
+
+    fields = Property("QVariantMap", lambda self: self.values, notify=changed)
+
+
+telemetry = FakeTelemetry()
+engine.rootContext().setContextProperty("telemetryRuntime", telemetry)
+from setup_screen import SetupScreen
+setup = SetupScreen()
+engine.rootContext().setContextProperty("setupScreen", setup)
 
 
 class FakeGain(QObject):
@@ -65,22 +86,59 @@ app.processEvents()
 for gone in ("osdLayoutSelector", "osdOutline", "alertCellCount", "osdFcOpacity",
              "osdFcFontLicences", "osdFcColor-custom", "osdMark-reticle-thickness", "osdMark-reticle-opacity"):
     assert panel.findChild(QObject, gone) is None, gone
-assert panel.findChild(QObject, "osdPreviewOverlay") is None, "no preview: arranging is on the flight screen"
 from PySide6.QtQuick import QQuickItem
 
 
+import shiboken6
+
+
 def item(node, name):
-    for child in node.findChildren(QQuickItem):
-        if child.objectName() == name:
-            return child
-    for child in node.findChildren(QQuickItem):
-        for sub in child.childItems():
-            if sub.objectName() == name:
-                return sub
-# «Що показувати»: exactly the owner's three choices (2026-12-07), «Лише OSD у відео» gone.
+    # Any item below the panel by its objectName (Repeater delegates included).
+    seen, stack = set(), [node] + list(node.findChildren(QQuickItem))
+    while stack:
+        current = stack.pop()
+        try:
+            key = shiboken6.getCppPointer(current)[0]
+            if key in seen:
+                continue
+            seen.add(key)
+            if current is not node and current.objectName() == name:
+                return current
+            stack.extend(current.childItems())
+        except RuntimeError:
+            continue
+    return None
+
+
+# Owner 2026-12-10, point 2: four cards; the preset is in the header, the marks and the logo are element rows.
+for card in ("osdCardSource", "osdCardLook", "osdCardElements", "osdCardAlerts"):
+    assert item(panel, card) is not None, card
+for gone in ("osdCardPreset", "osdCardMarks", "osdCardLogo"):
+    assert item(panel, gone) is None, gone
+assert len([c for c in panel.findChildren(QQuickItem) if c.objectName().startswith("osdCard")]) == 4
+assert item(panel, "osdLogoRow") is not None and item(panel, "osdLogoChoose") is not None
+# Point 1: a live preview with the real OsdOverlay over the setup photo (no drone: the sample numbers).
+overlay = item(panel, "osdPreviewOverlay")
+assert overlay is not None and item(panel, "osdPreviewPhoto").property("visible") is True
+assert overlay.property("telemetry")["connected"] is True
+assert "дрона немає" in item(panel, "osdPreviewNote").property("text")
+assert item(panel, "osd-arm").property("visible") is True, "the sample's ARM tile is drawn"
+station.setOSDElementEnabled("arm", False)
+app.processEvents()
+assert item(panel, "osd-arm").property("visible") is False, "the preview follows every switch at once"
+station.setOSDElementEnabled("arm", True)
+# Point 4: «Авто» is the default and first; the three manual choices stay.
+assert station.osdSourceMode == "auto"
 assert item(panel, "osdSource-video") is None
-titles = [item(panel, "osdSource-" + v).childItems()[0] for v in ("fc", "both", "station")]
+titles = [item(panel, "osdSource-" + v).childItems()[0] for v in ("auto", "fc", "both", "station")]
 assert all(t is not None for t in titles)
+assert item(panel, "osdFcState").property("visible") is False, "«Авто» switches by itself: no warning"
+assert overlay.property("tilesShown") is True and overlay.property("fcShown") is False
+fc_osd._active = True; fc_osd.changed.emit()
+app.processEvents()
+assert overlay.property("fcShown") is True and overlay.property("tilesShown") is False, "FC OSD there: it is shown"
+fc_osd._active = False; fc_osd.changed.emit()
+app.processEvents()
 item(panel, "osdSource-station").clicked.emit()
 app.processEvents()
 assert station.osdSourceMode == "station"
@@ -89,6 +147,23 @@ item(panel, "osdColor-yellow").clicked.emit()
 app.processEvents()
 assert station.osdSourceMode == "both" and station.osdFontColor == "yellow"
 assert panel.findChild(QObject, "osdArrangeOnScreen") is not None
+# Point 5: the elements in four groups, from the registry (osd_elements): every one listed in its group.
+import osd_elements
+for key, _label in osd_elements.GROUPS:
+    assert item(panel, "osdGroup-" + key) is not None, key
+# Greyed with the reason while there are no data: no flight controller → «польотник не надсилає дані».
+reason = item(panel, "osd-reason-battery")
+assert reason.property("visible") is True and "польотник" in reason.property("text")
+assert item(panel, "osd-reason-reticle").property("visible") is False, "the reticle needs no data"
+telemetry.values = {"connected": True, "batteryVoltage": 16.0, "gpsFix": 0}; telemetry.changed.emit()
+app.processEvents()
+assert item(panel, "osd-reason-battery").property("visible") is False
+assert item(panel, "osd-reason-gps").property("text") == "немає GPS"
+assert item(panel, "osd-toggle-gps").property("opacity") < 1
+hint = next(c for c in item(panel, "osd-toggle-gps").childItems() if c.objectName() == "osd-hint-gps")
+assert "Зараз сірий: немає GPS" in hint.property("text")
+telemetry.values = {"connected": False}; telemetry.changed.emit()
+app.processEvents()
 # «Тести 2.0.49» test 14: every OSD element has a hover hint: what it shows and where the data come from.
 for option in panel.property("elementOptions").toVariant():
     toggle = item(panel, "osd-toggle-" + option["name"])
@@ -106,7 +181,10 @@ panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")
 panel.findChild(QObject, "osdPresetNameOk").clicked.emit()
 app.processEvents()
 assert presets.activeName == "Нічний" and panel.findChild(QObject, "osdPresetSelector").property("currentIndex") == 1
-# The look is chosen from pictures, not names: one tile per kind, the chosen one marked.
+# The look is chosen from pictures, not names (opened on the element's own row): one tile per kind, the chosen one marked.
+item(panel, "osd-style-reticle").clicked.emit()
+item(panel, "osd-style-horizon").clicked.emit()
+app.processEvents()
 for kind in ("cross", "tee", "chevron", "diamond"):
     assert item(panel, "osdMark-reticle-kind-" + kind) is not None, kind
 for kind in ("wings", "ladder", "rollarc", "dotted", "sidebars"):
@@ -133,17 +211,17 @@ hint = next(c for c in font_box.childItems() if c.property("delay") == 600)
 assert "MIT" in hint.property("text") and "GPL" in hint.property("text")
 item(panel, "osdSource-fc").clicked.emit()
 app.processEvents()
-assert card.property("title") == "3 · Вигляд OSD польотника"
+assert card.property("title") == "Вигляд OSD польотника"
 assert font_box.parentItem().property("visible") and outline_box.parentItem().property("visible")
 assert not size.parentItem().property("visible"), "tiles are only the fallback here"
 item(panel, "osdSource-station").clicked.emit()
 app.processEvents()
-assert card.property("title") == "3 · Вигляд плиток станції"
+assert card.property("title") == "Вигляд плиток станції"
 assert font_box.parentItem().property("visible"), "the tiles are drawn in the chosen font too"
 assert not outline_box.parentItem().property("visible") and size.parentItem().property("visible")
 item(panel, "osdSource-both").clicked.emit()
 app.processEvents()
-assert card.property("title") == "3 · Вигляд OSD" and size.parentItem().property("visible")
+assert card.property("title") == "Вигляд" and size.parentItem().property("visible")
 index = [f["value"] for f in station.osdFcFonts].index("ardu-clarity")
 font_box.activated.emit(index)
 app.processEvents()
@@ -175,7 +253,24 @@ station.setOSDFcLook("outline", "thick")
 assert station.exportSettings()["osd"]["fcLook"] == {"font": "inav-hd", "color": "font", "outline": "thick"}
 station.resetOSDStyle()
 assert station.osdFcLook == {"font": "auto", "color": "font", "outline": "font", "ink": "font"}
-assert not [e for e in errors if 'of null' not in e], errors
+# Point 3: the battery warnings from the flight controller by itself, «з польотника»; the pilot may override.
+assert item(panel, "alertNoFc").property("visible") is True
+station.noteFcTelemetry({"cellCount": 4, "fcWarnCellVoltage": 3.4})
+app.processEvents()
+assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
+assert item(panel, "alertSource-cellVoltageMin").property("visible") is True
+assert item(panel, "alertCells").property("text").startswith("Акумулятор: 4S")
+assert item(panel, "alertNoFc").property("visible") is False
+station.setAlertThreshold("cellVoltageMin", 3.6)
+app.processEvents()
+assert station.alertThresholds["cellVoltageMin"] == 3.6 and station.alertSources["cellVoltageMin"] == "manual"
+back = item(panel, "alertUseFc-cellVoltageMin")
+assert back.property("visible") is True and "3,40" in back.property("text")
+back.clicked.emit()
+app.processEvents()
+assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
+assert panel.findChild(QObject, "alertReset") is None
+assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e], errors
 print("ok")
 """
 

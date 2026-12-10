@@ -10,50 +10,25 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping
 
+import osd_elements
 import osd_fonts
-from flight_alerts import THRESHOLD_SPEC, validate_threshold
+from flight_alerts import FC_THRESHOLDS, THRESHOLD_SPEC, validate_threshold
 
-ELEMENT_NAMES = (
-    "link",
-    "arm",
-    "mode",
-    "battery",
-    "gps",
-    "altitude",
-    "speed",
-    "heading",
-    "video",
-    "starlink",
-    "starlinkQuality",
-    "starlinkSignal",
-    "homeDistance",
-    "ipLink",
-    "ipControl",
-    "reticle",
-    "horizon",
-)
+# The elements and their defaults come from one registry (osd_elements: name, group, data source, hint).
+ELEMENT_NAMES = osd_elements.NAMES
 # "corners" spreads the tiles over three corners, keeping bottom-right free for the flight buttons;
 # the other values stack every tile in one corner.
 POSITIONS = ("corners", "top-left", "top-right", "bottom-left", "bottom-right")
-DEFAULT_ELEMENT_VISIBILITY = {name: True for name in ELEMENT_NAMES}
-DEFAULT_ELEMENT_VISIBILITY.update(
-    {
-        "homeDistance": False,
-        "reticle": False,
-        "horizon": False,
-        "starlink": False,
-        "starlinkQuality": False,
-        "starlinkSignal": False,
-    }
-)
+DEFAULT_ELEMENT_VISIBILITY = dict(osd_elements.DEFAULT_VISIBILITY)
 DEFAULT_OPACITY = 0.58
 DEFAULT_SCALE = 1.0
 DEFAULT_POSITION = "corners"
-# What the station draws over the video (owner, 2026-12-07: exactly three choices): the flight controller's own
-# OSD over the whole picture ("fc", as in goggles; data tiles when the controller sends no OSD screen), the
-# controller's OSD and the station's tiles ("both"), or only the station's tiles ("station").
-SOURCES = ("fc", "both", "station")
-DEFAULT_SOURCE = "fc"
+# What the station draws over the video (owner, 2026-12-07: three choices; 2026-12-10: «Авто» first, the default):
+# "auto" = the controller's own OSD over the whole picture when it sends one, else the station's tiles; then the
+# controller's OSD ("fc", as in goggles; data tiles when the controller sends no OSD screen), the controller's OSD
+# and the station's tiles ("both"), or only the station's tiles ("station").
+SOURCES = ("auto", "fc", "both", "station")
+DEFAULT_SOURCE = "auto"
 # Choices taken away: a saved one becomes this ("video", the station drawing nothing, was dropped by the owner
 # on 2026-12-07; the controller's own OSD is the nearest to «only what the drone shows»).
 FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
@@ -111,7 +86,7 @@ def default_settings() -> dict[str, Any]:
             "marks": default_marks(),
             "fcLook": dict(osd_fonts.DEFAULT_LOOK),
         },
-        "alerts": {name: spec[0] for name, spec in THRESHOLD_SPEC.items()},
+        "alerts": {**{name: spec[0] for name, spec in THRESHOLD_SPEC.items()}, "manual": []},
     }
 
 
@@ -207,6 +182,11 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
                 raise ValueError("station-settings-invalid")
             out["elementVisibility"][name] = shown
 
+    # The thresholds the pilot typed over the flight controller's own (owner 2026-12-10): kept with the preset.
+    manual = alerts.get("manual", [])
+    result["alerts"]["manual"] = (
+        sorted({str(n) for n in manual if n in FC_THRESHOLDS}) if isinstance(manual, list) else []
+    )
     for name in THRESHOLD_SPEC:
         if name in alerts:
             try:

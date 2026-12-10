@@ -1328,8 +1328,12 @@ class FcLinkRuntime(QObject):
             self._crsf.feed(data)
 
     def _ask_msp(self):
-        commands = (1, 2, 3, 101, 105, 106, 108, 109, 110)
+        # 130 BATTERY_STATE: the cell count; 32 BATTERY_CONFIG (the controller's own battery warning) now and then:
+        # it is its configuration, not a live value.
+        commands = (1, 2, 3, 101, 105, 106, 108, 109, 110, 130)
         command = commands[self._poll_index % len(commands)]
+        if self._poll_index % (len(commands) * 5) == 3:
+            command = 32
         self._poll_index += 1
         if self._via_agent:
             try:
