@@ -635,6 +635,18 @@ class GroupServerState:
     def member(self, node):
         return self.data['members'].get(node)
 
+    def set_station_name(self, node, name):
+        """A station renamed itself (its own «Назва цієї станції»): the group's list shows the new name at once."""
+        name = clean(name, 40)
+        with self.lock:
+            member = self.data['members'].get(node)
+            if member is None:
+                return 403, {'error': 'member'}
+            if member.get('stationName', '') != name:
+                member['stationName'] = name
+                self.save()
+            return 200, {'stationName': name}
+
     def cameras(self):
         with self.lock:
             now = self.clock()
@@ -820,6 +832,8 @@ def make_handler(state, node_of, member_of=None):
             if self.path in ('/v1/me/settings', '/v1/group/settings'):
                 scope = 'group' if self.path.startswith('/v1/group') else 'me'
                 return self._answer(*state.put_settings(member, scope, body))
+            if self.path == '/v1/me/station':
+                return self._answer(*state.set_station_name(member, body.get('stationName')))
             if self.path == '/v1/me/password':
                 return self._answer(*state.change_password(member, body.get('old'), body.get('new')))
             if self.path == '/v1/camera-password/rotate':

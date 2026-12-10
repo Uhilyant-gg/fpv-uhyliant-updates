@@ -347,3 +347,36 @@ def test_a_silent_hub_address_is_skipped_and_a_dead_server_named(tmp_path, monke
     result = WireGuardJoin(member, http=silent, sleep=lambda s: None).run(code, {}, lambda *a: reports.append(a))
     assert result['status'] == 'failed' and 'не відповідає' in reports[-1][1]
     assert WireGuardJoin(member).run('W123', {}, lambda *a: None)['status'] == 'failed'
+
+
+def test_a_station_name_reaches_the_group_list_at_once(tmp_path, monkeypatch):
+    """Owner's PC 2026-12-10: the list said «Ухилянт · сервер» (the pilot) while the station is «протидія»."""
+    import urllib.request
+
+    import group_server
+    import test_wireguard_hub as twh
+
+    hub = twh.hub(tmp_path, twh.FakeBackend())
+    hub.checkReach()
+    monkeypatch.setattr(group_server, 'WIREGUARD_HUB', hub)
+    state = GroupServerState(tmp_path / 'g.json', vault=FakeVault())
+    owner = {'callsign': 'Ухилянт', 'email': 'u@x.com', 'stationName': 'протидія'}
+    assert state.create('Захід', owner, 'sokil-pass') == ''
+    assert [(m['stationName'], m['callsign']) for m in state.members()] == [('протидія', 'Ухилянт')]
+    assert state.set_station_name(state.node_id, '  Нова   станція ') == (200, {'stationName': 'Нова станція'})
+    assert state.members()[0]['stationName'] == 'Нова станція'
+    assert state.set_station_name('nobody', 'x')[0] == 403
+    # A member station renames itself over the API.
+    rid = ask(state, 5, callsign='Орел', email='o@x.com', password='orel-pass-1', stationName='Ноут')[1]['requestId']
+    assert state.decide(rid, True)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state, lambda a: node(5)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    body = json.dumps({'stationName': 'Ноут-2'}).encode()
+    url = f'http://127.0.0.1:{server.server_address[1]}/v1/me/station'
+    request = urllib.request.Request(url, data=body, method='POST', headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as answer:
+            assert answer.status == 200
+    finally:
+        server.shutdown()
+    assert state.member(node(5))['stationName'] == 'Ноут-2'

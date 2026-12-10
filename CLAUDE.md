@@ -49,6 +49,19 @@
   link_watch.LinkWatch («linkWatch»: 1 Hz, 60 s loss/delay/kbps with levels + worseAt, trend «зв’язок погіршується»:
   last-4 median ≥ first-4 + rise and 3 of 4 above halfway, held 5 s → amber bar); outages one line ▸ list; per-link
   hover hints; old charts under «Більше графіків». Test day: does the auto firewall prompt land well on the ground.
+- «НАЛАШТУВАННЯ СЕРВЕРА» (owner 2026-12-10, all 8 points; version 2.1.15; NOT verified on hardware): one status line
+  on top («✓ Дрони з’єднуються через інтернет» / «⚠ Лише локальна мережа: …»), the hub's port CHECKED FROM OUTSIDE:
+  hub_probe sends a real WireGuard handshake from a Cloudflare TURN relay to <public IP>:51847 with the station's own
+  «probe» peer (wireguard_hub.PROBE_IP 10.47.255.254, key in Credential Manager station/wg-probe-key); TURN credentials
+  from uh-meet POST /v1/turn/<id> (only the record's owner). OWNER STEP: a TURN key in Cloudflare + `wrangler secret put
+  TURN_KEY_ID / TURN_KEY_API_TOKEN` + deploy (tools/meet_worker/README_UA.md); without it «ззовні ще не перевірено».
+  States open/public/upnp/closed/closed-mapped/closed-public/manual/cgnat/double-nat/ipv6; re-checked every 45 s while
+  not OK, 10 min when OK, at once after a network change. Port opened by UPnP → PCP → NAT-PMP (station_reach.PortOpener),
+  lease 1 h renewed at each check, given back at exit (WireGuardHub.shutdown). Not OK: «Відкрити налаштування роутера»
+  (gateway in the browser) + folded «▸ Як це зробити»; CGNAT never advises forwarding. Station list = station name ·
+  pilot (owner's record had no stationName; members POST /v1/me/station on a rename). «Новий код» beside the copy
+  button, asks first; window as tall as its content; «Видалити сервер групи…» set apart. Real WireGuard answers the
+  probe (WSL + CI test_hub_probe UH_REAL_WG=1). Test day: the probe on the owner's router, Cloudflare TURN to his IP.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command

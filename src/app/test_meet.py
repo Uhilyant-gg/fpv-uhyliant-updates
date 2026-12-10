@@ -389,3 +389,115 @@ def test_the_hub_never_knocks_a_camera_whose_agent_answers_over_the_lan(tmp_path
         clock.now += 60
     assert knocks == []
     camera_journal.clear()
+
+
+class TurnMeet(FakeMeet):
+    """The worker's POST /v1/turn/<id>: TURN credentials only for the owner of a record (501 without a TURN key)."""
+
+    def __init__(self, has_turn=True):
+        super().__init__()
+        self.has_turn, self.turns = has_turn, 0
+
+    def turn(self, record_id, token):
+        self.turns += 1
+        if record_id not in self.records or self.tokens.get(record_id) != token:
+            return 403, None
+        if not self.has_turn:
+            return 501, None
+        return 200, {"urls": ["turn:turn.example.test:3478?transport=udp"], "username": "u", "credential": "c"}
+
+
+def test_the_hub_is_checked_from_outside_through_a_turn_relay(tmp_path, monkeypatch):
+    import hub_probe
+
+    server, clock, vault = TurnMeet(), Clock(), Vault()
+    sent = []
+
+    def fake_probe(ip, port, hub_key, private, ice, **kw):
+        sent.append((ip, port, hub_key, hub_probe.public_of(private), ice["username"]))
+        return True
+
+    monkeypatch.setattr(hub_probe, "probe", fake_probe)
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: True, clock=clock, vault=vault)
+    assert h._probe("198.51.100.7", 51847) is True
+    probe_pub = hub_probe.public_of(vault.data[wh.PROBE_KEY].decode())
+    # The probe's own peer is on the hub (outside the cameras' range); the hub's record was published first.
+    assert backend.requests[-1].endswith(f"peer {probe_pub} {wh.PROBE_IP}\n")
+    assert sent == [("198.51.100.7", 51847, HUB, probe_pub, "u")] and server.turns == 2
+    # Credentials are reused for a few minutes; the peer is not applied again.
+    applied = len(backend.requests)
+    assert h._probe("198.51.100.7", 51847) is True and server.turns == 2 and len(backend.requests) == applied
+    clock.now += wh.TURN_REUSE_S
+    h._probe("198.51.100.7", 51847)
+    assert server.turns == 3
+    # The same probe key next run (kept in Credential Manager).
+    h2, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=vault)
+    assert h2._probe_public() == probe_pub
+
+
+def test_without_a_turn_key_the_hub_says_not_checked(tmp_path, monkeypatch):
+    import hub_probe
+
+    monkeypatch.setattr(hub_probe, "probe", lambda *a, **k: pytest.fail("no relay to probe from"))
+    server, clock = TurnMeet(has_turn=False), Clock()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, clock=clock)
+    assert h._probe("198.51.100.7", 51847) is None
+    turns = server.turns
+    clock.now += 60
+    assert h._probe("198.51.100.7", 51847) is None and server.turns == turns  # asked again only after 10 min
+    # Without the rendezvous at all: no probe peer, nothing checked.
+    plain, backend = make_hub(tmp_path, server, alive=lambda ip: True)
+    plain._publisher = None
+    assert plain._probe("198.51.100.7", 51847) is None and plain._probe_public() == ""
+
+
+def test_a_closed_port_is_looked_at_again_soon_and_after_a_network_change(tmp_path):
+    server = TurnMeet()
+    answers = [{"state": "closed", "ok": False, "message": "x", "endpoints": []}]
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, reach=lambda: dict(answers[-1]))
+    assert h._timer.interval() == wh.CHECK_BAD_S * 1000
+    answers.append({"state": "open", "ok": True, "message": "y", "endpoints": []})
+    h.networkMoved()
+    assert h.reach["state"] == "open" and h._timer.interval() == wh.CHECK_OK_S * 1000
+
+
+def test_the_routers_port_is_given_back_at_exit(tmp_path):
+    class Opener:
+        closed = []
+
+        def close(self, port, method):
+            self.closed.append((port, method))
+            return True
+
+    h, _ = make_hub(tmp_path, TurnMeet(), alive=lambda ip: True)
+    assert h.close_port() is False  # nothing opened
+    h._opener, h._mapped = Opener(), {"method": "natpmp", "externalPort": 51847}
+    h.shutdown()
+    assert Opener.closed == [(wh.PORT, "natpmp")] and h._mapped is None
+
+
+def test_client_asks_the_worker_for_turn_credentials():
+    import io
+    import json
+
+    seen = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(request, timeout):
+        seen.append((request.get_method(), request.full_url, request.get_header("Authorization")))
+        body = {"iceServers": {"urls": ["turn:t.test:3478"], "username": "u", "credential": "c"}}
+        return Answer(json.dumps(body).encode())
+
+    client = meet.Client(URL, opener)
+    status, ice = client.turn("a" * 32, "t" * 30)
+    assert status == 200 and ice["username"] == "u"
+    assert seen == [("POST", URL + "/v1/turn/" + "a" * 32, "Bearer " + "t" * 30)]
+    assert client.turn("bad", "t" * 30) == (404, None)

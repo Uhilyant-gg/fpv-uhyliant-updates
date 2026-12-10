@@ -42,6 +42,12 @@ from json_store import read_json, write_json_atomic
 
 NETWORK = ipaddress.ip_network("10.47.0.0/16")
 HUB_IP = "10.47.0.1"
+# The outside check's own peer on the hub (hub_probe): its key lives only on this station; the camera range stops
+# below it. It is only ever used for one handshake from a TURN relay, never for traffic.
+PROBE_IP = "10.47.255.254"
+PROBE_KEY = "station/wg-probe-key"
+TURN_REUSE_S = 480  # TURN credentials (10 min) asked again after this
+NO_TURN_AGAIN_S = 600  # the rendezvous has no TURN key: asked again after this
 STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cameras)
 # A WireGuard group's lobby (owner, 2026-12-07): whoever has the invitation code enters the hub with the lobby's key
 # (made from the code's secret, invite_code.lobby_keys) at this address, outside 10.47.0.0/16: the cameras and the
@@ -124,7 +130,7 @@ class PeerBook:
             peer = self._peers.get(camera_id)
             if peer is None:
                 used = {p["ip"] for p in self._peers.values()}
-                span = range(2, 256) if station else range(256, NETWORK.num_addresses - 1)
+                span = range(2, 256) if station else range(256, NETWORK.num_addresses - 2)  # PROBE_IP kept free
                 ip = next(
                     (str(NETWORK.network_address + n) for n in span if str(NETWORK.network_address + n) not in used), ""
                 )
@@ -255,65 +261,123 @@ def parse_status(text) -> dict:
 
 
 # --- can the drones reach this PC from the internet? -------------------------------------------------------------
+# Owner, 2026-12-10: no guesses. The router's port is opened by the station itself (UPnP, then PCP, then NAT-PMP:
+# station_reach.PortOpener) and then CHECKED FROM OUTSIDE (hub_probe: a TURN relay sends one real WireGuard handshake
+# to this PC's public address; only the hub answers it). One short line in plain words; what to do (forwarding the
+# port by hand) only where it can help — never behind a provider's shared address (Starlink/SIM).
 REACH_TEXT = {
-    "public": "Цей ПК має білу адресу: дрони з’єднуються з ним через інтернет.",
-    "upnp": "Роутер сам відкрив порт {port}: дрони з’єднуються з цим ПК через інтернет.",
-    "manual": "Роутер не відкрив порт сам. Перешліть UDP-порт {port} на {lan} у налаштуваннях роутера (або увімкніть"
-    " там UPnP) — тоді дрони з’єднаються через інтернет.",
-    "ipv6": "Дрони з’єднуються з цим ПК через IPv6 (адреса IPv4 тут спільна).",
-    "cgnat": "Цей ПК недосяжний з інтернету — польоти через SIM/Starlink з ним неможливі. Що зробити: інший інтернет"
-    " з білою IPv4 або з IPv6, роутер з UPnP, або зробити сервером групи інший ПК. Польоти в локальній мережі"
-    " працюють.",
-    "no-internet": "На цьому ПК немає інтернету — польоти лише в локальній мережі.",
+    "open": "Перевірено ззовні: дрони з’єднуються з цим ПК через інтернет.",
+    "public": "ПК має білу адресу — дрони з’єднаються через інтернет (ззовні ще не перевірено).",
+    "upnp": "Роутер сам відкрив порт — дрони з’єднаються через інтернет (ззовні ще не перевірено).",
+    "closed": "Роутер не пропускає дрони з інтернету до цього ПК.",
+    "closed-mapped": "Роутер відкрив порт, але ззовні він закритий: мабуть, перед ним ще один роутер (модем провайдера).",
+    "closed-public": "З інтернету до цього ПК не доходить: його закриває брандмауер.",
+    "manual": "Роутер не відкрив порт сам, а перевірити ззовні не вдалося.",
+    "ipv6": "Дрони з’єднуються з цим ПК через IPv6.",
+    "cgnat": "Інтернет зі спільною (сірою) адресою, як у Starlink чи SIM: з інтернету до цього ПК не дістатися.",
+    "double-nat": "Два роутери один за одним (модем провайдера й ваш роутер): порт відкрито лише на ближньому.",
+    "no-internet": "На цьому ПК немає інтернету.",
 }
-REACH_OK = ("public", "upnp", "ipv6")
+REACH_OK = ("open", "public", "upnp", "ipv6")
+# States whose cure is forwarding the port by hand (never «cgnat»: a shared address cannot be forwarded).
+FORWARD_HELP = ("closed", "closed-mapped", "manual", "double-nat")
+CGNAT_HELP = (
+    "Порт тут відкрити не можна: адресу ділять з іншими абонентами. Що допоможе: інтернет з білою IPv4 або з IPv6"
+    " (спитайте провайдера), або зробити сервером групи інший ПК. Якщо на ПК увімкнено VPN — вимкніть його."
+    " Польоти в локальній мережі працюють."
+)
 # With the rendezvous (meet.py) a CGNAT hub may still meet its cameras directly when both NATs let it (no relay yet).
 CGNAT_MEET_TEXT = (
-    "ПК за сірою адресою (Starlink/SIM): камери знаходять його через довідник, але пряме з’єднання вдається не"
-    " завжди. Надійніше — інтернет з білою IPv4 або з IPv6. Польоти в локальній мережі працюють."
+    "Спільна (сіра) адреса, як у Starlink чи SIM: камери знаходять ПК через довідник, але пряме з’єднання вдається"
+    " не завжди."
 )
+LEASE_S = 3600  # the router's mapping, renewed at every check (≤ 10 min apart)
+CHECK_OK_S = 600  # an open port is checked again this often
+CHECK_BAD_S = 45  # not open: looked at again soon, so a port forwarded by hand turns green by itself
 
 
-def reachability(port, upnp, public_ip, lan_ip, ipv6=lambda: "") -> dict:
-    """{state, message, ok, endpoints}: how a drone reaches this hub (endpoints in the order the camera tries them:
-    public IPv4, IPv6, then the LAN address for flights at home). Opens the port on the router itself (UPnP)."""
-    import push_video as pv
+def forward_steps(port, lan, gateway) -> list:
+    """How to forward the port by hand, step by step (under «▸ Як це зробити»)."""
+    where = f" ({gateway})" if gateway else ""
+    return [
+        f"Натисніть «Відкрити налаштування роутера»{where} і увійдіть: логін і пароль зазвичай на наклейці роутера.",
+        "Знайдіть розділ «Переадресація портів» (Port Forwarding, Virtual Server або NAT).",
+        f"Додайте правило: протокол UDP, порт {port} (зовнішній і внутрішній), адреса ПК {lan or 'цього ПК'}.",
+        "Збережіть. Або просто увімкніть там UPnP — тоді станція відкриє порт сама.",
+        "Станція перевіряє сама кожні 45 с: коли порт відкриється, тут стане зелено.",
+    ]
 
-    seen, router, lan = public_ip() or "", upnp.external_ip() or "", lan_ip() or ""
+
+def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, gateway="") -> dict:
+    """{state, ok, message, endpoints, verified, map, help…}: how a drone reaches this hub (endpoints in the order the
+    camera tries them: public IPv4, IPv6, then the LAN address for flights at home).
+
+    ``opener``: station_reach.PortOpener (UPnP / PCP / NAT-PMP) or None; ``probe(ip, port)``: True (the hub answered
+    from outside), False (nothing came back), None (no way to check from outside)."""
+    import station_reach
+
+    seen, lan = public_ip() or "", lan_ip() or ""
     v6 = ""
     try:
         v6 = ipv6() or ""
     except OSError:
         v6 = ""
-    v4_endpoint = ""
+    v4, ext_port, mapped, verified, router = "", int(port), None, None, ""
     if not seen:
-        state = "ipv6" if v6 else "no-internet"
-    elif lan == seen:
-        state, v4_endpoint = "public", seen
-    elif router and router == seen and pv.is_public_ipv4(router):
-        forwarded = upnp.forward_udp(port, lan, "FPV Uhyliant WireGuard")
-        state, v4_endpoint = ("upnp" if forwarded else "manual"), seen
-    elif router:  # the router's own address is not the one the internet sees: a shared (CGNAT) address
-        state = "ipv6" if v6 else "cgnat"
-    else:  # no UPnP router answered: a port forwarded by hand may still work
-        state, v4_endpoint = "manual", seen
-    if state == "manual" and v6:
+        state = "no-internet"
+    elif lan and lan == seen:
+        state, v4 = "public", seen
+    else:
+        router = opener.router_ip() if opener is not None else ""
+        blocked = station_reach.router_state(router, seen)
+        if blocked:
+            state = "double-nat" if blocked == "double-nat" else "cgnat"
+        else:
+            result = opener.open(port, LEASE_S) if opener is not None and lan else {"ok": False}
+            if result.get("ok"):
+                mapped = {"method": result["method"], "externalPort": int(result.get("externalPort") or port)}
+                ext_port = mapped["externalPort"]
+            state, v4 = ("upnp" if mapped else "manual"), seen
+    if v4 and probe is not None:
+        try:
+            verified = probe(v4, ext_port)
+        except Exception:  # noqa: BLE001 - an outside check that broke is «not checked»
+            verified = None
+        if verified is True:
+            state = "open"
+        elif verified is False:
+            state = "closed-public" if state == "public" else ("closed-mapped" if mapped else "closed")
+    if state not in REACH_OK and v6:
         state = "ipv6"
     endpoints = []
-    if v4_endpoint:
-        endpoints.append(f"{v4_endpoint}:{port}")
+    if v4:
+        endpoints.append(f"{v4}:{ext_port}")
     if v6:
         endpoints.append(f"[{v6}]:{port}")
     if lan:
         endpoints.append(f"{lan}:{port}")
+    steps = forward_steps(port, lan, gateway) if state in FORWARD_HELP else []
+    if state == "double-nat":
+        steps.insert(3, "На модемі провайдера теж перешліть цей порт на ваш роутер або переведіть модем у режим моста.")
+    if state == "manual":
+        steps.append("Якщо інтернет через Starlink або SIM — порт відкрити не вийде, потрібна біла адреса або IPv6.")
     return {
         "state": state,
         "ok": state in REACH_OK,
-        "message": REACH_TEXT[state].format(port=port, lan=lan or "цей ПК"),
+        "message": REACH_TEXT[state],
         "endpoints": endpoints,
+        "verified": verified,
+        "method": (mapped or {}).get("method", ""),
+        "map": mapped,
+        "port": int(port),
+        "externalPort": ext_port,
         "publicIp": seen,
+        "routerIp": router,
         "ipv6": v6,
         "lan": lan,
+        "gateway": gateway,
+        "steps": steps,
+        "cgnatHelp": CGNAT_HELP if state == "cgnat" else "",
     }
 
 
@@ -681,6 +745,13 @@ class WireGuardHub(QObject):
 
         self._meet_url = _meet.base_url() if meet_url is None else meet_url
         client = meet_client or (_meet.Client(self._meet_url) if self._meet_url else None)
+        self._meet_client = client
+        self._vault = vault
+        self._probe_private = ""
+        self._probe_applied = ""
+        self._turn: tuple[float, dict | None] = (-1e18, None)
+        self._opener = None  # the router's port opener of the last check (its mapping given back at exit)
+        self._mapped: dict | None = None
         self._publisher = (
             _meet.HubPublisher(client, _meet.HubToken(vault), gather or _gather, clock) if client else None
         )
@@ -714,7 +785,7 @@ class WireGuardHub(QObject):
         self._member = member
         self._download = download or _http_download
         self._verify = verify
-        self._reach_fn = reach or (lambda: _default_reach())
+        self._reach_fn = reach or self._default_reach
         self._run_async = run_async
         self._busy = False
         self._state = ""
@@ -859,7 +930,13 @@ class WireGuardHub(QObject):
             if self._backend is None:
                 return False, "no hub"
             self._client_text = ""
-            return self._backend.apply(self._book.request_text(self._lobby, dict(self._hints)))
+            text = self._book.request_text(self._lobby, dict(self._hints))
+            probe = self._probe_public()
+            if probe and not self._member():
+                text += f"peer {probe} {PROBE_IP}\n"
+            done = self._backend.apply(text)
+            self._probe_applied = probe if done and done[0] else ""
+            return done
 
     # --- the group's hub, answering its members (the group's server station; any thread) ---
     def info(self) -> dict:
@@ -1219,7 +1296,119 @@ class WireGuardHub(QObject):
         self._reach = dict(result)
         if self._publisher is not None and self._reach.get("state") == "cgnat":
             self._reach["message"] = CGNAT_MEET_TEXT
+        # Not open: looked at again soon, so a port forwarded by hand (or UPnP switched on) turns green by itself.
+        self._timer.setInterval(int((CHECK_OK_S if self._reach.get("ok") else CHECK_BAD_S) * 1000))
         self.changed.emit()
+
+    # --- the outside check (hub_probe) -----------------------------------------------------------------------------
+    def _probe_key(self) -> str:
+        """The outside check's private key: made once, kept in Windows Credential Manager (memory only without it)."""
+        if self._probe_private:
+            return self._probe_private
+        import hub_probe
+
+        stored = None
+        if self._vault is not None:
+            try:
+                stored = self._vault.get(PROBE_KEY)
+            except Exception:  # noqa: BLE001 - no vault: a key for this run only
+                stored = None
+        value = bytes(stored).decode("ascii", "ignore").strip() if stored else ""
+        if not valid_key(value):
+            value = hub_probe.new_key()
+            if self._vault is not None:
+                try:
+                    self._vault.put(PROBE_KEY, value.encode("ascii"))
+                except Exception:  # noqa: BLE001
+                    pass
+        self._probe_private = value
+        return value
+
+    def _probe_public(self) -> str:
+        """The probe peer's public key on the hub, "" when this build has no rendezvous (no outside check)."""
+        if self._publisher is None:
+            return ""
+        import hub_probe
+
+        try:
+            return hub_probe.public_of(self._probe_key())
+        except (ValueError, TypeError):
+            return ""
+
+    def _ice(self, hub_key: str) -> dict | None:
+        """TURN credentials from the rendezvous (reused for a few minutes); None when it has none."""
+        import meet as _meet
+
+        at, ice = self._turn
+        now = self._clock()
+        if now - at < (TURN_REUSE_S if ice else NO_TURN_AGAIN_S):
+            return ice
+        token = self._publisher._token.get()
+        status, ice = self._meet_client.turn(_meet.id_for(hub_key), token)
+        if status in (403, 404):  # the hub's record is not there yet: publish it, then ask once more
+            self._publisher.tick(hub_key, PORT)
+            status, ice = self._meet_client.turn(_meet.id_for(hub_key), token)
+        if status == 0:
+            return None  # not reached: asked again at the next check
+        self._turn = (now, ice)
+        return ice
+
+    def _probe(self, ip: str, port: int):
+        """True / False / None (hub_probe.probe): one WireGuard handshake from a TURN relay to ``ip:port``."""
+        import hub_probe
+
+        hub_key = self.hub_key()
+        if self._publisher is None or self._meet_client is None or not hub_key:
+            return None
+        probe = self._probe_public()
+        if not probe:
+            return None
+        if self._probe_applied != probe:
+            ok = self._apply()
+            if not (ok and ok[0]):
+                return None
+        ice = self._ice(hub_key)
+        if not ice:
+            return None
+        return hub_probe.probe(ip, port, hub_key, self._probe_key(), ice)
+
+    def _default_reach(self) -> dict:
+        import ipv6_check
+        import push_video as pv
+        import station_reach
+
+        lan = pv.lan_address()
+        gateway = station_reach.default_gateway()
+        opener = station_reach.PortOpener(pv.Upnp(), lan, gateway) if lan else None
+        result = reachability(
+            PORT, opener, pv.public_ip_https, lambda: lan, ipv6_check.pc_address, self._probe, gateway
+        )
+        old = self._mapped
+        if result.get("map"):
+            self._opener, self._mapped = opener, dict(result["map"])
+        elif old and self._opener is not None:  # the router took it back or this PC moved: nothing to give back
+            self._mapped = None
+        return result
+
+    def close_port(self) -> bool:
+        """At exit: the router's mapping the station made for the hub is given back (UPnP / PCP / NAT-PMP)."""
+        mapped, opener = self._mapped, self._opener
+        self._mapped = None
+        if not mapped or opener is None:
+            return False
+        try:
+            return bool(opener.close(PORT, mapped.get("method", "")))
+        except OSError:
+            return False
+
+    @Slot()
+    def shutdown(self):
+        self._timer.stop()
+        if not self._mapped:
+            return
+        worker = threading.Thread(target=self.close_port, name="wireguard-close-port", daemon=True)
+        worker.start()
+        worker.join(4.0)
 
     # --- the rendezvous (meet.py) ---------------------------------------------------------------------------------
 
@@ -1334,6 +1523,7 @@ class WireGuardHub(QObject):
         self._fast_until = self._clock() + _meet.FAST_S
         self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
         self.meetTick()
+        self.checkReach()  # the new network's router and port, checked from outside again at once
         self.networkChanged.emit()
 
     @Slot()
@@ -1376,8 +1566,10 @@ class WireGuardHub(QObject):
         if note == "unreachable":
             return "Довідник недоступний: не знаю, де зараз камера."
         if note == "found":
-            if self._reach.get("ok") is False and self._reach.get("state") in ("cgnat", "manual"):
+            if self._reach.get("ok") is False and self._reach.get("state") == "cgnat":
                 return "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+            if self._reach.get("ok") is False and self._reach.get("state") in (*FORWARD_HELP, "closed-public"):
+                return "Роутер ПК не пропускає камеру з інтернету: пряме з’єднання не вдалося (див. «Налаштування сервера»)."
             return "Камеру знайдено через довідник, з’єднуюся… (якщо довго — обидві сторони за сірими адресами)"
         return ""
 
@@ -1464,13 +1656,6 @@ def _alive(host, port=22, timeout=2.0) -> bool:
         return True
     except OSError:
         return False
-
-
-def _default_reach():
-    import ipv6_check
-    import push_video as pv
-
-    return reachability(PORT, pv.Upnp(), pv.public_ip_https, pv.lan_address, ipv6_check.pc_address)
 
 
 def _http_download(url, target):
