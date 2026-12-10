@@ -529,8 +529,10 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     again.resetAll(DEVICE_ID)
     st = ask(camera_picture.PICTURE)
     t.check(
-        "«Як у камери»: усе знову авто, 50 Гц, витримка камери",
-        all((st.get(k) or {}).get("auto") for k in ("brightness", "contrast", "saturation", "nr3d", "wdr"))
+        "«Як у камери»: усе знову авто, 3DNR вимкнений (станція), 50 Гц, витримка камери",
+        all((st.get(k) or {}).get("auto") for k in ("brightness", "contrast", "saturation", "wdr"))
+        and (st.get("nr3d") or {}).get("auto") is False
+        and (st.get("nr3d") or {}).get("on") is False
         and hz() == "50"
         and shutter() == 0,
         st,
