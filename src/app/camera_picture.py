@@ -54,6 +54,14 @@ SATURATION_UI_MAX = 200  # % shown to the operator
 SHUTTERS = (0, 8333, 4000, 2000, 1000)  # µs; 0 = the camera's own (≤ 1/fps)
 FLICKERS = ("50", "60", "off")
 FIXED = {"flicker": "50"}  # set on every camera by the station itself, never by the pilot (Ukraine's mains: 50 Hz)
+# The station's own choice until the pilot makes one (owner 2026-12-10, «А»): 3DNR off. The camera's 3DNR (ISP, the
+# IMX335 bin's temporal filter) left whole blocks of an older picture on fast motion — the «мозаїка» of 2.1.12: big
+# square blocks of stale content over half the frame, healed a moment later. Raw captures of the camera's own stream
+# (tools/test_day/video_capture.py, fan + fast turns, 40 s each): with 3DNR «Авто» 4–6 % of 32-px blocks bit-exact
+# copies of the frame before while everything moved, and mosaic at slice QP 26–27 (not a starved encoder), the same
+# with the zone off, the software decoder = D3D11VA; with 3DNR off 2.5 % (the truly still parts) and no mosaic.
+# The pilot may switch it on again (less grain at dusk): «Картинка» says what that can bring.
+DEFAULTS = {"nr3d": 0}
 
 CAPABILITIES = "_capabilities"  # camera-picture.json: camera id → the keys its firmware has (never a camera id)
 PATH_KEYS = {PICTURE: LEVELS + SWITCHES, FLICKER: ("flicker",), SHUTTER_GET.split("?")[0]: ("shutter",)}
@@ -209,6 +217,7 @@ class CameraPicture(QObject):
             }
         shown = dict(self._state.get(camera) or {})
         with self._lock:
+            shown.update(DEFAULTS)
             shown.update(self._saved.get(camera, {}))
             shown.update(self._pending.get(camera, {}))
             applying = [k for k in KEYS if k in self._applying.get(camera, ())]
@@ -285,11 +294,12 @@ class CameraPicture(QObject):
 
     @Slot(str)
     def resetAll(self, camera):
-        """Everything back to the camera's own look (anti-flicker to 50 Hz, the shutter to the camera's own)."""
+        """Everything back to the camera's own look (anti-flicker to 50 Hz, the shutter to the camera's own), except
+        what the station sets itself (3DNR off, ``DEFAULTS``)."""
         keys = self.keys(camera)
         for key in LEVELS + SWITCHES:
             if key in keys:
-                self.set(camera, key, "auto")
+                self.set(camera, key, DEFAULTS.get(key, "auto"))
         if "shutter" in keys:
             self.set(camera, "shutter", 0)
 
@@ -332,7 +342,7 @@ class CameraPicture(QObject):
         self._revision += 1
 
     def _cameras(self):
-        """The watched camera first, then every saved camera (FIXED goes to all of ours, choices or not)."""
+        """The watched camera first, then every saved camera (FIXED and DEFAULTS go to all of ours, choices or not)."""
         ids = [self._watch] if self._watch else []
         known = [getattr(self._devices, "activeId", "") or ""]
         try:
@@ -457,7 +467,7 @@ class CameraPicture(QObject):
                 if key is None:
                     wanted = {
                         k: v
-                        for k, v in {**(self._saved.get(camera) or {}), **FIXED}.items()
+                        for k, v in {**DEFAULTS, **(self._saved.get(camera) or {}), **FIXED}.items()
                         if k in state and k not in tried and differs(k, v, state.get(k))
                     }
                     if not wanted:
