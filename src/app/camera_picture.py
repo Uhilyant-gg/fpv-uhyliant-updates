@@ -182,6 +182,7 @@ class CameraPicture(QObject):
         self._message: dict[str, str] = {}
         self._unanswered: set[str] = set()  # the last look got no answer at all
         self._reason: dict[str, str] = {}  # the last reason told to QML (a change bumps the revision)
+        self._partial: set[str] = set()  # read while the camera could not answer everything: read again
         self._watch = ""
         self._watched_at = -1e9
         self._revision = 0
@@ -300,6 +301,7 @@ class CameraPicture(QObject):
             self._failed.pop(camera, None)
         self._state.pop(camera, None)
         self._caps.pop(camera, None)
+        self._partial.discard(camera)
         self._synced.discard(camera)
         self._store()
         self.changed.emit()
@@ -337,7 +339,7 @@ class CameraPicture(QObject):
             known += [x.get("id", "") for x in list(getattr(self._devices, "items", []) or []) if not x.get("archived")]
         except Exception:  # noqa: BLE001 - a store without a list: the active camera only
             pass
-        ids += [c for c in known + list(self._saved) if c and c not in ids]
+        ids += [c for c in known + list(self._saved) + list(self._state) if c and c not in ids]
         return ids
 
     def _host(self, camera) -> str:
@@ -423,6 +425,17 @@ class CameraPicture(QObject):
         flicker = self._ask(camera, host, FLICKER)
         shutter = self._ask(camera, host, SHUTTER_GET)
         gone = [k for path, keys in PATH_KEYS.items() if self._gone(camera, path) for k in keys]
+        # A part that did not answer or said «not here» not yet for long (the camera busy or still starting) is asked
+        # again at the next tick, window open or not (2.1.5: read while the agent was starting, never read again).
+        whole = all(
+            answer is not None or self._gone(camera, path.split("?")[0])
+            for answer, path in ((picture, PICTURE), (flicker, FLICKER), (shutter, SHUTTER_GET))
+        )
+        with self._lock:
+            if whole and (picture is None or picture.get("ok")):
+                self._partial.discard(camera)
+            else:
+                self._partial.add(camera)
         if picture is None and flicker is None and shutter is None:
             return {"_gone": gone} if gone else None
         state = read_state(picture if picture and picture.get("ok") else None, flicker, shutter if shutter else None)
@@ -513,7 +526,7 @@ class CameraPicture(QObject):
                 again = bool(self._pending.get(camera))
             if state is not None and not message:
                 self._message.pop(camera, None)
-                if not again:
+                if not again and camera not in self._partial:
                     self._synced.add(camera)
             if again and not message:
                 QTimer.singleShot(0, lambda c=camera: self._kick(c))

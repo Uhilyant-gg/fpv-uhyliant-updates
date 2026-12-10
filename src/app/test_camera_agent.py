@@ -441,7 +441,7 @@ def test_station_installs_sends_and_checks(tmp_path):
     assert agent.enabled, "never switched off in the air"
     telemetry.telemetry = {"armed": False}
     agent.setEnabled(False)
-    assert not agent.enabled and any("killall uhagent" in c and ca.CONF in c for c in shell.ran)
+    assert not agent.enabled and any(ca.KILL_AGENTS in c and ca.CONF in c for c in shell.ran)
     assert actions.feeding is False
     # The failsafe stays; control itself is off at the next start.
     again, *_ = make(tmp_path)
@@ -641,6 +641,39 @@ def test_disconnecting_the_camera_switches_control_off_on_the_ground_only(tmp_pa
     assert not agent.enabled and shell.ran == [ca.STOP] and actions.feeding is False
 
 
+def test_the_status_agent_stays_on_the_camera_at_vyity_and_is_not_started_again_for_the_next_flight(tmp_path):
+    """2.1.5 on the owner's drone: `pidof uhagent` was empty at every «Почати політ». The station killed the agent at
+    every «Вийти» (the active camera cleared) and started it again at the next flight (one more open of the FC's
+    UART), and fc_link meanwhile logged in to read the port over SSH. Now the status-only agent stays and keeps
+    answering on the home screen; the next flight takes it as it is (no SSH at all)."""
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent._ensure()
+    assert agent._session and any("start-stop-daemon" in c for c in shell.ran)
+    agent._status, agent._status_at = {"switchable": True, "uptimeS": 900}, time.monotonic()
+    shell.ran.clear()
+    sent = len(sock.sent)
+    agent._devices.activeId = ""  # «Вийти»
+    agent._ask_status()
+    assert shell.ran == [] and agent._session, "no STOP: the agent stays"
+    assert len(sock.sent) == sent + 1 and sock.sent[-1][0][3] == 2, "the status goes on"
+    agent._devices.activeId = "cam"  # «Почати політ» again
+    agent._ensure()
+    agent._ask_status()
+    assert shell.ran == [], "the running agent is taken as it is: no restart, no login"
+    # Control on (switched live) and «Вийти» on the ground: only the bit goes off, the agent stays.
+    agent.setEnabled(True)
+    assert agent.enabled and shell.ran == []
+    agent._devices.activeId = ""
+    agent._ask_status()
+    assert not agent.enabled and agent._session and shell.ran == [] and actions.feeding is False
+    data, _ = sock.sent[-1]
+    assert data[3] == 2 and not struct.unpack_from("<H", data, 11)[0] & 2, "the control bit went off"
+    # Another camera picked: the old one's agent stops as before.
+    agent._devices.activeId = "other"
+    agent._ask_status()
+    assert shell.ran == [ca.STOP] and not agent._session
+
+
 def test_control_loss_from_the_counts():
     assert ca.control_loss([]) is None and ca.control_loss([(10, 10)]) is None
     assert ca.control_loss([(0, 0), (20, 20)]) is None, "too few frames sent to tell"
@@ -749,14 +782,55 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
 
 
 def test_an_agent_left_running_is_not_touched_while_the_drone_may_fly(tmp_path):
+    (tmp_path / "agent.json").write_text('{"steering": true}')  # the station's last agent had the controls
     agent, shell, *_ = make(tmp_path, armed=None)
-    shell.run = lambda command: (shell.ran.append(command), (0, "") if command.startswith("pidof") else (0, ""))[1]
+    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.AGENT_PIDS else (0, ""))[1]
     agent._ensure()
-    assert shell.ran == ["pidof uhagent >/dev/null"] and not shell.files, "nothing killed, nothing written"
+    assert shell.ran == [ca.AGENT_PIDS] and not shell.files, "nothing killed, nothing written"
     assert not agent._session and agent._next_try > time.monotonic()
     shell.ran.clear()
     agent._ensure()
     assert not shell.ran, "it waits before looking again"
+
+
+def test_the_images_fc_scanner_is_no_agent_and_a_status_agent_is_replaced_without_telemetry(tmp_path):
+    """2.1.5 + Uhiles 0.2.14 on the owner's drone, 10 of 10 boots: S00uhfc's `uhagent --scan-fc --hold` stays after
+    boot holding the UARTs; the station's `pidof uhagent` saw it, took it for a running agent «that may fly the drone»
+    (no telemetry: with no agent none comes) and never started its own: no answer to /request/idr, no picture ever.
+    Now: the scanner is never an agent (its cmdline), never killed by the station, and an agent the station never gave
+    the controls is replaced even with the arm state unknown."""
+    import shutil
+    import subprocess
+    import sys
+
+    agent, shell, _sock, telemetry, _actions = make(tmp_path, armed=None)
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran), "no telemetry, no steering agent: ours is started"
+    assert any(ca.KILL_AGENTS in c for c in shell.ran) and "killall" not in ca.START + ca.STOP
+    assert "-p /tmp/uhagent.pid" in ca.START, "start-stop-daemon matches our pid file, not /usr/bin/uhagent"
+    telemetry.telemetry = {"armed": False}
+    agent.setEnabled(True)
+    assert agent._steering and '"steering": true' in (tmp_path / "agent.json").read_text()
+    agent.setEnabled(False)
+    assert not agent._steering, "controls off: a left agent steers nothing"
+    sh = shutil.which("sh")
+    if not sh or not Path("/proc/self/cmdline").exists():
+        return  # the shell part needs Linux's /proc (CI)
+    # The shell part on a real shell: a scanner and an agent both called uhagent; only the agent is listed and killed.
+    sleeper = "import time; time.sleep(30)"
+    scanner = subprocess.Popen([sys.executable, "-c", sleeper, "--scan-fc", "--hold"])
+    steering = subprocess.Popen([sys.executable, "-c", sleeper, "/etc/uhagent.conf"])
+    try:
+        time.sleep(0.2)
+        fake_pidof = f"pidof() {{ echo {scanner.pid} {steering.pid}; }}; "
+        out = subprocess.run([sh, "-c", fake_pidof + ca.AGENT_PIDS], capture_output=True, text=True).stdout.split()
+        assert out == [str(steering.pid)], (out, scanner.pid, steering.pid)
+        subprocess.run([sh, "-c", fake_pidof + ca.KILL_AGENTS], check=True)
+        steering.wait(5)
+        assert scanner.poll() is None, "the scanner keeps holding the ports"
+    finally:
+        for proc in (scanner, steering):
+            proc.kill()
 
 
 def test_a_silent_agent_is_started_again(tmp_path):
@@ -1494,7 +1568,8 @@ def presets_agent(tmp_path, binary, waybeam, floor=None, extra=""):
         binary,
         control=False,
         extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n"
-        f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n" + extra,
+        f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n"
+        f"auto_good={tmp_path / 'uhauto.good'}\n" + extra,
     )
 
 
@@ -1736,7 +1811,7 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
     import zlib
 
     waybeam = FakeWaybeam()
-    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 2048})
+    waybeam.values.update({"video0.fps": 30, "video0.bitrate": 4096})
     proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
     table_id = zlib.crc32(TABLE.encode())
     seq = [0]
@@ -1757,17 +1832,98 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         seq[0] += 1
         sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
         start_state = seconds(1, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
-        assert start_state["number"] == 1 and start_state["bitrateKbps"] == 2048, "starts from what the encoder holds"
+        assert start_state["number"] == 1 and start_state["bitrateKbps"] == 4096, "starts from what the encoder holds"
         bad = seconds(3, {"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
-        assert bad["bitrateKbps"] == 1536 and bad["trend"] == "down" and bad["why"] == 1, bad
-        assert waybeam.values["video0.bitrate"] == 1536 and waybeam.values["video0.size"] == "1280x720"
+        assert bad["bitrateKbps"] == 3072 and bad["trend"] == "down" and bad["why"] == 1, bad
+        assert waybeam.values["video0.bitrate"] == 3072 and waybeam.values["video0.size"] == "1280x720"
         # The station is gone (owner «1 А»): the lowest bitrate at once.
         time.sleep(2.2)
         assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as an older Waybeam goes"
         heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
         up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
-        assert up["bitrateKbps"] > 512 and up["trend"] in ("up", ""), "climbs back the usual way"
+        assert up["bitrateKbps"] > 512 and up["trend"] in ("up", ""), "climbs back"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_auto_starts_at_the_last_good_rate_and_climbs_back_in_seconds(tmp_path, agent_binary):
+    """2.1.5 on the owner's drone: «Авто» began every flight at 0.1 Mbit/s · 10 fps and took ~4 minutes to reach 3
+    Mbit/s. It started from what the encoder held (the lowest, left by the drop without the station) and climbed ×1.1
+    every 10 clean seconds. Now: never from a lowered leftover (the middle of its limits when no rate was proven yet),
+    the last rate the link was proven good at once one is known (kept across the agent's restarts in this boot), and
+    back to it ×2 each clean second after the drop. The drop to the lowest without the station stays."""
+    import zlib
+
+    table = "lim=100 6144 10 60 150 1\n" + "".join(
+        f"{k}=1280x720 {30 if kbps < 4096 else 60} {kbps}\n"
+        for k, kbps in zip("234567890", (100, 512, 1024, 1536, 2048, 2560, 3072, 4096, 6144))
+    )
+    table_id = zlib.crc32(table.encode())
+    clean = {"lossPct": 0, "jitterMs": 2, "latencyMs": 40}
+    good_file = tmp_path / "uhauto.good"
+
+    def proven():
+        kbps, fps = (int(x) for x in good_file.read_text().split())
+        return kbps, fps
+
+    def run_agent():
+        waybeam = FakeWaybeam()
+        waybeam.values.update({"video0.fps": 10, "video0.bitrate": 100})  # the lowest, left by a no-station drop
+        proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+        seq = [0]
+
+        def ask(report):
+            seq[0] += 1
+            sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 1, "report": report}), addr)
+            return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{table}", KEY), addr)
+        return waybeam, proc, ask
+
+    waybeam, proc, ask = run_agent()
+    try:
+        ask(clean)
+        time.sleep(0.5)
+        first = ask(clean)
+        assert first["bitrateKbps"] >= 3000 and first["fps"] == 30, f"never from the encoder's leftover 100: {first}"
+        assert waybeam.values["video0.bitrate"] >= 3000
+        video = first
+        for _ in range(8):  # 4 clean seconds: the rate is proven and the climb goes on
+            time.sleep(0.5)
+            video = ask(clean)
+        assert video["bitrateKbps"] > first["bitrateKbps"] and good_file.exists(), video
+        assert proven()[0] >= first["bitrateKbps"]
+        bad = video
+        for _ in range(8):  # the link goes bad: down the usual way, the quick climb ends
+            time.sleep(0.5)
+            bad = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
+        assert bad["bitrateKbps"] < video["bitrateKbps"] and bad["trend"] == "down", bad
+        good_kbps, _ = proven()
+        time.sleep(2.2)  # the station is gone: the lowest at once (kept)
+        assert waybeam.values["video0.bitrate"] == 100 and waybeam.values["video0.fps"] == 10
+        started = time.monotonic()
+        back = ask(clean)
+        while time.monotonic() - started < 15 and back["bitrateKbps"] < good_kbps:
+            time.sleep(0.5)
+            back = ask(clean)
+        took = time.monotonic() - started
+        print(f"«Авто»: 100 → {back['bitrateKbps']} кбіт/с за {took:.1f} с (останній добрий {good_kbps})")
+        assert back["bitrateKbps"] >= good_kbps and took <= 9, f"seconds, not minutes: {took:.1f} s, {back}"
+    finally:
+        proc.kill()
+        waybeam.close()
+    # The agent started again (the next «Почати політ», the encoder still at its lowest): the proven rate at once.
+    good_kbps, good_fps = proven()
+    waybeam, proc, ask = run_agent()
+    try:
+        ask(clean)
+        time.sleep(0.5)
+        again = ask(clean)
+        assert again["bitrateKbps"] == good_kbps and again["fps"] == good_fps, (again, good_kbps, good_fps)
+        assert waybeam.values["video0.bitrate"] == good_kbps
     finally:
         proc.kill()
         waybeam.close()
@@ -2008,7 +2164,7 @@ def test_the_agent_is_not_put_again_when_its_md5_matches(tmp_path):
     shell.run = run
     agent._ensure()
     assert ca.AGENT not in shell.files, "the same program is not sent again"
-    assert not any(c == "killall uhagent 2>/dev/null; true" for c in shell.ran), "nor the running one killed for it"
+    assert not any(c == f"{ca.KILL_AGENTS}; true" for c in shell.ran), "nor the running one killed for it"
     assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
 
 
@@ -2170,3 +2326,34 @@ def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
         == "Керування не ввімкнулось: процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
     )
     assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+
+
+def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_never_a_steering_one_replaced(
+    tmp_path,
+):
+    """2.1.5: the station looked for its agent only at «Почати політ», and never while the controls were on: a camera
+    that rebooted in flight stayed black (no agent: no full frame asked, no controls) until the pilot left and started
+    again. The 5-s look runs in flight too; with the controls on an absent agent is started again with them, a running
+    one (maybe steering, only the link was down) is never touched."""
+    agent, shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._ensure()
+    agent._status, agent._status_at = {"switchable": True, "uptimeS": 900}, time.monotonic()
+    agent.setEnabled(True)
+    assert agent.enabled
+    telemetry.telemetry = {"armed": True}  # flying
+    long_ago = time.monotonic() - ca.SILENT_S - 1
+    agent._status_at = agent._started_at = long_ago  # the camera rebooted: no answer
+    shell.ran.clear()
+    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.AGENT_PIDS else (0, ""))[1]
+    files = dict(shell.files)
+    agent._ensure()
+    assert shell.ran == [ca.AGENT_PIDS] and shell.files == files, "an agent still running there is left alone"
+    assert agent.enabled
+    agent._next_try = 0.0
+    agent._status_at = agent._started_at = long_ago
+    shell.ran.clear()
+    shell.run = lambda command: (shell.ran.append(command), (0, ""))[1]  # nothing runs on the rebooted camera
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran) and not any(ca.KILL_AGENTS == c for c in shell.ran)
+    assert "control=1" in shell.files[ca.CONF][0].decode(), "started again with the controls the pilot turned on"
+    assert agent.enabled and agent._session
