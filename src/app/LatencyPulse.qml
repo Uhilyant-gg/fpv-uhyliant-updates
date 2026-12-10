@@ -14,6 +14,10 @@ Item {
  property var graph: ({})
  // Narrow bar: the number only.
  property bool lineShown: true
+ // Sizes (owner 2026-12-11 «збільш його розмір»): the flight bar gives the line ≈2× the first width and its full
+ // height, the number large and bold.
+ property int lineWidth: 180
+ property int numberSize: 22
  readonly property var lost: graph.lost || []
  readonly property var lossValues: (graph.loss || {}).values || []
  readonly property var lossLevels: (graph.loss || {}).levels || []
@@ -37,8 +41,8 @@ Item {
   var i = count - slots + Math.floor(mouse.mouseX / (plot.width / slots))
   return i >= 0 && i < count ? i : -1
  }
- implicitWidth: (lineShown ? plot.width + 6 : 0) + value.width
- implicitHeight: 30
+ implicitWidth: (lineShown ? plot.width + 8 : 0) + value.width
+ implicitHeight: 40
 
  function rank(level) { return level === "bad" ? 2 : (level === "warn" ? 1 : 0) }
  function worse(a, b) { return rank(b) > rank(a) ? b : a }
@@ -66,7 +70,7 @@ Item {
   id: plot
   objectName: "latencyPulseLine"
   visible: root.lineShown
-  width: root.lineShown ? 90 : 0; height: root.height
+  width: root.lineShown ? root.lineWidth : 0; height: root.height
   anchors.verticalCenter: parent.verticalCenter
   radius: 3; color: theme.surface2
   Canvas {
@@ -88,7 +92,7 @@ Item {
      var x = (i - start) * step
      // An outage: a red column; losses: a tick at the bottom.
      if (root.lost[i] === true) { ctx.fillStyle = Qt.rgba(theme.bad.r, theme.bad.g, theme.bad.b, 0.55); ctx.fillRect(x, 0, Math.max(1.5, step), h) }
-     else if (root.lossLevels[i] === "warn" || root.lossLevels[i] === "bad") { ctx.fillStyle = root.colorOf(root.lossLevels[i]); ctx.fillRect(x, h - 3, Math.max(1.5, step), 3) }
+     else if (root.lossLevels[i] === "warn" || root.lossLevels[i] === "bad") { ctx.fillStyle = root.colorOf(root.lossLevels[i]); ctx.fillRect(x, h - 4, Math.max(1.5, step), 4) }
     }
     // The line: each stretch in the colour of the second it reaches; a gap where the delay is not known.
     for (var j = Math.max(1, start + 1); j < root.count; j++) {
@@ -96,13 +100,13 @@ Item {
      if (a === null || a === undefined || c === null || c === undefined) continue
      var newest = j === root.count - 1
      ctx.strokeStyle = root.colorOf(newest ? root.nowLevel : root.delayLevels[j])
-     ctx.lineWidth = newest && root.spike ? 3 : 1.6
+     ctx.lineWidth = newest && root.spike ? 3.5 : 2
      ctx.beginPath(); ctx.moveTo((j - 1 - start) * step + step / 2, y(Number(a))); ctx.lineTo((j - start) * step + step / 2, y(Number(c))); ctx.stroke()
     }
     // Right now: a dot on the last point.
     if (root.nowMs !== null) {
      ctx.fillStyle = root.colorOf(root.nowLevel)
-     ctx.beginPath(); ctx.arc((root.count - 1 - start) * step + step / 2, y(root.nowMs), root.spike ? 3 : 2, 0, 2 * Math.PI); ctx.fill()
+     ctx.beginPath(); ctx.arc((root.count - 1 - start) * step + step / 2, y(root.nowMs), root.spike ? 4 : 3, 0, 2 * Math.PI); ctx.fill()
     }
    }
    Connections { target: root; function onGraphChanged() { canvas.requestPaint() } }
@@ -117,15 +121,15 @@ Item {
    color: "transparent"; border.color: theme.text; border.width: 1
   }
  }
- // The delay right now, as big as the stream row: lit when it is high or clearly above its normal.
+ // The delay right now, larger than the stream row: lit when it is high or clearly above its normal.
  Rectangle {
   id: value
   objectName: "latencyPulseNow"
   readonly property string text: root.nowText
   readonly property string level: root.nowLevel
-  anchors.left: plot.right; anchors.leftMargin: root.lineShown ? 6 : 0
+  anchors.left: plot.right; anchors.leftMargin: root.lineShown ? 8 : 0
   anchors.verticalCenter: parent.verticalCenter
-  width: label.implicitWidth + 10; height: label.implicitHeight + 4; radius: 4
+  width: label.implicitWidth + 12; height: Math.min(root.height, label.implicitHeight + 4); radius: 4
   color: root.tintOf(root.nowLevel)
   border.color: root.spike || root.lostNow ? root.colorOf(root.nowLevel) : "transparent"
   Text {
@@ -133,7 +137,7 @@ Item {
    anchors.centerIn: parent
    text: (root.spike ? "▲ " : "") + root.nowText
    color: root.nowLevel === "" ? theme.textDim : (root.nowLevel === "ok" ? theme.text : root.colorOf(root.nowLevel))
-   font.pixelSize: 15; font.bold: true; font.features: { "tnum": 1 }
+   font.pixelSize: root.numberSize; font.bold: true; font.features: { "tnum": 1 }
   }
  }
  // Hover only: a click goes through to «Зв’язок».

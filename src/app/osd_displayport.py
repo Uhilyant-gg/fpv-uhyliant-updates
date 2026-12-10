@@ -348,6 +348,7 @@ def render(columns, rows, cells, color="font", outline="font", shape=600, font="
     cell's shape (‰, cell_width), so the picture has the video's shape; a glyph keeps its own shape, centred in a
     wider cell, smaller as a whole in a narrower one. ``color``: «font» = the sheet's own colours, else #rrggbb
     tinting it; ``outline``: osd_fonts.OUTLINES."""
+    import osd_cyrillic
     import osd_fonts
     from PySide6.QtGui import QImage, QPainter
 
@@ -372,7 +373,10 @@ def render(columns, rows, cells, color="font", outline="font", shape=600, font="
         for col, code in enumerate(list(line)[:columns]):
             if not code or code in BLANK:
                 continue
-            index = code if pages and code < sheet.count else code & 0xFF
+            if code >= osd_cyrillic.SYNTH_BASE:  # a Ukrainian capital the font lacks: drawn in its look
+                index = code
+            else:
+                index = code if pages and code < sheet.count else code & 0xFF
             placed.append((index, col, row))
     painter = QPainter(image)
     try:
@@ -402,10 +406,15 @@ def _glyph(sheet, path, index, scale, color, style, cell_w, cell_h):
     from PySide6.QtCore import QPoint, QRect, Qt
     from PySide6.QtGui import QColor, QImage, QPainter
 
-    place = sheet.rect(index)
+    import osd_cyrillic
+
+    if index >= osd_cyrillic.SYNTH_BASE:
+        glyph = osd_cyrillic.glyph(sheet, path, chr(index - osd_cyrillic.SYNTH_BASE))
+    else:
+        place = sheet.rect(index)
+        glyph = None if place is None else sheet.image.copy(QRect(*place))
     tile = None
-    if place is not None:
-        glyph = sheet.image.copy(QRect(*place))
+    if glyph is not None:
         if scale > 1:  # analogue pixels: enlarged whole, never blurred
             glyph = glyph.scaled(
                 glyph.width() * scale, glyph.height() * scale, Qt.IgnoreAspectRatio, Qt.FastTransformation
@@ -535,9 +544,11 @@ TEXT_SHAPE = 667  # a station tile's cell: the HD glyph's own shape (24 × 36)
 
 
 def text_cells(text):
-    """One line of a station tile (owner 2026-12-09: «плитки станції тим самим шрифтом»; the OSD fonts have Latin
-    capitals, digits and signs only) as font codes: upper case, anything outside printable ASCII left out."""
-    return tuple(ord(c) for c in str(text).upper() if 0x20 <= ord(c) < 0x7F)
+    """One line of a station tile (owner 2026-12-09: «плитки станції тим самим шрифтом»; 2026-12-11: «українізуй
+    осд станції») as font codes: upper case; Ukrainian capitals the font lacks are drawn in its look (osd_cyrillic)."""
+    import osd_cyrillic
+
+    return osd_cyrillic.codes(text)
 
 
 def text_image_provider(screen):

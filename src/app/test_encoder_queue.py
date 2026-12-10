@@ -180,7 +180,7 @@ def test_the_zone_tile_switches_the_camera_zone_on_through_the_real_queue(qapp, 
     assert pump(agent, sock, lambda: zone.available)
     assert not zone.enabled and zone.mode == "off"
     zone.setEnabled(True)
-    zone.aim(0.5, 0.5)  # a right click at once: the target goes while «enabled=1» is on its way
+    zone.aim(0.5, 0.5)  # a click at once: the target goes while «enabled=1» is on its way
     assert pump(agent, sock, lambda: not zone.busy and not zone._sending)
     assert sock.overlaps == 0
     assert "/api/v1/zone?enabled=1&off=1" in sock.applied and any("x=" in p for p in sock.applied), sock.applied
