@@ -1415,7 +1415,7 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
     def betaflight_named():
         agent.fc_ask(2)  # MSP_FC_VARIANT
         fly(0.3, status_every=5)
-        return b"$M>BTFL" in bytes(msp_bytes)
+        return b"BTFL" in bytes(msp_bytes)  # MSP_FC_VARIANT's answer: $M> size 2 «BTFL» checksum
 
     t.check(
         "телеметрія MSP іде далі поруч із CRSF-керуванням", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
