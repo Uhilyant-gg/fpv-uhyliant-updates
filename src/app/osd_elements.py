@@ -275,3 +275,49 @@ def catalogue() -> list[dict]:
         }
         for key, label in GROUPS
     ]
+
+
+# The station's OSD grid (owner 2026-12-10 on 2.1.14: «зменшити відстань між рядками, елементи розставляються не по
+# сітці»): one cell = one character of the OSD font, one row = one line of text, no empty rows between a stack's
+# lines (OsdOverlay.qml cellW/cellH, placeTiles). Places saved before it stood a tile and a 6-px gap apart (about two
+# of today's rows), so a pilot's stacks would keep their gaps: GRID_VERSION 2 packs them once (pack_stacks).
+GRID_VERSION = 2
+# Placed by their centre, not a line of text: never packed.
+CENTRED = frozenset({"reticle", "horizon", "compass"})
+STACK_COLUMN_PCT = 1.5  # lines this close sideways are one column; they get the column's left edge
+STACK_GAP_PCT = (
+    13.0  # this close downwards = one stack (old pitch ≈ 4–6 % of the screen, up to two hidden lines between)
+)
+STACK_PITCH_PCT = 0.5  # less than one row anywhere: the overlay then puts each on the next free row, in this order
+
+
+def pack_stacks(elements: dict) -> dict:
+    """The saved places with each old stack packed: same left edge, the pilot's order top to bottom, no gaps.
+
+    Only the stacks' lines move (down to the one above them); the first of a stack and every other place stays.
+    """
+    out = {name: list(pos) for name, pos in (elements or {}).items()}
+    lines = sorted(
+        ((name, pos) for name, pos in out.items() if name not in CENTRED and isinstance(pos, list) and len(pos) == 2),
+        key=lambda item: (item[1][0], item[1][1], item[0]),
+    )
+    columns: list[list] = []
+    for name, pos in lines:
+        if columns and abs(pos[0] - columns[-1][0][1][0]) <= STACK_COLUMN_PCT:
+            columns[-1].append((name, pos))
+        else:
+            columns.append([(name, pos)])
+    for column in columns:
+        left = column[0][1][0]
+        column.sort(key=lambda item: (item[1][1], item[0]))
+        previous_old = previous_new = None
+        for name, pos in column:
+            old_y = pos[1]
+            if previous_old is not None and old_y - previous_old <= STACK_GAP_PCT:
+                new_y = round(min(100.0, previous_new + STACK_PITCH_PCT), 2)
+                out[name] = [left, new_y]
+            else:
+                new_y = old_y
+                out[name] = [left, old_y]
+            previous_old, previous_new = old_y, new_y
+    return out

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import osd_elements
 from station_settings import validate_station_settings
 from json_store import read_json, write_json_atomic
 
@@ -77,6 +78,8 @@ class OsdPresetsRuntime(QObject):
         if not isinstance(data, dict):
             return
         presets = data.get("presets")
+        # Presets saved before the OSD grid of 2.1.15 lose the old gaps between a stack's lines, once.
+        old_grid = not isinstance(data.get("grid"), int) or data.get("grid") < osd_elements.GRID_VERSION
         for item in (presets if isinstance(presets, list) else [])[:MAX_PRESETS]:
             if not isinstance(item, dict):
                 continue
@@ -92,6 +95,8 @@ class OsdPresetsRuntime(QObject):
                 # A preset from before 2.0.40: it takes the warnings the station holds now (those of the
                 # old drone preset that was active), so nothing changes for the pilot.
                 alerts = self._current_alerts()
+            if old_grid:
+                osd["elements"] = osd_elements.pack_stacks(osd.get("elements") or {})
             if name and pid:
                 self._presets.append({"id": pid, "name": name, "osd": osd, "alerts": alerts})
         active = data.get("active", "")
@@ -99,12 +104,19 @@ class OsdPresetsRuntime(QObject):
         by_device = data.get("byDevice")
         if isinstance(by_device, dict):
             self._by_device = {str(k): str(v) for k, v in by_device.items() if isinstance(v, str)}
+        if old_grid and self._presets:
+            self._save()
 
     def _save(self):
         try:
             write_json_atomic(
                 self._path,
-                {"active": self._active, "presets": self._presets, "byDevice": self._by_device},
+                {
+                    "active": self._active,
+                    "presets": self._presets,
+                    "byDevice": self._by_device,
+                    "grid": osd_elements.GRID_VERSION,
+                },
                 ensure_ascii=False,
                 indent=1,
             )
