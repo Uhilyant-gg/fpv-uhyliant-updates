@@ -13,6 +13,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.20 (2026-12-10): uhguard renews DHCP at 90 s and reboots at 180 s without a station (never armed or in an
+    # update), the boot reason names a planned reboot (not «power-on»), an «alive» pulse in the flash log (fw#44, #45).
     # v0.2.18 (2026-12-10): «Зона» drawn several times cheaper (same pixels), settings written to flash only after
     # 1.5 s without a change (fw#43).
     # v0.2.17 (2026-12-10): «Зона» = one camera window only while a target is picked, flush in one of 4 corners, never
@@ -56,12 +58,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.18",
-        "version": "0.2.18-4c4176d",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.18/"
+        "build": "v0.2.20",
+        "version": "0.2.20-2d84f4e",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.20/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "ee5872a08769e5c0224d5cba4e095b468b3799d4cfd62de5b72bcc2c73bed203",
-        "size": 7012810,
+        "sha256": "9a0aba357f3e2eddf0d6d7fb3adb6b1d8999d35274a980ca967ec8f35a8b5972",
+        "size": 7013812,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
