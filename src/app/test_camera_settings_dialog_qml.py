@@ -48,9 +48,11 @@ Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVari
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'refresh': ((), None, lambda self: None)})
+watched = []
 Agent = make('Agent', {'report': 'QVariantMap'},
              {'healthFor': ((str, bool, 'QVariantMap'), str,
-                            lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с')})
+                            lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с'),
+              'watchFor': ((str,), None, lambda self, d: watched.append(d))})
 FcLink = make('FcLink', {'text': str},
               {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
                'hasFcFor': ((str,), bool, lambda self, d: True)})
@@ -114,6 +116,14 @@ texts = [t for t in texts if isinstance(t, str)]
 
 assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
 assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
+assert watched == ['c1'], 'the open ⚙ has the agent started for its camera (2.1.13: all «—» on the home screen)'
+# The connection-kind buttons show their state themselves (owner 2026-12-10); the choice stays the pilot's.
+assert item('cameraLinkChoice-local').property('text') == 'Локальна мережа ✓'
+assert item('cameraLinkChoice-local').property('mark') == 'ok'
+assert item('cameraLinkChoice-cloud').property('text') == 'WireGuard ✗' and item('cameraLinkChoice-cloud').property('mark') == 'bad'
+assert item('cameraLinkChoice-starlink').property('mark') == 'off' and item('cameraLinkChoice-starlink').property('text') == 'IPv6'
+assert item('cameraLinkChoice-static').property('mark') == 'off'
+assert item('cameraLinkChoice-local').property('chosen') and not item('cameraLinkChoice-cloud').property('chosen')
 assert visible('cameraOursLinks'), 'nothing typed for Uhiles'
 for name in ('cameraOfficialAddresses', 'cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
     assert not dialog.findChildren(QObject, name), name + ': gone with the official firmware (2026-12-08)'
@@ -146,6 +156,9 @@ if shot:
     win.grabWindow().save(shot)
 # «Чіткість відео» moved here from the OSD settings (owner 2026-12-10), with its note in the dark.
 assert visible('videoSharpen') and item('videoSharpen').property('checked') is True
+assert visible('videoSharpenHint') and 'відеокарт' in item('videoSharpenHint').property('text')
+# «В архів» is in «Обслуговування», beside the restart (owner 2026-12-10).
+assert item('cameraArchive').property('parent') == item('cameraReboot').property('parent')
 from PySide6.QtQml import QQmlExpression
 look = QQmlExpression(QQmlEngine.contextForObject(item('videoSharpen')), item('videoSharpen'), "String(palette.dark) + ' ' + String(theme.accent)")
 dark, accent = look.evaluate()[0].split()
@@ -158,6 +171,9 @@ item('cameraNameField').setProperty('text', 'Розвідник')
 dialog.close()
 for _ in range(5): app.processEvents()
 assert renamed == [('c1', 'Розвідник')], renamed
+assert watched == ['c1', ''], 'closed: the agent no longer follows this window'
+assert chosen == ['cloud'], 'nothing switched by itself'
+
 print('ok')
 """
 

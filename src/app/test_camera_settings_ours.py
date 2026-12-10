@@ -56,8 +56,10 @@ def test_health_line_with_and_without_the_agent():
         == "На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с"
     )
     assert (
-        camera_agent.health_line(True, {}, {}) == "На зв’язку · чип — · процесор — · працює — · — Мбіт/с · — к/с"
-    ), "unknown values are «—», never guessed"
+        camera_agent.health_line(True, {}, {}, "агент камери не відповідає")
+        == "На зв’язку · агент камери не відповідає"
+    ), "nothing known: one short reason, never a row of dashes (2.1.13)"
+    assert camera_agent.health_line(True, {"tempC": 50}, {}).split(" · ")[2] == "процесор —", "unknown values are «—»"
     # An agent without the CPU figure: «—», never the load average (12–13 on the SSC30KQ with the CPU 90 % idle).
     assert camera_agent.health_line(True, {"load": 12.93}, {"bitrateKbps": 2048}).split(" · ")[2:5] == [
         "процесор —",
