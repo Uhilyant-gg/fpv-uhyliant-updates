@@ -334,14 +334,22 @@ case " $* " in
     # As busybox's: without a pid file it matches by the program, and the image's FC scanner (S00uhfc: the same
     # /usr/bin/uhagent, --scan-fc --hold) counts as «already running»: nothing started.
     case " $* " in *" -p "*) ;; *) pidof uhagent >/dev/null && exit 1 ;; esac
-    conf=/etc/uhagent.conf; next=0
-    for a in "$@"; do [ $next = 1 ] && conf=$a; [ "$a" = "--" ] && next=1; done
+    conf=/etc/uhagent.conf; next=0; pid=""; want=0
+    for a in "$@"; do
+      [ $next = 1 ] && conf=$a; [ "$a" = "--" ] && next=1
+      [ $want = 1 ] && pid=$a; want=0; [ "$a" = "-p" ] && want=1
+    done
     [ -f "$conf" ] || exit 1
     umask 077
     sed 's/^udp=.*/udp={AGENT_UDP_INSIDE}/' "$conf" > /tmp/.vcam-agent.conf
     grep -q '^udp=' /tmp/.vcam-agent.conf || echo udp={AGENT_UDP_INSIDE} >> /tmp/.vcam-agent.conf
     echo mi_proc=/tmp/.vcam-mi >> /tmp/.vcam-agent.conf  # waybeam.MI_DIR: /proc here is this computer's
-    /bin/busybox start-stop-daemon -S -b -q -x {AGENT_PATH} -- /tmp/.vcam-agent.conf
+    # The pid file as on the camera (-m -p): a station opened again finds its agent's session by it.
+    if [ -n "$pid" ]; then
+      /bin/busybox start-stop-daemon -S -b -q -m -p "$pid" -x {AGENT_PATH} -- /tmp/.vcam-agent.conf
+    else
+      /bin/busybox start-stop-daemon -S -b -q -x {AGENT_PATH} -- /tmp/.vcam-agent.conf
+    fi
     rc=$?
     (sleep 2; rm -f /tmp/.vcam-agent.conf) >/dev/null 2>&1 &
     exit $rc ;;
