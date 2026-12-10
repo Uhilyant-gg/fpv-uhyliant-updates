@@ -9,6 +9,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer,
 from pymavlink import mavutil
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+from fc_switches import ardupilot_switches, is_switch_param  # noqa: E402
 
 DEFAULT_ENDPOINT = "udpin:0.0.0.0:14550"
 HEARTBEAT_TIMEOUT = 3.0
@@ -120,6 +121,7 @@ class MavlinkWorker(QThread):
         self._window = deque()
         self._last_packet = 0.0
         self._vehicle = None
+        self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
     def stop(self):
         self._stop.set()
@@ -273,6 +275,10 @@ class MavlinkWorker(QThread):
             name = str(getattr(msg, "param_id", "") or "").split("\x00")[0]
             field = BATTERY_PARAMS.get(name)
             value = _num(getattr(msg, "param_value", None))
+            if is_switch_param(name) and value is not None and math.isfinite(value):
+                # Which switch is ARM / the mode switch: the «Пульт» never puts a station action on it.
+                self._switch_params[name] = int(value)
+                self._emit(fcSwitches=ardupilot_switches(self._switch_params))
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":
@@ -283,6 +289,8 @@ class MavlinkWorker(QThread):
                 batteryRemaining=_num(msg.battery_remaining, 1.0, -1),
                 controllerLoad=_num(getattr(msg, "load", None), 10.0, 65535),
                 communicationErrors=int(getattr(msg, "errors_comm", 0)),
+                # MAV_SYS_STATUS_SENSOR_GPS (0x20) among the sensors the controller has.
+                gpsPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x20),
             )
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []

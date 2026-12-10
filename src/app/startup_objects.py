@@ -192,6 +192,8 @@ def build(rt):
     home.setController(controller)
     # The flight controller's own battery warnings become the station's thresholds (unless the pilot typed his own).
     telemetry.changed.connect(lambda: s.noteFcTelemetry(telemetry.telemetry or {}))
+    # Its ARM / flight-mode switches: the «Пульт» never puts a station action on them.
+    telemetry.changed.connect(lambda: controller_actions.noteFcTelemetry(telemetry.telemetry or {}))
     flight_alerts = FlightAlertsRuntime(telemetry, s)
     dvr_runtime = DvrRuntime()
     from broadcast_runtime import BroadcastRuntime

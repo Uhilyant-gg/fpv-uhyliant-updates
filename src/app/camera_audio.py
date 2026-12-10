@@ -595,7 +595,7 @@ class AudioRuntime(QObject):
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"
         if self._muted:
-            return "звук вимкнено на станції (M)" if state == "playing" else "звук вимкнено на станції"
+            return "звук вимкнено на станції (S)" if state == "playing" else "звук вимкнено на станції"
         if state == "playing" and self._device not in self._real:
             return "чекаю звук від камери"  # only its empty input so far: no microphone proven yet either way
         return "звук грає" if state == "playing" else "чекаю звук від камери"

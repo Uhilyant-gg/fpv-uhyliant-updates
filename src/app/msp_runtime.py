@@ -5,6 +5,7 @@ import struct, threading, time
 from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
+from fc_switches import msp_switches, parse_mode_ranges
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 
 MSP_API_VERSION = 1
@@ -19,6 +20,7 @@ MSP_ALTITUDE = 109
 MSP_ANALOG = 110
 MSP_BATTERY_STATE = 130
 MSP_STATUS_EX = 150
+MSP_MODE_RANGES = 34  # read only: which AUX switch is ARM / a flight mode (fc_switches)
 READ_ONLY_COMMANDS = (
     MSP_API_VERSION,
     MSP_FC_VARIANT,
@@ -31,6 +33,7 @@ READ_ONLY_COMMANDS = (
     MSP_ANALOG,
     MSP_BATTERY_STATE,
     MSP_STATUS_EX,
+    MSP_MODE_RANGES,
 )
 
 
@@ -159,6 +162,7 @@ class MspRuntime(QObject):
         self._updated = {}
         # The controller's own settings (battery limits): they do not go stale, they are its configuration.
         self._config = {}
+        self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -187,6 +191,8 @@ class MspRuntime(QObject):
         data = {k: v for k, v in self._values.items() if now - self._updated.get(k, 0) <= self.STALE_SECONDS}
         armed = data.pop('armed', None)  # unknown (None) once MSP_STATUS is older than STALE_SECONDS
         data.update(self._config)
+        if self._mode_ranges is not None:
+            data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -287,7 +293,9 @@ class MspRuntime(QObject):
             # cycleTime u16, i2cErrors u16, sensors u16, flightModeFlags u32: bit 0 is ARM
             # (Betaflight and INAV always put the ARM box first).
             flags = struct.unpack_from('<I', payload, 6)[0]
-            self._set({'armed': bool(flags & 1)})
+            # sensors: ACC, BARO, MAG, GPS (bit 3), … — the same order in Betaflight and INAV.
+            sensors = struct.unpack_from('<H', payload, 4)[0]
+            self._set({'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})
@@ -302,6 +310,8 @@ class MspRuntime(QObject):
             # voltage in 0.01 V after the current.
             volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
             self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
+        elif command == MSP_MODE_RANGES:
+            self._mode_ranges = parse_mode_ranges(payload)
         elif command == MSP_BATTERY_CONFIG and len(payload) >= 3:
             # vbatmincellvoltage, vbatmaxcellvoltage, vbatwarningcellvoltage (0.1 V), capacity u16, voltage and
             # current meter source; Betaflight 4+ repeats the three voltages in 0.01 V from byte 7.

@@ -174,16 +174,19 @@ Item {
   return telemetry.connected === true && freshness.roll !== false && freshness.pitch !== false &&
     isFinite(Number(telemetry.roll)) && isFinite(Number(telemetry.pitch))
  }
- function gridPixel(value, extent, minimum, maximum) {
-  if (extent <= 0) return 0
-  var step = root.gridStep(extent)
-  var first = Math.min(extent, Math.ceil((minimum || 0) / step) * step)
-  var last = Math.max(first, Math.floor((maximum === undefined ? extent : maximum) / step) * step)
-  return Math.max(first, Math.min(last, Math.round(value / step) * step))
- }
- // A fine grid (about 1/80 of the screen, at least 8 px): elements always line up.
- function gridStep(extent) { return Math.max(8, extent / 80) }
- function onGrid(value, extent) { var step = gridStep(extent); return Math.round(value / step) * step }
+ // The station's OSD grid (owner 2026-12-10 on 2.1.14: «зменшити відстань між рядками, елементи розставляються не
+ // по сітці»): one cell = one character of the OSD font (2:3), one row = one line of text. Every tile is one row
+ // high and whole cells wide, its top-left on a cell corner; a stack has no empty rows (placeTiles). The cell
+ // follows the OSD's size, so a layout looks the same at every resolution; places are kept in percent and each
+ // shown on its nearest cell.
+ readonly property real cellH: Math.max(8, root.osdCellPx)
+ readonly property real cellW: Math.max(6, Math.round(root.osdCellPx * 2 / 3))
+ readonly property int gridCols: Math.max(1, Math.floor(root.width / root.cellW))
+ readonly property int gridRows: Math.max(1, Math.floor(root.height / root.cellH))
+ readonly property int marginCols: Math.ceil(root.safeMarginX / root.cellW - 0.001)
+ readonly property int marginRows: Math.ceil(root.safeMarginY / root.cellH - 0.001)
+ function onCellX(value) { return Math.round(value / root.cellW) * root.cellW }
+ function onCellY(value) { return Math.round(value / root.cellH) * root.cellH }
  function snapPercent(value, extent) {
   if (extent <= 0) return 0
   return Math.max(0, Math.min(100, Math.round(value * 10000 / extent) / 100))
@@ -230,8 +233,10 @@ Item {
  function placeAroundFc() {
   var moved = ({})
   if (root.fcAvoiding) {
-   var cellW = root.fcArea.width / Math.max(1, root.fcColumns), cellH = root.fcArea.height / Math.max(1, root.fcRows)
-   var reachX = 10, reachY = 8
+   // Steps of the station's own cells (a moved tile stays on its grid), as far as 10 × 8 of the controller's.
+   var cellW = root.cellW, cellH = root.cellH
+   var reachX = Math.ceil(10 * root.fcArea.width / Math.max(1, root.fcColumns) / cellW)
+   var reachY = Math.ceil(8 * root.fcArea.height / Math.max(1, root.fcRows) / cellH)
    var steps = []
    for (var dy = -reachY; dy <= reachY; dy++)
     for (var dx = -reachX; dx <= reachX; dx++) steps.push([dx, dy, dx * dx * cellW * cellW + dy * dy * cellH * cellH])
@@ -240,9 +245,9 @@ Item {
    for (var i = 0; i < root.children.length; i++) {
     var t = root.children[i]
     if (t.osdTile !== true || !t.visible || t.width <= 0) continue
-    // The text inside the tile's transparent padding is what must stay clear.
-    var padX = 9, padY = 7
-    var w = Math.max(1, t.width - 2 * padX), h = Math.max(1, t.height - 2 * padY)
+    // The tile is its text (no padding): all of it must stay clear.
+    var padX = 0, padY = 0
+    var w = Math.max(1, t.width), h = Math.max(1, t.height)
     var spot = null
     for (var k = 0; k < steps.length && spot === null; k++) {
      var x = t.baseX + steps[k][0] * cellW, y = t.baseY + steps[k][1] * cellH
@@ -473,51 +478,66 @@ Item {
   {name:"timeLeft", data:(root.timeLeft || {}).available === true || (telemetry.connected === true && telemetry.armed === true), group:"top-right", defaultX:5, defaultY:95, text:root.timeLeftLine(), hint:(root.timeLeft || {}).hint || ""}
  ]
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })
- function groupRank(tile) {
-  var rank = 0
-  for (var i = 0; i < visibleTiles.length; i++) {
-   if (visibleTiles[i].name === tile.name) return rank
-   if (visibleTiles[i].group === tile.group) rank++
+ // The order of a corner's stack (owner 2026-12-10): what belongs together stands together — the controls and the
+ // link, then mode and ARM; battery, time left, GPS; altitude, speed, heading, home.
+ readonly property var stackOrder: ["ipControl", "ipLink", "link", "mode", "arm", "battery", "timeLeft", "gps", "video",
+  "starlink", "starlinkQuality", "starlinkSignal", "altitude", "speed", "heading", "homeDistance"]
+ function stackRank(name) { var i = root.stackOrder.indexOf(name); return i < 0 ? root.stackOrder.length : i }
+ // name → [column, row] of every shown tile. The pilot's own places first (top to bottom, each on its nearest cell),
+ // then the rest stacked in their corners one row apart; a tile never shares a row's cells with another — it takes
+ // the first free row below (else above), so an old stack saved closer than a row comes out packed, in its order.
+ readonly property var tilePlaces: root.placeTiles(root.width, root.height, root.cellW, root.cellH, root.positions,
+  root.corner, root.visibleTiles, root.tileWidths)
+ function placeTiles(w, h, cw, ch, saved, corner, shown, widths) {
+  var out = ({})
+  if (w <= 0 || h <= 0) return out
+  var cols = root.gridCols, rows = root.gridRows, mc = root.marginCols, mr = root.marginRows
+  var taken = []
+  function span(name) { return Math.max(1, Math.min(cols, Math.round((widths[name] || cw) / cw))) }
+  function clear(c, r, n) {
+   for (var i = 0; i < taken.length; i++) {
+    var t = taken[i]
+    if (t[1] === r && c < t[0] + t[2] && c + n > t[0]) return false
+   }
+   return true
   }
-  return rank
- }
- function groupCount(group) {
-  var count = 0
-  for (var i = 0; i < visibleTiles.length; i++) if (visibleTiles[i].group === group) count++
-  return count
- }
- function rightColumnCollides(tile) {
-  // On a narrow screen a top-right tile would lie over the top-left column: it goes below it instead.
-  var leftWidth = 0
-  for (var i = 0; i < visibleTiles.length; i++)
-   if (visibleTiles[i].group === "top-left") leftWidth = Math.max(leftWidth, tileWidths[visibleTiles[i].name] || 0)
-  var ownWidth = tileWidths[tile.name] || 0
-  return leftWidth > 0 && root.safeMarginX + leftWidth + 6 * root.scaleFactor > root.width - root.safeMarginX - ownWidth
- }
- function cornerPosition(tile, axis, itemExtent) {
-  // Tiles stack from three corners; bottom-right stays free for the REC and menu buttons.
-  if (root.width <= 0 || root.height <= 0) return 0
-  if (axis === 0) {
-   var left = tile.group === "top-right" ? root.width - root.safeMarginX - itemExtent : root.safeMarginX
-   return left * 100 / root.width
+  function put(name, c, r, n) {
+   c = Math.max(0, Math.min(cols - n, c)); r = Math.max(0, Math.min(rows - 1, r))
+   // Down first (a stack keeps its order), up only when nothing below is free.
+   var row = -1
+   for (var down = r; down < rows && row < 0; down++) if (clear(c, down, n)) row = down
+   for (var up = r - 1; up >= 0 && row < 0; up--) if (clear(c, up, n)) row = up
+   if (row >= 0) r = row
+   taken.push([c, r, n]); out[name] = [c, r]
   }
-  var step = itemExtent + 6 * root.scaleFactor
-  var rank = root.groupRank(tile)
-  if (tile.group === "top-right" && root.rightColumnCollides(tile)) rank += root.groupCount("top-left")
-  if (tile.group !== "bottom-left") return (root.safeMarginY + rank * step) * 100 / root.height
-  var count = 0
-  for (var i = 0; i < visibleTiles.length; i++) if (visibleTiles[i].group === tile.group) count++
-  var top = root.height - root.safeMarginY - itemExtent - (count - 1 - rank) * step
-  return top * 100 / root.height
- }
- function tilePosition(tile, axis, itemExtent) {
-  var saved = positions[tile.name]
-  if (saved && saved.length === 2) return saved[axis]
-  if (corner === "corners") return cornerPosition(tile, axis, itemExtent)
-  var value = axis === 0 ? tile.defaultX : tile.defaultY
-  if (axis === 0 && corner.endsWith("right")) return (root.width - root.safeMarginX - itemExtent) * 100 / root.width
-  if (axis === 1 && corner.startsWith("bottom")) return (root.height - root.safeMarginY - itemExtent - value * root.height / 100) * 100 / root.height
-  return value
+  var own = [], rest = []
+  for (var i = 0; i < shown.length; i++) {
+   var p = saved[shown[i].name]
+   if (p && p.length === 2) own.push(shown[i]); else rest.push(shown[i])
+  }
+  own.sort(function(a, b) { return saved[a.name][1] - saved[b.name][1] || saved[a.name][0] - saved[b.name][0] })
+  for (i = 0; i < own.length; i++) {
+   var pos = saved[own[i].name]
+   put(own[i].name, Math.round(pos[0] * w / 100 / cw), Math.round(pos[1] * h / 100 / ch), span(own[i].name))
+  }
+  rest.sort(function(a, b) { return root.stackRank(a.name) - root.stackRank(b.name) })
+  var groups = {"top-left": [], "top-right": [], "bottom-left": [], "bottom-right": []}
+  for (i = 0; i < rest.length; i++) groups[corner === "corners" ? rest[i].group : corner].push(rest[i])
+  var leftCols = 0
+  for (i = 0; i < groups["top-left"].length; i++) leftCols = Math.max(leftCols, span(groups["top-left"][i].name))
+  var order = ["top-left", "top-right", "bottom-left", "bottom-right"]
+  for (var g = 0; g < order.length; g++) {
+   var list = groups[order[g]]
+   for (i = 0; i < list.length; i++) {
+    var n = span(list[i].name)
+    var c = order[g].indexOf("right") > 0 ? cols - mc - n : mc
+    var r = order[g].indexOf("top") === 0 ? mr + i : rows - mr - list.length + i
+    // On a narrow screen the top-right stack would lie over the top-left one: it goes below it instead.
+    if (corner === "corners" && order[g] === "top-right" && leftCols > 0 && mc + leftCols + 1 > c) r += groups["top-left"].length
+    put(list[i].name, c, r, n)
+   }
+  }
+  return out
  }
  Repeater {
   // One tile per kind, made once: the list of tiles is rebuilt on every telemetry update (5 times a
@@ -535,14 +555,17 @@ Item {
    property real movingX: 0
    property real movingY: 0
    readonly property string osdText: root.fontTiles ? root.osdLine(modelData.name) : ""
-   readonly property real contentWidth: root.fontTiles ? osdText.length * root.osdCellPx * 0.667 : label.implicitWidth
-   width: Math.max(0, Math.min(root.width - 2 * root.safeMarginX, contentWidth + 18))
+   readonly property real contentWidth: root.fontTiles ? osdText.length * root.cellW : label.implicitWidth
+   // Whole cells, at most the screen between its margins.
+   readonly property int cells: Math.max(1, Math.min(Math.max(1, root.gridCols - 2 * root.marginCols), Math.ceil(contentWidth / root.cellW - 0.01)))
+   width: cells * root.cellW
    onWidthChanged: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
    Component.onCompleted: { var widths = Object.assign({}, root.tileWidths); widths[modelData.name] = width; root.tileWidths = widths }
-   height: (root.fontTiles ? root.osdCellPx : label.implicitHeight) + 14
+   height: root.cellH
    readonly property bool osdTile: true
-   readonly property real baseX: Math.min(Math.max(0, root.width - width), root.width * root.tilePosition(modelData, 0, width) / 100)
-   readonly property real baseY: Math.min(Math.max(0, root.height - height), root.height * root.tilePosition(modelData, 1, height) / 100)
+   readonly property var place: root.tilePlaces[modelData.name] || [root.marginCols, root.marginRows]
+   readonly property real baseX: place[0] * root.cellW
+   readonly property real baseY: place[1] * root.cellH
    readonly property var avoided: root.fcAvoid[modelData.name]
    x: moving ? movingX : (avoided ? avoided[0] : baseX)
    y: moving ? movingY : (avoided ? avoided[1] : baseY)
@@ -553,8 +576,9 @@ Item {
    Image {
     objectName: "osdTileText"
     visible: root.fontTiles
-    anchors.centerIn: parent
-    width: tile.contentWidth; height: root.osdCellPx
+    // Left edge and top on the tile's first cell: every line starts on the same column.
+    x: 0; y: 0
+    width: Math.min(tile.contentWidth, tile.width); height: root.cellH
     asynchronous: true
     retainWhileLoading: true
     smooth: true
@@ -564,7 +588,8 @@ Item {
    Text {
     id: label
     visible: !root.fontTiles
-    anchors.centerIn: parent
+    anchors.left: parent.left
+    anchors.verticalCenter: parent.verticalCenter
     text: tile.modelData.text
     color: root.levelColor(root.tileLevel(tile.modelData.name))
     style: root.outline ? Text.Outline : Text.Normal
@@ -574,7 +599,7 @@ Item {
     // Tabular digits: altitude, speed and battery do not jump sideways as they change.
     font.features: { "tnum": 1 }
     elide: Text.ElideRight
-    width: Math.min(implicitWidth, Math.max(0, tile.width - 18))
+    width: Math.min(implicitWidth, tile.width)
    }
    // What the value is based on and what is missing (only «Скільки ще летіти» has one).
    HoverHint { objectName: "osdTileHint"; visible: !root.editing && (tile.modelData.hint || "") !== ""; text: tile.modelData.hint || ""; delay: 400; below: true }
@@ -590,15 +615,15 @@ Item {
     onPositionChanged: function(event) {
      if (!pressed) return
      var point = mapToItem(root, event.x, event.y)
-     var px = root.onGrid(point.x - offsetX, root.width), py = root.onGrid(point.y - offsetY, root.height)
-     // Anywhere on the screen, to the very edge.
-     tile.movingX = Math.max(0, Math.min(root.width - tile.width, px))
-     tile.movingY = Math.max(0, Math.min(root.height - tile.height, py))
+     var px = root.onCellX(point.x - offsetX), py = root.onCellY(point.y - offsetY)
+     // Anywhere on the screen, to the very edge, cell by cell.
+     tile.movingX = Math.max(0, Math.min((root.gridCols - tile.cells) * root.cellW, px))
+     tile.movingY = Math.max(0, Math.min((root.gridRows - 1) * root.cellH, py))
     }
     onReleased: {
      var free = root.freeSpot(tile.modelData.name, tile.x, tile.y, tile.width, tile.height)
-     var x = root.width > tile.width ? root.snapPercent(root.onGrid(free[0], root.width), root.width) : 0
-     var y = root.height > tile.height ? root.snapPercent(root.onGrid(free[1], root.height), root.height) : 0
+     var x = root.width > tile.width ? root.snapPercent(Math.min((root.gridCols - tile.cells) * root.cellW, root.onCellX(free[0])), root.width) : 0
+     var y = root.height > tile.height ? root.snapPercent(Math.min((root.gridRows - 1) * root.cellH, root.onCellY(free[1])), root.height) : 0
      root.positionChanged(tile.modelData.name, x, y)
      tile.moving = false
      root.guideX = -1; root.guideY = -1
@@ -916,7 +941,7 @@ Item {
    }
    return widest
   }
-  readonly property real roomBetween: root.width - 2 * (root.safeMarginX + cornerWidth + 8 * k)
+  readonly property real roomBetween: root.width - 2 * (root.marginCols * root.cellW + cornerWidth + 8 * k)
   readonly property bool underCorners: roomBetween < 220 * k
   readonly property real cornersBottom: {
    var bottom = 0
@@ -1088,8 +1113,8 @@ Item {
    onPositionChanged: function(event) {
     if (!pressed) return
     var point = mapToItem(root, event.x, event.y)
-    compass.movingX = Math.max(0, Math.min(root.width - compass.width, root.onGrid(point.x - offsetX, root.width)))
-    compass.movingY = Math.max(0, Math.min(root.height - compass.height, root.onGrid(point.y - offsetY, root.height)))
+    compass.movingX = Math.max(0, Math.min(root.width - compass.width, root.onCellX(point.x - offsetX)))
+    compass.movingY = Math.max(0, Math.min(root.height - compass.height, root.onCellY(point.y - offsetY)))
    }
    onReleased: {
     root.positionChanged("compass", root.snapPercent(compass.x + compass.width / 2, root.width), root.snapPercent(compass.y + compass.height / 2, root.height))
@@ -1167,13 +1192,18 @@ Item {
   onWidthChanged: requestPaint()
   onHeightChanged: requestPaint()
   onVisibleChanged: if (visible) requestPaint()
+  // The grid is the OSD's own cells: it follows the OSD size.
+  readonly property real stepX: root.cellW
+  readonly property real stepY: root.cellH
+  onStepXChanged: requestPaint()
+  onStepYChanged: requestPaint()
   onPaint: {
    var ctx = getContext("2d")
    ctx.clearRect(0, 0, width, height)
    ctx.strokeStyle = "rgba(255,255,255,0.07)"
    ctx.lineWidth = 1
    ctx.beginPath()
-   var sx = root.gridStep(width), sy = root.gridStep(height)
+   var sx = root.cellW, sy = root.cellH
    for (var x = sx; x < width; x += sx) { ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, height) }
    for (var y = sy; y < height; y += sy) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(width, Math.round(y) + 0.5) }
    ctx.stroke()

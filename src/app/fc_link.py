@@ -1334,6 +1334,8 @@ class FcLinkRuntime(QObject):
         command = commands[self._poll_index % len(commands)]
         if self._poll_index % (len(commands) * 5) == 3:
             command = 32
+        elif self._poll_index % (len(commands) * 5) == 7:
+            command = 34  # MSP_MODE_RANGES: which switch is ARM / a mode (the «Пульт» never takes those)
         self._poll_index += 1
         if self._via_agent:
             try:

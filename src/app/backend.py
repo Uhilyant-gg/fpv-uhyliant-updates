@@ -90,6 +90,7 @@ class Station(QObject):
     OSD_OUTLINE_KEY = "osd/outline"
     OSD_MARKS_KEY = "osd/marks"
     OSD_FC_LOOK_KEY = "osd/fc-look"
+    OSD_GRID_VERSION_KEY = "osd/grid-version"
     OSD_ELEMENT_NAMES = station_settings.ELEMENT_NAMES
     OSD_POSITIONS = station_settings.POSITIONS
     OSD_DEFAULT_ELEMENT_VISIBILITY = station_settings.DEFAULT_ELEMENT_VISIBILITY
@@ -129,6 +130,7 @@ class Station(QObject):
         self._marks = self._read_marks()
         self._fc_look = self._read_fc_look()
         self._elements = self._read_osd_elements()
+        self._pack_old_stacks()
         self._element_visibility = self._read_osd_element_visibility()
         self._osd_settings_error = ""
         self._alert_thresholds = self._read_alert_thresholds()
@@ -424,6 +426,20 @@ class Station(QObject):
                 for n in value
             )
         }
+
+    def _pack_old_stacks(self):
+        """Once: the places saved before the OSD grid of 2.1.15 lose the old gaps between a stack's lines."""
+        try:
+            version = int(self._settings.value(self.OSD_GRID_VERSION_KEY, 1))
+        except (TypeError, ValueError):
+            version = 1
+        if version >= osd_elements.GRID_VERSION:
+            return
+        packed = osd_elements.pack_stacks(self._elements)
+        if packed != self._elements:
+            self._elements = packed
+            self._settings.setValue(self.OSD_ELEMENTS_KEY, json.dumps(self._elements))
+        self._settings.setValue(self.OSD_GRID_VERSION_KEY, osd_elements.GRID_VERSION)
 
     def _read_osd_element_visibility(self):
         values = dict(self.OSD_DEFAULT_ELEMENT_VISIBILITY)

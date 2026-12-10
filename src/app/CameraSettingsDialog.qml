@@ -35,6 +35,7 @@ Popup {
  // Uhiles: everything shown, nothing typed.
  readonly property bool ours: deviceId !== ""
  readonly property var links: ours ? (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.linksFor(deviceId)) : ({})
+ readonly property bool nightKnown: typeof cameraNight !== "undefined" && cameraNight !== null
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
@@ -305,6 +306,15 @@ Popup {
     Layout.fillWidth: true
     Layout.topMargin: 4
    }
+   // «Не вважати за проблему» of the GPS warning (owner 2026-12-10, Б) is given back here, for this drone.
+   RowLayout {
+    objectName: "cameraGpsIgnored"
+    readonly property bool known: typeof gpsSource !== "undefined" && gpsSource !== null
+    visible: known && root.deviceId !== "" && (gpsSource.ignored, gpsSource.ignoredFor(root.deviceId))
+    Layout.fillWidth: true
+    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Button { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
+   }
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
@@ -337,6 +347,26 @@ Popup {
    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
 
+
+  // The IR-cut filter by hand (owner 2026-12-10: moved here from «Пульт», which keeps only assigning a switch to it).
+  Rectangle { visible: root.nightKnown; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
+  RowLayout {
+   objectName: "cameraNightRow"
+   visible: root.nightKnown
+   Layout.fillWidth: true
+   spacing: 6
+   Text {
+    text: "Шторка (ІЧ-фільтр)"; color: root.fg; font.pixelSize: 13; Layout.fillWidth: true
+    HoverHint { text: "День — кольорова картинка; Ніч — шторку прибрано, картинка чорно-біла (бачить у темряві з підсвіткою). Тумблером пульта — «Пульт» → «Шторка: день / ніч»." }
+   }
+   Button { objectName: "nightDay"; text: "День"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "day"; onClicked: cameraNight.setNightFor(root.deviceId, false) }
+   Button { objectName: "nightNight"; text: "Ніч"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "night"; onClicked: cameraNight.setNightFor(root.deviceId, true) }
+   Button {
+    objectName: "nightUnstick"; text: "Клацнути"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; onClicked: cameraNight.unstickFor(root.deviceId)
+    HoverHint { text: "Якщо вдень картинка чорно-біла — шторка запала: станція клацне нею кілька разів." }
+   }
+  }
+  Text { objectName: "nightMessage"; visible: root.nightKnown && text !== ""; text: root.nightKnown ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }

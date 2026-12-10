@@ -14,6 +14,10 @@ Actions (Main.qml does them):
   zoom    a knob: the main video's zoom, 1…8×;
   zone    up = «Зона» on (the camera's zoom window, a right click picks its target), down = off;
   zoneZoom a knob: the zone's zoom, ×2…×6.
+
+The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
+them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
+on two actions is shown with a one-click fix; «Призначити» on a switch another action has offers to move it (item 8).
 """
 
 from __future__ import annotations
@@ -68,6 +72,95 @@ ACTIONS = (
 KEYS = tuple(a["key"] for a in ACTIONS)
 AXES = tuple(a["key"] for a in ACTIONS if a["kind"] == "axis")
 AXIS_NAMES = {"roll": "крен", "pitch": "тангаж", "yaw": "рискання", "throttle": "газ"}
+NAMES = {a["key"]: a["name"] for a in ACTIONS}
+WORDS = ("вниз", "посередині", "вгору")
+# What each switch's position does, for the live position beside it (owner 2026-12-10, «Пульт» item 7).
+EFFECTS = {
+    "pip": {0: "сховано", 2: "видно"},
+    "ircut": {0: "день", 2: "ніч"},
+    "preset": {0: "«Авто»", 1: "пресет 1", 2: "пресет 2"},
+    "rec": {0: "не пише", 2: "пише"},
+    "zone": {0: "вимкнена", 2: "увімкнена"},
+}
+
+
+def live_text(key: str, entry: dict, value: float) -> str:
+    """The assigned switch's position now, in words, with what it does («вгору · пише»); a knob's value («2,5×»)."""
+    if key in AXES:
+        f = fraction(value, entry["low"], entry["high"])
+        x = 1 + f * ZOOM_SPAN if key == "zoom" else 2 + f * 4
+        return f"{x:.1f}×".replace(".", ",")
+    pos = position(value, entry["low"], entry["high"])
+    effect = EFFECTS.get(key, {}).get(pos)
+    return WORDS[pos] + (" · " + effect if effect else "")
+
+
+def find_conflicts(config: dict) -> list[dict]:
+    """Channels that carry more than one action: [{channel, keys, names}] in the actions' order."""
+    by_channel: dict[int, list[str]] = {}
+    for a in ACTIONS:
+        entry = config.get(a["key"])
+        if entry:
+            by_channel.setdefault(entry["channel"], []).append(a["key"])
+    return [
+        {"channel": ch, "keys": keys, "names": [NAMES[k] for k in keys]}
+        for ch, keys in sorted(by_channel.items())
+        if len(keys) > 1
+    ]
+
+
+def channels_text(n: int) -> str:
+    """«1 канал», «4 канали», «16 каналів»."""
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} канал"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return f"{n} канали"
+    return f"{n} каналів"
+
+
+def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts: int = 0) -> dict:
+    """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: what QML
+    knows of «Керування дроном через станцію» — present, enabled, link (cameraAgent.link), takes."""
+    if not via:
+        return {
+            "text": "✗ Пульт не видно — підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»",
+            "level": "bad",
+        }
+    parts = ["✓ Пульт: наш скрипт" if via == "script" else "✓ Пульт: як джойстик", channels_text(count)]
+    agent = agent or {}
+    on = bool(agent.get("enabled"))
+    link = agent.get("link") or {}
+    if agent.get("present"):
+        parts.append("керування дроном: " + ("увімкнено" if on else "вимкнено"))
+    problem, level = "", "ok"
+    if on:
+        age = link.get("ageMs")
+        state = link.get("state") or ""
+        if not link.get("answering"):
+            problem, level = "камера не відповідає — перевірте живлення камери й мережу", "bad"
+        elif state in ("failsafe", "hold"):
+            problem, level = "зв’язок із камерою зник — дрон на failsafe / тримає останні команди", "bad"
+        elif state == "idle":
+            problem, level = "камера чекає канали — пульт має бути увімкнений і підключений", "warn"
+        elif agent.get("takes") is False:
+            problem, level = "польотник не бере канали — підказка в «Керування дроном через станцію»", "bad"
+        elif isinstance(age, (int, float)):
+            parts.append(f"{int(round(age))} мс")
+            if age >= 300:
+                problem, level = "керування запізнюється — погіршився зв’язок", "bad"
+            elif age >= 100:
+                problem, level = "керування трохи запізнюється", "warn"
+    if not problem:
+        if via == "joystick":
+            problem, level = f"видно лише {channels_text(count)} — поставте наш скрипт («Як поставити скрипт»)", "warn"
+        elif not sticks_known:
+            problem, level = "на пульті старий скрипт — підключіть пульт як флешку, станція оновить сама", "warn"
+        elif conflicts:
+            problem, level = "один тумблер на дві дії — виправте нижче", "warn"
+    if level != "ok":
+        parts[0] = parts[0].replace("✓ ", "⚠ " if level == "warn" else "✗ ")
+    text = " · ".join(parts)
+    return {"text": text + (" — " + problem if problem else ""), "level": level}
 
 
 def position(value: float, low: float, high: float) -> int:
@@ -144,6 +237,8 @@ class ControllerActions(QObject):
         self._controller = None
         self._unit, self._via = "raw", ""
         self._message = ""
+        self._fc = None  # channel → the controller's own use of it (fc_switches); None = its setup not known
+        self._offer = None  # «Призначити» found a switch another action has: {key, channel, low, high, other}
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
@@ -220,9 +315,126 @@ class ControllerActions(QObject):
                     assigned=entry is not None,
                     channel=entry["channel"] if entry else -1,
                     learning=self._learning is not None and self._learning["key"] == a["key"],
+                    fc=self._fc_name(entry["channel"]) if entry else "",
                 )
             )
         return rows
+
+    def _fc_name(self, channel) -> str:
+        found = (self._fc or {}).get(channel)
+        return found["name"] if found else ""
+
+    # -- the flight controller's own switches ----------------------------------------------
+    @Slot("QVariantMap")
+    def noteFcTelemetry(self, telemetry):
+        """The controller's telemetry: its ARM / mode switches (fc_switches) as it tells them. Kept while its data go
+        stale (it is its setup); an action found on such a switch is taken off, said once."""
+        found = (telemetry or {}).get("fcSwitches")
+        if not isinstance(found, list):
+            return
+        fc = {}
+        for item in found:
+            try:
+                fc[int(item["channel"])] = {
+                    "name": str(item.get("name") or ""),
+                    "kind": str(item.get("kind") or "other"),
+                    "block": bool(item.get("block")),
+                }
+            except (KeyError, TypeError, ValueError):
+                continue
+        if fc == self._fc:
+            return
+        self._fc = fc
+        taken = []
+        for key in KEYS:
+            entry = self._config.get(key)
+            if entry and fc.get(entry["channel"], {}).get("block"):
+                taken.append((key, entry["channel"]))
+        for key, _ch in taken:
+            self._config.pop(key, None)
+            self._last.pop(key, None)
+        if taken:
+            self._save()
+            said = "; ".join(
+                f"канал {ch + 1} — {fc[ch]['name']} польотника, «{NAMES[key]}» з нього прибрано" for key, ch in taken
+            )
+            self._message = said[0].upper() + said[1:] + ". Призначте інший тумблер."
+            flight_recorder.event("remote-unassigned", self._message)
+        self.changed.emit()
+        self.channelsChanged.emit()
+
+    @Property(bool, notify=changed)
+    def fcKnown(self):
+        """The controller told which switches are its ARM / modes (else «Пульт» keeps its text warning)."""
+        return self._fc is not None
+
+    @Property("QVariantList", notify=changed)
+    def fcSwitches(self):
+        """«К5 = ARM» for the panel: [{channel, name, block}]."""
+        return [dict(v, channel=ch) for ch, v in sorted((self._fc or {}).items())]
+
+    # -- one switch, two actions -------------------------------------------------------------
+    @Property("QVariantList", notify=changed)
+    def conflicts(self):
+        return find_conflicts(self._config)
+
+    @Slot(int)
+    def fixConflict(self, channel):
+        """Keep the first action on this switch, take it off the others."""
+        for found in find_conflicts(self._config):
+            if found["channel"] == channel:
+                for key in found["keys"][1:]:
+                    self._config.pop(key, None)
+                    self._last.pop(key, None)
+                self._save()
+                self._message = f"Канал {channel + 1} тепер лише «{found['names'][0]}»"
+                self.changed.emit()
+                self.channelsChanged.emit()
+                return
+
+    @Property("QVariantMap", notify=changed)
+    def offer(self):
+        """«Призначити» met a switch another action has: {key, name, channel, other} (empty = none)."""
+        if not self._offer:
+            return {}
+        o = self._offer
+        return {"key": o["key"], "name": NAMES[o["key"]], "channel": o["channel"], "other": NAMES[o["other"]]}
+
+    @Slot()
+    def acceptOffer(self):
+        """Move the switch from the other action to this one."""
+        o, self._offer = self._offer, None
+        if not o:
+            return
+        self._config.pop(o["other"], None)
+        self._last.pop(o["other"], None)
+        self._config[o["key"]] = {"channel": o["channel"], "low": o["low"], "high": o["high"]}
+        self._last.pop(o["key"], None)
+        self._save()
+        self._message = f"«{NAMES[o['key']]}» — канал {o['channel'] + 1}; з «{NAMES[o['other']]}» прибрано"
+        self.changed.emit()
+        self.channelsChanged.emit()
+
+    @Slot()
+    def declineOffer(self):
+        if self._offer:
+            self._offer = None
+            self._message = ""
+            self.changed.emit()
+
+    # -- live positions + the status line ---------------------------------------------------
+    @Property("QVariantMap", notify=channelsChanged)
+    def live(self):
+        """Assigned action → its switch's position now in words (while the panel reads the channels)."""
+        out = {}
+        for key, entry in self._config.items():
+            if entry["channel"] < len(self._values):
+                out[key] = live_text(key, entry, self._values[entry["channel"]])
+        return out
+
+    @Slot("QVariantMap", result="QVariantMap")
+    def statusLine(self, agent):
+        return status_line(self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts))
 
     @Property("QVariantList", notify=channelsChanged)
     def channels(self):
@@ -240,8 +452,14 @@ class ControllerActions(QObject):
     def channelRoles(self):
         """What each channel is for: a stick's name, an action's name, or ""."""
         sticks = self._stick_channels()
-        names = {e["channel"]: next(a["name"] for a in ACTIONS if a["key"] == k) for k, e in self._config.items()}
-        return [sticks.get(i) or names.get(i, "") for i in range(len(self._values))]
+        names = {e["channel"]: NAMES[k] for k, e in self._config.items()}
+        fc = {ch: v["name"] + " · польотник" for ch, v in (self._fc or {}).items()}
+        return [sticks.get(i) or fc.get(i) or names.get(i, "") for i in range(len(self._values))]
+
+    @Property("QVariantList", notify=channelsChanged)
+    def channelFc(self):
+        """Per channel: the controller's own use of it («ARM», «режими польоту»), "" for none."""
+        return [self._fc_name(i) for i in range(len(self._values))]
 
     @Property("QVariantMap", notify=channelsChanged)
     def sticks(self):
@@ -321,6 +539,7 @@ class ControllerActions(QObject):
         if key not in KEYS:
             return
         self._learning = {"key": key, "started": self._clock(), "lows": None, "highs": None, "samples": 0}
+        self._offer = None
         self._message = ""
         self._sync_timer()
         self.changed.emit()
@@ -432,23 +651,34 @@ class ControllerActions(QObject):
         self._learning = None
         self._sync_timer()
         stick = self._stick_channels().get(channel)
+        fc = (self._fc or {}).get(channel)
         other = next(
-            (
-                a["name"]
-                for a in ACTIONS
-                if a["key"] != key and self._config.get(a["key"], {}).get("channel") == channel
-            ),
+            (a["key"] for a in ACTIONS if a["key"] != key and self._config.get(a["key"], {}).get("channel") == channel),
             None,
         )
         if stick:
             self._message = f"Канал {channel + 1} — це стік ({stick}). Стіком нічого не перемикаємо: оберіть тумблер."
+        elif fc and fc["block"]:
+            self._message = (
+                f"Канал {channel + 1} — {fc['name']} польотника. Таким тумблером станція нічого не перемикає "
+                "(разом з дією ви б армили дрон чи міняли режим): оберіть інший."
+            )
         elif other:
-            self._message = f"Канал {channel + 1} уже керує «{other}». Оберіть інший тумблер або спершу приберіть те."
+            self._offer = {
+                "key": key,
+                "channel": channel,
+                "low": learn["lows"][channel],
+                "high": learn["highs"][channel],
+                "other": other,
+            }
+            self._message = f"Канал {channel + 1} уже керує «{NAMES[other]}»."
         else:
             self._config[key] = {"channel": channel, "low": learn["lows"][channel], "high": learn["highs"][channel]}
             self._save()
             self._last.pop(key, None)
             name = next(a["name"] for a in ACTIONS if a["key"] == key)
             self._message = f"Потоки міняє канал {channel + 1}" if key == "swap" else f"«{name}» — канал {channel + 1}"
+            if fc:
+                self._message += f" (на польотнику цей тумблер ще й «{fc['name']}»)"
         self.changed.emit()
         self.channelsChanged.emit()

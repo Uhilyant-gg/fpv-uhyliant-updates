@@ -1,4 +1,7 @@
-"""The default "corners" OSD layout spreads tiles and keeps bottom-right free for flight buttons."""
+"""The default "corners" OSD layout spreads tiles and keeps bottom-right free for flight buttons.
+
+Since 2.1.15 (owner 2026-12-10: «зменшити відстань між рядками, елементи розставляються не по сітці») every tile is
+one grid row high, whole cells wide, its top-left on a cell corner, and a corner's stack has no empty rows."""
 
 import os
 import subprocess
@@ -36,15 +39,30 @@ for width, height in ((1920, 1080), (1280, 720), (1024, 768)):
     assert overlay.property("layoutIssues").toVariant() == [], (width, overlay.property("layoutIssues").toVariant())
     t = tiles()
     mx, my = overlay.property("safeMarginX"), overlay.property("safeMarginY")
+    cw, ch = overlay.property("cellW"), overlay.property("cellH")
+    cols, rows = overlay.property("gridCols"), overlay.property("gridRows")
+    left, top = overlay.property("marginCols") * cw, overlay.property("marginRows") * ch
+    assert mx <= left < mx + cw and my <= top < my + ch, (left, top, mx, my)
+    for name, item in t.items():
+        if name in ("reticle", "horizon", "compass"):
+            continue
+        # On the grid: the top-left on a cell corner, one row high, whole cells wide.
+        assert abs(item.x() / cw - round(item.x() / cw)) < 1e-6 and abs(item.y() / ch - round(item.y() / ch)) < 1e-6, name
+        assert abs(item.height() - ch) < 1e-6 and abs(item.width() / cw - round(item.width() / cw)) < 1e-6, name
     for name in ("link", "arm", "mode"):
-        assert abs(t[name].x() - mx) < 1 and t[name].y() < height / 2, name
+        assert abs(t[name].x() - left) < 1 and t[name].y() < height / 2, name
     for name in ("battery", "gps", "video"):
-        assert abs(t[name].x() + t[name].width() - (width - mx)) < 1 and t[name].y() < height / 2, name
+        assert abs(t[name].x() + t[name].width() - (cols - overlay.property("marginCols")) * cw) < 1, name
+        assert t[name].y() < height / 2, name
     for name in ("altitude", "speed", "heading", "homeDistance"):
-        assert abs(t[name].x() - mx) < 1 and t[name].y() > height / 2, name
-    assert t["link"].y() < t["arm"].y() < t["mode"].y()
-    assert t["altitude"].y() < t["speed"].y() < t["heading"].y() < t["homeDistance"].y()
-    assert abs(t["homeDistance"].y() + t["homeDistance"].height() - (height - my)) < 1
+        assert abs(t[name].x() - left) < 1 and t[name].y() > height / 2, name
+    # One line a row, no empty rows: link, then mode and ARM together.
+    assert abs(t["link"].y() - top) < 1, (t["link"].y(), top)
+    assert abs(t["mode"].y() - (t["link"].y() + ch)) < 1 and abs(t["arm"].y() - (t["mode"].y() + ch)) < 1
+    for a, b in (("altitude", "speed"), ("speed", "heading"), ("heading", "homeDistance"), ("battery", "gps"), ("gps", "video")):
+        assert abs(t[b].y() - (t[a].y() + ch)) < 1, (a, b, t[a].y(), t[b].y())
+    assert abs(t["homeDistance"].y() + t["homeDistance"].height() - (rows - overlay.property("marginRows")) * ch) < 1
+    assert t["homeDistance"].y() + t["homeDistance"].height() <= height - my
     for item in t.values():
         if item.objectName() in ("osd-reticle", "osd-horizon"):
             continue
@@ -55,13 +73,13 @@ overlay.setProperty("enabledElements", {"homeDistance": True, "video": True, "ar
 app.processEvents()
 t = tiles()
 assert "arm" not in t
-step = t["link"].height() + 6
-assert abs(t["mode"].y() - (t["link"].y() + step)) < 1
+assert abs(t["mode"].y() - (t["link"].y() + overlay.property("cellH"))) < 1
 
 # A dragged tile keeps its own position.
 overlay.setProperty("positions", {"battery": [50, 50]})
 app.processEvents()
-assert abs(tiles()["battery"].x() - overlay.width() / 2) < 1
+cw = overlay.property("cellW")
+assert abs(tiles()["battery"].x() - round(overlay.width() / 2 / cw) * cw) < 1
 
 # The classic one-corner stacks still work.
 overlay.setProperty("positions", {})

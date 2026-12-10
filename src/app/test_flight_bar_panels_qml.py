@@ -129,6 +129,11 @@ props = dict(
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
+Watch = make('Watch', {'graph': 'QVariantMap', 'worsening': bool, 'trendText': str})
+props['linkWatch'] = Watch(graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
+                                  'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad']},
+                                  'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad']}},
+                           worsening=False, trendText='')
 for name, obj in props.items():
     ctx.setContextProperty(name, obj)
 
@@ -162,6 +167,15 @@ bar = load('FlightBar.qml', linkKind='starlink', linkKindLabel='Starlink IPv6', 
 bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
+# Owner (2026-12-10): the link's minute as two coloured strips — quality (an outage red) and, under it, the delay.
+strips = child(bar, 'flightBarLinkStrips')
+assert strips.property('visible') and strips.property('count') == 4
+from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
+_desc = QMetaObject.invokeMethod(strips, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
+assert '12:00:03' in _desc and 'обрив' in _desc, _desc
+_desc = QMetaObject.invokeMethod(strips, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
+assert 'втрати 12 %' in _desc and 'затримка 400 мс' in _desc, _desc
+assert QMetaObject.invokeMethod(strips, 'qualityLevel', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2)) == 'bad', 'an outage is red'
 # The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
 # (the dish is on the way only over the internet: not for a local connection)
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
@@ -189,8 +203,16 @@ from PySide6.QtCore import QMetaObject
 # Owner (2026-12-07): the row is only «Кодек · кадри · бітрейт · затримка»; − / + are keys (Main.qml), not buttons.
 for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', 'flightBarStreamSize1'):
     assert bar.findChild(QObject, gone) is None, gone
-cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamCodec', 'flightBarStreamFps', 'flightBarStreamKbps', 'flightBarStreamDelay')]
-assert cells[0] == 'H.265' and cells[1] == '30 к/с' and cells[2].endswith('Мбіт/с') and cells[3].endswith('мс'), cells
+# Owner (2026-12-10): only preset · frames · Mbit/s on the row, readable; the codec and the delay are in the hint.
+cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamFps', 'flightBarStreamKbps')]
+assert cells[0] == '30 к/с' and cells[1].endswith('Мбіт/с'), cells
+for gone in ('flightBarStreamCodec1', 'flightBarStreamDelay1'):
+    assert bar.findChild(QObject, gone) is None, gone
+assert child(bar, 'flightBarStreamFps1').property('font').pixelSize() >= 13, 'readable'
+from PySide6.QtGui import QColor
+assert QColor(child(bar, 'flightBarStreamFps1').property('color')) == QColor(child(bar, 'flightBarStreamPreset1').property('color')), 'no colour while all is well'
+def codec_hint():
+    return child(bar, 'flightBarStreamHint1').property('text')
 # Owner (2026-12-08): the preset's name first on a camera's row.
 assert child(bar, 'flightBarStreamPreset1').property('text') == 'Середній'
 assert child(bar, 'flightBarStreamPreset1').property('visible')
@@ -198,6 +220,7 @@ assert child(bar, 'flightBarStreamBadge1').property('visible'), 'two streams: nu
 assert not child(bar, 'flightBarTcp1').property('visible'), 'TCP only when the video really goes over TCP'
 hint1 = child(bar, 'flightBarStreamHint1').property('text')
 assert 'пресет «Середній»' in hint1 and 'розмір 1280×720' in hint1 and 'не зашифровано' in hint1, hint1
+assert 'кодек H.265' in hint1 and 'пінг до дрона ' in hint1, hint1
 # The presets menu marks only the preset in use, from the station's state (not from clicks).
 menu = child(bar, 'flightBarPresetMenu')
 menu.setProperty('channel', 0)
@@ -206,16 +229,15 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
 assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
-assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265'
+assert 'кодек H.265' in codec_hint()
 assert 'жовте камера тримає інакше' in child(bar, 'flightBarStreamHint1').property('text'), 'not the preset size: said in the hint'
 # The camera's codec unknown (our firmware): the decoder's, never «—» while the video plays.
-assert child(bar, 'flightBarStreamCodec2').property('text') == '—', 'the thermal window: nothing known'
 _had = props['linkDoctor']._v['details']; props['linkDoctor']._v['details'] = dict(_had, codec='')
 NOW0.pop('codec'); props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
-assert child(bar, 'flightBarStreamCodec1').property('text') == '—'
+assert 'кодек' not in codec_hint()
 props['linkDoctor']._v['details'] = dict(props['linkDoctor']._v['details'], codec='H.265')
 props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
-assert child(bar, 'flightBarStreamCodec1').property('text') == 'H.265', 'what the decoder sees'
+assert 'кодек H.265' in codec_hint(), 'what the decoder sees'
 NOW0['codec'] = 'h265'; props['linkDoctor']._v['details'] = _had
 props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
@@ -255,11 +277,16 @@ props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('level') == before[0]
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'
-assert not child(bar, 'flightBarLowSpace').property('visible'), 'free space only when it runs low'
-props['dvrRuntime']._v['lowSpace'] = True
-props['dvrRuntime'].changed.emit()
-app.processEvents()
-assert child(bar, 'flightBarLowSpace').property('visible')
+# No free-space display on the bar (owner 2026-12-10); REC shows the recording's time.
+assert bar.findChild(QObject, 'flightBarLowSpace') is None
+rec = child(bar, 'dvrToggle')
+assert rec.property('text') == '● REC'
+props['dvrRuntime']._v.update(recording=True, elapsedText='12:34', lowSpace=True)
+props['dvrRuntime'].changed.emit(); app.processEvents()
+assert rec.property('text') == '● REC 12:34', rec.property('text')
+assert not any('вільно' in str(o.property('text') or '') for o in rec.findChildren(QObject))
+props['dvrRuntime']._v.update(recording=False, elapsedText='')  # lowSpace stays: «ПК» in «Обладнання» stays open below
+props['dvrRuntime'].changed.emit(); app.processEvents()
 # The broadcast button is always beside REC; without an address it opens the broadcast settings.
 live = child(bar, 'broadcastToggle')
 assert live.property('visible') and live.property('enabled') and not live.property('ready')

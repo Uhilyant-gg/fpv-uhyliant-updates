@@ -23,6 +23,9 @@ NORMALIZED_FIELDS = (
     "cellCount",
     "cellVoltage",
     "gpsFix",
+    # Whether the flight controller has a GPS at all (its own sensor list), None unknown: gps_source.py tells a drone
+    # without GPS from one waiting for a fix.
+    "gpsPresent",
     "satellites",
     "hdop",
     "altitude",
@@ -51,6 +54,8 @@ NORMALIZED_FIELDS = (
     "fcLowVolt",
     "fcLowMah",
     "fcCapacityMah",
+    # Which radio switch is the controller's ARM / a flight mode (fc_switches): the «Пульт» never takes those.
+    "fcSwitches",
     "health",
     "ages",
     "freshness",

@@ -35,11 +35,15 @@ for width, height in ((1280, 720), (1024, 768), (600, 600), (480, 854), (300, 60
         assert item is not None, name
         assert item.x() >= overlay.property('safeMarginX'), (width, height, name, item.x())
         assert item.y() >= overlay.property('safeMarginY'), (width, height, name, item.y())
+# Two places saved on the same spot (an old layout): never on one another, the second on the next row.
 overlay.setProperty('positions', {'link': [25, 25], 'battery': [25, 25]})
 app.processEvents()
 overlay.refreshLayoutIssues()
 issues = overlay.property('layoutIssues').toVariant()
-assert any(issue.get('kind') == 'overlap' and {issue.get('first'), issue.get('second')} == {'link', 'battery'} for issue in issues), issues
+assert not any(issue.get('kind') == 'overlap' for issue in issues), issues
+link = next(c for c in overlay.childItems() if c.objectName() == 'osd-link')
+battery = next(c for c in overlay.childItems() if c.objectName() == 'osd-battery')
+assert abs(abs(battery.y() - link.y()) - overlay.property('cellH')) < 0.01, (link.y(), battery.y())
 overlay.setProperty('positions', {'link': [0, 0]})
 app.processEvents()
 overlay.refreshLayoutIssues()
@@ -86,9 +90,10 @@ target_y = round(other.y() + 3)
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(round(tile.x() + 8), round(tile.y() + 8)))
 QTest.mouseMove(window, QPoint(target_x + 8, target_y + 8), 50)
 app.processEvents()
-# It moves along a fine grid (1/80 of the screen, at least 8 px): elements always line up.
-assert abs(tile.x() / 10 - round(tile.x() / 10)) < 0.01, tile.x()
-assert abs(tile.y() / 8 - round(tile.y() / 8)) < 0.01, tile.y()
+# It moves cell by cell of the OSD's own grid (a character wide, a line high): elements always line up.
+cw, ch = overlay.property('cellW'), overlay.property('cellH')
+assert abs(tile.x() / cw - round(tile.x() / cw)) < 0.01, tile.x()
+assert abs(tile.y() / ch - round(tile.y() / ch)) < 0.01, tile.y()
 QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(target_x + 8, target_y + 8))
 app.processEvents()
 assert saved and saved[0][0] == 'link', saved

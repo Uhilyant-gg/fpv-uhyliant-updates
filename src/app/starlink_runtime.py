@@ -20,7 +20,8 @@ from starlink_safety import StarlinkUpdateGate
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
-LOCATION_RETRY_S = 600  # while it does not (Starlink stopped giving it in May 2026)
+# While it does not (owner 2026-12-10: a drone without GPS needs it): asked again every minute; at once on start.
+LOCATION_RETRY_S = 60
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
 # No dish answered since the flight screen opened (a drone without Starlink, the usual case): asked again only this

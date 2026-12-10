@@ -159,7 +159,11 @@ Item {
    list.push({label: "Польотник", level: "ready",
               detail: root.fresh("batteryVoltage") ? "Дані надходять · АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В" : "Дані надходять"})
    var fix = Number(telemetry.gpsFix)
-   if (telemetry.gpsFix !== undefined && telemetry.gpsFix !== null)
+   // gps_source.py: a drone without GPS / ignored / the position from Starlink is no warning.
+   var gpsSrc = typeof gpsSource !== "undefined" && gpsSource !== null ? gpsSource : null
+   if (gpsSrc !== null && gpsSrc.quiet && !(fix >= 3) && gpsSrc.text !== "")
+    list.push({label: "GPS", level: gpsSrc.source === "starlink" ? "ready" : "unknown", detail: gpsSrc.text})
+   else if (telemetry.gpsFix !== undefined && telemetry.gpsFix !== null)
     list.push({label: "GPS", level: fix >= 3 ? "ready" : "attention",
                detail: (fix >= 3 ? "3D" : (fix === 2 ? "2D" : "Немає фіксу")) + (telemetry.satellites !== undefined && telemetry.satellites !== null ? " · супутників: " + telemetry.satellites : "")})
   }
