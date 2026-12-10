@@ -128,6 +128,14 @@ ApplicationWindow {
     // Setting up the flight screen: only the OSD gets still sample numbers (setup_screen.py); everything else
     // (the flight bar, «Зв’язок», «Обладнання», the map) shows what the station really has (owner, 2026-12-05).
     property var t: setupMode ? setupScreen.telemetry : telemetryRuntime.fields
+    // «Вийти» asks first while the drone is or may be armed (owner 2026-12-10): known armed, or the flight controller
+    // was seen in this flight and its data are gone or stale (the drone may still fly). Known disarmed = no question;
+    // no flight controller ever seen = nothing to know, it leaves as before.
+    function mayBeArmed() {
+        if (t.connected === true && t.health !== "stale")
+            return t.armed !== false;
+        return typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true;
+    }
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
     // What «Скільки ще летіти» and the compass tape show while setting up the flight screen (no drone).
     readonly property var setupTimeLeft: ({available: true, text: "7:30", osdText: "FLY 7:30", level: "", rough: false, hint: "Зразок. У польоті — оцінка з батареї польотника."})
@@ -638,6 +646,10 @@ ApplicationWindow {
         id: secondaryStreamWindow
     }
     property bool flightBarHidden: false
+    // «Чистий екран» (H / F10, owner 2026-12-10): the bar and the side panel hidden, only the video and the OSD. The
+    // mouse at the screen's top or left edge shows both OVER the video (the video does not move) until it leaves them.
+    property bool chromePeek: false
+    readonly property bool chromeShown: !flightBarHidden || chromePeek
     // The main video on the flight screen (owner, 2026-12-07): fit or fill, and on the whole screen.
     readonly property bool videoFill: typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFill === true
     readonly property bool canFillVideo: !videoOut.box && !primaryDetached
@@ -699,6 +711,7 @@ ApplicationWindow {
     }
     // Left another way (the panel shown again with F10 or «▾ Панель», the window made smaller): no longer on.
     onFlightBarHiddenChanged: {
+        w.chromePeek = false;
         if (w.videoFull && !w.flightBarHidden) {
             w.videoFull = false;
             w.videoFullBefore = null;
@@ -740,10 +753,49 @@ ApplicationWindow {
         active: pages.currentIndex === 1 && !w.osdMoving
         onEscaped: w.escapeFlight()
     }
+    // Keys of the side panel's tiles (owner 2026-12-10: M map, O OSD, R record, Z zone, H clean screen). The camera's
+    // sound moved from M to S (M is the map now); L the landing area, U the USB picture, P arranging the OSD.
     Shortcut {
+        objectName: "keyMap"
         sequence: "M"
-        enabled: pages.currentIndex === 1
+        enabled: pages.currentIndex === 1 && !w.osdMoving
+        onActivated: streamsSidebar.toggleMap()
+    }
+    Shortcut {
+        objectName: "keySound"
+        sequence: "S"
+        enabled: pages.currentIndex === 1 && cameraAudio.available
         onActivated: cameraAudio.toggleMute()
+    }
+    Shortcut {
+        objectName: "keyRecord"
+        sequence: "R"
+        enabled: pages.currentIndex === 1 && (dvrRuntime.recording || dvrRuntime.canStart)
+        onActivated: dvrRuntime.toggle()
+    }
+    Shortcut {
+        objectName: "keyCleanScreen"
+        sequence: "H"
+        enabled: pages.currentIndex === 1
+        onActivated: w.flightBarHidden = !w.flightBarHidden
+    }
+    Shortcut {
+        objectName: "keyLanding"
+        sequence: "L"
+        enabled: pages.currentIndex === 1
+        onActivated: landingZoneRuntime.toggle()
+    }
+    Shortcut {
+        objectName: "keyUsbPip"
+        sequence: "U"
+        enabled: pages.currentIndex === 1 && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
+        onActivated: cameraPip.toggle()
+    }
+    Shortcut {
+        objectName: "keyArrangeOsd"
+        sequence: "P"
+        enabled: pages.currentIndex === 1
+        onActivated: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
     }
     Shortcut {
         sequences: [StandardKey.Undo]
@@ -950,12 +1002,44 @@ ApplicationWindow {
             }
         }
         Item {
+            id: flightPage
             objectName: "flightPage"
+            // «Чистий екран»: the mouse at the top or left edge (≤ EDGE px) shows the panels over the video; they go
+            // again 1 s after the mouse left them (never while a menu of theirs is open).
+            readonly property int edge: 6
+            function overChrome(p) {
+                return (flightBar.visible && p.y <= flightBar.height + 4) || (streamsSidebar.visible && p.x <= streamsSidebar.width + 4);
+            }
+            HoverHandler {
+                id: edgeWatch
+                objectName: "cleanScreenEdge"
+                enabled: w.flightBarHidden && !w.osdMoving
+                onPointChanged: {
+                    var p = point.position;
+                    if (p.y <= flightPage.edge || p.x <= flightPage.edge) {
+                        w.chromePeek = true;
+                        peekHide.stop();
+                    } else if (w.chromePeek) {
+                        if (flightPage.overChrome(p))
+                            peekHide.stop();
+                        else if (!peekHide.running)
+                            peekHide.start();
+                    }
+                }
+                onHoveredChanged: if (!hovered && w.chromePeek) peekHide.start()
+            }
+            Timer {
+                id: peekHide
+                interval: 1000
+                onTriggered: if (!streamSettingsPopup.opened && !audioPopup.opened) w.chromePeek = false
+            }
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"
                 mainTransport: player.transport
-                visible: !w.flightBarHidden
+                visible: w.chromeShown
+                z: 40  // shown by the screen's edge in «Чистий екран»: over the video, which does not move
+                cleanScreen: w.flightBarHidden
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -978,14 +1062,14 @@ ApplicationWindow {
                 onOpenConnection: w.toggleSheet(connectionPopup)
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
-                onHideRequested: w.flightBarHidden = true
+                onHideRequested: w.flightBarHidden = !w.flightBarHidden
                 screenCount: Qt.application.screens.length
                 onMoveToScreenRequested: w.moveToNextScreen()
                 onOpenOsdSettings: w.openOsdSettings()
                 onLeaveFlight: {
                     if (w.setupMode)
                         setupScreen.stop();
-                    else if (t.armed !== false && t.connected === true)
+                    else if (w.mayBeArmed())
                         leaveFlightConfirm.open();
                     else
                         disconnectDevice();
@@ -994,7 +1078,8 @@ ApplicationWindow {
             StreamsSidebar {
                 id: streamsSidebar
                 objectName: "streamsSidebar"
-                visible: !w.flightBarHidden && extraWindows.sources.length > 0
+                visible: w.chromeShown && extraWindows.sources.length > 0
+                z: 40
                 anchors.left: parent.left
                 anchors.top: flightBar.visible ? flightBar.bottom : parent.top
                 anchors.bottom: parent.bottom
@@ -1052,10 +1137,13 @@ ApplicationWindow {
                 // The additional windows are kept apart and on screen for this shape of the video area.
                 readonly property real windowsAspect: width > 0 && height > 0 ? width / height : 1.8
                 onWindowsAspectChanged: extraWindows.setAspect(windowsAspect)
-                anchors.left: streamsSidebar.right
+                // The panels shown by the edge in «Чистий екран» lie over the video: it keeps its place and size.
+                anchors.left: parent.left
+                anchors.leftMargin: w.flightBarHidden ? 0 : streamsSidebar.width
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                anchors.top: flightBar.visible ? flightBar.bottom : parent.top
+                anchors.top: parent.top
+                anchors.topMargin: w.flightBarHidden ? 0 : flightBar.height
                 clip: true
                 Rectangle {
                     anchors.fill: parent
@@ -1541,20 +1629,8 @@ ApplicationWindow {
                     onFillToggled: w.setVideoFill(!w.videoFill)
                     onFullToggled: w.toggleVideoFull()
                 }
-                Button {
-                    objectName: "flightBarShow"
-                    visible: w.flightBarHidden
-                    z: 30
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 8
-                    text: "▾ Панель"
-                    opacity: hovered ? 1 : 0.55
-                    onClicked: w.flightBarHidden = false
-                    HoverHint {
-                        text: "Показати панель (F10)."
-                    }
-                }
+                // «Чистий екран» (owner 2026-12-10): no button over the video; the mouse at the top or left edge shows the
+                // panels over it (chromePeek), H / F10 or the bar's ▾ brings them back for good.
                 Rectangle {
                     objectName: "dvrNotice"
                     visible: dvrNotice.text !== ""
@@ -1971,11 +2047,11 @@ ApplicationWindow {
         objectName: "leaveFlightConfirm"
         modal: true
         anchors.centerIn: Overlay.overlay
-        title: "Дрон озброєний. Вийти з польоту?"
+        title: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
         standardButtons: Dialog.Yes | Dialog.No
         onAccepted: disconnectDevice()
         Text {
-            text: "Відео і телеметрія на станції зупиняться. На сам дрон це не впливає."
+            text: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ") + "Відео і телеметрія на станції зупиняться. На сам дрон це не впливає."
             color: fg
             wrapMode: Text.Wrap
             width: 360

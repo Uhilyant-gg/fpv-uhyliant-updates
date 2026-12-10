@@ -43,9 +43,9 @@ Item {
   }
   Text { objectName: "audioState"; text: cameraAudio.text; color: cameraAudio.playing ? root.green : root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
-  RowLayout { // loudness on this PC; 🔊 turns the sound on and off (M)
+  RowLayout { // loudness on this PC; 🔊 turns the sound on and off (S)
    Layout.fillWidth: true
-   IconButton { objectName: "audioPlay"; glyph: "sound"; crossed: root.muted; onClicked: cameraAudio.toggleMute(); HoverHint { text: root.muted ? "Увімкнути звук (M)." : "Вимкнути звук (M)." } }
+   IconButton { objectName: "audioPlay"; glyph: "sound"; crossed: root.muted; onClicked: cameraAudio.toggleMute(); HoverHint { text: root.muted ? "Увімкнути звук (S)." : "Вимкнути звук (S)." } }
    Slider { objectName: "audioVolume"; from: 0; to: 100; stepSize: 5; value: root.volume; enabled: !root.muted; onMoved: cameraAudio.setVolume(value); Layout.fillWidth: true }
    Text { text: root.volume + "%"; color: root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 38 }
   }

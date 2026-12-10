@@ -17,6 +17,8 @@ Rectangle {
  signal leaveFlight()
  signal lostRequested()  // «Втрачено» (owner, 2026-12-05): Main asks first
  signal hideRequested()
+ // «Чистий екран» (H): the bar is shown only while the mouse is at the screen's edge; its ▾ brings the panels back.
+ property bool cleanScreen: false
  signal moveToScreenRequested()  // the window to the next display (owner, 2026-12-06), as on the home screen
  property int screenCount: 1
  signal openOsdSettings()  // setting up the flight screen: the station's OSD settings, over this screen
@@ -44,7 +46,9 @@ Rectangle {
  property color green: theme.ok
  property color amber: theme.warn
  property color red: theme.bad
- implicitHeight: Math.max(44, streamRows.length * 17 + 8)
+ // One stream: one line in a readable size (owner 2026-12-10); several: one smaller line each.
+ readonly property int rowFont: streamRows.length > 1 ? 13 : 15
+ implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8)
  color: theme.surface
  border.color: theme.line
 
@@ -167,6 +171,8 @@ Rectangle {
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
+ // The last minute of the link (link_watch.py), the same the «Зв’язок» window draws.
+ readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
  function fcColor() {
   return fcLive ? green : (fcSeen ? red : theme.unknown)
@@ -231,7 +237,7 @@ Rectangle {
      objectName: "flightBarStream" + modelData.number
      flat: true
      padding: 0
-     height: 16
+     height: root.rowFont + 5
      readonly property bool camera: modelData.channel >= 0
      readonly property bool auto: (videoPresets.label, videoPresets.autoFor(modelData.channel))
      readonly property bool keys: row.camera && modelData.channel === root.keysChannel
@@ -251,28 +257,29 @@ Rectangle {
      readonly property bool kbpsLost: kbpsShort && shortReadings >= 3
      Connections { target: row.metricsKnown ? cameraMetrics : null; function onChanged() { row.shortReadings = row.kbpsShort ? row.shortReadings + 1 : 0 } }
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
-     background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys ? theme.okTint : "transparent"); border.color: row.keys ? theme.ok : "transparent" }
-     // Owner (2026-12-07): «Кодек · кадри · бітрейт · затримка»; 2026-12-08: + the preset's name first. Size and tunnel in the hint.
+     background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys && root.streamRows.length > 1 ? theme.okTint : "transparent"); border.color: row.keys && root.streamRows.length > 1 ? theme.ok : "transparent" }
+     // The codec, the size, the tunnel and the delay live in the hint (owner 2026-12-10: the row is preset · frames · Mbit/s).
      readonly property string presetName: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "") : ""
      readonly property string codec: root.codecName(row.now.codec) || (modelData.main ? (root.codecName(((typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.details : null) || {}).codec) || root.codecName((root.video || {}).codec)) : "")
      readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
+     // Owner (2026-12-10): only what matters — preset · frames · Mbit/s, readable; colour only when something is wrong.
+     // The codec, the size, the delay and the tunnel are in the hint.
+     readonly property bool lostNow: modelData.main && root.linkLost
      contentItem: RowLayout {
-      spacing: 6
+      spacing: 7
       Rectangle {
        // The camera's number only when there is more than one stream.
        objectName: "flightBarStreamBadge" + modelData.number
        visible: root.streamRows.length > 1
-       Layout.preferredWidth: 15; Layout.preferredHeight: 14; radius: 4
+       Layout.preferredWidth: 16; Layout.preferredHeight: 15; radius: 4
        color: modelData.main ? theme.okTint : theme.hover
        Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName; color: root.fg; font.pixelSize: 11; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 110 }
-      Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: 11 }
-      Text { objectName: "flightBarStreamCodec" + modelData.number; text: row.codec || "—"; color: row.codec ? root.fg : root.sub; font.pixelSize: 11; font.family: theme.mono }
-      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
-      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.fpsOff ? theme.warn : (modelData.fps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono }
-      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
-      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.kbpsOff || row.kbpsLost ? theme.warn : (modelData.kbps > 0 ? root.fg : root.sub); font.pixelSize: 11; font.family: theme.mono
+      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName; color: root.fg; font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 140 }
+      Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
+      Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
         text: (modelData.kbps > 0 ? "До станції доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "Відео зараз не доходить")
@@ -280,13 +287,11 @@ Rectangle {
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }
       }
-      Text { text: "·"; color: root.sub; font.pixelSize: 11 }
-      Text { objectName: "flightBarStreamDelay" + modelData.number; text: root.droneMs >= 0 ? root.droneMs + " мс" : "— мс"; color: root.sub; font.pixelSize: 11; font.family: theme.mono }
       // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
       Text {
        objectName: "flightBarTcp" + modelData.number
        visible: modelData.transport === "tcp"
-       text: "TCP"; color: theme.warn; font.pixelSize: 11; font.bold: true; font.family: theme.mono
+       text: "TCP"; color: theme.warn; font.pixelSize: root.rowFont; font.bold: true; font.family: theme.mono
        HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
      }
@@ -295,6 +300,8 @@ Rectangle {
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
       text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»"
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
+        + (row.codec ? " · кодек " + row.codec : "")
+        + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
         + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через WireGuard)") : "")
         + "; кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
@@ -363,8 +370,8 @@ Rectangle {
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openConnection()
-   PingGraph { objectName: "flightBarPingGraph"; visible: !root.compact; width: 96; height: 18; values: root.history.drone || [] }
-   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — пінг за останню хвилину: зелений до 100 мс, жовтий до 200 мс, червоний — більше або немає відповіді. Натисніть — графіки зв’язку." }
+   LinkStrips { id: linkStrips; objectName: "flightBarLinkStrips"; visible: !root.compact; width: 120; height: 26; graph: root.watchGraph }
+   HoverHint { visible: !linkStrips.hovered; text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Графік — остання хвилина, секунда на стовпчик: угорі якість (зелена — добре, жовта — втрати, червона — багато втрат або обрив), унизу затримка (зелена до 150 мс, жовта до 300 мс, червона — більше). Наведіть на стовпчик — цифри тієї секунди. Натисніть — графіки зв’язку." }
   }
   // «Обладнання» between «Зв’язок» and Starlink, in their style (owner, 2026-12-02): the hardware's state in a word.
   Info {
@@ -408,23 +415,16 @@ Rectangle {
   }
   Item { visible: root.sentence() === ""; Layout.fillWidth: true }
 
-  Text {
-   objectName: "flightBarLowSpace"
-   visible: dvrRuntime.lowSpace && !root.compact  // narrow: in the REC hint
-   text: dvrRuntime.freeSpaceText
-   color: root.amber
-   font.pixelSize: 12
-   font.bold: true
-  }
+  // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
   BarButton {
    objectName: "dvrToggle"
    enabled: dvrRuntime.recording || dvrRuntime.canStart
-   text: dvrRuntime.recording ? "■ " + dvrRuntime.elapsedText : "● REC"
+   text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
    onClicked: dvrRuntime.toggle()
    contentItem: Text { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
-   HoverHint { text: "Почати або зупинити запис відео (F9). " + dvrRuntime.freeSpaceText }
+   HoverHint { text: dvrRuntime.recording ? "Іде запис відео: " + dvrRuntime.elapsedText + ". Клік, R або F9 — зупинити." : "Почати запис відео (R або F9)." }
   }
   BarButton {
    objectName: "broadcastToggle"
@@ -465,7 +465,7 @@ Rectangle {
    text: root.compact ? "⏏" : "⏏ Вийти"
    onClicked: root.leaveFlight()
    contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   HoverHint { text: parent.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено — станція перепитає." }
+   HoverHint { text: parent.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
   }
   BarButton {
    objectName: "flightBarScreen"
@@ -478,9 +478,11 @@ Rectangle {
   }
   BarButton {
    objectName: "flightBarHide"
-   text: "▴"
+   text: root.cleanScreen ? "▾" : "▴"
    onClicked: root.hideRequested()
-   HoverHint { text: "Сховати панель (F10). Відео займе весь екран." }
+   HoverHint { visible: root.cleanScreen; text: "Повернути панелі (H). Зараз «Чистий екран»: панелі видно, лише поки миша біля краю екрана." }
+   HoverHint {
+    visible: !root.cleanScreen; text: "Чистий екран (H або F10): сховати верхню й бічну панелі — лишаються відео й OSD. Мишу до краю екрана — панелі з’являться." }
   }
 
  }

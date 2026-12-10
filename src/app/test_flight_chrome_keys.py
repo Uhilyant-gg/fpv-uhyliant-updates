@@ -1,0 +1,89 @@
+"""The flight screen's top bar and side panel (owner 2026-12-10): keys without clashes, hints with the keys,
+one meaning of the tile dots, «Чистий екран» (H) and «Вийти» asking while the drone may be armed."""
+
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def text(name):
+    return (HERE / name).read_text(encoding="utf-8")
+
+
+def flight_keys():
+    """Every single-key Shortcut of the flight screen: Main.qml and ZoneKeys.qml."""
+    found = []
+    for name in ("Main.qml", "ZoneKeys.qml"):
+        for block in re.findall(r"Shortcut \{(.*?)\n\s*\}", text(name), re.S):
+            seq = re.search(r'sequence: "([^"]+)"', block)
+            if seq and "pages.currentIndex !== 1" not in block:
+                found.append(seq.group(1))
+    return found
+
+
+def test_tile_keys_exist_and_never_clash():
+    keys = flight_keys()
+    for key in ("M", "O", "R", "Z", "H", "S", "L", "U", "P"):
+        assert keys.count(key) == 1, (key, keys)
+    singles = [k for k in keys if len(k) == 1]
+    assert len(singles) == len(set(singles)), singles
+
+
+def test_map_key_is_the_map_and_sound_moved_to_s():
+    main = text("Main.qml")
+    assert re.search(r'sequence: "M"\s*\n\s*enabled: [^\n]*\n\s*onActivated: streamsSidebar.toggleMap\(\)', main)
+    assert re.search(r'sequence: "S"\s*\n\s*enabled: [^\n]*\n\s*onActivated: cameraAudio.toggleMute\(\)', main)
+    assert re.search(r'sequence: "R"\s*\n\s*enabled: [^\n]*\n\s*onActivated: dvrRuntime.toggle\(\)', main)
+    assert "function toggleMap()" in text("StreamsSidebar.qml")
+
+
+def test_every_tile_hint_names_its_key():
+    side = text("StreamsSidebar.qml")
+    for part in (
+        '"Мапа (M). "',
+        '"Зона (Z).',
+        '"Звук (S): "',
+        '"OSD (O): "',
+        '"Розставити OSD (P): "',
+        '"Імовірна зона приземлення (L): "',
+        '" (U)"',
+        "F11 — на весь екран",
+    ):
+        assert part in side, part
+    assert 'iconKind: "move"' in side and 'iconKind: "hand"' not in side, "the arranging tile shows four arrows"
+
+
+def test_one_meaning_of_the_dots():
+    side = text("StreamsSidebar.qml")
+    assert "linkMonitor.lost ? root.red" in side, "no video = red"
+    assert 'win.state === "error" ? root.red : root.amber' in side
+    assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 5
+
+
+def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video():
+    main = text("Main.qml")
+    assert 'sequence: "H"' in main and "w.flightBarHidden = !w.flightBarHidden" in main
+    assert "readonly property bool chromeShown: !flightBarHidden || chromePeek" in main
+    assert (
+        main.count("visible: w.chromeShown") == 2
+        and "visible: w.chromeShown && extraWindows.sources.length > 0" in main
+    )
+    # The video keeps its place while the panels are shown by the edge.
+    assert "anchors.leftMargin: w.flightBarHidden ? 0 : streamsSidebar.width" in main
+    assert "anchors.topMargin: w.flightBarHidden ? 0 : flightBar.height" in main
+    assert 'objectName: "cleanScreenEdge"' in main and 'objectName: "flightBarShow"' not in main
+
+
+def test_leave_asks_while_the_drone_may_be_armed():
+    main = text("Main.qml")
+    body = main.split("function mayBeArmed() {", 1)[1].split("\n    }", 1)[0]
+    assert 't.connected === true && t.health !== "stale"' in body and "return t.armed !== false;" in body
+    assert "flightAlerts.telemetrySeen === true" in body
+    assert "else if (w.mayBeArmed())\n                        leaveFlightConfirm.open();" in main
+
+
+def test_rec_shows_its_time_and_no_free_space():
+    bar = text("FlightBar.qml")
+    assert '"● REC " + dvrRuntime.elapsedText' in bar
+    assert "freeSpaceText" not in bar and "flightBarLowSpace" not in bar

@@ -128,6 +128,7 @@ Item {
   if (known(t.batteryRemaining)) parts.push("залишок " + Math.round(t.batteryRemaining) + "%")
   return parts.length ? parts.join(" · ") : "польотник не надсилає дані батареї"
  }
+ readonly property bool gpsKnown: typeof gpsSource !== "undefined" && gpsSource !== null
  function gpsValue() {
   var t = telemetry
   if (t.gpsFix === undefined || t.gpsFix === null) return "польотник не надсилає дані GPS"
@@ -548,9 +549,17 @@ Item {
     objectName: "hardwareGps"
     show: root.fcLive
     title: "GPS дрона"
-    hint: "Чи знає дрон, де він: без 3D-фіксу «додому» не повернеться."
-    value: root.gpsValue()
+    hint: "Чи знає дрон, де він: без 3D-фіксу «додому» не повернеться. Дрон без GPS станція бачить сама — тоді це не проблема; координати тоді можуть бути від антени Starlink на дроні."
+    value: root.gpsKnown && gpsSource.text !== "" ? gpsSource.text : root.gpsValue()
     dot: root.dotOf(check.gps)
+    // Б (owner 2026-12-10): beside the GPS warning, for this drone only and for good; given back in the camera's ⚙.
+    beforeArrow: Button {
+     objectName: "hardwareGpsIgnore"
+     visible: root.gpsKnown && !gpsSource.quiet && root.bad(gpsLine.dot)
+     height: 28; font.pixelSize: 12; text: "Не вважати за проблему"
+     onClicked: gpsSource.setIgnored(true)
+     HoverHint { text: "Для цього дрона попередження про GPS більше не показується (назавжди). Повернути — у ⚙ камери на головному екрані."; delay: 600 }
+    }
    }
   }
 

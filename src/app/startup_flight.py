@@ -1,7 +1,7 @@
 """The station's start, part 3: the flight (broadcast video, «Авто», the black box and the flight recorder, map,
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
-from app_paths import PERSONAL_DATA
+from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
 
@@ -389,11 +389,25 @@ def build(rt):
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()
+    # Where the drone's coordinates come from; a drone without GPS gets no «GPS: немає фіксу» (owner 2026-12-10).
+    from gps_source import GpsSource
+
+    gps_source = GpsSource(
+        telemetry=lambda: telemetry.telemetry or {},
+        devices=d,
+        starlink_position=lambda: starlink_dish.position,
+        starlink_seen=lambda: bool(starlink_dish.available),
+        path=ACCOUNT_DATA / 'gps-ignore.json',
+        timer=not x.first_run_acceptance_smoke,
+    )
+    d.deviceForgotten.connect(gps_source.forget)
+    flight_track.fallback = gps_source.fallback  # the trail and the take-off point from Starlink without GPS
     preflight_check = PreflightCheck(
         link_test,
         telemetry=lambda: telemetry.telemetry or {},
         starlink=lambda: starlink_dish.safety,
         reports=station_reports,
+        gps_quiet=lambda: gps_source.quiet,
     )
     preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
     # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
@@ -405,6 +419,7 @@ def build(rt):
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
         telemetry=lambda: telemetry.telemetry or {},
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
+        gps=lambda: (gps_source.quiet, gps_source.text, gps_source.source),
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
     # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
@@ -461,6 +476,7 @@ def build(rt):
         station_reports,
         camera_black_box,
         preflight_check,
+        gps_source,
         map_marks,
         wind_runtime,
         map_tiles,
