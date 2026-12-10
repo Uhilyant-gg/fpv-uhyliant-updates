@@ -36,6 +36,7 @@ class FlightAlertsRuntime(QObject):
         # "Telemetry lost" only after it was there: a drone without a flight-controller link
         # is not an emergency, and a red banner for it would hide the real ones.
         self._seen_connected = False
+        self._ended = False  # between flights (endSession … resetSession): no «lost» at all
         telemetry.changed.connect(self.refresh)
         station.changed.connect(self.refresh)
         self.refresh()
@@ -76,7 +77,7 @@ class FlightAlertsRuntime(QObject):
 
     def refresh(self):
         telemetry = self._telemetry.telemetry or {}
-        if telemetry.get("connected") is True and not self._seen_connected:
+        if telemetry.get("connected") is True and not self._seen_connected and not self._ended:
             self._seen_connected = True
             self.changed.emit()
         self._follow_session(telemetry)
@@ -99,11 +100,22 @@ class FlightAlertsRuntime(QObject):
     @Slot()
     def resetSession(self):
         """A new flight: telemetry has to show up again before its loss is an alert."""
+        self._ended = False
         self._seen_connected = False
         self._gps_seen = False
         self._armed = None
         self._disarmed_at = None
         self.changed.emit()
+        self.refresh()
+
+    @Slot()
+    def endSession(self):
+        """The flight ended: the flight controller's link stops on the ground (fc_link follows the flight screen), so its
+        «lost» is no alert there (bench 2026-12-11: «Телеметрію втрачено» stayed on after a flight and was the first
+        thing the next flight's black box wrote, at t=0, every start)."""
+        self.resetSession()
+        self._ended = True
+        self._seen_connected = False
         self.refresh()
 
     @Property("QVariantList", constant=True)

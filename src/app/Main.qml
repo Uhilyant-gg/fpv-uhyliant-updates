@@ -420,6 +420,7 @@ ApplicationWindow {
             flightOkNotice.close();
         } else {
             preflightCheck.stop();
+            flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight
         }
     }
     Connections {

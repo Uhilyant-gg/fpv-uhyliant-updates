@@ -32,7 +32,12 @@ MESSAGES = {
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
     "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
+    "starting": "Камера ще запускає відео — повторюю за кілька секунд.",
 }
+# camera_outgoing.set_command's exit codes that mean «Waybeam is not up yet», not a refusal (bench 2026-12-11: a
+# camera 3 s after its reboot answered 3, the next try came a minute later and the picture 73 s after the camera was
+# back; the message blamed the firmware): 3 = Waybeam not running yet, 4 = running, its HTTP API not answering yet.
+STARTING_CODES = (3, 4)
 
 
 class SetupError(Exception):
@@ -381,6 +386,8 @@ def configure_push(
             return {"state": "already", "message": MESSAGES["already"], "codec": codec, "target": target}
         for command in setup_commands(target):
             code, _ = session.run(command)
+            if code in STARTING_CODES:
+                return {"state": "starting", "message": MESSAGES["starting"]}
             if code != 0:
                 return {"state": "failed", "message": MESSAGES["failed"]}
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}

@@ -95,10 +95,28 @@ def test_camera_refusing_the_setting_is_reported():
     def shell(*args):
         session = original(*args)
         run = session.run
-        session.run = lambda command: (4, "") if camera_outgoing.API in command else run(command)
+        session.run = lambda command: (5, "") if camera_outgoing.API in command else run(command)
         return session
 
     assert cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell)["state"] == "failed"
+
+
+@pytest.mark.parametrize("code", [3, 4])
+def test_waybeam_not_up_yet_is_waiting_not_a_refusal(code):
+    # Bench 2026-12-11: 3 s after the camera's reboot the write answered «код 3» (Waybeam not running yet) and the
+    # station said «Перевірте, що на ній прошивка Uhiles».
+    camera = FakeCamera()
+    original = camera.shell
+
+    def shell(*args):
+        session = original(*args)
+        run = session.run
+        session.run = lambda command: (code, "") if camera_outgoing.API in command else run(command)
+        return session
+
+    result = cs.configure_push("192.168.1.10", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell)
+    assert result["state"] == "starting"
+    assert "Uhiles" not in result["message"]
 
 
 @pytest.mark.parametrize(
