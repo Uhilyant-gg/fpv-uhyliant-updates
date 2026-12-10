@@ -22,12 +22,12 @@ from json_store import read_json_dict, write_json_atomic
 MAX_WINDOWS = 3
 # The map is a window like a video stream, but it spends no bitrate of the link.
 MAP_ID = "map"
-# The zone window (owner, 2026-12-07): a part of the main video, cut by the station from the picture it already
-# has (no stream, no bitrate). A right click on the main video says where; nothing is drawn on the main video.
+# «Зона»: only the tile of the camera's own zone window (camera_zone; owner 2026-12-10: one zoom window, the
+# camera's). The station has no zone window of its own any more: it never opens in a window here.
 ZONE_ID = "zone"
-ZONE_MIN, ZONE_MAX, ZONE_DEFAULT = 2.0, 8.0, 3.0
+ZOOM_MAX = 8.0  # the wheel zoom of the main video and of a window
 # Pseudo-streams: windows of the station's own, nothing to play for them.
-OWN_IDS = (MAP_ID, ZONE_ID)
+OWN_IDS = (MAP_ID,)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
 # places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
 # «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
@@ -71,7 +71,7 @@ def _clamp(value, low, high):
 def _zoom(value):
     """A wheel zoom {f 1…8, rx, ry}; None when there is none (1×) or it is not one."""
     try:
-        f = _clamp(value["f"], 1.0, ZONE_MAX)
+        f = _clamp(value["f"], 1.0, ZOOM_MAX)
         if f <= 1.001:
             return None
         return {
@@ -85,7 +85,6 @@ def _zoom(value):
 
 class ExtraWindowsRuntime(QObject):
     changed = Signal()
-    zoneAimed = Signal(float, float)  # a right click set the zone: the tracker follows the ground there
 
     def __init__(self, devices, workspace, store_path: Path, host_resolver=None, runtime_factory=None):
         super().__init__()
@@ -112,9 +111,6 @@ class ExtraWindowsRuntime(QObject):
         if hasattr(workspace, "changed"):
             workspace.changed.connect(self.changed)
         self._camera = getattr(devices, "activeId", "")
-        # The camera shows the zone itself (camera_zone, owner 2026-12-10): a right click only aims it, the
-        # station's own zone window stays closed. A callable → bool, set at start.
-        self.zone_elsewhere = lambda: False
         self.live = False  # the flight screen shows the windows (restoreSession … suspend)
 
     @staticmethod
@@ -235,8 +231,8 @@ class ExtraWindowsRuntime(QObject):
                 "channel": -1,
                 "number": 0,
             }
-            for own in (ZONE_ID, MAP_ID)
-        ]
+            for own in OWN_IDS
+        ]  # the zone is not here: its tile (bottom of the side panel) switches the camera's window (camera_zone)
 
     @Property(str, notify=changed)
     def mainId(self):
@@ -286,46 +282,12 @@ class ExtraWindowsRuntime(QObject):
         self._write_camera(entry)
         self.changed.emit()
 
-    # --- the zone window ---------------------------------------------------------------
-    @Property("QVariantMap", notify=changed)
-    def zone(self):
-        """The zone: its middle as fractions of the main video's frame (x, y) and the zoom (f, 2…8×)."""
-        saved = self._camera_data().get("zone")
-        saved = saved if isinstance(saved, dict) else {}
-        try:
-            x, y = _clamp(saved.get("x", 0.5), 0.0, 1.0), _clamp(saved.get("y", 0.5), 0.0, 1.0)
-            f = _clamp(saved.get("f", ZONE_DEFAULT), ZONE_MIN, ZONE_MAX)
-        except (TypeError, ValueError):
-            x, y, f = 0.5, 0.5, ZONE_DEFAULT
-        return {"x": x, "y": y, "f": f}
-
-    def _write_zone(self, **values):
-        entry = self._camera_data()
-        entry["zone"] = {**self.zone, **values}
-        self._write_camera(entry)
-
-    @Slot(float, float, result=int)
-    def setZone(self, x, y):
-        """A right click on the main video: the zone's middle there. Its window opens when it is closed (the
-        zone itself is never drawn on the main video, so the window is how the pilot sees it)."""
-        self._write_zone(x=_clamp(x, 0.0, 1.0), y=_clamp(y, 0.0, 1.0))
-        self.changed.emit()
-        self.zoneAimed.emit(self.zone["x"], self.zone["y"])  # the zone follows the ground there (zone_tracker)
-        index = self.zoneIndex()
-        if index < 0 and self.zone_elsewhere():
-            return -1  # the camera's own window shows it (in the stream, the recording and the broadcast)
-        return index if index >= 0 else self.open(ZONE_ID)
-
-    def zoneIndex(self) -> int:
-        """The zone window's index, -1 when it is closed."""
-        return next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
-
     @Property("QVariantMap", notify=changed)
     def mainZoom(self):
         """The main video's wheel zoom of this camera as the pilot left it: f (1…8×) and the shown part's corner."""
         saved = self._camera_data().get("mainZoom")
         try:
-            f = _clamp(saved["f"], 1.0, ZONE_MAX)
+            f = _clamp(saved["f"], 1.0, ZOOM_MAX)
             return {"f": f, "rx": _clamp(saved["rx"], 0.0, 1 - 1 / f), "ry": _clamp(saved["ry"], 0.0, 1 - 1 / f)}
         except (KeyError, TypeError, ValueError):
             return {"f": 1.0, "rx": 0.0, "ry": 0.0}
@@ -335,7 +297,7 @@ class ExtraWindowsRuntime(QObject):
         if self._demo:
             return
         try:
-            f = _clamp(f, 1.0, ZONE_MAX)
+            f = _clamp(f, 1.0, ZOOM_MAX)
             value = {"f": round(f, 4), "rx": round(_clamp(rx, 0.0, 1.0), 5), "ry": round(_clamp(ry, 0.0, 1.0), 5)}
         except (TypeError, ValueError):
             return
@@ -346,24 +308,11 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int, float, float, float)
     def setWindowZoom(self, index, f, rx, ry):
-        """A video window's wheel zoom, remembered with the session (the zone keeps its own, the map has none)."""
+        """A video window's wheel zoom, remembered with the session (the map has none)."""
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"] or self._slots[index]["streamId"] in OWN_IDS:
             return
         self._slots[index]["zoom"] = _zoom({"f": f, "rx": rx, "ry": ry})
         self._remember()
-
-    @Slot(float)
-    def setZoneFactor(self, f):
-        """The wheel in the zone window: 2…8×."""
-        f = _clamp(f, ZONE_MIN, ZONE_MAX)
-        if abs(f - self.zone["f"]) > 1e-3:
-            self._write_zone(f=round(f, 3))
-            self.changed.emit()
-
-    @Property(bool, notify=changed)
-    def zoneOpen(self):
-        """The zone's window is open (its tracker runs only then)."""
-        return any(s["open"] and s["streamId"] == ZONE_ID for s in self._slots)
 
     @Property(int, notify=changed)
     def openCount(self):
@@ -379,8 +328,8 @@ class ExtraWindowsRuntime(QObject):
         return self._open(stream_id, None)
 
     def _open(self, stream_id, place):
-        if not stream_id or stream_id == self._primary_id():
-            return -1
+        if not stream_id or stream_id == ZONE_ID or stream_id == self._primary_id():
+            return -1  # the zone is the camera's own window, in the video itself
         for index, slot in enumerate(self._slots):
             if slot["open"] and slot["streamId"] == stream_id:
                 return index
@@ -391,7 +340,7 @@ class ExtraWindowsRuntime(QObject):
             self.changed.emit()
             return -1
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
-        self._settle_new(free, place, from_bottom=stream_id == ZONE_ID)
+        self._settle_new(free, place)
         self._last_used = free
         self._remember()
         if not self._restoring:  # restoreSession tells QML once, after all its windows (each «changed» re-reads all)
@@ -464,8 +413,6 @@ class ExtraWindowsRuntime(QObject):
                     place = (float(item["x"]), float(item["y"]), float(item["w"]))
                 except (KeyError, TypeError, ValueError):
                     continue
-                if item.get("streamId") == ZONE_ID and self.zone_elsewhere():
-                    continue  # the camera's own window shows the zone now
                 index = self._open(str(item.get("streamId", "")), place)
                 if index < 0:
                     continue
@@ -499,7 +446,7 @@ class ExtraWindowsRuntime(QObject):
         first = [self._last_used] if 0 <= self._last_used < MAX_WINDOWS and self._last_used != last else []
         return first + [i for i in range(MAX_WINDOWS) if i not in first and i != last] + ([last] if last >= 0 else [])
 
-    def _settle_new(self, index, place, from_bottom=False):
+    def _settle_new(self, index, place):
         """A window comes onto the flight screen: where it was saved (moved to the nearest free place), else the first
         free place; no room: every window smaller together, then tiled."""
         rects = self._rects()
@@ -507,7 +454,7 @@ class ExtraWindowsRuntime(QObject):
         if place:
             spot = layout.fit(place, rects, self._aspect)
         else:
-            spot = layout.next_spot(rects, DEFAULT_WIDTH, self._aspect, from_bottom=from_bottom)
+            spot = layout.next_spot(rects, DEFAULT_WIDTH, self._aspect)
         if spot is None:
             rects[index] = tuple(place) if place else (1 - DEFAULT_WIDTH - layout.MARGIN, layout.MARGIN, DEFAULT_WIDTH)
             rects = layout.settle(rects, self._aspect, order=self._order(last=index))

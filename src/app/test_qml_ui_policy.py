@@ -215,7 +215,7 @@ def test_every_video_stream_has_the_same_camera_icon():
     sidebar = (here / 'StreamsSidebar.qml').read_text(encoding='utf-8')
     window = (here / 'ExtraVideoWindow.qml').read_text(encoding='utf-8')
     assert 'return kind === "map" || kind === "sound" || kind === "zone" ? kind : "main"' in sidebar
-    assert 'kind: root.isMap || root.isZone ? root.win.streamKind : "main"' in window
+    assert 'kind: root.isMap ? root.win.streamKind : "main"' in window
 
 
 def test_stream_picture_settings_replace_turn_and_mirror():
@@ -268,11 +268,8 @@ def test_the_horizon_is_not_cut_by_a_box():
 
 def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():
     """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік правої кнопки мишки»."""
-    window = (Path(__file__).parent / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    assert "var p = z.frameToItem(zoneX, zoneY)" in window, "the zone's middle comes from the tracker while it follows"
-    assert "tracked ? tracker.x" in window and "tracked ? tracker.y" in window
-    assert "onZoneXChanged: aimZone()" in window and "onZoneYChanged: aimZone()" in window
-    assert window.count('text: "ціль втрачено"') == 2, "in the window and in its second-display copy"
+    zone = (Path(__file__).parent / "camera_zone.py").read_text(encoding="utf-8")
+    assert "x, y = self._picture_to_field(float(tr.x), float(tr.y))" in zone, "the camera's crop follows the tracker"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
     assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
 
@@ -286,6 +283,4 @@ def test_the_main_video_marks_where_the_zone_is():
     assert "root.lost ? root.lostColour" in marks
     main = main_qml_text(here)
     assert 'objectName: "mainZoneBrackets"' in main and 'objectName: "detachedZoneBrackets"' in main
-    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    assert "tracker.setShown(a.x, a.y, b.x - a.x, b.y - a.y)" in window, "published by the zoom that cuts the zone"
-    assert 'objectName: "zoneOverview" + root.slot' in window and "root.fullscreen" in window
+    assert "cameraZone.showing === true" in marks, "only the camera's window (the station has no zone window)"

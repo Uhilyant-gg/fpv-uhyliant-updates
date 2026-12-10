@@ -58,11 +58,10 @@ def test_sources_are_the_cameras_other_streams(tmp_path):
         "thermal",
         "cam2",
         "cam3",
-        "zone",
         "map",
-    ], "not the main one; the zone and the map too"
+    ], "not the main one; the map too (the zone's tile is the camera's switch, not a source)"
     assert all(s["slot"] == -1 for s in rt.sources)
-    assert [s["number"] for s in rt.sources] == [2, 3, 4, 5, 0, 0], "told apart by number; the zone and map have none"
+    assert [s["number"] for s in rt.sources] == [2, 3, 4, 5, 0], "told apart by number; the map has none"
 
 
 def test_windows_carry_the_stream_number_and_kind(tmp_path):
@@ -84,7 +83,7 @@ def test_plus_opens_up_to_three_windows_and_minus_stops_the_stream(tmp_path):
     assert rt.open("main") == -1, "the main stream is on the big screen already"
     rt.close(1)
     assert rt.openCount == 2 and rt._runtimes[1].stopped == 1, "a closed stream is stopped: no bitrate"
-    assert [s["slot"] for s in rt.sources] == [-1, 0, 2, -1, -1, -1]
+    assert [s["slot"] for s in rt.sources] == [-1, 0, 2, -1, -1]
 
 
 def test_new_windows_do_not_cover_each_other(tmp_path):
@@ -267,7 +266,7 @@ def test_saved_places_that_overlap_are_moved_apart_when_opened(tmp_path):
         {
             "session": [
                 {"streamId": "thermal", "x": 0.1, "y": 0.1, "w": 0.3},
-                {"streamId": "zone", "x": 0.12, "y": 0.15, "w": 0.3},
+                {"streamId": "sub", "x": 0.12, "y": 0.15, "w": 0.3},
             ]
         }
     )
@@ -281,7 +280,6 @@ def test_setting_up_the_screen_offers_the_sample_streams_with_no_files(tmp_path)
     rt.setDemo(True)
     assert [s["id"] for s in rt.sources] == [
         "demo-thermal",
-        "zone",
         "map",
     ], "two streams, as on the camera; the main one is big"
     assert (
@@ -307,47 +305,10 @@ def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path)
     assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h + 0.006)) < 1e-6
 
 
-def test_the_zone_is_cut_from_the_main_video_and_spends_no_bitrate(tmp_path):
+def test_the_zone_never_opens_a_window_of_the_station(tmp_path):
+    """Owner 2026-12-10: one zoom window, the camera's: the «Зона» tile stays, a window of the station's never opens."""
     rt, _ = make(tmp_path)
-    assert rt.zone == {"x": 0.5, "y": 0.5, "f": 3.0}, "the middle of the video, 3× until the pilot chooses"
-    index = rt.setZone(0.2, 0.7)
-    assert index == 0, "a right click on the video opens the zone window"
-    win = rt.windows[index]
-    assert (win["kind"], win["streamKind"], win["name"], win["url"]) == ("zone", "zone", "Зона", "")
-    assert rt._runtimes[index].url == "", "nothing is received for it: the station cuts it from the main video"
-    assert rt.setZone(0.9, 0.1) == index, "a second right click moves the zone, the same window"
-    assert (rt.zone["x"], rt.zone["y"]) == (0.9, 0.1)
-    rt.setZoneFactor(20)
-    assert rt.zone["f"] == 8.0, "at most 8×"
-    rt.setZoneFactor(1)
-    assert rt.zone["f"] == 2.0, "at least 2×"
-    rt.close(index)
-    assert rt._runtimes[index].stopped == 0, "no stream to stop"
-    again = ExtraWindowsRuntime(Devices(), Workspace(), tmp_path / "windows.json", runtime_factory=Runtime)
-    assert again.zone == {"x": 0.9, "y": 0.1, "f": 2.0}, "kept for the camera"
-
-
-def test_a_right_click_aims_the_zone_tracker_and_it_runs_only_while_the_zone_is_open(tmp_path):
-    """Owner (2026-12-07): the zone follows the ground the pilot right-clicked (zone_tracker.py)."""
-    rt, _ = make(tmp_path)
-    aimed = []
-    rt.zoneAimed.connect(lambda x, y: aimed.append((round(x, 3), round(y, 3))))
-    assert rt.zoneOpen is False
-    index = rt.setZone(0.25, 0.75)
-    assert aimed == [(0.25, 0.75)] and rt.zoneOpen is True
-    rt.setZone(0.6, 0.4)
-    assert aimed[-1] == (0.6, 0.4), "a new right click aims anew"
-    rt.close(index)
-    assert rt.zoneOpen is False
-
-
-def test_the_zone_window_keeps_the_top_right_corner_free(tmp_path):
-    rt, _ = make(tmp_path)
-    index = rt.open("zone")
-    win = rt.windows[index]
-    height = win["w"] * 9 / 16 * rt._aspect
-    assert win["x"] + win["w"] > 0.9 and win["y"] + height > 0.95, "bottom right: the top right is for the USB camera"
-    assert rt.open("thermal") >= 0 and rt.windows[1]["y"] < 0.05, "other windows still start top right"
+    assert rt.open("zone") == -1 and rt.openCount == 0
 
 
 def test_a_dragged_window_sticks_to_its_neighbour(tmp_path):
@@ -375,10 +336,10 @@ def shown(rt):
 def test_the_last_session_comes_back_after_a_restart(tmp_path):
     """Owner, 2026-12-08: «станція має пам'ятати, як вікна були розташовані в останній сесії»."""
     rt, _ = make(tmp_path)
-    zone, thermal, map_ = rt.open("zone"), rt.open("thermal"), rt.open("map")
+    sub, thermal, map_ = rt.open("sub"), rt.open("thermal"), rt.open("map")
     rt.place(thermal, 0.05, 0.05, 0.25)
     rt.setDetached(map_, True)
-    rt.setFullscreen(zone, True)
+    rt.setFullscreen(sub, True)
     before = shown(rt)
     again = restart(tmp_path)
     assert again.openCount == 0, "nothing opens before the flight screen"
@@ -392,11 +353,11 @@ def test_the_last_session_comes_back_after_a_restart(tmp_path):
 
 def test_a_window_the_pilot_closed_stays_closed(tmp_path):
     rt, _ = make(tmp_path)
-    rt.open("zone")
+    rt.open("sub")
     rt.close(rt.open("map"))
     again = restart(tmp_path)
     again.restoreSession()
-    assert [w["streamId"] for w in again.windows if w["open"]] == ["zone"]
+    assert [w["streamId"] for w in again.windows if w["open"]] == ["sub"]
     rt.close(next(i for i, w in enumerate(rt.windows) if w["open"]))  # every window closed: only the main video
     third = restart(tmp_path)
     assert third.restoreSession() == 0 and third.openCount == 0
@@ -404,7 +365,7 @@ def test_a_window_the_pilot_closed_stays_closed(tmp_path):
 
 def test_a_disconnect_keeps_the_session(tmp_path):
     rt, devices = make(tmp_path)
-    rt.open("zone")
+    rt.open("sub")
     rt.open("thermal")
     before = shown(rt)
     rt.suspend()  # the drone disconnected
@@ -425,7 +386,7 @@ def test_a_session_from_a_bigger_screen_fits_without_overlaps(tmp_path):
             "session": [
                 {"streamId": "thermal", "x": 0.7, "y": 0.0, "w": 0.3},
                 {"streamId": "cam2", "x": 0.7, "y": 0.6, "w": 0.3},
-                {"streamId": "zone", "x": 0.69, "y": 0.3, "w": 0.32},
+                {"streamId": "sub", "x": 0.69, "y": 0.3, "w": 0.32},
             ]
         }
     )
@@ -443,12 +404,12 @@ def test_zooms_come_back_with_the_camera(tmp_path):
     rt.setMainZoom(3.0, 0.2, 0.5)
     thermal = rt.open("thermal")
     rt.setWindowZoom(thermal, 2.5, 0.1, 0.3)
-    rt.setWindowZoom(rt.open("zone"), 4.0, 0.0, 0.0)  # the zone keeps its own zoom
+    rt.setWindowZoom(rt.open("map"), 4.0, 0.0, 0.0)  # the map has no wheel zoom of the window
     again = restart(tmp_path)
     assert again.mainZoom == {"f": 3.0, "rx": 0.2, "ry": 0.5}
     again.restoreSession()
     zooms = {w["streamId"]: w["zoom"] for w in again.windows if w["open"]}
-    assert zooms == {"thermal": {"f": 2.5, "rx": 0.1, "ry": 0.3}, "zone": None}
+    assert zooms == {"thermal": {"f": 2.5, "rx": 0.1, "ry": 0.3}, "map": None}
     rt.setWindowZoom(thermal, 1.0, 0.0, 0.0)  # back to 1×: nothing kept
     assert "zoom" not in restart(tmp_path)._camera_data()["session"][0]
 

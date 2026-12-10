@@ -1,4 +1,4 @@
-"""A click or the wheel inside a flight-screen window (map, zone, camera stream) stays in that window (owner, 2.1.0:
+"""A click or the wheel inside a flight-screen window (map, camera stream) stays in that window (owner, 2.1.0:
 «при натисканні на карту правою кнопкою паралельно з'являється вікно призумлювання»): the right click on the map
 also reached the main video below and opened «Зона»; the wheel there must not zoom the main video either."""
 
@@ -73,7 +73,7 @@ Window {
   }
   Repeater {
    model: 3
-   ExtraVideoWindow { slot: index; win: extraWindows.windows[index] || ({}); mainSink: mainOut.videoSink; baseZ: 30 + index * 4 }
+   ExtraVideoWindow { slot: index; win: extraWindows.windows[index] || ({}); baseZ: 30 + index * 4 }
   }
  }
 }
@@ -134,13 +134,6 @@ middle_click(middle(m))
 assert picks() == 1
 wheel(middle(m))
 assert abs(main_zoom.property("targetFactor") - 1) < 1e-6, "the wheel over the map never zooms the main video"
-
-z = rt.open("zone"); pump(0.6)
-before = picks()
-right_click(middle(z))
-assert picks() == before, "a right click inside the zone window stays there"
-wheel(middle(z))
-assert abs(main_zoom.property("targetFactor") - 1) < 1e-6, "the wheel over the zone never zooms the main video"
 
 wheel(outside)
 assert main_zoom.property("targetFactor") > 1.2, "the wheel on the main video still zooms it"

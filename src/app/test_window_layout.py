@@ -36,13 +36,6 @@ def test_a_full_column_goes_on_in_a_new_column_to_its_left_from_the_top():
     assert left and abs(left[0][1] - wl.MARGIN) < 1e-9 and abs(left[0][0] + left[0][2] + wl.GAP - rects[0][0]) < 1e-9
 
 
-def test_the_zone_starts_bottom_right_and_keeps_the_top_right_corner_free():
-    x, y, w = wl.next_spot([], 0.3, WIDE, from_bottom=True)
-    assert abs(x + w - (1 - wl.MARGIN)) < 1e-9 and abs(y + wl.height(w, WIDE) - (1 - wl.MARGIN)) < 1e-9
-    second = wl.next_spot([(x, y, w)], 0.3, WIDE, from_bottom=True)
-    assert second[1] < y and wl.no_overlaps([(x, y, w), second], WIDE), "the next one above it"
-
-
 def test_the_owners_screenshot_map_dropped_over_the_zone():
     """2026-12-07: the map lay over the lower half of the zone. Dropped there, the map stays; the zone moves away."""
     zone = (0.69, 0.0, 0.31)

@@ -1,8 +1,8 @@
 import QtQuick
 
 // Where the zone is, on the main video (owner, 2026-12-07): four thin corner marks └ ┘ ┌ ┐, no full rectangle and
-// nothing in the middle. They lie on the part of the frame the zone window shows (zoneTracker.shown, published by
-// that window from its own zoom), so they move with the tracked ground in the same frame as the zone's picture.
+// nothing in the middle. They lie on the part of the frame the camera's zone window shows (zoneTracker.shown, set by
+// camera_zone), so they move with the tracked ground.
 // Lost ground: they stand still and turn amber (the zone says «ціль втрачено»). Put it over the video item (a
 // sibling, never inside a layered video: the layer's zoom would cut it); `video` is a VideoOutput (fit or fill: its
 // contentRect) or the setup screen's photo, `zoom` its wheel zoom (VideoZoom) or null.
@@ -20,12 +20,10 @@ Item {
  width: video ? video.width : 0
  height: video ? video.height : 0
  clip: true
- // the station's zone window is open, or the camera lays the zone into the video itself (camera_zone; not while
- // swapped: the main picture is the zone then)
+ // the camera lays the zone into the video (camera_zone; not while swapped: the main picture is the zone then)
  readonly property bool cameraShows: typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.showing === true
                                      && cameraZone.swapped !== true
- visible: video !== null && video.visible && typeof extraWindows !== "undefined"
-          && (extraWindows.zoneOpen === true || cameraShows) && shown.valid === true && box.width > 0
+ visible: video !== null && video.visible && cameraShows && shown.valid === true && box.width > 0
 
  // Where the whole frame lies in the video item, before the wheel zoom.
  readonly property rect frame: {

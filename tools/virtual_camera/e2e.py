@@ -350,8 +350,9 @@ class AgentBridge:
 
 def run_ours_zone(t, host, devices, connections, agent, shell, login):
     """10d++++. «Зона» composed on the camera (owner, 2026-12-10): the station's CameraZone through the real agent —
-    the window switched on, the tracked target sent with its motion, settings kept on the camera, the window moved
-    aside from the target, and the USB picture taking priority (the station's own zone window then)."""
+    the zone switched on (no window without a target), a right click's target sent with its motion, settings kept on
+    the camera (×6 at most), the window staying in the pilot's corner, the USB picture taking priority (the zone's ⚙
+    says why) and the target cleared (the window closes)."""
     from PySide6.QtCore import QObject, Signal
 
     import camera_zone
@@ -389,41 +390,49 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     zone.refresh()
     t.check("станція бачить зону камери (вимкнена)", zone.available and not zone.enabled and zone.mode == "off", ask())
     zone.setEnabled(True)
-    t.check("зону увімкнено: її показує камера, вікна станції не треба", zone.mode == "camera" and zone.takes_zone())
+    st = ask()
+    t.check(
+        "зону увімкнено: без цілі вікна немає (owner 2026-12-10)",
+        zone.mode == "camera" and not zone.wants_tracking() and st.get("active") is False,
+        st,
+    )
     time.sleep(camera_zone.SEND_GAP_S)
-    tracker.move(0.3, 0.4)
+    zone.aim(0.3, 0.4)
     zone._send_timer.stop()
     zone._send_target()
     st = ask()
     t.check(
-        "ціль від трекера дійшла до камери: вікно в потоці",
-        st.get("active") is True and st.get("target") is True and st.get("error") == "",
+        "правий клік дав ціль: вікно в потоці",
+        zone.wants_tracking() and st.get("active") is True and st.get("target") is True and st.get("error") == "",
         st,
     )
-    zone.setZoom(6)
+    zone.setZoom(8)  # at most ×6
     zone.setSize(25)
     zone.setPlace("tl")
     with shell(host, *login) as session:
         _, conf = session.run("cat /etc/uhzone.conf")
     t.check("камера зберегла налаштування зони", "zoom=60" in conf and "size=25" in conf and "place=tl" in conf, conf)
     time.sleep(camera_zone.SEND_GAP_S)
-    tracker.move(0.1, 0.1)  # the target under the pilot's corner: the camera moves the window aside
+    tracker.move(0.1, 0.1)  # the target under the pilot's corner: the window stays there (owner 2026-12-10)
     zone._send_timer.stop()
     zone._send_target()
-    win = ask().get("win") or [0, 0]
-    t.check("камера відсунула вікно від цілі", win[0] > 600 or win[1] > 300, win)
+    win = ask().get("win") or [9, 9]
+    t.check("вікно стоїть у куті пілота впритул до країв і не відходить від цілі", win[:2] == [0, 0], win)
     t.admin.cmd("usb yuyv")
     bridge.encoder_json(host, "/api/v1/pip?enabled=1&swap=1")
     zone.refresh()
     t.check(
-        "USB-картинка поміняна місцями зайняла камеру: зона — у вікні станції",
-        zone.mode == "fallback" and not zone.takes_zone() and "у вікні станції" in zone.message,
+        "USB-картинка поміняна місцями зайняла камеру: ⚙ зони каже чому, другого вікна немає",
+        zone.mode == "problem" and not zone.wants_tracking() and "USB-картинка" in zone.message,
         zone.message,
     )
     bridge.encoder_json(host, "/api/v1/pip?swap=0")
     zone.refresh()
     t.check("USB повернули: зону знову показує камера", zone.mode == "camera", ask())
     t.admin.cmd("usb вимк")
+    zone.clearTarget()
+    st = ask()
+    t.check("ціль прибрано (Esc / правий клік на вікні): вікно закрилось", st.get("active") is False, st)
     zone.setEnabled(False)
     t.check("зону вимкнено", ask().get("enabled") is False and zone.mode == "off")
     # «Тести 2.1.5»: the tile sent the target and «enabled=1» at the same moment, the agent's bridge answered the

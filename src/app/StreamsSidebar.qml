@@ -115,32 +115,34 @@ Rectangle {
 
  readonly property var videoSources: extraWindows.sources.filter(function(x) { return x.kind !== "map" })
  readonly property var mapSource: extraWindows.sources.filter(function(x) { return x.kind === "map" })[0] || ({ id: "map", kind: "map", name: "Мапа", slot: -1 })
+ // «Зона» sits in the bottom group with the map and the OSD (owner 2026-12-10): a switch, not a stream.
+ readonly property var zoneSource: ({ id: "zone", kind: "zone", name: "Зона", slot: -1 })
 
  component SourceTile: Tile {
   id: sourceTile
   property var source: ({})
-  // The camera lays the zone into the video itself (Uhiles 0.2.14+, owner 2026-12-10): the tile switches that window;
-  // the station's own zone window only when the camera cannot (it opens by itself then) or has no zone.
-  readonly property bool onCamera: source.kind === "zone" && root.hasZone && root.zoneModel.available === true
+  // «Зона» is the camera's own window in the video (Uhiles 0.2.14+, owner 2026-12-10): the ONLY zoom window. The tile
+  // switches it; when the camera cannot show it (older firmware, USB first, …) a click opens the ⚙ that says why.
+  readonly property bool isZone: source.kind === "zone"
+  readonly property bool onCamera: isZone && root.hasZone && root.zoneModel.available === true
   iconKind: root.iconFor(source.kind)
   number: source.number || 0
-  on: onCamera ? root.zoneModel.enabled : source.slot >= 0
-  enabled: onCamera || on || extraWindows.openCount < 3
-  dot: onCamera ? (root.zoneModel.active ? root.green : (on ? root.amber : "transparent")) : root.dotFor(source, source.slot)
-  settings: source.kind !== "map" && (source.kind !== "zone" || onCamera)
-  hint: onCamera
-        ? "Зона у відео — камера вирізає вибране місце з повної роздільності сенсора й кладе вікно в той самий потік (є в записі й трансляції). Правий клік на відео вибирає ціль. Клік — "
-          + (root.zoneModel.enabled ? "сховати" : "показати") + ". ⚙ — збільшення, розмір, кут, поміняти місцями."
+  on: isZone ? onCamera && root.zoneModel.enabled : source.slot >= 0
+  enabled: isZone || on || extraWindows.openCount < 3
+  muted: isZone && !onCamera
+  dot: isZone ? (root.zoneModel.active ? root.green : (on ? root.amber : "transparent")) : root.dotFor(source, source.slot)
+  settings: source.kind !== "map"
+  hint: isZone
+        ? "Зона — збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
+          + (onCamera ? "Клік — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
           + (root.zoneModel.message !== "" ? " " + root.zoneModel.message : "")
-        : source.kind === "zone"
-        ? "Зона — збільшена частина основного відео, без додаткового трафіку. Правий клік на відео вибирає місце, коліщатко у вікні — 2…8×. "
-          + (source.slot >= 0 ? "Клік закриває." : (enabled ? "Клік показує у вікні." : "Вже відкрито три вікна."))
         : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
         + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
                             : (enabled ? "клік показує у вікні." : "вже відкрито три вікна."))
-  onClicked: onCamera ? root.zoneModel.toggle() : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
+  onClicked: isZone ? (onCamera ? root.zoneModel.toggle() : settingsRequested())
+                    : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
   onSettingsRequested: {
-   if (onCamera) {
+   if (isZone) {
     zonePopup.y = Math.max(6, sourceTile.mapToItem(root, 0, 0).y)
     zonePopup.open()
    } else root.openStreamSettings(source)
@@ -215,7 +217,7 @@ Rectangle {
    Text { text: "Зона у відео"; color: root.fg; font.pixelSize: 14; font.bold: true }
    Switch {
     objectName: "zoneEnabled"
-    text: "Вікно зони в кутку відео"
+    text: "Зона увімкнена"
     enabled: root.hasZone && cameraZone.available && !cameraZone.busy
     checked: root.zoneModel.enabled
     onToggled: cameraZone.setEnabled(checked)
@@ -224,7 +226,7 @@ Rectangle {
    Slider {
     id: zoomSlider
     objectName: "zoneZoom"
-    from: 2; to: 8; stepSize: 0.5; snapMode: Slider.SnapAlways
+    from: 2; to: 6; stepSize: 0.5; snapMode: Slider.SnapAlways
     value: root.zoneModel.zoom
     enabled: zonePopup.can
     Layout.fillWidth: true
@@ -234,7 +236,7 @@ Rectangle {
    Slider {
     id: zoneSize
     objectName: "zoneSize"
-    from: 15; to: 50; stepSize: 5; snapMode: Slider.SnapAlways
+    from: 20; to: 50; stepSize: 5; snapMode: Slider.SnapAlways
     value: root.zoneModel.size
     enabled: zonePopup.can
     Layout.fillWidth: true
@@ -257,8 +259,7 @@ Rectangle {
     }
    }
    Text {
-    text: root.zoneModel.place === "free" ? "Вікно стоїть там, куди його перетягнули. Перетягнути — «Розставити OSD»."
-                                          : "Або перетягніть вікно, коли розставляєте OSD."
+    text: "Вікно стоїть у цьому куті впритул до країв відео. Або перетягніть його в інший кут, коли розставляєте OSD."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Button {
@@ -282,7 +283,7 @@ Rectangle {
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    text: "Ціль — правий клік на відео, станція веде її сама. Камера сама відсуває вікно, щоб воно не закривало ціль."
+    text: "Вікно є лише з ціллю: правий клік на відео — ціль, станція веде її сама; ціль зникла, правий клік на вікні або Esc — вікно закривається. Колесо над вікном — збільшення. Вікно саме не рухається."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -359,6 +360,7 @@ Rectangle {
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
+  SourceTile { objectName: "sideZone"; source: root.zoneSource }
   // OSD: shown or hidden (O); ⚙ — all the OSD settings.
   Tile {
    objectName: "sideOsd"

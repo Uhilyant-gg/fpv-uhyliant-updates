@@ -378,3 +378,38 @@ def test_never_found_inside_the_cameras_own_zone_window():
     for _ in range(zt.FIND_EVERY + 1):
         tracker.update(_view(ground, 610, 600))
     assert not tracker.lost
+
+
+def test_target_passing_under_the_cameras_window_goes_on_and_comes_out():
+    """The camera's zone window stays where the pilot put it (owner 2026-12-10): the target may pass under it. There
+    it is hidden, so the zone's middle goes on as it moved and is matched again once out (never lost meanwhile)."""
+    ground = _ground()
+    tracker = zt.ZoneTracker()
+    tracker.mask = (0.45, 0.0, 0.6, 1.0)  # a strip across the target's way
+    start = (600, 600)
+    gx, gy = start[0] + (0.25 - 0.5) * W, start[1]
+    tracker.aim(0.25, 0.5)
+    tracker.update(_view(ground, *start))
+    hidden = 0
+    for i in range(1, 60):
+        cx = start[0] - 3.0 * i  # the drone goes left: the ground (and the target) moves right in the frame
+        pos = tracker.update(_view(ground, cx, start[1]))
+        truth = _where(gx, gy, cx, start[1])
+        if 0.45 <= truth[0] <= 0.6:
+            hidden += 1
+        assert not tracker.lost, i
+        if truth[0] > 0.66:
+            assert abs(pos[0] - truth[0]) * W < 6, (i, pos, truth)
+    assert hidden > 10
+
+
+def test_a_target_hidden_under_the_window_too_long_is_lost():
+    ground = _ground()
+    tracker = zt.ZoneTracker()
+    tracker.aim(0.5, 0.5)
+    tracker.update(_view(ground, 600, 600))
+    tracker.update(_view(ground, 600, 600))
+    tracker.mask = (0.3, 0.3, 0.7, 0.7)
+    for _ in range(zt.COAST_MAX + 2):
+        tracker.update(_view(ground, 600, 600))
+    assert tracker.lost
