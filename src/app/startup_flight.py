@@ -96,6 +96,9 @@ def build(rt):
                 'jitterMs': details.get('jitterMs', 0),
                 'latencyMs': status.get('latencyMs'),
                 'smoothingMs': details.get('smoothingMs', 0),
+                # What came in: the presets window measures the link by it («радимо» / «канал не витягне»).
+                'kbps': details.get('kbps', 0),
+                'fps': link_monitor.fps,
             }
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.

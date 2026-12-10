@@ -24,11 +24,12 @@ everything shown here (presets, «ЗАРАЗ», the flight bar) stays the pilot'
 
 from __future__ import annotations
 
+import math
 import time
 import zlib
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import video_fec
 from json_store import read_json_dict, write_json_atomic
@@ -55,8 +56,12 @@ FPS_FOR_KBPS = ((200, 10), (400, 15), (4096, 30))
 # loses detail, 2 s gains nothing — a loss heals at once anyway, the station asks for a full frame then);
 # the pilot may set 1920×1080 in a preset by hand.
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
-# (owner's measurements), so the ladder is dense below 2.5 and stops at 6.
-LADDER_KBPS = (100, 512, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
+# (owner's measurements), so the ladder stops at 6.
+# Nine even steps (owner 2026-12-10, «9 для плавності налаштувань»): each one ≈1.67× the one below, from 100 kbit/s to
+# 6 Mbit/s (log-spaced: the picture changes by about as much at every step, the bench's quality grows with log(bitrate));
+# frames by FPS_FOR_KBPS, so 60 only on the top step.
+LADDER_KBPS = (100, 170, 280, 470, 780, 1331, 2253, 3686, 6144)
+LADDER_VERSION = 2  # the station's presets file holds this; an older one gets the new ladder once (dev only)
 # Below this bitrate 30 frames a second look better than 60 (the bench), in the presets and in «Авто».
 FPS_HIGH_FROM_KBPS = 4096
 LOW_LINK_FPS = 30
@@ -106,15 +111,73 @@ def link_pair(values: dict, moved: str) -> dict:
 
 LADDER_NAMES = (
     "Мінімум",
-    "Дуже слабкий канал",
+    "Дуже слабкий",
+    "Слабкий",
     "Ощадливий",
     "Нижче середнього",
     "Середній",
-    "Добрий канал",
+    "Добрий",
     "Високий",
-    "Дуже високий",
     "Максимум",
 )
+
+# «Якість» of a preset: VMAF in motion at 720p from the quality bench (tools/video_bench/REPORT_UA.md, 8 real FPV scenes,
+# x265 as the camera; shared note low-bitrate-100k-bench.md for 100 and 200 kbit/s at max QP 51), each point at the
+# frames FPS_FOR_KBPS gives there (≤30): 100 · 10, 200 · 15, from 512 · 30. Between points by log(bitrate); above the
+# last one with its slope (≈13 a doubling). More frames than the point's cost ≈3.7 per doubling (the bench's 60 vs 30
+# at the same bitrate), fewer give as much back. «Плавність» = how often a new picture comes (5…60 frames, log).
+QUALITY_POINTS = ((100, 34.7), (200, 41.8), (512, 41.4), (1024, 55.5), (2048, 70.0), (3072, 77.7))
+QUALITY_PER_FPS_DOUBLING = 3.7
+
+
+def quality_of(kbps, fps) -> int:
+    """0…100: how clean the picture stays in motion (the bench's VMAF), for the «якість» bar."""
+    kbps = max(MIN_KBPS, int(kbps))
+    points = QUALITY_POINTS
+    if kbps <= points[0][0]:
+        value = points[0][1]
+    else:
+        lo, hi = next(((a, b) for a, b in zip(points, points[1:]) if kbps <= b[0]), (points[-2], points[-1]))
+        span = math.log2(hi[0] / lo[0])
+        value = lo[1] + (hi[1] - lo[1]) * math.log2(kbps / lo[0]) / span
+    ref = min(30, fps_for_kbps(kbps) or 30)
+    value -= QUALITY_PER_FPS_DOUBLING * math.log2(max(1, int(fps)) / ref)
+    return int(round(max(0.0, min(95.0, value))))
+
+
+def smoothness_of(fps) -> int:
+    """0…100: 5 frames a second = 0, 60 = 100 (log): 10 → 28, 15 → 44, 30 → 72, 60 → 100."""
+    fps = max(5, min(FLIGHT_TOP_FPS, int(fps)))
+    return int(round(100 * math.log2(fps / 5) / math.log2(FLIGHT_TOP_FPS / 5)))
+
+
+def compare_hint(preset: dict, below: dict | None, below_key: str) -> str:
+    """The row's hover hint in plain words: what it gives against the preset one step lower."""
+    fps, kbps = int(preset["fps"]), int(preset["bitrateKbps"])
+    hold = round(1000 / fps)
+    if below is None:
+        return (
+            f"Найменше навантаження на канал: тримається навіть на дуже поганому зв’язку, але картинка «мильна», "
+            f"а новий кадр — раз на {hold} мс ({fps} к/с)."
+        )
+    q, q0 = quality_of(kbps, fps), quality_of(below["bitrateKbps"], below["fps"])
+    parts = []
+    if q - q0 >= 3:
+        parts.append(f"чіткіше за {below_key}")
+    elif q0 - q >= 3:
+        parts.append(f"мильніше за {below_key}")
+    else:
+        parts.append(f"так само чітко, як {below_key}")
+    if fps > int(below["fps"]):
+        parts.append(f"плавніше ({below['fps']} → {fps} к/с)")
+    elif fps < int(below["fps"]):
+        parts.append(f"ривкіше ({below['fps']} → {fps} к/с)")
+    head = ", ".join(parts)
+    head = head[0].upper() + head[1:]
+    if kbps > int(below["bitrateKbps"]):
+        more = round(100 * (kbps / int(below["bitrateKbps"]) - 1))
+        return f"{head}, але потрібно на {more} % більше каналу: при втратах картинка сиплеться швидше."
+    return head + "."
 
 
 # «Авто» is a mode of its own, not a choice among the presets (owner, 2026-12-03): the station moves the
@@ -134,7 +197,8 @@ AUTO_DELAY_RANGE = (30, 1000)
 # Where the limits of «Авто» and the station's presets are kept in the presets file: not camera ids.
 STATION_LIMITS = "_autoLimits"
 STATION_SLOTS = "_slots"
-STATION_KEYS = (STATION_LIMITS, STATION_SLOTS)
+STATION_LADDER = "_ladder"  # the version of the station's own ladder the slots were last reset to
+STATION_KEYS = (STATION_LIMITS, STATION_SLOTS, STATION_LADDER)
 REACTIONS = ("slow", "normal", "fast")
 
 
@@ -296,6 +360,83 @@ def why_text(why: int, report: dict) -> str:
     return ", ".join(parts) or "канал гірший"
 
 
+MESSAGE_FADE_MS = 3000  # a good news line goes away by itself (owner 2026-12-10); errors stay until the next action
+
+# What the link carries, from the station's own figures of the last seconds in flight (observe: what came in and how
+# much was lost). Seconds that lost ≥ LOSS_FULL_PCT tell the ceiling (what still came through); clean seconds
+# (< LOSS_CLEAN_PCT) prove at least what they carried. A ceiling below a proven rate = random losses, no ceiling.
+LINK_WINDOW_S = 30.0
+LINK_FRESH_S = 5.0
+LOSS_FULL_PCT = 2.0
+LOSS_CLEAN_PCT = 1.0
+FULL_SECONDS = 2  # this many lossy seconds before a ceiling is believed
+FIT_SHARE = 0.8  # «радимо»: a preset that leaves a fifth of the ceiling spare
+PROVEN_SLACK = 1.15  # with no ceiling: what came in may sit a little under the set bitrate
+
+
+class LinkEstimate:
+    """The link's capacity as the station measured it (no test traffic: the video itself)."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._seconds: list[tuple[float, int, float]] = []
+
+    def add(self, sample: dict):
+        now = self._clock()
+        self._seconds = [s for s in self._seconds if now - s[0] <= LINK_WINDOW_S]
+        if sample.get("lost"):
+            self._seconds.append((now, 0, 100.0))
+            return
+        kbps = int(sample.get("kbps") or 0)
+        if kbps > 0:
+            self._seconds.append((now, kbps, float(sample.get("lossPct") or 0)))
+
+    def state(self) -> dict:
+        """{"ceiling": kbps or 0, "proven": kbps or 0, "lossPct", "fresh"}."""
+        now = self._clock()
+        recent = [s for s in self._seconds if now - s[0] <= LINK_WINDOW_S]
+        fresh = bool(recent) and now - recent[-1][0] <= LINK_FRESH_S
+        if not fresh:
+            return {"fresh": False, "ceiling": 0, "proven": 0, "lossPct": 0.0}
+        clean = [k for _, k, loss in recent if k and loss < LOSS_CLEAN_PCT]
+        full = sorted(k for _, k, loss in recent if k and loss >= LOSS_FULL_PCT)
+        proven = max(clean, default=0)
+        ceiling = full[len(full) // 2] if len(full) >= FULL_SECONDS else 0
+        if ceiling and proven > ceiling:
+            ceiling = 0  # the link carried more without losses: these were random, not a full link
+        return {"fresh": True, "ceiling": ceiling, "proven": proven, "lossPct": recent[-1][2]}
+
+
+def link_marks(slots: dict, link: dict) -> tuple[set, str]:
+    """The presets the link cannot carry now and the best one that fits («радимо»), by the station's measurement.
+    Never switches anything (owner: the pilot's choice stays)."""
+    if not link.get("fresh"):
+        return set(), ""
+    ceiling, proven = link.get("ceiling") or 0, link.get("proven") or 0
+    if ceiling:
+        over = {k for k, p in slots.items() if p["bitrateKbps"] > ceiling}
+        fits = [k for k, p in slots.items() if p["bitrateKbps"] <= ceiling * FIT_SHARE]
+    elif proven:
+        over = set()
+        fits = [k for k, p in slots.items() if p["bitrateKbps"] <= proven * PROVEN_SLACK]
+    else:
+        return set(), ""
+    best = max(fits, key=lambda k: (slots[k]["bitrateKbps"], slots[k]["fps"]), default="")
+    return over, best
+
+
+def link_text(link: dict) -> str:
+    """«канал тягне ~3 Мбіт/с, втрат 0 %» / «канал пропускає щонайменше …» / "" before any figure."""
+    if not link.get("fresh"):
+        return ""
+    loss = f"втрат {float(link.get('lossPct') or 0):g} %".replace(".", ",")
+    if link.get("ceiling"):
+        return f"канал тягне ~{_rate_text(link['ceiling'])}, {loss}"
+    if link.get("proven"):
+        return f"канал пропускає щонайменше {_rate_text(link['proven'])}, {loss}"
+    return loss
+
+
 class VideoPresetStore:
     def __init__(self, path: Path):
         self.path = path
@@ -324,6 +465,11 @@ class VideoPresetsRuntime(QObject):
         self._message = ""
         self._ok = True
         self._report: dict = {}  # the link's last second (observe), for the words of «Авто»'s reason
+        self._link = LinkEstimate(self._clock)
+        self._fade = QTimer(self)
+        self._fade.setSingleShot(True)
+        self._fade.setInterval(MESSAGE_FADE_MS)
+        self._fade.timeout.connect(self._fade_now)
         self._pending = None  # {"number", "text", "at"}: a choice the camera has not shown yet
         self._seen = None  # what the camera held at the last look (changed is emitted only on a change)
         if hasattr(devices, "changed"):
@@ -347,8 +493,11 @@ class VideoPresetsRuntime(QObject):
         """The station's presets (key -> preset). Its own ladder follows the present one (1280×720 since 2.0.38);
         the pilot's presets stay as they are."""
         slots = self._data.get(STATION_SLOTS)
-        if not isinstance(slots, dict):
+        if not isinstance(slots, dict) or self._data.get(STATION_LADDER) != LADDER_VERSION:
+            # No slots yet, or slots of an older ladder: the station's new defaults for everyone (dev only, no
+            # migration: owner 2026-12-10, nine even steps).
             slots = self._data[STATION_SLOTS] = {k: dict(v) for k, v in DEFAULTS.items()}
+            self._data[STATION_LADDER] = LADDER_VERSION
         for key, preset in list(slots.items()):
             if isinstance(preset, dict) and preset.get("auto") and key in DEFAULTS:
                 slots[key] = dict(DEFAULTS[key])
@@ -466,11 +615,77 @@ class VideoPresetsRuntime(QObject):
 
     @Property("QVariantList", notify=changed)
     def slots(self):
-        rows = []
+        """The nine presets with what the window shows of each: «якість» and «плавність» (the bench), a hint against
+        the step below, «канал не витягне» / «радимо» (the station's measurement), and for the chosen one what comes in."""
+        filled = {k: p for k in KEYS if (p := self._preset(k)) is not None}
+        over, best = link_marks(filled, self._link.state())
+        active = self.activeKey if not self.auto else ""
+        rows, below, below_key = [], None, ""
         for key in KEYS:
-            preset = self._preset(key)
-            rows.append({"key": key, "empty": preset is None, **(preset or {})})
+            preset = filled.get(key)
+            row = {"key": key, "empty": preset is None, **(preset or {})}
+            if preset:
+                row.update(
+                    quality=quality_of(preset["bitrateKbps"], preset["fps"]),
+                    smooth=smoothness_of(preset["fps"]),
+                    hint=compare_hint(preset, below, below_key),
+                    fit="over" if key in over else "best" if key == best else "",
+                    real=self._real_line() if key == active else "",
+                )
+                below, below_key = preset, key
+            rows.append(row)
         return rows
+
+    def _real_line(self) -> str:
+        """«надходить 1,9 Мбіт/с · 30 к/с»: what really comes from the camera (the station's count; the frames the
+        camera delivers when its agent reads them)."""
+        if not self._link.state()["fresh"]:
+            return ""
+        kbps = int(self._report.get("kbps") or 0)
+        video = self._video()
+        fps = video.get("realFps")
+        if fps is None:
+            fps = self._report.get("fps")
+        parts = [f"{mbps(kbps)} Мбіт/с" if kbps >= 1024 else f"{kbps} кбіт/с"] if kbps else []
+        if fps:
+            parts.append(f"{round(float(fps))} к/с")
+        return "надходить " + " · ".join(parts) if parts else ""
+
+    @Property("QVariantMap", notify=changed)
+    def autoCard(self):
+        """The «Авто» card: {on, head, why, limits, link}. «Авто → 2 Мбіт/с · 30 к/с» and why: the camera's own reason
+        and the station's figures of the link."""
+        link = link_text(self._link.state())
+        limits = self._limits()
+        span = f"{_rate_text(limits['minKbps'])} … {_rate_text(limits['maxKbps'])} · пінг ≤ {limits['maxDelayMs']} мс"
+        out = {"on": self.auto, "limits": span, "link": link, "head": "", "why": ""}
+        if not self._device_id():
+            out["head"] = "Камеру не вибрано"
+            return out
+        if not self.auto:
+            key = self.activeKey
+            preset = self._preset(key) if key else None
+            out["head"] = "Авто вимкнено"
+            out["why"] = (
+                f"зараз пресет {key} «{preset['name']}»" if preset else "увімкніть — камера сама підбере бітрейт"
+            )
+            return out
+        video = self._video()
+        if video.get("number") != NUMBER_AUTO or not video.get("bitrateKbps"):
+            out["head"] = "Авто → чекаю відповіді камери"
+            out["why"] = link
+            return out
+        out["head"] = "Авто → " + self._brief(video)
+        template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
+        reason = template.format(why=why_text(int(video.get("why") or 0), self._report))
+        out["why"] = ", ".join(x for x in (reason if reason != AUTO_REASONS[1] else "", link) if x)
+        return out
+
+    @Property("QVariantMap", notify=changed)
+    def linkNow(self):
+        """The station's measurement of the link for the window: {fresh, text}."""
+        state = self._link.state()
+        return {"fresh": state["fresh"], "text": link_text(state)}
 
     @Property(str, notify=changed)
     def activeKey(self):
@@ -598,9 +813,11 @@ class VideoPresetsRuntime(QObject):
         """Once a second in flight: how the link behaves (only the station sees it). The figures go to the camera with
         the status requests; «Авто» on the camera decides by them."""
         self._report = dict(sample)
+        self._link.add(self._report)
         setter = getattr(self._agent, "set_video_report", None)
         if callable(setter):
             setter(self._report)
+        self.changed.emit()
 
     def _on(self, channel, action):
         """A slot for one stream of the flight bar: only the camera's own (0) has presets."""
@@ -647,7 +864,16 @@ class VideoPresetsRuntime(QObject):
     # --- actions ---------------------------------------------------------------
     def _say(self, text, ok):
         self._message, self._ok = text, ok
+        if ok and text:
+            self._fade.start()
+        else:
+            self._fade.stop()
         self.changed.emit()
+
+    def _fade_now(self):
+        if self._ok and self._message:
+            self._message = ""
+            self.changed.emit()
 
     def _ready(self) -> bool:
         """The camera can take a preset by its number: its agent answers and keeps the presets (Uhiles)."""
@@ -902,6 +1128,7 @@ class VideoPresetsRuntime(QObject):
     def rebuildLadder(self):
         """Back to the station's own presets (edited ones are replaced too)."""
         self._data[STATION_SLOTS] = {k: dict(v) for k, v in build_ladder().items()}
+        self._data[STATION_LADDER] = LADDER_VERSION
         self._store.save(self._data)
         self._push_table()
         self._say("Стандартні пресети відновлено", True)
