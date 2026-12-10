@@ -1149,10 +1149,8 @@ def run_ours(t, host):
     run_ours_fc_scan(t, host, shell, login)
     run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
     with shell(host, *login) as session:
-        _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
         answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
-    t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
     t.check("ID лишився", t.admin.state()["cameraId"] == DEVICE_ID)
     lines = {line["name"]: line for line in camera_guard.check_report(answers)}
     t.check(
@@ -1449,6 +1447,7 @@ def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
     """12в. A power-on with «Авто» chosen and Waybeam holding 6 Mbit/s · 5 frames (owner's drone 2026-12-10, 13:18: no
     picture for minutes): «Авто» starts at a pair of the bitrate/frames table, the station's target goes to the camera
     as soon as it answers, and a whole full frame reaches the station's relay within 5 s of the camera answering."""
+    import camera_outgoing
     import camera_setup
     import rtp_relay
     import video_presets
@@ -1468,6 +1467,10 @@ def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
     gate = rtp_relay.FrameGate("h265")
     gate.join(time.monotonic())  # the player opens: a whole full frame is wanted
     whole_key, asked = None, 0.0
+    with shell(host, *login) as session:
+        _, after = session.run(camera_outgoing.READ_COMMAND)
+    # 12а: the camera forgot the station's address at power-off (S01uhforget); the station writes it below.
+    t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
     try:
         written = camera_setup.configure_push(host, own_ip, port, [login], lambda h, u, p: shell(h, u, p))
         t.check("адресу відео записано одразу, як камера відповіла", written.get("state") == "configured", written)

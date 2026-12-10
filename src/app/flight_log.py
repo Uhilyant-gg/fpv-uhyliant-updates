@@ -330,6 +330,7 @@ def prune(root: Path, keep: int = KEEP_FLIGHTS):
 class BlackBoxRuntime(QObject):
     changed = Signal()
     finished = Signal()
+    _flightsRead = Signal(object)  # the journal's list, read in a thread, handed to the GUI thread
 
     def __init__(
         self,
@@ -375,6 +376,22 @@ class BlackBoxRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
+        self._flightsRead.connect(self._flights_read)
+
+    @Slot(object)
+    def _flights_read(self, flights):
+        self._flights = list(flights)
+        self.changed.emit()
+
+    def _read_flights_later(self):
+        """«Вийти»: every flight's JSON is read in a thread (1.2 s on the GUI thread with many flights, 2026-12-10)."""
+        root, today = Path(self.folder), self._now().date()
+        if not self._run_async:
+            self._flights = list_flights(root, today)
+            return
+        threading.Thread(
+            target=lambda: self._flightsRead.emit(list_flights(root, today)), name="flights-list", daemon=True
+        ).start()
 
     # --- what QML shows -------------------------------------------------------
     @Property(bool, notify=changed)
@@ -644,7 +661,7 @@ class BlackBoxRuntime(QObject):
         if summary and recorded:
             summary["recorder"] = recorded
         self._summary = summary
-        self._flights = list_flights(Path(self.folder), self._now().date())
+        self._read_flights_later()
         self.changed.emit()
         if summary and summary.get("durationS", 0) >= SHORT_FLIGHT_S:
             self.finished.emit()
