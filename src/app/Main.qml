@@ -417,7 +417,6 @@ ApplicationWindow {
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
-            flightOkNotice.close();
         } else {
             preflightCheck.stop();
         }
@@ -2111,26 +2110,14 @@ ApplicationWindow {
             }
         }
     }
-    // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7): a flight without problems gets no window, only
-    // a 5-second notice; otherwise the coloured verdict, one line per real cause, four numbers (flight_verdict.py).
+    // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7; 2026-12-11: after EVERY flight): the coloured
+    // verdict (green «✓ Політ без проблем» with no cause lines), one line per real cause, four numbers
+    // (flight_verdict.py). blackBox says «finished» only for a flight of ≥ SHORT_FLIGHT_S (flight_log.py).
     Connections {
         target: blackBox
         function onFinished() {
-            if ((blackBox.lastVerdict.level || "") === "ok") {
-                flightOkNotice.open();
-                flightOkTimer.restart();
-            } else {
-                flightSummaryPopup.open();
-            }
+            flightSummaryPopup.open();
         }
-    }
-    FlightOkNotice {
-        id: flightOkNotice
-    }
-    Timer {
-        id: flightOkTimer
-        interval: 5000
-        onTriggered: flightOkNotice.close()
     }
     FlightSummaryPopup {
         id: flightSummaryPopup

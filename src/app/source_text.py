@@ -67,7 +67,6 @@ MAIN_QML_FILES = (
     'FlightLogsPopup.qml',
     'QuitConfirm.qml',
     'LostConfirmDialog.qml',
-    'FlightOkNotice.qml',
     'FlightSummaryPopup.qml',
     'HardwareSheet.qml',
     'VideoDelayPopup.qml',
