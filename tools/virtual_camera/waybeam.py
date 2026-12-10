@@ -42,6 +42,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import socket
 import threading
 import time
 import urllib.parse
@@ -450,6 +451,8 @@ ZONE_FRAME = (1280, 720)  # the main picture Waybeam encodes
 ZONE_INPUT = (2592, 1458)  # the IMX335's 16:9 field the camera crops the zone from (VPE input)
 ZONE_PLACES = ("tr", "tl", "br", "bl")
 ZONE_LIMITS = {"size": (20, 50), "zoom": (20, 60), "wx": (0, 1000), "wy": (0, 1000), "roi": (-12, 0)}
+ZONE_UDP = ("127.0.0.1", 5771)  # uh_zone's fast path: the agent's type 6, one query text per datagram
+ZONE_LOG = 600  # targets remembered with their arrival time (the e2e measures the rate and the lag)
 
 
 def zone_corner(wx: int, wy: int, size: int) -> str:
@@ -491,6 +494,7 @@ class Zone:
         }
         self.target = None  # (x, y, vx, vy) in 0..10000 of the main picture
         self.targets = 0  # targets taken since the start (the e2e counts them)
+        self.arrivals: list = []  # [wall-clock time, "udp" | "http", x, y] of the newest ZONE_LOG targets
         self.fail = ""  # console: the reason it refuses now
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
@@ -511,7 +515,12 @@ class Zone:
         text = "".join(f"{k}={int(v) if isinstance(v, bool) else v}\n" for k, v in s.items())
         self.path.write_text(text, encoding="utf-8")
 
-    def apply(self, query: str) -> tuple[int, dict]:
+    def log(self) -> list:
+        with self._lock:
+            return list(self.arrivals)
+
+    def apply(self, query: str, via: str = "http") -> tuple[int, dict]:
+        at = time.time()
         with self._lock:
             new = dict(self.settings)
             target = list(self.target) if self.target else [5000, 5000, 0, 0]
@@ -545,6 +554,7 @@ class Zone:
             elif aimed:
                 self.target = tuple(target)
                 self.targets += 1
+                self.arrivals = (self.arrivals + [[at, via, target[0], target[1]]])[-ZONE_LOG:]
         return 200, self.status()
 
     def _usb(self) -> dict:
@@ -745,6 +755,42 @@ def handler(camera):
             return self._send(404, {"ok": False, "error": "not found"})
 
     return Waybeam
+
+
+class ZoneUdp:
+    """uh_zone.c's UDP thread: the agent's type 6 passed on as the same query text, one per datagram, from the camera
+    itself only (127.0.0.1:5771). A port already taken (a second virtual camera on this PC) = none, as on an image
+    without it: the station then keeps the bridge."""
+
+    def __init__(self, zone: Zone, addr=ZONE_UDP):
+        self.zone = zone
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind(addr)
+        except OSError:
+            self.sock.close()
+            self.sock = None
+            return
+        self.sock.settimeout(0.2)
+        self._stop = threading.Event()
+        threading.Thread(target=self._run, name="uh-zone-udp", daemon=True).start()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                data, peer = self.sock.recvfrom(200)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if peer[0] != "127.0.0.1":
+                continue
+            self.zone.apply(data.decode("ascii", "replace").strip(), via="udp")
+
+    def close(self):
+        if self.sock is not None:
+            self._stop.set()
+            self.sock.close()
 
 
 def serve(camera, host="127.0.0.1", port=80) -> ThreadingHTTPServer:
