@@ -154,6 +154,23 @@
   else set in ONE open (calm camera, once per PORT a boot). While the agent answers the SSH reader never logs in (data
   wait for the agent; camera_agent puts the port in when its report says calm; «once» only after a camera restart).
   fc-link's reader command is in camera_journal. Virtual camera still acts as an older image (no uh-uart-boot).
+- REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
+  kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
+  released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps
+  stuck: live fps changes never touch the sensor). Firmware PR fpv-uhyliant-firmware#35 → image v0.2.15 (to pin): the
+  sensor always starts at its mode's most; uh_fps watcher (1 s) kicks the sensor back (MI_SNR_SetFps) and sizes the intra
+  refresh to the frames really delivered (≥6 frames a wave), /tmp/uhfps. Agent: reads /proc/mi_modules (mi_venc0 Fps_1s,
+  mi_sensor0 fps) + /tmp/uhfps, line «uh_fps real×10 sensor want reason fixes» after the /metrics lines (no protocol
+  change); 3 s low → reason: sensor-fixing / sensor-stuck / encoder (the agent re-binds video0.fps want−1→want live,
+  ≤2 per rate). Owner 2026-12-10: a preset change and «Авто» left the sensor at 5 (live video0.fps only re-binds
+  VPE→VENC), so on an image without the watcher the agent kicks the sensor itself: isp.sensorBin set to a /tmp link to
+  the same bin (Waybeam reloads the ISP bin live and calls MI_SNR_SetFps(pad, mode max)), then the old value back
+  (≤3 per rate, 15 s apart; the bin from sensor_<name>_mipi in /proc/modules when isp.sensorBin is empty). Never a
+  Waybeam restart. Test day: the kick on the SSC30KQ, whether «Картинка»/«Ніч» survive the bin reload. Station: camera_agent «fps» (realFps…), «Обладнання» → «Кам 1»
+  amber «камера: 5 к/с замість 30» + reason, the bar's preset label and the camera's health line show the real frames.
+  Virtual camera: console `сенсор повільно 5`, e2e step. Test day: Fps_1s/fps columns on the SSC30KQ, the kick, IR rows at
+  10 fps. Changelog line: «Станція показує, скільки кадрів камера дає насправді, і чому менше; прошивка Uhiles 0.2.15
+  завжди запускає сенсор на повній частоті й сама повертає її.»
 - SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
   the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
   up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its
@@ -409,6 +426,22 @@
   (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
   1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
   Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
+- «ЗОНА» НА КАМЕРІ (owner 2026-12-10; NOT released, NOT verified on hardware): the camera crops the zone from the
+  sensor (IMX335 field 2592 px) with VPE port1 and lays it as a window INTO the main video before encoding (MI_RGN
+  handle 8, RGB565; encoder ROI index 7, QP −6): one stream, the zone is in the recording and the broadcast. Firmware
+  PR fpv-uhyliant-firmware#33 (uh_zone, GET /api/v1/zone + UDP 127.0.0.1:5771 for the agent's fast path later; image
+  v0.2.14, to pin). Station camera_zone.CameraZone (cameraZone): polls /api/v1/zone, the «Зона» tile switches the
+  camera's window, its ⚙ = zonePopup (on/off, ×2–8, size 15–50 %, corners; dragged in «Розставити OSD»:
+  CameraZoneFrame → place=free; «Поміняти місцями» = the zone full screen, capped at the sensor's own detail ≈2×);
+  zone_tracker follows the right-clicked ground and the target goes with its speed (≤5×/s through the agent's
+  bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
+  USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
+  (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
+  window (mask). e2e 10d++++. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
+  after the 2.1.4 fixes) and the firmware pin. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
+  Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
+  вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
+  «Зона».»
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
@@ -575,15 +608,25 @@
   Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
   with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
   proposed (not built) Opus DTX in the firmware's apply.py (OPUS_SET_DTX 4016 → ≈1–2 kbit/s, no Waybeam restart).
-- VIDEO OVER «WIREGUARD» (owner's drone 2026-12-10, 2.1.3 + Uhiles 0.2.12: «відео так і не з’явилось»; NOT released):
+- VIDEO OVER «WIREGUARD» (owner's drone 2026-12-10, 2.1.3 + Uhiles 0.2.12: «відео так і не з’явилось»; firmware fix released in 2.1.4, NOT verified on hardware):
   NOT hairpin NAT and NOT MTU (pings 64…1450 B through the tunnel pass). Waybeam kept a CONNECTED UDP socket and the
   station points it at the tunnel live: Linux keeps the source address of the first connect() (the camera's LAN), the
   hub drops a packet whose source is not the camera's tunnel address. Firmware PR fpv-uhyliant-firmware#31 → image
-  v0.2.13 (not tagged): outgoing.connectedUdp false + maxPayloadSize 1360 (whole in wg0's 1420, the agent's spares too;
+  v0.2.13 (in 2.1.4): outgoing.connectedUdp false + maxPayloadSize 1360 (whole in wg0's 1420, the agent's spares too;
   waybeam-image.conf), uhwg tries the PC's LAN address first when it answers ARP on the camera's own network. Station:
   the virtual camera models connectedUdp/maxPayloadSize; e2e 10г-WG (wg_video.py) = a REAL tunnel in a network
   namespace (sudo, wireguard-tools): LAN → tunnel live, whole packets at 1420, still video at MTU 1280, old Waybeam = 0.
-  To do with the release: pin v0.2.13. Test day: the WireGuard type on the SSC30KQ, /proc/net/udp, `uhwg status`.
+  Test day: the WireGuard type on the SSC30KQ, /proc/net/udp, `uhwg status`.
+- «ЧІТКІСТЬ ВІДЕО» У ТЕМРЯВІ («Тести 2.1.3» пункт 17, «черв’яки» на стіні в темряві; NOT released, NOT verified on
+  hardware): at a gain of ≈85× the sharpening (CAS) doubled the sensor noise (changed pixels off/on: 0.2/1.0 % at
+  100 kbit/s, 11.6/17.6 % at 2, 18.9/37.5 % at 4 Mbit/s). camera_gain.py reads the active Uhiles camera's gain from
+  Waybeam's /api/v1/ae through the agent (camera_agent.encoder_text, ≤600 B, every 5 s; 404/501 = asked again in
+  5 min): sharpening whole up to 8×, none from 64×, log-even between (PictureEffect cas = strength, picture.frag
+  scales the CAS weight; the enlarging stays); a line under the switch says why. The switches (4, Basic style: on =
+  palette.dark = our grey) are accent-coloured when on. Zoom 1,5× → 1×: NOT the switch (repro on a real
+  VideoOutput keeps 1,5×); the owner's remote has «Зум» on channel 16 learnt 1462…2012, an idle 1500 = 1,48×: most likely the
+  remote set both (not proven); now every knob step ≥5 % is a recorder event «remote-zoom». NOT done blind (test day): a stronger
+  3DNR at high gain (Waybeam's NR3D fields not known), a softer intra refresh at ≤200 kbit/s.
 - SMALL FIXES FROM «ТЕСТИ 2.1.3» (NOT released): «Вийти» closes the flight bar's side sheets (Main.qml closeFlightSheets:
   «Обладнання» stayed open on the home screen); FlightOkNotice's click is a TapHandler (no anchors warning in its Row);
   SSH back-off (camera_setup: after the update's reboot the camera refused ~3 logins a second, «1 fails», several

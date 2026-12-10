@@ -117,6 +117,10 @@ class ExtraWindowsRuntime(QObject):
         if hasattr(workspace, "changed"):
             workspace.changed.connect(self.changed)
         self._camera = getattr(devices, "activeId", "")
+        # The camera shows the zone itself (camera_zone, owner 2026-12-10): a right click only aims it, the
+        # station's own zone window stays closed. A callable → bool, set at start.
+        self.zone_elsewhere = lambda: False
+        self.live = False  # the flight screen shows the windows (restoreSession … suspend)
 
     @staticmethod
     def _empty():
@@ -332,8 +336,14 @@ class ExtraWindowsRuntime(QObject):
         self._write_zone(x=_clamp(x, 0.0, 1.0), y=_clamp(y, 0.0, 1.0))
         self.changed.emit()
         self.zoneAimed.emit(self.zone["x"], self.zone["y"])  # the zone follows the ground there (zone_tracker)
-        index = next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
+        index = self.zoneIndex()
+        if index < 0 and self.zone_elsewhere():
+            return -1  # the camera's own window shows it (in the stream, the recording and the broadcast)
         return index if index >= 0 else self.open(ZONE_ID)
+
+    def zoneIndex(self) -> int:
+        """The zone window's index, -1 when it is closed."""
+        return next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == ZONE_ID), -1)
 
     @Property("QVariantMap", notify=changed)
     def mainZoom(self):
@@ -433,6 +443,7 @@ class ExtraWindowsRuntime(QObject):
     def suspend(self):
         """The windows close for a while (the drone disconnected, another camera, setting up the flight screen):
         the session stays as it was, restoreSession() opens it again."""
+        self.live = False
         for index in range(MAX_WINDOWS):
             if self._slots[index]["open"]:
                 self._runtimes[index].stop()
@@ -462,6 +473,7 @@ class ExtraWindowsRuntime(QObject):
         """The flight screen opens (the drone connected, the station started again): the windows the pilot had open
         last time, where they stood. A place that no longer fits this screen (another display or resolution) goes to
         the nearest free one; no room: all smaller together, then tiled (window_layout), never over each other."""
+        self.live = True
         if self.openCount:
             return 0
         session = self._camera_data().get("session")
@@ -477,6 +489,8 @@ class ExtraWindowsRuntime(QObject):
                     place = (float(item["x"]), float(item["y"]), float(item["w"]))
                 except (KeyError, TypeError, ValueError):
                     continue
+                if item.get("streamId") == ZONE_ID and self.zone_elsewhere():
+                    continue  # the camera's own window shows the zone now
                 index = self._open(str(item.get("streamId", "")), place)
                 if index < 0:
                     continue

@@ -43,6 +43,16 @@ class FakeFcOsd(QObject):
 
 fc_osd = FakeFcOsd()
 engine.rootContext().setContextProperty("fcOsd", fc_osd)
+
+
+class FakeGain(QObject):
+    changed = Signal()
+    note = Property(str, lambda self: "Зараз вимкнено: темно", notify=changed)
+    sharpen = Property(float, lambda self: 0.0, notify=changed)
+
+
+gain = FakeGain()
+engine.rootContext().setContextProperty("cameraGain", gain)
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
@@ -91,9 +101,19 @@ for option in panel.property("elementOptions").toVariant():
 # «Чіткість відео» (owner, 2026-12-06): on by default, a switch here.
 sharpen = item(panel, "videoSharpen")
 assert sharpen is not None and sharpen.property("checked") is True
+# Тести 2.1.3: on and off looked the same (Basic style: on = palette.dark, our theme's grey); on = the accent now.
+from PySide6.QtQml import QQmlExpression
+
+look = QQmlExpression(QQmlEngine.contextForObject(sharpen), sharpen, "String(palette.dark) + ' ' + String(theme.accent)")
+dark, accent = look.evaluate()[0].split()
+assert dark == accent, (dark, accent)
+# In the dark it is held back and says why (camera_gain.py), only while it is on.
+note = item(panel, "videoSharpenNote")
+assert note.property("visible") is True and note.property("text") == "Зараз вимкнено: темно"
 sharpen.setProperty("checked", False); sharpen.toggled.emit()
 app.processEvents()
 assert station.videoSharpen is False
+assert note.property("visible") is False
 panel.findChild(QObject, "osdPresetNew").clicked.emit()
 app.processEvents()
 panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")

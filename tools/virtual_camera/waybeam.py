@@ -43,6 +43,7 @@ import copy
 import json
 import re
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -52,6 +53,10 @@ FLOOR_FILE = "/usr/share/uhyliant/venc-min-kbps"  # our image v0.2.11+ (firmware
 SEEN_FILE = "/tmp/uhvenc-floor"  # our Waybeam fell back to the old floor: the encoder refused a lower rate
 FLOOR_KBPS = 64  # our image's floor
 OLD_FLOOR_KBPS = 1000  # Waybeam's own, every image up to v0.2.10
+# SigmaStar's /proc/mi_modules (the frames really delivered) as the agent reads them: /proc is the host's inside
+# the chroot, so the virtual camera writes them here and the agent's config points there (rootfs.START_STOP).
+MI_DIR = "/tmp/.vcam-mi"
+UHFPS_FILE = "/tmp/uhfps"  # our Waybeam's frame-rate watcher (image v0.2.15+, uh_fps): «sensor N W kicks K»
 START_FLAG = "/tmp/.vcam-waybeam"  # written by the waybeam stand-in at every start: the config is taken again
 _SIZE = re.compile(r"\d{3,4}x\d{3,4}")
 
@@ -204,8 +209,16 @@ class Encoder:
         floor_file: Path | None = None,
         seen_file: Path | None = None,
         start_flag: Path | None = None,
+        mi_dir: Path | None = None,
+        uhfps_file: Path | None = None,
     ):
         self.path = Path(path)
+        self.mi_dir, self.uhfps_file = mi_dir, uhfps_file  # MI_DIR / UHFPS_FILE inside the camera
+        # Console `сенсор повільно 5`: the sensor gives this many frames whatever is set (real SSC30KQ 2026-12-10: 5
+        # after a watchdog reboot while Waybeam's API said 30); the watcher keeps trying (kicks), in vain here.
+        self.sensor_slow = 0
+        self.kicks = 0
+        self._kick_at = 0.0
         self.start_flag = start_flag  # START_FLAG inside the camera: touched when Waybeam starts itself again
         self._lock = threading.Lock()
         self.live = load(self.path)
@@ -239,6 +252,43 @@ class Encoder:
             fps = int((self.live.get("video0") or {}).get("fps") or 30)
         top = int(self.sensor_fps() or 0)
         return min(fps, top) if top > 0 else fps
+
+    def delivered(self) -> tuple[float, int]:
+        """(the encoder's frames a second, the sensor's): what SigmaStar's /proc says, not Waybeam's API."""
+        if self.sensor_slow:
+            return float(self.sensor_slow), self.sensor_slow
+        fps = self.live_fps()
+        top = int(self.sensor_fps() or 0)
+        return float(fps), top or max(fps, 30)  # our image starts the sensor at its mode's most
+
+    def publish_fps(self):
+        """The mi_venc0 / mi_sensor0 lines and the watcher's status, as on the camera (written about once a second)."""
+        if not self.mi_dir:
+            return
+        venc, sensor = self.delivered()
+        want = int(self.sensor_fps() or 0) or max(self.live_fps(), 30)
+        if self.sensor_slow and time.monotonic() - self._kick_at >= 5:
+            self._kick_at = time.monotonic()
+            self.kicks += 1
+        files = {
+            self.mi_dir / "mi_venc" / "mi_venc0": "  ChnId  Width Height  CODEC\n      0   1280    720   H265\n"
+            f"  ChnId  State  Fps_1s  kbps  Fps10s\n      0      1    {venc:.2f}  {self.running_kbps()}    {venc:.2f}\n",
+            self.mi_dir
+            / "mi_sensor"
+            / "mi_sensor0": f"  PadId  bEnable  fps  ResCnt\n      0        1    {sensor}       5\n",
+        }
+        if self.uhfps_file:
+            files[self.uhfps_file] = (
+                f"sensor {sensor} {want} kicks {self.kicks} venc {round(venc)} ir 2 {round(venc)}\n"
+            )
+        for path, text in files.items():
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                part = path.with_name(path.name + ".part")
+                part.write_text(text, encoding="utf-8", newline="\n")
+                part.replace(path)
+            except OSError:
+                pass
 
     def reload(self):
         with self._lock:
@@ -395,6 +445,161 @@ class Pip:
         }
 
 
+ZONE_CONFIG = "/etc/uhzone.conf"
+ZONE_FRAME = (1280, 720)  # the main picture Waybeam encodes
+ZONE_INPUT = (2592, 1458)  # the IMX335's 16:9 field the camera crops the zone from (VPE input)
+ZONE_PLACES = ("tr", "tl", "br", "bl", "free")
+ZONE_FALLBACK = ("usb-priority", "usb-swap", "port1-busy", "port1", "overlay", "debug-osd")
+
+
+class Zone:
+    """Our zone module (uh_zone.c, image v0.2.14+) as the station sees it through the agent: the same keys and
+    answers, settings in /etc/uhzone.conf (the target is never saved), the window's place chosen as the camera does
+    (the pilot's corner, or the corner farthest from the target when it would cover it). The USB picture wins: swapped,
+    it takes the camera's second scaler («usb-swap»); console `зона відмова <код>` makes it refuse with any reason."""
+
+    def __init__(self, path: Path, pip=None):
+        self.path = Path(path)
+        self.pip = pip  # Pip: the USB picture, which has priority
+        self._lock = threading.Lock()
+        self.settings = {
+            "enabled": False,
+            "swap": False,
+            "size": 30,
+            "zoom": 40,
+            "place": "br",
+            "wx": 0,
+            "wy": 0,
+            "roi": -6,
+        }
+        self.target = None  # (x, y, vx, vy) in 0..10000 of the main picture
+        self.targets = 0  # targets taken since the start (the e2e counts them)
+        self.fail = ""  # console: the reason it refuses now
+        try:
+            for line in self.path.read_text(encoding="utf-8").splitlines():
+                key, _, value = line.partition("=")
+                value = value.strip()
+                if key in ("enabled", "swap"):
+                    self.settings[key] = value == "1"
+                elif key == "place" and value in ZONE_PLACES:
+                    self.settings["place"] = value
+                elif key in ("size", "zoom", "wx", "wy", "roi") and value.lstrip("-").isdigit():
+                    self.settings[key] = int(value)
+        except OSError:
+            pass
+
+    def _save(self):
+        s = self.settings
+        text = "".join(f"{k}={int(v) if isinstance(v, bool) else v}\n" for k, v in s.items())
+        self.path.write_text(text, encoding="utf-8")
+
+    def apply(self, query: str) -> tuple[int, dict]:
+        limits = {"size": (15, 50), "zoom": (20, 80), "wx": (0, 1000), "wy": (0, 1000), "roi": (-12, 0)}
+        with self._lock:
+            new = dict(self.settings)
+            target = list(self.target) if self.target else [5000, 5000, 0, 0]
+            aimed = forget = False
+            for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+                number = value.lstrip("-").isdigit()
+                if key == "enabled" and value in ("0", "1"):
+                    new["enabled"] = value == "1"
+                elif key == "swap" and value in ("0", "1", "toggle"):
+                    new["swap"] = (not new["swap"]) if value == "toggle" else value == "1"
+                elif key in limits and number and limits[key][0] <= int(value) <= limits[key][1]:
+                    new[key] = int(value)
+                elif key == "place" and value in ZONE_PLACES:
+                    new["place"] = value
+                elif key in ("x", "y") and value.isdigit() and int(value) <= 10000:
+                    target[0 if key == "x" else 1] = int(value)
+                    aimed = True
+                elif key in ("vx", "vy") and number and abs(int(value)) <= 40000:
+                    target[2 if key == "vx" else 3] = int(value)
+                    aimed = True
+                elif key == "off" and value == "1":
+                    forget = True
+                else:
+                    return 400, {"ok": False, "error": f"bad {key}"}
+            if new != self.settings:
+                self.settings = new
+                self._save()
+            if forget:
+                self.target = None
+            elif aimed:
+                self.target = tuple(target)
+                self.targets += 1
+        return 200, self.status()
+
+    def _usb(self) -> dict:
+        st = self.pip.status() if self.pip is not None else {}
+        return {"active": bool(st.get("active")), "swap": bool(st.get("swap"))}
+
+    def status(self) -> dict:
+        fw, fh = ZONE_FRAME
+        iw, ih = ZONE_INPUT
+        with self._lock:
+            s = dict(self.settings)
+            target = self.target
+            fail = self.fail
+        usb = self._usb()
+        error = ""
+        if s["enabled"]:
+            if fail:
+                error = fail
+            elif usb["active"] and usb["swap"]:
+                error = "usb-swap"
+            elif target is None:
+                error = "no-target"
+        active = bool(s["enabled"] and not error)
+        ww = fw * s["size"] // 100 // 16 * 16
+        wh = ww * fh // fw // 2 * 2
+        mx, my = 16, 20
+        corners = {
+            "tl": (mx, my),
+            "tr": (fw - ww - mx, my),
+            "bl": (mx, fh - wh - my),
+            "br": (fw - ww - mx, fh - wh - my),
+        }
+        if s["place"] == "free":
+            spot = (min(fw - ww, fw * s["wx"] // 1000) // 16 * 16, min(fh - wh, fh * s["wy"] // 1000) // 2 * 2)
+        else:
+            spot = corners[s["place"]]
+        if target is not None:
+            tx, ty, margin = target[0] * fw // 10000, target[1] * fh // 10000, fw * 4 // 100
+
+            def covers(p):
+                return p[0] - margin <= tx <= p[0] + ww + margin and p[1] - margin <= ty <= p[1] + wh + margin
+
+            if covers(spot):
+                clear = [p for p in corners.values() if not covers(p)]
+                if clear:
+                    spot = max(clear, key=lambda p: (p[0] + ww / 2 - tx) ** 2 + (p[1] + wh / 2 - ty) ** 2)
+        native = iw * 10 // ww if ww else 0
+        zoom_now = min(s["zoom"], iw * 10 // fw) if s["swap"] else s["zoom"]
+        crop = [0, 0, 0, 0]
+        if target is not None:
+            cw, ch = iw * 10 // zoom_now // 2 * 2, ih * 10 // zoom_now // 2 * 2
+            cx = min(max(target[0] * iw // 10000 - cw // 2, 0), iw - cw)
+            cy = min(max(target[1] * ih // 10000 - ch // 2, 0), ih - ch)
+            crop = [cx // 2 * 2, cy // 2 * 2, cw, ch]
+        return {
+            "ok": True,
+            **s,
+            "active": active,
+            "target": target is not None,
+            "usb": bool(usb["active"] and not usb["swap"]),
+            "fps": 30.0 if active else 0.0,
+            "cpu": 6.5 if active else 0.0,
+            "win": [spot[0], spot[1], ww, wh] if active else [0, 0, 0, 0],
+            "frame": [fw, fh],
+            "in": [iw, ih],
+            "native": native,
+            "zoomNow": zoom_now,
+            "crop": crop,
+            "fmt": "rgb565",
+            "error": error,
+        }
+
+
 PICTURE_CONFIG = "/etc/uhpicture.conf"
 FLICKER_CONFIG = "/etc/uhflicker.conf"
 PICTURE_LEVELS = {"brightness": 100, "contrast": 100, "saturation": 127}
@@ -523,6 +728,8 @@ def handler(camera):
                 return self._send(200, intra_status(encoder.snapshot()))
             if path == "/api/v1/pip" and camera.pip is not None:
                 return self._send(*camera.pip.apply(query))
+            if path == "/api/v1/zone" and getattr(camera, "zone", None) is not None:
+                return self._send(*camera.zone.apply(query))
             if path == "/api/v1/picture" and camera.picture is not None:
                 return self._send(*camera.picture.apply(query))
             if path == "/api/v1/flicker" and camera.picture is not None:

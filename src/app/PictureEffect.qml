@@ -24,7 +24,10 @@ ShaderEffect {
  // «Чіткість відео» (owner, 2026-12-06; the quality bench: +1.5…2.5 VMAF on 720p video): a contrast-adaptive
  // sharpening of the whole picture on the graphics card, on by default, a switch in the OSD settings. It
  // sharpens flat detail more than strong edges, so no halos; the pilot's own «Різкість» adds on top.
- property real cas: (typeof station !== "undefined" && station && station.videoSharpen === true) ? 1 : 0
+ // Its strength follows the camera's gain (Тести 2.1.3: in the dark it doubled the sensor's noise, «черв’яки»):
+ // cameraGain.sharpen 1 … 0; above 0 the enlarging (Catmull-Rom) stays even when nothing is sharpened.
+ property real cas: (typeof station !== "undefined" && station && station.videoSharpen === true)
+                    ? Math.max(0.001, (typeof cameraGain !== "undefined" && cameraGain) ? cameraGain.sharpen : 1) : 0
  // The layer's own size (VideoZoom.layerSize): smaller than the item while the shader enlarges the video.
  property size sourceSize: Qt.size(width, height)
  property vector2d srcTexel: Qt.vector2d(1 / Math.max(sourceSize.width, 1), 1 / Math.max(sourceSize.height, 1))
