@@ -718,6 +718,8 @@ class CameraAdd(QObject):
         if self._prepare.busy_with(self._id) or self._reflash.busy(self._id):
             return
         self._note_state()
+        if self._phase == "reboot" and self._flashed and self._follow_record():
+            return
         if self._phase == "reboot" and self._flashed and self._should_refind():
             self._look("refind", "")
         if self._phase == "check":
@@ -825,6 +827,20 @@ class CameraAdd(QObject):
             return
         self._claim_host, self._claim_why, self._copied = host, "claim", False
         self._set("claim")
+
+    def _follow_record(self) -> bool:
+        """The camera answered at another of its addresses meanwhile: the search recognised it by its id there (Uhiles:
+        its own id read with the station's key) and moved this record (owner's camera after «Оновити», 2026-12-10:
+        a new DHCP address, the record moved, the window kept searching). The window takes that address and
+        «Підготовка» goes on there at once."""
+        host = str(self._item().get("host") or "")
+        if not host or host == self._host:
+            return False
+        self._host = self._found_host = host
+        self._refound = True
+        self._prepare.drive(self._id)
+        self.changed.emit()
+        return True
 
     def _should_refind(self) -> bool:
         if self._refind is None or self._looking or not self._token():

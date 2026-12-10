@@ -529,6 +529,28 @@ def test_an_update_writes_its_timeline_with_the_seconds_of_each_step(tmp_path):
     assert len(line.splitlines()) == 1
 
 
+def test_an_update_follows_the_camera_to_its_new_address_and_finishes_without_a_search():
+    """Owner's camera 2026-12-10: after «Оновити» it took a new DHCP address, the search recognised it by its id and moved
+    the record, but the window kept «Шукаю камеру…» for minutes. Now it takes the record's new address at once."""
+    looks = []
+    add, devices, prepare, reflash, now = make_update()
+    add._refind = lambda did, token, cancel: looks.append(did) or {}
+    add.update("c1")
+    add.confirm()
+    reflash.finish(state="done", text="Камеру прошито")
+    prepare.say("c1", "offline")
+    now[0] = camera_add.REFIND_AFTER_S + 60
+    devices.items[0]["host"] = "192.168.1.77"  # the search moved the record (its id read with the station's key)
+    add.tick()
+    assert add.phase == "reboot" and add.host == "192.168.1.77" and looks == []
+    assert "192.168.1.77" in add.text and prepare.driven[-1] == "c1"
+    prepare.progress.emit("c1", "checked")
+    assert add.phase == "prepare"
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "done"
+
+
 def test_update_never_starts_while_the_drone_may_fly():
     add, devices, prepare, reflash, now = make_update(armed=True)
     add.update("c1")
