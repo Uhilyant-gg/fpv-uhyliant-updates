@@ -74,7 +74,11 @@ def all_named(name):
 
 rows = all_named('videoPresetEdit')
 assert len(rows) == 9, len(rows)
-assert all_named('videoPresetsNow0'), '«ЗАРАЗ»: a row for Кам 1'
+assert not all_named('videoPresetsNow0'), 'no «ЗАРАЗ» block any more (owner 2026-12-10)'
+assert all_named('videoPresetsAutoCard'), 'AUTO: a big card on top'
+assert all_named('videoPresetsAutoHead')[0].property('text') == 'Авто вимкнено'
+assert len(all_named('videoPresetQuality')) == 9 and len(all_named('videoPresetSmooth')) == 9, 'a bar each'
+assert all_named('videoPresetsMenu'), 'one ⚙ in the header'
 assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelaySlider')) == 1, 'AUTO: the limits as sliders'
 all_named('autoReaction_fast')[0].clicked.emit()
 app.processEvents()
@@ -112,7 +116,7 @@ app.processEvents()
 assert runtime.activeKey == '' and not sent, 'a click here opens the settings, it does not switch'
 editors = all_named('videoPresetEditor')
 assert len(editors) == 1 and editors[0].property('visible')
-assert all_named('videoPresetName')[0].property('text') == 'Ощадливий'
+assert all_named('videoPresetName')[0].property('text') == 'Слабкий'
 fps_box, bitrate_box = all_named('videoPresetFps')[0], all_named('videoPresetBitrate')[0]
 fps_box.setProperty('currentIndex', runtime.fpsChoices.index(60))
 fps_box.activated.emit(runtime.fpsChoices.index(60))
