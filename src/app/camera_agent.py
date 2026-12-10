@@ -528,6 +528,11 @@ def fc_conf(link) -> dict | None:
     return out
 
 
+def data_part(link) -> dict | None:
+    """The flight controller's data port of a fc_conf link (without the channels' own port): what the agent reads."""
+    return {k: v for k, v in link.items() if k != "rc"} if link else None
+
+
 def rc_of(link) -> dict | None:
     """Where the agent sends the channels: the flight controller's CRSF receiver input the camera found (link "rc"),
     else the flight controller's own port in its protocol (MSP_SET_RAW_RC, MAVLink RC override, CRSF). None: no
@@ -926,11 +931,11 @@ class CameraAgent(QObject):
             "idle": "чекаю канали",
         }[st["state"]]
         parts = [state]
-        route = rc_route(self._fc_link_now())
+        route = rc_route(self._running_link())
         if route:
             parts.append("через " + route)
         if st.get("rcBad"):
-            rc = rc_of(self._fc_link_now()) or {}
+            rc = rc_of(self._running_link()) or {}
             parts.append(
                 f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}: "
                 "перезапустіть камеру"
@@ -1030,7 +1035,7 @@ class CameraAgent(QObject):
     def fixHint(self):
         if self.takes is not False:
             return ""
-        rc = rc_of(self._fc_link_now()) or {}
+        rc = rc_of(self._running_link()) or {}
         if rc.get("protocol") == "MAVLink":
             return "ArduPilot: перевірте SYSID_MYGCS = 255 і що RC_OVERRIDE_TIME не 0."
         if rc.get("protocol") == "CRSF":
@@ -1187,6 +1192,10 @@ class CameraAgent(QObject):
         item = next((x for x in getattr(self._devices, "items", []) if x.get("id") == device), {})
         return bool(((item.get("openipcIdentity") or {}).get("prepared") or {}).get("ours"))
 
+    def _running_link(self):
+        """Where the running agent sends the channels (its config), else where the station would send them."""
+        return self._fc_conf if self._session and self._fc_conf else self._fc_link_now()
+
     def _fc_link_now(self):
         """The flight controller's port fc_link uses for the connected camera (found or set by hand), or None."""
         get = getattr(self._fc_link, "_link", None)
@@ -1277,6 +1286,20 @@ class CameraAgent(QObject):
             heard = max(self._status_at, self._started_at)
             if self._session and device == self._device and time.monotonic() - heard >= SILENT_S:
                 self._install(None, control=True, kill=False)
+                return
+            link = self._fc_link_now()
+            if (
+                self._session
+                and device == self._device
+                and link
+                and rc_of(link) != rc_of(self._fc_conf)
+                and (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is False
+                and self._fc_may_retry()
+            ):
+                # The camera's scan named the flight controller's receiver input after the controls went on (2.1.9 on
+                # the owner's drone: they went over MSP to a Betaflight that takes CRSF): the agent is started again
+                # with it, the controls on. Only on the known ground; in the air the channels stay where they go.
+                self._install(link, control=True, kill=True)
             return
         if not self._has_agent(device):
             return  # no build to put there, and only our firmware has the agent already
@@ -1813,7 +1836,7 @@ class CameraAgent(QObject):
             and not fc.get("speedBad")
             and not fc.get("openFailed")
             and self._fc_conf is not None
-            and self._fc_conf == fc_conf(link)
+            and data_part(self._fc_conf) == data_part(fc_conf(link))
         )
 
     def fc_flowing(self) -> bool:

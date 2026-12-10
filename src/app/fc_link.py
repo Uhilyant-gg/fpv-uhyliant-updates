@@ -129,6 +129,13 @@ SCAN_INIT = "/etc/init.d/S00uhfc"
 SCAN_STATE = "/tmp/uhfc.state"
 SCAN_COMMAND = f"[ -e {SCAN_INIT} ] && {{ echo scanner=1; cat {SCAN_STATE} 2>/dev/null; }}"
 SCAN_WAIT_S = 5  # the camera is still scanning (≈7 s at most): read again after this
+# The camera's own scan read again while the data come (read-only: one login, `cat` of its result; nothing is opened,
+# listened to or changed on a UART). Owner's drone 2026-12-10, 2.1.9: the station kept a flight controller found by its
+# own older SSH search (ttyS3 MSP, no scan read ever), so it never saw the CRSF receiver input (ttyS2) the camera had
+# found and saved, and the controls went over MSP, which Betaflight with a CRSF receiver does not take. Now the scan is
+# read once for such a record, and again after every camera restart (the agent's uptime), at most every SCAN_REFRESH_S.
+SCAN_REFRESH_S = 10
+SCAN_TICK_MS = 2000
 # A camera's UART speed is changed only once the camera has settled (owner's SSC30KQ 2026-12-08 21:11/21:13 and
 # 2026-12-09 17:18: it hung ~70 s after power-on, CPU at 100 %, right after the station started its agent with the
 # flight controller's port): at least SETTLE_S after boot and with the CPU less than BUSY_CPU % busy, and the agent's
@@ -653,6 +660,7 @@ class FcLinkRuntime(QObject):
     rawData = Signal(bytes)  # everything the flight controller sends (for the port bridge)
     _ended = Signal(int)
     _audited = Signal(object)
+    _scan_read = Signal(str, object)
 
     def __init__(
         self,
@@ -721,6 +729,12 @@ class FcLinkRuntime(QObject):
         self._calm_timer = QTimer(self)  # while it waits and the agent answers: no login until the camera is calm
         self._calm_timer.setInterval(ROUTE_TICK_MS)
         self._calm_timer.timeout.connect(self._after_wait)
+        self._scan_reading = ""  # the camera whose scan result is being read now (read-only)
+        self._scan_tried = {}  # device → clock(): its scan result was last asked for then
+        self._scan_read.connect(self._apply_scan_read)
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setInterval(SCAN_TICK_MS)
+        self._scan_timer.timeout.connect(self.refreshScan)
 
     def use_agent(self, agent):
         """The camera agent (protocol v5) brings the flight controller's data when it can; SSH otherwise."""
@@ -885,8 +899,10 @@ class FcLinkRuntime(QObject):
     def setActive(self, active):
         self._active = bool(active)
         if self._active:
+            self._scan_timer.start()
             self._start()
         else:
+            self._scan_timer.stop()
             self._stop()
             self._state = "idle" if not self._link() else self._state
             self.changed.emit()
@@ -1000,10 +1016,90 @@ class FcLinkRuntime(QObject):
         scan = self._entry(device).get("scan") or {}
         if not scan.get("at") or device != self._device():
             return False
+        return self._booted_since(scan["at"])
+
+    def _booted_since(self, at) -> bool:
+        """The active camera restarted after `at` (time.time()), from its agent's uptime; False when not known."""
         uptime = self._agent_report().get("uptimeS")
-        if not isinstance(uptime, (int, float)) or uptime <= 0:
+        if not at or not isinstance(uptime, (int, float)) or uptime <= 0:
             return False
-        return time.time() - uptime > float(scan["at"]) + 30
+        return time.time() - uptime > float(at) + 30
+
+    def _scan_due(self, device) -> bool:
+        """The camera's own scan should be read (again): a flight controller known without it (the station's own
+        older search, before the camera scanned by itself), or the camera restarted since it was read (a camera that
+        had no scanner then: since that was seen). A port set by hand is the pilot's: never."""
+        entry = self._entry(device)
+        manual = entry.get("manual") or {}
+        if manual.get("port") or manual.get("protocol") or not entry.get("found") or device != self._device():
+            return False
+        if entry.get("scan"):
+            return self._booted_since(entry["scan"].get("at"))
+        if entry.get("scanAbsent"):
+            return self._booted_since(entry["scanAbsent"])
+        return True
+
+    @Slot()
+    def refreshScan(self):
+        """Reads the active camera's own scan result when due (_scan_due): read-only, never a search. A new receiver
+        input (rc) goes into the agent's config by itself (camera_agent: on the ground); another telemetry port moves
+        the data there. Only while the camera's agent answers (a camera still starting gets no login)."""
+        device = self._device()
+        if not self._active or not device or self._scan_reading or self._surveying or self._state == "searching":
+            return
+        if self._clock() - self._scan_tried.get(device, -1e9) < SCAN_REFRESH_S or not self._scan_due(device):
+            return
+        if not self._agent_report():
+            return  # the camera is starting (no login then); its agent's report also tells a restart
+        host = self._host()
+        if not host:
+            return
+        self._scan_tried[device] = self._clock()
+        self._scan_reading = device
+
+        def work():
+            result = None
+            try:
+                with self._shell_for(host) as session:
+                    _code, text = session.run(SCAN_COMMAND)
+                scan = parse_scan(text)
+                if scan is None:
+                    result = {"absent": True}
+                elif scan["status"] != "scanning":
+                    scan["at"] = time.time()
+                    result = {"found": scan_link(scan), "streams": scan["unknown"], "scan": scan}
+            except Exception:
+                result = None
+            self._scan_read.emit(device, result)
+
+        self._run(work)
+
+    def _apply_scan_read(self, device, result):
+        if device == self._scan_reading:
+            self._scan_reading = ""
+        if not result:
+            return  # no answer, or still scanning: asked again after SCAN_REFRESH_S
+        entry = dict(self._store.get(device, {}))
+        before = self._link(device)
+        if result.get("absent"):
+            entry["scanAbsent"] = time.time()  # an image without the scanner: the station's own find stays
+        else:
+            entry.pop("scanAbsent", None)
+            # The camera's own scan is the truth (as _apply_detected): another flight controller, or none, replaces it.
+            entry["scan"] = {k: v for k, v in result["scan"].items() if k != "unknown"}
+            if result["found"]:
+                entry["found"] = result["found"]
+            else:
+                entry.pop("found", None)
+            entry["streams"] = list(result.get("streams") or [])
+        self._store[device] = entry
+        self._save()
+        after = self._link(device)
+        data = ("port", "baud", "protocol")
+        if self._active and device == self._device() and [before.get(k) for k in data] != [after.get(k) for k in data]:
+            self._restart()  # the data come from another port now (or none was found)
+        else:
+            self.changed.emit()
 
     def _wants_survey(self, item) -> bool:
         device = item.get("id", "")
@@ -1088,6 +1184,7 @@ class FcLinkRuntime(QObject):
                 self._search(device, host, manual)
             return
         self._open_stream(host, link)
+        self.refreshScan()
 
     def _search(self, device, host, manual):
         self._state = "searching"

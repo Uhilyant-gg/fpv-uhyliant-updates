@@ -646,6 +646,7 @@ class FakeCrsfRx:
         while not self._stop.is_set():
             time.sleep(0.1)
             tick += 1
+            self.line.note_speed(streaming=self.on)  # a speed change on the receiver input is counted (Line.state)
             if not self.on:
                 continue
             # BATTERY_SENSOR (0x08): 16.4 V, 2.1 A, 350 mAh used, 87 %; ATTITUDE (0x1E): level.

@@ -208,6 +208,20 @@
   hint for CRSF, «Обладнання» FC line «· приймач CRSF: ttyS2». Virtual camera: FakeCrsfRx on ttyS4 (console «crsf
   увімк»), e2e 12б. Known limit: a CRSF wire added later while the saved FC still answers is found only after the
   conf changes (quick boot). Firmware repo: the image's own uhagent to bump (the station puts its build over it).
+- CRSF CONTROL REALLY CRSF (owner's drone 2026-12-10, 2.1.9 + Uhiles 0.2.14: «Пульт» said «через MSP (ttyS3) · ⚠
+  польотник не бере канали» while the camera's /etc/uhfc.conf had rc=/dev/ttyS2 420000 CRSF; version 2.1.11; NOT verified
+  on hardware). Cause: the station's fc-link.json kept ttyS3 MSP from its own OLD SSH search (no «scan» record), and the
+  camera's scan was re-read only after a restart of a camera whose scan had been read before → the link never got «rc»,
+  the agent's config had no rc_port. Now fc_link.refreshScan (read-only `cat` of /tmp/uhfc.state, every 2 s check, ≥10 s
+  apart, only while the agent answers, never with a port set by hand): reads the scan for such a record and after every
+  camera restart (agent uptime); no scanner = «scanAbsent» (the old find stays, no search). camera_agent: a new rc
+  restarts the agent on the KNOWN ground also with the controls on; «Пульт» shows the RUNNING agent's route; fc_ready
+  ignores rc (FC data go on). Agent (uhagent.c make_raw): tcsetattr only when the line is not raw, NEVER on a port in
+  the scan's /tmp/uh-uart-boot (config held=); a held port not raw = unused (rcBad / speedBad). The scanner keeps
+  holding its ports for the whole boot (hand-off = two fds on one tty, no driver start-up, no line change). e2e 12в:
+  old record → refreshScan → CRSF frames on ttyS4, MSP «BTFL» through the agent meanwhile, no speed change on the held
+  ports. Changelog in 2.1.11. Test day: the safety test (props off, owner's OK): «через CRSF (ttyS2)», «польотник
+  приймає канали ✓».
 - REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
   kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
   released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps

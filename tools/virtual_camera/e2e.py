@@ -1360,7 +1360,33 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
         link.get("port") == "/dev/ttyS3" and link.get("protocol") == "MSP" and link.get("rc") == rc,
         link,
     )
-    fc.link = link
+    with shell(host, *login) as session:
+        _, held = session.run(f"cat {fc_link.UART_BOOT}; pidof uhagent")
+    t.check("сканер тримає порти, CRSF-вхід серед них (ttyS4 420000)", "/dev/ttyS4 420000" in held, held)
+    lines_before = {k: dict(t.admin.state()[k]) for k in ("crsf", "betaflight")}
+    # 2.1.9 on the owner's drone: the station kept ttyS3 MSP from its own older search (no scan read ever), so the
+    # agent beside the scanner got no receiver input and the controls went over MSP. The station's real fc_link now
+    # reads the camera's scan (read-only) once the agent answers, and the agent is started again with the input.
+    fc.link = {"port": "/dev/ttyS3", "baud": link["baud"], "protocol": "MSP"}
+    agent._stop_sending()
+    agent._next_try = agent._status_at = agent._started_at = 0.0
+    agent._ensure()
+    t.wait(lambda: bool(ask_status()) and agent._fc_conf == camera_agent.fc_conf(fc.link), 30, 0.5)
+    t.check("агент поруч зі сканером, поки без порту каналів", not (agent._fc_conf or {}).get("rc"), agent._fc_conf)
+    store = Path(tempfile.mkdtemp(prefix="vcam-fc-")) / "fc-link.json"
+    store.write_text(json.dumps({DEVICE_ID: {"found": dict(fc.link, detail="")}}), encoding="utf-8")
+    station_fc = fc_link.FcLinkRuntime(
+        agent._devices, agent._connections, lambda h: shell(h, *login), store, run_async=False
+    )
+    station_fc.use_agent(agent)
+    station_fc._active = True
+    station_fc.refreshScan()
+    t.check(
+        "станція прочитала пошук камери (лише читання) і знає CRSF-вхід",
+        station_fc._link().get("rc") == rc and station_fc._entry().get("scan"),
+        station_fc._entry(),
+    )
+    fc.link = station_fc._link()
     agent._ensure()  # on the ground: the agent goes on with the receiver input in its config
     t.wait(lambda: ask_status() and agent._fc_conf == camera_agent.fc_conf(link), 30, 0.5)
     t.check("агент знає порт каналів ttyS4 (CRSF)", (agent._fc_conf or {}).get("rc") == rc, agent._fc_conf)
@@ -1383,6 +1409,26 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
     t.check("у порт MAVLink канали не йшли", t.admin.state()["fc"]["frames"] == mavlink_before)
     t.check("рядок керування: «через CRSF (ttyS4)»", "через CRSF (ttyS4)" in agent.text, agent.text)
     t.check("камера: порт каналів на своїй швидкості", not agent._status.get("rcBad"), agent._status)
+    msp_bytes = bytearray()
+    agent.fc_start(msp_bytes.extend)
+
+    def betaflight_named():
+        agent.fc_ask(2)  # MSP_FC_VARIANT
+        fly(0.3, status_every=5)
+        return b"BTFL" in bytes(msp_bytes)  # MSP_FC_VARIANT's answer: $M> size 2 «BTFL» checksum
+
+    t.check(
+        "телеметрія MSP іде далі поруч із CRSF-керуванням", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
+    )
+    agent.fc_stop()
+    for name in ("crsf", "betaflight"):
+        now = t.admin.state()[name]
+        t.check(
+            f"порт {name}: агент і станція не міняли швидкість (тримає сканер)",
+            now["speedChanges"] == lines_before[name]["speedChanges"]
+            and now["switchedUnderStream"] == lines_before[name]["switchedUnderStream"],
+            (lines_before[name], now),
+        )
     # The station's frames stop: the agent's failsafe (500 ms, «Тримати» its time more), then nothing goes, so the
     # flight controller's own receiver failsafe takes over.
     hold = agent._hold_s if agent.failsafe == "hold" else 0

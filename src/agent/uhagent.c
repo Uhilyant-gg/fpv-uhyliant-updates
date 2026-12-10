@@ -57,6 +57,7 @@
  *   rc_port=/dev/ttyS3  rc_baud=420000  rc_protocol=crsf|msp|mavlink   (where the channels go when not as `port`'s
  *                         protocol on `port`: the flight controller's CRSF receiver input the boot scan found. The
  *                         agent never sets its speed (the scan did, and holds it): at another speed it gets nothing)
+ *   held=/tmp/uh-uart-boot   (the ports the boot scan holds open: their line settings are never touched)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   fec=0                     (spares in %, until the station asks otherwise)
@@ -122,6 +123,8 @@ static int baud = 115200, mavlink = 0, crsf = 0, udp_port = 5770, failsafe = FS_
 enum { RC_MSP, RC_MAVLINK, RC_CRSF };
 static char rc_path[128] = "";
 static int rc_baud = 0, rc_proto = RC_MSP, rc_proto_set = 0;
+/* The boot scan's list of the ports it holds open (see port_held). */
+static char held_path[128] = "/tmp/uh-uart-boot";
 /* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
 #define HOLD_MAX_MS 10000
@@ -240,6 +243,7 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "baud")) baud = atoi(v);
         else if (!strcmp(line, "rc_port")) snprintf(rc_path, sizeof rc_path, "%s", v);
         else if (!strcmp(line, "rc_baud")) rc_baud = atoi(v);
+        else if (!strcmp(line, "held")) snprintf(held_path, sizeof held_path, "%s", v);
         else if (!strcmp(line, "rc_protocol")) {
             rc_proto = !strcmp(v, "mavlink") ? RC_MAVLINK : !strcmp(v, "msp") ? RC_MSP : RC_CRSF;
             rc_proto_set = 1;
@@ -294,9 +298,46 @@ static speed_t speed_of(int b) {
     }
 }
 
+/* The ports the camera's boot scan holds open (Uhiles S00uhfc, `uhagent --scan-fc --hold`: «<port> <speed>» each, the
+ * scan's /tmp/uh-uart-boot). The scan set them raw at that speed and keeps them open for the whole boot, so the agent's
+ * open of one is never the first (no driver start-up) and the agent NEVER changes its line settings: on the SSC30KQ
+ * any tcsetattr reprograms the UART's divisor and LCR, and under a flight controller's stream that is the race that
+ * hung the camera (ms_uart DLAB/IRQ). A held port that is not raw is left as it is and not used (marked bad). */
+static int port_held(const char *path) {
+    FILE *f = fopen(held_path, "r");
+    if (!f) return 0;
+    char p[128];
+    int s, held = 0;
+    while (fscanf(f, "%127s %d", p, &s) == 2)
+        if (!strcmp(p, path)) { held = 1; break; }
+    fclose(f);
+    return held;
+}
+
+/* Raw enough for the agent: no byte changed or swallowed either way (no XON/XOFF, no CR/LF, no echo, no line editing),
+ * 8 bits, no parity, receiving, no modem lines. Exactly what cfmakeraw + CLOCAL | CREAD gives; nothing else counts. */
+static int line_is_raw(const struct termios *t) {
+    return !(t->c_iflag & (IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON)) && !(t->c_oflag & OPOST) &&
+           !(t->c_lflag & (ECHO | ECHONL | ICANON | ISIG | IEXTEN)) && (t->c_cflag & (CSIZE | PARENB)) == CS8 &&
+           (t->c_cflag & (CREAD | CLOCAL)) == (CREAD | CLOCAL);
+}
+
+/* A port just opened to raw mode, its speed untouched. Already raw (the scan's or the station's stty): nothing is
+ * written to the UART at all. Returns -1 for a held port that is not raw (left alone), else 0. */
+static int make_raw(int fd, const char *path) {
+    struct termios t;
+    if (tcgetattr(fd, &t) != 0 || line_is_raw(&t)) return 0;  /* a pty or a file in the tests: nothing to change */
+    if (port_held(path)) return -1;
+    struct termios raw = t;
+    cfmakeraw(&raw);  /* the speed bits are left as they are */
+    raw.c_cflag |= CLOCAL | CREAD;
+    tcsetattr(fd, TCSANOW, &raw);
+    return 0;
+}
+
 /* The flight controller's port, opened for reading and writing. Its SPEED IS NEVER CHANGED here (the camera's UART
  * driver reprograms its clock, divisor and DMA on a speed change, which hung the owner's SSC30KQ): only the raw
- * mode, as the station's stty set it. A port at another speed than the config's is marked and never read. */
+ * mode when it is not raw yet (make_raw). A port at another speed than the config's is marked and never read. */
 static int fc_speed_bad = 0, fc_open_failed = 0;
 
 static int open_port(void) {
@@ -304,15 +345,13 @@ static int open_port(void) {
     if (fd < 0) { fc_open_failed = 1; return -1; }
     fc_open_failed = 0;
     struct termios t;
-    if (tcgetattr(fd, &t) == 0) {  /* a pty or a file in the tests has no line settings to change */
+    if (tcgetattr(fd, &t) == 0) {
         speed_t want = speed_of(baud);
         fc_speed_bad = want != B0 && cfgetispeed(&t) != want;
-        cfmakeraw(&t);  /* the speed bits are left as they are */
-        t.c_cflag |= CLOCAL | CREAD;
-        tcsetattr(fd, TCSANOW, &t);
     } else {
         fc_speed_bad = 0;
     }
+    if (make_raw(fd, port) < 0) fc_speed_bad = 1;
     return fd;
 }
 
@@ -1304,7 +1343,7 @@ static void fc_ask(const uint8_t *values, int count, int64_t now) {
  * back on it (CRSF telemetry) is read and dropped, so the kernel's buffer never fills. */
 static int sc_get_speed(int fd);
 static int rc_fd = -1;  /* a port of its own; on the flight controller's own port the channels use fc_fd */
-static int rc_speed_bad = 0, rc_open_failed = 0;
+static int rc_speed_bad = 0, rc_open_failed = 0, rc_line_bad = 0;
 static int64_t rc_checked_ms = 0;
 
 static int rc_same(void) { return !strcmp(rc_path, port); }
@@ -1329,20 +1368,13 @@ static int rc_open(int64_t now) {
         rc_fd = open(rc_path, O_RDWR | O_NOCTTY | O_NONBLOCK);
         rc_open_failed = rc_fd < 0;
         if (rc_fd < 0) return -1;
-        struct termios t, raw;
-        if (tcgetattr(rc_fd, &t) == 0) {
-            /* The raw mode only when the scan left it otherwise: every tcsetattr reprograms the camera's UART. */
-            raw = t;
-            cfmakeraw(&raw);
-            raw.c_cflag |= CLOCAL | CREAD;
-            if (raw.c_iflag != t.c_iflag || raw.c_oflag != t.c_oflag || raw.c_lflag != t.c_lflag ||
-                raw.c_cflag != t.c_cflag)
-                tcsetattr(rc_fd, TCSANOW, &raw);
-        }
+        /* The raw mode only when the scan left it otherwise (never on a port the scan holds): every tcsetattr
+         * reprograms the camera's UART. */
+        rc_line_bad = make_raw(rc_fd, rc_path) < 0;
         rc_checked_ms = 0;
     }
     if (rc_checked_ms == 0 || now - rc_checked_ms >= 1000) {  /* an ioctl only: the UART is not touched */
-        rc_speed_bad = !rc_speed_ok(rc_fd);
+        rc_speed_bad = rc_line_bad || !rc_speed_ok(rc_fd);
         rc_checked_ms = now;
     }
     return rc_fd;
