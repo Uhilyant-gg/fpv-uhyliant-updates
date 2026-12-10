@@ -62,6 +62,12 @@ FLAT = 4.0  # a patch whose brightness varies less than this (0..255) has nothin
 SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its place follows that frame
 RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where the zone stands
 KEEP = 32  # places of the newest frames kept for the zone window's frame
+# How big the clicked target is (owner 2026-12-10: the zone zooms so the target takes about a third of the window):
+# the scale at which the ground around the click stands out most from its surroundings (a scale-normalised
+# difference of Gaussians at the click, the classic blob size). Working px; diameter ≈ 2√2·σ.
+BLOB_SIGMAS = (1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 11.0, 16.0, 22.0)
+BLOB_K = 1.6
+BLOB_MIN = 3.0  # a difference (0..255) below this at every scale: no blob, the size is not known
 
 
 def _ncc(image, templ):
@@ -141,6 +147,31 @@ def _slide(score, iy, ix, v, best) -> float:
             if best - float(near) < drop:
                 slid = d
     return slid
+
+
+def target_size(frame, cx: float, cy: float) -> float:
+    """The diameter (working px) of the blob at (cx, cy): the σ where the difference of Gaussians there is the
+    strongest, times 2√2. 0.0 when nothing there stands out (plain ground)."""
+    h, w = frame.shape
+    best, best_s = 0.0, 0.0
+    for s in BLOB_SIGMAS:
+        r = int(3 * BLOB_K * s) + 1
+        x0, x1 = max(0, int(cx) - r), min(w, int(cx) + r + 1)
+        y0, y1 = max(0, int(cy) - r), min(h, int(cy) + r + 1)
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            continue
+        win = frame[y0:y1, x0:x1]
+        d2 = ((np.arange(y0, y1) - cy) ** 2)[:, None] + ((np.arange(x0, x1) - cx) ** 2)[None, :]
+        means = []
+        for sigma in (s, BLOB_K * s):
+            weights = np.exp(-d2 / (2.0 * sigma * sigma))
+            means.append(float((weights * win).sum() / weights.sum()))
+        diff = abs(means[0] - means[1])
+        if diff > best:
+            best, best_s = diff, s
+    if best < BLOB_MIN:
+        return 0.0
+    return 2.0 * 2.0**0.5 * best_s
 
 
 def _patch_sub(frame, cx, cy):
@@ -231,6 +262,7 @@ class ZoneTracker:
         self._offset = (0.0, 0.0)
         self.lost = False
         self.score = 0.0
+        self.size = 0.0  # the target's size at the click, fraction of the frame's width (0 = not known)
 
     def aim(self, fx: float, fy: float):
         """Follow the ground at (fx, fy), fractions of the frame, from the next frame on."""
@@ -260,6 +292,10 @@ class ZoneTracker:
         cx, cy = fx * w, fy * h
         patch, x0, y0 = self._patch_at(frame, cx, cy)
         self._shown = (fx, fy)
+        try:
+            self.size = target_size(frame, cx, cy) / w
+        except Exception:  # noqa: BLE001 - the size only helps the zoom; the tracking goes on without it
+            self.size = 0.0
         # a click near the edge: the patch lies inside the frame, the zone's middle keeps its distance to it
         self._offset = (cx - (x0 + PATCH / 2), cy - (y0 + PATCH / 2))
         if float(patch.std()) < FLAT:  # sky, water, a plain field: nothing to follow
@@ -407,7 +443,7 @@ class ZoneTrackerRuntime(QObject):
         self._frame = None  # the newest gray frame waiting for the tracker
         self._active = False
         self._aim = None
-        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False}
+        self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "size": 0.0}
         self._published = dict(self._state)
         self._places = OrderedDict()  # frame time (µs) → the zone's state found in that frame, newest last
         self._showing = None  # the frame time the zone window shows, waiting for its place
@@ -474,6 +510,7 @@ class ZoneTrackerRuntime(QObject):
                 "y": float(pos[1]),
                 "following": self._tracker.following,
                 "lost": self._tracker.lost,
+                "size": float(self._tracker.size),
             }
             with self._lock:
                 if generation != self._generation:  # closed or aimed anew while this frame was looked at
@@ -562,7 +599,7 @@ class ZoneTrackerRuntime(QObject):
             self._generation += 1
             self._frame = None
             self._places.clear()  # places of the old aim never come back
-            self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False}
+            self._state = {"x": float(fx), "y": float(fy), "following": False, "lost": False, "size": 0.0}
         self._showing = None
         self._synced_at = -1.0
         self._published = dict(self._state)
@@ -626,6 +663,16 @@ class ZoneTrackerRuntime(QObject):
     def lost(self):
         """The followed ground is out of sight: the zone stands on the last good spot."""
         return bool(self._published["lost"])
+
+    @Property(bool, notify=changed)
+    def searchable(self):
+        """There is a look of the target to look for (a click on plain ground has none): a lost one is searched."""
+        return bool(self._published["following"])
+
+    @Property(float, notify=changed)
+    def size(self):
+        """The target's size at the click, a fraction of the frame's width (0 = not known)."""
+        return float(self._published.get("size", 0.0))
 
     @Property("QVariantMap", notify=shownChanged)
     def shown(self):
