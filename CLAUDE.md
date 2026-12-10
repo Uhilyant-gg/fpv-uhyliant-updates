@@ -32,6 +32,9 @@
   https://claude.ai/artifact/SRcG65UtwiSWLtkXpdrMMo (carries 2.1.4's). The test session «Тести 2.1.2 на дроні власника»
   (branch claude/sad-davinci-94966d, reports ЗВІТ_ТЕСТИ_*.md) waits for the owner's «увімкнув» to update and run it.
   Proposed, not built: Opus DTX in the firmware (silent sound costs 19–43 kbit/s).
+  2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
+  camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
+  with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
 - CODE CLEANUP (owner 2026-12-08 «все приймаю» to the 10 audit points; NOT released): merged #436 (CI no longer runs
   the tests twice; unused files/zeroconf gone), #438 (package slimming, tools/slim_package.py: 667 → 398 MB on a copy of
   2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
