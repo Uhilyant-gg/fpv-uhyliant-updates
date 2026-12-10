@@ -451,6 +451,82 @@ class WinMMJoystickSource:
         return [dict(d, channels=list(d["channels"])) for d in snapshot[1]]
 
 
+RADIO_EVERY_S = 0.01  # the radio thread looks for new frames this often while someone reads them (script: ~30 ms)
+RADIO_IDLE_S = 0.2  # nobody reads: the thread only waits
+
+
+class ThreadedSource:
+    """The radio read in its own «radio» thread; ``poll()`` and ``latest()`` only hand over its last look.
+
+    Bench 2026-12-10 (2.1.15): the screen's thread read the radio itself (and listed/opened its USB port there);
+    the screen stood 0.5 s and the drone's controls stood with it (ctrlAge 983 ms). Now nothing here waits: the
+    camera agent's own control thread takes the channels with ``latest()`` too, so a busy screen never delays them.
+    """
+
+    def __init__(self, inner, clock=None, threaded=True):
+        self._inner = inner
+        self._clock = clock or time.monotonic
+        self._threaded = threaded
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread = None
+        self._wanted_at = None
+        self._snapshot: tuple[float, list] | None = None
+
+    def _look(self):
+        try:
+            devices = list(self._inner.poll())
+        except Exception:  # noqa: BLE001 - a failing source is no radio, never a stopped thread
+            devices = []
+        with self._lock:
+            self._snapshot = (self._clock(), devices)
+
+    def _run(self):
+        while not self._stop.is_set():
+            now = self._clock()
+            with self._lock:
+                wanted = self._wanted_at is not None and now - self._wanted_at <= WANTED_S
+            if wanted:
+                self._look()
+            self._wake.wait(RADIO_EVERY_S if wanted else RADIO_IDLE_S)
+            self._wake.clear()
+
+    def stop(self):
+        self._stop.set()
+        self._wake.set()
+
+    def latest(self) -> tuple[float | None, list]:
+        """(when the radio thread looked, what it saw); any thread, never waits. Asking keeps the thread reading."""
+        now = self._clock()
+        with self._lock:
+            idle = self._wanted_at is None or now - self._wanted_at > WANTED_S
+            self._wanted_at = now
+            snapshot = self._snapshot
+        if not self._threaded:
+            self._look()
+            with self._lock:
+                snapshot = self._snapshot
+        elif self._thread is None:
+            with self._lock:
+                start = self._thread is None
+                if start:
+                    self._thread = threading.Thread(target=self._run, name="radio", daemon=True)
+            if start:
+                self._thread.start()
+        elif idle:
+            self._wake.set()
+        if snapshot is None:
+            return None, []
+        return snapshot[0], [dict(d) for d in snapshot[1]]
+
+    def poll(self) -> list[dict[str, Any]]:
+        at, devices = self.latest()
+        if at is None or self._clock() - at > STALE_S:
+            return []
+        return devices
+
+
 def default_source() -> Any:
     """Our radio script over USB serial first (every channel as the radio has it), else the radio as a
     Windows joystick (6 axes); ``None`` when neither can be used."""
@@ -461,11 +537,11 @@ def default_source() -> Any:
     except (ControllerSourceUnavailable, OSError):
         joystick = None
     try:
-        import PySide6.QtSerialPort  # noqa: F401
+        import serial as _pyserial  # noqa: F401
 
-        serial = RadioSerialSource()
+        radio = RadioSerialSource()
     except ImportError:
-        serial = None
-    if serial is None and joystick is None:
+        radio = None
+    if radio is None and joystick is None:
         return None
-    return CombinedSource(serial, joystick)
+    return ThreadedSource(CombinedSource(radio, joystick))

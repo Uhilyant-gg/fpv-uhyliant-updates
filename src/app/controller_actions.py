@@ -34,6 +34,7 @@ from json_store import read_json, write_json_atomic
 
 
 POLL_MS = 50
+SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 LEARN_SECONDS = 10.0
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
@@ -214,11 +215,14 @@ class ControllerActions(QObject):
         self._watching = 0
         self._feeding = False  # the camera agent passes the channels to the drone: keep reading them
         self._fresh_at = None  # when the radio last gave channels (the clock above)
+        self._live = None  # (channels, when) of our radio script as the last poll saw them (a plain source)
         self._learning = None
         self._last = {}
         self._zoom_noted = None
         self._pending = {}
         self._values = []
+        self._shown = []  # the channels the open panel was last told about
+        self._shown_at = None
         self._controller = None
         self._unit, self._via = "raw", ""
         self._message = ""
@@ -507,6 +511,28 @@ class ControllerActions(QObject):
         self._feeding = bool(feeding)
         self._sync_timer()
 
+    def liveChannels(self):
+        """(the radio script's channels in µs, how many seconds old) for the drone, or None; ANY thread, never waits.
+
+        The camera agent's own control thread asks this, not ``channels``: those follow this object's poll on the
+        screen's thread, and a busy screen held the drone's controls with it (bench 2026-12-10, ctrlAge 983 ms)."""
+        latest = getattr(self._source, "latest", None)
+        if not callable(latest):  # a plain source (tests): what the screen's poll saw last
+            seen = self._live
+            if seen is None or not self._timer.isActive():
+                return None
+            return list(seen[0]), max(0.0, self._clock() - seen[1])
+        at, devices = latest()
+        if at is None:
+            return None
+        for device in devices:
+            channels = device.get("channels")
+            if device.get("via") == "script" and channels:
+                frame_at = device.get("frameAt")
+                seen = frame_at if isinstance(frame_at, (int, float)) else at
+                return [float(v) for v in channels], max(0.0, self._clock() - seen)
+        return None
+
     def channelsAge(self):
         """Seconds since the radio last gave channels; None = never, or not read any more."""
         if self._fresh_at is None or not self._timer.isActive():
@@ -553,15 +579,19 @@ class ControllerActions(QObject):
         channels = self._channels()
         values = [float(v) for v in channels] if channels is not None else []
         self._fresh_at = self._clock() if channels is not None else None
+        self._live = (values, self._fresh_at) if channels is not None and self._via == "script" else None
         if channels is not None and self._via == "script" and self._raw_sticks is not None:
             if self._order.feed(values, self._raw_sticks):
                 self._save()
                 self.channelsChanged.emit()
-        if self._watching and values != self._values:
-            self._values = values
-            self.channelsChanged.emit()
-        else:
-            self._values = values
+        self._values = values
+        if self._watching and values != self._shown:
+            # The open «Пульт» panel redraws ≤10×/s, not at every look (20×/s): each redraw re-reads ~10 properties
+            # on the screen's thread (bench 2026-12-10: a 0.5-s screen stall in this emit while the sticks moved).
+            now = self._clock()
+            if self._shown_at is None or not values or now - self._shown_at >= SHOW_EVERY_S or now < self._shown_at:
+                self._shown, self._shown_at = list(values), now
+                self.channelsChanged.emit()
         if self._learning is not None:
             self._learn(channels)
             return
