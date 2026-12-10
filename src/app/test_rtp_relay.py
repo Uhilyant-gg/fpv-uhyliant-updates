@@ -691,3 +691,78 @@ def test_the_screen_hold_covers_a_frame_ffmpeg_numbers_one_late():
     hold.base = 0
     shown = {ts: hold.hidden(Relay(), ts / 90000) for ts in (3000, 6000, 9000, 12000)}
     assert shown == {3000: False, 6000: True, 9000: True, 12000: False}, "the held frame and the one after it"
+
+
+def h265_frame(first_seq, ts, ssrc, size, key=False, mtu=1200):
+    """One H.265 frame as the camera sends it: one packet, or fragmentation units (type 49) when it is bigger."""
+    nal = 19 if key else 1
+    body = bytes([nal << 1, 1]) + bytes(range(256)) * (size // 256 + 1)
+    body = body[:size]
+    if len(body) <= mtu:
+        return [struct.pack("!BBHII", 0x80, 0x80 | 97, first_seq & 0xFFFF, ts, ssrc) + body]
+    rest, out = body[2:], []
+    pieces = [rest[i : i + mtu] for i in range(0, len(rest), mtu)]
+    for n, piece in enumerate(pieces):
+        last = n == len(pieces) - 1
+        fu = (0x80 if n == 0 else 0) | (0x40 if last else 0) | nal
+        marker = 0x80 if last else 0
+        header = struct.pack("!BBHII", 0x80, marker | 97, (first_seq + n) & 0xFFFF, ts, ssrc)
+        out.append(header + bytes([49 << 1, 1, fu]) + piece)
+    return out
+
+
+def test_a_camera_that_restarted_its_stream_in_flight_is_asked_for_a_full_frame_at_once():
+    """Owner's drone 2026-12-10 13:18: a power cycle in flight = a new source id, sequence and clock."""
+    from rtp_relay import FrameGate
+
+    gate = FrameGate()
+    for n in range(5):
+        assert gate.feed(h265_frame(n, n * 3000, 0xAA, 300, key=n == 0)[0], 0, n / 30)[0]
+    assert gate.restarts == 0
+    got, ask = gate.feed(h265_frame(40000, 777, 0xBB, 300)[0], 0, 30.0)
+    assert gate.restarts == 1 and ask, "a new stream: the camera is asked for a full frame with its first frame"
+    whole = h265_frame(40001, 777 + 18000, 0xBB, 300_000, key=True)
+    passed = []
+    for p in whole:
+        passed += gate.feed(p, 0, 30.2)[0]
+    assert [p for p, _ in passed] == whole and not gate.wants_key, "the full frame goes on whole, nothing more asked"
+
+
+def test_a_300_kb_key_frame_at_5_fps_after_the_camera_restarted_comes_out_whole():
+    """The relay over real sockets: the old stream, then the restarted camera from another port (new source id,
+    sequence and clock) sends a 300 KB full frame at 5 frames a second: every packet of it reaches the player."""
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 * 1024 * 1024)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(3)
+    relay = RtpRelay(listen, forward)
+    assert relay.start()
+    old, new = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sent_old = []
+        for n in range(10):
+            for p in h265_frame(100 + n, 5000 + n * 3000, 0x1111, 900, key=n == 0):
+                old.sendto(p, ("127.0.0.1", listen))
+                sent_old.append(p)
+            time.sleep(1 / 30)
+        got = [player.recv(65536) for _ in sent_old]
+        assert got == sent_old
+        key = h265_frame(52000, 9_000_000, 0x2222, 300_000, key=True)
+        after, seq = [], 52000 + len(key)
+        for n in range(3):
+            after.append(h265_frame(seq, 9_000_000 + (n + 1) * 18000, 0x2222, 4000))
+            seq += len(after[-1])
+        assert len(key) > 200
+        for frame_packets in [key] + after:
+            for p in frame_packets:
+                new.sendto(p, ("127.0.0.1", listen))
+            time.sleep(0.2)  # 5 frames a second
+        expected = key + [p for f in after for p in f]
+        received = [player.recv(65536) for _ in expected]
+        assert received == expected, "the whole full frame and the frames after it, in order"
+        assert relay.stream_restarts == 1
+    finally:
+        relay.stop()
+        for s in (player, old, new):
+            s.close()

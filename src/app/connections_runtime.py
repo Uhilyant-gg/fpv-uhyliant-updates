@@ -26,6 +26,10 @@ INSPECT_EVERY_S = 5.0
 INSPECT_RETRY_S = 60.0
 OURS_INSPECT_EVERY_S = 60.0  # our camera while its agent answers
 SETUP_RETRY_S = 60.0
+# The camera could not be reached for the write (it was restarting, owner's drone 2026-12-10: tried at 13:18:14 while
+# its power was off, the video target written only at 13:19:15, 40 s after it answered): tried again this soon, and at
+# once when it answers (_apply_probe).
+SETUP_UNREACHABLE_RETRY_S = 3.0
 SETUP_LABELS = {
     "no-access": "потрібен пароль камери",
     "unsafe": "ключ камери змінився",
@@ -1031,9 +1035,13 @@ class ConnectionsRuntime(QObject):
         target = cs_target(address, port)
         if addresses.get("pushConfigured") == target and not silent:
             return
-        # Written already and still no video (the camera restarted and forgot it): looked at again once a minute.
+        # Written already and still no video: looked at again once a minute. A write that did not reach the camera is
+        # tried again within seconds, and a camera that restarted since the write (it forgets the target at power-off,
+        # S01uhforget) gets it at once.
         last = self._setup.get(device_id, {})
-        if last.get("target") == target and self._clock() - last.get("at", -1e9) < SETUP_RETRY_S:
+        since = self._clock() - last.get("at", -1e9)
+        wait = SETUP_UNREACHABLE_RETRY_S if last.get("state") == "unreachable" else SETUP_RETRY_S
+        if last.get("target") == target and since < wait and not self._restarted_since(device_id, since):
             return
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
@@ -1055,6 +1063,11 @@ class ConnectionsRuntime(QObject):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    @staticmethod
+    def _restarted_since(device_id, seconds) -> bool:
+        """The camera's agent answers and its uptime is younger than ``seconds``: the camera started again since."""
+        return camera_journal.device_agent_alive(device_id) and not camera_journal.device_up_for(device_id, seconds)
 
     def _pc_ipv6(self) -> str:
         """This PC's public IPv6 address or '' (read at most once a second)."""

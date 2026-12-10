@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -215,3 +216,24 @@ def test_alerts_camera_and_preflight_become_causes_of_the_summary(tmp_path):
         t.endswith("камера перестала відповідати (зависла або вимкнулась) і до кінця польоту не повернулась")
         for t in texts
     ), texts
+
+
+def test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread(tmp_path):
+    """«Вийти» stalled the screen 1.2 s (2026-12-10): every flight's JSON was read on the GUI thread."""
+    import threading
+
+    samples = [{"fps": 30, "lost": False, "armed": True, "verdictLevel": "ok", "verdictText": ""}]
+    rt, clock, _ = make(tmp_path, samples)
+    readers = []
+    real = fl.list_flights
+    fl.list_flights = lambda root, today: readers.append(threading.current_thread().name) or real(root, today)
+    try:
+        fly(rt, clock, fl.SHORT_FLIGHT_S + 5)
+        deadline = time.monotonic() + 3
+        while not rt.flights and time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            time.sleep(0.01)
+    finally:
+        fl.list_flights = real
+    assert readers == ["flights-list"], readers
+    assert len(rt.flights) == 1

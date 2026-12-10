@@ -1139,14 +1139,18 @@ def run_ours(t, host):
     # MAVLink one at 57600; the camera finds both by itself at the next power-on, the station only reads it.
     t.admin.cmd("польотник швидкість 57600")
     t.admin.cmd("betaflight швидкість 115200")
+    # Owner's drone 2026-12-10: Waybeam had kept 6 Mbit/s with 5 frames (the old sensor-stuck-at-5 episode) and «Авто»
+    # came up at that pair after a power-on (12в checks it never does).
+    agent.set_video(DEVICE_ID, None)
+    ask_status()  # the agent holds no preset now (number 0): the two values below stay as they are
+    encoder("/api/v1/set?video0.fps=5")
+    encoder("/api/v1/set?video0.bitrate=6144")
     t.admin.cmd("перезавантажити")
     run_ours_fc_scan(t, host, shell, login)
     run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
     with shell(host, *login) as session:
-        _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
         answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
-    t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
     t.check("ID лишився", t.admin.state()["cameraId"] == DEVICE_ID)
     lines = {line["name"]: line for line in camera_guard.check_report(answers)}
     t.check(
@@ -1474,6 +1478,7 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
     with shell(host, *login) as session:
         _, scanner = session.run(cmdlines)
     t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
+    run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder)
     # The next steps start from a camera without the station's agent (as after a boot before 2.1.7): an agent that
     # answers on the LAN tells the WireGuard hub the camera is there (10g looks for it through the rendezvous).
     import camera_journal
@@ -1482,6 +1487,76 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
     with shell(host, *login) as session:
         session.run(camera_agent.STOP)
     t.wait(lambda: not camera_journal.device_agent_alive(DEVICE_ID), camera_journal.AGENT_FRESH_S + 3, 0.3)
+
+
+def run_ours_power_on_picture(t, host, shell, login, agent, ask_status, encoder):
+    """12в. A power-on with «Авто» chosen and Waybeam holding 6 Mbit/s · 5 frames (owner's drone 2026-12-10, 13:18: no
+    picture for minutes): «Авто» starts at a pair of the bitrate/frames table, the station's target goes to the camera
+    as soon as it answers, and a whole full frame reaches the station's relay within 5 s of the camera answering."""
+    import camera_outgoing
+    import camera_setup
+    import rtp_relay
+    import video_presets
+
+    t.log("12в. Перезапуск живлення зі збереженим «Авто» (6 Мбіт/с · 5 к/с у Waybeam): картинка за ≤5 с")
+    answered_at = time.monotonic()  # the agent answered just now (12б)
+    agent.set_video(DEVICE_ID, {"number": 1})
+    agent.set_video_report({"lossPct": 0, "jitterMs": 2, "latencyMs": 20, "lost": True})
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    probe.connect((host, 9))
+    own_ip = probe.getsockname()[0]
+    probe.close()
+    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    receiver.bind((own_ip, 0))
+    receiver.settimeout(0.2)
+    port = receiver.getsockname()[1]
+    gate = rtp_relay.FrameGate("h265")
+    gate.join(time.monotonic())  # the player opens: a whole full frame is wanted
+    whole_key, asked = None, 0.0
+    with shell(host, *login) as session:
+        _, after = session.run(camera_outgoing.READ_COMMAND)
+    # 12а: the camera forgot the station's address at power-off (S01uhforget); the station writes it below.
+    t.check("після вмикання outgoing порожній", camera_outgoing.parse(after)["target"] == "", after)
+    try:
+        written = camera_setup.configure_push(host, own_ip, port, [login], lambda h, u, p: shell(h, u, p))
+        t.check("адресу відео записано одразу, як камера відповіла", written.get("state") == "configured", written)
+        while time.monotonic() - answered_at < 8 and whole_key is None:
+            now = time.monotonic()
+            if gate.wants_key and now - asked >= rtp_relay.KEY_ASK_S:
+                asked = now
+                encoder("/request/idr")  # what the station's DAMAGE listener does
+                ask_status()
+            try:
+                data, _ = receiver.recvfrom(65536)
+            except OSError:
+                continue
+            if rtp_relay.is_audio(data) or rtp_relay.parse_rtp(data) is None:
+                continue
+            frame, _ = gate.feed(data, now, now)
+            if frame and any(rtp_relay.starts_keyframe(p[12:], "h265") for p, _ in frame):
+                whole_key = time.monotonic() - answered_at
+    finally:
+        receiver.close()
+    t.check(
+        "повний кадр цілим дійшов до станції за ≤5 с після відповіді камери",
+        whole_key is not None and whole_key <= 5.0,
+        whole_key,
+    )
+    state = {}
+    for _ in range(12):
+        state = ask_status() and (agent.video_state() or {})
+        if state.get("number") == 1 and state.get("fps"):
+            break
+        time.sleep(0.3)
+    kbps, fps = state.get("bitrateKbps") or 0, state.get("fps") or 0
+    held = (t.admin.state().get("encoder") or {}).get("video0", {})
+    most = video_presets.fps_for_kbps(kbps) or 60
+    t.check(
+        "«Авто» стартувало з пари з таблиці (кадри за бітрейтом), не з 5 к/с, що лишились у Waybeam",
+        state.get("number") == 1 and fps >= 30 and fps <= most and held.get("fps") == fps,
+        (state, held),
+    )
+    agent.set_video(DEVICE_ID, None)
 
 
 def run_ours_ircut(t, host, shell, login):

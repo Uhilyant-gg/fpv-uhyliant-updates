@@ -490,6 +490,12 @@ def build(rt):
         return relay.paused() if relay is not None and hasattr(relay, 'paused') else (False, False)
 
     link_monitor.paused = video_paused
+
+    def video_restarts():
+        relay = connections.relay_for(d.activeId) if d.activeId else None
+        return getattr(relay, 'stream_restarts', 0) if relay is not None else 0
+
+    link_monitor.restarts = video_restarts
     from video_fec_runtime import VideoFec
 
     # «Захист від втрат» (owner, 2026-12-05): spare packets for the video, by the active preset, every second.

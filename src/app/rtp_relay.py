@@ -317,6 +317,7 @@ class FrameGate:
         self._key_asked = None
         self._held = collections.deque()
         self._held_set = set()
+        self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
         self._reset_window()
 
     def _reset_window(self):
@@ -343,6 +344,11 @@ class FrameGate:
         out, hidden = [], False
         if ssrc != self._ssrc or (self._last_seq is not None and abs(_seq_after(seq, self._last_seq)) >= 512):
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
+            if self._ssrc is not None:
+                # The camera started its stream again (restarted, power cycle in flight; owner's drone 2026-12-10):
+                # the decoder needs a full frame of it, asked at once; the player is opened again (link_monitor).
+                self.restarts += 1
+                self.join(now)
             self._frame, self._ts, self._bad, self._ssrc = [], None, False, ssrc
             self._last_seq = None
         gap = self._last_seq is not None and _seq_after(seq, self._last_seq) != 1
@@ -742,6 +748,11 @@ class RtpRelay:
     @property
     def refresh_frames(self):
         return self._gate.refresh_frames
+
+    @property
+    def stream_restarts(self) -> int:
+        """How many times the camera started its stream again (link_monitor re-opens the player at once)."""
+        return self._gate.restarts
 
     def hides(self, ts) -> bool:
         """This frame (RTP timestamp) went to the decoder only, to heal the picture: the player never shows it."""

@@ -2005,6 +2005,47 @@ def test_auto_starts_at_the_last_good_rate_and_climbs_back_in_seconds(tmp_path, 
         waybeam.close()
 
 
+@pytest.mark.parametrize("stored", [None, "6144 5"])
+def test_auto_never_starts_at_a_pair_outside_the_bitrate_frames_table(tmp_path, agent_binary, stored):
+    """Owner's drone 2026-12-10, after a power-on: «Авто · 6 Мбіт/с · 5 к/с». Waybeam had kept video0.fps 5 from the
+    old sensor-stuck-at-5 episode and 6144 kbit/s, and «Авто» started from that pair (or a stored one with its fps).
+    The frames always follow the bitrate (fps_for_kbps_tab), capped by what the sensor really gives (30 here)."""
+    import zlib
+
+    table = "lim=100 6144 10 60 150 1\n" + "".join(
+        f"{k}=1280x720 {30 if kbps < 4096 else 60} {kbps}\n"
+        for k, kbps in zip("234567890", (100, 512, 1024, 1536, 2048, 2560, 3072, 4096, 6144))
+    )
+    table_id = zlib.crc32(table.encode())
+    if stored:
+        (tmp_path / "uhauto.good").write_text(stored + "\n")
+    waybeam = FakeWaybeam(sensor_fps=30)
+    waybeam.values.update({"video0.fps": 5, "video0.bitrate": 6144})
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    seq = [0]
+
+    def ask():
+        seq[0] += 1
+        report = {"lossPct": 0, "jitterMs": 2, "latencyMs": 40}
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 1, "report": report}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)["video"]
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{table}", KEY), addr)
+        ask()
+        video = ask()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and (video["fps"] != 30 or int(waybeam.values["video0.fps"]) != 30):
+            time.sleep(0.3)
+            video = ask()
+        assert video["bitrateKbps"] >= 4096 and video["fps"] == 30, f"6 Mbit/s goes with the sensor's 30: {video}"
+        assert int(waybeam.values["video0.fps"]) == 30, waybeam.values
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
 def test_an_image_with_a_lowered_floor_really_goes_to_512_and_says_when_the_encoder_refused(tmp_path, agent_binary):
     """Owner, 2026-12-09: «0,5 Мбіт/с» must really be 0.5 (SIM, Starlink). Image v0.2.11 lowers Waybeam's floor to
     64 and names it; the agent then asks 512 and reports 512. Should the encoder still refuse, our Waybeam runs at

@@ -1839,21 +1839,20 @@ static void au_good_note(void) {
 static void au_start(int kbps, int fps, int w, int h) {
     int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
     int fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
+    (void)fps;
     if (au_good_k > 0) {
         kbps = au_good_k;  /* the last rate the link was proven good at, in this boot */
-        fps = au_good_f;
     } else if (kbps < (lim_min_k + high) / 2) {
         /* None proven yet: never from a lowered leftover (the encoder keeps the lowest of a no-station drop). */
         kbps = (lim_min_k + high) / 2;
-        fps = 0;
     }
     if (kbps < lim_min_k) kbps = lim_min_k;
     if (kbps > high) kbps = high;
     au_kbps = round64(kbps);
-    if (fps <= 0) fps = lim_max_f;
-    if (fps < lim_min_f) fps = lim_min_f;
-    int c = fps_ceiling(au_kbps, lim_min_f, fhigh);
-    au_fps = fps < c ? fps : c;
+    /* The frames always from the bitrate (fps_for_kbps_tab), never a leftover: Waybeam's saved video0.fps (owner's
+     * drone 2026-12-10: 5 from the old sensor-stuck-at-5 episode, «Авто · 6 Мбіт/с · 5 к/с» after a power-on) or a
+     * stored pair's. The sensor's own most (fps_cap_for) caps it; vp_check_fps lowers it to what it really gives. */
+    au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;

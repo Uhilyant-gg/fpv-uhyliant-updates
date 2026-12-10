@@ -249,3 +249,42 @@ def test_a_broken_pause_question_never_stops_the_monitor():
     clock.now += LOST_AFTER_S + 0.2
     monitor.evaluate()
     assert monitor.lost and not monitor.held
+
+
+def test_a_camera_that_started_its_stream_again_gets_the_player_opened_at_once():
+    """Owner's drone 2026-12-10: the camera restarted in flight; its new stream re-opens the player at once, not in
+    RETRY_EVERY_S."""
+    monitor, sink, clock = make()
+    count = {"n": 3}
+    monitor.restarts = lambda: count["n"]
+    retries = []
+    monitor.retryNeeded.connect(lambda: retries.append(clock.now))
+    monitor.setActive(True)
+    sink.videoFrameChanged.emit(object())
+    clock.now += LOST_AFTER_S + 0.1
+    monitor.evaluate()
+    assert len(retries) == 1
+    clock.now += 1
+    monitor.evaluate()
+    assert len(retries) == 1
+    count["n"] = 4  # the relay saw the camera's new stream
+    clock.now += 0.5
+    monitor.evaluate()
+    assert len(retries) == 2, "opened again at once"
+    clock.now += 0.5
+    monitor.evaluate()
+    assert len(retries) == 2, "once per new stream"
+    sink.videoFrameChanged.emit(object())
+    count["n"] = 5
+    clock.now += 0.5
+    monitor.evaluate()
+    assert len(retries) == 2, "with the picture there nothing is opened again"
+
+
+def test_a_broken_restart_question_never_stops_the_monitor():
+    monitor, sink, clock = make()
+    monitor.restarts = lambda: 1 / 0
+    monitor.setActive(True)
+    clock.now += STARTUP_GRACE_S + 1
+    monitor.evaluate()
+    assert monitor.lost

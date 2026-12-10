@@ -77,6 +77,10 @@ class LinkMonitor(QObject):
         self._photoDone.connect(self._photo_arrived)
         # () -> (held now, held now or a moment ago): the main video's relay (main.py); never raises.
         self.paused = lambda: (False, False)
+        # () -> how many times the main video's camera started its stream again (rtp_relay.stream_restarts): a new
+        # stream while the link is lost (the camera restarted in flight) re-opens the player at once, not in 10 s.
+        self.restarts = lambda: 0
+        self._restarts_seen = 0
         self._held = False
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
@@ -154,6 +158,14 @@ class LinkMonitor(QObject):
         """The screen keeps the last clean frame after lost packets (or did a moment ago): «⏸ втрати»."""
         return self._held and not self.lost
 
+    def _new_stream(self):
+        """(the camera started a new stream since the last look, the count now)."""
+        try:
+            count = int(self.restarts() or 0)
+        except Exception:  # noqa: BLE001 - the monitor never stops on a relay question
+            return False, self._restarts_seen
+        return count != self._restarts_seen, count
+
     def _pause(self):
         try:
             now_held, recent = self.paused()
@@ -197,6 +209,7 @@ class LinkMonitor(QObject):
         self._snapshot, self._snapshot_at, self._snapshot_url = None, None, ""
         self._photo_at, self._photo_asked = None, None
         self._episode += 1
+        self._restarts_seen = self._new_stream()[1]
         if active:
             self._timer.start()
         else:
@@ -241,6 +254,7 @@ class LinkMonitor(QObject):
         del self._history[:-HISTORY_SECONDS]
         limit = LOST_AFTER_S if self._seen_frame else STARTUP_GRACE_S
         holding, self._held = self._pause()
+        new_stream, self._restarts_seen = self._new_stream()
         if holding and self._lost_since is None:
             pass  # packets come, the picture waits for a key frame: not a lost link
         elif self._lost_since is None and now - self._last_frame > limit:
@@ -249,7 +263,7 @@ class LinkMonitor(QObject):
             self._last_retry = now
             self.retryNeeded.emit()
             self._ask_photo(now)
-        elif self._lost_since is not None and now - self._last_retry >= RETRY_EVERY_S:
+        elif self._lost_since is not None and (new_stream or now - self._last_retry >= RETRY_EVERY_S):
             self._last_retry = now
             self.retryNeeded.emit()
         if self._lost_since is not None and self._photo_asked is not None and now - self._photo_asked >= PHOTO_EVERY_S:
