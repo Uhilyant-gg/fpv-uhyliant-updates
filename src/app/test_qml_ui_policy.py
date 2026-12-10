@@ -38,6 +38,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "MainVideoTools.qml",
                 "CompactLine.qml",
                 "FlightBar.qml",
+                "HotkeyList.qml",
+                "HotkeysPanel.qml",
                 "FlightLogPanel.qml",
                 "FlightMap.qml",
                 "SidebarIcon.qml",
