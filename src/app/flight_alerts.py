@@ -8,6 +8,11 @@ controller: it is never guessed from the pack voltage.
 Owner, 2.0.43 tests: every warning the simulation's scenarios show is a real station
 warning too, and each one has its own «показувати» switch in the OSD preset (the
 switches live with the thresholds, so each drone keeps its own).
+
+Owner 2026-12-10 («Попередження» card, 4 points): the battery warning is the voltage per cell only (no «% заряду»);
+«Мало місця для запису» is said once at «Почати політ», never on the OSD; «Слабкий радіолінк» and «GPS втрачено» have
+no switch: they show only when they apply (the controller reports LQ; the drone had GPS and Starlink does not give the
+position — gps_source.quiet).
 """
 
 from __future__ import annotations
@@ -19,22 +24,17 @@ import camera_temp
 # name -> (default, minimum, maximum, integer)
 THRESHOLD_SPEC = {
     "linkQualityMin": (50, 0, 100, True),
-    "batteryRemainingMin": (20, 0, 100, True),
     "cellVoltageMin": (3.5, 0.0, 4.2, False),
     "cellCount": (0, 0, 12, True),
     "homeDistanceMax": (2000, 0, 50000, True),
 }
 # The «показувати» switches: (switch name, label in the OSD preset). 1 = shown, 0 = hidden.
 SWITCHES = (
-    ("showLinkQuality", "Слабкий радіолінк (LQ)"),
     ("showCellVoltage", "Низька напруга на банку"),
-    ("showBatteryRemaining", "Низький заряд батареї"),
     ("showTelemetry", "Телеметрію втрачено або застаріла"),
-    ("showGps", "GPS втрачено"),
     ("showFarFromHome", "Далеко від дому"),
     ("showFailsafe", "Failsafe: повернення додому"),
     ("showDisarmed", "Мотори вимкнено в польоті"),
-    ("showDiskSpace", "Мало місця для запису"),
     ("showCameraHot", "Камера перегрівається"),
     ("showLink", "Зв’язок і відео (жовті попередження)"),
 )
@@ -42,16 +42,12 @@ for _name, _label in SWITCHES:
     THRESHOLD_SPEC[_name] = (1, 0, 1, True)
 # Which switch hides which alert.
 SWITCH_FOR = {
-    "link-quality-low": "showLinkQuality",
     "cell-voltage-low": "showCellVoltage",
-    "battery-remaining-low": "showBatteryRemaining",
     "telemetry-lost": "showTelemetry",
     "telemetry-stale": "showTelemetry",
-    "gps-lost": "showGps",
     "far-from-home": "showFarFromHome",
     "failsafe": "showFailsafe",
     "disarmed": "showDisarmed",
-    "disk-low": "showDiskSpace",
     "camera-hot": "showCameraHot",
 }
 FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
@@ -60,16 +56,15 @@ CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
 DEFAULT_THRESHOLDS = {name: spec[0] for name, spec in THRESHOLD_SPEC.items()}
 # The thresholds the flight controller itself knows (owner 2026-12-10: «пороги з польотника»): taken from it unless
 # the pilot typed his own (station.Station keeps which ones, per OSD preset).
-FC_THRESHOLDS = ("cellVoltageMin", "batteryRemainingMin", "cellCount")
+FC_THRESHOLDS = ("cellVoltageMin", "cellCount")
 
 
 def fc_thresholds(telemetry: Mapping[str, Any] | None) -> dict[str, int | float]:
     """The warning thresholds already set in the flight controller, from what its telemetry carries.
 
     MSP (Betaflight, INAV): MSP_BATTERY_STATE's cell count, MSP_BATTERY_CONFIG's warning voltage per cell
-    (``fcWarnCellVoltage``). MAVLink (ArduPilot): BATT_LOW_VOLT (the pack, ``fcLowVolt``) over the cell count, and
-    BATT_LOW_MAH over BATT_CAPACITY as a percent left (``fcLowMah``, ``fcCapacityMah``) — only when those
-    parameters went by. Values outside the station's own limits are left out.
+    (``fcWarnCellVoltage``). MAVLink (ArduPilot): BATT_LOW_VOLT (the pack, ``fcLowVolt``) over the cell count — only
+    when that parameter went by. Values outside the station's own limits are left out.
     """
     if not isinstance(telemetry, Mapping):
         return {}
@@ -93,9 +88,6 @@ def fc_thresholds(telemetry: Mapping[str, Any] | None) -> dict[str, int | float]
         per_cell = round(low / cells, 2)
         if 2.5 <= per_cell <= 4.2:
             take("cellVoltageMin", per_cell)
-    low_mah, capacity = _number(telemetry.get("fcLowMah")), _number(telemetry.get("fcCapacityMah"))
-    if low_mah is not None and capacity and capacity > 0 and 0 < low_mah < capacity:
-        take("batteryRemainingMin", int(round(100 * low_mah / capacity)))
     return found
 
 
@@ -152,9 +144,10 @@ def evaluate_alerts(
 ) -> list[dict[str, str]]:
     """Return active alerts, most severe first: {"code", "level", "text"}.
 
-    session: what this flight has seen (gpsSeen: a 3D fix was there; disarmedRecently: the motors were
-    switched off after being armed, within the last seconds). station: lowSpace + freeSpaceText of the
-    recording disk, cameraTempC. Alerts switched off by the operator are left out.
+    session: what this flight has seen (gpsSeen: a 3D fix was there; gpsQuiet: gps_source says the GPS is no
+    problem — no GPS on this drone, the pilot said so, or Starlink gives the position; disarmedRecently: the motors
+    were switched off after being armed, within the last seconds). station: cameraTempC. Alerts switched off by the
+    operator are left out.
     """
     limits = validate_thresholds(thresholds)
     alerts = _station_alerts(station or {}) + _telemetry_alerts(telemetry, limits, session or {})
@@ -179,11 +172,6 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
                 ),
             }
         )
-    if station.get("lowSpace") is True:
-        free = str(station.get("freeSpaceText") or "").strip()
-        alerts.append(
-            {"code": "disk-low", "level": "warning", "text": "Мало місця для запису" + (f": {free}" if free else "")}
-        )
     return alerts
 
 
@@ -203,7 +191,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if mode in FAILSAFE_MODES:
         alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe: дрон повертається додому ({mode})"})
 
-    quality = _fresh(telemetry, "linkQuality")
+    quality = _fresh(telemetry, "linkQuality")  # only CRSF reports it: with control over IP there is none
     if limits["linkQualityMin"] and quality is not None and quality < limits["linkQualityMin"]:
         alerts.append(
             {"code": "link-quality-low", "level": "critical", "text": f"Слабкий радіолінк: LQ {quality:.0f}%"}
@@ -218,12 +206,8 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
                 {"code": "cell-voltage-low", "level": "critical", "text": f"Низька напруга: {per_cell:.2f} В на банку"}
             )
 
-    remaining = _fresh(telemetry, "batteryRemaining")
-    if limits["batteryRemainingMin"] and remaining is not None and remaining < limits["batteryRemainingMin"]:
-        alerts.append({"code": "battery-remaining-low", "level": "warning", "text": f"Низький заряд: {remaining:.0f}%"})
-
     fix = _fresh(telemetry, "gpsFix")
-    if session.get("gpsSeen") and fix is not None and fix < 3:
+    if session.get("gpsSeen") and not session.get("gpsQuiet") and fix is not None and fix < 3:
         alerts.append({"code": "gps-lost", "level": "warning", "text": "GPS втрачено: немає позиції на мапі"})
 
     distance = _fresh(telemetry, "homeDistance")

@@ -288,9 +288,7 @@ class FlightTimeLeftRuntime(QObject):
         now = self._clock()
         telemetry = dict(getattr(self._telemetry, "telemetry", {}) or {})
         self._estimator.feed(telemetry, now, limits.get("cellCount") or 0)
-        state = self._estimator.estimate(
-            now, _num(limits.get("batteryRemainingMin")) or 0.0, _num(limits.get("cellVoltageMin")) or 0.0
-        )
+        state = self._estimator.estimate(now, 0.0, _num(limits.get("cellVoltageMin")) or 0.0)
         if state != self._state:
             self._state = state
             self.changed.emit()
