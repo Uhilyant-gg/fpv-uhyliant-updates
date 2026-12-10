@@ -53,6 +53,7 @@ HELP = """Команди:
   польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
   betaflight швидкість 115200  швидкість тихого Betaflight на ttyS3
   crsf увімк | вимк            вхід приймача CRSF того ж Betaflight на ttyS4 (420000): телеметрія + канали від агента
+  betaflight карта TAER1234    карта каналів Betaflight (map): порядок, у якому він бере канали приймача
   команда <shell>              виконати команду на камері (як по SSH)
   ipv6 <адреса> | вимк         публічна IPv6-адреса камери (SSH і агент відповідають і там)
   журнал                       останні дії станції на камері
@@ -160,6 +161,15 @@ def command(camera, line: str) -> str:
             return "Швидкості: " + ", ".join(map(str, fakefc.SPEEDS))
         camera.betaflight.line.set_baud(baud)
         return f"Betaflight на ttyS3 тепер на {baud} (камера знайде його при наступному ввімкненні)."
+    if head in ("betaflight", "бетафлайт") and len(words) > 2 and words[1] in ("карта", "map"):
+        from . import fakefc
+
+        try:
+            fakefc.rc_map(words[2])
+        except ValueError:
+            return "Карта — 8 літер AERT1234 у будь-якому порядку, напр. TAER1234."
+        camera.betaflight.map = words[2].upper()
+        return f"Betaflight бере канали приймача за картою {camera.betaflight.map}."
     if head in ("crsf", "црсф") and len(words) > 1:
         camera.crsf.on = words[1] not in ("вимк", "off")
         return (

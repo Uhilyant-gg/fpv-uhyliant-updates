@@ -66,6 +66,7 @@ import camera_metrics
 from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 import camera_temp
 import fc_link as fc_link_mod
+import rc_readback
 from json_store import read_json
 
 UDP_PORT = 5770
@@ -640,14 +641,6 @@ def control_loss(counts) -> float | None:
     return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
 
 
-def takes_channels(sent, read) -> bool | None:
-    """Does the flight controller's read-back follow what the station sends? None = cannot tell yet."""
-    if not sent or not read:
-        return None
-    n = min(len(sent), len(read), 8)
-    return all(abs(int(a) - int(b)) <= 15 for a, b in zip(sent[:n], read[:n]))
-
-
 class CameraAgent(QObject):
     changed = Signal()
     _done = Signal(str, object)
@@ -695,6 +688,7 @@ class CameraAgent(QObject):
         self._pings: dict[int, tuple] = {}  # seq -> (asked at, frames sent by then)
         self._rtt_ms = None
         self._sent: list = []
+        self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
         self._sent_count = 0  # control frames sent this session
         self._counts: list = []  # (frames sent when asked, frames the camera had taken) per status answer
         self._fec_pct = 0  # spares for the video the station wants (VideoFec sets it)
@@ -1024,8 +1018,18 @@ class CameraAgent(QObject):
         """Does the flight controller follow the channels (from its own RC read-back)."""
         if not self._enabled:
             return None
+        return self._judge.verdict
+
+    def _judge_read(self, now=None):
+        """One look at the flight controller's read-back (twice a second, with the status request)."""
+        if not self._enabled:
+            return
         read = (getattr(self._telemetry, "telemetry", None) or {}).get("rcChannels")
-        return takes_channels(self._sent, read)
+        protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
+        before = self._judge.verdict
+        after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
+        if after is not before:
+            self.changed.emit()
 
     @Property(str, notify=changed)
     def fixHint(self):
@@ -1111,6 +1115,7 @@ class CameraAgent(QObject):
         self._note_steering(True)
         self._enabled = True
         self._live = live
+        self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = "Керування через станцію ввімкнено. Перевірте на землі без пропелерів."
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed):
@@ -1420,6 +1425,7 @@ class CameraAgent(QObject):
         self._session = False
         self._key = b""
         self._sent = []
+        self._judge.reset()
         self._sent_count = 0
         self._counts = []
         self._status = {}
@@ -1444,6 +1450,7 @@ class CameraAgent(QObject):
             channels = hold.apply(channels, armed)
         self._seq += 1
         self._sent = [int(round(v)) for v in channels]
+        self._judge.note_sent(time.monotonic(), self._sent)
         frame = build_frame(self._seq, self._sent, self._key)
         try:
             self._sock.sendto(frame, (self._host, UDP_PORT))
@@ -1498,6 +1505,7 @@ class CameraAgent(QObject):
         self._retarget()
         if self._sock is None:
             return
+        self._judge_read()
         self._seq += 1
         self._pings[self._seq] = (time.monotonic(), self._sent_count)
         request = build_status_request(

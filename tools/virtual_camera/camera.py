@@ -131,6 +131,7 @@ class VirtualCamera:
         self.fc = fakefc.FakeFc()
         self.betaflight = fakefc.FakeBetaflight()
         self.crsf = fakefc.FakeCrsfRx()
+        self.betaflight.rx = self.crsf
         self.scenarios = scenarios.Scenarios(self)
         self.night = False
         self.powered = False

@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import socket
+import struct
 import sys
 import tempfile
 import time
@@ -1347,6 +1348,53 @@ def run_ours_fc_scan(t, host, shell, login):
     )
 
 
+def takes_check(t, agent, actions, msp_bytes, fly):
+    """2.1.12 on the owner's drone: CRSF control worked, yet «Пульт» said «⚠ польотник не бере канали»: the station
+    compared channel i with channel i right now, while Betaflight reports its channels after its map (the owner's
+    radio is RETA) and the read-back comes late. Betaflight here takes the CRSF input through `map TAER1234`."""
+    t.admin.cmd("betaflight карта TAER1234")
+    telemetry = agent._telemetry
+    known = dict(telemetry.telemetry)
+
+    def fc_rc():
+        """MSP_RC through the agent, as the station's telemetry reads it."""
+        msp_bytes.clear()
+        agent.fc_ask(105)
+        fly(0.15, status_every=1000)
+        data = bytes(msp_bytes)
+        i = data.rfind(bytes((ord("$"), ord("M"), ord(">"), 32, 105)))
+        return list(struct.unpack_from("<16H", data, i + 5)) if 0 <= i <= len(data) - 37 else None
+
+    def wiggle(seconds):
+        base = list(actions.channels)
+        end, k = time.monotonic() + seconds, 0
+        while time.monotonic() < end:
+            actions.channels[2] = 1000 + (k % 10) * 80  # the throttle stick moves
+            k += 1
+            got = fc_rc()
+            if got:
+                telemetry.telemetry = dict(telemetry.telemetry, rcChannels=got)
+            agent._ask_status()  # the station looks at the read-back with every status request
+        actions.channels[:] = base
+
+    wiggle(3)
+    t.check(
+        "польотник (карта TAER) бере канали: «польотник приймає канали ✓», попередження немає",
+        agent.takes is True and "не бере" not in agent.text,
+        (agent.text, telemetry.telemetry.get("rcChannels")),
+    )
+    t.admin.cmd("crsf вимк")  # the receiver input takes nothing: Betaflight shows its own receiver failsafe
+    wiggle(5.5)
+    t.check(
+        "польотник не бере канали → попередження є (за ≥4 с)",
+        agent.takes is False and "польотник не бере канали" in agent.text,
+        (agent.text, telemetry.telemetry.get("rcChannels")),
+    )
+    t.admin.cmd("crsf увімк")
+    t.admin.cmd("betaflight карта AETR1234")
+    telemetry.telemetry = known
+
+
 def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
     """12в. The flight controller's receiver is CRSF on a second camera UART (owner 2026-12-10: «на польотнику режим
     crsf, тож камера має автоматично це виявити і посилати сигнал crsf. на камері задіяно 2 порта»): the camera's scan
@@ -1435,6 +1483,7 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
     t.check(
         "телеметрія MSP іде далі поруч із CRSF-керуванням", t.wait(betaflight_named, 10, 0.3), bytes(msp_bytes)[:80]
     )
+    takes_check(t, agent, actions, msp_bytes, fly)
     agent.fc_stop()
     for name in ("crsf", "betaflight"):
         now = t.admin.state()[name]
