@@ -41,18 +41,25 @@ app.processEvents()
 line = lambda name: overlay.osdLine(name)
 assert overlay.property("fontTiles") is True
 expected = {
-    "link": "LQ 98% RSSI -62", "arm": "ARMED", "mode": "ANGLE", "battery": "16.4V 87%", "gps": "3D SATS 14",
-    "altitude": "ALT 125M", "speed": "52KMH", "heading": "HDG STALE", "homeDistance": "HOME 350M",
-    "ipLink": "IP 32MS 0.0%", "ipControl": "CTL 14MS 0.4%",
+    "link": "ЯКІСТЬ 98% СИГН -62ДБМ", "arm": "МОТОРИ УВІМК", "mode": "СТАБ", "battery": "16.4В 87%",
+    "gps": "GPS 3D СУПУТН 14", "altitude": "ВИС 125М", "speed": "52КМ/ГОД", "heading": "КУРС ЗАСТАР",
+    "homeDistance": "ДОДОМУ 350М", "ipLink": "IP 32МС 0.0%", "ipControl": "КЕР 14МС 0.4%",
 }
 for name, text in expected.items():
     assert line(name) == text, (name, line(name))
+# Every letter is drawn in the OSD font (Ukrainian capitals the font lacks are drawn in its look): none left out.
+from osd_displayport import text_cells
 for name in expected:
-    assert all(ord(c) < 128 for c in line(name)), name
+    assert len(text_cells(line(name))) == len(line(name)), name
 overlay.setProperty("ipControl", {"on": True, "answering": True, "state": "failsafe"})
-assert line("ipControl") == "CTL FAILSAFE"
+assert line("ipControl") == "КЕР АВАРІЯ"
+# The controller's flight modes in Ukrainian; an unknown one as the controller wrote it, Betaflight's «*» kept.
+for mode, word in (("ACRO", "АКРО"), ("HORIZON", "ГОРИЗОНТ"), ("!FS!", "АВАРІЯ"), ("RTL", "ДОДОМУ"),
+                   ("ACRO*", "АКРО*"), ("WEIRD", "WEIRD")):
+    overlay.setProperty("telemetry", {"connected": True, "flightMode": mode})
+    assert line("mode") == word, (mode, line("mode"))
 overlay.setProperty("telemetry", {"connected": False})
-assert line("link") == "TLM LOST" and line("arm") == "ARM -"
+assert line("link") == "ТЕЛЕМ НЕМАЄ" and line("arm") == "МОТОРИ -"
 # A tile shows its line as a picture in the OSD font; the Ukrainian text is not drawn.
 overlay.setProperty("telemetry", {"connected": True, "batteryVoltage": 16.4, "batteryRemaining": 87})
 app.processEvents()
@@ -61,14 +68,15 @@ picture = next(c for c in tile.childItems() if c.objectName() == "osdTileText")
 label = next(c for c in tile.childItems() if c.objectName() != "osdTileText" and c.property("text") is not None)
 assert picture.property("visible") is True and label.property("visible") is False
 src = picture.property("source").toString()
-assert src.startswith("image://osdtext/") and src.endswith("/auto/16.4V 87%25"), src
+from urllib.parse import unquote
+assert src.startswith("image://osdtext/") and unquote(src).endswith("/auto/16.4В 87%"), src
 import time
 for _ in range(200):
     app.processEvents()
     if picture.property("implicitWidth") > 0:
         break
     time.sleep(0.02)
-assert picture.property("implicitWidth") == 9 * 24, picture.property("implicitWidth")  # «16.4V 87%», HD glyphs
+assert picture.property("implicitWidth") == 9 * 24, picture.property("implicitWidth")  # «16.4В 87%», HD glyphs
 print("ok")
 """
 
