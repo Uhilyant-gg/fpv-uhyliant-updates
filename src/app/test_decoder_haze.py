@@ -154,6 +154,7 @@ def test_never_stuck_when_no_full_frame_comes():
 
 def test_relay_frozen_and_paused_follow_the_corrupt_pause():
     relay = rtp_relay.RtpRelay(0, 0, clock=lambda: 5.0)
+    relay._stats._last_at = 5.0  # the camera's packets come (a pause needs them: RtpRelay.paused)
     called = []
     rtp_relay.DAMAGE["listener"] = called.append
     try:
