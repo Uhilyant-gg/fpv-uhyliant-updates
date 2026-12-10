@@ -101,7 +101,7 @@ def wait_for(cond, seconds=3.0):
 def lost_monitor(tmp_path, photo):
     QCoreApplication.instance() or QCoreApplication([])
     clock = Clock()
-    monitor = LinkMonitor(clock=clock, snapshot_dir=tmp_path)
+    monitor = LinkMonitor(clock=clock, snapshot_dir=tmp_path, run_async=False)
     monitor.photo = photo
     sink = Sink()
     monitor.setVideoSink(sink)

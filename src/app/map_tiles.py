@@ -27,6 +27,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import gui_offload
 from PySide6.QtCore import Property, QObject, QSettings, QTimer, Signal, Slot
 from json_store import write_bytes_atomic
 
@@ -393,6 +394,7 @@ class MapTilesRuntime(QObject):
     lookChanged = Signal()
     detailChanged = Signal()
     _progress = Signal(int, int)
+    _found = Signal(object)  # tiles not kept yet, found in the check thread
     _emptySeen = Signal()
 
     def __init__(
@@ -436,6 +438,8 @@ class MapTilesRuntime(QObject):
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._progress.connect(self._apply_progress)
+        self._found.connect(self._enqueue)
+        self._check_worker = gui_offload.Worker("map-check")
         if serve:
             try:
                 self._server = make_server(self._stores, fetcher)
@@ -624,23 +628,36 @@ class MapTilesRuntime(QObject):
         if where is None or (self._area is not None and distance_km(where, self._area) < MOVED_KM):
             return
         self._area = where
-        self._enqueue(self._missing(tiles_around(*where)))
+        self._enqueue_missing(tiles_around(*where))
         self.changed.emit()
 
-    def _missing(self, tiles):
+    def _missing(self, tiles, keys=None):
         """(source, z, x, y) of the tiles not kept yet, for every source the map draws."""
         out = []
-        for key in self._shown():
+        for key in self._shown() if keys is None else keys:
             store = self._stores[key]
             out += [(key, *t) for t in tiles if not store.has(*t)]
         return out
+
+    def _enqueue_missing(self, tiles):
+        """Which of these tiles are not kept yet is looked up on disk (hundreds of file checks: up to several hundred
+        ms on a cold disk) in a thread of its own, then queued; the screen's thread never waits for it (audit after
+        the bench run 2026-12-10)."""
+        keys = list(self._shown())
+        tiles = list(tiles)
+        if not tiles or not keys:
+            return
+        if not self._run_async:
+            self._enqueue(self._missing(tiles, keys))
+            return
+        self._check_worker.submit(lambda: self._found.emit(self._missing(tiles, keys)))
 
     @Slot(float, float)
     def prefetchAround(self, lat, lon):
         """A point the pilot typed: the same area as around the drone, first in the queue."""
         if not (-85 < lat < 85 and -180 <= lon <= 180):
             return
-        self._enqueue(self._missing(tiles_around(lat, lon)))
+        self._enqueue_missing(tiles_around(lat, lon))
 
     @Slot(float, float, float, float, float)
     def prefetchView(self, north, west, south, east, zoom):
@@ -658,8 +675,8 @@ class MapTilesRuntime(QObject):
             tiles = tiles_in_box(north, west, south, east, level)
             if len(tiles) > VIEW_MAX_TILES:
                 break
-            wanted += self._missing(tiles)
-        self._enqueue(wanted)
+            wanted += tiles
+        self._enqueue_missing(wanted)
 
     def _enqueue(self, missing):
         with self._lock:
