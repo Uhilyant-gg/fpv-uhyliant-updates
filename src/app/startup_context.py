@@ -43,6 +43,8 @@ def expose(rt):
         ('broadcastRuntime', rt.broadcast),
         ('linkMonitor', rt.link_monitor),
         ('armBlock', rt.arm_block),
+        ('hardwareTrends', rt.hardware_trends),
+        ('hardwareAutoFix', rt.hardware_autofix),
         ('pcPower', rt.pc_power),
         ('linkDoctor', rt.link_doctor),
         ('cameraFollow', rt.camera_follow),

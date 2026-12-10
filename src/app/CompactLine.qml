@@ -24,6 +24,8 @@ ColumnLayout {
  // Buttons before the ▸, so the ▸ stays in one column with the other lines (owner, 2026-12-05: «Пульт»).
  property alias beforeArrow: lead.data
  property alias below: under.data
+ // A plain-words hint on hover (owner 2026-12-10, «Обладнання» point 7): what this line means.
+ property string hint: ""
  Layout.fillWidth: true
  spacing: 2
  RowLayout {
@@ -39,5 +41,7 @@ ColumnLayout {
  }
  Text { objectName: "compactLineDetail"; visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
+ HoverHandler { id: hintHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
+ ToolTip { objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.hint; delay: 700; timeout: 10000 }
  TapHandler { enabled: line.opens || line.foldable || line.detail !== ""; onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
 }

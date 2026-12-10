@@ -389,8 +389,27 @@ def build(rt):
         problems=lambda: preflight_check.problems,
         prepare_block=lambda: camera_prepare.blockFor(d.activeId) if d.activeId else {},
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
+        telemetry=lambda: telemetry.telemetry or {},
+        camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
+    # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
+    from hardware_autofix import HardwareAutoFix
+    from hardware_trends import HardwareTrends
+
+    hardware_trends = HardwareTrends(
+        camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
+        telemetry=lambda: telemetry.telemetry or {},
+        timer=not x.first_run_acceptance_smoke,
+    )
+    hardware_autofix = HardwareAutoFix(
+        d,
+        camera_agent,
+        camera_prepare,
+        fc_link,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        timer=not x.first_run_acceptance_smoke,
+    )
     # The PC stays on for the whole flight (owner, 2026-12-10): no sleep, no dark screen, no Windows Update restart.
     from pc_power import PcPowerRuntime
 
@@ -401,6 +420,8 @@ def build(rt):
         starlink_dish,
         camera_features,
         arm_block,
+        hardware_trends,
+        hardware_autofix,
         pc_power,
         black_box,
         link_test,
