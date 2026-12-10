@@ -82,7 +82,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",
                 "GroupReach.qml",
-                "PingGraph.qml",
+                "LinkStrips.qml",
                 "Sparkline.qml",
                 "ConnectionPanel.qml",
                 "UpdatePanel.qml",
@@ -190,7 +190,7 @@ def test_window_and_map_buttons_show_only_under_the_mouse():
 
 def test_osd_arranging_bar_is_compact_with_the_preset_list_and_the_osd_covers_the_whole_video():
     main = SourceText(main_qml_text())
-    bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "flightBarShow"', 1)[0]
+    bar = main.split('objectName: "osdMoveBar"', 1)[1].split('objectName: "dvrNotice"', 1)[0]
     assert 'objectName: "osdMovePreset"' in bar and "osdPresets.select(" in bar
     assert "height: 36" in bar and 'objectName: "osdMoveNewPreset"' in bar and "osdPresets.create(" in bar
     for gone in ('"osdMoveReset"', '"osdMoveCancel"', "Перетягніть"):

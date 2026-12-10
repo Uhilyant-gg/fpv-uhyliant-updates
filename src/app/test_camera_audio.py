@@ -353,7 +353,7 @@ def test_a_board_without_microphone_sends_its_noise_floor_and_muting_changes_not
     assert r.state == "silent" and not r.available, "muted or not: no microphone wins"
     assert r.text == "камера шле лише шум (−55 дБ) — мабуть, немає мікрофона", r.text
     send(b"l", 0.04)
-    assert r.state == "playing" and r.available and r.text == "звук вимкнено на станції (M)"
+    assert r.state == "playing" and r.available and r.text == "звук вимкнено на станції (S)"
     r.shutdown()
 
 

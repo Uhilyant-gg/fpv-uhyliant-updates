@@ -187,15 +187,24 @@ Canvas {
    ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.5 * s, 0.16 * s); ctx.lineTo(0.5 * s, 0.5 * s); ctx.stroke()
   } else if (kind === "landing") {
-   // A landing-area ellipse with a downward arrow inside: the probable landing zone.
-   ctx.beginPath(); ctx.ellipse(0.5 * s, 0.66 * s, 0.36 * s, 0.17 * s, 0, 0, Math.PI * 2); ctx.stroke()
-   ctx.beginPath(); ctx.moveTo(0.5 * s, 0.14 * s); ctx.lineTo(0.5 * s, 0.56 * s); ctx.stroke()
-   ctx.beginPath(); ctx.moveTo(0.4 * s, 0.45 * s); ctx.lineTo(0.5 * s, 0.57 * s); ctx.lineTo(0.6 * s, 0.45 * s); ctx.stroke()
+   // The probable landing area (owner 2026-12-10: the ↓ was not understood): a small quadcopter above, its fall
+   // dotted down to a target on the ground.
+   ctx.beginPath(); ctx.moveTo(0.36 * s, 0.12 * s); ctx.lineTo(0.64 * s, 0.3 * s); ctx.moveTo(0.64 * s, 0.12 * s); ctx.lineTo(0.36 * s, 0.3 * s); ctx.stroke()
+   var rotors = [[0.33, 0.1], [0.67, 0.1], [0.33, 0.32], [0.67, 0.32]]
+   for (var r = 0; r < rotors.length; r++) { ctx.beginPath(); ctx.arc(rotors[r][0] * s, rotors[r][1] * s, 0.07 * s, 0, Math.PI * 2); ctx.stroke() }
+   for (var d = 0; d < 3; d++) { ctx.beginPath(); ctx.arc(0.5 * s, (0.44 + d * 0.1) * s, 0.025 * s, 0, Math.PI * 2); ctx.fill() }
+   ctx.beginPath(); ctx.ellipse(0.14 * s, 0.7 * s, 0.72 * s, 0.24 * s); ctx.stroke()
+   ctx.beginPath(); ctx.ellipse(0.38 * s, 0.77 * s, 0.24 * s, 0.1 * s); ctx.fill()
   } else if (kind === "zone") {
-   // A magnifier over a small frame: a part of the video, enlarged (the zone window).
-   ctx.beginPath(); ctx.arc(0.42 * s, 0.42 * s, 0.24 * s, 0, Math.PI * 2); ctx.stroke()
-   ctx.beginPath(); ctx.moveTo(0.6 * s, 0.6 * s); ctx.lineTo(0.86 * s, 0.86 * s); ctx.stroke()
-   ctx.beginPath(); ctx.moveTo(0.32 * s, 0.42 * s); ctx.lineTo(0.52 * s, 0.42 * s); ctx.moveTo(0.42 * s, 0.32 * s); ctx.lineTo(0.42 * s, 0.52 * s); ctx.stroke()
+   // The zone (owner 2026-12-10: the magnifier was not understood): the video's frame with the enlarged target in
+   // its corner — the small window with a crosshair, as the camera lays it into the video.
+   ctx.beginPath(); ctx.roundedRect(0.06 * s, 0.16 * s, 0.88 * s, 0.68 * s, 0.06 * s, 0.06 * s); ctx.stroke()
+   ctx.beginPath(); ctx.arc(0.3 * s, 0.4 * s, 0.07 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.rect(0.48 * s, 0.44 * s, 0.4 * s, 0.34 * s); ctx.fill()
+   ctx.save(); ctx.strokeStyle = "#000000"; ctx.globalCompositeOperation = "destination-out"
+   ctx.beginPath(); ctx.arc(0.68 * s, 0.61 * s, 0.09 * s, 0, Math.PI * 2); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.68 * s, 0.47 * s); ctx.lineTo(0.68 * s, 0.75 * s); ctx.moveTo(0.53 * s, 0.61 * s); ctx.lineTo(0.83 * s, 0.61 * s); ctx.stroke()
+   ctx.restore()
   }
  }
 }

@@ -8,7 +8,9 @@ import QtQuick.Layouts
 // The name, what a click does and the settings appear under the mouse.
 //   click — show in a window / close it (a closed stream is paused: no bitrate);
 //   ⚙ in the tile's corner (under the mouse) or the right button — this source's settings.
-// Dot in the corner: green — the picture plays, amber — waiting for it, none — paused.
+// Dot in the corner, ONE meaning on every tile (owner 2026-12-10): green — works, amber — a problem (waiting, losses),
+// red — none (no video, the camera cannot); no dot — switched off. The hint says what the dot means now.
+// Every hint starts with the tile's name and its key.
 // The camera's streams come and go here by themselves.
 Rectangle {
  Theme { id: theme }
@@ -26,17 +28,31 @@ Rectangle {
  property color sub: theme.textDim
  property color green: theme.ok
  property color amber: theme.warn
+ property color red: theme.bad
  implicitWidth: 64
  color: theme.surface2
  border.color: theme.surface2
 
- // Green dot: the picture plays; amber: waiting for it; none: the stream is paused (no bitrate).
+ // Green: works; amber: a problem; red: none; transparent: switched off.
  function dotFor(stream, slot) {
-  if (stream.kind === "main") return linkMonitor.lost ? root.amber : root.green
+  if (stream.kind === "main") return linkMonitor.lost ? root.red : (linkMonitor.held === true ? root.amber : root.green)
   if (slot < 0) return "transparent"
   if (stream.kind === "map" || stream.kind === "zone") return root.green
   var win = extraWindows.windows[slot] || {}
-  return win.state === "playing" ? root.green : root.amber
+  return win.state === "playing" ? root.green : (win.state === "error" ? root.red : root.amber)
+ }
+ // The dot in words, for the hints.
+ function dotWord(dot, works, problem, none) {
+  if (Qt.colorEqual(dot, root.green)) return " Крапка зелена — " + works + "."
+  if (Qt.colorEqual(dot, root.amber)) return " Крапка жовта — " + problem + "."
+  if (Qt.colorEqual(dot, root.red)) return " Крапка червона — " + none + "."
+  return ""
+ }
+ // M — the map's window on/off (Main.qml), like a click on its tile.
+ function toggleMap() {
+  var map = root.mapSource
+  if (map.slot >= 0) extraWindows.close(map.slot)
+  else if (extraWindows.openCount < 3) extraWindows.open(map.id)
  }
  function iconFor(kind) {
   // Owner decision (2026-12-02): every video stream, thermal included, has the same camera icon; the
@@ -130,15 +146,18 @@ Rectangle {
   on: isZone ? onCamera && root.zoneModel.enabled : source.slot >= 0
   enabled: isZone || on || extraWindows.openCount < 3
   muted: isZone && !onCamera
-  dot: isZone ? (root.zoneModel.active ? root.green : (on ? root.amber : "transparent")) : root.dotFor(source, source.slot)
+  dot: isZone ? (!on ? (root.hasZone && root.zoneModel.enabled && !onCamera ? root.red : "transparent") : (root.zoneModel.mode === "problem" ? root.amber : root.green))
+              : root.dotFor(source, source.slot)
   settings: source.kind !== "map"
   hint: isZone
-        ? "Зона — збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
+        ? "Зона (Z). Збільшена ціль у куті відео: камера вирізає її з повної роздільності сенсора (є в записі й трансляції). Правий клік на відео — ціль, вікно відкривається; правий клік на вікні або Esc — прибрати. Колесо над вікном — збільшення. "
           + (onCamera ? "Клік або Z — " + (root.zoneModel.enabled ? "вимкнути" : "увімкнути") + ". ⚙ — збільшення, розмір, кут, поміняти місцями." : "")
           + (root.zoneModel.message !== "" ? " " + root.zoneModel.message : "")
-        : (source.number ? source.number + " · " : "") + (source.name || "") + " — "
-        + (source.slot >= 0 ? "клік закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
-                            : (enabled ? "клік показує у вікні." : "вже відкрито три вікна."))
+          + root.dotWord(dot, "зона працює", "камера не може показати зону зараз", "камера не показує зону")
+        : (source.kind === "map" ? "Мапа (M). " : (source.number ? source.number + " · " : "") + (source.name || "") + ". ")
+        + (source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : "") + " закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
+                            : (enabled ? "Клік" + (source.kind === "map" ? " або M" : "") + " показує у вікні." : "Вже відкрито три вікна."))
+        + root.dotWord(dot, source.kind === "map" ? "мапу показано" : "відео йде", "чекаю відео", "відео немає")
   onClicked: isZone ? (onCamera ? root.zoneModel.toggle() : settingsRequested())
                     : (source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id))
   onSettingsRequested: {
@@ -166,9 +185,11 @@ Rectangle {
     number: 1
     dot: root.dotFor({ kind: "main" }, 0)
     readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", deviceId: extraWindows.mainDeviceId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
-    hint: root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
+    hint: (root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
           : (Qt.application.screens.length > 1 ? "Кам 1 — на великому екрані. Клік — перенести на інший дисплей. ⚙ — картинка (яскравість, контраст…)."
-                                               : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…).")
+                                               : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…)."))
+          + " F11 — на весь екран, F — вписати чи заповнити, 1…0 — пресети."
+          + root.dotWord(dot, "відео йде", "відео йде з втратами, станція чекає цілого кадру", "відео немає")
     onClicked: if (root.mainDetached || (Qt.application.screens.length > 1 && root.canDetachMain)) root.detachMainRequested()
     onSettingsRequested: root.openStreamSettings(stream)
    }
@@ -190,9 +211,9 @@ Rectangle {
     on: root.hasPip && cameraPip.supported && cameraPip.enabled
     muted: root.hasPip && cameraPip.available && !cameraPip.supported
     dot: root.hasPip && cameraPip.active ? root.green : (on ? root.amber : "transparent")
-    hint: !root.hasPip ? "" : cameraPip.usbName + (cameraPip.supported
-          ? " — мала картинка в кутку відео. Клік — " + (cameraPip.enabled ? "сховати" : "показати") + ". ⚙ — поміняти місцями, розмір."
-          : " — " + cameraPip.message)
+    hint: !root.hasPip ? "" : cameraPip.usbName + " (U)" + (cameraPip.supported
+          ? " — мала картинка в кутку відео. Клік або U — " + (cameraPip.enabled ? "сховати" : "показати") + ". ⚙ — поміняти місцями, розмір."
+          : " — " + cameraPip.message) + root.dotWord(dot, "картинка є", "чекаю картинку з USB-камери", "картинки немає")
     onClicked: if (cameraPip.supported) cameraPip.toggle(); else pipPopup.open()
     onSettingsRequested: pipPopup.open()
    }
@@ -385,7 +406,7 @@ Rectangle {
   anchors.bottomMargin: 8
   spacing: 7
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
-  // Sound from the camera's microphone: only once the camera sent some (Uhiles 0.2.8+). Click = on/off (M).
+  // Sound from the camera's microphone: only once the camera sent some (Uhiles 0.2.8+). Click = on/off (S).
   Tile {
    objectName: "sideSound"
    visible: cameraAudio.available
@@ -393,7 +414,8 @@ Rectangle {
    on: !cameraAudio.muted
    muted: cameraAudio.muted
    dot: cameraAudio.playing ? root.green : (on ? root.amber : "transparent")
-   hint: "Звук з камери: " + cameraAudio.text + ". " + (cameraAudio.muted ? "Клік — увімкнути (M)." : "Клік — вимкнути (M).") + " ⚙ — гучність."
+   hint: "Звук (S): " + cameraAudio.text + ". " + (cameraAudio.muted ? "Клік або S — увімкнути." : "Клік або S — вимкнути.") + " ⚙ — гучність."
+         + root.dotWord(dot, "звук грає", "звук від камери не йде", "звуку немає")
    onClicked: cameraAudio.toggleMute()
    onSettingsRequested: root.openAudio()
   }
@@ -405,17 +427,17 @@ Rectangle {
    label: "OSD"
    on: station.osdEnabled
    muted: !station.osdEnabled
-   hint: (station.osdEnabled ? "OSD показано. Клік — сховати (O)." : "OSD сховано. Клік — показати (O).") + " ⚙ — налаштування OSD."
+   hint: "OSD (O): " + (station.osdEnabled ? "показано. Клік або O — сховати." : "сховано. Клік або O — показати.") + " ⚙ — налаштування OSD."
    onClicked: station.setOSDEnabled(!station.osdEnabled)
    onSettingsRequested: root.openOsdSettings()
   }
   // Arranging the OSD right on the flight screen.
   Tile {
    objectName: "sideOsdArrange"
-   iconKind: "hand"
+   iconKind: "move"
    settings: false
    on: root.osdArranging
-   hint: root.osdArranging ? "Розставляєте OSD. Клік — готово." : "Розставити OSD: перетягуйте елементи прямо на польотному екрані."
+   hint: "Розставити OSD (P): " + (root.osdArranging ? "розставляєте зараз. Клік або P — готово." : "перетягуйте елементи OSD прямо на польотному екрані. Клік або P — почати.")
    onClicked: root.arrangeOsd()
   }
   Tile {
@@ -423,7 +445,7 @@ Rectangle {
    iconKind: "landing"
    settings: false
    on: landingZoneRuntime.enabled
-   hint: "Імовірна зона приземлення: " + (landingZoneRuntime.enabled ? "увімкнено" : "вимкнено")
+   hint: "Імовірна зона приземлення (L): " + (landingZoneRuntime.enabled ? "увімкнено. Клік або L — вимкнути" : "вимкнено. Клік або L — увімкнути")
          + ". Показує приблизну область, де може опинитися дрон у разі втрати тяги. Не впливає на керування дроном."
    onClicked: landingZoneRuntime.toggle()
   }
