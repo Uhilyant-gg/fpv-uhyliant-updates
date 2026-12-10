@@ -222,8 +222,7 @@ def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
         hub_priv, probe_priv = hp.new_key(), hp.new_key()
         key_file = tmp_path / "hub.key"
         key_file.touch(mode=0o600)
-        key_file.write_text(hub_priv + "
-")
+        key_file.write_text(hub_priv + "\n")
         sh(
             "ip",
             "netns",
