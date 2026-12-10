@@ -160,6 +160,48 @@ QtObject {
   for (var i = 0; i < all.length; i++) if (all[i].reason && all[i].level !== "ok" && all[i].level !== "off") out.push(all[i].reason)
   return out
  }
+ // «Обладнання»'s three groups (owner 2026-12-10, point 2): Камера / Дрон / ПК, each its worst line.
+ readonly property var cameraLines: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare])
+ readonly property var droneLines: [fcLinkState, fc, power, gps]
+ readonly property var pcLines: [controller, recording, pc]
+ function rank(level) { return level === "bad" ? 3 : (level === "warn" ? 2 : (level === "unknown" ? 1 : 0)) }
+ // {level, brief, problem}: problem = red or amber (such a group unfolds by itself).
+ function group(lines) {
+  var worst = null, n = 0
+  for (var i = 0; i < lines.length; i++) {
+   var l = lines[i]
+   if (rank(l.level) === 0) continue
+   if (worst === null || rank(l.level) > rank(worst.level)) { worst = l; n = 1 }
+   else if (rank(l.level) === rank(worst.level)) n++
+  }
+  if (worst === null) return {level: setup ? "off" : "ok", brief: setup ? "дрона немає" : "усе працює", problem: false}
+  if (worst.level === "unknown") return {level: "unknown", brief: "ще перевіряю", problem: false}
+  return {level: worst.level, brief: worst.brief + (n > 1 ? " (+" + (n - 1) + ")" : ""), problem: true}
+ }
+ // What the pilot should do about «ARM заборонено» (arm_block.critical's reasons), in a few words.
+ function armAction(reason) {
+  var r = String(reason || "")
+  if (r.indexOf("Батарея") === 0) return "замініть акумулятор"
+  if (r.indexOf("Зв’язок") === 0) return "подробиці — у «Зв’язок»"
+  if (r.indexOf("Starlink") === 0) return "дочекайтеся, поки антена оновиться"
+  if (r.indexOf("відео") === 0) return "станція відновлює відео сама"
+  if (r.indexOf("камера:") === 0) return r.indexOf("Оновити") >= 0 ? "оновіть прошивку камери на головному екрані" : "станція готує камеру сама"
+  return ""
+ }
+ // The main thing in one line (owner 2026-12-10, point 1): {level: "ready"/"attention"/"problem"/"unknown", text}.
+ // The order: «ARM заборонено» (arm_block), then the worst line, then an early warning by trend, then «готово».
+ function top(armReason, trendWarning) {
+  if (setup) return {level: "unknown", text: "Налаштування екрана: дрона немає"}
+  if (armReason) {
+   var act = armAction(armReason)
+   return {level: "problem", text: "ARM заборонено: " + armReason + (act ? " → " + act : "")}
+  }
+  var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "")
+  if (lv !== "") return {level: level, text: "⚠ " + first(lv).reason}
+  if (trendWarning) return {level: "attention", text: "⚠ " + trendWarning}
+  if (level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…"}
+  return {level: "ready", text: "✓ Готово до польоту"}
+ }
  // A dot's colour for a level (the panel's lines).
  function color(level, theme) {
   return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.textDim))

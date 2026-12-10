@@ -299,16 +299,21 @@ hist = bar.property('history').toVariant()
 assert hist['drone'][-1] == 58 and hist['fps'][-1] == 30 and hist['server'][-1] == 41, hist
 assert hist['loss'][-1] == 2.5 and hist['kbps'][-1] == 3200, hist
 cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', lastCause='перешкода в небі', starlink=True)
-assert child(cp, 'connectionSummary').property('text') == 'Обривів за політ: 2 · останній: перешкода в небі'
+assert child(cp, 'connectionSummary').property('text') == 'Обривів: 2 · останній: перешкода в небі'
 # 2026-12-09: «Обривів за політ: 4» over 2 rows — the count is the list's; more than 8 rows says how many more.
 _o = {'time': '17:49:03', 'seconds': 1, 'side': 'камера', 'cause': ''}
 cp2 = load('ConnectionPanel.qml', outages=4, outageList=[_o, _o])
-assert child(cp2, 'connectionSummary').property('text') == 'Обривів за політ: 2'
+# Owner 2026-12-10: one line («щоб не займало багато місця»), the list unfolds on a click.
+assert child(cp2, 'connectionSummary').property('text') == 'Обривів: 2 · останній 17:49, 1 с, бік: камера  ▸'
+assert not child(cp2, 'connectionOutages').property('visible')
+cp2.setProperty('outagesOpen', True); app.processEvents()
+assert child(cp2, 'connectionOutages').property('visible')
 assert not child(cp2, 'connectionOutagesMore').property('visible')
 cp3 = load('ConnectionPanel.qml', outages=3, outageList=[_o] * 11)
-assert child(cp3, 'connectionSummary').property('text') == 'Обривів за політ: 11'
+assert child(cp3, 'connectionSummary').property('text').startswith('Обривів: 11 · останній 17:49')
 assert child(cp3, 'connectionOutagesMore').property('text') == 'і ще 3 раніше'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
+cp.setProperty('moreCharts', True); app.processEvents()
 assert child(cp, 'chartStarlink').property('visible')
 # Owner 2026-12-09: a red bar over a green chain — the panel says why (the preflight link test's cause).
 assert not child(cp, 'connectionPreflight').property('visible')
@@ -411,11 +416,13 @@ for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCame
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
 # «ARM заборонено» names its whole reason at the top of «Обладнання» (owner 2026-12-09).
+# Redesign (owner 2026-12-10): the main thing in one line on top, with what to do about it.
 assert child(hw, 'hardwareArmBlock').property('visible')
-assert child(hw, 'hardwareArmBlockText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз'
+assert child(hw, 'hardwareTopText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз → подробиці — у «Зв’язок»', child(hw, 'hardwareTopText').property('text')
 props['armBlock']._v['reason'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
 assert not child(hw, 'hardwareArmBlock').property('visible')
+assert not child(hw, 'hardwareTopText').property('text').startswith('ARM')
 assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]

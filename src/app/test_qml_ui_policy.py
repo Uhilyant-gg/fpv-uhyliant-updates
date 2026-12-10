@@ -83,6 +83,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "TabbedHub.qml",
                 "GroupReach.qml",
                 "PingGraph.qml",
+                "Sparkline.qml",
                 "ConnectionPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",

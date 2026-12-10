@@ -1278,6 +1278,12 @@ class CameraAgent(QObject):
 
         self._run(work)
 
+    @Slot()
+    def ensureNow(self):
+        """«Обладнання»'s auto-fix (hardware_autofix): the agent stopped answering, look at it now rather than at the next
+        timer tick. The same safe rules as the timer: an agent that may be steering the drone is never killed."""
+        self._ensure()
+
     def _ensure(self):
         """Every few seconds, on the ground and in flight: the connected camera has our agent answering; start it (status
         only) if not."""
@@ -1826,6 +1832,9 @@ class CameraAgent(QObject):
         with self._idr_lock:
             now = time.monotonic()
             if self._idr_ssh_busy or self._idr_ssh_left <= 0 or now - self._idr_ssh_at < SSH_IDR_GAP_S:
+                if self._idr_ssh_left <= 0:
+                    # Seen in the journal (one line with its count): why no full frame was asked («Тести 2.1.13»).
+                    camera_journal.note(host, "повний кадр через SSH не просили: спроби вичерпано", "")
                 return dict(self.NO_AGENT)
             self._idr_ssh_busy, self._idr_ssh_at = True, now
             self._idr_ssh_left -= 1

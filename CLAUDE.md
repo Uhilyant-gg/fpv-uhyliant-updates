@@ -41,6 +41,14 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- «ЗВ’ЯЗОК» WINDOW REWORKED (owner 2026-12-10, all 6 points; version 2.1.14; NOT verified on hardware): top line
+  (ConnectionCheck.headline: worst link's reason → station action / what the pilot does, «Усе гаразд · LAN · 12 мс»);
+  link_autofix.LinkAutoFix («linkAutoFix»: firewall asked ONCE a run, ground only, after udp_check's real block — admin
+  «Так» said once; «Адреса станції» lost → station_reach.recheck ≤1/min; WireGuard lost → hub checkReach + meetTick
+  ≤30 s; PC moved / camera_follow done = said; recorder events autofix-*; never select() / router on «Втрачено»);
+  link_watch.LinkWatch («linkWatch»: 1 Hz, 60 s loss/delay/kbps with levels + worseAt, trend «зв’язок погіршується»:
+  last-4 median ≥ first-4 + rise and 3 of 4 above halfway, held 5 s → amber bar); outages one line ▸ list; per-link
+  hover hints; old charts under «Більше графіків». Test day: does the auto firewall prompt land well on the ground.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command

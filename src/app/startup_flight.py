@@ -96,6 +96,9 @@ def build(rt):
                 'jitterMs': details.get('jitterMs', 0),
                 'latencyMs': status.get('latencyMs'),
                 'smoothingMs': details.get('smoothingMs', 0),
+                # What came in: the presets window measures the link by it («радимо» / «канал не витягне»).
+                'kbps': details.get('kbps', 0),
+                'fps': link_monitor.fps,
             }
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
@@ -371,7 +374,7 @@ def build(rt):
     # «Камера зникла»: the station's last actions on a camera that stopped answering (owner, 2026-12-07, «А + Б»).
     from camera_blackbox import CameraBlackBox
 
-    camera_black_box = CameraBlackBox(station_reports, dish_shell)
+    camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()
@@ -389,18 +392,58 @@ def build(rt):
         problems=lambda: preflight_check.problems,
         prepare_block=lambda: camera_prepare.blockFor(d.activeId) if d.activeId else {},
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
+        telemetry=lambda: telemetry.telemetry or {},
+        camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
+    # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
+    from hardware_autofix import HardwareAutoFix
+    from hardware_trends import HardwareTrends
+
+    hardware_trends = HardwareTrends(
+        camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
+        telemetry=lambda: telemetry.telemetry or {},
+        timer=not x.first_run_acceptance_smoke,
+    )
+    hardware_autofix = HardwareAutoFix(
+        d,
+        camera_agent,
+        camera_prepare,
+        fc_link,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        timer=not x.first_run_acceptance_smoke,
+    )
     # The PC stays on for the whole flight (owner, 2026-12-10): no sleep, no dark screen, no Windows Update restart.
     from pc_power import PcPowerRuntime
 
     pc_power = PcPowerRuntime()
     if not x.first_run_acceptance_smoke:
         pc_power.start()
+    # «Зв’язок» (owner 2026-12-10): the last minute's graph + «зв’язок погіршується», and the fixes the station
+    # makes by itself (firewall once on the ground, the router's port, WireGuard, the PC's new network).
+    from link_autofix import LinkAutoFix
+    from link_watch import LinkWatch
+
+    link_watch = LinkWatch(link_doctor, link_monitor, d, connections, timer=not x.first_run_acceptance_smoke)
+    link_autofix = LinkAutoFix(
+        d,
+        connections,
+        link_monitor,
+        firewall=rt.video_firewall,
+        reach=rt.station_reach,
+        hub=wireguard_hub,
+        follow=rt.camera_follow,
+        flying=lambda: link_doctor._active,
+        timer=not x.first_run_acceptance_smoke,
+    )
     app._runtime_refs = app._runtime_refs + (
+        link_watch,
+        link_autofix,
         starlink_dish,
         camera_features,
         arm_block,
+        hardware_trends,
+        hardware_autofix,
         pc_power,
         black_box,
         link_test,

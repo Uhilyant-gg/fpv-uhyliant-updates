@@ -254,12 +254,18 @@ QtObject {
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // "problem" / "attention" / "unknown" / "ready" and a short reason ("" when fine).
- readonly property string level: count("bad") ? "problem" : (count("warn") ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
+ // «Зв’язок погіршується» (link_watch, owner 2026-12-10): loss / delay / jitter rising over ~10 s while the video
+ // still plays: amber before an outage, never over a red or amber link of its own.
+ readonly property bool watchKnown: typeof linkWatch !== "undefined" && linkWatch !== null
+ readonly property bool worsening: watchKnown && linkWatch.worsening === true && !lost && !none
+ readonly property string trendText: worsening ? (linkWatch.trendText || "") : ""
+ readonly property string level: count("bad") ? "problem" : (count("warn") || worsening ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
  readonly property string reason: {
   if (level === "ready") return ""
   if (setup) return "дрона немає"
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
+  if (!f) return "зв’язок погіршується"  // amber from the trend alone
   var tail = lost && level === "problem" && f !== camera ? " · " + lostSeconds + " с" : (n > 1 ? " (+" + (n - 1) + ")" : "")
   return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
@@ -267,6 +273,70 @@ QtObject {
   var out = []
   for (var i = 0; i < all.length; i++) if (all[i].reason && all[i].level !== "ok" && all[i].level !== "off") out.push(all[i].reason)
   return out
+ }
+ // --- the window's top line (owner 2026-12-10, point 1) -----------------------------------------------------------
+ // What is wrong + what the station does or what the pilot should do, from the same worst link as the bar:
+ // «Відео немає: камера не відповідає → перевірте живлення камери»; all well: «Усе гаразд · LAN · 12 мс».
+ readonly property string shortChannel: lan ? "LAN" : (kind === "cloud" ? "WireGuard" : (kind === "static" ? "Адреса станції" : (kind === "starlink" ? (dish ? "Starlink" : "IPv6") : channelName)))
+ readonly property int headMs: link.state === "available" && known(link.latencyMs) ? Number(link.latencyMs) : delayMs
+ function cap(text) { text = String(text || ""); return text.length ? text.charAt(0).toUpperCase() + text.slice(1) : text }
+ // The camera cannot be seen: first the station looks for it, after 10 s the pilot is told what to check.
+ function lostTodo(station, pilot) { return lostSeconds < 10 ? station : pilot }
+ function todo(l) {
+  if (l === pcLink) {
+   if (lost && code === "no-picture") return "станція попросила в камери повний кадр"
+   if (pc.state === "problem") return "перевірте Wi-Fi або кабель цього ПК"
+   return "знизьте пресет відео або виміряйте затримку точно"
+  }
+  if (l === internet) return "перевірте роутер або інтернет цього ПК"
+  if (l === camera) {
+   if (code === "camera-service") return lostTodo("чекаю, поки камера запустить його знову", "вимкніть і ввімкніть живлення камери")
+   if (code === "camera-silent" || code === "video-only") return lostTodo("станція просить у камери відео", "перезапустіть камеру")
+   if (code === "camera-health") return "знизьте пресет або дайте камері охолонути"
+   if (lost) return lostTodo("шукаю причину й перепідключаю відео", "перевірте живлення камери")
+   return "станція підключає відео"
+  }
+  // the channel
+  if (wgProblem !== "") return lost ? "станція перепідключає WireGuard" : "станція стежить за WireGuard"
+  if (udpBlocked) return "потрібен дозвіл Windows: натисніть «Дозволити UDP» (ланка каналу)"
+  if (kind === "static" && (reach.blocked === true || reach.level === "warn")) return "станція просить роутер відкрити порт; не вийде — виберіть WireGuard"
+  if (kind === "static" && addressNote.state === "failed") return "у ⚙ камери натисніть «Підготувати ще раз»"
+  if (lost) {
+   if (code === "camera-unreachable") return lostTodo("шукаю камеру й перепідключаю відео", kind === "starlink" || dish ? "перевірте Starlink і живлення на дроні" : "перевірте живлення камери")
+   if (code === "no-packets") return lostTodo("чекаю відео від камери", "перевірте живлення камери й тип підключення в її ⚙")
+   return "шукаю камеру й перепідключаю відео"
+  }
+  var loss = Number(doctor.lossPct || 0)
+  if (loss >= 3) return "станція вмикає захист від втрат; не мине — знизьте пресет"
+  if (dishWarning !== "") return "тримайте дрон під відкритим небом"
+  if (Number(doctor.jitterMs || 0) >= 30) return "станція згладжує відео"
+  if (transport === "tcp") return "натисніть «Дозволити UDP» (ланка каналу)"
+  if (fecStatus.state === "attention") return "станція пробує знову"
+  return "шукаю камеру"
+ }
+ readonly property var headline: {
+  if (none) return {level: "off", text: setup ? "Дрона немає — налаштування екрана" : "Камеру не вибрано"}
+  var f = first("bad") || first("warn")
+  if (!f && worsening) return {level: "warn", text: "Зв’язок погіршується: " + trendText + " → тримайте дрон ближче, станція стежить"}
+  if (!f) {
+   if (!playing) return {level: "unknown", text: "Чекаю відео від камери…"}
+   return {level: "ok", text: "Усе гаразд · " + shortChannel + (headMs > 0 ? " · " + headMs + " мс" : "")}
+  }
+  var reason = f.reason || f.brief || ""
+  var what = lost ? (f === camera && (code === "checking" || code === "" || code === "ok") ? "Відео немає " + lostSeconds + " с" : "Відео немає: " + reason) : cap(reason)
+  return {level: f.level, text: what + " → " + todo(f)}
+ }
+
+ // Hover on a link (owner 2026-12-10, point 6): what it is and what can break there, in plain words.
+ function hintFor(key) {
+  var h = {
+   drone: "Польотник дрона: його дані (АКБ, GPS, висота) йдуть через камеру. Ламається: дріт між камерою й польотником, польотник вимкнений.",
+   camera: "Камера на дроні: знімає й надсилає відео. Ламається: живлення камери, перегрів, відеосервіс камери завис.",
+   channel: "Шлях відео від камери до ПК (" + channelName + "). Ламається: слабкий сигнал, перешкоди, роутер, брандмауер Windows, WireGuard.",
+   internet: "Інтернет цього ПК: потрібен, коли дрон далеко. Ламається: роутер, провайдер, SIM, тарілка Starlink.",
+   pc: "Цей ПК: приймає й показує відео. Ламається: Wi-Fi або кабель ПК, перевантажений процесор, затримка екрана."
+  }
+  return (h[key] || "") + " Натисніть — цифри цієї ланки."
  }
  function color(level, theme) {
   return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.textDim))
