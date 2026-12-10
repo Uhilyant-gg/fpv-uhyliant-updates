@@ -14,6 +14,7 @@ import base64
 import ipaddress
 import re
 import socket
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -148,12 +149,33 @@ def lan_address(target: str = "192.0.2.1") -> str:
         return ""
 
 
+class UpnpFault(OSError):
+    """The router answered a UPnP action with a SOAP fault: ``code`` is its UPnP error code (0 when unknown)."""
+
+    def __init__(self, code: int = 0, text: str = ""):
+        super().__init__(f"UPnP error {code}: {text}".strip())
+        self.code = int(code)
+
+
+# UPnP-IGD error codes said in plain words by station_reach.
+ONLY_PERMANENT_LEASES = 725
+CONFLICT = 718
+NO_SUCH_ENTRY = 714
+OWN_DESCRIPTION = "FPV Uhyliant"
+
+
+def fault_code(body: bytes) -> int:
+    match = re.search(rb"<(?:\w+:)?errorCode>\s*(\d+)\s*<", body or b"")
+    return int(match.group(1)) if match else 0
+
+
 class Upnp:
     """Minimal UPnP IGD client: discover the router, read its public address, forward a UDP port."""
 
     def __init__(self, discover: Callable[[], list[str]] | None = None, http: Callable | None = None):
         self._discover = discover or self._ssdp
         self._http = http or self._fetch
+        self._found: tuple[str, str] | None | bool = False  # False: not looked for yet
 
     @staticmethod
     def _ssdp(timeout: float = 2.0) -> list[str]:
@@ -178,11 +200,26 @@ class Upnp:
     @staticmethod
     def _fetch(url: str, body: bytes | None = None, headers: dict | None = None) -> bytes:
         request = urllib.request.Request(url, data=body, headers=headers or {}, method="POST" if body else "GET")
-        with urllib.request.urlopen(request, timeout=3) as response:
-            return response.read()
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:  # a SOAP fault comes as HTTP 500 with the UPnP error code inside
+            try:
+                text = error.read()
+            except OSError:
+                text = b""
+            raise UpnpFault(fault_code(text), str(error.code)) from None
 
     def _control(self) -> tuple[str, str] | None:
-        for location in self._discover():
+        """The router's WAN service (control URL, service type), looked for once per client."""
+        if self._found is not False:
+            return self._found or None
+        self._found = None
+        try:
+            locations = self._discover()
+        except OSError:
+            locations = []
+        for location in locations:
             try:
                 root = ElementTree.fromstring(self._http(location))
             except (OSError, ElementTree.ParseError, ValueError):
@@ -192,8 +229,13 @@ class Upnp:
                     continue
                 fields = {child.tag.split("}")[-1]: (child.text or "").strip() for child in service}
                 if fields.get("serviceType") in WAN_SERVICES and fields.get("controlURL"):
-                    return urllib.parse.urljoin(location, fields["controlURL"]), fields["serviceType"]
+                    self._found = (urllib.parse.urljoin(location, fields["controlURL"]), fields["serviceType"])
+                    return self._found
         return None
+
+    def found(self) -> bool:
+        """A UPnP router answered on this network."""
+        return self._control() is not None
 
     def _soap(self, control, service, action, arguments=""):
         body = (
@@ -215,31 +257,89 @@ class Upnp:
         match = re.search(rb"<NewExternalIPAddress>([^<]*)</NewExternalIPAddress>", reply)
         return match.group(1).decode().strip() if match else ""
 
-    def forward_udp(self, port: int, lan_ip: str, description: str = "FPV Uhyliant video") -> bool:
+    @staticmethod
+    def _key(port) -> str:
+        return f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort><NewProtocol>UDP</NewProtocol>"
+
+    def mapping(self, port: int) -> dict | None:
+        """{client, description, lease} of the router's UDP mapping of ``port``; None when there is none or the
+        router does not tell."""
         control = self._control()
-        if control is None or not lan_ip:
-            return False
-        arguments = (
-            f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort>"
-            f"<NewProtocol>UDP</NewProtocol><NewInternalPort>{int(port)}</NewInternalPort>"
-            f"<NewInternalClient>{lan_ip}</NewInternalClient><NewEnabled>1</NewEnabled>"
-            f"<NewPortMappingDescription>{description}</NewPortMappingDescription>"
-            "<NewLeaseDuration>0</NewLeaseDuration>"
-        )
+        if control is None:
+            return None
         try:
-            # The station's own earlier mapping of this port (to the PC's old address) would refuse the new one.
-            self._soap(
-                *control,
-                "DeletePortMapping",
-                f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort><NewProtocol>UDP</NewProtocol>",
-            )
+            reply = self._soap(*control, "GetSpecificPortMappingEntry", self._key(port))
         except OSError:
-            pass
+            return None
+
+        def field(name):
+            match = re.search(rb"<New" + name.encode() + rb">([^<]*)</New", reply)
+            return match.group(1).decode(errors="ignore").strip() if match else ""
+
+        client = field("InternalClient")
+        if not client:
+            return None
+        lease = field("LeaseDuration")
+        return {"client": client, "description": field("PortMappingDescription"), "lease": int(lease or 0)}
+
+    def remove(self, port: int) -> bool:
+        control = self._control()
+        if control is None:
+            return False
         try:
-            self._soap(*control, "AddPortMapping", arguments)
+            self._soap(*control, "DeletePortMapping", self._key(port))
         except OSError:
             return False
         return True
+
+    def add(self, port: int, lan_ip: str, lease: int = 0, description: str = OWN_DESCRIPTION + " video") -> dict:
+        """{answered, ok, code, lease}: UDP ``port`` of the router forwarded to the same port of ``lan_ip``.
+
+        A mapping of this port to another computer is taken over only when it is the station's own (its
+        description starts with «FPV Uhyliant»: this PC's old address); another device's is never removed
+        (UPnP error 718). A router that keeps only permanent mappings (725) gets one with lease 0."""
+        control = self._control()
+        if control is None or not lan_ip:
+            return {"answered": False, "ok": False, "code": -1, "lease": 0}
+        held = self.mapping(port)
+        if held and held["client"] != lan_ip:
+            if not held["description"].startswith(OWN_DESCRIPTION):
+                return {"answered": True, "ok": False, "code": CONFLICT, "lease": 0, "holder": held["client"]}
+            self.remove(port)
+        leases = [int(lease)] + ([0] if lease else [])
+        code = 0
+        for value in leases:
+            arguments = (
+                f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort>"
+                f"<NewProtocol>UDP</NewProtocol><NewInternalPort>{int(port)}</NewInternalPort>"
+                f"<NewInternalClient>{lan_ip}</NewInternalClient><NewEnabled>1</NewEnabled>"
+                f"<NewPortMappingDescription>{description}</NewPortMappingDescription>"
+                f"<NewLeaseDuration>{value}</NewLeaseDuration>"
+            )
+            try:
+                self._soap(*control, "AddPortMapping", arguments)
+            except UpnpFault as fault:
+                code = fault.code
+                if fault.code == ONLY_PERMANENT_LEASES and value:
+                    continue
+                if fault.code == CONFLICT and not held:
+                    # Some routers say 718 for their own stale entry of this PC: removed, then asked once more.
+                    held = {"client": "", "description": ""}
+                    self.remove(port)
+                    try:
+                        self._soap(*control, "AddPortMapping", arguments)
+                        return {"answered": True, "ok": True, "code": 0, "lease": value}
+                    except OSError as again:
+                        code = getattr(again, "code", 0) or CONFLICT
+                return {"answered": True, "ok": False, "code": code, "lease": 0}
+            except OSError:
+                return {"answered": True, "ok": False, "code": 0, "lease": 0}
+            return {"answered": True, "ok": True, "code": 0, "lease": value}
+        return {"answered": True, "ok": False, "code": code, "lease": 0}
+
+    def forward_udp(self, port: int, lan_ip: str, description: str = OWN_DESCRIPTION + " video") -> bool:
+        """A permanent mapping (the group's WireGuard port, wireguard_hub)."""
+        return bool(self.add(port, lan_ip, 0, description).get("ok"))
 
 
 def public_ip_https(fetch: Callable[[str], bytes] | None = None) -> str:

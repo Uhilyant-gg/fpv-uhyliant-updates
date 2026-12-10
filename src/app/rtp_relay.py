@@ -42,6 +42,7 @@ import struct
 import threading
 import time
 
+import udp_probes
 import video_fec
 
 CLOCK_HZ = 90_000  # RTP video clock
@@ -670,6 +671,9 @@ class RtpRelay:
                                 self.on_audio = None
                         continue
                     elif parse_rtp(data) is None:
+                        # The camera's test packet for «Адреса станції» (station_reach) is noted, never played.
+                        if data[:5] == b"UHUDP":
+                            udp_probes.note_probe(data)
                         continue  # the port is open to the internet: only RTP video goes on to the player
                     else:
                         ready = fec.feed(data, now)

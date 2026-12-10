@@ -13,6 +13,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.15 (2026-12-10): Opus DTX — a camera without a microphone sends ≈1.6 kbit/s of sound instead of 19–43, real
+    # sound back at once (fw#39); the station's agent of 2.1.9 (CRSF RC output, rc= port kept in the quick scan) (fw#40).
     # v0.2.14 (2026-12-10): the camera finds its FC by itself at boot (S00uhfc, uhagent --scan-fc, #36), the kernel's
     # ms_uart no longer hangs on an open under a data stream (#37), the sensor always at the mode's full rate (#35),
     # the zone window cut from the full sensor (#33), the station's agent of 2.1.5.
@@ -48,12 +50,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.14",
-        "version": "0.2.14-c0a676f",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.14/"
+        "build": "v0.2.15",
+        "version": "0.2.15-295dd49",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.15/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "05cef7c4c1f1edd18e3147d1054c1091ce0493fa2340e9a166543591acabc003",
-        "size": 7009681,
+        "sha256": "5167d8b00f6f8dd13eed11c7618e5f0890b81aed17add3bf4a027f04a7e07173",
+        "size": 7010918,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
