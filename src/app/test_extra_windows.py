@@ -134,7 +134,13 @@ def test_another_camera_closes_the_windows(tmp_path):
 
 def overlap(a, b, aspect):
     ah, bh = a["w"] * 9 / 16 * aspect, b["w"] * 9 / 16 * aspect
-    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + bh and b["y"] < a["y"] + ah
+    t = 1e-5  # touching (flush, places rounded to 6 decimals) is not overlapping
+    return (
+        a["x"] < b["x"] + b["w"] - t
+        and b["x"] < a["x"] + a["w"] - t
+        and a["y"] < b["y"] + bh - t
+        and b["y"] < a["y"] + ah - t
+    )
 
 
 def no_overlaps(rt):
@@ -245,9 +251,7 @@ def test_resizing_stops_at_the_neighbour(tmp_path):
     a, b = rt.open("thermal"), rt.open("sub")
     wa, wb = rt.windows[a], rt.windows[b]
     limit = rt.maxWidth(a, wa["x"] + wa["w"], wa["y"])
-    assert (
-        limit < 0.7 and wa["y"] + rt._height(limit) <= wb["y"] - 0.006 + 1e-6
-    ), "grows only down to the window under it"
+    assert limit < 0.7 and wa["y"] + rt._height(limit) <= wb["y"] + 1e-5, "grows only down to the window under it"
 
 
 def test_a_fourth_window_on_a_small_screen_makes_them_smaller_never_over_each_other(tmp_path):
@@ -300,9 +304,9 @@ def test_new_windows_go_top_right_then_each_right_under_the_one_before(tmp_path)
     a, b, c = rt.open("sub"), rt.open("thermal"), rt.open("cam2")
     wa, wb, wc = rt.windows[a], rt.windows[b], rt.windows[c]
     h = wa["w"] * 9 / 16 * rt._aspect
-    assert abs(wa["x"] + wa["w"] - 0.99) < 1e-6 and abs(wa["y"] - 0.01) < 1e-6, "first: the top-right corner"
-    assert abs(wb["x"] - wa["x"]) < 1e-6 and abs(wb["y"] - (wa["y"] + h + 0.006)) < 1e-6, "next: right under it"
-    assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h + 0.006)) < 1e-6
+    assert abs(wa["x"] + wa["w"] - 1.0) < 1e-6 and abs(wa["y"]) < 1e-6, "first: flush in the top-right corner"
+    assert abs(wb["x"] - wa["x"]) < 1e-6 and abs(wb["y"] - (wa["y"] + h)) < 1e-5, "next: right under it, no gap"
+    assert abs(wc["x"] - wa["x"]) < 1e-6 and abs(wc["y"] - (wb["y"] + h)) < 1e-5
 
 
 def test_the_zone_never_opens_a_window_of_the_station(tmp_path):
@@ -315,8 +319,8 @@ def test_a_dragged_window_sticks_to_its_neighbour(tmp_path):
     rt, _ = make(tmp_path)
     a, b = rt.open("thermal"), rt.open("sub")
     wa = rt.windows[a]
-    p = rt.snapped(b, wa["x"] + 0.004, wa["y"] + rt._height(wa["w"]) + 0.006 + 0.01, 0.3)
-    assert abs(p["x"] - wa["x"]) < 1e-9 and abs(p["y"] - (wa["y"] + rt._height(wa["w"]) + 0.006)) < 1e-9
+    p = rt.snapped(b, wa["x"] + 0.004, wa["y"] + rt._height(wa["w"]) + 0.01, 0.3)
+    assert abs(p["x"] - wa["x"]) < 1e-9 and abs(p["y"] - (wa["y"] + rt._height(wa["w"]))) < 1e-9
 
 
 def restart(tmp_path, devices=None):

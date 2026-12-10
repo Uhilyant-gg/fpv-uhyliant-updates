@@ -70,7 +70,7 @@ Item {
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
   x: frame.x; y: frame.y; width: frame.width; height: frame.height
-  radius: 8; color: "black"; z: root.baseZ
+  radius: 0; color: "black"; z: root.baseZ  // square: flush in the corner, no slit (owner 2026-12-10)
  }
  // A click or the wheel inside the window stays in it (owner, 2.1.0: a right click on the map also opened «Зона»
  // on the main video below). It lies under the window's own content: the map, the picture and the buttons get
@@ -211,7 +211,7 @@ Item {
   height: root.fullscreen ? root.height : root.boxH
   z: root.fullscreen ? 62 : root.baseZ + 3
   color: "transparent"
-  radius: root.fullscreen ? 0 : 8
+  radius: 0
   border.width: root.fullscreen ? 0 : 2
   border.color: root.isMap || root.playing || root.shownAsMain ? root.green : root.amber
 

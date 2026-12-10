@@ -480,7 +480,7 @@ class ExtraWindowsRuntime(QObject):
         rects = self._rects()
         rects[index] = None
         if place:
-            spot = layout.fit(place, rects, self._aspect)
+            spot = layout.fit(layout.flush(place, rects, self._aspect), rects, self._aspect)
         else:
             spot = layout.next_spot(rects, DEFAULT_WIDTH, self._aspect)
         if spot is None:

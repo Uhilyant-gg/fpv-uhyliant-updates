@@ -77,12 +77,12 @@ def test_a_drop_snaps_to_the_edges_and_to_the_neighbour():
 def test_resizing_never_reaches_the_neighbour_or_leaves_the_area():
     top, under = (0.69, 0.01, 0.3), (0.69, 0.01 + wl.height(0.3, WIDE) + wl.GAP, 0.3)
     limit = wl.max_width(0, 0.99, 0.01, [top, under], WIDE)
-    assert limit == pytest.approx(0.3, abs=1e-6), "it touches the window right under it already"
+    assert limit == pytest.approx(0.3, abs=1e-4), "it touches the window right under it already"
     alone = wl.max_width(0, 0.99, 0.01, [top], WIDE)
     assert alone == pytest.approx(wl.widest(WIDE)) or 0.01 + wl.height(alone, WIDE) <= 1 + 1e-9
     left = (0.3, 0.01, 0.2)
     grow = wl.max_width(0, 0.99, 0.01, [top, left], WIDE)
-    assert 0.99 - grow >= 0.5 + wl.GAP - 1e-6
+    assert 0.99 - grow >= 0.5 + wl.GAP - 2 * wl.TOUCH
 
 
 @pytest.mark.parametrize("aspect", [0.6, 1.0, 1.3, WIDE, 3.0, 5.0])
@@ -122,3 +122,18 @@ def test_random_drops_never_leave_an_overlap():
             )
             assert wl.no_overlaps(out, aspect), (aspect, rects, out)
             rects = out
+
+
+def test_new_windows_stand_flush_in_the_top_right_corner_and_against_each_other():
+    """Owner 2026-12-10: «мапа і потоки відео відкриваються вверху справа в самому кутку без щілей»."""
+    rects = open_windows(2, WIDE)
+    (x0, y0, w0), (x1, y1, w1) = rects
+    assert x0 + w0 == pytest.approx(1.0) and y0 == pytest.approx(0.0)
+    assert x1 == pytest.approx(x0) and y1 == pytest.approx(y0 + wl.height(w0, WIDE))
+
+
+def test_an_old_station_place_is_flushed_a_pilots_place_is_kept():
+    old = (1 - 0.3 - 0.01, 0.01, 0.3)  # where the station put the first window up to 2.1.15
+    assert wl.flush(old, [], WIDE) == pytest.approx((0.7, 0.0, 0.3))
+    pilot = (0.4, 0.3, 0.3)
+    assert wl.flush(pilot, [], WIDE) == pytest.approx(pilot)

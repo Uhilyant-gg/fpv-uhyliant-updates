@@ -21,10 +21,16 @@ import math
 
 MIN_WIDTH, MAX_WIDTH = 0.12, 0.7
 DEFAULT_WIDTH = 0.3
-GAP = 0.006  # between two windows (fractions of the area's width; the same fraction of its height)
-MARGIN = 0.01  # from the area's edges for a window the station places
+# Flush (owner 2026-12-10: «мапа і потоки відео відкриваються вверху справа в самому кутку без щілей»): no slit
+# between two windows nor between a window and the area's edges; touching is not overlapping.
+GAP = 0.0  # between two windows (fractions of the area's width; the same fraction of its height)
+MARGIN = 0.0  # from the area's edges for a window the station places
+OLD_MARGIN = (
+    0.011  # up to 2.1.15 the station left 0.01 from the edges and 0.006 between windows: such a place is flushed
+)
 SNAP = 0.012  # a dropped window closer than this to an edge or another window's side sticks to it
 EPS = 1e-9
+TOUCH = 1e-5  # windows this close count as touching, not overlapping (places are stored rounded to 6 decimals)
 
 
 def height(w, aspect):
@@ -47,7 +53,10 @@ def overlap(a, b, aspect, gap=GAP):
     ax, ay, aw, ah = _box(a, aspect)
     bx, by, bw, bh = _box(b, aspect)
     return (
-        ax < bx + bw + gap - EPS and bx < ax + aw + gap - EPS and ay < by + bh + gap - EPS and by < ay + ah + gap - EPS
+        ax < bx + bw + gap - TOUCH
+        and bx < ax + aw + gap - TOUCH
+        and ay < by + bh + gap - TOUCH
+        and by < ay + ah + gap - TOUCH
     )
 
 
@@ -130,6 +139,12 @@ def snap(rect, others, aspect, threshold=SNAP):
     if abs(by - y) <= threshold * aspect:
         y = by
     return _clamp_rect(x, y, w, aspect)
+
+
+def flush(rect, others, aspect):
+    """A saved place the station made before windows stood flush (0.01 from the edges, 0.006 apart) sticks to the
+    edges and its neighbours; one the pilot put further away stays where it is."""
+    return snap(rect, others, aspect, threshold=OLD_MARGIN)
 
 
 def next_spot(rects, w, aspect):
