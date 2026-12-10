@@ -59,6 +59,9 @@ Window {
         telemetry: t
         video: vd
         landingZone: landingZoneRuntime
+        timeLeft: typeof flightTimeLeft !== "undefined" && flightTimeLeft !== null ? flightTimeLeft.state : ({})
+        compassMarks: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.marks : []
+        compassReason: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.reason : ""
         starlinkAvailable: starlinkDish.available
         starlinkStatus: starlinkDish.status
         starlinkSafety: starlinkDish.safety

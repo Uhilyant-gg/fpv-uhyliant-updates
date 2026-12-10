@@ -96,6 +96,9 @@ def build(rt):
                 'jitterMs': details.get('jitterMs', 0),
                 'latencyMs': status.get('latencyMs'),
                 'smoothingMs': details.get('smoothingMs', 0),
+                # What came in: the presets window measures the link by it («радимо» / «канал не витягне»).
+                'kbps': details.get('kbps', 0),
+                'fps': link_monitor.fps,
             }
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
@@ -332,6 +335,12 @@ def build(rt):
     from landing_zone import LandingZoneRuntime
 
     landing_zone_runtime = LandingZoneRuntime(telemetry, wind_runtime)
+    # OSD «Скільки ще летіти» and the compass tape with the map's points (read-only, from the telemetry).
+    from flight_time_left import FlightTimeLeftRuntime
+    from osd_compass import OsdCompassRuntime
+
+    flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
+    osd_compass = OsdCompassRuntime(telemetry, map_marks)
     from map_tiles import MapTilesRuntime
 
     map_tiles = MapTilesRuntime(

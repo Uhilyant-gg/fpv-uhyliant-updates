@@ -1,0 +1,109 @@
+"""2.1.14 OSD elements on a real overlay: the compass tape with home and map points, «Скільки ще летіти», and every
+reticle and horizon kind drawn without a QML error (the horizon turned and moved by the drone's attitude)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import math, sys
+from PySide6.QtCore import QUrl, QTimer, QEventLoop
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+app = QGuiApplication([])
+errors = []
+engine = QQmlEngine()
+engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
+component = QQmlComponent(engine, QUrl.fromLocalFile(sys.argv[1]))
+overlay = component.create()
+assert overlay is not None, [e.toString() for e in component.errors()]
+window = QQuickWindow()
+window.resize(1280, 720)
+overlay.setParentItem(window.contentItem())
+overlay.setWidth(1280); overlay.setHeight(720)
+overlay.setProperty("source", "station")
+overlay.setProperty("enabledElements", {"timeLeft": True, "reticle": True, "horizon": True})
+tel = {"connected": True, "armed": True, "heading": 90, "roll": 20, "pitch": -10, "batteryVoltage": 15.2}
+overlay.setProperty("telemetry", tel)
+overlay.setProperty("timeLeft", {"available": True, "text": "1:35", "osdText": "FLY 1:35", "level": "warn", "rough": False,
+                                 "hint": "Оцінка за струмом (20,0 А, заряд 60 %)"})
+overlay.setProperty("compassMarks", [
+    {"name": "Дім", "kind": "home", "bearing": 250, "distance": 872, "distanceText": "872 м"},
+    {"name": "1", "kind": "point", "bearing": 100, "distance": 1400, "distanceText": "1,4 км"},
+])
+window.show()
+
+def wait(ms):
+    loop = QEventLoop(); QTimer.singleShot(ms, loop.quit); loop.exec()
+
+def find(name, item=None):
+    # Visual children too: a Repeater's items have no QObject parent.
+    for child in (item or overlay).childItems():
+        if child.objectName() == name:
+            return child
+        found = find(name, child)
+        if found is not None:
+            return found
+    return overlay.findChild(QQuickItem, name) if item is None else None
+
+wait(300)
+compass = find("osd-compass")
+assert compass.isVisible() and compass.property("grey") is False
+assert find("osd-compass-heading").property("text") == "90°"
+ppd = compass.property("ppd")
+point, home = find("osd-compass-mark-1"), find("osd-compass-mark-home")
+assert abs(point.x() - (compass.width() / 2 + 10 * ppd)) < 1.5, (point.x(), compass.width(), ppd)
+assert point.property("edge") == 0
+assert home.property("edge") == 1, home.property("r")  # 160° to the right: an arrow at the right edge
+assert compass.y() < 720 * 0.2  # at the top
+
+# «Скільки ще летіти»: amber, its hint.
+tile = find("osd-timeLeft")
+assert tile.isVisible() and "1:35" in tile.property("tileText"), tile.property("tileText")
+assert overlay.tileLevel("timeLeft") == "warn"
+
+# The horizon follows roll and pitch: turned by -roll, below/above the centre by f·tan(elevation).
+attitude = find("osd-horizon-attitude")
+horizon = find("osd-horizon")
+assert abs(attitude.property("rotation") + 20) < 0.5, attitude.property("rotation")
+focal = horizon.property("focal")
+expect = focal * math.tan(math.radians(-10))
+assert abs(horizon.property("offset") - expect) < 0.5, (horizon.property("offset"), expect)
+# The camera's up-tilt moves it: level drone, camera 30° up = the horizon 30° below the centre.
+overlay.setProperty("telemetry", dict(tel, roll=0, pitch=0))
+overlay.setProperty("marks", {"horizon": {"tilt": 30}})
+wait(100)
+assert abs(horizon.property("offset") - focal * math.tan(math.radians(30))) < 0.5
+
+# Every kind draws (the window is grabbed after each) without a QML error.
+for kind in ("wings", "ladder", "rollarc", "hud", "sidebars"):
+    overlay.setProperty("marks", {"horizon": {"type": kind}, "reticle": {"shape": "cross"}})
+    wait(60); window.grabWindow()
+for shape in ("cross", "dot", "circle", "brackets", "fpm", "ticks"):
+    overlay.setProperty("marks", {"reticle": {"shape": shape}})
+    wait(60); window.grabWindow()
+
+# No heading: grey with the reason; no GPS: grey, the marks hidden by the runtime's reason.
+overlay.setProperty("telemetry", {"connected": True})
+wait(50)
+assert compass.property("grey") is True
+assert find("osd-compass-heading").property("text") == "немає напрямку з польотника"
+overlay.setProperty("telemetry", tel)
+overlay.setProperty("compassMarks", [])
+overlay.setProperty("compassReason", "немає GPS — мітки мапи не показані")
+wait(50)
+assert compass.property("grey") is True and find("osd-compass-reason").isVisible()
+assert not errors, errors
+print("ok")
+"""
+
+
+def test_new_osd_elements_render():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    path = str(Path(__file__).with_name("OsdOverlay.qml").resolve())
+    result = subprocess.run([sys.executable, "-c", SCRIPT, path], capture_output=True, text=True, env=env, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

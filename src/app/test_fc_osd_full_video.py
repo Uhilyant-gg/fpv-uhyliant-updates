@@ -215,7 +215,7 @@ def test_three_choices():
     import pytest
     import station_settings
 
-    assert station_settings.SOURCES == ("fc", "both", "station")
+    assert station_settings.SOURCES == ("auto", "fc", "both", "station")  # «Авто» first (owner 2026-12-10)
     with pytest.raises(ValueError):
         station_settings.validate_station_settings({"osd": {"source": "video"}})
     assert station_settings.validate_station_settings({"osd": {"source": "station"}})["osd"]["source"] == "station"

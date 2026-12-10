@@ -2328,13 +2328,14 @@ def test_auto_never_lowers_the_bitrate_without_lowering_the_frames(tmp_path, age
         assert ("video0.max_qp", 48) in waybeam.log[:first_low], "set before the bitrate goes down"
         # A preset over 512 kbit/s gives the driver its own ceiling back.
         seq[0] += 1
-        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 6, "report": {}}), addr)
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 8, "report": {}}), addr)
         sock.recv(2048)
+        mid = vp.DEFAULTS["8"]["bitrateKbps"]
         for _ in range(30):
-            if waybeam.values.get("video0.max_qp") == 0 and waybeam.values["video0.bitrate"] == 2048:
+            if waybeam.values.get("video0.max_qp") == 0 and waybeam.values["video0.bitrate"] == mid:
                 break
             time.sleep(0.1)
-        assert waybeam.values["video0.max_qp"] == 0 and waybeam.values["video0.bitrate"] == 2048
+        assert waybeam.values["video0.max_qp"] == 0 and waybeam.values["video0.bitrate"] == mid
     finally:
         proc.kill()
         waybeam.close()

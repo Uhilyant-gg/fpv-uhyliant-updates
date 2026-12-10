@@ -58,6 +58,45 @@ FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESC
 CAMERA_WARM_C = camera_temp.WARM_C  # owner, 2026-12-06: amber from 80 °C
 CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
 DEFAULT_THRESHOLDS = {name: spec[0] for name, spec in THRESHOLD_SPEC.items()}
+# The thresholds the flight controller itself knows (owner 2026-12-10: «пороги з польотника»): taken from it unless
+# the pilot typed his own (station.Station keeps which ones, per OSD preset).
+FC_THRESHOLDS = ("cellVoltageMin", "batteryRemainingMin", "cellCount")
+
+
+def fc_thresholds(telemetry: Mapping[str, Any] | None) -> dict[str, int | float]:
+    """The warning thresholds already set in the flight controller, from what its telemetry carries.
+
+    MSP (Betaflight, INAV): MSP_BATTERY_STATE's cell count, MSP_BATTERY_CONFIG's warning voltage per cell
+    (``fcWarnCellVoltage``). MAVLink (ArduPilot): BATT_LOW_VOLT (the pack, ``fcLowVolt``) over the cell count, and
+    BATT_LOW_MAH over BATT_CAPACITY as a percent left (``fcLowMah``, ``fcCapacityMah``) — only when those
+    parameters went by. Values outside the station's own limits are left out.
+    """
+    if not isinstance(telemetry, Mapping):
+        return {}
+    found: dict[str, int | float] = {}
+
+    def take(name, value):
+        try:
+            found[name] = validate_threshold(name, value)
+        except ValueError:
+            pass
+
+    cells = _number(telemetry.get("cellCount"))
+    cells = int(cells) if cells is not None and cells == int(cells) and 0 < cells <= 12 else 0
+    if cells:
+        take("cellCount", cells)
+    warn = _number(telemetry.get("fcWarnCellVoltage"))
+    low = _number(telemetry.get("fcLowVolt"))
+    if warn is not None and 2.5 <= warn <= 4.2:
+        take("cellVoltageMin", round(warn, 2))
+    elif low is not None and low > 0 and cells:
+        per_cell = round(low / cells, 2)
+        if 2.5 <= per_cell <= 4.2:
+            take("cellVoltageMin", per_cell)
+    low_mah, capacity = _number(telemetry.get("fcLowMah")), _number(telemetry.get("fcCapacityMah"))
+    if low_mah is not None and capacity and capacity > 0 and 0 < low_mah < capacity:
+        take("batteryRemainingMin", int(round(100 * low_mah / capacity)))
+    return found
 
 
 def _number(value: Any) -> float | None:

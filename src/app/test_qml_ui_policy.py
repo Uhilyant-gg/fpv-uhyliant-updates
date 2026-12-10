@@ -132,10 +132,12 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn('"застаріло"', source)
         self.assertIn("optionalTelemetryText", source)
 
-    def test_osd_settings_have_no_preview_arranging_is_on_the_flight_screen(self):
-        # Owner decision: the OSD is arranged only on the flight screen; the settings open it there.
+    def test_osd_settings_preview_only_shows_arranging_is_on_the_flight_screen(self):
+        # Owner decision: the OSD is arranged only on the flight screen; the settings open it there. Since
+        # 2026-12-10 the window has a live preview of the real OSD (not draggable: editing stays false).
         source = self.qml["OsdSettingsPanel.qml"]
-        self.assertNotIn("osdPreviewOverlay", source)
+        self.assertIn('objectName: "osdPreviewOverlay"', source)
+        self.assertIn("editing: false", source)
         self.assertNotIn("Формат перевірки", source)
         self.assertIn('objectName: "osdArrangeOnScreen"', source)
         self.assertIn("onArrangeOnScreen:", self.main)
@@ -262,11 +264,15 @@ def test_every_window_opens_in_its_own_windows_window():
 def test_the_horizon_is_not_cut_by_a_box():
     """Owner (2026-12-02): at a steep pitch the horizon and the ladder hid behind an invisible wall."""
     osd = (Path(__file__).parent / "OsdOverlay.qml").read_text(encoding="utf-8")
-    assert "x: -horizon.x; y: -horizon.y" in osd and "width: root.width; height: root.height" in osd
+    # 2.1.14: the horizon covers the whole overlay (only the screen's edges cut it); the line is drawn once and moved
+    # on the GPU with the drone; the ladder's window stays on the picture's centre, so at any pitch the rungs around
+    # where the camera looks are seen.
+    assert 'objectName: "osd-horizon"' in osd and "width: root.width; height: root.height" in osd
+    assert "markPainter.horizonMoving(ctx" in osd and "markPainter.horizonFixed(ctx" in osd
+    assert "readonly property real reach: 24 * horizon.ppd" in osd
     painter = (Path(__file__).parent / "MarkPainter.qml").read_text(encoding="utf-8")
-    assert "markPainter.horizon(ctx" in osd
     assert "clip()" not in painter, "only the screen's edges cut it, never the centre box"
-    assert "for (var deg = -90; deg <= 90; deg += 10)" in painter
+    assert "for (var deg = -80; deg <= 80; deg += 5)" in painter
 
 
 def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():

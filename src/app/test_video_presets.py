@@ -99,15 +99,15 @@ def test_the_whole_table_goes_to_the_camera_and_its_id_changes_with_any_edit(tmp
 
 def test_a_preset_goes_by_its_number_and_the_camera_confirms_it(tmp_path):
     rt, agent, store = make(tmp_path)
-    assert rt.apply("6")
-    assert agent.device == "c1" and agent.want == {"number": 6}, "only the number goes"
-    assert rt.message == "Застосовую в камері…" and rt.activeKey == "6"
+    assert rt.apply("7")
+    assert agent.device == "c1" and agent.want == {"number": 7}, "only the number goes"
+    assert rt.message == "Застосовую в камері…" and rt.activeKey == "7"
     agent.answer()
-    assert rt.message == "Пресет 6 «Середній» застосовано в камері" and rt.messageOk
-    assert rt.label == "6 · Середній · 2 Мбіт/с"
-    assert store.load()["c1"]["active"] == "6", "remembered for this camera"
+    assert rt.message == "Пресет 7 «Середній» застосовано в камері" and rt.messageOk
+    assert rt.label == "7 · Середній · 1,3 Мбіт/с"
+    assert store.load()["c1"]["active"] == "7", "remembered for this camera"
     now = rt.nowFor(0)
-    assert now["known"] and now["bitrateKbps"] == 2048 and now["size"] == "1280x720", "what the camera says it holds"
+    assert now["known"] and now["bitrateKbps"] == 1331 and now["size"] == "1280x720", "what the camera says it holds"
     assert rt.choose("0") and agent.want == {"number": 10}, "key 0 is number 10"
 
 
@@ -136,19 +136,19 @@ def test_a_choice_waits_for_the_agent_and_an_old_agent_takes_none(tmp_path):
 
 def test_quick_bitrate_steps_are_the_pilots_own_values_and_mark_the_preset(tmp_path):
     rt, agent, store = make(tmp_path)
-    rt.apply("6")
+    rt.apply("7")
     agent.answer()
     assert rt.stepBitrate(-1)
-    assert agent.want == {"number": vp.NUMBER_OWN, "own": (1536, 30, 1280, 720)}
+    assert agent.want == {"number": vp.NUMBER_OWN, "own": (1024, 30, 1280, 720)}
     agent.answer()
-    assert rt.label == "6 · Середній* · 1,5 Мбіт/с"
+    assert rt.label == "7 · Середній* · 1 Мбіт/с"
     rt.stepBitrate(+1)
     rt.stepBitrate(+1)
-    assert rt.bitrateKbps == 2560 and agent.want["own"][0] == 2560
+    assert rt.bitrateKbps == 2048 and agent.want["own"][0] == 2048
     assert not rt.setBitrate(50000) and not rt.setBitrate(99), "out of range never reaches the camera"
-    assert store.load()["c1"]["own"]["bitrateKbps"] == 2560
-    rt.apply("6")
-    assert agent.want == {"number": 6} and "own" not in store.load()["c1"], "a preset again: its own values go"
+    assert store.load()["c1"]["own"]["bitrateKbps"] == 2048
+    rt.apply("7")
+    assert agent.want == {"number": 7} and "own" not in store.load()["c1"], "a preset again: its own values go"
 
 
 def test_empty_slot_and_no_camera_are_explained(tmp_path):
@@ -174,7 +174,7 @@ def test_saving_and_clearing_slots_validates_values(tmp_path):
         assert not rt.saveSlot("8", bad), bad
     assert not rt.saveSlot("8", {**good, "bitrateKbps": 3000})
     assert rt.message == "60 к/с потребують щонайменше 4 Мбіт/с — підніміть бітрейт або зменшіть кадри"
-    assert rt.slots[6]["name"] == "Високий", "a refused value changes nothing"
+    assert rt.slots[6]["name"] == "Добрий", "a refused value changes nothing"
     rt.apply("9")
     assert rt.clearSlot("9") and rt.activeKey == "" and agent.want is None, "nothing chosen: the camera keeps its own"
 
@@ -209,7 +209,7 @@ def test_presets_are_edited_with_no_camera_picked(tmp_path):
     rt._devices.activeId = ""
     assert rt.saveSlot("4", {"name": "Без камери", "size": "1280x720", "fps": 30, "bitrateKbps": 1536})
     assert store.load()[vp.STATION_SLOTS]["4"]["name"] == "Без камери"
-    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
+    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Слабкий"
 
 
 def test_the_last_choice_goes_to_the_camera_from_the_start(tmp_path):
@@ -245,16 +245,126 @@ def test_key_1_turns_auto_on_on_the_camera(tmp_path):
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
     assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
     assert vp.DEFAULTS["2"]["fps"] == 10 and vp.DEFAULTS["2"]["bitrateKbps"] == 100, "«Мінімум» (owner «А»)"
-    assert vp.DEFAULTS["3"]["fps"] == 30 and vp.DEFAULTS["8"]["fps"] == 30
-    assert vp.DEFAULTS["9"]["fps"] == 60 and vp.DEFAULTS["0"]["fps"] == 60, "60 frames only from 4 Mbit/s"
     assert max(vp.LADDER_KBPS) <= 6144, "Starlink on the drone carries at most ~6 Mbit/s"
     assert sum(k <= 2560 for k in vp.LADDER_KBPS) >= 6, "most steps where Starlink works reliably"
+
+
+def test_nine_even_steps_with_the_frames_their_bitrate_carries():
+    """Owner 2026-12-10: 9 presets «для плавності налаштувань», every step a similar change: log-spaced 100 → 6 Mbit/s."""
+    ladder = [(p["bitrateKbps"], p["fps"]) for p in vp.DEFAULTS.values()]
+    assert ladder == [
+        (100, 10),
+        (170, 10),
+        (280, 15),
+        (470, 30),
+        (780, 30),
+        (1331, 30),
+        (2253, 30),
+        (3686, 30),
+        (6144, 60),
+    ]
+    ratios = [b / a for (a, _), (b, _) in zip(ladder, ladder[1:])]
+    assert all(1.6 <= r <= 1.75 for r in ratios), ratios
+    assert all(fps == (vp.fps_for_kbps(kbps) or vp.FLIGHT_TOP_FPS) for kbps, fps in ladder), "FPS_FOR_KBPS"
+    assert [k for k, fps in ladder if fps == 60] == [6144], "60 frames only from 4 Mbit/s"
+    assert len(set(vp.LADDER_NAMES)) == 9
+
+
+def test_quality_and_smoothness_bars_come_from_the_bench():
+    rows = [(vp.quality_of(p["bitrateKbps"], p["fps"]), vp.smoothness_of(p["fps"])) for p in vp.DEFAULTS.values()]
+    quality = [q for q, _ in rows]
+    assert quality[0] == 35 and quality[5] == 61 and quality[-1] == 87, quality  # 100 · 10, 1,3 · 30, 6 · 60 (VMAF)
+    assert all(b >= a - 1 for a, b in zip(quality, quality[1:])), "never clearly worse a step up"
+    assert [s for _, s in rows] == [28, 28, 44, 72, 72, 72, 72, 72, 100]
+    assert vp.quality_of(2048, 60) < vp.quality_of(2048, 30), "60 frames on the same bitrate: each frame softer"
+    hint = vp.compare_hint(vp.DEFAULTS["6"], vp.DEFAULTS["5"], "5")
+    assert hint.startswith("Чіткіше за 5") and "сиплеться швидше" in hint, hint
+    assert "плавніше (15 → 30 к/с)" in vp.compare_hint(vp.DEFAULTS["5"], vp.DEFAULTS["4"], "4")
+    assert vp.compare_hint(vp.DEFAULTS["2"], None, "").startswith("Найменше навантаження")
+    rt_rows = make_rows()
+    assert all({"quality", "smooth", "hint", "fit", "real"} <= set(r) for r in rt_rows)
+
+
+def make_rows():
+    import tempfile
+
+    return make(Path(tempfile.mkdtemp()))[0].slots
+
+
+def test_old_ladders_are_reset_to_the_new_defaults(tmp_path):
+    """Dev only, no migration (owner): a presets file of the old ladder gets the nine new steps, edited ones too."""
+    store = vp.VideoPresetStore(tmp_path / "video-presets.json")
+    store.save({vp.STATION_SLOTS: {"4": {"name": "Моє", "size": "1280x720", "fps": 30, "bitrateKbps": 1536}}})
+    rt = vp.VideoPresetsRuntime(store, Devices(), Connections(), FakeAgent())
+    assert [s["bitrateKbps"] for s in rt.slots] == list(vp.LADDER_KBPS)
+    assert rt.saveSlot("4", {"name": "Моє", "size": "1280x720", "fps": 30, "bitrateKbps": 1536})
+    rt2 = vp.VideoPresetsRuntime(store, Devices(), Connections(), FakeAgent())
+    assert rt2.slots[2]["name"] == "Моє", "the pilot's own edit on the new ladder stays"
+
+
+def test_the_station_marks_what_the_link_carries_and_never_switches(tmp_path):
+    rt, agent, _ = make(tmp_path)
+    clock = [100.0]
+    rt._clock = rt._link._clock = lambda: clock[0]
+    assert all(s["fit"] == "" for s in rt.slots) and not rt.linkNow["fresh"], "nothing measured yet: no marks"
+    rt.apply("8")
+    agent.answer()
+    for loss in (5, 4, 6):  # 2.2 Mbit/s set, only ~1.5 come through with losses: the link is full
+        clock[0] += 1
+        rt.observe({"kbps": 1500, "lossPct": loss, "lost": False, "fps": 30})
+    fit = {s["key"]: s["fit"] for s in rt.slots}
+    assert [k for k, f in fit.items() if f == "over"] == ["8", "9", "0"], fit
+    assert [k for k, f in fit.items() if f == "best"] == ["6"], "the best one with a fifth spare (≤1,2 Мбіт/с)"
+    assert rt.activeKey == "8" and agent.want == {"number": 8}, "a hand-picked preset is never switched"
+    assert rt.linkNow["text"] == "канал тягне ~1,5 Мбіт/с, втрат 6 %"
+    assert next(s for s in rt.slots if s["key"] == "8")["real"] == "надходить 1,5 Мбіт/с · 30 к/с"
+    clock[0] += 1
+    rt.observe({"kbps": 2200, "lossPct": 0, "lost": False})  # it carried more without losses: random ones
+    assert not any(s["fit"] == "over" for s in rt.slots)
+    assert [s["key"] for s in rt.slots if s["fit"] == "best"] == ["8"], "proven: what came in cleanly"
+    clock[0] += vp.LINK_FRESH_S + 1
+    assert all(s["fit"] == "" for s in rt.slots), "old figures: no marks"
+
+
+def test_the_auto_card_says_what_auto_chose_and_why(tmp_path):
+    rt, agent, _ = make(tmp_path)
+    clock = [10.0]
+    rt._clock = rt._link._clock = lambda: clock[0]
+    card = rt.autoCard
+    assert (
+        not card["on"] and card["head"] == "Авто вимкнено" and "100 кбіт/с … 6 Мбіт/с · пінг ≤ 150 мс" in card["limits"]
+    )
+    rt.choose("1")
+    assert rt.autoCard["head"] == "Авто → чекаю відповіді камери"
+    for loss in (3, 3):
+        clock[0] += 1
+        rt.observe({"kbps": 3072, "lossPct": loss, "lost": False, "latencyMs": 40})
+    clock[0] += 1
+    rt.observe({"kbps": 3000, "lossPct": 0, "lost": False, "latencyMs": 40})
+    agent.answer(bitrateKbps=2048, fps=30, reason=4, why=0, trend="")
+    card = rt.autoCard
+    assert card["on"] and card["head"] == "Авто → 2 Мбіт/с · 30 к/с", card
+    assert card["why"] == "канал добрий, канал тягне ~3 Мбіт/с, втрат 0 %", card
+
+
+def test_good_news_fades_after_3_s_and_errors_stay(tmp_path):
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])  # timers need one
+    rt, _, _ = make(tmp_path)
+    assert rt.rebuildLadder() and rt.message == "Стандартні пресети відновлено"
+    assert rt._fade.isActive() and rt._fade.interval() == vp.MESSAGE_FADE_MS == 3000
+    rt._fade.timeout.emit()
+    assert rt.message == ""
+    assert not rt.saveSlot("4", {"name": " ", "size": "1280x720", "fps": 30, "bitrateKbps": 1000})
+    assert not rt._fade.isActive() and rt.message == vp.MESSAGES["invalid"], "an error stays"
+    assert app is not None
 
 
 def test_rebuild_brings_back_the_stations_presets(tmp_path):
     rt, _, _ = make(tmp_path)
     rt.saveSlot("4", {"name": "Моє", "size": "1920x1080", "fps": 30, "bitrateKbps": 3000})
-    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Ощадливий"
+    assert rt.rebuildLadder() and rt.slots[2]["name"] == "Слабкий"
 
 
 def test_auto_keeps_to_the_limits_shared_by_all_cameras(tmp_path):
@@ -332,6 +442,7 @@ def test_old_frame_limits_and_presets_are_read_as_today(tmp_path):
     data = store.load()
     data[vp.STATION_LIMITS] = {"minKbps": 1000, "maxKbps": 6144, "minFps": 5, "maxFps": 120}
     data[vp.STATION_SLOTS] = {"5": {"name": "Швидко", "size": "1280x720", "fps": 120, "bitrateKbps": 8000}}
+    data[vp.STATION_LADDER] = vp.LADDER_VERSION
     store.save(data)
     rt2 = vp.VideoPresetsRuntime(store, Devices(), Connections(), FakeAgent())
     assert (rt2.autoLimits["minFps"], rt2.autoLimits["maxFps"]) == (30, 60)
@@ -393,7 +504,7 @@ def test_station_presets_have_no_full_frame_interval():
     # The camera heals with its intra refresh; the table never sent a full-frame interval (owner 2026-12-10).
     assert all("gopS" not in p for p in vp.DEFAULTS.values())
     saver = next(p for p in vp.DEFAULTS.values() if p["name"] == "Ощадливий")
-    assert (saver["size"], saver["fps"], saver["bitrateKbps"]) == ("1280x720", 30, 1024)
+    assert (saver["size"], saver["fps"], saver["bitrateKbps"]) == ("1280x720", 30, 470)
 
 
 def test_every_preset_has_its_loss_protection_and_auto_is_the_default(tmp_path):
@@ -422,9 +533,9 @@ def test_every_preset_has_its_loss_protection_and_auto_is_the_default(tmp_path):
 def test_the_pilot_sees_his_own_bitrate_whatever_the_spares_take(tmp_path):
     # The camera's agent takes the spares' share out of the encoder's bitrate itself; the station shows the pilot's.
     rt, agent, _ = make(tmp_path)
-    rt.apply("6")
-    agent.answer(encoderKbps=1536, sharePct=25)
-    assert rt.nowFor(0)["bitrateKbps"] == 2048 and rt.label == "6 · Середній · 2 Мбіт/с", "no «changed» mark"
+    rt.apply("7")
+    agent.answer(encoderKbps=1000, sharePct=25)
+    assert rt.nowFor(0)["bitrateKbps"] == 1331 and rt.label == "7 · Середній · 1,3 Мбіт/с", "no «changed» mark"
 
 
 def test_helpers():
@@ -453,9 +564,9 @@ def test_the_camera_s_real_bitrate_is_shown_when_it_cannot_go_that_low(tmp_path)
     assert rt.label == "2 · Мінімум · 0,1 Мбіт/с (камера шле 1 Мбіт/с)"
     assert rt.nowFor(0)["bitrateKbps"] == 1000
     agent.answer(encoderKbps=1700)  # FEC spares come out of the bitrate: the encoder below the pilot's is no news
-    rt.apply("5")
+    rt.apply("8")
     agent.answer(encoderKbps=1300)
-    assert rt.label == "5 · Нижче середнього · 1,5 Мбіт/с"
+    assert rt.label == "8 · Добрий · 2,2 Мбіт/с"
     assert vp.real_kbps({"bitrateKbps": 1536, "encoderKbps": 1300}) == 1536
 
 
@@ -471,13 +582,13 @@ def test_fewer_frames_than_set_are_said_with_the_reason(tmp_path):
     """Real SSC30KQ 2026-12-10 on «Максимум»: 5 fps for minutes after a watchdog reboot, only the bar's figures showed
     it. The camera's agent reads the frames really delivered; the bar and «Обладнання» say the truth and why."""
     rt, agent, _ = make(tmp_path)
-    assert rt.apply("6")
+    assert rt.apply("7")
     agent.answer(realFps=30.0, sensorFps=30, wantFps=30, fpsReason="", fpsFixes=0)
-    assert rt.fpsNote == "" and rt.fpsBrief == "" and rt.label == "6 · Середній · 2 Мбіт/с"
+    assert rt.fpsNote == "" and rt.fpsBrief == "" and rt.label == "7 · Середній · 1,3 Мбіт/с"
     agent.answer(realFps=4.99, sensorFps=5, wantFps=30, fpsReason="sensor-fixing", fpsFixes=1)
     assert rt.fpsNote == "камера дає 5 к/с замість 30: сенсор сповільнився — камера сама повертає його частоту"
     assert rt.fpsBrief == "камера: 5 к/с замість 30" and len(rt.fpsBrief) <= 26
-    assert rt.label == "6 · Середній · 2 Мбіт/с · 5 к/с"
+    assert rt.label == "7 · Середній · 1,3 Мбіт/с · 5 к/с"
     agent.answer(realFps=4.99, sensorFps=5, wantFps=30, fpsReason="sensor-stuck", fpsFixes=0)
     assert "оновлення прошивки камери" in rt.fpsNote
     agent.answer(realFps=12.0, sensorFps=30, wantFps=30, fpsReason="encoder", fpsFixes=1)

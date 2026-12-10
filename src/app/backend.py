@@ -1,7 +1,8 @@
 import app_paths
 import json, math
 from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
-from flight_alerts import DEFAULT_THRESHOLDS, validate_threshold, validate_thresholds
+from flight_alerts import DEFAULT_THRESHOLDS, FC_THRESHOLDS, fc_thresholds, validate_threshold, validate_thresholds
+import osd_elements
 from home_dashboard import home_dashboard
 import osd_fonts
 import station_settings
@@ -96,6 +97,7 @@ class Station(QObject):
     OSD_DEFAULT_SCALE = station_settings.DEFAULT_SCALE
     OSD_DEFAULT_POSITION = station_settings.DEFAULT_POSITION
     ALERT_THRESHOLDS_KEY = "alerts/thresholds"
+    ALERT_MANUAL_KEY = "alerts/manual"
 
     def __init__(self, settings=None):
         super().__init__()
@@ -130,6 +132,10 @@ class Station(QObject):
         self._element_visibility = self._read_osd_element_visibility()
         self._osd_settings_error = ""
         self._alert_thresholds = self._read_alert_thresholds()
+        # Owner 2026-12-10: the battery warnings come from the flight controller by itself; the pilot may type his
+        # own over them (those names are kept here, per OSD preset) and go back with «з польотника».
+        self._alert_manual = self._read_alert_manual()
+        self._fc_alerts = {}
         self._armed = False
         self._recording = False
         self._streaming = False
@@ -140,6 +146,17 @@ class Station(QObject):
         except (TypeError, ValueError):
             stored = {}
         return validate_thresholds(stored)
+
+    def _read_alert_manual(self):
+        try:
+            stored = json.loads(str(self._settings.value(self.ALERT_MANUAL_KEY, "[]")))
+        except (TypeError, ValueError):
+            stored = []
+        return {str(n) for n in stored if n in FC_THRESHOLDS} if isinstance(stored, list) else set()
+
+    def _write_alerts(self):
+        self._settings.setValue(self.ALERT_THRESHOLDS_KEY, json.dumps(self._alert_thresholds, sort_keys=True))
+        self._settings.setValue(self.ALERT_MANUAL_KEY, json.dumps(sorted(self._alert_manual)))
 
     def exportSettings(self):
         """All station settings that belong in a vehicle preset."""
@@ -157,7 +174,7 @@ class Station(QObject):
                 "marks": {name: dict(values) for name, values in self._marks.items()},
                 "fcLook": dict(self._fc_look),
             },
-            "alerts": dict(self._alert_thresholds),
+            "alerts": {**self._alert_thresholds, "manual": sorted(self._alert_manual)},
         }
 
     def applySettings(self, settings):
@@ -176,7 +193,9 @@ class Station(QObject):
         self._osd_source, self._font_color, self._outline = osd["source"], osd["fontColor"], osd["outline"]
         self._marks = {name: dict(values) for name, values in osd["marks"].items()}
         self._fc_look = dict(osd["fcLook"])
-        self._alert_thresholds = dict(value["alerts"])
+        alerts = dict(value["alerts"])
+        self._alert_manual = set(alerts.pop("manual", []) or [])
+        self._alert_thresholds = alerts
         self._settings.setValue(self.OSD_ENABLED_KEY, self._osd_enabled)
         self._settings.setValue(self.OSD_OPACITY_KEY, self._opacity)
         self._settings.setValue(self.OSD_SCALE_KEY, self._scale)
@@ -184,7 +203,7 @@ class Station(QObject):
         self._settings.setValue(self.OSD_ELEMENTS_KEY, json.dumps(self._elements))
         self._settings.setValue(self.OSD_ELEMENT_VISIBILITY_KEY, json.dumps(self._element_visibility))
         self._write_look()
-        self._settings.setValue(self.ALERT_THRESHOLDS_KEY, json.dumps(self._alert_thresholds, sort_keys=True))
+        self._write_alerts()
         saved = self._save_osd_settings()
         if saved:
             self.osdSettingsSaved.emit()
@@ -193,17 +212,59 @@ class Station(QObject):
 
     @Property("QVariantMap", notify=changed)
     def alertThresholds(self):
-        return dict(self._alert_thresholds)
+        """The thresholds in force: the pilot's own, else the flight controller's, else the station's defaults."""
+        values = dict(self._alert_thresholds)
+        for name, value in self._fc_alerts.items():
+            if name not in self._alert_manual:
+                values[name] = value
+        return values
+
+    @Property("QVariantMap", notify=changed)
+    def alertSources(self):
+        """Where each battery threshold comes from: "fc" (the flight controller), "manual" (typed) or "default"."""
+        return {
+            name: "manual" if name in self._alert_manual else ("fc" if name in self._fc_alerts else "default")
+            for name in FC_THRESHOLDS
+        }
+
+    @Property("QVariantMap", notify=changed)
+    def fcAlertValues(self):
+        """The thresholds the flight controller itself has (empty while none is known)."""
+        return dict(self._fc_alerts)
+
+    @Slot("QVariantMap")
+    def noteFcTelemetry(self, telemetry):
+        """The flight controller's telemetry: its own battery thresholds are taken as they come (kept until it sends
+        others, also while its data go stale)."""
+        found = fc_thresholds(telemetry or {})
+        merged = {**self._fc_alerts, **found}
+        if merged != self._fc_alerts:
+            self._fc_alerts = merged
+            self.changed.emit()
 
     @Slot(str, float, result=bool)
     def setAlertThreshold(self, name, value):
-        """Validate, apply and persist one alert threshold with the other station settings."""
+        """Validate, apply and persist one alert threshold with the other station settings (typed = the pilot's own
+        over the flight controller's)."""
         try:
             normalized = validate_threshold(name, value)
         except ValueError:
             return False
         self._alert_thresholds[name] = normalized
-        self._settings.setValue(self.ALERT_THRESHOLDS_KEY, json.dumps(self._alert_thresholds, sort_keys=True))
+        if name in FC_THRESHOLDS:
+            self._alert_manual.add(name)
+        self._write_alerts()
+        saved = self._save_osd_settings()
+        self.changed.emit()
+        return saved
+
+    @Slot(str, result=bool)
+    def useFcAlert(self, name):
+        """Back to the flight controller's own value of one threshold."""
+        if name not in self._alert_manual:
+            return False
+        self._alert_manual.discard(name)
+        self._write_alerts()
         saved = self._save_osd_settings()
         self.changed.emit()
         return saved
@@ -211,10 +272,16 @@ class Station(QObject):
     @Slot(result=bool)
     def resetAlertThresholds(self):
         self._alert_thresholds = dict(DEFAULT_THRESHOLDS)
-        self._settings.setValue(self.ALERT_THRESHOLDS_KEY, "{}")
+        self._alert_manual = set()
+        self._write_alerts()
         saved = self._save_osd_settings()
         self.changed.emit()
         return saved
+
+    @Property("QVariantList", constant=True)
+    def osdElementCatalog(self):
+        """The OSD elements in their groups (osd_elements.catalogue): what «Елементи на екрані» lists."""
+        return osd_elements.catalogue()
 
     def _read_choice(self, key, allowed, default):
         value = str(self._settings.value(key, default))

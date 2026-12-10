@@ -190,6 +190,8 @@ def build(rt):
     )
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     home.setController(controller)
+    # The flight controller's own battery warnings become the station's thresholds (unless the pilot typed his own).
+    telemetry.changed.connect(lambda: s.noteFcTelemetry(telemetry.telemetry or {}))
     flight_alerts = FlightAlertsRuntime(telemetry, s)
     dvr_runtime = DvrRuntime()
     from broadcast_runtime import BroadcastRuntime
