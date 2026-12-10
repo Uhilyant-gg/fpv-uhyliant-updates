@@ -15,7 +15,7 @@ Popup {
  Theme { id: theme }
  id: root
  objectName: "cameraSettingsDialog"
- onClosed: save()
+ onClosed: { save(); if (agentKnown) cameraAgent.watchFor("") }
  property string deviceId: ""
  property var camera: ({})
  property string error: ""
@@ -45,6 +45,16 @@ Popup {
   // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)
+ }
+ // What a connection-kind button shows by itself (owner 2026-12-10): "ok" ✓ green, "bad" ✗ red, "off" grey (not
+ // possible here), "checking". Only shown: the station never switches the video to another way by itself.
+ function linkMark(kind) {
+  var link = links[kind] || {}
+  if (link.ok || (kind === "static" && link.level === "ok")) return "ok"
+  if (link.state === "checking") return "checking"
+  if (link.state === "unsupported" || link.blocked === true || (kind === "starlink" && !link.address)) return "off"
+  if (link.state === "unconfigured") return canChoose(kind) ? "unknown" : "off"
+  return "bad"
  }
  function canChoose(kind) {
   var link = links[kind] || {}
@@ -87,6 +97,8 @@ Popup {
   confirmDelete = false
   open()
   nameField.forceActiveFocus()
+  // On the home screen no camera is flown: the agent is started for this one, so the status line has numbers.
+  if (agentKnown) cameraAgent.watchFor(deviceId)
  }
 
  function forget() {
@@ -228,14 +240,35 @@ Popup {
     Repeater {
      model: [{key: "local", label: "Локальна мережа"}, {key: "cloud", label: "WireGuard"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}]
      Button {
+      id: kindButton
       required property var modelData
       objectName: "cameraLinkChoice-" + modelData.key
       readonly property bool chosen: root.links.chosen === modelData.key
-      text: (chosen ? "● " : "") + modelData.label
+      readonly property string mark: root.linkMark(modelData.key)
+      readonly property color markColor: mark === "ok" ? theme.ok : (mark === "bad" ? theme.bad : theme.unknown)
+      text: modelData.label + (mark === "ok" ? " ✓" : (mark === "bad" ? " ✗" : (mark === "checking" ? " …" : "")))
       highlighted: chosen
       enabled: chosen || root.canChoose(modelData.key)
       onClicked: root.choose(modelData.key)
       Layout.fillWidth: true
+      implicitHeight: 40
+      // The chosen way: filled with the accent and a thick frame; the state's colour on the mark and the frame.
+      background: Rectangle {
+       radius: 8
+       color: kindButton.chosen ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, kindButton.hovered ? 0.42 : 0.32)
+            : (kindButton.mark === "ok" ? theme.okTint : (kindButton.mark === "bad" ? theme.badTint : (kindButton.hovered && kindButton.enabled ? theme.hover : theme.surface2)))
+       border.width: kindButton.chosen ? 2 : 1
+       border.color: kindButton.chosen ? theme.accent : (kindButton.mark === "off" || kindButton.mark === "unknown" ? theme.line : kindButton.markColor)
+      }
+      contentItem: Text {
+       text: kindButton.text
+       color: kindButton.mark === "off" && !kindButton.chosen ? theme.textFaint : (kindButton.mark === "ok" || kindButton.mark === "bad" ? kindButton.markColor : root.fg)
+       font.pixelSize: 13
+       font.bold: kindButton.chosen
+       horizontalAlignment: Text.AlignHCenter
+       verticalAlignment: Text.AlignVCenter
+       elide: Text.ElideRight
+      }
       HoverHint { text: (root.links[modelData.key] || {}).reason ? "Зараз не працює: " + root.links[modelData.key].reason : (modelData.key === "static" ? "Камера шле відео на білу адресу цього ПК; порт на роутері станція відкриває сама. Станція сама не перемикає тип." : "Відео піде цим шляхом. Станція сама не перемикає тип.") }
      }
     }
@@ -300,38 +333,46 @@ Popup {
    HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті цього ПК, для всіх камер: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж. У темряві, коли камера сильно підсилює сигнал, слабшає сама: інакше підкреслювала б шум." }
   }
   Text {
+   objectName: "videoSharpenHint"
+   visible: typeof station !== "undefined" && station !== null
+   text: "Підкреслює дрібні деталі й збільшує мале відео на відеокарті цього ПК. Затримки не додає, камеру не навантажує; на слабкому ноутбуці трохи більше навантажує відеокарту."
+   color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   Layout.leftMargin: 4
+  }
+  Text {
    objectName: "videoSharpenNote"
    visible: text !== "" && typeof station !== "undefined" && station !== null && station.videoSharpen === true
    text: typeof cameraGain !== "undefined" && cameraGain ? cameraGain.note : ""
    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
 
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 8
-   Button {
-    objectName: "cameraArchive"
-    text: "В архів"
-    onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
-    HoverHint { text: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві." }
-   }
-   Item { Layout.fillWidth: true }
-  }
 
-  // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): only the restart is left (owner 2026-12-10), never in flight.
+  // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
   Text { text: "Обслуговування"; color: root.fg; font.pixelSize: 15; font.bold: true }
   Text {
    text: root.flyingBy !== "" ? "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі." : "Станція сама перевіряє, готує й налаштовує камеру й шукає польотник."
    color: root.flyingBy !== "" ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
+  RowLayout {
+   visible: !root.confirmReboot
+   Layout.fillWidth: true
+   spacing: 8
   Button {
    objectName: "cameraReboot"
-   visible: root.guardKnown && !root.confirmReboot
+   visible: root.guardKnown
    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
    text: "⟳ Перезавантажити камеру"
    onClicked: root.confirmReboot = true
    HoverHint { text: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі." }
+  }
+  Button {
+   objectName: "cameraArchive"
+   text: "В архів"
+   onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
+   HoverHint { text: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві." }
+  }
+   Item { Layout.fillWidth: true }
   }
   RowLayout {
    objectName: "cameraRebootRow"

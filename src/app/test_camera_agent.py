@@ -707,6 +707,43 @@ def test_the_status_agent_stays_on_the_camera_at_vyity_and_is_not_started_again_
     assert shell.ran == [ca.STOP] and not agent._session
 
 
+def test_the_camera_settings_window_shows_numbers_on_the_home_screen(tmp_path):
+    """2.1.13 on the owner's drone: the camera ⚙ on the home screen read «чип — · процесор — · … — к/с» while the
+    camera answered: no camera is flown there, so the agent ran nowhere. Now the open ⚙ has the agent started for its
+    camera; until it answers the line says why, never a row of dashes."""
+    agent, shell, sock, telemetry, actions = make(tmp_path)
+    agent._devices.activeId = ""  # the home screen
+    agent._ensure()
+    assert not agent._session and shell.ran == [], "nothing flown, no window open: no agent"
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю агента камери…"
+    agent.watchFor("cam")
+    agent._ensure()
+    assert agent._session and agent._device == "cam" and any("start-stop-daemon" in c for c in shell.ran)
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю агента камери…", "started, not answered yet"
+    agent._status = {
+        "tempC": 52.0,
+        "cpuBusy": 18,
+        "uptimeS": 400,
+        "sent": {"0": 2048},
+        "video": {"presets": True, "fps": 30, "bitrateKbps": 2048},
+        "fps": {"realFps": 29.9},
+    }
+    agent._status_at = time.monotonic()
+    line = agent.healthFor("cam", True, {})
+    assert line == "На зв’язку · чип 52 °C · процесор 18 % · працює 6 хв · 2,0 Мбіт/с · 30 к/с", line
+    # The window closed: the status-only agent stays (as after «Вийти»), nothing stopped.
+    shell.ran.clear()
+    agent.watchFor("")
+    agent._ask_status()
+    assert shell.ran == [] and agent._session
+    # In flight on another camera: that camera's ⚙ says where the numbers are.
+    agent._devices.activeId = "other"
+    assert agent.healthFor("cam2", True, {}) == "На зв’язку · цифри — лише з камери, на якій зараз політ"
+    agent._status_at, agent._started_at = 1.0, 0.5  # answered once, then went silent
+    agent._devices.activeId = "cam"
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · агент камери не відповідає"
+
+
 def test_control_loss_from_the_counts():
     assert ca.control_loss([]) is None and ca.control_loss([(10, 10)]) is None
     assert ca.control_loss([(0, 0), (20, 20)]) is None, "too few frames sent to tell"
