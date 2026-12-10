@@ -308,3 +308,14 @@ def test_a_password_the_person_knows_logs_in_once_and_the_camera_then_gets_the_s
     assert ("root", "my pass!7") in runtime.logins(HOST)
     assert runtime.ensure_now("c1", HOST)
     assert camera.password == station(vault)[-1] and "login" not in record(vault), "used once, then forgotten"
+
+
+def test_the_account_window_counts_the_cameras_with_the_current_password():
+    camera = Camera()
+    runtime, vault, _ = make(camera)
+    assert runtime.coverage == {"on": 0, "total": 2, "keyOnly": 0}
+    assert runtime.ensure_now("c1", HOST)
+    APP.processEvents()
+    assert runtime.coverage == {"on": 1, "total": 2, "keyOnly": 0}, "c2 gets it at its next check"
+    runtime._devices.items.append({"id": "old", "archived": 1})
+    assert runtime.coverage["total"] == 2, "an archived camera is not counted"

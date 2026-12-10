@@ -16,6 +16,31 @@ Item {
  property bool showPassword: false
  property bool changingPassword: !account.hasPassword
  readonly property bool edited: callsignField.text !== account.callsign || emailField.text !== account.email
+ // The window is only as tall as what it shows (owner, 2026-12-10).
+ readonly property real wantedHeight: body.implicitHeight
+ readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
+ property string copyMessage: ""
+ // No «Зберегти» (owner, 2026-12-10): a change is written by itself once typing stops or the field is left; «✓
+ // Збережено» only when the station really wrote it, a red reason otherwise.
+ function saveProfile() {
+  if (!root.edited) return
+  if (callsignField.text.trim() === "") { root.message = "Позивний не може бути порожнім."; return }
+  var mail = emailField.text.trim()
+  if (mail !== "" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) { root.message = "Пошта має бути як name@example.com."; return }
+  if (account.save(callsignField.text, emailField.text, "")) {
+   root.message = "✓ Збережено"
+   if (!emailField.activeFocus) emailField.text = account.email  // shown as kept: lower case, no spaces
+   savedTimer.restart()
+  } else {
+   root.message = "Не вдалося записати зміну. Спробуйте ще раз."
+  }
+ }
+ // A new password (the account's or the cameras'): the encrypted copy is made again by itself.
+ function copyAgain() {
+  if (root.copyKnown) root.copyMessage = dataTransfer.saveLockedCopy()
+ }
+ Timer { id: typingTimer; interval: 1200; onTriggered: root.saveProfile() }
+ Timer { id: savedTimer; interval: 3000; onTriggered: if (root.message === "✓ Збережено") root.message = "" }
 
  Flickable {
   id: scroll
@@ -23,7 +48,7 @@ Item {
   contentHeight: body.implicitHeight
   clip: true
   boundsBehavior: Flickable.StopAtBounds
-  ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+  ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: body
   width: scroll.width - theme.scrollGutter
@@ -37,26 +62,20 @@ Item {
    columns: 2; columnSpacing: 12; rowSpacing: 10
    Layout.fillWidth: true
    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+   TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target
+    onTextEdited: { root.message = ""; typingTimer.restart() }
+    onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
+   TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
+    onTextEdited: { root.message = ""; typingTimer.restart() }
+    onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Item { width: 1; height: 1 }
    Text {
     objectName: "accountEmailHint"
-    text: emailField.text.trim() === "" ? "Без пошти не вийде створити групу й відновити пароль." : "Для відновлення пароля й входу в групи."
-    color: emailField.text.trim() === "" ? theme.warn : theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-  }
-  RowLayout {
-   visible: root.edited || root.message !== ""
-   Layout.fillWidth: true
-   Text { text: root.message; color: root.message === "Збережено." ? theme.ok : theme.bad; font.pixelSize: 13; Layout.fillWidth: true }
-   Button {
-    objectName: "accountSave"
-    visible: root.edited
-    text: "Зберегти"
-    Layout.preferredHeight: theme.target
-    onClicked: root.message = account.save(callsignField.text, emailField.text, "") ? "Збережено." : "Перевірте позивний і пошту."
+    text: root.message !== "" ? root.message
+      : (emailField.text.trim() === "" ? "Без пошти не вийде створити групу й відновити пароль." : "Для відновлення пароля й входу в групи. Зміни зберігаються самі.")
+    color: root.message === "✓ Збережено" ? theme.ok : (root.message !== "" ? theme.bad : (emailField.text.trim() === "" ? theme.warn : theme.textFaint))
+    font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
 
@@ -111,8 +130,9 @@ Item {
      var e = account.setPassword(oldField.text, newField.text)
      if (e !== "") { root.passwordMessage = e; return }
      oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false
-     root.passwordMessage = "Збережено."
+     root.passwordMessage = "✓ Збережено"
      root.changingPassword = false
+     root.copyAgain()
     }
    }
   }
@@ -136,7 +156,12 @@ Item {
     Layout.fillWidth: true
     Text {
      objectName: "accountCameraPasswordState"
-     text: cameraPassword.isSet ? "Свій пароль задано ✓ — станція ставить його на всі камери." : "Станція ставить на камери свій випадковий пароль."
+     readonly property var cover: cameraPasswords.coverage || ({})
+     text: (cameraPassword.isSet ? "Свій пароль задано ✓" : "Станція ставить на камери свій випадковий пароль.")
+       + (cover.total > 0 ? "
+Стоїть на " + cover.on + " з " + cover.total + " камер" + (cover.on >= cover.total ? " ✓" : "; решта отримає його сама, щойно буде на зв’язку на землі.") : "")
+       + (cover.keyOnly > 0 ? "
+Камери Uhiles (" + cover.keyOnly + ") входять ключем станції — пароль їм не потрібен." : "")
      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
     Text { visible: cameraPassword.message !== ""; text: cameraPassword.message; color: theme.ok; font.pixelSize: 13 }
@@ -172,8 +197,9 @@ Item {
       var e = cameraPasswords.setOwnPassword(cameraPasswordField.text)
       if (e !== "") { cameraPassword.message = ""; cameraPasswordError.text = e; return }
       cameraPasswordField.text = ""; cameraPassword.show = false; cameraPasswordError.text = ""
-      cameraPassword.message = "Збережено."
+      cameraPassword.message = "✓ Збережено"
       cameraPassword.editing = false
+      root.copyAgain()
      }
     }
    }
@@ -185,8 +211,42 @@ Item {
    }
   }
 
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
-  // Deleting the account from this station (asked with its password).
+  // The encrypted copy (the cameras' passwords in its 🔒 part): made again by itself after a new password.
+  ColumnLayout {
+   id: copyRow
+   objectName: "accountCopy"
+   visible: root.copyKnown
+   readonly property var info: root.copyKnown ? (dataTransfer.lockedCopy || ({})) : ({})
+   Layout.fillWidth: true
+   spacing: 6
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 10
+    Text {
+     objectName: "accountCopyState"
+     text: "Копія даних: " + (!copyRow.info.when ? "немає"
+       : (copyRow.info.needed ? "стара (" + copyRow.info.when + "), нового пароля в ній немає" : "зроблено ✓ (" + copyRow.info.when + ")"))
+     color: copyRow.info.needed ? theme.warn : (copyRow.info.when ? theme.text : theme.textDim); font.pixelSize: 14; Layout.fillWidth: true
+    }
+    Button {
+     objectName: "accountCopyMake"
+     visible: copyRow.info.needed === true
+     text: "Зробити копію"
+     Layout.preferredHeight: theme.target
+     onClicked: root.copyAgain()
+    }
+   }
+   Text {
+    objectName: "accountCopyHint"
+    visible: copyRow.info.needed === true || root.copyMessage !== ""
+    text: root.copyMessage !== "" ? root.copyMessage
+      : "Нові паролі є лише на цьому ПК: без копії новий ПК не зможе зайти на камери. Копія зашифрована паролем акаунта."
+    color: root.copyMessage !== "" ? theme.bad : theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+  }
+
+  // Deleting the account: set apart at the very bottom, always asked first (with its password).
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 18 }
   ColumnLayout {
    id: danger
    objectName: "accountDanger"
@@ -196,15 +256,17 @@ Item {
    RowLayout {
     visible: !danger.asking
     Layout.fillWidth: true
-    Text { text: account.inFlight ? "Під час польоту недоступно." : ""; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
+    spacing: 10
     Button {
      objectName: "accountRemove"
-     text: "Видалити акаунт"
+     text: "Видалити акаунт…"
+     flat: true
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: danger.asking = true
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
+    Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
    Text { visible: danger.asking; text: "Видалити акаунт «" + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
    Text {
@@ -231,7 +293,7 @@ Item {
     }
    }
   }
-  Item { Layout.fillHeight: true }
+
  }
  }
 }

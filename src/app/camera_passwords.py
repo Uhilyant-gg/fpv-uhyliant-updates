@@ -109,6 +109,9 @@ class CameraPasswords(QObject):
         self._group_network = group_network  # the group's main network while the station is in one, else ''
         self._lock = threading.Lock()
         self._set.connect(self._done)
+        changed = getattr(devices, "changed", None)
+        if changed is not None and hasattr(changed, "connect"):
+            changed.connect(self.changed)  # «стоїть на N з M камер» follows cameras added or archived
 
     # --- Credential Manager --------------------------------------------------------------------------
     @property
@@ -443,6 +446,24 @@ class CameraPasswords(QObject):
         self.changed.emit()
         if self._on_change is not None:
             self._on_change(device_id)
+
+    @Property("QVariantMap", notify=changed)
+    def coverage(self):
+        """«Акаунт» → «Пароль камер»: {on: cameras that already have the current password, total: cameras that take a
+        password, keyOnly: cameras on Uhiles (the station's key, no password)}. A camera that still has an older one
+        gets the current one by itself at its next check on the ground (camera_prepare, every 5 minutes)."""
+        current = self.current(create=False)
+        on = total = key_only = 0
+        for item in getattr(self._devices, "items", None) or []:
+            device_id = item.get("id", "")
+            if not device_id or item.get("archived"):
+                continue
+            if self._runs_ours(device_id):
+                key_only += 1
+                continue
+            total += 1
+            on += bool(current) and self._camera(device_id).get("on") == current
+        return {"on": on, "total": total, "keyOnly": key_only}
 
     @Property(int, notify=changed)
     def count(self):

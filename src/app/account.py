@@ -37,6 +37,12 @@ def _clean(value):
     return ' '.join(str(value or '').split())[:MAX_LEN]
 
 
+def norm_email(value):
+    """An e-mail as the station keeps it: no spaces around, lower case (owner, 2026-12-10: the field said
+    «Pasha_…@ukr.net», the group's list «pasha_…@ukr.net»). Compared the same way everywhere."""
+    return str(value or '').strip().lower()
+
+
 def valid_email(value):
     value = str(value or '').strip()
     return value == '' or bool(EMAIL_RE.fullmatch(value))
@@ -102,6 +108,8 @@ class AccountRuntime(QObject):
         registry['accounts'] = [a for a in registry.get('accounts') or [] if isinstance(a, dict) and a.get('id')]
         for person in registry['accounts']:
             person.setdefault('servers', [])
+            if isinstance(person.get('email'), str) and person['email'] != norm_email(person['email']):
+                person['email'] = norm_email(person['email'])  # older records: kept as typed
         return registry
 
     def _save(self):
@@ -390,7 +398,7 @@ class AccountRuntime(QObject):
 
         The very first account of a station takes the data the station already had as its local
         server, so a station that worked before keeps its cameras."""
-        callsign, email = _clean(callsign), str(email or '').strip()
+        callsign, email = _clean(callsign), norm_email(email)
         if not callsign:
             return 'Вкажіть позивний.'
         if not valid_email(email):
@@ -442,7 +450,7 @@ class AccountRuntime(QObject):
         p = self._person()
         if p is None or not _clean(callsign) or not valid_email(email):
             return False
-        p['callsign'], p['email'] = _clean(callsign), str(email or '').strip()
+        p['callsign'], p['email'] = _clean(callsign), norm_email(email)
         if station_name:
             self._registry['stationName'] = _clean(station_name)
         ok = self._save()
@@ -623,7 +631,7 @@ class AccountRuntime(QObject):
     def createAccount(self, mode, callsign, email, station_name, extra):
         """A server for the pilot with this call sign and e-mail; the account is made when it is not
         there yet (without a password). The first server of a station keeps the station's data."""
-        callsign, email = _clean(callsign), str(email or '').strip()
+        callsign, email = _clean(callsign), norm_email(email)
         if mode not in MODES:
             return 'Невідомий вид акаунта.'
         if not callsign:

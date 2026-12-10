@@ -380,3 +380,21 @@ def test_a_station_name_reaches_the_group_list_at_once(tmp_path, monkeypatch):
     finally:
         server.shutdown()
     assert state.member(node(5))['stationName'] == 'Ноут-2'
+
+
+def test_older_records_keep_one_lower_case_email(tmp_path):
+    path = tmp_path / 'g.json'
+    path.write_text(
+        json.dumps(
+            {
+                'members': {'n1': {'email': ' Sokil@X.com', 'role': 'owner'}},
+                'requests': {'r1': {'email': 'Orel@X.Com'}},
+                'pilots': {'Sokil@X.com': {'callsign': 'Сокіл', 'email': 'Sokil@X.com'}},
+            }
+        ),
+        encoding='utf-8',
+    )
+    state = GroupServerState(path, vault=FakeVault())
+    assert state.data['members']['n1']['email'] == 'sokil@x.com'
+    assert state.data['requests']['r1']['email'] == 'orel@x.com'
+    assert state.data['pilots'] == {'sokil@x.com': {'callsign': 'Сокіл', 'email': 'sokil@x.com'}}

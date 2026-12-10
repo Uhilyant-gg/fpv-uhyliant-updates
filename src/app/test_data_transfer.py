@@ -411,3 +411,20 @@ def test_a_new_password_makes_an_encrypted_copy_by_itself_or_a_reminder(tmp_path
     transfer._account.key = transfer._account.server_key() and account_module.backup_key('sokil-pass', 's@x.com')
     transfer.save()
     assert transfer.ok and not transfer.passwordsUnsaved
+
+
+def test_the_account_window_shows_the_copy_and_makes_one_on_request(tmp_path):
+    # «Акаунт» → «Копія даних»: «немає» + a reminder while a password is in no copy; «Зробити копію» writes it.
+    transfer, _, _, _, clock = make(tmp_path)
+    passwords = Passwords()
+    transfer.camera_passwords = transfer._backup.camera_secrets = passwords
+    assert transfer.lockedCopy['needed'] and transfer.lockedCopy['at'] == 0, 'a password and never a copy'
+    key = transfer._account.key
+    transfer._account.key = ''
+    assert 'пароль акаунта' in transfer.saveLockedCopy()
+    assert transfer.lockedCopy['needed']
+    transfer._account.key = key
+    assert transfer.saveLockedCopy() == ''
+    copy = transfer.lockedCopy
+    assert not copy['needed'] and copy['at'] and copy['when']
+    assert list((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*автокопія.fub'))
