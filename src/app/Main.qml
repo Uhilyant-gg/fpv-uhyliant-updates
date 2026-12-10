@@ -1487,6 +1487,7 @@ ApplicationWindow {
                     editing: w.osdMoving
                     source: station.osdSourceMode
                     fontColor: station.osdFontColor
+                    osdStyle: station.osdStyle || "classic"
                     outline: station.osdOutline || station.osdFontColor === "auto"
                     thresholds: station.alertThresholds
                     fcActive: fcOsd.active

@@ -68,6 +68,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "MarkPainter.qml",
                 "OsdLogo.qml",
                 "OsdOverlay.qml",
+                "OsdIconStyle.qml",
                 "OsdSettingsPanel.qml",
                 "StreamSettingsPanel.qml",
                 "CameraPictureBox.qml",

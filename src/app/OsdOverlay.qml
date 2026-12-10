@@ -27,6 +27,12 @@ Item {
  // the tiles; station: only the station's tiles.
  property string source: "fc"
  property string fontColor: "white"
+ // The look of the station's own elements (station.osdStyle): «classic» = the tiles in the OSD font; «corners» /
+ // «hud» / «rings» = icons and moving gauges (OsdIconStyle.qml) in place of the tiles it draws. The flight mode and
+ // ARM are not drawn in an icon style: the controller's own OSD shows them (owner 2026-12-11).
+ property string osdStyle: "classic"
+ readonly property bool iconStyle: osdStyle === "corners" || osdStyle === "hud" || osdStyle === "rings"
+ readonly property var iconHidden: ["battery", "link", "ipLink", "ipControl", "timeLeft", "gps", "altitude", "speed", "heading", "homeDistance", "starlink", "arm", "mode"]
  property bool outline: true
  // The flight controller's own OSD: shown as one picture drawn off the GUI thread («image://fcosd», fcOsd.frame).
  property bool fcActive: false
@@ -568,12 +574,14 @@ Item {
    required property int index
    readonly property var modelData: root.tiles[index] || ({name: "", text: "", data: false, group: "top-left", defaultX: 5, defaultY: 5})
    visible: root.tilesShown && root.elementEnabled(modelData.name) && (root.editing || modelData.data === true)
+     && !(root.iconStyle && root.iconHidden.indexOf(modelData.name) >= 0)
    objectName: "osd-" + modelData.name
    readonly property string tileText: label.text
    property bool moving: false
    property real movingX: 0
    property real movingY: 0
-   readonly property string osdText: root.fontTiles ? root.osdLine(modelData.name) : ""
+   // A tile an icon style draws builds no line and no picture.
+   readonly property string osdText: root.fontTiles && !(root.iconStyle && root.iconHidden.indexOf(modelData.name) >= 0) ? root.osdLine(modelData.name) : ""
    readonly property real contentWidth: root.fontTiles ? osdText.length * root.cellW : label.implicitWidth
    // Whole cells, at most the screen between its margins.
    readonly property int cells: Math.max(1, Math.min(Math.max(1, root.gridCols - 2 * root.marginCols), Math.ceil(contentWidth / root.cellW - 0.01)))
@@ -650,6 +658,14 @@ Item {
     onCanceled: { tile.moving = false; root.guideX = -1; root.guideY = -1 }
    }
   }
+ }
+ Loader {
+  objectName: "osdIconStyle"
+  anchors.fill: parent
+  active: root.iconStyle
+  visible: root.tilesShown
+  z: 1
+  sourceComponent: OsdIconStyle { osd: root; style: root.osdStyle }
  }
  Item {
   id: landingCard
