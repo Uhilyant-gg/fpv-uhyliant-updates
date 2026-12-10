@@ -735,6 +735,11 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
+    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10).
+    ZoneKeys {
+        active: pages.currentIndex === 1 && !w.osdMoving
+        onEscaped: w.escapeFlight()
+    }
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1
@@ -749,13 +754,6 @@ ApplicationWindow {
         sequence: "Esc"
         enabled: w.osdMoving
         onActivated: w.finishOsdMove(false)
-    }
-    // Esc clears the zone's target: its window closes (owner 2026-12-10).
-    Shortcut {
-        sequence: "Esc"
-        enabled: !w.osdMoving && pages.currentIndex === 1 && typeof cameraZone !== "undefined" && cameraZone !== null
-                 && cameraZone.hasTarget
-        onActivated: cameraZone.clearTarget()
     }
     // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
     function stepBitrate(direction) {
@@ -827,21 +825,18 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: w.swapWindows()
     }
-    Shortcut {
-        sequence: "Esc"
-        // Not while arranging the OSD: there Esc cancels the arranging (two enabled Esc would both do nothing).
-        enabled: pages.currentIndex === 1 && !w.osdMoving
-        onActivated: {
-            // A window on the whole screen goes back first, then the main video.
-            var any = false;
-            for (var i = 0; i < extraWindows.windows.length; i++)
-                if (extraWindows.windows[i].fullscreen) {
-                    extraWindows.setFullscreen(i, false);
-                    any = true;
-                }
-            if (!any && w.videoFull)
-                w.leaveVideoFull();
-        }
+    // Esc on the flight screen is ONE shortcut (ZoneKeys: two enabled Esc would both do nothing, the zone's Esc never
+    // worked while a target was there): the zone's target first (its window closes, owner 2026-12-10), then this.
+    function escapeFlight() {
+        // A window on the whole screen goes back first, then the main video.
+        var any = false;
+        for (var i = 0; i < extraWindows.windows.length; i++)
+            if (extraWindows.windows[i].fullscreen) {
+                extraWindows.setFullscreen(i, false);
+                any = true;
+            }
+        if (!any && w.videoFull)
+            w.leaveVideoFull();
     }
     Shortcut {
         sequence: "F10"
