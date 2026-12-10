@@ -501,6 +501,8 @@ class BroadcastRuntime(QObject):
             self.streamingChanged.emit()
         return True
 
+    _closing = False
+
     def _halt_transport(self):
         transport, self._transport = self._transport, None
         with self._lock:
@@ -508,7 +510,7 @@ class BroadcastRuntime(QObject):
             self._generation += 1  # an attempt still opening is now stale and closes itself
         if pending is not None and pending[2] is not None:
             try:
-                pending[2].stop()
+                _stop_now(pending[2], self._closing)
             except Exception:
                 pass
         self._starting = False
@@ -517,7 +519,7 @@ class BroadcastRuntime(QObject):
         was_live, self._streaming = self._streaming, False
         if transport is not None:
             try:
-                transport.stop()
+                _stop_now(transport, self._closing)
             except Exception:
                 pass
         if was_live:
@@ -549,6 +551,7 @@ class BroadcastRuntime(QObject):
 
     @Slot()
     def shutdown(self):
+        self._closing = True  # leaving the station: ffmpeg is waited for here, never left running
         self.stop()
 
     # --- once a second -------------------------------------------------------------------
@@ -627,3 +630,12 @@ class BroadcastRuntime(QObject):
         self._status = text
         self._status_level = level
         self.changed.emit()
+
+
+def _stop_now(transport, wait):
+    """Ends a transport; on the screen's thread without waiting for ffmpeg (stop_soon) unless the station closes."""
+    soon = getattr(transport, 'stop_soon', None)
+    if not wait and callable(soon):
+        soon()
+    else:
+        transport.stop()

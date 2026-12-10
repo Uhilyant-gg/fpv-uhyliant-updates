@@ -62,6 +62,7 @@ import socket
 import struct
 import threading
 import time
+import weakref
 import urllib.parse
 from pathlib import Path
 
@@ -697,7 +698,10 @@ class ControlLoop:
     Without a thread (tests) it only says whether it runs: the tests send the frames themselves."""
 
     def __init__(self, tick, copy, threaded=True, every_s=SEND_MS / 1000, copy_s=COPY_MS / 1000):
-        self._tick, self._copy = tick, copy
+        # Weak: the agent (a QObject) must not sit in a reference cycle with its own loop; Python would then free it
+        # in whatever thread collects next, and Qt crashes on Linux (conftest.py, 2026-12-07).
+        self._tick = weakref.WeakMethod(tick) if hasattr(tick, "__self__") else (lambda: tick)
+        self._copy = weakref.WeakMethod(copy) if hasattr(copy, "__self__") else (lambda: copy)
         self._threaded = threaded
         self._every_s, self._copy_s = every_s, copy_s
         self._stop: threading.Event | None = None
@@ -721,12 +725,17 @@ class ControlLoop:
     def _run(self, stop):
         due = time.monotonic()
         while not stop.is_set():
+            tick, copy = self._tick(), self._copy()
+            if tick is None or copy is None:
+                return  # the agent is gone
             try:
-                self._tick()
+                tick()
                 self.ticks += 1
+                del tick
                 if stop.wait(self._copy_s):
                     break
-                self._copy()
+                copy()
+                del copy
             except Exception:  # noqa: BLE001 - one bad tick must not end the drone's controls
                 pass
             due += self._every_s
