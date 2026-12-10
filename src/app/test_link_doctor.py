@@ -228,6 +228,21 @@ def test_camera_health_names_its_own_causes():
     camera.down = True
     doctor.evaluate()
     assert doctor.code == "camera-service" and "Відеосервіс камери не працює" in doctor.text
+    assert "живлення" not in doctor.text, "the camera may still start it again"
+    clock.now += 19
+    doctor.evaluate()
+    assert "живлення" not in doctor.text
+    clock.now += 2
+    doctor.evaluate()
+    assert (
+        doctor.text
+        == "Відеосервіс камери не працює вже 21 с і сам не повернувся · вимкніть і ввімкніть живлення камери"
+    )
+    camera.down = False
+    doctor.evaluate()
+    camera.down = True
+    doctor.evaluate()
+    assert "живлення" not in doctor.text, "a service that came back starts the count again"
     connections.statuses["c1"]["cloud"]["state"] = "unavailable"
     doctor.evaluate()
     assert doctor.code == "camera-unreachable", "an unreachable camera is not blamed on its service"
