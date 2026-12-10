@@ -1826,6 +1826,9 @@ class CameraAgent(QObject):
         with self._idr_lock:
             now = time.monotonic()
             if self._idr_ssh_busy or self._idr_ssh_left <= 0 or now - self._idr_ssh_at < SSH_IDR_GAP_S:
+                if self._idr_ssh_left <= 0:
+                    # Seen in the journal (one line with its count): why no full frame was asked («Тести 2.1.13»).
+                    camera_journal.note(host, "повний кадр через SSH не просили: спроби вичерпано", "")
                 return dict(self.NO_AGENT)
             self._idr_ssh_busy, self._idr_ssh_at = True, now
             self._idr_ssh_left -= 1

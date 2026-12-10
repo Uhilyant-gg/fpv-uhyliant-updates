@@ -374,7 +374,7 @@ def build(rt):
     # «Камера зникла»: the station's last actions on a camera that stopped answering (owner, 2026-12-07, «А + Б»).
     from camera_blackbox import CameraBlackBox
 
-    camera_black_box = CameraBlackBox(station_reports, dish_shell)
+    camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()

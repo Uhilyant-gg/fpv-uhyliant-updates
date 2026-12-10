@@ -5,13 +5,20 @@ silent for camera_journal.SILENT_S and does not even take a TCP connection gets 
 A camera whose agent never answered (its start failed, 2.1.2 on the owner's drone 2026-12-09 22:54: the camera hung
 while the agent was being started and the summary said nothing) restarts unseen by that watch: its boot time
 (camera_pace, from the agent's status or a login's uptime look) moving on by more than RESTART_SLACK_S tells it, and
-«Підсумок польоту» gets the same «back» event (restarted, the reason from the camera's last-boot log)."""
+«Підсумок польоту» gets the same «back» event (restarted, the reason from the camera's last-boot log).
+
+Every such restart is also a report in «Звіти» («Камера перезапустилась», the reason from the camera's last-boot log;
+«Тести 2.1.13» item 2: Uhiles 0.2.20 restarted itself after 3 min without the station and «Звіти» said nothing). The
+boot time of each camera is kept on disk (wall clock), so a restart that happened while the station was closed is
+told at the next start too."""
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 import time
+from pathlib import Path
 
 import camera_pace
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -32,6 +39,7 @@ from camera_journal import (
 )
 
 RESTART_SLACK_S = 10.0  # a boot time later than the one known by more than this = the camera restarted
+KEEP_BOOTS = 50  # cameras whose boot time is kept on disk
 
 REASONS = {
     "watchdog": "сторожовий таймер (камера зависла і перезапустилася сама)",
@@ -71,8 +79,13 @@ class CameraBlackBox(QObject):
     _came_back = Signal(str, object)
     _restart_found = Signal(str, object)
 
-    def __init__(self, reports, shell_for, knock=knock, run_async=True, clock=time.monotonic):
+    def __init__(
+        self, reports, shell_for, knock=knock, run_async=True, clock=time.monotonic, boots_file=None, wall=time.time
+    ):
         super().__init__()
+        self._boots_file = Path(boots_file) if boots_file else None
+        self._wall = wall
+        self._saved_boots = self._load_boots()  # host -> wall-clock boot time seen in an earlier run (or this one)
         self._reports = reports
         self._shell_for = shell_for
         self._knock = knock
@@ -125,6 +138,32 @@ class CameraBlackBox(QObject):
                     self._probe(host)
         self._look_at_boots()
 
+    # --- the boot times kept on disk -----------------------------------------------------------------------------
+    def _load_boots(self) -> dict[str, float]:
+        if self._boots_file is None:
+            return {}
+        try:
+            data = json.loads(self._boots_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float))}
+
+    def _wall_boot(self, boot: float) -> float:
+        return self._wall() - (camera_pace.clock() - boot)
+
+    def _save_boot(self, host: str, boot: float) -> None:
+        self._saved_boots[host] = self._wall_boot(boot)
+        if self._boots_file is None:
+            return
+        newest = dict(sorted(self._saved_boots.items(), key=lambda kv: kv[1])[-KEEP_BOOTS:])
+        try:
+            self._boots_file.parent.mkdir(parents=True, exist_ok=True)
+            self._boots_file.write_text(json.dumps(newest), encoding="utf-8")
+        except OSError:
+            pass  # the next start may miss one restart: never a reason to stop
+
     # --- a restart no agent told ---------------------------------------------------------------------------------
     def _already_told(self, boot: float) -> bool:
         return any(abs(boot - told) < RESTART_SLACK_S for told in self._told)
@@ -140,8 +179,18 @@ class CameraBlackBox(QObject):
             if w is not None and w["busy"] and w["lost"] is None:
                 continue  # a knock is on its way: looked at after it
             self._boots[host] = boot
-            if known is None or boot - known < RESTART_SLACK_S:
+            if known is None:
+                saved = self._saved_boots.get(host)
+                self._save_boot(host, boot)
+                # Restarted while the station was closed (or before it heard this camera): told once, never a flight's.
+                if saved is not None and self._wall_boot(boot) - saved >= RESTART_SLACK_S:
+                    if not self._already_told(boot):
+                        self._remember_told(boot)
+                        self._restarted(host, boot, unwatched=True)
                 continue
+            if boot - known < RESTART_SLACK_S:
+                continue
+            self._save_boot(host, boot)
             if w is not None and w["lost"] is not None:
                 continue  # «Камера зникла» is on: its «back» tells the restart
             if self._already_told(boot):
@@ -149,14 +198,14 @@ class CameraBlackBox(QObject):
             self._remember_told(boot)
             self._restarted(host, boot)
 
-    def _restarted(self, host, boot):
+    def _restarted(self, host, boot, unwatched=False):
         uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
         expected = any(
             re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120 for a in recent(host)
         )
 
         def work():
-            found = {"uptimeS": uptime, "expected": expected}
+            found = {"uptimeS": uptime, "expected": expected, "unwatched": unwatched}
             try:
                 with self._shell_for(host) as shell:
                     _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")
@@ -168,11 +217,15 @@ class CameraBlackBox(QObject):
         self._run(work)
 
     def _tell_restart(self, host, found):
-        reason = str((found.get("lastBoot") or {}).get("reason") or "")
+        boot = found.get("lastBoot") or {}
+        reason = str(boot.get("reason") or "")
         text = f"камера перезапустилась (uptime {found.get('uptimeS')} с)"
         if reason in REASONS:
             text += f" — {REASONS[reason]}"
         note(host, "камера перезапустилась без «Камера зникла»", text[:120], answered=True)
+        self._report_restart(host, found, reason)
+        if found.get("unwatched"):
+            return  # before this run of the station: no flight of its own to tell
         self.cameraEvent.emit(
             "back",
             {
@@ -184,6 +237,47 @@ class CameraBlackBox(QObject):
                 "expected": bool(found.get("expected")),
             },
         )
+
+    def _report_restart(self, host, found, reason):
+        """«Звіти» → «Камера перезапустилась»: when, why (the camera's own last-boot log) and whether it was expected."""
+        boot = found.get("lastBoot") or {}
+        uptime = found.get("uptimeS")
+        when = ""
+        if isinstance(uptime, (int, float)):
+            when = " о " + time.strftime("%H:%M:%S", time.localtime(self._wall() - uptime))
+        summary = f"{host}: камера перезапустилась{when}"
+        if found.get("unwatched"):
+            summary += ", поки станцію було закрито"
+        if reason in REASONS:
+            summary += f" — {REASONS[reason]}"
+        elif reason:
+            summary += f" — причина: {reason}"
+        elif found.get("readError"):
+            summary += f" — причину прочитати не вдалося ({found['readError']})"
+        elif not boot:
+            summary += " — журналу до перезапуску на камері немає: ця прошивка його ще не зберігає"
+        if boot.get("crash") == "1":
+            summary += " · є запис збою ядра"
+        # Planned by the camera (guard/update) or the station (a reboot command), or a power-on while nobody watched:
+        # written down, but not a problem.
+        expected = bool(found.get("expected")) or reason in ("guard", "update", "reboot")
+        expected = expected or (bool(found.get("unwatched")) and reason == "power-on")
+        if found.get("expected"):
+            summary = "Очікувано (станція перезапускала камеру) · " + summary
+        extra = {
+            "camera": {"host": host},
+            "uptimeS": uptime,
+            "reason": reason,
+            "unwatched": bool(found.get("unwatched")),
+            "expected": expected,
+            "lastBoot": boot,
+            "lastActions": [
+                {"action": a["action"], "result": a["result"], "count": a["count"]} for a in recent(host)[-20:]
+            ],
+        }
+        if found.get("readError"):
+            extra["readError"] = found["readError"]
+        self._reports.write("camera-restart", summary, extra, problem=not expected)
 
     def _after_probe(self, host, answered):
         w = self._watch.get(host)
@@ -301,6 +395,7 @@ class CameraBlackBox(QObject):
         boot = camera_pace.booted_all().get(host)
         if boot is not None:  # this restart is told here: never again by its boot time
             self._boots[host] = boot
+            self._save_boot(host, boot)
             if found.get("restarted"):
                 self._remember_told(boot)
         if uptime is not None:

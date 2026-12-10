@@ -14,6 +14,7 @@ from typing import Any, Callable, Mapping, Sequence
 from controller_discovery import DEFAULT_MAX_AGE_SECONDS, discover_controllers, is_fresh, select_controller
 from controller_profile import calibrate_controller
 from controller_profile_store import ControllerProfileStoreInvalid
+from controller_input_health import controller_input_health
 from controller_restore import controller_restore
 
 MAX_CALIBRATION_SAMPLES = 4096
@@ -90,6 +91,17 @@ class ControllerOnboarding:
         if store_error is not None:
             return self._result("problem", store_error, controller)
         restore = controller_restore(saved.get(controller["id"]), controller)
+        if controller.get("via") == "script" and restore["reasonCode"] == "controller-profile-unavailable":
+            # Our uhpult script sends every channel as the radio has it (µs) and the sticks it learns itself: the
+            # joystick calibration is not needed («Тести 2.1.13» item 13: amber «Налаштуйте його один раз» while
+            # CRSF control through the camera worked).
+            inputs = controller_input_health(controller)
+            ready = inputs.get("health") == "ready"
+            return self._result(
+                inputs.get("health", "unknown"),
+                "controller-script-ready" if ready else inputs.get("reasonCode", "controller-input-unavailable"),
+                controller,
+            )
         result = self._result(restore["health"], restore["reasonCode"], controller)
         result["restored"] = restore["restored"]
         if restore["restored"]:

@@ -363,6 +363,25 @@ def test_a_window_the_pilot_closed_stays_closed(tmp_path):
     assert third.restoreSession() == 0 and third.openCount == 0
 
 
+def test_a_closed_window_opens_again_where_it_was_closed_also_after_a_restart(tmp_path):
+    """«Тести 2.1.13» item 18 (owner «ні»): the map closed and opened again came back in the default corner."""
+    rt, _ = make(tmp_path)
+    map_ = rt.open("map")
+    rt.place(map_, 0.05, 0.40, 0.30)
+    where = [w for w in shown(rt) if w[0] == "map"]
+    rt.close(map_)
+    assert rt.openCount == 0
+    rt.open("map")
+    assert [w for w in shown(rt) if w[0] == "map"] == where
+    rt.close(next(i for i, w in enumerate(rt.windows) if w["open"]))
+    again = restart(tmp_path)
+    assert again.restoreSession() == 0, "closed stays closed"
+    again.open("map")
+    assert [w for w in shown(again) if w[0] == "map"] == where
+    # A window never placed by the pilot still opens at the first free place.
+    assert restart(tmp_path / "other").open("map") >= 0
+
+
 def test_a_disconnect_keeps_the_session(tmp_path):
     rt, devices = make(tmp_path)
     rt.open("sub")
