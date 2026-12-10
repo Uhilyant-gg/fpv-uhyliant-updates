@@ -13,6 +13,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.14 (2026-12-10): the camera finds its FC by itself at boot (S00uhfc, uhagent --scan-fc, #36), the kernel's
+    # ms_uart no longer hangs on an open under a data stream (#37), the sensor always at the mode's full rate (#35),
+    # the zone window cut from the full sensor (#33), the station's agent of 2.1.5.
     # v0.2.13 (2026-12-10): «Ніч» = real black-and-white (ISP colour-to-grey, #30), video over WireGuard reaches the PC
     # (whole packet inside the tunnel, a PC on the same LAN directly, #31), FC UARTs at 115200 from boot and held open
     # (S00uhuart, #32), the station's agent of 2.1.4.
@@ -45,12 +48,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.13",
-        "version": "0.2.13-ed7dc9c",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.13/"
+        "build": "v0.2.14",
+        "version": "0.2.14-c0a676f",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.14/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "58c5c9d88209d2ae821455a46f98324af86cef79fc4563156a39b0fb9ab8ef17",
-        "size": 6992474,
+        "sha256": "05cef7c4c1f1edd18e3147d1054c1091ce0493fa2340e9a166543591acabc003",
+        "size": 7009681,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
