@@ -927,3 +927,33 @@ def test_the_crsf_stand_in_decodes_the_agents_channel_frames():
     ends = bytes.fromhex("c81816c00038f86cd48a89b362e2e0031ff8c0073ef0810f7c8c")
     rx.take(ends)
     assert rx.channels[:4] == [1000, 2000, 1500, 1234] and rx.frames == 2
+
+
+def test_keys_on_request_sends_a_full_frame_only_when_asked():
+    """Console `кадр на запит` (Uhiles' intra refresh): the clip's own full frames are left out; after an ask the next
+    frame is a full one (the station's 12в power-on check measures its ask path with it)."""
+    import time
+    import types
+
+    from virtual_camera import rtsp, video
+
+    class Link:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, send, data, *args):
+            self.sent.append(data)
+
+    key, delta = [bytes([19 << 1, 1]) + b"K" * 20], [bytes([1 << 1, 1]) + b"P" * 20]
+    clip = types.SimpleNamespace(codec="h265", fps=100, payload_type=97, frames=[key, delta, delta, delta])
+    link = Link()
+    streamer = rtsp.Streamer(clip, link, lambda: ("127.0.0.1", 5600))
+    streamer.keys_on_request = True
+    streamer.start()
+    time.sleep(0.3)
+    keys_before = sum(1 for d in link.sent if video.is_key([d[12:]], "h265"))
+    streamer.idr()
+    time.sleep(0.1)
+    streamer.stop()
+    keys_after = sum(1 for d in link.sent if video.is_key([d[12:]], "h265"))
+    assert keys_before == 0 and keys_after == 1, (keys_before, keys_after)

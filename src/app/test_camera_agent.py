@@ -1089,6 +1089,30 @@ def test_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
     assert sock.paths[-1] == "/request/idr"
 
 
+def test_a_full_frame_goes_over_ssh_at_once_when_the_agent_went_silent(tmp_path):
+    """Owner's drone 2026-12-10, a power cycle in flight: the station's session still stood (20 s) and every ask waited
+    for an agent that was gone; the picture came 9 s after the camera answered. A silent agent = SSH at once."""
+    import threading
+
+    sock = EncoderSock()
+    agent = ours_agent(tmp_path, sock)
+    shell = agent._shell_for("10.1.1.2")
+    shell.ran.clear()
+    sent = list(sock.paths)
+    agent._status_at -= ca.ANSWER_MAX_AGE + 1  # no status answer since: the camera restarted
+    out = {}
+    started = time.monotonic()
+    worker = threading.Thread(target=lambda: out.update(r=agent.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join(5)
+    assert out["r"] == {"state": "applied"} and shell.ran == [ca.SSH_IDR], shell.ran
+    assert time.monotonic() - started < ca.ENCODER_WAIT_S, "never waited for the silent agent"
+    assert sock.paths == sent, "nothing sent to the agent that is gone"
+    agent._status_at = time.monotonic()
+    agent._idr_ssh_left = ca.SSH_IDR_TRIES
+    assert agent._answering("10.1.1.2"), "answering again: the agent carries the asks"
+
+
 def test_official_firmware_takes_nothing(tmp_path):
     sock = EncoderSock()
     agent, shell, *_ = make(tmp_path)

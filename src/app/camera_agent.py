@@ -443,8 +443,8 @@ def encoder_key(host, path) -> tuple:
 # stty and its own start). Meanwhile Waybeam is asked over SSH: one login, a wget on the camera's 127.0.0.1. At most
 # SSH_IDR_TRIES times, SSH_IDR_GAP_S apart, until the agent carries the asks again.
 SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
-SSH_IDR_GAP_S = 3.0
-SSH_IDR_TRIES = 3
+SSH_IDR_GAP_S = 1.0
+SSH_IDR_TRIES = 6
 
 
 def config_text(
@@ -1561,6 +1561,7 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            self._idr_ssh_left = SSH_IDR_TRIES  # the agent answers: a later silence may ask over SSH again
             if status.get("uptimeS"):
                 camera_pace.note_uptime(self._host, status["uptimeS"])  # a young camera's SSH work is spaced
             self._send_table()
@@ -1584,6 +1585,10 @@ class CameraAgent(QObject):
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
 
     # --- the camera's encoder through the agent (our own firmware) ---------------------------
+    def _answering(self, host) -> bool:
+        """The agent runs at this address and answered its last status requests (2 a second)."""
+        return self.runs_ours_at(host) and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+
     def runs_ours_at(self, host) -> bool:
         """The agent answers from this address on a camera with our firmware (its encoder only through the agent)."""
         return bool(
@@ -1766,15 +1771,23 @@ class CameraAgent(QObject):
     def encoder_call(self, host, path) -> dict:
         """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}. A full frame
         asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only."""
+        idr = (
+            path == "/request/idr"
+            and threading.current_thread() is not threading.main_thread()
+            and self.ours_host(host)
+        )
+        if idr and not self._answering(host):
+            # The agent went silent (a power cycle in flight, owner's drone 2026-12-10: the station's session still
+            # stood for 20 s, every ask waited for an agent that was gone and the picture came 9 s after the camera
+            # answered): the ask goes over SSH at once instead.
+            return self._idr_over_ssh(host)
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
-            if (
-                path == "/request/idr"
-                and self.ours_host(host)
-                and threading.current_thread() is not threading.main_thread()
-            ):
+            if idr:
                 return self._idr_over_ssh(host)
             return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
+        if idr and status == 0:
+            return self._idr_over_ssh(host)  # the agent did not pass it on: over SSH too
         self._idr_ssh_left = SSH_IDR_TRIES  # the agent carries the asks again
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
