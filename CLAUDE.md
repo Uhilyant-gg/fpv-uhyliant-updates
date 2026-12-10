@@ -49,6 +49,14 @@
   live (position + effect); status_line on top. ControllerPanel: status line → «Керування дроном» (failsafe unfolded)
   → switches → channels; stick wizard only for a joystick. «День / Ніч / Клацнути» → camera ⚙ (cameraNight.setNightFor /
   unstickFor). Test day: MSP 34 on the owner's Betaflight (K5 = ARM shown), INAV ids.
+  NO CONTROL SWITCH (owner 2026-12-10 «прибери тумблер повністю скрізь»; NOT released, NOT verified on hardware):
+  camera_agent._auto (with every status request) switches the controls on by itself when auto_reason() is "": our
+  script, a FC port, the drone KNOWN disarmed (unknown = wait), no own receiver heard (own_receiver: RSSI/LQ); a failed
+  start waits AUTO_RETRY_S. The session (key, device, port, epoch) is kept in Credential Manager (VAULT_KEY); a station
+  that closed/crashed with the controls on and maybe armed does NOTHING on the camera (no STOP/FORGET) and at its next
+  start _adopt takes them back at once with the stored key (seq past the old one: ms since the key's epoch), ADOPT_S 3 s
+  to answer, else left alone; ground close = STOP + key deleted. cameraAgent.state = «Керування пультом: …» («Пульт»,
+  «Обладнання» → «Дрон»). setEnabled stays internal (tests). Joystick: no control (only our script), said in the line.
 - «ЗВ’ЯЗОК» WINDOW REWORKED (owner 2026-12-10, all 6 points; version 2.1.14; NOT verified on hardware): top line
   (ConnectionCheck.headline: worst link's reason → station action / what the pilot does, «Усе гаразд · LAN · 12 мс»);
   link_autofix.LinkAutoFix («linkAutoFix»: firewall asked ONCE a run, ground only, after udp_check's real block — admin

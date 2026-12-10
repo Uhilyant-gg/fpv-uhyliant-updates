@@ -363,7 +363,7 @@ class FlightStartDevices(QObject):
         self.items = [{"id": "cam", "host": "10.1.1.2", "openipcIdentity": {"prepared": {"ours": True}}}]
 
 
-def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True):
+def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True, auto=False, vault=None, wall=None):
     shell, sock = Shell(), Sock()
     exe = tmp_path / "uhagent-armv7"
     if binary:
@@ -384,7 +384,11 @@ def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True):
         run_async=False,
         socket_factory=lambda h: sock,
         random=lambda n: b"k" * n,
+        vault=vault,
+        wall=wall or time.time,
     )
+    # The controls come on by themselves (owner 2026-12-10); the older tests here drive them by hand.
+    agent._held_off = not auto
     return agent, shell, sock, telemetry, actions
 
 
@@ -551,7 +555,7 @@ def test_close_stops_the_agent_on_the_ground_and_forgets_it_in_the_air(tmp_path)
     telemetry.telemetry = {"armed": True}
     shell.ran.clear()
     agent.close()
-    assert shell.ran == [ca.FORGET] and "killall" not in ca.FORGET
+    assert shell.ran == [], "maybe in the air: nothing on the camera, its failsafe until the station is back"
 
 
 def status_bytes(
@@ -2514,19 +2518,21 @@ def test_the_hold_time_is_typed_in_seconds_kept_and_sent(tmp_path):
 def test_the_control_switch_says_why_it_cannot_turn_on(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
     telemetry.telemetry = {}  # the flight controller's data never came (2.1.3: the port stayed at 9600)
-    assert agent.blockReason == "Немає даних від польотника: станція не знає, чи дрон на землі."
+    assert agent.blockReason == "чекаю даних польотника: вмикаю, лише коли дрон точно на землі"
     agent._fc_wait_until, agent._fc_wait_why = time.monotonic() + 60, "busy"
-    assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+    assert agent.blockReason.startswith("порт польотника ще не налаштовано: процесор камери зайнятий")
     agent._fc_wait_until, agent._fc_wait_why = 0, ""
     telemetry.telemetry = {"armed": True}
-    assert "заармлено" in agent.blockReason
+    assert agent.blockReason == "чекаю, поки дрон на землі (роззброєний)"
     telemetry.telemetry = {"armed": False}
+    assert agent.blockReason == "запускаю агента камери…"
+    agent._session = True
     assert agent.blockReason == ""
     actions.via = "joystick"
-    assert "скрипт" in agent.blockReason
+    assert "лише через наш скрипт" in agent.blockReason
     actions.via = "script"
     agent._fc_link.protocol = ""
-    assert "Польотник не знайдено" in agent.blockReason
+    assert "польотник не знайдено" in agent.blockReason
 
 
 def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
@@ -2538,7 +2544,7 @@ def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
         agent.message
         == "Керування не ввімкнулось: процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
     )
-    assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+    assert agent.blockReason.startswith("порт польотника ще не налаштовано: процесор камери зайнятий")
 
 
 # --- CRSF: the channels on the flight controller's receiver input (owner 2026-12-10: «на польотнику режим crsf, тож
@@ -2888,3 +2894,121 @@ def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
     finally:
         proc.kill()
         proc.wait()
+
+
+# --- No switch (owner 2026-12-10: «прибери тумблер повністю скрізь, пульт підключений завжди») -------------------
+class Vault:
+    def __init__(self):
+        self.data = {}
+
+    def put(self, key, value):
+        self.data[key] = bytes(value)
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+
+def test_controls_come_on_by_themselves_only_on_the_known_ground(tmp_path):
+    """Rule 1: the first switch-on of an agent session only with the drone KNOWN disarmed; unknown = wait."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, armed=None, auto=True)
+    agent._ensure()
+    assert agent._session and not agent.enabled
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert not agent.enabled and agent.blockReason.startswith("чекаю даних польотника")
+    telemetry.telemetry = {"armed": True}
+    agent._ask_status()
+    assert (
+        not agent.enabled and agent.blockReason == "чекаю, поки дрон на землі (роззброєний)"
+    ), "never first on in flight"
+    telemetry.telemetry = {"armed": False}
+    shell.ran.clear()
+    agent._ask_status()
+    assert agent.enabled and shell.ran == [], "on by itself through the status request's bit"
+    assert agent.message == "", "no «без пропелерів» line (owner)"
+    telemetry.telemetry = {"armed": True}
+    agent._ask_status()
+    assert agent.enabled, "armed afterwards: it stays on"
+
+
+def test_controls_stay_off_while_the_flight_controller_has_its_own_receiver(tmp_path):
+    """Rule 4: the flight controller hears its own radio receiver: that one steers, the station does not switch on."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
+    agent._ensure()
+    agent._status = {"switchable": True}
+    telemetry.telemetry = {"armed": False, "rssi": 87}
+    agent._ask_status()
+    assert not agent.enabled and "свій приймач на зв’язку (RSSI 87)" in agent.blockReason
+    telemetry.telemetry = {"armed": False, "linkQuality": 100}
+    agent._ask_status()
+    assert not agent.enabled and "LQ 100" in agent.blockReason
+    telemetry.telemetry = {"armed": False, "rssi": 200, "rssiSource": "RADIO_STATUS"}  # a telemetry radio, not RC
+    agent._ask_status()
+    assert agent.enabled
+
+
+def test_closing_in_flight_keeps_the_key_and_a_restart_takes_the_controls_back(tmp_path):
+    """The station closes (or crashes) in flight: nothing on the camera, the key stays; at its next start it takes the
+    controls back at once, armed — going on, not a new switch-on."""
+    vault, clock = Vault(), [1000.0]
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert agent.enabled and ca.VAULT_KEY in vault.data
+    for _ in range(5):
+        agent._send()
+    last_seq = agent._seq
+    telemetry.telemetry = {"armed": True}
+    shell.ran.clear()
+    agent.close()
+    assert shell.ran == [] and ca.VAULT_KEY in vault.data, "agent left in its failsafe, key kept"
+    clock[0] += 30  # the station starts again 30 s later, still in the air
+    again, shell2, sock2, telemetry2, actions2 = make(
+        tmp_path, armed=True, auto=True, vault=vault, wall=lambda: clock[0]
+    )
+    again._ensure()
+    assert again.enabled and again._key == b"k" * 16, "the stored key, at once, while armed"
+    assert not any("start-stop-daemon" in c or "kill" in c for c in shell2.ran), "the running agent is never touched"
+    assert again._seq > last_seq, "numbers above the old session's: the agent takes them"
+    request = [d for d, _ in sock2.sent if d[3] == 2][-1]
+    assert struct.unpack_from("<H", request, 11)[0] & 2, "the controls' bit on"
+    again._send()
+    assert sock2.sent[-1][0][3] == 1, "channels go"
+
+
+def test_a_resume_nobody_answers_leaves_the_agent_alone(tmp_path):
+    vault, clock = Vault(), [1000.0]
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    telemetry.telemetry = {"armed": True}
+    agent.close()
+    again, shell2, sock2, telemetry2, actions2 = make(
+        tmp_path, armed=True, auto=True, vault=vault, wall=lambda: clock[0]
+    )
+    again._ensure()
+    assert again.enabled
+    again._adopting_until = time.monotonic() - 1  # ADOPT_S passed without an answer
+    again._ask_status()
+    assert not again.enabled and not again._session
+    plain = shell2.run
+    shell2.run = lambda c: (shell2.ran.append(c) or (0, "123")) if c == ca.AGENT_PIDS else plain(c)
+    again._ensure()
+    assert not any("kill" in c for c in shell2.ran), "maybe still steering: never killed"
+
+
+def test_closing_on_the_ground_forgets_the_key(tmp_path):
+    vault = Vault()
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault)
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert agent.enabled
+    shell.ran.clear()
+    agent.close()
+    assert shell.ran == [ca.STOP] and ca.VAULT_KEY not in vault.data

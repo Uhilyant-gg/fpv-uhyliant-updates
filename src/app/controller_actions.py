@@ -119,8 +119,8 @@ def channels_text(n: int) -> str:
 
 
 def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts: int = 0) -> dict:
-    """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: what QML
-    knows of «Керування дроном через станцію» — present, enabled, link (cameraAgent.link), takes."""
+    """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: present and
+    state = cameraAgent.state ({text, level}: the controls over IP, on by themselves — no switch)."""
     if not via:
         return {
             "text": "✗ Пульт не видно — підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»",
@@ -128,39 +128,24 @@ def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts
         }
     parts = ["✓ Пульт: наш скрипт" if via == "script" else "✓ Пульт: як джойстик", channels_text(count)]
     agent = agent or {}
-    on = bool(agent.get("enabled"))
-    link = agent.get("link") or {}
-    if agent.get("present"):
-        parts.append("керування дроном: " + ("увімкнено" if on else "вимкнено"))
     problem, level = "", "ok"
-    if on:
-        age = link.get("ageMs")
-        state = link.get("state") or ""
-        if not link.get("answering"):
-            problem, level = "камера не відповідає — перевірте живлення камери й мережу", "bad"
-        elif state in ("failsafe", "hold"):
-            problem, level = "зв’язок із камерою зник — дрон на failsafe / тримає останні команди", "bad"
-        elif state == "idle":
-            problem, level = "камера чекає канали — пульт має бути увімкнений і підключений", "warn"
-        elif agent.get("takes") is False:
-            problem, level = "польотник не бере канали — підказка в «Керування дроном через станцію»", "bad"
-        elif isinstance(age, (int, float)):
-            parts.append(f"{int(round(age))} мс")
-            if age >= 300:
-                problem, level = "керування запізнюється — погіршився зв’язок", "bad"
-            elif age >= 100:
-                problem, level = "керування трохи запізнюється", "warn"
+    if via == "joystick":
+        problem, level = f"видно лише {channels_text(count)} — поставте наш скрипт («Як поставити скрипт»)", "warn"
+    elif agent.get("present"):
+        state = agent.get("state") or {}
+        text = "керування дроном: " + str(state.get("text") or "—")
+        if state.get("level") in ("warn", "bad"):
+            problem, level = text, state["level"]
+        else:
+            parts.append(text)
     if not problem:
-        if via == "joystick":
-            problem, level = f"видно лише {channels_text(count)} — поставте наш скрипт («Як поставити скрипт»)", "warn"
-        elif not sticks_known:
+        if not sticks_known:
             problem, level = "на пульті старий скрипт — підключіть пульт як флешку, станція оновить сама", "warn"
         elif conflicts:
             problem, level = "один тумблер на дві дії — виправте нижче", "warn"
     if level != "ok":
         parts[0] = parts[0].replace("✓ ", "⚠ " if level == "warn" else "✗ ")
-    text = " · ".join(parts)
-    return {"text": text + (" — " + problem if problem else ""), "level": level}
+    return {"text": " · ".join(parts) + (" — " + problem if problem else ""), "level": level}
 
 
 def position(value: float, low: float, high: float) -> int:

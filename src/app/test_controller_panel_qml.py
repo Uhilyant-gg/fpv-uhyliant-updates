@@ -92,66 +92,22 @@ app.processEvents()
 assert text("controllerActionChannel_ircut") == "Перемкніть тумблер…"
 radio.frame = [1500, 1500, 1000, 1500]
 
-# «Керування дроном»: confirmation first, then the station's checks (here: the radio is not through our script).
-assert text("agentState") == "Стан: вимкнено"
-assert not find("agentConfirm").property("visible")
-switch = find("agentSwitch")
-switch.setProperty("checked", True)  # what a click does, then its signal
-switch.toggled.emit()
-app.processEvents()
-assert find("agentConfirm").property("visible") and not agent.enabled, "nothing happens before «Так»"
-find("agentConfirmYes").clicked.emit()
-app.processEvents()
-assert not agent.enabled and "скрипт" in text("agentMessage")
-assert "Не вмикається: Пульт не через наш скрипт" in text("agentBlock"), "the reason is said before any click"
-assert not switch.property("enabled"), "off and it cannot go on: greyed («Тести 2.1.3»)"
-assert find("agentDetails").property("visible"), "the failsafe is always in sight (owner 2026-12-10)"
-assert find("agentFailsafe_stop").property("checked")
-assert find("agentFailsafe_values") is None and find("agentCapture") is None, "no «Задані положення» (owner 2026-12-10)"
-assert not find("agentHold").property("visible"), "the hold time only with «Тримати»"
+# «Керування дроном»: no switch (owner 2026-12-10); its state, the failsafe in one row.
+agent.changed.emit(); app.processEvents()  # the agent tells its state twice a second
+assert find("agentSwitch") is None and find("agentConfirm") is None and find("agentHoldReset") is None
+assert text("agentState") == "Керування пультом: пульт як джойстик: керувати дроном можна лише через наш скрипт (усі канали)", text("agentState")
+assert find("agentDetails").property("visible"), "the failsafe is always in sight"
+assert find("agentFailsafe_stop").property("checked") and text("agentFailsafe_stop") == "Без сигналу (рекомендовано)"
+assert not find("agentHoldField").property("visible"), "seconds only with «Тримати»"
 find("agentFailsafe_hold").clicked.emit()
 app.processEvents()
-assert agent.failsafe == "hold" and find("agentHold").property("visible")
-assert text("agentFailsafe_hold") == "Тримати 3 с, далі без сигналу" and text("agentHoldField") == "3"
-assert not find("agentHoldReset").property("enabled"), "3 s is already the recommended one"
+assert agent.failsafe == "hold" and find("agentHoldField").property("visible")
+assert text("agentFailsafe_hold") == "Тримати" and text("agentHoldField") == "3"
 field = find("agentHoldField")
 field.setProperty("text", "4,5")
 field.editingFinished.emit()
 app.processEvents()
-assert agent.holdSeconds == 4.5 and text("agentFailsafe_hold") == "Тримати 4,5 с, далі без сигналу"
-assert find("agentHoldReset").property("enabled")
-import os as _os
-if _os.environ.get("HOLD_SHOT"):
-    from PySide6.QtQuick import QQuickWindow
-    shot = QQuickWindow(); shot.resize(720, 1700); shot.setColor("#1d2430")
-    panel.setProperty("parent", shot.contentItem()); panel.setProperty("width", 720); panel.setProperty("height", 1700)
-    shot.show()
-    for _ in range(20): app.processEvents()
-    shot.grabWindow().save(_os.environ["HOLD_SHOT"])
-find("agentHoldReset").clicked.emit()
-app.processEvents()
-assert agent.holdSeconds == 3.0 and text("agentHoldField") == "3"
-
-# Switching off asks too (a stray click must not hand the drone to its failsafe).
-agent._enabled = True; agent.changed.emit(); app.processEvents()
-switch.setProperty("checked", False)
-switch.toggled.emit()
-app.processEvents()
-assert find("agentConfirmOff").property("visible") and agent.enabled and switch.property("checked")
-calls = []
-agent.setEnabled = lambda on: calls.append(on)
-find("agentConfirmOffYes").clicked.emit()
-app.processEvents()
-assert calls == [False] and not find("agentConfirmOff").property("visible")
-agent._enabled = False; agent.changed.emit(); app.processEvents()
-assert not switch.property("checked"), "the switch follows the agent after a click (no broken binding)"
-agent._enabled = True; agent.changed.emit(); app.processEvents()
-assert switch.property("checked"), "control came on: the switch shows it"
-switch.setProperty("checked", False); switch.toggled.emit(); app.processEvents()
-assert find("agentConfirmOff").property("visible") and not find("agentConfirm").property("visible")
-panel.setProperty("confirmAgentOff", False)
-agent._enabled = False; agent.changed.emit(); app.processEvents()
-
+assert agent.holdSeconds == 4.5 and text("agentHoldField") == "4,5"
 runtime.startWizard()
 app.processEvents()
 assert "центр" in text("wizardPrompt")
@@ -235,7 +191,6 @@ assert not find("controllerWizardRow").property("visible"), "no stick setup thro
 assert "ще не сказав" in text("controllerFcSwitches"), "FC setup unknown: the old warning stays"
 # Two actions on K7 (an old file): said, with a fix.
 assert find("controllerConflict_6").property("visible")
-assert "один тумблер на дві дії" in text("controllerStatusLine")
 assert text("controllerActionPos_rec") == "вгору · пише" and text("controllerActionPos_zoom") == "1,0×"
 # The flight controller says K5 is its ARM: «Поміняти потоки» comes off it, said once.
 actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "arm", "block": True},
@@ -243,7 +198,9 @@ actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "a
 actions.poll(); app.processEvents()
 assert text("controllerFcSwitches") == "Польотник: К5 = ARM · К6 = ANGLE, HORIZON — ці тумблери станція не бере."
 assert text("swapChannel") == "не призначено" and "ARM польотника" in text("swapMessage")
-assert text("controllerStatusLine").startswith("⚠ Пульт: наш скрипт · 16 каналів · керування дроном: вимкнено")
+assert text("controllerStatusLine").startswith("⚠ Пульт: наш скрипт · 16 каналів — керування дроном: польотник не знайдено"), text("controllerStatusLine")
+agent._state_look(); app.processEvents()
+assert text("agentState") == "Керування пультом: польотник не знайдено на порту камери", text("agentState")
 if os.environ.get("PULT_SHOT"):
     from PySide6.QtQuick import QQuickWindow
     shot = QQuickWindow(); shot.resize(760, 1500); shot.setColor("#121a23")
@@ -253,7 +210,7 @@ if os.environ.get("PULT_SHOT"):
     shot.grabWindow().save(os.environ["PULT_SHOT"])
 find("controllerFixConflict_6").clicked.emit(); app.processEvents()
 assert find("controllerConflict_6") is None or not find("controllerConflict_6").property("visible")
-assert text("controllerStatusLine") == "✓ Пульт: наш скрипт · 16 каналів · керування дроном: вимкнено"
+assert "один тумблер" not in text("controllerStatusLine")
 print("ok")
 """
 
