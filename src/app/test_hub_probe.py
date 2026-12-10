@@ -220,7 +220,9 @@ def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
         sh("ip", "-n", ns, "link", "set", "lo", "up")
         sh("ip", "-n", ns, "link", "add", "uhhub", "type", "wireguard")
         hub_priv, probe_priv = hp.new_key(), hp.new_key()
-        key_file = tmp_path / "hub.key"
+        # Only there AppArmor lets `wg` read a key on Ubuntu (CI refused /tmp and /dev/stdin), as wg_video.py.
+        key_file = Path("/etc/wireguard") / f"{ns}-hub.key"
+        key_file.parent.mkdir(mode=0o700, exist_ok=True)
         key_file.touch(mode=0o600)
         key_file.write_text(hub_priv + "\n")
         sh(
@@ -253,6 +255,7 @@ def test_a_real_wireguard_hub_answers_the_probe(tmp_path):
         assert out.stdout.strip() == "silent:False", out.stdout + out.stderr
     finally:
         subprocess.run(["ip", "netns", "del", ns], capture_output=True)
+        (Path("/etc/wireguard") / f"{ns}-hub.key").unlink(missing_ok=True)
 
 
 def test_the_video_ports_packet_goes_out_through_the_relay():
