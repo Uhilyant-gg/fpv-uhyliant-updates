@@ -89,7 +89,10 @@ LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counte
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
-VAULT_KEY = "camera-agent/session"
+# Windows Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/…» was refused
+# on every save, so no session was ever kept, the station could never take the agent back after a restart and left
+# it «maybe steering» for ever — presets, «Авто» and the camera's figures stopped (owner's drone 2026-12-11).
+VAULT_KEY = "station/camera-agent-session"
 ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this

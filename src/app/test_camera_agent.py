@@ -2898,16 +2898,28 @@ def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
 
 # --- No switch (owner 2026-12-10: «прибери тумблер повністю скрізь, пульт підключений завжди») -------------------
 class Vault:
+    """Credential Manager as the station's store sees it: it refuses a name without one of its prefixes (owner's drone
+    2026-12-11: «camera-agent/session» was refused on every save and no test noticed)."""
+
     def __init__(self):
+        import windows_secret_store
+
         self.data = {}
+        self._real = windows_secret_store.WindowsCredentialSecretStore.__new__(
+            windows_secret_store.WindowsCredentialSecretStore
+        )
+        self._real._prefix = "test:"
 
     def put(self, key, value):
+        self._real._target(key)
         self.data[key] = bytes(value)
 
     def get(self, key):
+        self._real._target(key)
         return self.data.get(key)
 
     def delete(self, key):
+        self._real._target(key)
         self.data.pop(key, None)
 
 

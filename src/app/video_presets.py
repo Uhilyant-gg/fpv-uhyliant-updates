@@ -1011,6 +1011,29 @@ class VideoPresetsRuntime(QObject):
 
     # --- the flight bar: one row per stream (only the camera's own has presets) --------------
     @Slot(int, result=str)
+    def notAppliedFor(self, channel):
+        """Why the camera does not hold the preset the bar names, "" when it does (or nothing is chosen). Owner's drone
+        2026-12-11: «Мінімум» on the bar while the camera sent 6,3 Мбіт/с · 30 к/с — its agent did not answer."""
+        return self._on(channel, self._not_applied) or ""
+
+    def _not_applied(self) -> str:
+        if not self._device_id():
+            return ""
+        key = self.activeKey if not self.auto else ""
+        if not self.auto and (not key or self._preset(key) is None):
+            return ""  # «Як у камері»: nothing to apply
+        video = self._video()
+        if not video:
+            return "камера не відповідає — пресет не застосовано"
+        if video.get("presets") is False or self._pending is not None or not video.get("known"):
+            return ""
+        number = video.get("number")
+        wanted = NUMBER_AUTO if self.auto else number_of(key)
+        if number not in (wanted, NUMBER_OWN):
+            return "камера тримає інший пресет"
+        return ""
+
+    @Slot(int, result=str)
     def shortLabelFor(self, channel):
         """«Авто», a preset's name, or «Як у камері», for the stream's row on the flight bar."""
         return self._on(channel, self._short_label) or ""

@@ -260,6 +260,8 @@ Rectangle {
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys && root.streamRows.length > 1 ? theme.okTint : "transparent"); border.color: row.keys && root.streamRows.length > 1 ? theme.ok : "transparent" }
      // The codec, the size, the tunnel and the delay live in the hint (owner 2026-12-10: the row is preset · frames · Mbit/s).
      readonly property string presetName: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "") : ""
+     // The camera does not hold that preset (its agent is silent, owner 2026-12-11): amber, the reason in the hint.
+     readonly property string presetOff: row.camera && typeof videoPresets.notAppliedFor === "function" ? ((videoPresets.label, videoPresets.notAppliedFor(modelData.channel)) || "") : ""
      readonly property string codec: root.codecName(row.now.codec) || (modelData.main ? (root.codecName(((typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.details : null) || {}).codec) || root.codecName((root.video || {}).codec)) : "")
      readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
      // Owner (2026-12-10): only what matters — preset · frames · Mbit/s, readable; colour only when something is wrong.
@@ -275,7 +277,7 @@ Rectangle {
        color: modelData.main ? theme.okTint : theme.hover
        Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName; color: root.fg; font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 140 }
+      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : root.fg; font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
       Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
       Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
       Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
@@ -298,7 +300,7 @@ Rectangle {
      onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
-      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»"
+      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
         + (row.codec ? " · кодек " + row.codec : "")
         + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
