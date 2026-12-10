@@ -732,6 +732,10 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
+    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10).
+    ZoneKeys {
+        active: pages.currentIndex === 1 && !w.osdMoving
+    }
     Shortcut {
         sequence: "M"
         enabled: pages.currentIndex === 1

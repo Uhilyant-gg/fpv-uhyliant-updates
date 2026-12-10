@@ -27,7 +27,7 @@ def prop(kind, name, notify):
 class Zone(QObject):
     changed = Signal()
     values = {'available': MODE != 'old', 'enabled': True, 'active': True, 'swapped': False, 'zoom': 4.0, 'size': 30,
-              'place': 'br', 'busy': False, 'mode': 'camera', 'showing': True,
+              'place': 'br', 'busy': False, 'mode': 'camera', 'showing': True, 'autoZoom': True, 'autoZoomNow': False,
               'info': 'зараз ×4,0 · без втрати чіткості до ×6,7 · процесор камери 7 %',
               'message': {'usb': 'Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті. Вимкніть USB-картинку',
                           'old': 'Прошивка камери не має зони: оновіть Uhiles'}.get(MODE, ''), 'window': {'valid': False}}
@@ -45,6 +45,12 @@ class Zone(QObject):
     message = prop(str, 'message', changed)
     window = prop('QVariantMap', 'window', changed)
     hasTarget = prop(bool, 'active', changed)
+    autoZoom = prop(bool, 'autoZoom', changed)
+    autoZoomNow = prop(bool, 'autoZoomNow', changed)
+
+    @Slot(bool)
+    def setAutoZoom(self, on):
+        calls.append(('auto', on))
 
     @Slot()
     def toggle(self):
@@ -214,6 +220,12 @@ QMetaObject.invokeMethod(place, 'clicked')
 QMetaObject.invokeMethod(find(content, 'zoneSwap'), 'clicked')
 assert ('place', 'tl') in calls and 'swap' in calls, calls
 assert find(content, 'zonePlace_br').property('highlighted')
+auto = find(content, 'zoneAutoZoom')
+assert auto.property('checked'), '«Збільшення: Авто» by default'
+assert find(content, 'zoneAutoPaused').property('visible'), 'the pilot zoomed himself: says when «Авто» comes back'
+QMetaObject.invokeMethod(auto, 'toggle')
+QMetaObject.invokeMethod(auto, 'toggled')
+assert ('auto', False) in calls, calls
 assert find(content, 'zoneInfo').property('visible')
 assert find(content, 'zoneMessage').property('visible') == (MODE == 'usb')
 if SHOT:
