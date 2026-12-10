@@ -430,23 +430,24 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     pic.watch(DEVICE_ID)
     st = pic.stateFor(DEVICE_ID)
     t.check("станція бачить усі налаштування картинки камери", st.get("keys") == list(camera_picture.KEYS), st)
-    for key, value in (("brightness", 62), ("saturation", 150), ("nr3d", 0), ("flicker", "60"), ("shutter", 2000)):
+    for key, value in (("brightness", 62), ("saturation", 150), ("nr3d", 0), ("shutter", 2000)):
         pic.set(DEVICE_ID, key, value)
     st = pic.stateFor(DEVICE_ID)
     t.check("зміни застосовано без помилок", st.get("message") == "" and not st.get("busy"), st)
     with shell(host, *login) as session:
-        _, files = session.run("cat /etc/uhpicture.conf /etc/uhflicker.conf")
+        _, files = session.run("cat /etc/uhpicture.conf")
     t.check(
-        "камера зберегла картинку (uhpicture.conf, uhflicker.conf)",
-        "brightness=62" in files and "saturation=48" in files and "nr3d=0" in files and "hz=60" in files,
+        "камера зберегла картинку (uhpicture.conf)",
+        "brightness=62" in files and "saturation=48" in files and "nr3d=0" in files,
         files,
     )
     t.check(
         "найдовша витримка 1/500 у Waybeam",
         shutter() == 2000,
     )
-    # Someone put the camera back on its own look: the station sends its saved choices again when it comes back.
-    for path in ("/api/v1/picture?brightness=auto", "/api/v1/picture?nr3d=auto", "/api/v1/flicker?hz=50"):
+    # Someone put the camera back on its own look (and lamps on 60 Hz): the station sends its saved choices again when
+    # it comes back, and anti-flicker 50 Hz, which is no choice any more (owner, 2026-12-10).
+    for path in ("/api/v1/picture?brightness=auto", "/api/v1/picture?nr3d=auto", "/api/v1/flicker?hz=60"):
         ask(path)
     pic.unwatch()
     again = camera_picture.CameraPicture(devices, connections, Bridge(), store_path=store, run_async=False, poll_ms=0)
@@ -456,7 +457,7 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
         "збережену картинку повернуто на камеру",
         st.get("brightness") == {"v": 62, "max": 100, "auto": False}
         and (st.get("nr3d") or {}).get("on") is False
-        and hz() == "60",
+        and hz() == "50",
         st,
     )
     # «Ніч» (Тести 2.1.3: the filter clicked, the picture stayed in colour): the station's CameraNight through the
