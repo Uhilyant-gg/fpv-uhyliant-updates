@@ -601,6 +601,7 @@ class Zone:
             "zoomNow": zoom_now,
             "crop": crop,
             "fmt": "rgb565",
+            "roiOn": active,
             "error": error,
         }
 

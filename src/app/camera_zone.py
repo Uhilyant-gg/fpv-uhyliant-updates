@@ -222,6 +222,12 @@ class CameraZone(QObject):
         cpu = self._s("cpu")
         if isinstance(cpu, (int, float)) and cpu > 0:
             parts.append(f"процесор камери {cpu:.0f} %")
+        if now and native and now > native:
+            parts.append("далі — лише збільшення, без нових деталей")
+        if self._s("roiOn") is False:
+            # Uhiles 0.2.17+ says whether the encoder took the window's ROI: without it the window gets the frame's
+            # average bits and looks smeared (bench: VMAF 64 → 93–99 with it at 2–4 Mbit/s)
+            parts.append("кодер не дав вікну більше бітів — воно може бути розмитим")
         return " · ".join(parts)
 
     @Property("QVariantMap", notify=changed)

@@ -529,6 +529,11 @@
   side panel's bottom group (sideZone). Firmware PR fpv-uhyliant-firmware#42 → image v0.2.17 (to pin): never moves aside,
   corners flush, no frame, size/zoom clamped, free → nearest corner. CameraZoneFrame: drag → nearest corner. Virtual camera
   Zone follows 0.2.17. Render: shared notes zone-flush-before-after.png.
+  SHARP WINDOW (owner «чітке не замазане»): bench (shared notes zone_sharp_bench.py, real FPV clips, x265 like the
+  camera): the window's ROI is what matters — 2 Mbit/s: no ROI VMAF 64, −6 93, −10 98 but the rest of the frame
+  68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
+  dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
+  Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary

@@ -346,6 +346,17 @@ def test_swapped_the_tracker_starts_anew_on_the_zone_picture_and_maps_back(qapp)
     assert tracker.shown is not None
 
 
+def test_the_menu_says_honestly_how_sharp_the_window_is():
+    zone, agent, _ = make(Agent(zoom=60, zoomNow=60, native=40))
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    assert "без втрати чіткості до ×4,0" in zone.info and "без нових деталей" in zone.info
+    assert "розмитим" not in zone.info, "an older image says nothing about the ROI"
+    agent.st["roiOn"] = False
+    zone.refresh()
+    assert "кодер не дав вікну більше бітів" in zone.info
+
+
 def test_texts():
     assert problem_text(None) == "" and problem_text({"error": "no-target"}) == ""
     assert problem_text({"error": "overlay"}) == "Камера не змогла накласти вікно зони"
