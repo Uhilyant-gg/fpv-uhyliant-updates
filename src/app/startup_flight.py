@@ -335,6 +335,12 @@ def build(rt):
     from landing_zone import LandingZoneRuntime
 
     landing_zone_runtime = LandingZoneRuntime(telemetry, wind_runtime)
+    # OSD «Скільки ще летіти» and the compass tape with the map's points (read-only, from the telemetry).
+    from flight_time_left import FlightTimeLeftRuntime
+    from osd_compass import OsdCompassRuntime
+
+    flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
+    osd_compass = OsdCompassRuntime(telemetry, map_marks)
     from map_tiles import MapTilesRuntime
 
     map_tiles = MapTilesRuntime(

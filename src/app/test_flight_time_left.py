@@ -1,0 +1,130 @@
+"""«Скільки ще летіти»: the estimate from current, percent or voltage, the trip home, the warning colours."""
+
+import unittest
+
+import flight_time_left as ftl
+from flight_time_left import TimeLeftEstimator, clock_text, lipo_percent
+
+
+def flight(seconds, **values):
+    """Feed one sample a second for `seconds`; values may be callables of t."""
+    est = TimeLeftEstimator()
+    for t in range(seconds + 1):
+        tel = {"connected": True, "armed": True, "freshness": {}}
+        for k, v in values.items():
+            tel[k] = v(t) if callable(v) else v
+        est.feed(tel, float(t))
+    return est, float(seconds)
+
+
+class FormulaTests(unittest.TestCase):
+    def test_clock_text(self):
+        self.assertEqual(clock_text(275), "4:35")
+        self.assertEqual(clock_text(5), "0:05")
+        self.assertEqual(clock_text(-30), "0:00")
+        self.assertEqual(clock_text(10_000), "99:59")
+
+    def test_lipo_curve(self):
+        self.assertEqual(lipo_percent(4.2), 100.0)
+        self.assertEqual(lipo_percent(3.0), 0.0)
+        self.assertAlmostEqual(lipo_percent(3.84), 50.0)
+        self.assertLess(lipo_percent(3.7), lipo_percent(3.9))
+
+    def test_current_sensor(self):
+        # 1300 mAh pack: 390 mAh used = 70 % left; 20 % floor → 650 mAh usable at 26 A → 90 s; no GPS: no trip home.
+        est, now = flight(20, current=26.0, batteryRemaining=70, consumedMah=390)
+        r = est.estimate(now, floor_percent=20, floor_cell_volts=0)
+        self.assertTrue(r["available"])
+        self.assertEqual(r["basis"], "current")
+        self.assertAlmostEqual(r["seconds"], 650 / (26000 / 3600), delta=0.5)
+        self.assertEqual(r["level"], "warn")  # under 2 minutes
+        self.assertEqual(r["text"], "1:30")
+        self.assertEqual(r["osdText"], "FLY 1:30")
+        self.assertEqual(r["hint"][:20], "Оцінка за струмом (2")
+        self.assertIn("немає відстані додому", r["hint"])
+
+    def test_current_is_averaged(self):
+        # 10 A and 30 A alternating = 20 A on average.
+        est, now = flight(20, current=lambda t: 10.0 if t % 2 else 30.0, batteryRemaining=50, consumedMah=1000)
+        r = est.estimate(now, floor_percent=0, floor_cell_volts=0)
+        # capacity 2000 mAh, 1000 left, 20 A → 180 s (±10 % for the window's odd count)
+        self.assertAlmostEqual(r["seconds"], 180, delta=18)
+
+    def test_trip_home_is_taken_off(self):
+        # 300 s of battery; home 1200 m at 15 m/s → 80 s × 1.25 + 20 = 120 s → 180 s left.
+        est, now = flight(20, current=24.0, batteryRemaining=50, consumedMah=1000, homeDistance=1200, groundSpeed=15.0)
+        r = est.estimate(now, floor_percent=0, floor_cell_volts=0)
+        flight_s = 1000 / (24000 / 3600)
+        self.assertAlmostEqual(r["homeSeconds"], 1200 / 15 * ftl.HOME_MARGIN + ftl.LANDING_S, delta=0.5)
+        self.assertAlmostEqual(r["seconds"], flight_s - r["homeSeconds"], delta=0.5)
+        self.assertIn("запас на дорогу додому", r["hint"])
+
+    def test_hovering_assumes_a_return_speed_and_crsf_speed_is_kmh(self):
+        est, now = flight(20, current=24.0, batteryRemaining=50, consumedMah=1000, homeDistance=1000, groundSpeed=0.5)
+        r = est.estimate(now, 0, 0)
+        self.assertAlmostEqual(r["homeSeconds"], 1000 / ftl.RETURN_SPEED_DEFAULT * ftl.HOME_MARGIN + ftl.LANDING_S, 0.5)
+        est, now = flight(
+            20,
+            current=24.0,
+            batteryRemaining=50,
+            consumedMah=1000,
+            homeDistance=1000,
+            groundSpeed=72.0,
+            provider="CRSF",
+        )
+        r = est.estimate(now, 0, 0)
+        self.assertAlmostEqual(r["homeSeconds"], 1000 / 20.0 * ftl.HOME_MARGIN + ftl.LANDING_S, 0.5)
+
+    def test_red_when_it_is_time_to_go_home(self):
+        est, now = flight(20, current=30.0, batteryRemaining=25, consumedMah=1500, homeDistance=800, groundSpeed=10)
+        r = est.estimate(now, floor_percent=20, floor_cell_volts=0)
+        self.assertEqual(r["level"], "bad")
+        self.assertLessEqual(r["seconds"], 0)
+        self.assertEqual(r["text"], "0:00")
+
+    def test_percent_without_current_sensor(self):
+        # 80 % falling 0.1 %/s, floor 20 % → 600 s.
+        est, now = flight(40, batteryRemaining=lambda t: 80 - 0.1 * t)
+        r = est.estimate(now, floor_percent=20, floor_cell_volts=0)
+        self.assertEqual(r["basis"], "percent")
+        self.assertAlmostEqual(r["seconds"], (76 - 20) / 0.1, delta=5)
+        self.assertTrue(r["hint"].startswith("Немає датчика струму — оцінка за відсотком заряду"), r["hint"])
+        self.assertFalse(r["rough"])
+        self.assertEqual(r["level"], "")
+
+    def test_voltage_only_is_rough(self):
+        # 4S from 3.95 V a cell down 3 mV/s.
+        est, now = flight(40, batteryVoltage=lambda t: 4 * (3.95 - 0.003 * t), cellCount=4)
+        r = est.estimate(now, floor_percent=0, floor_cell_volts=3.5)
+        self.assertTrue(r["available"])
+        self.assertEqual(r["basis"], "voltage")
+        self.assertTrue(r["rough"])
+        self.assertTrue(r["osdText"].endswith("?"))
+        self.assertTrue(
+            r["hint"].startswith("Немає датчика струму і відсотка заряду — оцінка за напругою, грубо"), r["hint"]
+        )
+        self.assertGreater(r["seconds"], 0)
+
+    def test_cell_count_guessed_from_the_voltage(self):
+        est, now = flight(40, batteryVoltage=lambda t: 6 * (3.95 - 0.003 * t))
+        self.assertTrue(est.estimate(now, 0, 3.5)["available"])
+
+    def test_not_flying_or_too_early_or_no_data(self):
+        est, now = flight(20, current=0.3, batteryRemaining=90, consumedMah=50)
+        self.assertIn("не летить", est.estimate(now, 20, 3.5)["hint"])
+        est, now = flight(5, batteryRemaining=lambda t: 80 - 0.1 * t)
+        r = est.estimate(now, 20, 0)
+        self.assertFalse(r["available"])
+        self.assertTrue(r["hint"].startswith("Рахую"))
+        est, now = flight(20, armed=False, current=20.0, batteryRemaining=60, consumedMah=500)
+        self.assertIn("мотори вимкнено", est.estimate(now, 20, 0)["hint"])
+        est = TimeLeftEstimator()
+        self.assertFalse(est.estimate(0.0)["available"])
+
+    def test_stale_values_are_not_used(self):
+        est, now = flight(20, current=20.0, batteryRemaining=50, consumedMah=1000, freshness={"current": False})
+        self.assertNotEqual(est.estimate(now, 0, 0)["basis"], "current")
+
+
+if __name__ == "__main__":
+    unittest.main()

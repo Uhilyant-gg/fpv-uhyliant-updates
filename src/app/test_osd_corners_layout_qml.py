@@ -10,7 +10,7 @@ import sys
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
-from PySide6.QtQuick import QQuickWindow
+from PySide6.QtQuick import QQuickItem, QQuickWindow
 
 app = QGuiApplication([])
 engine = QQmlEngine()
@@ -81,7 +81,9 @@ overlay.setProperty("editing", False)
 overlay.setProperty("enabledElements", {})
 overlay.setProperty("telemetry", {"connected": True, "batteryVoltage": 15.9})
 app.processEvents()
-assert set(tiles()) == {"link", "battery"}, set(tiles())
+# The compass tape (on by default, 2.1.14) stays, greyed, saying the controller gives no heading.
+assert set(tiles()) == {"link", "battery", "compass"}, set(tiles())
+assert overlay.findChild(QQuickItem, "osd-compass").property("grey") is True
 print("ok")
 """
 

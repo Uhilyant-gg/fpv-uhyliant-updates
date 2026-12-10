@@ -31,6 +31,8 @@ ELEMENT_NAMES = (
     "ipControl",
     "reticle",
     "horizon",
+    "timeLeft",
+    "compass",
 )
 # "corners" spreads the tiles over three corners, keeping bottom-right free for the flight buttons;
 # the other values stack every tile in one corner.
@@ -44,6 +46,10 @@ DEFAULT_ELEMENT_VISIBILITY.update(
         "starlink": False,
         "starlinkQuality": False,
         "starlinkSignal": False,
+        # «Скільки ще летіти» is an estimate (rough without a current sensor): the pilot turns it on. The compass
+        # tape is on: it needs nothing set, lies at the top centre where no tile stands, and shows home and the
+        # map's points at once.
+        "timeLeft": False,
     }
 )
 DEFAULT_OPACITY = 0.58
@@ -62,17 +68,27 @@ SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
 # The reticle and the horizon line: always in the centre of the picture, their look chosen by the
 # pilot (owner decision). Kept in the OSD preset with the rest of the OSD.
-RETICLE_SHAPES = ("cross", "dot", "circle", "brackets", "fpm", "tee", "chevron", "diamond")
-HORIZON_TYPES = ("wings", "ladder", "rollarc", "dotted", "sidebars")
-# Kinds taken out of the choice: a saved one becomes this, instead of resetting every mark
-# ("skyground", the sky and ground tint, removed by the owner 2026-12-02).
-RETIRED_MARKS = {("horizon", "type", "skyground"): "wings"}
+# 2.1.14 (owner: «топові зручні варіанти»): six reticles and five horizons, each distinct (MarkPainter.qml).
+RETICLE_SHAPES = ("cross", "dot", "circle", "brackets", "fpm", "ticks")
+HORIZON_TYPES = ("wings", "ladder", "rollarc", "hud", "sidebars")
+# Kinds taken out of the choice: a saved one becomes the nearest kept one, instead of resetting every mark
+# ("skyground", the sky and ground tint, removed by the owner 2026-12-02; near-duplicates dropped in 2.1.14).
+RETIRED_MARKS = {
+    ("horizon", "type", "skyground"): "wings",
+    ("horizon", "type", "dotted"): "wings",
+    ("reticle", "shape", "tee"): "cross",
+    ("reticle", "shape", "chevron"): "fpm",
+    ("reticle", "shape", "diamond"): "circle",
+}
+# How far up the camera looks from the drone's body, degrees (only the pilot knows it): the horizon is drawn
+# where the real one lies in the picture.
+TILT_MAX = 60
 MARK_COLORS = ("white", "green", "yellow", "text")
 MARK_SIZES = ("small", "medium", "large")
 MARK_THICKNESS = ("thin", "normal", "thick")
 DEFAULT_MARKS = {
     "reticle": {"shape": "cross", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.9},
-    "horizon": {"type": "wings", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.8},
+    "horizon": {"type": "wings", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.8, "tilt": 0},
 }
 _MARK_CHOICES = {
     "reticle": {"shape": RETICLE_SHAPES},
@@ -91,6 +107,8 @@ def validate_mark(element: str, key: str, value: Any) -> Any:
         raise ValueError("station-settings-invalid")
     if key == "opacity":
         return round(_number(value, 0.1, 1.0), 2)
+    if key == "tilt":
+        return int(round(_number(value, 0, TILT_MAX)))
     if value not in choices[key]:
         raise ValueError("station-settings-invalid")
     return value
