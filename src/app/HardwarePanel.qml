@@ -5,6 +5,10 @@ import QtQuick.Layouts
 // The hardware only (owner, 2026-12-02; the network and the link are in «Зв’язок»): the camera, the
 // drone, the station, one line each, what does not work first in its group, in plain words.
 // Values come from live data only; what is not known is said so, never guessed.
+// Redesign (owner 2026-12-10, «так» to all 7 points): the main thing in one line on top; three folded groups (Камера /
+// Дрон / ПК), a group with a problem unfolds by itself; technical lines under «Подробиці» unless they fail; the station's
+// own fixes («✓ виправлено: …», hardware_autofix); «Готовність до зльоту» from arm_block (one truth); sparklines with an
+// early warning by trend (hardware_trends); a plain-words hint on every line.
 // State only, no action buttons (owner, 2026-12-05 «менше кнопок»): checking, preparing, restarting the camera
 // and the flight controller's port are in the camera's ⚙ on the home screen («Обслуговування»).
 Item {
@@ -159,19 +163,83 @@ Item {
  // A dot is a problem when it is red or amber; green and grey are fine or simply not used.
  function bad(c) { return Qt.colorEqual(c, root.red) || Qt.colorEqual(c, root.amber) }
  readonly property var health: cameraFeatures.features.health || ({})
+ readonly property var trends: typeof hardwareTrends !== "undefined" ? hardwareTrends : null
+ readonly property var autoFix: typeof hardwareAutoFix !== "undefined" ? hardwareAutoFix : null
+ readonly property string armReason: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.reason || "") : ""
+ readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
+ readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
+ readonly property var topLine: check.top(root.armReason, root.trendWarning)
+ function levelColor(lv) { return lv === "problem" || lv === "bad" ? red : (lv === "attention" || lv === "warn" ? amber : (lv === "ready" || lv === "ok" ? green : grey)) }
+ function tintOf(lv) { return lv === "problem" ? theme.badTint : (lv === "attention" ? theme.warnTint : (lv === "ready" ? theme.okTint : theme.unknownTint)) }
+ // An early warning by trend makes a fine group amber (and unfolds it): «батарея сідає», «камера гріється».
+ function withTrend(sum, warning) {
+  if (sum.problem || !warning || check.setup) return sum
+  return {level: "warn", brief: warning.split(":")[0], problem: true}
+ }
+ function tick(lv) { return lv === "ok" ? "✓" : (lv === "bad" ? "✗" : (lv === "warn" ? "!" : "—")) }
 
- // One group: its name, then its lines, what does not work first.
+ // One group (owner 2026-12-10, point 2): one line of state + a coloured dot; a group with a problem unfolds by itself,
+ // a click unfolds any. Its technical lines stay under «Подробиці» unless they fail (point 3).
  component Group: ColumnLayout {
+  id: group
   property string name: ""
+  property var summary: ({level: "ok", brief: "", problem: false})
+  property string hint: ""
+  property bool hasDetails: false
+  // undefined = by itself (open only with a problem); a click decides until the problem state changes.
+  property var userOpen: undefined
+  readonly property bool problem: summary.problem === true
+  onProblemChanged: userOpen = undefined
+  readonly property bool open: userOpen === undefined || userOpen === null ? problem : userOpen === true
+  property alias details: grid.details
   default property alias lines: grid.data
   Layout.fillWidth: true
   spacing: 4
-  Text { text: parent.name; color: root.sub; font.pixelSize: 12; font.bold: true; font.capitalization: Font.AllUppercase; Layout.topMargin: 6 }
-  GridLayout { id: grid; Layout.fillWidth: true; columns: 1; rowSpacing: 6 }
+  Rectangle {
+   objectName: "hardwareGroupHead_" + group.name
+   Layout.fillWidth: true
+   Layout.topMargin: 4
+   implicitHeight: Math.max(theme.target - 8, headRow.implicitHeight + 12)
+   radius: 6
+   color: headHover.hovered ? theme.hover : theme.surface2
+   RowLayout {
+    id: headRow
+    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+    spacing: 8
+    Rectangle { width: 12; height: 12; radius: 6; color: root.levelColor(group.summary.level) }
+    Text { text: group.name; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.preferredWidth: 90 }
+    Text { objectName: "hardwareGroupBrief_" + group.name; text: group.summary.brief || ""; color: group.problem ? root.levelColor(group.summary.level) : root.sub; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+    Text { text: group.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 14 }
+   }
+   HoverHandler { id: headHover }
+   ToolTip { visible: headHover.hovered && group.hint !== ""; text: group.hint; delay: 700; timeout: 10000 }
+   TapHandler { onTapped: group.userOpen = !group.open }
+  }
+  GridLayout {
+   id: grid
+   property bool details: false
+   visible: group.open
+   Layout.fillWidth: true; Layout.leftMargin: 8
+   columns: 1; rowSpacing: 6
+  }
+  Text {
+   objectName: "hardwareDetails_" + group.name
+   visible: group.open && group.hasDetails
+   text: grid.details ? "Подробиці ▾" : "Подробиці ▸"
+   color: theme.accent; font.pixelSize: 12
+   Layout.leftMargin: 8
+   TapHandler { onTapped: grid.details = !grid.details }
+   HoverHandler { id: detailsHover }
+   ToolTip { visible: detailsHover.hovered; text: "Технічні рядки: прошивка, агент, підготовка, порт польотника. Якщо з ними щось не так, станція сама піднімає їх угору."; delay: 700; timeout: 10000 }
+  }
  }
+ // A line: problems first in their group; a technical line shows only under «Подробиці» or when it fails.
  component Line_: CompactLine {
   property int order: 0
-  Layout.row: (root.bad(dot) ? 0 : 100) + order
+  property bool technical: false
+  property bool show: true
+  visible: show && (!technical || root.bad(dot) || (parent !== null && parent.details === true))
+  Layout.row: (root.bad(dot) ? 0 : (technical ? 200 : 100)) + order
   titleWidth: 120
  }
 
@@ -192,46 +260,107 @@ Item {
    Text { text: "ОБЛАДНАННЯ"; color: root.fg; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "closeHardware"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
   }
-  Text {
-   objectName: "hardwareSummary"
-   text: check.setup ? "Налаштування екрана: дрона немає, тому камера й польотник не перевіряються."
-     : (check.level === "ready" ? "Усе працює. Станція перевіряє обладнання сама, постійно."
-     : (check.level === "unknown" ? "Проблем не видно, але ще не все перевірено (сірі рядки)."
-     : "Що не працює — зверху в своїй групі. Станція вже пробує відновити сама."))
-   color: root.sub; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-  // «ARM заборонено» (arm_block.py): the whole reason first, red (owner 2026-12-09: the bar was red and nothing here
-  // said why). The reason may be on «Зв’язок» (link test, Starlink), the battery, «Підготовка» or the video.
+  // The main thing in one line (point 1): «✓ Готово до польоту» or «ARM заборонено: … → що робити».
   Rectangle {
-   id: armBox
-   objectName: "hardwareArmBlock"
-   readonly property string reason: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
-   readonly property bool held: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
-   visible: reason !== "" && !check.setup
+   id: topBox
+   objectName: "hardwareTop"
    Layout.fillWidth: true
-   implicitHeight: armCol.implicitHeight + 16
-   radius: 8; color: theme.badTint; border.color: root.red
+   implicitHeight: topCol.implicitHeight + 16
+   radius: 8
+   color: root.tintOf(root.topLine.level)
+   border.color: root.levelColor(root.topLine.level)
    ColumnLayout {
-    id: armCol
+    id: topCol
     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
     spacing: 3
-    Text { objectName: "hardwareArmBlockText"; text: "ARM заборонено: " + armBox.reason; color: root.red; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text { objectName: "hardwareTopText"; text: root.topLine.text; color: root.levelColor(root.topLine.level); font.pixelSize: 16; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    // «ARM заборонено» (arm_block.py): who holds the switch (owner 2026-12-09: the bar was red and nothing said why).
     Text {
-     text: (armBox.held ? "Станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає."
-       : "Пульт підключено до польотника напряму: станція не може заборонити — не армте.")
-       + (armBox.reason.indexOf("Зв’язок") === 0 || armBox.reason.indexOf("Starlink") === 0 ? " Подробиці — у «Зв’язок»." : "")
+     id: armBox
+     objectName: "hardwareArmBlock"
+     readonly property bool held: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
+     visible: root.armReason !== ""
+     text: held ? "Станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає."
+       : "Пульт підключено до польотника напряму: станція не може заборонити — не армте."
+     color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Text {
+     objectName: "hardwareSummary"
+     text: check.setup ? "Камера й польотник не перевіряються."
+       : (check.level === "ready" ? "Станція перевіряє обладнання сама, постійно."
+       : (check.level === "unknown" ? "Ще не все перевірено (сірі рядки)."
+       : "Що не так — зверху своєї групи. Станція вже пробує виправити сама."))
      color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
+   HoverHandler { id: topHover }
+   ToolTip { visible: topHover.hovered; text: "Головне про обладнання одним рядком: чи можна летіти, а якщо ні — чому і що зробити."; delay: 700; timeout: 10000 }
+  }
+  // The station's own fixes (point 4): what it fixed in the last minute, or what it is fixing now.
+  Text {
+   objectName: "hardwareAutoFix"
+   readonly property string done: root.autoFix !== null ? (root.autoFix.note || "") : ""
+   readonly property string busy: root.autoFix !== null ? (root.autoFix.working || "") : ""
+   visible: !check.setup && (done !== "" || busy !== "")
+   text: done !== "" ? done : "Виправляю сама: " + busy
+   color: done !== "" ? root.green : root.amber
+   font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+   HoverHandler { id: fixHover }
+   ToolTip { visible: fixHover.hovered; text: "Станція сама перезапускає агента камери, повторює підготовку й перечитує, який польотник знайшла камера. Ніколи — коли дрон заармлено, і ніколи не перезавантажує камеру."; delay: 700; timeout: 10000 }
+  }
+  // «Готовність до зльоту» (point 5): the same facts as «ARM заборонено» (arm_block.checklist): one line, a click unfolds.
+  ColumnLayout {
+   id: ready
+   objectName: "hardwareReadiness"
+   property bool open: false
+   // The ticks in one text (also what a test reads): «✓ Відео  ✗ Батарея …».
+   readonly property string ticks: root.readiness.map(function(i) { return root.tick(i.level) + " " + i.label }).join("  ")
+   visible: root.readiness.length > 0
+   Layout.fillWidth: true
+   spacing: 2
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 6
+    Text { text: "Готовність до зльоту"; color: root.sub; font.pixelSize: 13; Layout.preferredWidth: 150 }
+    Repeater {
+     model: root.readiness
+     Text {
+      required property var modelData
+      text: root.tick(modelData.level) + " " + modelData.label
+      color: root.levelColor(modelData.level); font.pixelSize: 13; font.bold: modelData.level === "bad"
+     }
+    }
+    Item { Layout.fillWidth: true }
+    Text { text: ready.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
+   }
+   Repeater {
+    model: ready.open ? root.readiness : []
+    RowLayout {
+     required property var modelData
+     objectName: "hardwareReadinessItem_" + modelData.key
+     Layout.fillWidth: true; Layout.leftMargin: 18
+     spacing: 8
+     Text { text: root.tick(modelData.level); color: root.levelColor(modelData.level); font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 14 }
+     Text { text: modelData.label; color: root.sub; font.pixelSize: 13; Layout.preferredWidth: 90 }
+     Text { text: modelData.text; color: root.fg; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    }
+   }
+   HoverHandler { id: readyHover }
+   ToolTip { visible: readyHover.hovered; text: "Короткий список перед зльотом. Червоне тут — те саме, через що станція забороняє ARM; жовте лише попереджає."; delay: 700; timeout: 10000 }
+   TapHandler { onTapped: ready.open = !ready.open }
   }
 
   Group {
    name: "Камера"
+   summary: root.withTrend(check.group(check.cameraLines), root.trends !== null ? root.trends.tempWarning : "")
+   hasDetails: true
+   hint: "Камера на дроні: відео, температура, звук і наші програми на ній."
    Line_ {
     id: camLine
     order: 0
     objectName: "hardwareCamera"
     title: "Кам 1"
+    hint: "Головне відео з камери: розмір, кадри за секунду, бітрейт і хто його розкодовує на ПК."
     // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30): the reason in place of the figures, which unfold.
     readonly property string fpsNote: typeof videoPresets !== "undefined" && videoPresets !== null && videoPresets.fpsNote ? videoPresets.fpsNote : ""
     value: check.setup ? "дрона немає · налаштування екрана" : (linkMonitor.lost ? "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю" : (fpsNote || root.videoValue2()))
@@ -249,6 +378,7 @@ Item {
      objectName: "hardwareStream" + modelData.number
      readonly property string usb: modelData.kind === "thermal" ? root.usbShort() : ""
      title: modelData.name + (modelData.kind === "thermal" ? " · тепловізор" : "")
+     hint: "Ще один потік камери (наприклад, тепловізор) і скільки кадрів за секунду доходить у його вікно."
      value: (modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : "підключення…")) + (usb ? " · " + usb : "")
      detail: modelData.kind === "thermal" ? cameraFeatures.usbText : ""
      dot: root.dotOf(check.streams[index] || {level: "off"})
@@ -259,17 +389,31 @@ Item {
     order: 20
     objectName: "hardwareCameraHealth"
     title: "Стан камери"
+    hint: "Чи працює відеосервіс камери, температура її чипа й завантаження процесора. Лінія праворуч — як змінювалась температура за 2 хвилини."
     value: cameraFeatures.healthText
     detail: root.health.tempC !== undefined && root.health.tempC !== null ? "Чип до 80 °C — добре, 80–90 °C — гарячий, від 90 °C — перегрів: камера може пригальмовувати або перезапуститися." : ""
     dot: root.dotOf(check.cameraHealth)
+    beforeArrow: Sparkline {
+     objectName: "hardwareTempSpark"
+     visible: root.trends !== null && (root.trends.tempPoints || []).length > 1
+     points: root.trends !== null ? root.trends.tempPoints : []
+     color: root.trends !== null && root.trends.tempWarning ? root.amber : healthLine.dot
+    }
+    below: Text {
+     objectName: "hardwareTempTrend"
+     visible: text !== ""
+     text: root.trends !== null ? (root.trends.tempWarning || "") : ""
+     color: root.amber; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
    }
    Line_ {
     id: usbLine
     order: 21
     objectName: "hardwareUsbVideo"
     // Only while the USB video is not working: once it is, it is the stream line above.
-    visible: !(cameraFeatures.features.usb || {}).enabled && !!(cameraFeatures.features.usb || {}).device
+    show: !(cameraFeatures.features.usb || {}).enabled && !!(cameraFeatures.features.usb || {}).device
     title: "USB-відео"
+    hint: "Камера, підключена до основної через USB (тепловізор чи плата захоплення)."
     value: cameraFeatures.usbText
     dot: root.dotOf(check.usb)
    }
@@ -278,8 +422,9 @@ Item {
     id: audioLine
     order: 22
     objectName: "hardwareAudio"
-    visible: typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.state !== "off"
+    show: typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.state !== "off"
     title: "Звук"
+    hint: "Звук з мікрофона камери, який чути на цьому ПК."
     value: cameraAudio.text
     detail: "Звук з мікрофона камери: станція приймає його разом з відео й грає на цьому ПК. Вимкнути/увімкнути — клавіша M або значок звуку зліва; гучність — ⚙ біля значка. У запис і трансляцію звук іде завжди."
     dot: root.dotOf(check.audio)
@@ -289,9 +434,11 @@ Item {
    Line_ {
     id: softwareLine
     order: 23
+    technical: true
     objectName: "hardwareCameraSoftware"
     readonly property string firmware: [root.facts.firmware, root.facts.variant === "uhyliant" ? "" : root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
     title: "ПЗ камери"
+    hint: "Яка прошивка стоїть на камері і чи є новіша."
     // Our firmware: its own version from /etc/os-release (camera_features), «Uhiles 0.2.1 · перевірена».
     readonly property string ours: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures.softwareText : ""
     value: ours || firmware || "версію ще не прочитано"
@@ -302,10 +449,12 @@ Item {
    Line_ {
     id: agentLine
     order: 24
+    technical: true
     objectName: "hardwareCameraAgent"
     readonly property string state: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
-    visible: state !== ""
+    show: state !== ""
     title: "Агент камери"
+    hint: "Наша маленька програма на камері, яка двічі на секунду розповідає станції, як справи в камери. Перестала відповідати — станція сама запускає її знову."
     value: state
     detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, завантаження процесора й бітрейт. Станція ставить і запускає її сама. Дроном вона керує лише тоді, коли ви ввімкнули «Керування дроном через станцію» в «Пульті»."
     dot: root.dotOf(check.agent)
@@ -314,33 +463,39 @@ Item {
    Line_ {
     objectName: "hardwareCameraPrepare"
     order: 25
+    technical: true
     readonly property bool known: typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
     readonly property var p: known ? (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId)) : ({})
     readonly property string busyText: known ? (cameraPrepare.states, cameraPrepare.stateText(root.deviceId)) : ""
     function mark(ok) { return ok ? "✓" : "✗" }
-    visible: known
+    show: known
     title: "Підготовка"
+    hint: "Що станція сама налаштувала на камері після прошивки. Не вдалося — станція пробує ще раз."
     // Uhiles: SSH by the station's key only (no password) and WireGuard (owner 10Б).
     function parts() {
      var wg = (p.wireguard || {}).state
      return ["вхід ключем ✓", "агент " + mark(p.agent), "сторож " + mark(p.guard), "забування " + mark(p.guard), "WireGuard " + (wg === "ok" ? "✓" : wg === "failed" ? "✗" : "— (лише локальна мережа)"), "відео " + mark(p.video)]
     }
     value: busyText !== "" ? busyText : (p.v ? parts().join(" · ") : "ще не підготовлено")
-    detail: "Після прошивки Uhiles станція сама перевіряє вхід ключем станції, агента, сторожа, «забування після вимкнення» і WireGuard, перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — «Підготувати ще раз» у ⚙ камери на головному екрані."
+    detail: "Після прошивки Uhiles станція сама перевіряє вхід ключем станції, агента, сторожа, «забування після вимкнення» і WireGuard, перевіряє відео й додає камеру на головний екран. Якщо щось не вдалося — станція сама пробує ще раз."
     dot: root.dotOf(check.prepare)
    }
-
   }
 
   Group {
    name: "Дрон"
+   summary: root.withTrend(check.group(check.droneLines), root.trends !== null ? root.trends.cellWarning : "")
+   hasDetails: true
+   hint: "Польотник дрона: його дані, батарея й GPS."
    Line_ {
     id: fcLinkLine
     order: 0
+    technical: true
     objectName: "hardwareFcLink"
     title: "Порт польотника"
+    hint: "Через який порт камери станція чує польотник. Камера шукає його сама під час увімкнення."
     value: fcLink.text
-    detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено). Не знайшла — у ⚙ камери на головному екрані є «Перевірити UART» і «Задати порт вручну…». Без польотника камера теж летить."
+    detail: "Станція сама знаходить порт, протокол і швидкість і шукає знову, поки не знайде (лише коли дрон не заармлено). Після перезапуску камери станція сама перечитує, який польотник знайшла камера. Без польотника камера теж летить."
     dot: root.dotOf(check.fcLinkState)
     below: [
      // The flight controller as a port on this PC (owner, 2026-12-03): configurators connect here.
@@ -358,39 +513,57 @@ Item {
     order: 1
     objectName: "hardwareFlightController"
     title: "Польотник"
+    hint: "Чи приходять дані від польотника (батарея, GPS, висота). Без них камера летить, але без телеметрії."
     value: check.setup ? "дрона немає · налаштування екрана" : root.fcValue()
-    detail: root.fcLive || root.fcSeen ? "" : "Камера летить і без польотника, але без телеметрії: немає батареї, GPS, висоти й «додому». Якщо польотник підключений — у ⚙ камери на головному екрані є «Перевірити UART»."
+    detail: root.fcLive || root.fcSeen ? "" : "Камера летить і без польотника, але без телеметрії: немає батареї, GPS, висоти й «додому». Якщо польотник підключений — перезапустіть камеру: під час увімкнення вона сама шукає його на своїх портах."
     dot: root.dotOf(check.fc)
    }
    Line_ {
     id: powerLine
     order: 2
     objectName: "hardwarePower"
-    visible: root.fcLive
+    show: root.fcLive
     title: "Живлення"
+    hint: "Батарея дрона: напруга, напруга на банку, струм, залишок. Лінія праворуч — як змінювалась напруга банки за 2 хвилини."
     value: root.powerValue()
     detail: "Банка: до 3,5 В — добре, 3,3–3,5 В — жовтий, нижче 3,3 В — червоний. Що польотник не надсилає, не показується."
     dot: root.dotOf(check.power)
+    beforeArrow: Sparkline {
+     objectName: "hardwareCellSpark"
+     visible: root.trends !== null && (root.trends.cellPoints || []).length > 1
+     points: root.trends !== null ? root.trends.cellPoints : []
+     minSpan: 0.1
+     color: root.trends !== null && root.trends.cellWarning ? root.amber : powerLine.dot
+    }
+    below: Text {
+     objectName: "hardwareCellTrend"
+     visible: text !== ""
+     text: root.trends !== null ? (root.trends.cellWarning || "") : ""
+     color: root.amber; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
    }
    Line_ {
     id: gpsLine
     order: 3
     objectName: "hardwareGps"
-    visible: root.fcLive
+    show: root.fcLive
     title: "GPS дрона"
+    hint: "Чи знає дрон, де він: без 3D-фіксу «додому» не повернеться."
     value: root.gpsValue()
     dot: root.dotOf(check.gps)
    }
-
   }
 
   Group {
-   name: "Станція"
+   name: "ПК"
+   summary: check.group(check.pcLines)
+   hint: "Цей комп’ютер: пульт, запис польоту і чи не засне Windows."
    Line_ {
     id: controllerLine
     order: 0
     objectName: "hardwareController"
     title: "Пульт"
+    hint: "Пульт, підключений до цього ПК: як станція його бачить і які перемикачі призначено."
     // «Тести 2.0.50» test 1 (owner chose «А»): the ▸ and «Налаштувати» did the same; now «Налаштувати» opens the
     // window and the ▸ (or a click on the line) unfolds how the radio is connected, its channels and switches.
     foldable: true
@@ -416,15 +589,17 @@ Item {
     order: 1
     objectName: "hardwareRecording"
     title: "Запис на ПК"
+    hint: "Чи пишеться відео польоту на цей ПК і скільки місця лишилось."
     value: (dvrRuntime.recording ? "йде запис " + dvrRuntime.elapsedText : "запис вимкнено") + (dvrRuntime.freeSpaceText ? " · " + dvrRuntime.freeSpaceText : "")
     dot: root.dotOf(check.recording)
    }
    Line_ {
     order: 2
     objectName: "hardwarePc"
-    visible: typeof pcPower !== "undefined" && pcPower !== null
+    show: typeof pcPower !== "undefined" && pcPower !== null
     title: "ПК"
-    value: visible ? pcPower.text : ""
+    hint: "Чи не засне й не перезавантажиться Windows посеред польоту."
+    value: show ? pcPower.text : ""
     detail: "Поки йде політ, Windows не засинає, не вимикає й не пригашує екран і не перезавантажується на оновлення. Примусове перезавантаження (адміністратора) жодна програма не зупинить — тому перезавантажуйте ПК до польоту, коли Windows цього чекає."
     dot: root.dotOf(check.pc)
    }

@@ -416,11 +416,13 @@ for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCame
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
 app.processEvents()
 # «ARM заборонено» names its whole reason at the top of «Обладнання» (owner 2026-12-09).
+# Redesign (owner 2026-12-10): the main thing in one line on top, with what to do about it.
 assert child(hw, 'hardwareArmBlock').property('visible')
-assert child(hw, 'hardwareArmBlockText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз'
+assert child(hw, 'hardwareTopText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз → подробиці — у «Зв’язок»', child(hw, 'hardwareTopText').property('text')
 props['armBlock']._v['reason'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
 assert not child(hw, 'hardwareArmBlock').property('visible')
+assert not child(hw, 'hardwareTopText').property('text').startswith('ARM')
 assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
