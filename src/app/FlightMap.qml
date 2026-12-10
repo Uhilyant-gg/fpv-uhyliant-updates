@@ -34,7 +34,7 @@ Item {
  readonly property bool lastKnown: !fcHasDrone && !fromStarlink && trackKnown && flightTrack.hasPosition
  readonly property bool gpsKnown: typeof gpsSource !== "undefined" && gpsSource !== null
  readonly property bool hasDrone: fcHasDrone || lastKnown || fromStarlink
- // Why there are no coordinates, when the station knows (a drone without GPS: «дрон без GPS: …»).
+ // Why there are no coordinates, when the station knows (no GPS module: «немає модуля GPS: …»).
  function noCoordsText() { return gpsKnown && gpsSource.noGps ? gpsSource.text : "" }
  readonly property var drone: fcHasDrone ? QtPositioning.coordinate(Number(telemetry.latitude), Number(telemetry.longitude))
                             : (lastKnown ? QtPositioning.coordinate(flightTrack.latitude, flightTrack.longitude)

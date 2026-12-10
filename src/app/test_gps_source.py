@@ -35,7 +35,8 @@ def test_the_controllers_own_sensor_list_says_no_gps_at_once(tmp_path):
     src, _ = make(tmp_path, tel)
     src.tick()
     assert src.noGps and src.quiet and src.source == ""
-    assert "дрон без GPS" in src.text and "GPS-модуль" in src.text
+    assert "немає модуля GPS" in src.text and "GPS-модуль" in src.text
+    assert src.level == "off", "no module = steady grey, never a warning (owner 2026-12-10)"
 
 
 def test_no_gps_data_at_all_is_said_only_after_a_few_seconds(tmp_path):
@@ -147,10 +148,13 @@ def test_the_screens_use_it():
     assert "line(src.level, src.brief)" in check  # the one verdict (gps_source.verdict)
 
 
-# --- owner's drone 2026-12-10: «gps стан інколи то появляється жовтим то зеленим» (indoors, Betaflight MSP, no fix) ---
-def test_a_sample_without_the_gps_values_does_not_flip_the_verdict(tmp_path):
-    """A polled MSP answer came late: one sample lacked gpsFix → the line went «off» and «Дрон» said «усе працює»."""
-    full = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+# --- owner's drone 2026-12-10: «gps стан інколи то появляється жовтим то зеленим» (indoors, Betaflight MSP, no fix);
+# then «не жовтим, а сірим» and «gps зараз немає»: no module / no fix on the ground = steady grey.
+GREY_NO_FIX = ("off", "", "немає фіксу · супутників 0")
+
+
+def test_no_fix_on_the_ground_is_steady_grey_even_with_samples_missing(tmp_path):
+    full = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0, armed=False)
     tel = dict(full)
     src, now = make(tmp_path, tel)
     seen = []
@@ -160,15 +164,32 @@ def test_a_sample_without_the_gps_values_does_not_flip_the_verdict(tmp_path):
         now[0] += 1
         src.tick()
         seen.append((src.level, src.brief, src.value))
-    assert set(seen) == {("warn", "GPS: немає фіксу", "немає фіксу · супутників 0")}, set(seen)
-    assert not src.noGps and not src.quiet
+    assert set(seen) == {GREY_NO_FIX}, set(seen)
+
+
+def test_no_module_on_betaflight_is_steady_grey_when_msp_status_comes_and_goes(tmp_path):
+    """Betaflight without a module: MSP_STATUS says «no GPS sensor», RAW_GPS answers zeros. The «no GPS sensor» part
+    went stale between polls → «немає модуля» (grey, «Дрон» green) ↔ «немає фіксу» (amber): the flip."""
+    raw = dict(LIVE, gpsFix=0, satellites=0)
+    status = dict(LIVE, gpsPresent=False, armed=False)
+    tel = {}
+    src, now = make(tmp_path, tel)
+    seen = set()
+    for second in range(40):
+        tel.clear()
+        tel.update(dict(raw, **status) if second % 4 == 0 else (raw if second % 2 else status))
+        now[0] += 1
+        src.tick()
+        seen.add((src.level, src.noGps))
+    assert seen == {("off", True)}, seen
+    assert src.text.startswith("немає модуля GPS")
 
 
 def test_the_hold_ends_when_the_controller_really_stops_sending_gps(tmp_path):
     tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
     src, now = make(tmp_path, tel)
     src.tick()
-    assert src.level == "warn"
+    assert src.value == "немає фіксу · супутників 0"
     for key in ("gpsPresent", "gpsFix", "satellites"):
         tel.pop(key)
     now[0] += 11
@@ -176,60 +197,73 @@ def test_the_hold_ends_when_the_controller_really_stops_sending_gps(tmp_path):
     assert src.level == "off" and src.value == "польотник не надсилає дані GPS"
 
 
-def test_ignored_is_grey_steadily_never_green(tmp_path):
-    full = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
-    tel = dict(full)
+def test_amber_only_when_the_fix_is_lost_or_it_flies_without_one(tmp_path):
+    tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0, armed=False)
     src, now = make(tmp_path, tel)
+    src.tick()
+    assert src.level == "off"
+    tel["armed"] = True  # flying without a fix
+    src.tick()
+    assert (src.level, src.brief) == ("warn", "GPS: політ без фіксу")
+    tel.update(armed=False, gpsFix=3, satellites=9, latitude=50.0, longitude=30.0)
+    src.tick()
+    assert src.level == "ok"
+    tel.update(gpsFix=0, satellites=2, latitude=None, longitude=None)  # the fix it had is lost
+    now[0] += 1
+    src.tick()
+    assert (src.level, src.brief) == ("warn", "GPS: фікс втрачено")
     src.setIgnored(True)
-    for second in range(10):
-        tel.clear()
-        tel.update(full if second % 3 else LIVE)
-        now[0] += 1
-        src.tick()
-        assert src.level == "off" and src.quiet
+    assert src.level == "off", "«Не вважати за проблему» silences it"
 
 
-def test_msp_polling_with_a_lost_answer_keeps_the_gps_amber_end_to_end(tmp_path):
-    """The real chain: MspRuntime fed like fc_link's round (10 questions, 250 ms apart, one RAW_GPS answer lost)."""
+def test_msp_polling_with_lost_answers_keeps_no_module_grey_end_to_end(tmp_path):
+    """The real chain: MspRuntime fed like fc_link's round (10 questions, 250 ms apart, answers lost)."""
     from msp_runtime import MSP_ATTITUDE, MSP_RAW_GPS, MSP_STATUS, MspRuntime
     from test_msp_runtime import response_v1
 
-    now = [100.0]
-    runtime = MspRuntime(clock=lambda: now[0])
-    src = GpsSource(
-        telemetry=lambda: dict(runtime.telemetry, provider="MSP"),
-        devices=Devices(),
-        starlink_position=lambda: {},
-        path=tmp_path / "gps-ignore.json",
-        clock=lambda: now[0],
-        timer=False,
-    )
-    levels = set()
-    for step in range(120):
-        now[0] += 0.25
-        if step % 10 == 0 and step not in (40, 50):  # two GPS answers in a row lost
-            runtime.feed(response_v1(MSP_RAW_GPS, struct.pack("<BBiihHH", 0, 0, 0, 0, 0, 0, 0)))
-        elif step % 10 == 1:
-            runtime.feed(response_v1(MSP_STATUS, struct.pack("<HHHIB", 125, 0, 0x09, 0x0, 0)))
-        else:
-            runtime.feed(response_v1(MSP_ATTITUDE, struct.pack("<hhh", 0, 0, 0)))
-        if step % 4 == 0:
-            src.tick()
-            levels.add(src.level)
-    assert levels == {"warn"}, levels
+    for sensors in (0x01, 0x09):  # Betaflight without a GPS module / with one and no fix
+        now = [100.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        src = GpsSource(
+            telemetry=lambda: dict(runtime.telemetry, provider="MSP"),
+            devices=Devices(),
+            starlink_position=lambda: {},
+            path=tmp_path / "gps-ignore.json",
+            clock=lambda: now[0],
+            timer=False,
+        )
+        levels = set()
+        for step in range(160):
+            now[0] += 0.25
+            if step % 10 == 0 and step not in (40, 50):  # two GPS answers in a row lost
+                runtime.feed(response_v1(MSP_RAW_GPS, struct.pack("<BBiihHH", 0, 0, 0, 0, 0, 0, 0)))
+            elif step % 10 == 1 and step not in (61, 71):
+                runtime.feed(response_v1(MSP_STATUS, struct.pack("<HHHIB", 125, 0, sensors, 0x0, 0)))
+            else:
+                runtime.feed(response_v1(MSP_ATTITUDE, struct.pack("<hhh", 0, 0, 0)))
+            if step % 4 == 0 and step >= 8:
+                src.tick()
+                levels.add((src.level, src.noGps))
+        assert levels == {("off", sensors == 0x01)}, (sensors, levels)
 
 
-def test_preflight_takes_the_same_verdict(tmp_path):
-    tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0)
+def test_preflight_and_arm_take_the_same_verdict(tmp_path):
+    tel = dict(LIVE, gpsPresent=True, gpsFix=0, satellites=0, armed=False)
     src, now = make(tmp_path, tel)
     src.tick()
-    del tel["gpsFix"]  # a late answer: the raw sample has no fix, the verdict still has it
+    assert not any(p["label"] == "GPS" for p in preflight_check.problems({}, tel, {}, gps=src.state))
+    gps = next(i for i in arm_block.checklist([], telemetry=tel, gps=src.state) if i["key"] == "gps")
+    assert gps["level"] == "unknown" and gps["text"] == "немає фіксу · супутників 0"
+    tel.update(gpsFix=3, satellites=9, latitude=50.0, longitude=30.0)
+    src.tick()
+    tel.update(gpsFix=0, latitude=None, longitude=None)
+    del tel["satellites"]  # a late answer too
     now[0] += 1
     src.tick()
     found = [p for p in preflight_check.problems({}, tel, {}, gps=src.state) if p["label"] == "GPS"]
-    assert [p["short"] for p in found] == ["GPS: немає фіксу"]
-    src.setIgnored(True)
-    assert not any(p["label"] == "GPS" for p in preflight_check.problems({}, tel, {}, gps=src.state))
+    assert [p["short"] for p in found] == ["GPS: фікс втрачено"]
+    gps = next(i for i in arm_block.checklist(found, telemetry=tel, gps=src.state) if i["key"] == "gps")
+    assert gps["level"] == "warn"
 
 
 def test_starlink_one_failed_location_ask_keeps_the_position():

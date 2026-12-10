@@ -75,9 +75,8 @@ def problems(
         if verdict.get("gpsLevel"):
             # gps_source.verdict: the same decision «Обладнання» shows (the last answer held through a late poll).
             if verdict["gpsLevel"] == "warn":
-                two_d = verdict.get("gpsBrief") == "GPS: лише 2D"
-                text = ("лише 2D-фікс" if two_d else "немає фіксу") + ": дрон не знає, де він, «додому» не повернеться"
-                short = str(verdict.get("gpsBrief") or "GPS: немає фіксу")
+                short = str(verdict.get("gpsBrief") or "GPS: фікс втрачено")
+                text = short.removeprefix("GPS: ") + ": дрон не знає, де він, «додому» не повернеться"
                 out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
         # gps_quiet (gps_source.py): a drone without GPS, «Не вважати за проблему», or the position from Starlink.
         elif fix is not None and fix <= 1 and t.get("provider") != "CRSF" and not gps_quiet:
