@@ -132,10 +132,12 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn('"застаріло"', source)
         self.assertIn("optionalTelemetryText", source)
 
-    def test_osd_settings_have_no_preview_arranging_is_on_the_flight_screen(self):
-        # Owner decision: the OSD is arranged only on the flight screen; the settings open it there.
+    def test_osd_settings_preview_only_shows_arranging_is_on_the_flight_screen(self):
+        # Owner decision: the OSD is arranged only on the flight screen; the settings open it there. Since
+        # 2026-12-10 the window has a live preview of the real OSD (not draggable: editing stays false).
         source = self.qml["OsdSettingsPanel.qml"]
-        self.assertNotIn("osdPreviewOverlay", source)
+        self.assertIn('objectName: "osdPreviewOverlay"', source)
+        self.assertIn("editing: false", source)
         self.assertNotIn("Формат перевірки", source)
         self.assertIn('objectName: "osdArrangeOnScreen"', source)
         self.assertIn("onArrangeOnScreen:", self.main)

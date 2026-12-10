@@ -1874,6 +1874,12 @@ ApplicationWindow {
                 OsdSettingsPanel {
                     anchors.fill: parent
                     anchors.margins: 16
+                    // The preview (owner 2026-12-10): the main video's live picture under the real OSD.
+                    videoSource: videoOut
+                    videoPlaying: !w.setupMode && w.vd.state === "playing"
+                    previewVideo: w.vd
+                    previewIpLink: flightOsd.ipLink
+                    previewIpControl: flightOsd.ipControl
                     onCloseRequested: osdSettingsPopup.close()
                     onArrangeOnScreen: {
                         osdSettingsPopup.close();

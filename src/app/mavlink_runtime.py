@@ -45,6 +45,9 @@ GROUP_FIELDS = {
     "home": (),
 }
 
+# ArduPilot's battery parameters the station takes its warning thresholds from (flight_alerts.fc_thresholds).
+BATTERY_PARAMS = {"BATT_LOW_VOLT": "fcLowVolt", "BATT_LOW_MAH": "fcLowMah", "BATT_CAPACITY": "fcCapacityMah"}
+
 
 def _num(value, scale=1.0, invalid=None):
     if value is None or value == invalid:
@@ -265,6 +268,13 @@ class MavlinkWorker(QThread):
                 vehicleUid=str(int(getattr(msg, "uid", 0))) if getattr(msg, "uid", 0) else "",
                 capabilities=int(getattr(msg, "capabilities", 0)),
             )
+        elif kind == "PARAM_VALUE":
+            # The controller's own battery warnings (ArduPilot BATT_*), when its parameters go by (read, never set).
+            name = str(getattr(msg, "param_id", "") or "").split("\x00")[0]
+            field = BATTERY_PARAMS.get(name)
+            value = _num(getattr(msg, "param_value", None))
+            if field and value is not None and math.isfinite(value) and value > 0:
+                self._emit(**{field: value})
         elif kind == "SYS_STATUS":
             self._emit(
                 "battery",

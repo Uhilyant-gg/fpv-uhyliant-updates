@@ -63,8 +63,10 @@ Item {
  // Magnet guides drawn while an element is dragged (-1: none).
  property real guideX: -1
  property real guideY: -1
- readonly property bool tilesShown: editing || source === "both" || source === "station" || (source === "fc" && !fcActive)
- readonly property bool fcShown: !editing && (source === "fc" || source === "both") && fcActive
+ // «Авто» (the default, owner 2026-12-10): the controller's own OSD when it sends one, the station's tiles otherwise.
+ readonly property bool fcFirst: source === "fc" || source === "auto"
+ readonly property bool tilesShown: editing || source === "both" || source === "station" || (fcFirst && !fcActive)
+ readonly property bool fcShown: !editing && (fcFirst || source === "both") && fcActive
  readonly property color textColor: fontColor === "yellow" ? "#ffe14d" : (fontColor === "green" ? "#5cf08f" : (fontColor === "cyan" ? "#6fe7ff" : "white"))
  property var positions: ({})
  property string corner: "corners"
