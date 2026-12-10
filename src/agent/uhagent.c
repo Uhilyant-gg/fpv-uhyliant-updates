@@ -148,6 +148,8 @@ static int enc_port = 80, watch_always = 0;
 static int ircut_pin1 = -1, ircut_pin2 = -1, irled_pin = -1;
 static char fec_to_host[64] = "";
 static char vp_path_conf[128] = "";  /* presets=<file>: where the camera keeps the station's video presets */
+/* auto_good=<file>: «Авто»'s last good rate in this boot (tmpfs: kept across the agent's restarts, gone at a reboot). */
+static char au_good_path[128] = "/tmp/uhauto.good";
 /* encfloor=<file> / encfloor_seen=<file>: the image's Waybeam floor and the one Waybeam fell back to (tests). */
 static char floor_path[128] = "/usr/share/uhyliant/venc-min-kbps";
 static char floor_seen_path[128] = "/tmp/uhvenc-floor";
@@ -221,6 +223,7 @@ static void load_config(const char *path) {
             snprintf(enc_host, sizeof enc_host, "%s", v);
         }
         else if (!strcmp(line, "presets")) snprintf(vp_path_conf, sizeof vp_path_conf, "%s", v);
+        else if (!strcmp(line, "auto_good")) snprintf(au_good_path, sizeof au_good_path, "%s", v);
         else if (!strcmp(line, "encfloor")) snprintf(floor_path, sizeof floor_path, "%s", v);
         else if (!strcmp(line, "encfloor_seen")) snprintf(floor_seen_path, sizeof floor_seen_path, "%s", v);
         else if (!strcmp(line, "mi_proc")) snprintf(mi_proc, sizeof mi_proc, "%s", v);
@@ -1443,6 +1446,16 @@ static int ap_qp = -1;  /* video0.max_qp as the agent set it (-1 not yet) */
 static int share_pct = 0;
 /* «Авто»: its bitrate/frames, the reason of its last step (codes the station turns into words), the trend. */
 static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reason = 0, au_why = 0, au_trend = 0;
+/* Where «Авто» starts and how fast it climbs (2.1.5 on the owner's drone, 2026-12-10: every flight began at 0.1 Mbit/s ·
+ * 10 fps and took ~4 minutes to reach 3 Mbit/s). It began from what the encoder held, and the encoder keeps the last
+ * rate set: the lowest after a no-station drop (LINK_OUT_MS, e.g. at «Вийти» or a lost link), then ×1.1 every 10 clean
+ * seconds. Now it starts at the last rate the link was PROVEN good at (au_good_*, kept in au_good_path), else no lower
+ * than the middle of its limits, and climbs quickly while the link stays clean (au_fast): ×2 each clean second up to
+ * that proven rate (after a start or a drop), ×1.25 every 2 clean seconds above it; the first bad second ends the quick
+ * climb (the usual rules from then on). The drop to the lowest without the station stays. */
+static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
+#define AU_FAST_TO_TARGET 2.0  /* up to the proven rate: ×2 each clean second */
+#define AU_FAST_BEYOND 1.25    /* above it (or none proven yet): ×1.25 every 2 clean seconds */
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
@@ -1766,10 +1779,42 @@ static int fps_ceiling(int kbps, int low, int high) {
 }
 static int round64(double kbps) { return (int)((kbps / 64.0) + 0.5) * 64; }
 
+static void au_good_load(void) {
+    FILE *f = fopen(au_good_path, "r");
+    int k = 0, fr = 0;
+    if (!f) return;
+    if (fscanf(f, "%d %d", &k, &fr) == 2 && k >= 64 && k <= VP_KBPS_CAP && fr >= 1 && fr <= 120) {
+        au_good_k = k;
+        au_good_f = fr;
+    }
+    fclose(f);
+}
+
+/* The link was clean at «Авто»'s present rate long enough: that rate is the one to start (and come back) at. */
+static void au_good_note(void) {
+    if (au_kbps == au_good_k && au_fps == au_good_f) return;
+    au_good_k = au_kbps;
+    au_good_f = au_fps;
+    char tmp[140];
+    snprintf(tmp, sizeof tmp, "%s.t", au_good_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "%d %d\n", au_good_k, au_good_f);
+    fclose(f);
+    rename(tmp, au_good_path);
+}
+
 static void au_start(int kbps, int fps, int w, int h) {
     int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
     int fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
-    if (kbps <= 0) kbps = (lim_min_k + high) / 2;
+    if (au_good_k > 0) {
+        kbps = au_good_k;  /* the last rate the link was proven good at, in this boot */
+        fps = au_good_f;
+    } else if (kbps < (lim_min_k + high) / 2) {
+        /* None proven yet: never from a lowered leftover (the encoder keeps the lowest of a no-station drop). */
+        kbps = (lim_min_k + high) / 2;
+        fps = 0;
+    }
     if (kbps < lim_min_k) kbps = lim_min_k;
     if (kbps > high) kbps = high;
     au_kbps = round64(kbps);
@@ -1779,6 +1824,8 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_fps = fps < c ? fps : c;
     au_bad = au_good = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
+    au_fast = 1;
+    au_target = au_good_k;
     au_on = 1;
 }
 
@@ -1795,6 +1842,7 @@ static void au_second(int w, int h) {
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
     au_bad = why ? au_bad + 1 : 0;
     au_good = good ? au_good + 1 : 0;
+    if (why) au_fast = 0;  /* the quick climb ends at the first bad second */
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
     if (au_kbps < low) au_kbps = low;
@@ -1820,8 +1868,25 @@ static void au_second(int w, int h) {
         }
         au_why = why; au_trend = 1;
         au_reason = (au_kbps != before_k || au_fps != before_f) ? AR_DOWN : AR_LOWEST;
+    } else if (au_fast && good) {
+        /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
+        int below = au_target > 0 && au_kbps < au_target;  /* back to a rate proven good */
+        int top = below && au_target < high ? au_target : high;
+        if (au_kbps >= high) {
+            au_fast = 0;
+            au_good_note();
+        } else if (au_good >= (below ? 1 : 2)) {
+            au_good = 0;
+            au_good_note();  /* clean at this rate: proven */
+            int stepped = round64(au_kbps * (below ? AU_FAST_TO_TARGET : AU_FAST_BEYOND));
+            if (stepped <= au_kbps) stepped = au_kbps / 64 * 64 + 64;
+            au_kbps = stepped < top ? stepped : top;
+            au_fps = fps_ceiling(au_kbps, flow, fhigh);
+            au_why = 0; au_reason = AR_UP; au_trend = 2;
+        }
     } else if (au_good >= react[r][1]) {
         au_good = 0;
+        au_good_note();  /* clean at this rate long enough: proven */
         int before_k = au_kbps, before_f = au_fps;
         int c = fps_ceiling(au_kbps, flow, fhigh);
         if (au_fps < c) {
@@ -1859,6 +1924,7 @@ static int vp_share(void) {
 
 static void *vp_loop(void *unused) {
     (void)unused;
+    au_good_load();
     int64_t next_second = 0;
     uint32_t seen = 0;
     int was_sel = 0;
@@ -1904,8 +1970,10 @@ static void *vp_loop(void *unused) {
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
                 }
             } else if (au_reason == AR_NO_STATION) {
-                au_reason = AR_NONE;  /* heard again: climbs back from the lowest the usual way */
+                au_reason = AR_NONE;  /* heard again: climbs back quickly to the last proven rate while the link is clean */
                 au_trend = 0;
+                au_fast = 1;
+                au_target = au_good_k;
             }
             if (!out && second && rep_valid && rep_count != seen) {
                 seen = rep_count;

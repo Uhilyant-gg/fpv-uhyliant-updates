@@ -181,7 +181,7 @@
   швидкостях, запам’ятовує знайдений і наступного разу бере його менш ніж за секунду; станція лише показує
   результат («Обладнання» → «Польотник»). Інший польотник — перезапустіть камеру.»
 - CONTROL OVER CRSF (owner 2026-12-10: «на польотнику режим crsf, тож камера має автоматично це виявити і посилати
-  сигнал crsf. на камері задіяно 2 порта»; version 2.1.7; NOT verified on hardware: the test session, props off, owner's
+  сигнал crsf. на камері задіяно 2 порта»; version 2.1.8; NOT verified on hardware: the test session, props off, owner's
   OK). Owner's drone: Betaflight MSP on ttyS3 115200, its CRSF receiver input on ttyS2 420000 (the scan saw its CRSF
   telemetry). Scan (uhagent.c sc_*): «rc=<port> <speed> CRSF» in /tmp/uhfc.state and /etc/uhfc.conf («rc=none» when
   none); a CRSF port carrying 0x16/0x14 = a receiver's OUTPUT (variant RX), never driven; a conf without «rc=» (older

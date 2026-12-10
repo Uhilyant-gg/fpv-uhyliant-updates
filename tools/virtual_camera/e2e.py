@@ -1088,6 +1088,7 @@ def run_ours(t, host):
     t.admin.cmd("betaflight швидкість 115200")
     t.admin.cmd("перезавантажити")
     run_ours_fc_scan(t, host, shell, login)
+    run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
     with shell(host, *login) as session:
         _, after = session.run(camera_outgoing.READ_COMMAND)
         code, _ = session.run("pidof uhagent")
@@ -1279,14 +1280,14 @@ def run_ours_fc_scan(t, host, shell, login):
 
 
 def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
-    """12б. The flight controller's receiver is CRSF on a second camera UART (owner 2026-12-10: «на польотнику режим
+    """12в. The flight controller's receiver is CRSF on a second camera UART (owner 2026-12-10: «на польотнику режим
     crsf, тож камера має автоматично це виявити і посилати сигнал crsf. на камері задіяно 2 порта»): the camera's scan
     finds it by itself, the agent sends the channels there as CRSF RC_CHANNELS_PACKED, and they stop at failsafe."""
     import camera_agent
     import fc_link
 
     log = t.log
-    log("12б. Приймач польотника — CRSF на другому порту камери: канали йдуть по CRSF")
+    log("12в. Приймач польотника — CRSF на другому порту камери: канали йдуть по CRSF")
     agent.setEnabled(False)
     t.admin.cmd("crsf увімк")
     # As the owner's camera: its flight controller saved by an older scan (no «rc=» line) → one full scan.
@@ -1344,6 +1345,44 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
     agent.setEnabled(False)
     t.admin.cmd("crsf вимк")
     fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+
+
+def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder):
+    """12б. After a power-on the image's FC scanner stays (`uhagent --scan-fc --hold`, holding the UARTs). 2.1.5 on the
+    owner's drone, 10 of 10 boots: the station's `pidof uhagent` took it for an agent «that may fly the drone» (no
+    telemetry without an agent), never started its own, nothing answered /request/idr: no picture ever. Here the
+    station after the boot: its session gone, the arm state unknown; its agent must start beside the scanner."""
+    import camera_agent
+
+    t.log("12б. Сканер польотника тримає порти після ввімкнення: станція запускає свого агента поруч")
+    cmdlines = "for p in $(pidof uhagent); do tr '\\000' ' ' < /proc/$p/cmdline; echo; done"
+    with shell(host, *login) as session:
+        _, scanner = session.run(cmdlines)
+        _, agents = session.run(camera_agent.AGENT_PIDS)
+    t.check("сканер польотника лишився й тримає порти (--scan-fc --hold)", "--scan-fc --hold" in scanner, scanner)
+    t.check("агента станції після ввімкнення ще немає (сканер — не агент)", not agents.strip(), (agents, scanner))
+    agent._stop_sending()
+    agent._next_try = agent._status_at = agent._started_at = 0.0
+    known = telemetry.telemetry
+    telemetry.telemetry = {}  # no agent = no flight controller data: the arm state is not known
+    try:
+        agent._ensure()
+        answered = t.wait(lambda: bool(ask_status()) and agent.runs_ours_at(host), 10, 0.3)
+    finally:
+        telemetry.telemetry = known
+    t.check("станція запустила свого агента, він відповідає", answered, agent.message)
+    t.check("повний кадр через агента", encoder("/request/idr") == 200)
+    with shell(host, *login) as session:
+        _, scanner = session.run(cmdlines)
+    t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
+    # The next steps start from a camera without the station's agent (as after a boot before 2.1.7): an agent that
+    # answers on the LAN tells the WireGuard hub the camera is there (10g looks for it through the rendezvous).
+    import camera_journal
+
+    agent._stop_sending()
+    with shell(host, *login) as session:
+        session.run(camera_agent.STOP)
+    t.wait(lambda: not camera_journal.device_agent_alive(DEVICE_ID), camera_journal.AGENT_FRESH_S + 3, 0.3)
 
 
 def run_ours_ircut(t, host, shell, login):

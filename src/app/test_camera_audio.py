@@ -176,16 +176,18 @@ def test_sound_plays_records_and_broadcasts_and_mute_is_for_the_speakers_only(tm
     handed = []
     r.pcm.connect(lambda pcm, at: handed.append(pcm))
     relay.on_audio(rtp(0, b"\x05"), 1.0)
+    assert r.state == "playing" and not r.available, "one loud piece is no sound yet: the tile waits"
+    relay.on_audio(rtp(1, b"\x05"), 1.02)
     assert r.state == "playing" and r.available and r.playing and r.text == "звук грає"
     assert sinks[0].data[:1] == b"\x05" and sinks[0].volume == 0.8
     r.setMuted(True)
     assert sinks[0].stopped and r.text.startswith("звук вимкнено на станції")
-    relay.on_audio(rtp(1, b"\x06"), 1.02)
+    relay.on_audio(rtp(2, b"\x06"), 1.04)
     assert len(sinks) == 1  # muted: nothing to the speakers…
-    assert [p[:1] for p in handed] == [b"\x05", b"\x06"]  # …but the recording and the broadcast still get it
+    assert [p[:1] for p in handed] == [b"\x05", b"\x05", b"\x06"]  # …but the recording and the broadcast get it
     r.setMuted(False)
     r.setVolume(35)
-    relay.on_audio(rtp(2, b"\x07"), 1.04)
+    relay.on_audio(rtp(3, b"\x07"), 1.06)
     assert sinks[-1].data[:1] == b"\x07" and sinks[-1].volume == 0.35
     again, _ = runtime(tmp_path, Relay())
     assert (again.muted, again.volume) == (False, 35)  # remembered
@@ -218,6 +220,7 @@ def test_sound_that_stops_is_waiting_again_and_no_sound_device_is_said(tmp_path)
     relay = Relay()
     r, _ = runtime(tmp_path, relay, clock=clock)
     relay.on_audio(rtp(0, b"\x05"), 1.0)
+    relay.on_audio(rtp(1, b"\x05"), 1.02)
     clock.t += ca.PLAYING_S + 0.1
     r.tick()
     assert r.state == "waiting" and r.available  # the tile stays; «Обладнання» warns
@@ -304,7 +307,10 @@ def test_a_camera_sending_only_silence_has_no_microphone_and_no_tile(tmp_path):
             clock.t += 0.02
 
     send(b"\x00", 5)
-    assert r.state == "playing" and r.available, "a few quiet seconds are no verdict"
+    # 2.1.5 on the owner's drone: the tile flashed in the first seconds of every flight until «no microphone» was
+    # proven. Silence is no sound: no tile from the first piece on, only the verdict waits.
+    assert r.state == "playing" and not r.available, "a few quiet seconds: no verdict, and no tile either"
+    assert r.text == "чекаю звук від камери"
     send(b"\x00", ca.SILENCE_S)
     assert r.state == "silent" and not r.available and not r.playing
     assert r.text == "камера шле тишу — мабуть, немає мікрофона" and "silent" in told
@@ -347,4 +353,51 @@ def test_a_board_without_microphone_sends_its_noise_floor_and_muting_changes_not
     assert r.text == "камера шле лише шум (−55 дБ) — мабуть, немає мікрофона", r.text
     send(b"l", 0.04)
     assert r.state == "playing" and r.available and r.text == "звук вимкнено на станції (M)"
+    r.shutdown()
+
+
+def test_the_tile_never_flashes_for_a_board_without_microphone_at_any_flight_start(tmp_path):
+    """2.1.5 on the owner's drone (no microphone on the board): the sound tile showed for the first seconds of EVERY
+    «Почати політ» (the relay is made again each flight) until 10 s of silence proved there was none. Now it shows
+    only once real sound came; the board's noise and a lone loud piece never show it."""
+    import struct
+
+    noise = struct.pack("<4h", 60, -58, 41, -60) * (ca.FRAME_BYTES // 8)
+    spike = struct.pack("<4h", 60, 900, 41, -60) * (ca.FRAME_BYTES // 8)  # one odd piece of the board's noise
+    loud = struct.pack("<4h", 3000, -2800, 900, -3100) * (ca.FRAME_BYTES // 8)
+    pieces = {b"n": noise, b"s": spike, b"l": loud}
+    clock = Clock()
+    connections = Connections(Relay())
+    r = ca.AudioRuntime(
+        Devices(),
+        connections,
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=Sink,
+        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        clock=clock,
+        run_async=False,
+    )
+    r._look()
+    shown = []
+    r.changed.connect(lambda: shown.append(r.available))
+    seq = 0
+
+    def send(byte, seconds):
+        nonlocal seq
+        for _ in range(max(1, int(seconds / 0.02))):
+            connections.relay.on_audio(rtp(seq, byte), clock.t)
+            seq += 1
+            clock.t += 0.02
+
+    for _flight in range(3):
+        connections.relay = Relay()  # «Почати політ»: a new relay for this flight
+        r._look()
+        send(b"n", 3)
+        assert not r.available
+        send(b"s", 0.02)
+        send(b"n", ca.SILENCE_S + 1)
+        assert r.state == "silent"
+    assert shown and not any(shown), "the tile never showed, not even for a moment"
+    send(b"l", 0.04)
+    assert r.available and r.state == "playing", "real sound shows it at once"
     r.shutdown()

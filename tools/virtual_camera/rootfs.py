@@ -331,6 +331,9 @@ START_STOP = f"""#!/bin/sh
 # {AGENT_UDP_INSIDE} and the virtual camera passes the station's port 5770 to it through the control-path link.
 case " $* " in
   *" -S "*"-x /usr/bin/uhagent"*)
+    # As busybox's: without a pid file it matches by the program, and the image's FC scanner (S00uhfc: the same
+    # /usr/bin/uhagent, --scan-fc --hold) counts as «already running»: nothing started.
+    case " $* " in *" -p "*) ;; *) pidof uhagent >/dev/null && exit 1 ;; esac
     conf=/etc/uhagent.conf; next=0
     for a in "$@"; do [ $next = 1 ] && conf=$a; [ "$a" = "--" ] && next=1; done
     [ -f "$conf" ] || exit 1

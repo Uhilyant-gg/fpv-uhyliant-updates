@@ -72,6 +72,8 @@ READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAI
 # station starts again with the port once its own report says the camera has settled (camera_agent). 2.1.2 logged in
 # every 30 s to hear «wait»; 2.1.3 still every 10 minutes, and the third hang of «Тести 2.1.3» (2026-12-10 01:03:11)
 # came right in such a login's `stty -F /dev/ttyS3` while Betaflight streamed. The agent silent: the 30-s retry.
+AGENT_START_WAIT_S = 45.0  # the station's agent is being started: no SSH reader on the UART before this
+AGENT_START_RETRY_S = 300.0  # after such a wait in vain the SSH reader is used this long
 AGENT_GRACE_S = 6.0  # through the agent and it cannot give the data this long: the SSH reader instead
 VARIANTS = {"BTFL": "Betaflight", "INAV": "INAV", "ARDU": "ArduPilot", "EMUF": "EmuFlight", "PX4": "PX4"}
 # A CRSF port where a radio receiver sends its channels TO the camera (the scan saw RC_CHANNELS / LINK_STATISTICS):
@@ -715,6 +717,7 @@ class FcLinkRuntime(QObject):
         self._route_timer.setInterval(ROUTE_TICK_MS)
         self._route_timer.timeout.connect(self._check_route)
         self._waited_at = None  # the SSH reader's last try had to wait (WAIT_CODE): when
+        self._coming_gave_up = -1e9  # waited for the station's agent in vain: when (the SSH reader then)
         self._calm_timer = QTimer(self)  # while it waits and the agent answers: no login until the camera is calm
         self._calm_timer.setInterval(ROUTE_TICK_MS)
         self._calm_timer.timeout.connect(self._after_wait)
@@ -1211,9 +1214,13 @@ class FcLinkRuntime(QObject):
         if self._agent_can(link):
             self._open_agent(link)
             return
-        if not self._external and self._agent_report():
+        if not self._external and (self._agent_report() or self._camera_scans() or self._agent_coming()):
             # The agent answers but has not got this port yet (the camera was young or busy at its start): no SSH
-            # login to the camera's UART meanwhile; the data come through the agent once it has the port.
+            # login to the camera's UART meanwhile; the data come through the agent once it has the port. A camera
+            # that finds its flight controller itself (S00uhfc, Uhiles 0.2.14+) is never read over SSH at all, also
+            # while its agent is still starting (2.1.5 on the owner's drone: at every «Почати політ» the SSH reader
+            # opened /dev/ttyS3 for ~5 s before the agent answered, the open that hangs the SSC30KQ under
+            # Betaflight's stream): the data wait for the agent.
             self._wait_for_agent()
             return
         self._generation += 1
@@ -1401,6 +1408,22 @@ class FcLinkRuntime(QObject):
         except Exception:  # noqa: BLE001 - no report: the camera itself says it, as before
             return {}
 
+    def _camera_scans(self, device=None) -> bool:
+        """The camera finds its flight controller itself (its scan result was read: S00uhfc, Uhiles 0.2.14+). Its FC
+        port is opened only by the camera (the scan, then the agent), never by an SSH login of the station."""
+        return bool(self._entry(device).get("scan"))
+
+    def _agent_coming(self) -> bool:
+        """The station keeps its agent on this camera (it is being started now): the data wait for it, up to
+        AGENT_START_WAIT_S, before an SSH login reads the camera's UART."""
+        if self._clock() - self._coming_gave_up < AGENT_START_RETRY_S:
+            return False  # waited AGENT_START_WAIT_S for nothing: the SSH reader meanwhile
+        coming = getattr(self._agent, "coming_for", None)
+        try:
+            return bool(callable(coming) and coming(self._device()))
+        except Exception:  # noqa: BLE001 - no agent: the SSH reader as before
+            return False
+
     def _wait_for_agent(self):
         self._waited_at = self._clock()
         self._state = "waiting"
@@ -1414,8 +1437,13 @@ class FcLinkRuntime(QObject):
             self._calm_timer.stop()
             return
         since = self._clock() - self._waited_at
-        if self._agent_report():
+        if self._agent_report() or self._camera_scans():
             ready = self._agent_can(self._link()) or self._external
+        elif self._agent_coming():
+            ready = self._agent_can(self._link()) or self._external
+            if not ready and since >= AGENT_START_WAIT_S:
+                self._coming_gave_up = self._clock()
+                ready = True
         else:
             ready = since >= READER_WAIT_MS / 1000
         if ready:
