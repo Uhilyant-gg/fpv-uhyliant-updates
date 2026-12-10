@@ -33,23 +33,39 @@ START = bytes([0, 0, 0, 1])  # Annex B start code
 # --- capture ---------------------------------------------------------------------------------------------------------
 
 
+def own_addresses() -> list[str]:
+    """This PC's own IPv4/IPv6 addresses (LAN, WireGuard, …): the camera pushes to one of them. Never a wildcard
+    (CodeQL: binding all interfaces); link-local IPv6 is skipped (it needs a scope)."""
+    import psutil
+
+    found = []
+    for items in psutil.net_if_addrs().values():
+        for a in items:
+            if a.family in (socket.AF_INET, socket.AF_INET6) and not a.address.lower().startswith("fe80"):
+                found.append(a.address.split("%")[0])
+    return list(dict.fromkeys(found))
+
+
 def capture(port: int, seconds: float, out: Path, bind: str = "") -> dict:
-    """Every UDP packet that reaches ``port`` for ``seconds``, as it came (IPv4 and IPv6)."""
+    """Every UDP packet that reaches ``port`` on this PC's own addresses (or only ``bind``) for ``seconds``."""
     sockets = []
-    for family, host in ((socket.AF_INET, bind or "0.0.0.0"), (socket.AF_INET6, "::")):
-        if bind and family == socket.AF_INET6:
-            continue
+    for host in [bind] if bind else own_addresses():
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
         try:
             s = socket.socket(family, socket.SOCK_DGRAM)
-            if family == socket.AF_INET6:
-                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024 * 1024)
             s.bind((host, port))
             s.setblocking(False)
             sockets.append(s)
         except OSError as error:
-            if family == socket.AF_INET:
-                raise SystemExit(f"Порт {port} зайнятий ({error}): закрийте станцію і спробуйте знову.") from error
+            if bind or family == socket.AF_INET:
+                for opened in sockets:
+                    opened.close()
+                raise SystemExit(
+                    f"Порт {port} на {host} зайнятий ({error}): закрийте станцію і спробуйте знову."
+                ) from error
+    if not sockets:
+        raise SystemExit("На цьому ПК немає адреси, на яку слухати.")
     count = size = 0
     started = time.monotonic()
     with open(out, "wb") as f:
@@ -355,7 +371,7 @@ def main(argv=None) -> int:
     c = sub.add_parser("capture", help="записати відео камери (станцію спершу закрити)")
     c.add_argument("--port", type=int, default=5600)
     c.add_argument("--seconds", type=float, default=30)
-    c.add_argument("--bind", default="")
+    c.add_argument("--bind", default="", help="лише ця адреса ПК (типово — усі власні адреси ПК)")
     c.add_argument("--out", type=Path, required=True)
     a = sub.add_parser("analyze", help="розібрати записане")
     a.add_argument("dump", type=Path)
