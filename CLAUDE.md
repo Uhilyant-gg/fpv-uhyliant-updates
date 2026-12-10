@@ -25,6 +25,20 @@
 
 ## Open items (keep current)
 
+- CURRENT STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
+  in 2.1.14/2.1.15): RELEASED 2.1.14 (run 48633122086; «Тести 2.1.14» https://claude.ai/artifact/MaY9bwYY94CfhaakTLq58o)
+  and 2.1.15 (run 48649212907, PRs #538–#547: camera ⚙ numbers/buttons; server + account windows with the outside port
+  check via Cloudflare TURN + UPnP/PCP/NAT-PMP; map ⚙ layers/dimming/full trail/no Esri placeholders; flight top/side
+  bars + clean screen + keys; GPS «А+Б+Starlink»; grey haze at 0 % loss fixed (decoder is_corrupt → key frame); OSD on
+  a grid; simpler OSD warnings; every window closes by an outside click/Esc; «Пульт» without the IP-control switch).
+  NEXT VERSION: 2.1.16. Open PRs: only old draft #219 (cloud accounts WIP, leave it). WAITING FOR THE OWNER: results of
+  «Тести 2.1.15» (none yet for 2.1.13/2.1.14 either); a bench run on the powered drone without props (Claude runs it
+  with PC access, the owner only powers the drone); later a Starlink check with his dish (incl. whether the dish gives
+  get_location); his Cloudflare TURN key for the outside port check (tools/meet_worker/README_UA.md: wrangler secret
+  put TURN_KEY_ID / TURN_KEY_API_TOKEN, wrangler deploy — he types the keys himself); whether the dark picture was a
+  stuck IR-cut filter (camera AE at max, the filter clicked 5×; told to press «День» in camera ⚙ and look at the lens).
+  DEFERRED by the owner («повернемося пізніше»): camera firmware ideas — faster boot, thermal protection, camera black
+  box, lower latency, A/B, signed firmware, key wipe, IP failsafe on the camera.
 - RELEASED 2026-12-10 (test channel; NOT verified on hardware): 2.1.3 (Uhiles v0.2.12), 2.1.4 (v0.2.13: «Ніч» ч/б,
   WireGuard video fix, «Тримати» in seconds, stream ⚙ «Камера» block), 2.1.5 (v0.2.14, PR #500, firmware #38: FC auto-scan
   S00uhfc #497, ms_uart hang fix, sensor full rate + real fps #499, zone on the camera #498, «Чіткість» in the dark #495,
