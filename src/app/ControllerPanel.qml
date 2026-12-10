@@ -120,7 +120,7 @@ Item {
       Text {
        objectName: "controllerOldScript"
        visible: root.via === "script" && !controllerActions.sticksKnown
-       text: "На пульті старий скрипт: станція вважає канали AETR. Запишіть новий скрипт (пульт як флешка → «Записати скрипт на пульт») — тоді станція сама побачить, який канал від якого стіка."
+       text: "На пульті старий скрипт: станція вважає канали AETR. Підключіть пульт як флешку («USB Storage (SD)»): станція сама запише новий скрипт — тоді станція сама побачить, який канал від якого стіка."
        color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true
       }
       Button {
@@ -377,8 +377,7 @@ Item {
        Repeater {
         model: [
          {key: "stop", label: "Без сигналу (рекомендовано)"},
-         {key: "hold", label: "Тримати " + root.holdText + " с, далі без сигналу"},
-         {key: "values", label: "Задані положення"}
+         {key: "hold", label: "Тримати " + root.holdText + " с, далі без сигналу"}
         ]
         Button {
          objectName: "agentFailsafe_" + modelData.key
@@ -425,16 +424,8 @@ Item {
       }
       Text {
        text: !root.hasAgent ? "" : cameraAgent.failsafe === "stop" ? "Камера перестає слати канали — спрацьовує failsafe самого польотника (як при втраті приймача)."
-             : cameraAgent.failsafe === "hold" ? "Коротка втрата не смикає дрон; довша — failsafe польотника."
-             : (cameraAgent.failsafeValues.length ? "Камера шле збережені положення (" + cameraAgent.failsafeValues.slice(0, 4).join(" · ") + " …). Польотник failsafe не побачить — задайте там тумблер failsafe/RTH."
-                : "Поставте стіки й тумблери, як треба при втраті зв’язку, і натисніть «Запам’ятати».")
+             : "Коротка втрата не смикає дрон; довша — failsafe польотника."
        color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      }
-      Button {
-       objectName: "agentCapture"
-       visible: root.hasAgent && cameraAgent.failsafe === "values"
-       text: "Запам’ятати поточні положення пульта"
-       onClicked: cameraAgent.captureFailsafe()
       }
       }
       // Messages show even when folded: a refusal must be seen.

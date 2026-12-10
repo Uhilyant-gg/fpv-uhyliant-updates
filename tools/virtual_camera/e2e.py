@@ -1159,13 +1159,13 @@ def run_ours(t, host):
     run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
     with shell(host, *login) as session:
         code, _ = session.run("pidof uhagent")
-        answers = {k: session.run(c) for k, c in camera_guard.CHECK_COMMANDS.items()}
+        guard = session.run("pidof uhguard")
+        forget = session.run(f"[ -x {camera_guard.FORGET} ] && echo yes")
     t.check("ID лишився", t.admin.state()["cameraId"] == DEVICE_ID)
-    lines = {line["name"]: line for line in camera_guard.check_report(answers)}
     t.check(
-        "«Перевірити камеру»: сторож і «забування» ✓",
-        lines["Сторож камери"]["ok"] and lines["Забування після вимкнення"]["ok"],
-        lines,
+        "сторож і «забування» на камері ✓",
+        guard[0] == 0 and str(guard[1]).strip() != "" and str(forget[1]).strip() == "yes",
+        (guard, forget),
     )
     run_ours_ircut(t, host, shell, login)
     run_ours_meet(t, host, shell, login)

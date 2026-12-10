@@ -326,6 +326,9 @@ class Updater(QObject):
         # The lowest version allowed to fly, from the last signed manifest; kept, so it holds offline too.
         self.settings = settings
         self.min_version = self._stored_min()
+        # A new version downloads by itself (owner 2026-12-10: no «Завантажити»), never in flight: the screen says
+        # when a flight starts and ends (setFlying); the pilot only presses «Перезапустити й оновити».
+        self._flying = False
 
     @Property(str, constant=True)
     def currentVersion(self):
@@ -406,6 +409,15 @@ class Updater(QObject):
         """False while a check/download is still running (blocked in the network): the station then
         ends its process directly instead of letting Python destroy a running QThread (a crash)."""
         return self.w is None or not self.w.isRunning()
+
+    @Slot(bool)
+    def setFlying(self, on):
+        self._flying = bool(on)
+        self._auto_download()
+
+    def _auto_download(self):
+        if self.state == 'available' and not self._flying and not self.busy and self.network:
+            self.download()
 
     @Slot()
     def download(self):
@@ -511,3 +523,4 @@ class Updater(QObject):
             self.w = None
         w.deleteLater()
         self.changed.emit()
+        self._auto_download()

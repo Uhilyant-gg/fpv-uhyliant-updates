@@ -15,7 +15,7 @@ Popup {
     }
     onAboutToShow: {
         devicesContent.active = true;
-        if (!devicesModel.scanning && devicesModel.discovered.length === 0)
+        if (!devicesModel.scanning)  // every time it opens, then again by itself (DevicesPanel)
             devicesModel.discoverOpenIPC();
     }
     contentItem: Loader {

@@ -251,7 +251,7 @@ def test_the_stream_hint_on_the_flight_controller_line(tmp_path):
         run_async=False,
     )
     rt.setActive(True)
-    assert "ttyS2" in rt.text and "вручну" in rt.text
+    assert "ttyS2" in rt.text and "оновіть прошивку" in rt.text and "вручну" not in rt.text
 
 
 def test_a_fast_mavlink_stream_without_a_heartbeat_in_the_first_look_is_still_named():

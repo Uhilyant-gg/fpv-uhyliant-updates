@@ -98,22 +98,8 @@ for option in panel.property("elementOptions").toVariant():
     assert "Дані" in text or "Даних не потребує" in text, (option["name"], text)
     if option["name"] == "ipControl":
         assert "300 мс" in text, text
-# «Чіткість відео» (owner, 2026-12-06): on by default, a switch here.
-sharpen = item(panel, "videoSharpen")
-assert sharpen is not None and sharpen.property("checked") is True
-# Тести 2.1.3: on and off looked the same (Basic style: on = palette.dark, our theme's grey); on = the accent now.
-from PySide6.QtQml import QQmlExpression
-
-look = QQmlExpression(QQmlEngine.contextForObject(sharpen), sharpen, "String(palette.dark) + ' ' + String(theme.accent)")
-dark, accent = look.evaluate()[0].split()
-assert dark == accent, (dark, accent)
-# In the dark it is held back and says why (camera_gain.py), only while it is on.
-note = item(panel, "videoSharpenNote")
-assert note.property("visible") is True and note.property("text") == "Зараз вимкнено: темно"
-sharpen.setProperty("checked", False); sharpen.toggled.emit()
-app.processEvents()
-assert station.videoSharpen is False
-assert note.property("visible") is False
+# «Чіткість відео» moved to the camera ⚙ on the home screen (owner 2026-12-10).
+assert item(panel, "videoSharpen") is None and item(panel, "videoSharpenNote") is None
 panel.findChild(QObject, "osdPresetNew").clicked.emit()
 app.processEvents()
 panel.findChild(QObject, "osdPresetName").setProperty("text", "Нічний")

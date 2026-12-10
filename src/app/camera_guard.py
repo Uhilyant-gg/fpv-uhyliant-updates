@@ -14,21 +14,19 @@ leaves it notes and asks it for a report:
 * the camera forgets the operator at power-on (owner, 2026-12-05, option «А»): an early boot script (S01uhforget in
   the image) clears the station's address from the video settings (the station writes it again after every
   connection).
-* 15 — a read-only integrity check on request («Обладнання» → «Камера» → «⋯» → «Перевірити камеру»):
-  firmware, free space, video service, our guard, file system errors, temperature.
+* 15 — the read-only «Перевірити камеру» is gone (owner 2026-12-10): the station checks by itself (the agent's report,
+  «Підготовка камери») and shows only problems.
 
 """
 
 from __future__ import annotations
 
-import re
 import threading
 import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
-import camera_temp
 
 NOTE_EVERY_MS = 20000
 AGENT_NOTE_S = 60.0  # while the camera's agent answers: the same note only once a minute (still 3 inside RESTART_NET_S)
@@ -51,81 +49,6 @@ def note_command(armed: bool | None) -> str:
     )
 
 
-CHECK_COMMANDS = {
-    "release": "sed -n 's/^PRETTY_NAME=//p' /etc/os-release | tr -d '\"' | head -1",
-    "overlay": "df -k /overlay 2>/dev/null | tail -1",
-    "majestic": "pidof waybeam",
-    "guard": "pidof uhguard",
-    "fsErrors": "dmesg 2>/dev/null | grep -ciE 'squashfs error|jffs2.*(error|crc)|ubifs.*error|I/O error'",
-    "temp": camera_temp.COMMAND,
-    "uptime": "cut -d. -f1 /proc/uptime",
-    "forget": f"[ -x {FORGET} ] && echo yes",
-}
-
-
-def _ok(code_text):
-    if isinstance(code_text, tuple):
-        return code_text[0] == 0, str(code_text[1]).strip()
-    return True, str(code_text or "").strip()
-
-
-def check_report(answers: dict) -> list[dict]:
-    """Every line {name, ok, text}; ok is None when the camera could not say (unknown stays unknown)."""
-    lines = []
-    _, release = _ok(answers.get("release"))
-    lines.append({"name": "Прошивка", "ok": None if not release else True, "text": release or "невідомо"})
-    _, overlay = _ok(answers.get("overlay"))
-    parts = overlay.split()
-    if len(parts) >= 4 and parts[3].isdigit():
-        free = int(parts[3])
-        lines.append(
-            {"name": "Вільне місце", "ok": free >= 512, "text": f"{free // 1024} МБ" if free >= 1024 else f"{free} КБ"}
-        )
-    else:
-        lines.append({"name": "Вільне місце", "ok": None, "text": "невідомо"})
-    code_ok, pid = _ok(answers.get("majestic"))
-    lines.append(
-        {"name": "Відео-сервіс", "ok": bool(code_ok and pid), "text": "працює" if code_ok and pid else "не працює"}
-    )
-    code_ok, guard = _ok(answers.get("guard"))
-    guard_ok = bool(code_ok and guard)
-    lines.append(
-        {"name": "Сторож камери", "ok": guard_ok, "text": "працює" if guard_ok else "не встановлено або зупинено"}
-    )
-    _, forget = _ok(answers.get("forget"))
-    forget_ok = forget == "yes"
-    lines.append(
-        {
-            "name": "Забування після вимкнення",
-            "ok": forget_ok,
-            "text": "увімкнено" if forget_ok else "немає (перепрошийте камеру)",
-        }
-    )
-    _, errors = _ok(answers.get("fsErrors"))
-    if errors.isdigit():
-        n = int(errors)
-        lines.append({"name": "Пам’ять камери", "ok": n == 0, "text": "без помилок" if n == 0 else f"помилок: {n}"})
-    else:
-        lines.append({"name": "Пам’ять камери", "ok": None, "text": "невідомо"})
-    _, temp = _ok(answers.get("temp"))
-    m = re.search(r"-?\d+(\.\d+)?", temp)
-    if m:
-        t = float(m.group())
-        lines.append({"name": "Температура", "ok": t < 90, "text": f"{t:.0f} °C"})
-    _, up = _ok(answers.get("uptime"))
-    if up.isdigit():
-        s = int(up)
-        lines.append({"name": "Працює", "ok": True, "text": f"{s // 3600} год {s % 3600 // 60} хв"})
-    return lines
-
-
-def report_text(lines: list[dict]) -> str:
-    bad = [line for line in lines if line["ok"] is False]
-    if not lines:
-        return ""
-    return "✓ Камера в порядку" if not bad else "⚠ " + "; ".join(f"{b['name']}: {b['text']}" for b in bad)
-
-
 class CameraGuard(QObject):
     changed = Signal()
     _done = Signal(str, object)
@@ -146,7 +69,7 @@ class CameraGuard(QObject):
         # The camera's ⚙ on the home screen (owner, 2026-12-05 «менше кнопок»): there the station is not flying it
         # and has no flight-controller link at all; on_ground() says so (the UART audit's rule). None = armed only.
         self._on_ground = on_ground
-        self._report_for = ""  # the camera the last check / reboot was about
+        self._report_for = ""  # the camera the last reboot was about
         self._run_async = run_async
         # The notes go through ONE kept SSH session (owner's camera, 2026-12-09: a fresh login for every note was the
         # ~1 «Pubkey auth succeeded» a minute left while the agent answered); a failed one is dropped, the next note
@@ -160,7 +83,6 @@ class CameraGuard(QObject):
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
         self._noted_at = -1e9  # when (time.monotonic) it got it
         self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
-        self._report: list[dict] = []
         self._message = ""
         self._done.connect(self._finish)
         self._timer = QTimer(self)
@@ -170,21 +92,13 @@ class CameraGuard(QObject):
         self._watch.setInterval(WATCH_ARMED_MS)
         self._watch.timeout.connect(self.armedChanged)
 
-    @Property("QVariantList", notify=changed)
-    def report(self):
-        return self._report
-
-    @Property(str, notify=changed)
-    def reportText(self):
-        return report_text(self.report)
-
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy
 
     @Property(str, notify=changed)
     def reportFor(self):
-        """The camera the last check or reboot was about (the camera's ⚙ shows only its own)."""
+        """The camera the last reboot was about (the camera's ⚙ shows only its own)."""
         return self._report_for
 
     @Property(str, notify=changed)
@@ -290,40 +204,6 @@ class CameraGuard(QObject):
         self._run(work)
 
     @Slot()
-    def check(self):
-        self._check(*self._host())
-
-    @Slot(str)
-    def checkFor(self, device_id):
-        """«Перевірити камеру» in the camera's ⚙ on the home screen: that camera, not the flying one."""
-        device_id = str(device_id or "")
-        self._check(self._connections.control_host(device_id) if device_id else "", device_id)
-
-    def _check(self, host, device):
-        if self._busy:
-            return
-        if not host:
-            self._message = "Камера не підключена"
-            self.changed.emit()
-            return
-        self._busy = True
-        self._report_for = device
-        self._report = []
-        self._message = "Перевіряю камеру…"
-        self.changed.emit()
-
-        def work():
-            try:
-                with self._shell_for(host) as shell:
-                    answers = {k: shell.run(c) for k, c in CHECK_COMMANDS.items()}
-                result = check_report(answers)
-            except Exception:
-                result = None
-            self._done.emit("check", result)
-
-        self._run(work)
-
-    @Slot()
     def reboot(self):
         """«Перезавантажити камеру» (owner, 2026-12-03; later the Raspberry Pi too): never while the drone is
         armed, the pilot confirms first in the window."""
@@ -385,9 +265,4 @@ class CameraGuard(QObject):
                 if result
                 else "Камера не відповіла"
             )
-        elif result is None:
-            self._message = "Камера не відповіла"
-        else:
-            self._report = result
-            self._message = time.strftime("Перевірено о %H:%M")
         self.changed.emit()

@@ -44,7 +44,7 @@ def find(name):
 assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").is_file(), "opening the instructions writes the script"
 assert find("instructionsCard").property("text").startswith("✓ Скрипт уже на пульті")
 assert find("instructionsStep1").property("done") is True
-assert find("instructionsSave") is not None
+assert find("instructionsSave") is None and find("instructionsInstall") is None, "written by itself (owner 2026-12-10)"
 assert not find("instructionsBody_radio").property("visible"), "the instructions fold (owner)"
 find("instructionsGuide_radio").clicked.emit()
 app.processEvents()

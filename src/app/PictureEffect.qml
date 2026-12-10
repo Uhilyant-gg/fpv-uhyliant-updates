@@ -11,7 +11,7 @@ ShaderEffect {
  property vector2d texel: Qt.vector2d(1 / Math.max(width, 1), 1 / Math.max(height, 1))
  property real antifog: (settings || {}).antifog === true ? 1 : 0
  // «Чіткість відео» (owner, 2026-12-06; the quality bench: +1.5…2.5 VMAF on 720p video): a contrast-adaptive
- // sharpening of the whole picture on the graphics card, on by default, a switch in the OSD settings. It
+ // sharpening of the whole picture on the graphics card, on by default, a switch in the camera ⚙ (was the OSD settings till 2026-12-10). It
  // sharpens flat detail more than strong edges, so no halos.
  // Its strength follows the camera's gain (Тести 2.1.3: in the dark it doubled the sensor's noise, «черв’яки»):
  // cameraGain.sharpen 1 … 0; above 0 the enlarging (Catmull-Rom) stays even when nothing is sharpened.

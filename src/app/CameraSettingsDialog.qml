@@ -2,23 +2,24 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Settings of one camera from the home screen: name, addresses for every
-// connection type, firmware and moving to the archive, and «Обслуговування»: what is rarely needed and never in
-// flight (owner, 2026-12-05 «менше кнопок»; was in «Обладнання» on the flight screen).
+// Settings of one camera from the home screen: name, the connection type, moving to the archive, «Чіткість відео» and
+// the camera's restart (owner, 2026-12-05 «менше кнопок»; was in «Обладнання» on the flight screen).
 // Uhiles, the only camera firmware (owner «Б», 2026-12-08): nothing typed — one status line, the connection type
-// (the same choice as on the home card), a read-only «Зв’язок» block, «Польотник», and «Оновити прошивку» only when
-// an update exists.
+// (the same choice as on the home card), a read-only «Зв’язок» block, «Польотник».
+// Fewer buttons (owner 2026-12-10): no «Зберегти»/«Скасувати» (the name is kept when the window closes), no «Перевірити
+// камеру», «Підготувати ще раз», «Перевірити UART», «Задати порт вручну», «Оновити прошивку» (the home card has it):
+// the station checks, prepares and finds the flight controller by itself and shows only problems.
 // A camera that is not online (owner, 2026-12-05): only when and where it was seen last, its name, «В архів» and
 // «Видалити»; the rest comes back by itself as soon as it answers again (also while the window is open).
 Popup {
  Theme { id: theme }
  id: root
  objectName: "cameraSettingsDialog"
+ onClosed: save()
  property string deviceId: ""
  property var camera: ({})
  property string error: ""
  property bool confirmReboot: false
- property bool manualOpen: false
  property bool confirmDelete: false
  // Online = the home screen's rule: any of its connections answers or is being checked.
  readonly property bool online: {
@@ -31,27 +32,12 @@ Popup {
  readonly property string flyingBy: typeof groupServer !== "undefined" && groupServer ? (groupServer.flights[deviceId] || "") : ""
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
  readonly property bool fcKnown: typeof fcLink !== "undefined" && fcLink !== null
- readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
- // The station found this camera's flight controller (or its port was set by hand): then no UART buttons.
- readonly property bool hasFc: fcKnown && deviceId !== "" ? (fcLink.text, fcLink.manual, fcLink.hasFcFor(deviceId)) : false
- // «Підготувати ще раз» only when the «Підготовка» line has ✗ (owner).
- readonly property bool prepareFailed: {
-  if (!prepareKnown || deviceId === "") return false
-  var states = cameraPrepare.states
-  if ((cameraPrepare.blockFor(deviceId) || {}).problem === true) return true
-  var p = cameraPrepare.preparedFor(deviceId)
-  return !!p.v && (!p.agent || !p.guard || !p.video || (p.password !== "own" && p.password !== "group" && p.password !== "key"))
- }
  // Uhiles: everything shown, nothing typed.
  readonly property bool ours: deviceId !== ""
  readonly property var links: ours ? (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.linksFor(deviceId)) : ({})
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
- readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
- // «Є нова прошивка» (camera_prepare «update», firmware_pin.update_for): the only time Uhiles shows «Прошивка камери».
- readonly property var updateBlock: ours && prepareKnown ? (cameraPrepare.states, cameraPrepare.blockFor(deviceId)) : ({})
- readonly property bool hasUpdate: updateBlock.state === "update"
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
@@ -99,7 +85,6 @@ Popup {
   error = ""
   confirmReboot = false
   confirmDelete = false
-  manualOpen = false
   open()
   nameField.forceActiveFocus()
  }
@@ -110,13 +95,10 @@ Popup {
   else error = "Не вдалося видалити камеру."
  }
 
+ // The name is kept when the window closes (owner 2026-12-10: no «Зберегти»); the station keeps every address itself.
  function save() {
-  // Only the name is typed; the station keeps every address itself.
-  if (nameField.text.trim() !== camera.name && !devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) {
-   error = "Не вдалося зберегти назву."
-   return
-  }
-  close()
+  if (deviceId === "" || nameField.text.trim() === (camera.name || "")) return
+  if (devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) camera.name = nameField.text.trim()
  }
 
  contentItem: Flickable {
@@ -295,21 +277,29 @@ Popup {
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
 
+  // «Чіткість відео» (owner 2026-12-10: moved here from the OSD settings): this PC's graphics card, all cameras.
+  Switch {
+   objectName: "videoSharpen"
+   visible: typeof station !== "undefined" && station !== null
+   text: "Чіткість відео (на відеокарті ПК)"
+   Layout.fillWidth: true
+   // Basic style: on = palette.dark, off = palette.midlight — both grey in our theme (Тести 2.1.3). On = the accent.
+   palette.dark: theme.accent
+   checked: typeof station !== "undefined" && station !== null && station.videoSharpen === true
+   palette.windowText: root.fg
+   onToggled: station.setVideoSharpen(checked)
+   HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті цього ПК, для всіх камер: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж. У темряві, коли камера сильно підсилює сигнал, слабшає сама: інакше підкреслювала б шум." }
+  }
+  Text {
+   objectName: "videoSharpenNote"
+   visible: text !== "" && typeof station !== "undefined" && station !== null && station.videoSharpen === true
+   text: typeof cameraGain !== "undefined" && cameraGain ? cameraGain.note : ""
+   color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  }
+
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
-   Button {
-    objectName: "cameraFirmware"
-    visible: root.hasUpdate
-    text: "Оновити прошивку" + ((root.updateBlock.update || {}).label ? " до " + root.updateBlock.update.label : "")
-    enabled: root.addKnown && root.flyingBy === ""
-    onClicked: {
-     var id = root.deviceId
-     root.close()
-     // Uhiles: the same one-press update as the home card's «Оновити» (one question, then by itself).
-     cameraAdd.update(id)
-    }
-   }
    Button {
     objectName: "cameraArchive"
     text: "В архів"
@@ -319,56 +309,20 @@ Popup {
    Item { Layout.fillWidth: true }
   }
 
-  // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): rarely needed, never in flight.
+  // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): only the restart is left (owner 2026-12-10), never in flight.
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
   Text { text: "Обслуговування"; color: root.fg; font.pixelSize: 15; font.bold: true }
   Text {
-   text: root.flyingBy !== "" ? "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі." : "Потрібне рідко: станція сама перевіряє, готує й налаштовує камеру."
+   text: root.flyingBy !== "" ? "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі." : "Станція сама перевіряє, готує й налаштовує камеру й шукає польотник."
    color: root.flyingBy !== "" ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
-  Flow {
-   objectName: "cameraMaintenance"
-   Layout.fillWidth: true
-   spacing: 8
-   Button {
-    objectName: "cameraCheck"
-    visible: root.guardKnown
-    text: root.guardKnown && cameraGuard.busy && cameraGuard.reportFor === root.deviceId ? "Перевіряю…" : "Перевірити камеру"
-    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
-    onClicked: cameraGuard.checkFor(root.deviceId)
-    HoverHint { text: "Прочитати з камери прошивку, вільне місце, відеосервіс, сторожа, пам’ять і температуру. Нічого не змінює." }
-   }
-   Button {
-    objectName: "cameraPrepareAgain"
-    visible: root.prepareFailed
-    enabled: root.flyingBy === ""
-    text: "Підготувати ще раз"
-    onClicked: cameraPrepare.again(root.deviceId)
-    HoverHint { text: "Знову поставити на камеру пароль, агента й сторожа та перевірити відео. Лише на землі." }
-   }
-   Button {
-    objectName: "cameraReboot"
-    visible: root.guardKnown && !root.confirmReboot
-    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
-    text: "⟳ Перезавантажити камеру"
-    onClicked: root.confirmReboot = true
-    HoverHint { text: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі." }
-   }
-   Button {
-    objectName: "fcUartAudit"
-    visible: root.fcKnown && !root.hasFc
-    text: root.fcKnown && fcLink.auditBusy ? "Перевіряю UART…" : "Перевірити UART"
-    enabled: root.fcKnown && !fcLink.auditBusy && root.flyingBy === ""
-    onClicked: fcLink.auditUartsFor(root.deviceId)
-    HoverHint { text: "Станція ще не знайшла польотник цієї камери. Подивитися, що підключено до кожного порту камери (лише читає, лише на землі). Без польотника камера теж летить." }
-   }
-   Button {
-    objectName: "fcLinkManualToggle"
-    visible: root.fcKnown && (!root.hasFc || root.manualOpen)
-    text: root.manualOpen ? "Сховати ручне налаштування" : "Задати порт вручну…"
-    onClicked: root.manualOpen = !root.manualOpen
-    HoverHint { text: "Потрібно рідко: станція знаходить порт сама. Тут можна задати порт, швидкість і протокол польотника самому." }
-   }
+  Button {
+   objectName: "cameraReboot"
+   visible: root.guardKnown && !root.confirmReboot
+   enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
+   text: "⟳ Перезавантажити камеру"
+   onClicked: root.confirmReboot = true
+   HoverHint { text: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі." }
   }
   RowLayout {
    objectName: "cameraRebootRow"
@@ -379,78 +333,19 @@ Popup {
    Button { objectName: "cameraRebootYes"; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
    Button { text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
   }
-  // What the camera check or the restart said, for this camera only.
+  // What the restart said, for this camera only.
   Text {
-   objectName: "cameraCheckResult"
+   objectName: "cameraRebootResult"
    readonly property bool mine: root.guardKnown && cameraGuard.reportFor === root.deviceId
    visible: mine && text !== ""
-   text: !mine ? "" : [cameraGuard.reportText, cameraGuard.message].filter(function (t) { return t !== "" }).join(" · ")
-   color: mine && cameraGuard.reportText.indexOf("⚠") === 0 ? theme.warn : root.sub
+   text: mine ? cameraGuard.message : ""
+   color: root.sub
    font.pixelSize: 12; wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
-  Repeater {
-   model: root.guardKnown && cameraGuard.reportFor === root.deviceId ? cameraGuard.report : []
-   Text {
-    objectName: "cameraCheckLine"
-    text: (modelData.ok === false ? "⚠ " : (modelData.ok ? "✓ " : "? ")) + modelData.name + ": " + modelData.text
-    color: modelData.ok === false ? theme.warn : root.sub
-    font.pixelSize: 12
-   }
-  }
-  Text {
-   objectName: "fcUartAuditResult"
-   visible: root.fcKnown && fcLink.uartAuditFor === root.deviceId && fcLink.uartAuditText !== ""
-   text: visible ? fcLink.uartAuditText : ""
-   color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap
-   Layout.fillWidth: true
-  }
-  RowLayout {
-   id: manualBox
-   objectName: "fcLinkManualBox"
-   visible: root.manualOpen && root.fcKnown
-   readonly property var manual: root.fcKnown && root.deviceId !== "" ? (fcLink.text, fcLink.manualFor(root.deviceId)) : ({})
-   readonly property var ports: root.fcKnown && root.deviceId !== "" ? (fcLink.text, fcLink.portsFor(root.deviceId)) : []
-   spacing: 6
-   ComboBox {
-    id: fcPort
-    objectName: "fcLinkPort"
-    model: ["Авто"].concat(manualBox.ports.map(function(p) { return p.replace("/dev/", "") }))
-    currentIndex: Math.max(0, model.indexOf((manualBox.manual.port || "").replace("/dev/", "")))
-    Layout.preferredWidth: 110
-   }
-   ComboBox {
-    id: fcBaud
-    objectName: "fcLinkBaud"
-    model: ["Авто"].concat(root.fcKnown ? fcLink.bauds.map(function(b) { return String(b) }) : [])
-    currentIndex: Math.max(0, model.indexOf(String(manualBox.manual.baud || "")))
-    Layout.preferredWidth: 100
-   }
-   ComboBox {
-    id: fcProtocol
-    objectName: "fcLinkProtocol"
-    model: ["Авто", "MAVLink", "MSP", "CRSF"]
-    currentIndex: Math.max(0, model.indexOf(manualBox.manual.protocol || ""))
-    Layout.preferredWidth: 100
-   }
-   Button {
-    objectName: "fcLinkApply"
-    text: "Застосувати"
-    onClicked: fcLink.setManualFor(root.deviceId, fcPort.currentIndex > 0 ? "/dev/" + fcPort.currentText : "",
-                                   fcBaud.currentIndex > 0 ? Number(fcBaud.currentText) : 0,
-                                   fcProtocol.currentIndex > 0 ? fcProtocol.currentText : "")
-   }
-  }
 
   }
 
-  RowLayout {
-   Layout.fillWidth: true
-   Layout.topMargin: 6
-   Item { Layout.fillWidth: true }
-   Button { text: "Скасувати"; onClicked: root.close() }
-   Button { objectName: "cameraSettingsSave"; text: "Зберегти"; font.bold: true; onClicked: root.save() }
-  }
  }
  }
 }

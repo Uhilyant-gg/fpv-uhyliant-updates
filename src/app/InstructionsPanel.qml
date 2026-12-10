@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // «Інструкції» from the home menu (owner, 2026-12-03). First: the radio (TX16S) sending every channel to the
@@ -122,15 +121,7 @@ Item {
       color: root.known && radioSetup.installed ? theme.ok : theme.text; font.pixelSize: 13; font.bold: true
       wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
-     RowLayout {
-      spacing: 8
-      Button { objectName: "instructionsInstall"; text: "Записати скрипт на пульт"; visible: root.known && radioSetup.card !== "" && !radioSetup.installed; onClicked: radioSetup.install() }
-      Button { objectName: "instructionsSave"; text: "Зберегти скрипт…"; flat: true; onClicked: saveDialog.open() }
-     }
-     Text {
-      text: "Вручну: збережіть скрипт і скопіюйте його на картку пульта в папку SCRIPTS/FUNCTIONS."
-      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-     }
+     // No «Записати скрипт» / «Зберегти скрипт…» (owner 2026-12-10): the station writes it as soon as it sees the radio.
     }
     Step {
      number: 2
@@ -226,13 +217,5 @@ Item {
     Text { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
- }
-
- FileDialog {
-  id: saveDialog
-  title: "Зберегти скрипт для пульта"
-  fileMode: FileDialog.SaveFile
-  nameFilters: ["Скрипт Lua (*.lua)"]
-  onAccepted: if (root.known) radioSetup.saveScript(selectedFile)
  }
 }

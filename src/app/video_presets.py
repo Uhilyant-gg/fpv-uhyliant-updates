@@ -36,10 +36,8 @@ from json_store import read_json_dict, write_json_atomic
 AUTO_KEY = "1"
 KEYS = ("2", "3", "4", "5", "6", "7", "8", "9", "0")
 SIZES = ("640x360", "960x540", "1280x720", "1920x1080")
-FPS = (10, 15, 30, 60, 90, 120)
+FPS = (10, 15, 30, 60)  # 90/120 gone (owner 2026-12-10): an old preset with more frames reads as 60
 FLIGHT_SIZE = "1280x720"  # the picture the station's presets keep in flight (owner, 2026-12-02)
-MAX_FPS_BY_SIZE = {"1920x1080": 60}  # the IMX335 sensor: 1080p up to 60, 720p up to 120 frames
-GOPS = (0.5, 1, 2)
 MIN_KBPS, MAX_KBPS = 100, 20000
 BITRATE_STEPS = (100, 256, 512, 768, 1024, 1536, 2048, 2560, 3072, 4096, 6144)
 
@@ -83,6 +81,11 @@ def kbps_for_fps(fps) -> int:
     return low
 
 
+def top_fps(fps) -> int:
+    """Frames a second as the presets take them: an old 90 or 120 is 60 now (owner 2026-12-10)."""
+    return min(int(fps), FLIGHT_TOP_FPS)
+
+
 def fps_fits(kbps, fps) -> bool:
     top = fps_for_kbps(kbps)
     return not top or int(fps) <= top
@@ -121,16 +124,12 @@ LADDER_NAMES = (
 AUTO_LIMIT_DEFAULTS = {
     "maxKbps": 6144,
     "minKbps": 100,  # owner 2026-12-09 «А»: down to 100 kbit/s at 10 frames (FPS_FOR_KBPS)
-    "maxFps": 60,
-    # Owner, 2026-12-05: «за потреби можна пожертвувати фпс аж до 10» — the worst links may go down to 10.
-    "minFps": 10,
     "maxDelayMs": 150,
     "reaction": "normal",
     # «Захист від втрат» in the «Авто» mode (owner, «Тести 2.0.51»): the same choice as in every preset.
     "fec": "auto",
 }
 AUTO_KBPS_RANGE = (100, 12288)  # owner, 2026-12-03: the lowest bitrate may be 100 kbit/s
-AUTO_FPS_RANGE = (5, 120)
 AUTO_DELAY_RANGE = (30, 1000)
 # Where the limits of «Авто» and the station's presets are kept in the presets file: not camera ids.
 STATION_LIMITS = "_autoLimits"
@@ -143,32 +142,27 @@ def _rate_text(kbps) -> str:
     return f"{mbps(kbps)} Мбіт/с" if kbps >= 1024 else f"{kbps} кбіт/с"
 
 
-def link_limits(limits: dict, key: str) -> dict:
-    """«Авто»'s limits with bitrate and frames linked (owner 2026-12-09, FPS_FOR_KBPS), after ``key`` was moved:
-    a bitrate limit sets its frames limit to what that bitrate carries; the lowest frames set the lowest bitrate to
-    the least that carries them; the highest frames lift the highest bitrate when it does not carry them. A lower
-    limit moved over the upper one takes it along, and the other way round."""
-    if key == "minKbps":
-        limits["minFps"] = fps_for_kbps(limits["minKbps"]) or FLIGHT_TOP_FPS
-    elif key == "maxKbps":
-        limits["maxFps"] = fps_for_kbps(limits["maxKbps"]) or FLIGHT_TOP_FPS
-    elif key == "minFps":
-        limits["minKbps"] = max(AUTO_KBPS_RANGE[0], kbps_for_fps(limits["minFps"]))
-    elif key == "maxFps":
-        limits["maxKbps"] = max(limits["maxKbps"], kbps_for_fps(limits["maxFps"]))
-    for low, high in (("minKbps", "maxKbps"), ("minFps", "maxFps")):
-        if limits[low] > limits[high]:
-            if key in (low, "minKbps", "minFps"):
-                limits[high] = limits[low]
-            else:
-                limits[low] = limits[high]
+def with_fps(limits: dict) -> dict:
+    """«Авто»'s frame limits follow its bitrate limits (FPS_FOR_KBPS; owner 2026-12-10: no frame sliders any more)."""
+    limits["minKbps"] = min(limits["minKbps"], limits["maxKbps"])
+    limits["minFps"] = fps_for_kbps(limits["minKbps"]) or FLIGHT_TOP_FPS
+    limits["maxFps"] = fps_for_kbps(limits["maxKbps"]) or FLIGHT_TOP_FPS
     return limits
+
+
+def link_limits(limits: dict, key: str) -> dict:
+    """«Авто»'s limits after ``key`` was moved: a lower bitrate limit moved over the upper one takes it along, and the
+    other way round; the frames follow the bitrates."""
+    if limits["minKbps"] > limits["maxKbps"]:
+        if key == "minKbps":
+            limits["maxKbps"] = limits["minKbps"]
+        else:
+            limits["minKbps"] = limits["maxKbps"]
+    return with_fps(limits)
 
 
 def validate_limit(key, value):
     if key in ("maxKbps", "minKbps") and AUTO_KBPS_RANGE[0] <= int(value) <= AUTO_KBPS_RANGE[1]:
-        return int(value)
-    if key in ("maxFps", "minFps") and AUTO_FPS_RANGE[0] <= int(value) <= AUTO_FPS_RANGE[1]:
         return int(value)
     if key == "maxDelayMs" and AUTO_DELAY_RANGE[0] <= int(value) <= AUTO_DELAY_RANGE[1]:
         return int(value)
@@ -188,7 +182,6 @@ def build_ladder() -> dict:
             "size": FLIGHT_SIZE,
             "fps": fps_for_kbps(kbps) or FLIGHT_TOP_FPS,
             "bitrateKbps": kbps,
-            "gopS": 1,
             "fec": "auto",
             "auto": True,
         }
@@ -207,7 +200,6 @@ MESSAGES = {
     "waiting": "Агент камери ще не відповідає: пресет застосується, щойно відповість",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
-    "too-fast": "1920×1080 — щонайбільше 60 к/с (так уміє сенсор камери)",
     "fps-bitrate": "{fps} к/с потребують щонайменше {need} — підніміть бітрейт або зменшіть кадри",
 }
 
@@ -218,20 +210,11 @@ def validate(preset) -> dict:
         raise ValueError("preset")
     name = str(preset.get("name", "")).strip()[:30]
     size = preset.get("size")
-    fps = int(preset.get("fps", 0))
+    fps = top_fps(preset.get("fps", 0))
     kbps = int(preset.get("bitrateKbps", 0))
-    gop = float(preset.get("gopS", 0))
-    if (
-        not name
-        or size not in SIZES
-        or fps not in FPS
-        or not MIN_KBPS <= kbps <= MAX_KBPS
-        or gop not in GOPS
-        or fps > MAX_FPS_BY_SIZE.get(size, fps)
-        or not fps_fits(kbps, fps)
-    ):
+    if not name or size not in SIZES or fps not in FPS or not MIN_KBPS <= kbps <= MAX_KBPS or not fps_fits(kbps, fps):
         raise ValueError("preset")
-    clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps, "gopS": int(gop) if gop == int(gop) else gop}
+    clean = {"name": name, "size": size, "fps": fps, "bitrateKbps": kbps}
     clean["fec"] = preset.get("fec") if preset.get("fec") in video_fec.MODES else "auto"
     if preset.get("auto"):
         clean["auto"] = True
@@ -369,6 +352,12 @@ class VideoPresetsRuntime(QObject):
         for key, preset in list(slots.items()):
             if isinstance(preset, dict) and preset.get("auto") and key in DEFAULTS:
                 slots[key] = dict(DEFAULTS[key])
+            elif isinstance(preset, dict):
+                preset.pop("gopS", None)  # the full-frame interval is gone (the camera's intra refresh)
+                try:
+                    preset["fps"] = top_fps(preset.get("fps", 30))
+                except (TypeError, ValueError):
+                    preset["fps"] = 30
         return slots
 
     def _push_table(self):
@@ -395,7 +384,7 @@ class VideoPresetsRuntime(QObject):
             want = {"number": NUMBER_AUTO}
         elif own:
             w, h = (int(x) for x in str(own.get("size") or FLIGHT_SIZE).split("x"))
-            want = {"number": NUMBER_OWN, "own": (int(own["bitrateKbps"]), int(own["fps"]), w, h)}
+            want = {"number": NUMBER_OWN, "own": (int(own["bitrateKbps"]), top_fps(own["fps"]), w, h)}
         elif camera.get("active") and self._preset(camera["active"]) is not None:
             want = {"number": number_of(camera["active"])}
         else:
@@ -559,9 +548,7 @@ class VideoPresetsRuntime(QObject):
                 out[key] = validate_limit(key, value)
             except (KeyError, ValueError, TypeError):
                 pass  # a bad value
-        out["minKbps"] = min(out["minKbps"], out["maxKbps"])
-        out["minFps"] = min(out["minFps"], out["maxFps"])
-        return out
+        return with_fps(out)
 
     @Slot(str, "QVariant", result=bool)
     def setAutoLimit(self, key, value):
@@ -602,7 +589,6 @@ class VideoPresetsRuntime(QObject):
         """The sliders' ends in the «AUTO» section."""
         return {
             "kbps": list(AUTO_KBPS_RANGE),
-            "fps": list(AUTO_FPS_RANGE),
             "delayMs": list(AUTO_DELAY_RANGE),
             "reactions": list(REACTIONS),
         }
@@ -778,7 +764,6 @@ class VideoPresetsRuntime(QObject):
             or (active or {}).get("bitrateKbps")
             or now.get("bitrateKbps")
             or 2048,
-            "gopS": 1,
         }
 
     @Slot(str, "QVariant", result=bool)
@@ -895,19 +880,16 @@ class VideoPresetsRuntime(QObject):
         try:
             clean = validate(dict(preset))
         except (ValueError, TypeError):
-            fast = str(preset.get("size")) in MAX_FPS_BY_SIZE and int(preset.get("fps") or 0) > MAX_FPS_BY_SIZE.get(
-                str(preset.get("size")), 999
-            )
             try:
-                fps, kbps = int(preset.get("fps") or 0), int(preset.get("bitrateKbps") or 0)
-                short = not fast and MIN_KBPS <= kbps and not fps_fits(kbps, fps)
+                fps, kbps = top_fps(preset.get("fps") or 0), int(preset.get("bitrateKbps") or 0)
+                short = MIN_KBPS <= kbps and not fps_fits(kbps, fps)
             except (TypeError, ValueError):
                 short = False
             if short:
                 need = kbps_for_fps(fps)
                 self._say(MESSAGES["fps-bitrate"].format(fps=fps, need=_rate_text(need)), False)
             else:
-                self._say(MESSAGES["too-fast" if fast else "invalid"], False)
+                self._say(MESSAGES["invalid"], False)
             return False
         clean.pop("auto", None)  # edited by the pilot: the station leaves it as it is
         self._slots_map()[key] = clean
@@ -946,10 +928,6 @@ class VideoPresetsRuntime(QObject):
     @Property("QVariantList", constant=True)
     def fpsChoices(self):
         return list(FPS)
-
-    @Property("QVariantList", constant=True)
-    def gopChoices(self):
-        return list(GOPS)
 
 
 def real_kbps(video) -> int:

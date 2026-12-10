@@ -29,7 +29,7 @@ def make(cls_name, fields, slots=None):
     return type(cls_name, (QObject,), attrs)
 
 selected = {'c1': 'local'}
-chosen, updates = [], []
+chosen = []
 LINKS = {'chosen': 'local',
          'local': {'address': '192.168.1.10', 'state': 'available', 'ok': True, 'reason': '', 'label': 'Локальна мережа'},
          'cloud': {'address': '10.47.1.0', 'state': 'unavailable', 'ok': False, 'reason': 'недоступно', 'label': 'Через WireGuard'},
@@ -48,22 +48,20 @@ Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVari
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'refresh': ((), None, lambda self: None)})
-Devices = make('Devices', {'items': 'QVariantList'}, {'lastSeenText': ((str,), str, lambda self, d: '')})
 Agent = make('Agent', {'report': 'QVariantMap'},
              {'healthFor': ((str, bool, 'QVariantMap'), str,
                             lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с')})
-FcLink = make('FcLink', {'text': str, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'auditBusy': bool,
-                         'uartAuditFor': str, 'uartAuditText': str},
+FcLink = make('FcLink', {'text': str},
               {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
-               'hasFcFor': ((str,), bool, lambda self, d: True),
-               'manualFor': ((str,), 'QVariantMap', lambda self, d: {}),
-               'portsFor': ((str,), 'QVariantList', lambda self, d: [])})
-UPDATE = {}
-Prepare = make('Prepare', {'states': 'QVariantMap'},
-               {'blockFor': ((str,), 'QVariantMap', lambda self, d: dict(UPDATE)),
-                'preparedFor': ((str,), 'QVariantMap', lambda self, d: {})})
-Guard = make('Guard', {'busy': bool, 'reportFor': str, 'reportText': str, 'message': str, 'report': 'QVariantList'})
-Add = make('Add', {'phase': str}, {'update': ((str,), None, lambda self, d: updates.append(d))})
+               'hasFcFor': ((str,), bool, lambda self, d: True)})
+Guard = make('Guard', {'busy': bool, 'reportFor': str, 'message': str})
+renamed = []
+Devices = make('Devices', {'items': 'QVariantList'},
+               {'lastSeenText': ((str,), str, lambda self, d: ''),
+                'updateDevice': ((str, str, str, int, str), bool, lambda self, d, n, h, p, t: renamed.append((d, n)) or True)})
+sharpen = []
+Station = make('Station', {'videoSharpen': bool}, {'setVideoSharpen': ((bool,), None, lambda self, v: sharpen.append(v))})
+Gain = make('Gain', {'note': str})
 PICTURE = {'known': True, 'busy': False, 'message': '',
            'keys': ['flicker', 'shutter'] if OLD_FIRMWARE else ['brightness', 'contrast', 'saturation', 'nr3d', 'wdr', 'flicker', 'shutter'],
            'brightness': 60, 'contrast': 'auto', 'saturation': 120, 'nr3d': 0, 'wdr': 'auto', 'wdrOn': False,
@@ -84,9 +82,9 @@ objs = dict(
     connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
                                    bindStatus={}),
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
-    fcLink=FcLink(text='', manual={}, bauds=[115200], auditBusy=False, uartAuditFor='', uartAuditText=''),
-    cameraPrepare=Prepare(states={}), cameraGuard=Guard(busy=False, reportFor='', reportText='', message='', report=[]),
-    cameraAdd=Add(phase=''), wireguardHub=Hub(state='ready', canInstall=False), cameraPicture=Picture(revision=0))
+    fcLink=FcLink(text=''), cameraGuard=Guard(busy=False, reportFor='', message=''),
+    station=Station(videoSharpen=True), cameraGain=Gain(note='Зараз вимкнено: темно'),
+    wireguardHub=Hub(state='ready', canInstall=False), cameraPicture=Picture(revision=0))
 engine = QQmlEngine()
 for name, obj in objs.items():
     engine.rootContext().setContextProperty(name, obj)
@@ -136,18 +134,30 @@ assert item('cameraLinkChoice-cloud').property('enabled'), 'configured WireGuard
 assert not item('cameraLinkChoice-starlink').property('enabled'), 'IPv6 greyed: the camera has none'
 item('cameraLinkChoice-cloud').clicked.emit()
 assert chosen == ['cloud'], chosen
-assert not visible('cameraFirmware'), '«Прошивка камери» only when an update exists'
-assert visible('cameraArchive') and visible('cameraMaintenance') and visible('cameraNameField')
+# Fewer buttons (owner 2026-12-10): the station does these by itself; the home card keeps «Оновити».
+for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit', 'fcLinkManualToggle',
+             'fcLinkManualBox', 'cameraSettingsSave', 'cameraMaintenance'):
+    assert not dialog.findChildren(QObject, gone), gone
+assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
+assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
 shot = os.environ.get('UH_SHOT')
 if shot:
     for _ in range(40): app.processEvents()
     win.grabWindow().save(shot)
-UPDATE.update(state='update', update={'label': 'Uhiles v0.2.7'})
-objs['cameraPrepare'].changed.emit()
-app.processEvents()
-assert visible('cameraFirmware') and item('cameraFirmware').property('text') == 'Оновити прошивку до Uhiles v0.2.7'
-item('cameraFirmware').clicked.emit()
-assert updates == ['c1'], 'the same one-press update as the home card'
+# «Чіткість відео» moved here from the OSD settings (owner 2026-12-10), with its note in the dark.
+assert visible('videoSharpen') and item('videoSharpen').property('checked') is True
+from PySide6.QtQml import QQmlExpression
+look = QQmlExpression(QQmlEngine.contextForObject(item('videoSharpen')), item('videoSharpen'), "String(palette.dark) + ' ' + String(theme.accent)")
+dark, accent = look.evaluate()[0].split()
+assert dark == accent, 'on = the accent colour (Тести 2.1.3: on and off looked the same)'
+assert visible('videoSharpenNote') and item('videoSharpenNote').property('text') == 'Зараз вимкнено: темно'
+item('videoSharpen').setProperty('checked', False); item('videoSharpen').toggled.emit()
+assert sharpen == [False], sharpen
+# The name is kept when the window closes: no «Зберегти».
+item('cameraNameField').setProperty('text', 'Розвідник')
+dialog.close()
+for _ in range(5): app.processEvents()
+assert renamed == [('c1', 'Розвідник')], renamed
 print('ok')
 """
 
