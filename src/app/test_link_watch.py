@@ -1,0 +1,118 @@
+"""«Зв’язок»: the last minute's graph (≤1 sample a second) and the trend rule «зв’язок погіршується»."""
+
+from types import SimpleNamespace
+
+from PySide6.QtCore import QCoreApplication
+
+import link_watch as lw
+
+app = QCoreApplication.instance() or QCoreApplication([])
+
+
+def test_no_alarm_on_a_spike():
+    loss = [0.2] * 9 + [9.0]
+    assert lw.worsening({"loss": loss}) is None
+    loss = [0.2] * 8 + [9.0, 8.0]  # two seconds of it: still a spike
+    assert lw.worsening({"loss": loss}) is None
+    loss = [0.2] * 5 + [9.0, 0.3, 0.2, 0.2, 0.3]  # a spike in the middle, gone again
+    assert lw.worsening({"loss": loss}) is None
+
+
+def test_alarm_on_a_rise():
+    ramp = [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.9, 2.3, 2.6, 3.0]
+    found = lw.worsening({"loss": ramp})
+    assert found and found["name"] == "loss", found
+    assert found["text"].startswith("втрати ростуть"), found
+    step = [0.1] * 6 + [2.5, 2.8, 2.6, 3.1]
+    assert lw.worsening({"loss": step})["name"] == "loss"
+
+
+def test_delay_and_jitter_rise_too_small_changes_do_not():
+    assert lw.worsening({"delay": [60, 62, 61, 63, 80, 95, 110, 120, 125, 130]})["name"] == "delay"
+    assert lw.worsening({"delay": [60, 62, 61, 63, 64, 66, 70, 72, 75, 78]}) is None  # +15 ms: normal wobble
+    assert lw.worsening({"jitter": [3, 4, 3, 4, 10, 15, 18, 20, 22, 24]})["name"] == "jitter"
+    # Not enough seconds known (just started, or the video was lost in between): nothing said.
+    assert lw.worsening({"loss": [0, 0, 0, 3, 4, 5]}) is None
+    assert lw.worsening({"loss": [0, 0, 0, None, 3, 4, 5, 6, 7, 8]}) is None
+
+
+def test_levels_follow_the_chain_and_worse_at():
+    assert lw.level_of("loss", 2.9) == "ok" and lw.level_of("loss", 3) == "warn" and lw.level_of("loss", 10) == "bad"
+    assert (
+        lw.level_of("delay", 150) == "ok" and lw.level_of("delay", 151) == "warn" and lw.level_of("delay", 301) == "bad"
+    )
+    assert lw.level_of("kbps", 3000) == "" and lw.level_of("loss", None) == ""
+    levels = ["ok", "ok", "warn", "warn", "ok", "bad", "bad"]
+    times = ["21:11:0%d" % i for i in range(7)]
+    assert lw.worse_at(levels, times) == "21:11:05"
+    assert lw.worse_at(["ok", "ok", ""], times) == ""
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def make(**details):
+    doctor = SimpleNamespace(
+        details={"hasStream": True, "lossPct": 0.0, "jitterMs": 3, "kbps": 2000, **details},
+        delaySplit={"total": 90},
+    )
+    monitor = SimpleNamespace(lost=False)
+    devices = SimpleNamespace(activeId="c1")
+    connections = SimpleNamespace(selected={"c1": "local"}, statuses={})
+    events = []
+    clock = Clock()
+    watch = lw.LinkWatch(
+        doctor,
+        monitor,
+        devices,
+        connections,
+        clock=clock,
+        wall_clock=lambda: "21:11:%02d" % (clock.t % 60),
+        timer=False,
+        record=lambda *a, **k: events.append(a),
+    )
+    return watch, doctor, monitor, clock, events
+
+
+def test_graph_model_changes_at_most_once_a_second():
+    watch, doctor, monitor, clock, _ = make()
+    emits = []
+    watch.changed.connect(lambda: emits.append(1))
+    for _ in range(100):  # 100 calls within one second (a busy screen asking): one sample, one repaint
+        watch.sample()
+        clock.t += 0.009
+    assert len(emits) == 1 and len(watch.graph["at"]) == 1
+    assert lw.SAMPLE_S >= 0.1 and watch._timer.interval() >= 100  # ≤10 Hz
+    for _ in range(70):
+        clock.t += 1.0
+        watch.sample()
+    graph = watch.graph
+    assert len(graph["loss"]["values"]) == lw.KEEP == 60
+    assert graph["delay"]["now"] == 90 and graph["delay"]["level"] == "ok" and graph["kbps"]["now"] == 2000
+
+
+def test_watch_raises_and_holds_the_warning_then_drops_it():
+    watch, doctor, monitor, clock, events = make()
+    for v in [0.0] * 6 + [2.0, 2.5, 3.0, 3.5]:
+        doctor.details = dict(doctor.details, lossPct=v)
+        clock.t += 1.0
+        watch.sample()
+    assert watch.worsening and watch.trendText.startswith("втрати ростуть")
+    assert events and events[0][0] == "link-worsening"
+    assert watch.graph["loss"]["worseAt"]  # stepped into amber at 3 %
+    # Back to calm: kept HOLD_S, then gone.
+    for _ in range(12):
+        doctor.details = dict(doctor.details, lossPct=0.0)
+        clock.t += 1.0
+        watch.sample()
+    assert not watch.worsening
+    # An outage: no trend, the lost seconds are marked for the red stripes.
+    monitor.lost = True
+    clock.t += 1.0
+    watch.sample()
+    assert watch.graph["lost"][-1] is True and watch.graph["loss"]["values"][-1] is None

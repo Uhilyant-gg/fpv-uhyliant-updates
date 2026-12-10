@@ -45,6 +45,8 @@ def expose(rt):
         ('armBlock', rt.arm_block),
         ('pcPower', rt.pc_power),
         ('linkDoctor', rt.link_doctor),
+        ('linkWatch', rt.link_watch),
+        ('linkAutoFix', rt.link_autofix),
         ('cameraFollow', rt.camera_follow),
         ('udpCheck', rt.udp_test),
         ('stationReach', rt.station_reach),
