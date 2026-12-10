@@ -37,7 +37,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import CrsfParser
-from msp_runtime import MSP_FC_VARIANT, MspParser, build_request
+from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
 
@@ -1328,14 +1328,9 @@ class FcLinkRuntime(QObject):
             self._crsf.feed(data)
 
     def _ask_msp(self):
-        # 130 BATTERY_STATE: the cell count; 32 BATTERY_CONFIG (the controller's own battery warning) now and then:
-        # it is its configuration, not a live value.
-        commands = (1, 2, 3, 101, 105, 106, 108, 109, 110, 130)
-        command = commands[self._poll_index % len(commands)]
-        if self._poll_index % (len(commands) * 5) == 3:
-            command = 32
-        elif self._poll_index % (len(commands) * 5) == 7:
-            command = 34  # MSP_MODE_RANGES: which switch is ARM / a mode (the «Пульт» never takes those)
+        # msp_runtime.poll_command: MSP_STATUS (ARM) every other question, live values and the controller's settings
+        # (32 BATTERY_CONFIG, 34 MODE_RANGES: which switch is ARM / a mode) in turn.
+        command = poll_command(self._poll_index)
         self._poll_index += 1
         if self._via_agent:
             try:

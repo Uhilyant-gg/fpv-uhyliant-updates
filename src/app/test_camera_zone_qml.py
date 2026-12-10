@@ -1,5 +1,5 @@
 """The zone composed on the camera in the flight screen's side panel (owner, 2026-12-10): the «Зона» tile switches the
-camera's window, its ⚙ opens the same kind of menu as the USB picture's (on/off, zoom, size, corner, swap)."""
+camera's window, its ⚙ opens the same kind of menu as the USB picture's (on/off, zoom, size, corner; no swap)."""
 
 import os
 import subprocess
@@ -26,7 +26,7 @@ def prop(kind, name, notify):
 
 class Zone(QObject):
     changed = Signal()
-    values = {'available': MODE != 'old', 'enabled': True, 'active': True, 'swapped': False, 'zoom': 4.0, 'size': 30,
+    values = {'available': MODE != 'old', 'enabled': True, 'active': True, 'zoom': 4.0, 'size': 30,
               'place': 'br', 'busy': False, 'mode': 'camera', 'showing': True, 'autoZoom': True, 'autoZoomNow': False,
               'info': 'зараз ×4,0 · без втрати чіткості до ×6,7 · процесор камери 7 %',
               'message': {'usb': 'Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті. Вимкніть USB-картинку',
@@ -34,7 +34,6 @@ class Zone(QObject):
     available = prop(bool, 'available', changed)
     enabled = prop(bool, 'enabled', changed)
     active = prop(bool, 'active', changed)
-    swapped = prop(bool, 'swapped', changed)
     zoom = prop(float, 'zoom', changed)
     size = prop(int, 'size', changed)
     place = prop(str, 'place', changed)
@@ -71,10 +70,6 @@ class Zone(QObject):
     @Slot(str)
     def setPlace(self, p):
         calls.append(('place', p))
-
-    @Slot()
-    def swap(self):
-        calls.append('swap')
 
     @Slot()
     def clearTarget(self):
@@ -223,8 +218,8 @@ content = popup.property('contentItem')
 assert find(content, 'zoneEnabled') is None, 'no on/off switch: the tile click does it (owner 2026-12-10)'
 place = find(content, 'zonePlace_tl')
 QMetaObject.invokeMethod(place, 'clicked')
-QMetaObject.invokeMethod(find(content, 'zoneSwap'), 'clicked')
-assert ('place', 'tl') in calls and 'swap' in calls, calls
+assert find(content, 'zoneSwap') is None, 'no «Поміняти місцями» for the zone (owner 2026-12-10)'
+assert ('place', 'tl') in calls, calls
 assert find(content, 'zonePlace_br').property('highlighted')
 auto = find(content, 'zoneAutoZoom')
 assert auto.property('checked'), '«Збільшення: Авто» by default'
