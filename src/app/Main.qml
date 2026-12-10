@@ -1697,6 +1697,7 @@ ApplicationWindow {
                 anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
                 keys: pages.currentIndex === 1 && !w.osdMoving
                 popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+                passThrough: [flightBar.leaveButton]
             }
         }
     }

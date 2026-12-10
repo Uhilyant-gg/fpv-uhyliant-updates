@@ -12,6 +12,20 @@ MouseArea {
  property var popups: []
  // The flight screen is shown and its Esc is free (not while arranging the OSD).
  property bool keys: true
+ // Buttons whose click still goes on after the windows close (the flight bar's «⏏ Вийти»: bench 2026-12-10, with a
+ // side panel's menu open the first click only closed the menu; leaving closes every window anyway).
+ property var passThrough: []
+ function passTarget(x, y) {
+  for (var i = 0; i < passThrough.length; i++) {
+   var b = passThrough[i]
+   if (b === null || b === undefined || !b.visible || !b.enabled)
+    continue
+   var p = root.mapToItem(b, x, y)
+   if (p.x >= 0 && p.y >= 0 && p.x < b.width && p.y < b.height)
+    return b
+  }
+  return null
+ }
  readonly property bool anyOpen: popups.some(function (p) { return p !== null && p.opened })
  // Closes them all; true when there was one. What was typed and not yet saved is saved first (CenterPopup.saveEdits); a window
  // whose typing could not be saved stays open (it says why).
@@ -30,7 +44,12 @@ MouseArea {
  z: 1000
  acceptedButtons: Qt.AllButtons
  // Closed when the button comes up, so the whole click stays here (a release nobody holds would go on to the video).
- onReleased: root.closeAll()
+ onReleased: function (mouse) {
+  var target = mouse.button === Qt.LeftButton ? root.passTarget(mouse.x, mouse.y) : null
+  root.closeAll()
+  if (target !== null)
+   target.clicked()
+ }
  onCanceled: root.closeAll()
  onWheel: function (wheel) { wheel.accepted = true }
  Shortcut {

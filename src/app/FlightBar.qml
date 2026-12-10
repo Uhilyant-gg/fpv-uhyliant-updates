@@ -19,6 +19,8 @@ Rectangle {
  signal hideRequested()
  // «Чистий екран» (H): the bar is shown only while the mouse is at the screen's edge; its ▾ brings the panels back.
  property bool cleanScreen: false
+ // «⏏ Вийти»: Main.qml's flightCatcher lets its click through after closing the open windows (one click leaves).
+ readonly property Item leaveButton: leaveButton
  signal moveToScreenRequested()  // the window to the next display (owner, 2026-12-06), as on the home screen
  property int screenCount: 1
  signal openHotkeys()  // «Гарячі клавіші» (owner 2026-12-11), also F1 / «?»
@@ -484,6 +486,7 @@ Rectangle {
   // «⚠ Втрачено» left the bar for «Підсумок польоту» (owner, 2026-12-08): Main.qml flightSummaryLost.
   // No flight-screen menu (owner, 2026-12-02): everything it held is on the screen; leaving is one button.
   BarButton {
+   id: leaveButton
    objectName: "flightBarLeave"
    readonly property bool sim: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
    text: root.compact ? "⏏" : "⏏ Вийти"
