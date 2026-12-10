@@ -6,7 +6,7 @@ import QtQuick.Layouts
 // green / amber / red / grey with its reason; under it what the station is doing about it; a click on a link
 // unfolds its numbers. No buttons for what the station does by itself (the delay estimate, the DNS ping every
 // 30 s, refreshing the network): only what needs the pilot stays («Дозволити UDP», «Виміряти точно»).
-// Below: the last minute of the link on one time scale.
+// On top: the main thing in one line; below the chain: the last minute in one strip, the outages folded in one line.
 Item {
  Theme { id: theme }
  id: root
@@ -38,6 +38,23 @@ Item {
  // What the silent check at «Почати політ» found on the link (preflight_check.py): the exact cause of a red bar
  // (owner 2026-12-09: the chain was green, the bar said «Краще не летіти» and nothing here said why).
  readonly property var preflightLink: typeof preflightCheck !== "undefined" && preflightCheck !== null ? (preflightCheck.problems, preflightCheck.problemsFor("link")) : []
+ // The last minute in one strip (link_watch: 1 sample a second, so the graphs repaint at most once a second).
+ readonly property bool watchKnown: typeof linkWatch !== "undefined" && linkWatch !== null
+ readonly property var graph: watchKnown ? (linkWatch.graph || ({})) : ({})
+ readonly property bool fixKnown: typeof linkAutoFix !== "undefined" && linkAutoFix !== null
+ readonly property var fixes: fixKnown ? (linkAutoFix.fixes || []) : []
+ property bool outagesOpen: false
+ property bool moreCharts: false
+ // «Обривів: 3 · останній 21:11, 4 с, камера не відповідала» (owner: «щоб не займало багато місця»).
+ readonly property string outageLine: {
+  if (root.outageCount <= 0) return ""
+  var head = "Обривів: " + root.outageCount
+  var o = root.outageList.length ? root.outageList[root.outageList.length - 1] : null
+  if (!o) return head + (root.lastCause ? " · останній: " + root.lastCause : "")
+  var why = o.cause ? o.cause.split(" · ")[0] : (o.side !== "не визначено" ? "бік: " + o.side : "")
+  why = why.length ? why.charAt(0).toLowerCase() + why.slice(1) : ""
+  return head + " · останній " + String(o.time).slice(0, 5) + ", " + o.seconds + " с" + (why ? ", " + why : "")
+ }
  readonly property bool hasHistory: {
   for (var k in root.history) if ((root.history[k] || []).length) return true
   return false
@@ -99,6 +116,63 @@ Item {
   }
  }
 
+ // One value of the last minute: its name, a sparkline coloured by the chain's thresholds (lost seconds in red),
+ // the current number big beside it and the time it last got worse.
+ component Spark: RowLayout {
+  id: spark
+  property string title: ""
+  property string unit: ""
+  property int digits: 0
+  property real scale: 1
+  property var info: ({})   // {values, levels, now, level, worseAt}
+  property var lost: []
+  property real floor: 1
+  property real warnAt: -1
+  property real badAt: -1
+  readonly property color tone: info.level === "bad" ? theme.bad : (info.level === "warn" ? theme.warn : (info.level === "ok" ? theme.ok : theme.accent))
+  readonly property string current: info.now === null || info.now === undefined ? "—" : root.num(info.now / scale, digits) + unit
+  Layout.fillWidth: true
+  spacing: 8
+  Text { text: spark.title; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 64 }
+  Canvas {
+   id: sparkCanvas
+   Layout.fillWidth: true
+   Layout.preferredHeight: 26
+   property var d: spark.info
+   onDChanged: requestPaint()
+   onWidthChanged: requestPaint()
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    ctx.fillStyle = theme.surface2; ctx.fillRect(0, 0, width, height)
+    var vals = (d && d.values) || [], levels = (d && d.levels) || [], lostMarks = spark.lost || []
+    var top = spark.floor
+    for (var i = 0; i < vals.length; i++) if (vals[i] !== null && vals[i] !== undefined) top = Math.max(top, vals[i])
+    function y(v) { return height - 2 - (height - 4) * Math.min(v, top) / top }
+    // The amber / red zones, faint: where the line enters them is where it got worse.
+    if (spark.warnAt > 0 && spark.warnAt < top) { ctx.globalAlpha = 0.14; ctx.fillStyle = theme.warn; ctx.fillRect(0, 0, width, y(spark.warnAt)); ctx.globalAlpha = 1 }
+    if (spark.badAt > 0 && spark.badAt < top) { ctx.globalAlpha = 0.16; ctx.fillStyle = theme.bad; ctx.fillRect(0, 0, width, y(spark.badAt)); ctx.globalAlpha = 1 }
+    var step = width / 59, start = 60 - vals.length
+    ctx.globalAlpha = 0.45; ctx.fillStyle = theme.bad
+    for (i = 0; i < lostMarks.length; i++) if (lostMarks[i]) ctx.fillRect((60 - lostMarks.length + i) * step - step / 2, 0, step, height)
+    ctx.globalAlpha = 1
+    ctx.lineWidth = 2
+    for (i = 1; i < vals.length; i++) {
+     if (vals[i] === null || vals[i] === undefined || vals[i - 1] === null || vals[i - 1] === undefined) continue
+     var lv = levels[i] || ""
+     ctx.strokeStyle = lv === "bad" ? theme.bad : (lv === "warn" ? theme.warn : (lv === "ok" ? theme.ok : theme.accent))
+     ctx.beginPath(); ctx.moveTo((start + i - 1) * step, y(vals[i - 1])); ctx.lineTo((start + i) * step, y(vals[i])); ctx.stroke()
+    }
+   }
+  }
+  ColumnLayout {
+   spacing: 0
+   Layout.preferredWidth: 92
+   Text { objectName: "sparkNow"; text: spark.current; color: spark.tone; font.pixelSize: 17; font.bold: true; font.family: theme.mono; Layout.alignment: Qt.AlignRight }
+   Text { visible: !!spark.info.worseAt; text: "гірше з " + (spark.info.worseAt || ""); color: spark.tone; font.pixelSize: 11; Layout.alignment: Qt.AlignRight }
+  }
+ }
+
  ScrollView {
   id: scroll
   anchors.fill: parent
@@ -111,6 +185,39 @@ Item {
     Layout.fillWidth: true
     Text { text: "Зв’язок"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
     Button { objectName: "closeConnection"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
+   }
+   // The main thing in one line: what is wrong + what the station does or what to do (owner 2026-12-10, point 1).
+   Rectangle {
+    objectName: "connectionHeadline"
+    readonly property string text: check.headline.text
+    readonly property string level: check.headline.level
+    Layout.fillWidth: true
+    implicitHeight: headCol.implicitHeight + 16
+    radius: 8
+    color: level === "bad" ? theme.badTint : (level === "warn" ? theme.warnTint : (level === "ok" ? theme.okTint : theme.unknownTint))
+    border.color: check.color(level, theme)
+    ColumnLayout {
+     id: headCol
+     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
+     spacing: 3
+     RowLayout {
+      Layout.fillWidth: true
+      spacing: 8
+      Rectangle { width: 12; height: 12; radius: 6; color: check.color(parent.parent.parent.level, theme); Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
+      Text { text: check.headline.text; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
+     // What the station fixed by itself (link_autofix), the last three, newest first.
+     Repeater {
+      model: root.fixes.slice(-3).reverse()
+      Text { objectName: "connectionFix"; text: "✓ виправлено о " + String(modelData.time).slice(0, 5) + ": " + modelData.text; color: theme.ok; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
+     Text {
+      objectName: "connectionAdminNotice"
+      visible: root.fixKnown && linkAutoFix.notice !== ""
+      text: root.fixKnown ? linkAutoFix.notice : ""
+      color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+    }
    }
    // The chain: one box per link, an arrow between them; the broken one names its reason.
    RowLayout {
@@ -154,7 +261,7 @@ Item {
         }
        }
        TapHandler { onTapped: root.openKey = root.openKey === modelData.key ? "" : modelData.key }
-       HoverHint { text: "Натисніть — цифри цієї ланки." }
+       HoverHint { text: check.hintFor(modelData.key) }
       }
      }
     }
@@ -250,16 +357,29 @@ Item {
      }
     }
    }
-   // Every outage of this flight (newest first); only when there was one.
+   // The last minute in one strip: loss, delay, bitrate — big numbers, colours by the chain's thresholds.
+   ColumnLayout {
+    objectName: "connectionGraph"
+    visible: !check.setup && root.watchKnown && (root.graph.at || []).length > 0
+    Layout.fillWidth: true
+    spacing: 4
+    Text { text: "Остання хвилина (найновіше справа; червоні смуги — відео не було)"; color: theme.textDim; font.pixelSize: 11 }
+    Spark { objectName: "sparkLoss"; title: "Втрати"; unit: " %"; digits: 1; info: root.graph.loss || ({}); lost: root.graph.lost || []; floor: 4; warnAt: 3; badAt: 10 }
+    Spark { objectName: "sparkDelay"; title: "Затримка"; unit: " мс"; info: root.graph.delay || ({}); lost: root.graph.lost || []; floor: 200; warnAt: 150; badAt: 300 }
+    Spark { objectName: "sparkBitrate"; title: "Бітрейт"; unit: " Мб/с"; digits: 1; scale: 1000; info: root.graph.kbps || ({}); lost: root.graph.lost || []; floor: 1000 }
+   }
+   // This flight's outages: one line, unfolds to the list (newest first).
    Text {
     objectName: "connectionSummary"
     visible: root.outageCount > 0 && !check.setup
-    text: "Обривів за політ: " + root.outageCount + (root.outageList.length === 0 && root.lastCause ? " · останній: " + root.lastCause : "")
-    color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+    text: root.outageLine + (root.outageList.length > 0 ? (root.outagesOpen ? "  ▾" : "  ▸") : "")
+    color: theme.text; font.pixelSize: 13; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+    TapHandler { enabled: root.outageList.length > 0; onTapped: root.outagesOpen = !root.outagesOpen }
+    HoverHint { text: "Натисніть — усі обриви цього польоту: час, тривалість, причина." }
    }
    ColumnLayout {
     objectName: "connectionOutages"
-    visible: root.outageList.length > 0 && !check.setup
+    visible: root.outagesOpen && root.outageList.length > 0 && !check.setup
     Layout.fillWidth: true
     spacing: 2
     Repeater {
@@ -270,8 +390,7 @@ Item {
       spacing: 8
       Text { text: o.time; color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 } }
       Text { text: o.seconds + " с"; color: theme.text; font.pixelSize: 12; Layout.preferredWidth: 40 }
-      Text { text: o.side; color: o.side === "не визначено" ? theme.textDim : theme.warn; font.pixelSize: 12; font.bold: true; Layout.preferredWidth: 110 }
-      Text { text: o.cause; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      Text { text: o.cause || ("бік: " + o.side); color: o.cause ? theme.text : theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
     }
     Text {
@@ -298,12 +417,18 @@ Item {
      }
     }
    }
+   Text {
+    objectName: "connectionMoreCharts"
+    visible: root.hasHistory
+    text: (root.moreCharts ? "▾ " : "▸ ") + "Більше графіків: пінг, кадри, нерівність" + (root.starlink ? ", Starlink" : "")
+    color: theme.textDim; font.pixelSize: 12
+    TapHandler { onTapped: root.moreCharts = !root.moreCharts }
+   }
    ColumnLayout {
    objectName: "connectionCharts"
-   visible: root.hasHistory
+   visible: root.hasHistory && root.moreCharts
    Layout.fillWidth: true
    spacing: 10
-   Text { Layout.topMargin: 6; text: "Остання хвилина, найновіше справа."; color: theme.textDim; font.pixelSize: 12 }
    Chart {
     objectName: "chartPing"
     title: "Пінг: до дрона (зелений) і до сервера групи (синій), мс"
@@ -319,32 +444,11 @@ Item {
     series: [{values: root.history.fps || [], color: theme.ok}, {values: root.history.fps2 || [], color: theme.accent}, {values: root.history.fps3 || [], color: theme.warn}]
    }
    Chart {
-    objectName: "chartLoss"
-    title: "Втрати пакетів, %"
-    current: root.num(root.last("loss"), 1) + "%"
-    floor: 5
-    series: [{values: root.history.loss || [], color: theme.bad}]
-   }
-   Chart {
     objectName: "chartJitter"
     title: "Нерівність доставки, мс"
     current: root.num(root.last("jitter")) + " мс"
     floor: 30
     series: [{values: root.history.jitter || [], color: theme.warn}]
-   }
-   Chart {
-    objectName: "chartBitrate"
-    title: "Бітрейт: реальний (зелений) і заданий (сірий), Мбіт/с"
-    current: root.num(root.last("kbps") / 1000, 1) + " / " + root.num(root.last("setKbps") / 1000, 1)
-    floor: 2000
-    series: [{values: root.history.setKbps || [], color: theme.textFaint}, {values: root.history.kbps || [], color: theme.ok}]
-   }
-   Chart {
-    objectName: "chartScreen"
-    title: "Затримка від камери до екрана (оцінка), мс"
-    current: root.num(root.last("screen")) + " мс"
-    floor: 150
-    series: [{values: root.history.screen || [], color: theme.accent}]
    }
    Chart {
     objectName: "chartStarlink"

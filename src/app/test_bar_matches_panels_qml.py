@@ -53,7 +53,7 @@ red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'gre
 
 # Everything the panel shows is fine: the bar says so.
 assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
-assert child(hw, 'hardwareSummary').property('text').startswith('Усе працює')
+assert child(hw, 'hardwareTopText').property('text') == '✓ Готово до польоту'
 assert dot('hardwareCamera') == green
 # Who decodes the video (owner, 2026-12-06): the video card or the processor, on the camera's line.
 hw.setProperty('decoder', 'gpu')
@@ -88,7 +88,7 @@ app.processEvents()
 emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {}}, healthText='ще не перевірено')
 assert dot('hardwareCameraHealth') == grey
 assert block.property('level') == 'unknown' and block.property('value') == 'ще перевіряю', block.property('value')
-assert 'ще не все перевірено' in child(hw, 'hardwareSummary').property('text')
+assert 'Ще не все перевірено' in child(hw, 'hardwareSummary').property('text')
 emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}})
 assert block.property('level') == 'ready'
 
