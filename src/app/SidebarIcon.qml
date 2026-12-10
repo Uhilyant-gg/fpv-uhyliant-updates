@@ -205,6 +205,15 @@ Canvas {
    ctx.beginPath(); ctx.arc(0.68 * s, 0.61 * s, 0.09 * s, 0, Math.PI * 2); ctx.stroke()
    ctx.beginPath(); ctx.moveTo(0.68 * s, 0.47 * s); ctx.lineTo(0.68 * s, 0.75 * s); ctx.moveTo(0.53 * s, 0.61 * s); ctx.lineTo(0.83 * s, 0.61 * s); ctx.stroke()
    ctx.restore()
+  } else if (kind === "target") {
+   // Target capture (owner 2026-12-11): the held target's four corner marks round a dot.
+   var c = [[0.14, 0.14, 1, 1], [0.86, 0.14, -1, 1], [0.14, 0.86, 1, -1], [0.86, 0.86, -1, -1]]
+   for (var k = 0; k < 4; k++) {
+    ctx.beginPath()
+    ctx.moveTo(c[k][0] * s, (c[k][1] + c[k][3] * 0.22) * s); ctx.lineTo(c[k][0] * s, c[k][1] * s)
+    ctx.lineTo((c[k][0] + c[k][2] * 0.22) * s, c[k][1] * s); ctx.stroke()
+   }
+   ctx.beginPath(); ctx.arc(0.5 * s, 0.5 * s, 0.08 * s, 0, Math.PI * 2); ctx.fill()
   }
  }
 }

@@ -2,6 +2,7 @@ import QtQuick
 
 // The flight screen's zone keys (owner 2026-12-10). `active`: the flight screen, not while arranging the OSD.
 // Z switches the zone on/off, like the «Зона» tile (an image without the zone has nothing to switch).
+// T switches target capture on/off, like the «Захват цілі» tile (owner 2026-12-11).
 // Esc is the flight screen's ONE Esc (two enabled Esc shortcuts both do nothing): the zone's target first (its window
 // closes at once, also while it is searched for), else `escaped` (Main.qml: a full-screen window back, then the video).
 Item {
@@ -14,6 +15,13 @@ Item {
   sequence: "Z"
   enabled: root.active && root.model !== null && root.model.available === true
   onActivated: root.model.toggle()
+ }
+ readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
+ Shortcut {
+  objectName: "targetKeyT"
+  sequence: "T"
+  enabled: root.active && root.look !== null
+  onActivated: root.look.toggle()
  }
  Shortcut {
   objectName: "flightEsc"

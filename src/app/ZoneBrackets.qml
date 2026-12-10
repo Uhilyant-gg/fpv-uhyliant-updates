@@ -1,9 +1,10 @@
 import QtQuick
 
 // The held target on the main video (owner 2026-12-11: «малозамітна і не мішає обзору», «розмір рамки не великий»):
-// four short thin corner marks, no rectangle, nothing in the middle, semi-transparent with a faint dark edge (readable on
-// bright and dark ground). A FIXED size, never the object's: the square a 1 × 1 m box makes 40 m away through the lens
-// (lensHfovDeg; ≈0.72 % of the picture's width at 120°, ≈14 px of a 1920 px wide video), never under minSide px; the
+// four short thin corner marks by default (or the pilot's shape: TargetMark), semi-transparent with a faint dark edge
+// (readable on bright and dark ground). A FIXED size, never the object's: the square an N-metre box (1 m by default)
+// makes 40 m away through the lens (lensHfovDeg; 1 m ≈ 0.72 % of the picture's width at 120°, ≈14 px of a 1920 px wide
+// video), never under minSide px; the
 // main video's own wheel zoom enlarges it with the picture. Its middle is the target (zoneTracker.shown's middle, set by
 // camera_zone). Green = held; amber = lost: «шукаю…» inside the frame, «ціль за кадром» out of it, a small label beside
 // it (never on it). Put it over the video item (a sibling, never inside a layered video: the layer's zoom would cut
@@ -21,8 +22,12 @@ Item {
  property color colour: "#9cf0b4"
  property color lostColour: "#ffb84d"
  // The lens the station assumes (as the OSD's horizon and the landing area: 120°) and the object it sizes the box for.
+ // The pilot's look (targetLook, the «Захват цілі» ⚙, owner 2026-12-11): shape, size as «N m at 40 m», opacity.
+ readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
+ property string shape: look ? look.shape : "corners"
+ property real markOpacity: look ? look.opacity / 100 : 0.6
  property real lensHfovDeg: 120
- property real objectMetres: 1.0
+ property real objectMetres: look ? look.metres : 1.0
  property real distanceMetres: 40.0
  property real minSide: 12
  readonly property real sideFraction: objectMetres / 2 / distanceMetres / Math.tan(lensHfovDeg * Math.PI / 360)
@@ -60,41 +65,15 @@ Item {
   }
   return Qt.rect(cx - side / 2, cy - side / 2, side, side)
  }
- readonly property real arm: Math.max(4, side * 0.15)
- readonly property real thick: 1.5
  readonly property color tint: root.lost ? root.lostColour : root.colour
 
- Repeater {
-  model: 4
-  Item {
-   objectName: "zoneBracket" + index
-   readonly property bool atRight: index === 1 || index === 3
-   readonly property bool atBottom: index >= 2
-   x: atRight ? root.box.x + root.box.width - root.arm : root.box.x
-   y: atBottom ? root.box.y + root.box.height - root.arm : root.box.y
-   width: root.arm; height: root.arm
-   opacity: 0.6
-   Rectangle { // along: a faint dark edge under the mark
-    x: -0.5; width: root.arm + 1; height: root.thick + 1
-    y: (parent.atBottom ? root.arm - root.thick : 0) - 0.5
-    color: "#66000000"
-   }
-   Rectangle { // across
-    y: -0.5; height: root.arm + 1; width: root.thick + 1
-    x: (parent.atRight ? root.arm - root.thick : 0) - 0.5
-    color: "#66000000"
-   }
-   Rectangle {
-    x: 0; width: root.arm; height: root.thick
-    y: parent.atBottom ? root.arm - root.thick : 0
-    color: root.tint
-   }
-   Rectangle {
-    y: 0; height: root.arm; width: root.thick
-    x: parent.atRight ? root.arm - root.thick : 0
-    color: root.tint
-   }
-  }
+ TargetMark {
+  objectName: "zoneMark"
+  x: root.box.x; y: root.box.y
+  side: root.box.width
+  shape: root.shape
+  tint: root.tint
+  markOpacity: root.markOpacity
  }
  // Lost: a small label beside the box (never over it), kept inside the picture.
  Text {

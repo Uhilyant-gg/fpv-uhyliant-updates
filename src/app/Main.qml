@@ -764,7 +764,7 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
-    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10).
+    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10); T target capture (2026-12-11).
     ZoneKeys {
         active: pages.currentIndex === 1 && !w.osdMoving && !w.flightPopupOpen
         onEscaped: w.escapeFlight()
@@ -1351,8 +1351,9 @@ ApplicationWindow {
                         objectName: "mainVideoZoom"
                         enabled: !w.setupMode
                         // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
-                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged.
-                        pickEnabled: !videoOut.box && !w.osdMoving
+                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
+                        // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
+                        pickEnabled: !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
                                 cameraZone.aim(fx, fy);
