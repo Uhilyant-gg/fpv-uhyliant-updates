@@ -101,7 +101,6 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert states(add) == {
         "check": "ok",
         "flash": "ask",
-        "claim": "wait",
         "prepare": "wait",
         "video": "wait",
         "home": "wait",
@@ -109,7 +108,8 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert reflash.started == [], "nothing is wiped before the answer"
     add.confirm()
     assert add.phase == "flash" and reflash.started == ["c1"] and not reflash.keep
-    assert "Передаю" in add.text
+    assert add.text == "" and states(add)["send"] == "work", "the step itself says it, with its bar"
+    assert [x["key"] for x in add.steps] == ["check", "send", "write", "reboot", "prepare", "video", "home"]
     reflash.finish(state="done", text="Камеру прошито")
     assert add.phase == "reboot" and devices.items[0]["onboardingState"] == "adding"
     # The camera is away while it writes the firmware: tried again until it answers.
@@ -122,7 +122,7 @@ def test_untrusted_camera_one_question_then_flash_prepare_video_home():
     assert add.phase == "video"
     devices.prepared()
     assert add.phase == "done" and add.text.startswith("✓")
-    assert set(states(add).values()) == {"ok", "skip"} and states(add)["claim"] == "skip", "an old firmware: no setup"
+    assert set(states(add).values()) == {"ok"} and "claim" not in states(add), "an old firmware: no setup step"
 
 
 def test_trusted_camera_is_never_flashed_or_asked():
@@ -211,7 +211,7 @@ def test_a_failure_says_why_and_offers_one_action():
     add.confirm()
     reflash.finish(state="failed", text="Камера відмовилась записати прошивку")
     assert add.phase == "failed" and add.action == "retry" and add.actionText == "Спробувати ще раз"
-    assert "відмовилась" in add.text and states(add)["flash"] == "fail"
+    assert "відмовилась" in add.text and states(add)["send"] == "fail"
     add.act()
     assert reflash.started == ["c1", "c1"]
 
@@ -366,7 +366,7 @@ def test_after_the_flash_the_camera_waits_for_setup_and_its_token_proves_it():
     add.confirm()
     reflash.finish(state="done")
     prepare.say("c1", "needs-claim")
-    assert add.phase == "claim" and states(add)["flash"] == "ok" and states(add)["claim"] == "ask"
+    assert add.phase == "claim" and states(add)["reboot"] == "ok" and states(add)["claim"] == "ask"
     setup["192.168.1.10"] = False
     read["192.168.1.10"] = {"state": "ok", "token": "00112233aabbccdd"}
     add.tick()
@@ -605,12 +605,20 @@ def test_update_steps_have_no_first_setup_and_the_write_shows_the_cameras_step()
     assert "claim" not in states(add), "an update keeps the settings: no first setup step"
     add.confirm()
     reflash.finish(
-        state="working", text="Записую прошивку у флеш-пам’ять", percent=40, detail="Written: 40% (3 of 8 MB)"
+        state="working",
+        step="write",
+        text="Записую прошивку у флеш-пам’ять",
+        percent=40,
+        detail="Written: 40% (3 of 8 MB)",
     )
-    assert add.text == "Записую прошивку у флеш-пам’ять" and add.percent == 40
-    assert add.detail == "Written: 40% (3 of 8 MB)"
-    reflash.finish(state="working", text="Камера зупиняє відео", detail="Stop services")
-    assert add.percent == -1, "no percent: a spinner"
+    step = next(x for x in add.steps if x["state"] == "work")
+    assert step["key"] == "write" and step["title"] == "Записую прошивку…" and step["sub"] == ""
+    assert add.text == "" and add.detail == "", "never the camera's own (English) lines"
+    reflash.finish(state="working", step="write", text="Камера записує прошивку з пам’яті", detail="SSH, the WebUI…")
+    step = next(x for x in add.steps if x["state"] == "work")
+    assert step["sub"] == "Камера записує прошивку з пам’яті" and add.detail == ""
+    assert add.powerWarning and add.powerText == "⚠ Не вимикайте живлення камери"
+    assert add.closeNote.startswith("Вікно можна закрити: оновлення продовжиться")
 
 
 def test_after_the_flash_the_seconds_go_on_then_found_then_checked():
@@ -620,16 +628,17 @@ def test_after_the_flash_the_seconds_go_on_then_found_then_checked():
     now[0] = 10.0
     reflash.finish(state="done", text="Камеру прошито")
     now[0] = 35.0
-    assert add.phase == "reboot" and add.text == "Камера записує прошивку й перезапускається · 25 с"
-    assert "1–4 хв" in add.detail and add.percent == -1
+    assert add.phase == "reboot" and add.text == "" and add.detail == "", "the reboot's own step says it"
+    step = next(x for x in add.steps if x["state"] == "work")
+    assert step["key"] == "reboot" and 0 < step["bar"] < 1 and step["left"].startswith("~")
     now[0] = 10.0 + camera_add.REFIND_AFTER_S + 5
-    assert add.text == "Камера записує прошивку й перезапускається · 45 с", "still within the usual time: no alarm"
+    assert add.text == "", "still within the usual time: no alarm"
     now[0] = 10.0 + camera_add.REBOOT_EXPECT_S + 5
     assert add.text.startswith(
         f"Камера ще не відповідає за адресою 192.168.1.10 · {int(camera_add.REBOOT_EXPECT_S) + 5} с"
     )
     prepare.progress.emit("c1", "checked")
-    assert add.phase == "prepare" and add.text.startswith("Перевіряю прошивку Uhiles v0.2.1 і готую камеру")
+    assert add.phase == "prepare" and add.text == ""
     assert add.detail == "Камеру знайдено за адресою 192.168.1.10"
 
 
@@ -650,7 +659,7 @@ def test_the_camera_looked_for_elsewhere_says_so_and_where_it_was_found():
     add._looking = True
     now[0] = camera_add.REFIND_AFTER_S + 1
     # Looked for quietly while the camera usually still writes and boots (owner's camera, 2026-12-10: ~4 min).
-    assert add.text.startswith("Камера записує прошивку й перезапускається") and "Шукаю" not in add.detail
+    assert add.text == "" and "Шукаю" not in add.detail
     now[0] = camera_add.REBOOT_EXPECT_S + 1
     assert add.text.startswith("Камера ще не відповідає за адресою 192.168.1.10")
     assert "Шукаю її в мережах цього ПК" in add.detail and "ssc30kq-imx335.local" in add.detail
