@@ -1305,6 +1305,14 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
     with shell(host, *login) as session:
         _, scanner = session.run(cmdlines)
     t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
+    # The next steps start from a camera without the station's agent (as after a boot before 2.1.7): an agent that
+    # answers on the LAN tells the WireGuard hub the camera is there (10g looks for it through the rendezvous).
+    import camera_journal
+
+    agent._stop_sending()
+    with shell(host, *login) as session:
+        session.run(camera_agent.STOP)
+    t.wait(lambda: not camera_journal.device_agent_alive(DEVICE_ID), camera_journal.AGENT_FRESH_S + 3, 0.3)
 
 
 def run_ours_ircut(t, host, shell, login):

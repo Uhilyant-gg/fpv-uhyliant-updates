@@ -242,3 +242,43 @@ def test_a_firmware_without_any_of_it_says_so(tmp_path):
     pic, camera = make(tmp_path, Old())
     pic.watch("cam")
     assert pic.stateFor("cam")["reason"] == "Прошивка камери не має цих налаштувань: оновіть Uhiles."
+
+
+def test_what_the_camera_could_not_answer_is_read_again_and_again_when_its_agent_comes_back(tmp_path):
+    """2.1.5 on the owner's drone: read while the agent was missing / starting, «Картинка» showed only the shutter and
+    anti-flicker and never read again."""
+    pic, camera = make(tmp_path)
+    picture_silent = {"on": True}
+    plain = camera.encoder_json
+
+    def busy_picture(host, path):
+        if path.startswith("/api/v1/picture") and picture_silent["on"]:
+            camera.calls.append(path)
+            return None  # the bridge did not answer this one (camera still starting)
+        return plain(host, path)
+
+    camera.encoder_json = busy_picture
+    pic.watch("cam")
+    pic.unwatch()  # the window closed: only the agent's return or a partial read brings a look now
+    assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"]
+    picture_silent["on"] = False
+    pic.tick()
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS), "a part that did not answer is asked again"
+    camera.calls.clear()
+    pic.tick()
+    assert camera.calls == [], "a whole read is not repeated"
+
+    # The image's uh_picture answered 404 right after a power-on; then the agent went away and came back.
+    camera.picture = False
+    pic.forget("cam")
+    pic.watch("cam")
+    pic.unwatch()
+    assert pic.stateFor("cam")["keys"] == ["flicker", "shutter"]
+    camera.ours = False
+    pic.tick()
+    camera.picture = True
+    camera.ours = True
+    camera.calls.clear()
+    pic.tick()
+    assert "/api/v1/picture" in camera.calls, "the agent came back: a 404 of before is asked again"
+    assert pic.stateFor("cam")["keys"] == list(cp.KEYS)

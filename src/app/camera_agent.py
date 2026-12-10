@@ -915,6 +915,11 @@ class CameraAgent(QObject):
         """The agent's report only for the camera it runs on (the flight recorder): {} for any other."""
         return self._report() if device_id and device_id == self._device else {}
 
+    def coming_for(self, device_id) -> bool:
+        """The station keeps (or is putting) its agent on this camera: fc_link waits for it instead of an SSH reader
+        on the camera's UART (2.1.5: the reader opened /dev/ttyS3 for 6 s at «Почати політ» while the agent started)."""
+        return bool(device_id) and self._ensure_timer.isActive() and self._has_agent(device_id)
+
     @Slot(str, bool, "QVariantMap", result=str)
     def healthFor(self, device_id, online, video):
         """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
@@ -1200,11 +1205,20 @@ class CameraAgent(QObject):
         self._run(work)
 
     def _ensure(self):
-        """Every few seconds: the connected camera has our agent answering; start it (status only) if not."""
-        if self._busy or self._enabled:
+        """Every few seconds, on the ground and in flight: the connected camera has our agent answering; start it (status
+        only) if not."""
+        if self._busy:
             return
         device = getattr(self._devices, "activeId", "") or ""
         if not device or time.monotonic() < self._next_try:
+            return
+        if self._enabled:
+            # The controls are on and the agent went silent (the camera rebooted in flight: nothing runs there now).
+            # Started again with the controls the pilot turned on; an agent still running there is never touched
+            # (kill=False: it may be steering the drone and only the link is down).
+            heard = max(self._status_at, self._started_at)
+            if self._session and device == self._device and time.monotonic() - heard >= SILENT_S:
+                self._install(None, control=True, kill=False)
             return
         if not self._has_agent(device):
             return  # no build to put there, and only our firmware has the agent already

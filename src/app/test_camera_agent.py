@@ -2326,3 +2326,34 @@ def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
         == "Керування не ввімкнулось: процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
     )
     assert agent.blockReason.startswith("Порт польотника ще не налаштовано: процесор камери зайнятий")
+
+
+def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_never_a_steering_one_replaced(
+    tmp_path,
+):
+    """2.1.5: the station looked for its agent only at «Почати політ», and never while the controls were on: a camera
+    that rebooted in flight stayed black (no agent: no full frame asked, no controls) until the pilot left and started
+    again. The 5-s look runs in flight too; with the controls on an absent agent is started again with them, a running
+    one (maybe steering, only the link was down) is never touched."""
+    agent, shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._ensure()
+    agent._status, agent._status_at = {"switchable": True, "uptimeS": 900}, time.monotonic()
+    agent.setEnabled(True)
+    assert agent.enabled
+    telemetry.telemetry = {"armed": True}  # flying
+    long_ago = time.monotonic() - ca.SILENT_S - 1
+    agent._status_at = agent._started_at = long_ago  # the camera rebooted: no answer
+    shell.ran.clear()
+    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.AGENT_PIDS else (0, ""))[1]
+    files = dict(shell.files)
+    agent._ensure()
+    assert shell.ran == [ca.AGENT_PIDS] and shell.files == files, "an agent still running there is left alone"
+    assert agent.enabled
+    agent._next_try = 0.0
+    agent._status_at = agent._started_at = long_ago
+    shell.ran.clear()
+    shell.run = lambda command: (shell.ran.append(command), (0, ""))[1]  # nothing runs on the rebooted camera
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran) and not any(ca.KILL_AGENTS == c for c in shell.ran)
+    assert "control=1" in shell.files[ca.CONF][0].decode(), "started again with the controls the pilot turned on"
+    assert agent.enabled and agent._session
