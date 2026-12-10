@@ -19,6 +19,7 @@ IDLE_OBSERVE_INTERVAL_MS = 5000
 
 _SUMMARIES = {
     "controller-observed-inputs-and-restored": "Пульт підключено, налаштування відновлено.",
+    "controller-script-ready": "Пульт підключено через наш скрипт: станція бачить усі канали.",
     "controller-profile-unavailable": "Пульт підключено. Налаштуйте його один раз — далі він відновлюватиметься сам.",
     "controller-not-observed": "Пульт не знайдено. Підключіть його кабелем USB і виберіть на пульті «USB Serial (VCP)» (див. «Інструкції» → «Пульт»).",
     "controller-input-unavailable": "Пульт видно, але він не передає сигнали стіків. Увімкніть режим джойстика на пульті.",

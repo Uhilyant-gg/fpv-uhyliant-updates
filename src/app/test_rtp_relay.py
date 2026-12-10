@@ -467,6 +467,57 @@ def test_after_damage_the_camera_is_asked_again_until_a_full_frame_comes():
     assert FREEZE_MAX_S < KEY_ASK_MAX_S
 
 
+def test_the_wave_learnt_after_the_first_connection_never_shows_the_grey_haze():
+    """«Тести 2.1.13» item 10: at the first connection the player opened before the station knew the camera's intra
+    refresh; when it learnt it (≈9 s) the decoder began to hand out «corrupt» P-frames over nothing and the gate did
+    not hold them: a grey haze for ≈1 s. Now the screen waits for the full frame from the moment the wave is known."""
+    from rtp_relay import JOIN_MAX_S, FrameGate
+
+    gate, seq, ts = FrameGate(clock=lambda: 0.0), 0, 0
+    gate.join(0.0)  # the player opened (refresh unknown yet: the decoder drops what comes before a full frame)
+    now = 0.0
+    for n in range(1, 30 * 6):  # 6 s of P-frames, the full frame asked for never came
+        seq, ts, now = seq + 4, ts + 3000, n / 30
+        feed_frame(gate, frame(seq, ts), now)
+    assert not gate.frozen
+    gate.set_refresh(12, now)  # camera_refresh: the agent told the wave → the decoder may show corrupt frames now
+    assert gate.frozen and gate.wants_key
+    asked = False
+    for n in range(1, 20):
+        seq, ts = seq + 4, ts + 3000
+        _, hidden = feed_frame(gate, frame(seq, ts), now + n / 30)
+        asked = asked or hidden
+        assert gate.hides(ts), f"P-frame {n} after the wave became known is never shown (the haze)"
+    assert asked, "the camera is asked for the full frame at once"
+    seq, ts = seq + 4, ts + 3000
+    feed_frame(gate, frame(seq, ts, key=True), now + 0.7)
+    assert not gate.frozen and not gate.hides(ts), "the first frame shown is the whole full frame"
+    # Never stuck: no full frame at all → the wave's pictures after JOIN_MAX_S.
+    stuck = FrameGate(clock=lambda: 0.0)
+    stuck.join(0.0)
+    stuck.set_refresh(12, 5.0)
+    seq, ts, t = 0, 0, 5.0
+    while t < 5.0 + JOIN_MAX_S + 0.2:
+        seq, ts, t = seq + 4, ts + 3000, t + 1 / 30
+        feed_frame(stuck, frame(seq, ts), t)
+    assert not stuck.frozen
+
+
+def test_a_wave_learnt_after_a_clean_full_frame_holds_nothing():
+    from rtp_relay import FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    gate.join(0.0)
+    feed_frame(gate, frame(0, 0, key=True), 0.5)
+    feed_frame(gate, frame(4, 3000), 0.55)
+    gate.set_refresh(12, 0.6)
+    assert not gate.frozen
+    got, hidden = feed_frame(gate, frame(8, 6000), 0.65)
+    assert len(got) == 4 and not hidden and not gate.hides(6000)
+    gate.set_refresh(10, 0.7)  # the wave's length changed: nothing to wait for
+    assert not gate.frozen
+
+
 def test_with_intra_refresh_a_full_frame_asked_for_ends_the_wait_at_once():
     gate, seq, ts = healing_gate(wave=30), 0, 0
     feed_frame(gate, frame(seq, ts, key=True), 0.0)

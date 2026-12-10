@@ -317,6 +317,7 @@ class FrameGate:
         self._key_asked = None
         self._held = collections.deque()
         self._held_set = set()
+        self._clean = False  # a whole key frame reached the decoder since it opened (join) or the stream began
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
         self._reset_window()
 
@@ -376,9 +377,26 @@ class FrameGate:
         and shows the decoder's pictures only when none came in JOIN_MAX_S: never stuck."""
         self._join_until = now + JOIN_MAX_S
         self._key_wanted, self._key_asked = now, None
+        self._clean = False
         if self.refresh_frames and self.frozen_since is None:
             self.frozen_since = now
             self.counts["freezes"] += 1
+
+    def set_refresh(self, frames, now):
+        """The camera's intra refresh became known (camera_refresh asks the agent, often seconds after the player
+        opened). The player then lets the decoder hand out «corrupt» frames: while no whole key frame reached it since
+        it opened, those are the grey haze of P-frames over nothing («Тести 2.1.13» item 10, ≈1 s at the first
+        connection). So the screen waits for the full frame from now, as at a join (≤ JOIN_MAX_S, asked at once)."""
+        frames = frames if frames and frames > 0 else None
+        was, self.refresh_frames = self.refresh_frames, frames
+        if frames and not was and not self._clean:
+            self._join_until = now + JOIN_MAX_S
+            if self._key_wanted is None:
+                self._key_wanted = now
+            self._key_asked = None
+            if self.frozen_since is None:
+                self.frozen_since = now
+                self.counts["freezes"] += 1
 
     @property
     def joining(self) -> bool:
@@ -393,6 +411,7 @@ class FrameGate:
         """True when the camera should be asked (again) for a key frame now."""
         if key and not bad:
             self._key_wanted = self._key_asked = self._join_until = None
+            self._clean = True
             return False
         if self._join_until is not None and now > self._join_until:
             self._join_until = None
@@ -743,7 +762,7 @@ class RtpRelay:
         """The camera's intra refresh: frames one wave takes (None/0: it sends full frames, the old way)."""
         frames = int(frames) if frames else None
         with self._lock:
-            self._gate.refresh_frames = frames if frames and frames > 0 else None
+            self._gate.set_refresh(frames, self._clock())
 
     @property
     def refresh_frames(self):
