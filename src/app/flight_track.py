@@ -62,6 +62,10 @@ class FlightTrackRuntime(QObject):
         self._heading = 0.0
         self._seen_at = None
         self._home = None
+        # () -> (lat, lon) or None: the position without the flight controller's GPS (gps_source.fallback: Starlink).
+        # Its first point is the take-off point when the controller gives no home.
+        self.fallback = lambda: None
+        self._home_from_fallback = False
         self._active = False
         self._heading_check = HeadingCheck()
         self._timer = QTimer(self)
@@ -85,6 +89,7 @@ class FlightTrackRuntime(QObject):
     @Slot()
     def clear(self):
         self._points, self._last, self._seen_at, self._home = [], None, None, None
+        self._home_from_fallback = False
         self._heading_check.reset()
         self._revision += 1
         self.changed.emit()
@@ -99,8 +104,16 @@ class FlightTrackRuntime(QObject):
         if home_lat is not None and home_lon is not None:
             try:
                 self._home = (float(home_lat), float(home_lon))
+                self._home_from_fallback = False
             except (TypeError, ValueError):
                 pass
+        if pos is None:
+            try:
+                pos = self.fallback()
+            except Exception:
+                pos = None
+            if pos is not None and self._home is None:
+                self._home, self._home_from_fallback = pos, True
         if pos is not None:
             self._last = pos
             self._seen_at = self._clock()

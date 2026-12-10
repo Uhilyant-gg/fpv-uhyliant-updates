@@ -36,7 +36,9 @@ def _number(value):
     return number if number == number else None  # NaN = unknown
 
 
-def problems(link: dict, telemetry: dict, starlink: dict, retesting: bool = False) -> list[dict]:
+def problems(
+    link: dict, telemetry: dict, starlink: dict, retesting: bool = False, gps_quiet: bool = False
+) -> list[dict]:
     """[{label, text, short, group, level, detail?}] of what should stop the pilot; [] = fly. group: the flight bar's
     block that shows it ("link" = «Зв’язок», "hardware" = «Обладнання»); level: "problem" (red) / "attention" (amber).
     text: the exact cause (panels, hover hint); short: the bar's one line ≤ SHORT_MAX, only the facts; detail: the
@@ -64,7 +66,8 @@ def problems(link: dict, telemetry: dict, starlink: dict, retesting: bool = Fals
             short = f"Батарея: {round(left)} %"
             out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
         fix = _number(t.get("gpsFix"))
-        if fix is not None and fix <= 1 and t.get("provider") != "CRSF":
+        # gps_quiet (gps_source.py): a drone without GPS, «Не вважати за проблему», or the position from Starlink.
+        if fix is not None and fix <= 1 and t.get("provider") != "CRSF" and not gps_quiet:
             text = "немає фіксу: дрон не знає, де він, «додому» не повернеться"
             short = "GPS: немає фіксу"
             out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
@@ -83,8 +86,9 @@ class PreflightCheck(QObject):
     changed = Signal()
     problemFound = Signal()
 
-    def __init__(self, link_test, telemetry=lambda: {}, starlink=lambda: {}, reports=None):
+    def __init__(self, link_test, telemetry=lambda: {}, starlink=lambda: {}, reports=None, gps_quiet=lambda: False):
         super().__init__()
+        self._gps_quiet = gps_quiet
         self._link_test = link_test
         self._telemetry, self._starlink = telemetry, starlink
         self._reports = reports
@@ -158,7 +162,7 @@ class PreflightCheck(QObject):
 
     def _judge(self, link):
         retest = (link or {}).get("level") == "bad"
-        return problems(link, self._telemetry(), self._starlink(), retesting=retest)
+        return problems(link, self._telemetry(), self._starlink(), retesting=retest, gps_quiet=bool(self._gps_quiet()))
 
     def _start_retest(self):
         self._retest.stop()

@@ -14,8 +14,8 @@ Item {
  id: root
  clip: true
  property var telemetry: (typeof telemetryRuntime !== "undefined" && telemetryRuntime) ? telemetryRuntime.fields : ({})
- // The drone's position: the flight controller's GPS first; the Starlink dish's own position when
- // there is no GPS (Starlink stopped giving it in May 2026; it shows up by itself if it comes back).
+ // The drone's position: the flight controller's GPS first; the Starlink dish's own position when there is no GPS
+ // fix (gps_source.py; the dish may not give it: then the map says why in one line).
  readonly property bool fcHasDrone: telemetry.connected === true && isFinite(Number(telemetry.latitude)) && isFinite(Number(telemetry.longitude))
                                     && telemetry.latitude !== null && telemetry.longitude !== null
                                     // a stale position is the last known one: grey, where the trail ends
@@ -23,9 +23,13 @@ Item {
  readonly property var starlinkPosition: (typeof starlinkDish !== "undefined" && starlinkDish) ? starlinkDish.position : ({})
  readonly property bool trackKnown: typeof flightTrack !== "undefined" && flightTrack !== null
  // The last known position (the link, the telemetry or the GPS lost): kept until the flight screen is left.
- readonly property bool lastKnown: !fcHasDrone && trackKnown && flightTrack.hasPosition
- readonly property bool fromStarlink: !fcHasDrone && !lastKnown && starlinkPosition.lat !== undefined
+ // Starlink before the last known point: without a GPS fix the dish IS the drone's position (it feeds the trail too).
+ readonly property bool fromStarlink: !fcHasDrone && starlinkPosition.lat !== undefined
+ readonly property bool lastKnown: !fcHasDrone && !fromStarlink && trackKnown && flightTrack.hasPosition
+ readonly property bool gpsKnown: typeof gpsSource !== "undefined" && gpsSource !== null
  readonly property bool hasDrone: fcHasDrone || lastKnown || fromStarlink
+ // Why there are no coordinates, when the station knows (a drone without GPS: «дрон без GPS: …»).
+ function noCoordsText() { return gpsKnown && gpsSource.noGps ? gpsSource.text : "" }
  readonly property var drone: fcHasDrone ? QtPositioning.coordinate(Number(telemetry.latitude), Number(telemetry.longitude))
                             : (lastKnown ? QtPositioning.coordinate(flightTrack.latitude, flightTrack.longitude)
                             : (fromStarlink ? QtPositioning.coordinate(starlinkPosition.lat, starlinkPosition.lon) : QtPositioning.coordinate()))
@@ -459,7 +463,7 @@ Item {
   anchors.bottom: parent.bottom; anchors.bottomMargin: 18
   width: noDrone.implicitWidth + 16; height: noDrone.implicitHeight + 8; radius: 6
   color: "#cc0b1420"
-  Text { id: noDrone; anchors.centerIn: parent; text: "Чекаю координати від польотника"; color: "#dddddd"; font.pixelSize: 11 }
+  Text { id: noDrone; anchors.centerIn: parent; text: root.gpsKnown && root.noCoordsText() !== "" ? root.noCoordsText() : "Чекаю координати від польотника"; color: "#dddddd"; font.pixelSize: 11 }
  }
  Rectangle {
   objectName: "flightMapFromStarlink"
@@ -468,7 +472,7 @@ Item {
   anchors.top: parent.top; anchors.topMargin: 28
   width: fromStarlinkText.implicitWidth + 16; height: fromStarlinkText.implicitHeight + 8; radius: 6
   color: "#cc0b1420"
-  Text { id: fromStarlinkText; anchors.centerIn: parent; text: "Позиція з антени Starlink (GPS польотника немає)"; color: "#ffb84d"; font.pixelSize: 11 }
+  Text { id: fromStarlinkText; anchors.centerIn: parent; text: "Позиція дрона: джерело — Starlink (GPS-фіксу немає)"; color: "#ffb84d"; font.pixelSize: 11 }
  }
 
  Rectangle {
@@ -621,7 +625,7 @@ Item {
   width: droneMgrs.implicitWidth + 10; height: droneMgrs.implicitHeight + 4
   color: "#99000000"
   readonly property string mgrs: root.marksAvailable && root.hasDrone ? mapMarks.mgrsOf(root.drone.latitude, root.drone.longitude) : ""
-  Text { id: droneMgrs; anchors.centerIn: parent; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
+  Text { id: droneMgrs; anchors.centerIn: parent; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs + (root.fromStarlink ? " · джерело: Starlink" : "") : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
   // A click copies the coordinates as written (MGRS); the right button copies latitude, longitude.
   MouseArea {
    anchors.fill: parent

@@ -104,6 +104,9 @@ QtObject {
  }
  readonly property var gps: {
   var fix = telemetry.gpsFix
+  // gps_source.py: a drone without GPS, «Не вважати за проблему», or the position from Starlink = no warning.
+  var src = typeof gpsSource !== "undefined" && gpsSource !== null ? gpsSource : null
+  if (src !== null && src.quiet && !(Number(fix) >= 3)) return src.source === "starlink" ? line("ok") : line("off")
   if (!fcLive || fix === undefined || fix === null) return line("off")
   return Number(fix) >= 3 ? line("ok") : line("warn", Number(fix) === 2 ? "GPS: лише 2D" : "GPS: немає фіксу")
  }

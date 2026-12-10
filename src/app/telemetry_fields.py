@@ -23,6 +23,9 @@ NORMALIZED_FIELDS = (
     "cellCount",
     "cellVoltage",
     "gpsFix",
+    # Whether the flight controller has a GPS at all (its own sensor list), None unknown: gps_source.py tells a drone
+    # without GPS from one waiting for a fix.
+    "gpsPresent",
     "satellites",
     "hdop",
     "altitude",

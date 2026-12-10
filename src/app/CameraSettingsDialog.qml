@@ -272,6 +272,15 @@ Popup {
     Layout.fillWidth: true
     Layout.topMargin: 4
    }
+   // «Не вважати за проблему» of the GPS warning (owner 2026-12-10, Б) is given back here, for this drone.
+   RowLayout {
+    objectName: "cameraGpsIgnored"
+    readonly property bool known: typeof gpsSource !== "undefined" && gpsSource !== null
+    visible: known && root.deviceId !== "" && (gpsSource.ignored, gpsSource.ignoredFor(root.deviceId))
+    Layout.fillWidth: true
+    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Button { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
+   }
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 

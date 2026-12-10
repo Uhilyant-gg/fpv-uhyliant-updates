@@ -63,6 +63,7 @@ def expose(rt):
         ('linkTest', rt.link_test),
         ('stationReports', rt.station_reports),
         ('preflightCheck', rt.preflight_check),
+        ('gpsSource', rt.gps_source),
         ('dnsPing', rt.dns_ping),
         ('mapMarks', rt.map_marks),
         ('windRuntime', rt.wind_runtime),

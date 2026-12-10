@@ -26,7 +26,7 @@ def _number(value):
     return number if number == number else None
 
 
-def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None) -> list[dict]:
+def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None) -> list[dict]:
     """«Готовність до зльоту» (owner 2026-12-10, point 5): video, control, the flight controller, the battery, GPS and
     the camera's temperature, each {key, label, level, text}; level "ok" / "warn" / "bad" / "unknown". The SAME facts as
     ``critical`` (one truth): an item is "bad" exactly when ``critical`` names a reason (test_hardware_overview), so the
@@ -62,9 +62,14 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(("battery", "Батарея", "ok", f"{round(left)} %"))
     else:
         items.append(("battery", "Батарея", "unknown", "польотник не надсилає"))
+    # gps: (quiet, text, source) from gps_source.py — a drone without GPS / ignored / the position from Starlink is no
+    # warning: green when Starlink gives the position, grey otherwise.
+    gps_quiet, gps_text, gps_from = tuple(gps or (False, "", ""))
     gps = problem(("GPS",), level="attention")
     fix = _number(t.get("gpsFix"))
-    if gps is not None:
+    if gps_quiet and not (fix is not None and fix >= 2 and fc_live):
+        items.append(("gps", "GPS", "ok" if gps_from == "starlink" else "unknown", gps_text or "не потрібен"))
+    elif gps is not None:
         items.append(("gps", "GPS", "warn", "немає фіксу"))
     elif fc_live and fix is not None:
         items.append(("gps", "GPS", "ok", "3D-фікс" if fix >= 3 else "2D"))
@@ -102,10 +107,12 @@ class ArmBlock(QObject):
         video_lost=lambda: False,
         telemetry=lambda: {},
         camera_temp=lambda: None,
+        gps=lambda: (False, "", ""),
     ):
         super().__init__()
         self._problems, self._prepare_block, self._video_lost = problems, prepare_block, video_lost
         self._telemetry, self._camera_temp = telemetry, camera_temp
+        self._gps = gps
         self._active = False
         self._reason = ""
         self._checklist: list[dict] = []
@@ -142,7 +149,7 @@ class ArmBlock(QObject):
             try:
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 reason = critical(problems, block, lost)
-                items = checklist(problems, block, lost, self._telemetry(), self._camera_temp())
+                items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps())
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
                 reason, items = "", []
         if reason != self._reason or items != self._checklist:
