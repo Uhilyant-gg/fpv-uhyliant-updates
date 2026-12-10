@@ -34,6 +34,11 @@ LINKS = {'chosen': 'local',
          'local': {'address': '192.168.1.10', 'state': 'available', 'ok': True, 'reason': '', 'label': 'Локальна мережа'},
          'cloud': {'address': '10.47.1.0', 'state': 'unavailable', 'ok': False, 'reason': 'недоступно', 'label': 'Через WireGuard'},
          'starlink': {'address': '', 'state': 'unconfigured', 'ok': False, 'reason': 'у камери немає IPv6', 'label': 'IPv6'},
+         # «Адреса станції» on a grey network (station_reach, owner 2026-12-10): greyed with the reason.
+         'static': {'address': '100.71.4.9:5600', 'state': 'unsupported', 'ok': False, 'blocked': True, 'level': 'bad',
+                    'short': 'сіра адреса провайдера', 'label': 'Адреса станції',
+                    'reason': 'Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.',
+                    'text': 'Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.'},
          'video': 'Локальна мережа → 192.168.1.5:5600 ✓'}
 Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
                                    'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap'},
@@ -116,7 +121,10 @@ for name in ('cameraOfficialAddresses', 'cameraStarlinkField', 'cameraStaticFiel
     assert not dialog.findChildren(QObject, name), name + ': gone with the official firmware (2026-12-08)'
 shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
 shown = [t for t in shown if isinstance(t, str)]
-assert not any('ZeroTier' in t or 'статичний IP' in t or 'Адреса станції' in t for t in shown), shown
+assert not any('ZeroTier' in t or 'статичний IP' in t for t in shown), shown
+assert item('cameraLink-static').property('text') == (
+    'Адреса станції: ✗ Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.')
+assert not item('cameraLinkChoice-static').property('enabled'), '«Адреса станції» greyed: it cannot work here'
 assert item('cameraLink-local').property('text') == 'Локальна мережа: 192.168.1.10 ✓'
 assert item('cameraLink-cloud').property('text') == 'WireGuard: 10.47.1.0 ✗ недоступно'
 assert item('cameraLink-starlink').property('text') == 'IPv6: немає (у камери немає IPv6)'

@@ -47,6 +47,7 @@ def expose(rt):
         ('linkDoctor', rt.link_doctor),
         ('cameraFollow', rt.camera_follow),
         ('udpCheck', rt.udp_test),
+        ('stationReach', rt.station_reach),
         ('pcNetwork', rt.pc_network),
         ('videoFirewall', rt.video_firewall),
         ('extraWindows', rt.extra_windows),

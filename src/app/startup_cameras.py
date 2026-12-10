@@ -356,6 +356,15 @@ def build(rt):
     if not x.first_run_acceptance_smoke:
         udp_test.start()
     app._runtime_refs = app._runtime_refs + (udp_test,)
+    from station_reach import StationReach
+
+    # «Адреса станції» works by itself (owner 2026-12-10, «А»): the station opens the camera's port on the router
+    # (UPnP / PCP / NAT-PMP), keeps it and gives it back at exit, has the camera send a test packet to the public
+    # address, and says in plain words why not.
+    station_reach = StationReach(connections, d, send_udp_probe, timer=not x.first_run_acceptance_smoke)
+    connections.set_reach(station_reach)
+    wireguard_hub.networkChanged.connect(station_reach.networkChanged)
+    app._runtime_refs = app._runtime_refs + (station_reach,)
     from fc_link import FcLinkRuntime
 
     fc_link = FcLinkRuntime(
