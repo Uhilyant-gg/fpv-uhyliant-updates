@@ -8,10 +8,17 @@ the drone moves elsewhere, the new area is added; tiles already kept are never f
 
 Only what the pilot flies over is fetched, at a polite pace, the way a map viewer would load it
 (no bulk download of whole regions). The folder is limited in size; the oldest tiles go first.
+
+The map's look (owner 2026-12-10, the ⚙ of the «Мапа» tile): the base («Супутник» = Esri World Imagery or
+«Схема» = Esri World Street Map), layers ticked one by one over it (Esri's own reference layers, transparent:
+«Дороги», «Назви населених пунктів і кордони») and «Затемнення мапи» for night flights. Every layer goes through
+the same server and folder; the look is kept in the map's own small file (flight-map.ini) and every open map
+window follows it at once.
 """
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import threading
@@ -20,10 +27,56 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSettings, QTimer, Signal, Slot
 from json_store import write_bytes_atomic
 
-SOURCE = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/{service}/MapServer/tile/{{z}}/{{y}}/{{x}}"
+IMAGERY = "imagery"
+# key -> (Esri service, file type, Ukrainian name, hover hint, is a base). Esri's basemaps and reference layers:
+# free to use with Esri's attribution (shown on the map), the same terms as the imagery the map always used.
+SOURCES = {
+    IMAGERY: ("World_Imagery", "jpg", "Супутник", "Знімки з супутника й літаків (Esri World Imagery).", True),
+    "streets": (
+        "World_Street_Map",
+        "jpg",
+        "Схема",
+        "Звичайна мапа: вулиці, дороги, назви, ліси й річки (Esri World Street Map).",
+        True,
+    ),
+    "roads": (
+        "Reference/World_Transportation",
+        "png",
+        "Дороги",
+        "Дороги й залізниці з їхніми номерами поверх мапи (Esri World Transportation).",
+        False,
+    ),
+    "places": (
+        "Reference/World_Boundaries_and_Places",
+        "png",
+        "Назви населених пунктів і кордони",
+        "Назви міст і сіл, кордони країн та областей поверх мапи (Esri World Boundaries and Places: назви й"
+        " кордони в Esri — один шар).",
+        False,
+    ),
+}
+BASES = [k for k, v in SOURCES.items() if v[4]]
+LAYERS = [k for k, v in SOURCES.items() if not v[4]]
+CREDIT = {
+    IMAGERY: "© Esri, Maxar, Earthstar Geographics",
+    "streets": "© Esri, HERE, Garmin, USGS, © OpenStreetMap contributors",
+}
+LAYERS_CREDIT = "HERE, Garmin, © OpenStreetMap contributors"
+DIM_MAX = 70  # «Затемнення мапи», %: the map stays readable
+# Where Esri has no picture this detailed (often past level 18 in Ukraine, everywhere at sea) it answers a grey
+# «Map data not yet available» tile (the same bytes for the imagery and the street map). Never shown, never kept
+# (owner 2026-12-10): a coarser tile enlarged instead, and the map is not zoomed deeper than the pictures go.
+PLACEHOLDER_SHA256 = {"9eafd300d61393184a4abc1d458564cfd1cd9b6f9c4e9c74687045c0a0e5b858"}
+PLACEHOLDER_MAX_BYTES = 6000
+EMPTY_KEEP_S = 30 * 24 * 3600  # «no picture here» is asked again after a month (Esri adds imagery)
+DEEPEST = 19  # the map's own deepest level
+AREA_Z = 10  # how deep the pictures go is noted per area of this level (≈ 30 km)
+OVERZOOM_LEVELS = 5
+SOURCE = ESRI.format(service=SOURCES[IMAGERY][0])
 AGENT = "FPV-Uhyliant-ground-station"
 MAX_TILE_BYTES = 2 * 1024 * 1024
 MAX_STORE_BYTES = 1500 * 1024 * 1024
@@ -32,7 +85,7 @@ AHEAD = ((10, 15.0), (12, 6.0), (13, 4.0), (14, 3.0), (15, 2.0), (16, 1.5), (17,
 MOVED_KM = 1.0  # a new area is added once the drone is this far from the last one
 PACE_S = 0.12  # between fetched tiles, about eight a second at most
 VIEW_MAX_TILES = 400  # what one map window can show at once, with room to spare
-_PATH = re.compile(r"^/tile/(\d{1,2})/(\d{1,7})/(\d{1,7})$")
+_PATH = re.compile(r"^/tile/(?:([a-z]{1,12})/)?(\d{1,2})/(\d{1,7})/(\d{1,7})$")
 
 
 def tile_xy(lat: float, lon: float, z: int) -> tuple[float, float]:
@@ -67,15 +120,40 @@ def tiles_in_box(north: float, west: float, south: float, east: float, z: int) -
     return [(z, x % n, y) for x in xs for y in range(max(0, int(y0)), min(n - 1, int(y1)) + 1)]
 
 
-def overzoom(store, z: int, x: int, y: int, levels=3) -> bytes | None:
-    """Where the imagery has no tile this detailed, a part of a coarser tile, enlarged."""
+def is_placeholder(data: bytes | None) -> bool:
+    """Esri's grey «Map data not yet available» tile: its known bytes, or a small, almost all light-grey JPEG."""
+    if not data or len(data) > PLACEHOLDER_MAX_BYTES or data[:2] != b"\xff\xd8":
+        return False
+    if hashlib.sha256(data).hexdigest() in PLACEHOLDER_SHA256:
+        return True
+    from PySide6.QtCore import QByteArray
+    from PySide6.QtGui import QImage
+
+    image = QImage.fromData(QByteArray(data))
+    if image.isNull() or image.width() < 64:
+        return False
+    grey = total = 0
+    step = max(1, image.width() // 64)
+    for x in range(0, image.width(), step):
+        for y in range(0, image.height(), step):
+            c = image.pixelColor(x, y)
+            total += 1
+            r, g, b = c.red(), c.green(), c.blue()
+            if 196 <= r <= 214 and abs(r - g) <= 4 and abs(g - b) <= 4:
+                grey += 1
+    return grey >= 0.9 * total
+
+
+def overzoom(store, z: int, x: int, y: int, levels=OVERZOOM_LEVELS, fetcher=None) -> bytes | None:
+    """Where the imagery has no tile this detailed, a part of a coarser tile, enlarged (fetched when not kept)."""
     from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, Qt
     from PySide6.QtGui import QImage
 
     for up in range(1, levels + 1):
         if z - up < 0:
             break
-        data = store.read(z - up, x >> up, y >> up)
+        zz, xx, yy = z - up, x >> up, y >> up
+        data = store.get_or_fetch(zz, xx, yy, fetcher) if fetcher is not None else store.read(zz, xx, yy)
         if data is None:
             continue
         image = QImage.fromData(QByteArray(data))
@@ -89,7 +167,10 @@ def overzoom(store, z: int, x: int, y: int, levels=3) -> bytes | None:
         out = QByteArray()
         buffer = QBuffer(out)
         buffer.open(QIODevice.WriteOnly)
-        big.save(buffer, "JPG", 85)
+        if store.ext == "png":  # a layer over the map keeps its see-through parts
+            big.save(buffer, "PNG")
+        else:
+            big.save(buffer, "JPG", 85)
         return bytes(out)
     return None
 
@@ -100,8 +181,13 @@ def distance_km(a, b) -> float:
     return 2 * 6371.0 * math.asin(math.sqrt(h))
 
 
-def fetch_tile(z: int, x: int, y: int, timeout=10.0) -> bytes:
-    req = urllib.request.Request(SOURCE.format(z=z, x=x, y=y), headers={"User-Agent": AGENT})
+def source_url(key: str) -> str:
+    return ESRI.format(service=SOURCES[key][0])
+
+
+def fetch_tile(z: int, x: int, y: int, source=IMAGERY, timeout=10.0) -> bytes:
+    url = source_url(source).format(z=z, x=x, y=y)
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as response:  # fixed https host
         kind = response.headers.get("Content-Type", "")
         data = response.read(MAX_TILE_BYTES + 1)
@@ -111,24 +197,75 @@ def fetch_tile(z: int, x: int, y: int, timeout=10.0) -> bytes:
 
 
 class TileStore:
-    """Tiles as files: <root>/<z>/<x>/<y>.jpg, written whole or not at all."""
+    """Tiles as files: <root>/<z>/<x>/<y>.jpg, written whole or not at all.
 
-    def __init__(self, root: Path, limit=MAX_STORE_BYTES):
-        self.root = Path(root)
+    The imagery is at the top of the folder (as always); every other source in layers/<key>, inside it, so
+    one limit covers them all.
+    """
+
+    def __init__(self, root: Path, limit=MAX_STORE_BYTES, source=IMAGERY, on_empty=None):
+        self.source = source
+        self.on_empty = on_empty  # (z, x, y): Esri has no picture there
+        self.ext = SOURCES[source][1]
+        self.top = Path(root)
+        self.root = self.top if source == IMAGERY else self.top / "layers" / source
         self.limit = limit
         self._lock = threading.Lock()
 
     def path(self, z, x, y) -> Path:
-        return self.root / str(int(z)) / str(int(x)) / f"{int(y)}.jpg"
+        return self.root / str(int(z)) / str(int(x)) / f"{int(y)}.{self.ext}"
+
+    def _files(self):
+        for pattern in ("*.jpg", "*.png"):
+            yield from self.top.rglob(pattern)
+
+    def empty_path(self, z, x, y) -> Path:
+        return self.root / str(int(z)) / str(int(x)) / f"{int(y)}.none"
+
+    def known_empty(self, z, x, y) -> bool:
+        """Esri said lately it has no picture here (a placeholder came): not asked again for a month."""
+        try:
+            return time.time() - self.empty_path(z, x, y).stat().st_mtime < EMPTY_KEEP_S
+        except OSError:
+            return False
 
     def has(self, z, x, y) -> bool:
-        return self.path(z, x, y).is_file()
+        """Kept, or known to have no picture: nothing to fetch."""
+        return self.path(z, x, y).is_file() or self.known_empty(z, x, y)
 
     def read(self, z, x, y) -> bytes | None:
         try:
-            return self.path(z, x, y).read_bytes()
+            data = self.path(z, x, y).read_bytes()
         except OSError:
             return None
+        if is_placeholder(data):  # kept by an older station
+            self._mark_empty(z, x, y)
+            return None
+        return data
+
+    def _mark_empty(self, z, x, y):
+        try:
+            self.path(z, x, y).unlink(missing_ok=True)
+            mark = self.empty_path(z, x, y)
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_bytes(b"")
+        except OSError:
+            pass
+        if self.on_empty is not None:
+            self.on_empty(z, x, y)
+
+    def clean(self) -> int:
+        """Placeholders kept by an older station: removed (the folder's small JPEGs only are looked at)."""
+        removed = 0
+        for file in list(self.root.glob("*/*/*.jpg")) if self.ext == "jpg" else []:
+            try:
+                if file.stat().st_size <= PLACEHOLDER_MAX_BYTES and is_placeholder(file.read_bytes()):
+                    z, x = int(file.parent.parent.name), int(file.parent.name)
+                    self._mark_empty(z, x, int(file.stem))
+                    removed += 1
+            except (OSError, ValueError):
+                pass
+        return removed
 
     def write(self, z, x, y, data: bytes):
         path = self.path(z, x, y)
@@ -136,7 +273,7 @@ class TileStore:
 
     def stats(self) -> tuple[int, int]:
         count = size = 0
-        for file in self.root.rglob("*.jpg"):
+        for file in self._files():
             try:
                 size += file.stat().st_size
                 count += 1
@@ -148,7 +285,7 @@ class TileStore:
         """Keep the folder under its limit: the tiles not used for the longest go first."""
         with self._lock:
             files = []
-            for file in self.root.rglob("*.jpg"):
+            for file in self._files():
                 try:
                     st = file.stat()
                 except OSError:
@@ -168,9 +305,14 @@ class TileStore:
         data = self.read(z, x, y)
         if data is not None:
             return data
+        if self.known_empty(z, x, y):
+            return None
         try:
-            data = fetcher(z, x, y)
+            data = fetcher(z, x, y) if self.source == IMAGERY else fetcher(z, x, y, source=self.source)
         except Exception:
+            return None
+        if is_placeholder(data):
+            self._mark_empty(z, x, y)
             return None
         try:
             self.write(z, x, y, data)
@@ -179,8 +321,12 @@ class TileStore:
         return data
 
 
-def make_server(store: TileStore, fetcher=fetch_tile) -> ThreadingHTTPServer:
-    """The map server, on this PC only (127.0.0.1, a free port). Answers /tile/<z>/<y>/<x> only."""
+def make_server(store, fetcher=fetch_tile) -> ThreadingHTTPServer:
+    """The map server, on this PC only (127.0.0.1, a free port). Answers /tile/[<layer>/]<z>/<y>/<x> only.
+
+    ``store`` is one TileStore (the imagery only) or {key: TileStore} for every source.
+    """
+    stores = store if isinstance(store, dict) else {IMAGERY: store}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
@@ -188,19 +334,24 @@ def make_server(store: TileStore, fetcher=fetch_tile) -> ThreadingHTTPServer:
             if not match:
                 self.send_error(404)
                 return
-            z, y, x = (int(v) for v in match.groups())
-            if z > 22 or x >= 2**z or y >= 2**z:
+            key, z, y, x = match.groups()
+            z, y, x = int(z), int(y), int(x)
+            tiles = stores.get(key or IMAGERY)
+            if tiles is None or key == IMAGERY or z > 22 or x >= 2**z or y >= 2**z:
                 self.send_error(404)
                 return
-            data = store.get_or_fetch(z, x, y, fetcher)
-            if data is None:
+            data = tiles.get_or_fetch(z, x, y, fetcher)
+            if data is None and tiles.known_empty(z, x, y):
+                # Esri has no picture this detailed: a coarser one enlarged, never its grey placeholder.
+                data = overzoom(tiles, z, x, y, fetcher=fetcher)
+            elif data is None:
                 # Not kept on disk: the real tile is fetched next time it is online.
-                data = overzoom(store, z, x, y)
+                data = overzoom(tiles, z, x, y)
             if data is None:
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Type", "image/png" if tiles.ext == "png" else "image/jpeg")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -213,22 +364,72 @@ def make_server(store: TileStore, fetcher=fetch_tile) -> ThreadingHTTPServer:
     return server
 
 
+def clean_qt_cache(folder) -> int:
+    """Qt's own tile cache (map-cache): placeholders an older station showed and Qt kept, removed."""
+    removed = 0
+    try:
+        files = [f for f in Path(folder).rglob("*") if f.is_file()]
+    except OSError:
+        return 0
+    for file in files:
+        try:
+            if file.stat().st_size <= PLACEHOLDER_MAX_BYTES and is_placeholder(file.read_bytes()):
+                file.unlink()
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
+def default_look_path() -> str:
+    """The map's own small file, the one FlightMap.qml keeps «курс угорі» and «дім» in."""
+    from PySide6.QtCore import QStandardPaths
+
+    return QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation) + "/flight-map.ini"
+
+
 class MapTilesRuntime(QObject):
     changed = Signal()
+    lookChanged = Signal()
+    detailChanged = Signal()
     _progress = Signal(int, int)
+    _emptySeen = Signal()
 
     def __init__(
-        self, root: Path, telemetry, fetcher=fetch_tile, serve=True, run_async=True, interval_ms=10000, fallback=None
+        self,
+        root: Path,
+        telemetry,
+        fetcher=fetch_tile,
+        serve=True,
+        run_async=True,
+        interval_ms=10000,
+        fallback=None,
+        look_path=None,
+        qt_cache=None,
     ):
         super().__init__()
         self._fallback = fallback  # () -> {lat, lon} when the flight controller has no GPS (Starlink)
-        self._store = TileStore(root)
+        # Where Esri has no picture: (source, area x, area y at level AREA_Z) -> the shallowest such level.
+        self._empty_lock = threading.Lock()
+        self._empty: dict[tuple[str, int, int], int] = {}
+        self._view = None  # (lat, lon) the map window looks at
+        self._detail = DEEPEST
+        self._emptySeen.connect(self._update_detail)
+        self._stores = {
+            key: TileStore(root, source=key, on_empty=(lambda z, x, y, k=key: self._note_empty(k, z, x, y)))
+            for key in SOURCES
+        }
+        self._store = self._stores[IMAGERY]
+        # The look: kept in the map's own ini file (group flightMapLook); none = only for this run (checks).
+        self._settings = QSettings(look_path, QSettings.IniFormat) if look_path else None
+        self._base, self._layers, self._dim = IMAGERY, [], 0
+        self._load_look()
         self._telemetry = telemetry
         self._fetcher = fetcher
         self._run_async = run_async
         self._server = None
         self._area = None
-        self._queue: list[tuple[int, int, int]] = []
+        self._queue: list[tuple[str, int, int, int]] = []
         self._done = 0
         self._total = 0
         self._busy = False
@@ -237,21 +438,152 @@ class MapTilesRuntime(QObject):
         self._progress.connect(self._apply_progress)
         if serve:
             try:
-                self._server = make_server(self._store, fetcher)
+                self._server = make_server(self._stores, fetcher)
                 threading.Thread(target=self._server.serve_forever, name="map-tiles", daemon=True).start()
             except OSError:
                 self._server = None
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.check)
+        if serve:  # placeholders an older station kept: gone before the map needs them
+            threading.Thread(target=self._clean, args=(qt_cache,), name="map-clean", daemon=True).start()
+
+    def _clean(self, qt_cache):
+        for store in self._stores.values():
+            store.clean()
+        if qt_cache:
+            clean_qt_cache(qt_cache)
+
+    # --- how deep the pictures go where the map looks ------------------------------------
+    def _note_empty(self, key, z, x, y):
+        if z <= AREA_Z:
+            area = (key, x, y)
+        else:
+            area = (key, x >> (z - AREA_Z), y >> (z - AREA_Z))
+        with self._empty_lock:
+            if z >= self._empty.get(area, 99):
+                return
+            self._empty[area] = z
+        self._emptySeen.emit()
+
+    def _update_detail(self):
+        detail = DEEPEST
+        if self._view is not None:
+            x, y = tile_xy(*self._view, AREA_Z)
+            with self._empty_lock:
+                z = self._empty.get((self._base, int(x), int(y)))
+            if z is not None:
+                detail = max(1, min(DEEPEST, z - 1))
+        if detail != self._detail:
+            self._detail = detail
+            self.detailChanged.emit()
+
+    @Property(int, notify=detailChanged)
+    def detailZoom(self):
+        """The deepest level with a real picture where the map looks (the map is never zoomed deeper)."""
+        return self._detail
 
     # --- what QML shows -----------------------------------------------------------
     @Property(str, constant=True)
     def url(self):
         """The tile address for the map; Esri directly if the local server could not start."""
+        return self._url(IMAGERY)
+
+    def _url(self, key):
         if self._server is None:
-            return SOURCE.replace("{z}", "%z").replace("{y}", "%y").replace("{x}", "%x")
-        return f"http://127.0.0.1:{self._server.server_address[1]}/tile/%z/%y/%x"
+            return source_url(key).replace("{z}", "%z").replace("{y}", "%y").replace("{x}", "%x")
+        part = "" if key == IMAGERY else key + "/"
+        return f"http://127.0.0.1:{self._server.server_address[1]}/tile/{part}%z/%y/%x"
+
+    # --- the map's look (the ⚙ of the «Мапа» tile) --------------------------------------
+    def _choice(self, key):
+        service, ext, name, hint, _base = SOURCES[key]
+        # «cache» = Qt's own folder for this source, inside mapTilesDir (the imagery keeps the folder itself).
+        return {"key": key, "name": name, "hint": hint, "url": self._url(key), "cache": "" if key == IMAGERY else key}
+
+    @Property("QVariantList", constant=True)
+    def baseChoices(self):
+        return [self._choice(k) for k in BASES]
+
+    @Property("QVariantList", constant=True)
+    def layerChoices(self):
+        return [self._choice(k) for k in LAYERS]
+
+    @Property(str, notify=lookChanged)
+    def baseMap(self):
+        return self._base
+
+    @Property("QVariantList", notify=lookChanged)
+    def layers(self):
+        return list(self._layers)
+
+    @Property(int, notify=lookChanged)
+    def dim(self):
+        return self._dim
+
+    @Property(str, notify=lookChanged)
+    def credit(self):
+        text = CREDIT[self._base]
+        return text + ", " + LAYERS_CREDIT if self._layers and self._base == IMAGERY else text
+
+    @Slot(str)
+    def setBaseMap(self, key):
+        if key in BASES and key != self._base:
+            self._base = key
+            self._look_changed()
+            self._update_detail()
+
+    @Slot(str, bool)
+    def setLayer(self, key, on):
+        if key not in LAYERS or (key in self._layers) == bool(on):
+            return
+        wanted = set(self._layers) ^ {key}
+        self._layers = [k for k in LAYERS if k in wanted]  # always drawn in the same order
+        self._look_changed()
+
+    @Slot(int)
+    def setDim(self, percent):
+        try:
+            value = max(0, min(DIM_MAX, int(percent)))
+        except (TypeError, ValueError):
+            return
+        if value != self._dim:
+            self._dim = value
+            self._look_changed()
+
+    def _load_look(self):
+        if self._settings is None:
+            return
+        s = self._settings
+        s.beginGroup("flightMapLook")
+        base = str(s.value("base", IMAGERY) or IMAGERY)
+        layers = s.value("layers", "") or ""
+        dim = s.value("dim", 0)
+        s.endGroup()
+        self._base = base if base in BASES else IMAGERY
+        names = layers if isinstance(layers, list) else str(layers).split(",")
+        self._layers = [k for k in LAYERS if k in names]
+        try:
+            self._dim = max(0, min(DIM_MAX, int(dim)))
+        except (TypeError, ValueError):
+            self._dim = 0
+
+    def _look_changed(self):
+        if self._settings is not None:
+            s = self._settings
+            s.beginGroup("flightMapLook")
+            s.setValue("base", self._base)
+            s.setValue("layers", ",".join(self._layers))
+            s.setValue("dim", self._dim)
+            s.endGroup()
+            s.sync()
+        self.lookChanged.emit()
+        if self._area is not None:  # a layer just ticked is kept around the drone too
+            self._enqueue(self._missing(tiles_around(*self._area)))
+
+    def _shown(self):
+        """The sources the map draws now: what is fetched ahead."""
+        return [self._base] + list(self._layers)
 
     @Property(bool, notify=changed)
     def downloading(self):
@@ -275,6 +607,8 @@ class MapTilesRuntime(QObject):
     def _position(self):
         t = getattr(self._telemetry, "telemetry", {}) or {}
         try:
+            if t.get("gpsFix") is not None and float(t.get("gpsFix")) < 2:
+                raise ValueError("no GPS fix: its numbers are not a place")
             lat, lon = float(t.get("latitude")), float(t.get("longitude"))
         except (TypeError, ValueError):
             spare = (self._fallback() if self._fallback else None) or {}
@@ -290,16 +624,23 @@ class MapTilesRuntime(QObject):
         if where is None or (self._area is not None and distance_km(where, self._area) < MOVED_KM):
             return
         self._area = where
-        missing = [t for t in tiles_around(*where) if not self._store.has(*t)]
-        self._enqueue(missing)
+        self._enqueue(self._missing(tiles_around(*where)))
         self.changed.emit()
+
+    def _missing(self, tiles):
+        """(source, z, x, y) of the tiles not kept yet, for every source the map draws."""
+        out = []
+        for key in self._shown():
+            store = self._stores[key]
+            out += [(key, *t) for t in tiles if not store.has(*t)]
+        return out
 
     @Slot(float, float)
     def prefetchAround(self, lat, lon):
         """A point the pilot typed: the same area as around the drone, first in the queue."""
         if not (-85 < lat < 85 and -180 <= lon <= 180):
             return
-        self._enqueue([t for t in tiles_around(lat, lon) if not self._store.has(*t)])
+        self._enqueue(self._missing(tiles_around(lat, lon)))
 
     @Slot(float, float, float, float, float)
     def prefetchView(self, north, west, south, east, zoom):
@@ -310,12 +651,14 @@ class MapTilesRuntime(QObject):
             return
         if not (-90 <= south <= north <= 90):
             return
+        self._view = ((north + south) / 2, (west + east) / 2)
+        self._update_detail()
         wanted = []
         for level in sorted({z, min(19, z + 1)}):
             tiles = tiles_in_box(north, west, south, east, level)
             if len(tiles) > VIEW_MAX_TILES:
                 break
-            wanted += [t for t in tiles if not self._store.has(*t)]
+            wanted += self._missing(tiles)
         self._enqueue(wanted)
 
     def _enqueue(self, missing):
@@ -342,10 +685,11 @@ class MapTilesRuntime(QObject):
             with self._lock:
                 if not self._queue:
                     break
-                tile = self._queue.pop(0)
+                key, *tile = self._queue.pop(0)
                 total = self._total
-            if not self._store.has(*tile):
-                self._store.get_or_fetch(*tile, fetcher=self._fetcher)
+            store = self._stores[key]
+            if not store.has(*tile):
+                store.get_or_fetch(*tile, fetcher=self._fetcher)
                 if self._run_async:
                     time.sleep(PACE_S)
             done += 1

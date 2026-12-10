@@ -66,6 +66,8 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Get-ChildItem dist\FPV-Uhyliant-First-Run -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
+          # The map draws the drone on a picture-less map over its layers (FlightMap.qml).
+          if (-not (Get-ChildItem dist\FPV-Uhyliant-First-Run -Recurse -File -Filter 'qtgeoservices_itemsoverlay*.dll')) { throw 'Map plugin (geoservices itemsoverlay) missing from package' }
       - name: Cold first launch (timing reported, not gated)
         # The first launch of a freshly built package is dominated by disk reads and
         # antivirus scanning of new files (measured 5-17 s on hosted runners versus

@@ -341,10 +341,15 @@ def build(rt):
 
     flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
     osd_compass = OsdCompassRuntime(telemetry, map_marks)
-    from map_tiles import MapTilesRuntime
+    from map_tiles import MapTilesRuntime, default_look_path
 
     map_tiles = MapTilesRuntime(
-        DATA / 'map-tiles', telemetry, serve=not x.first_run_acceptance_smoke, fallback=lambda: starlink_dish.position
+        DATA / 'map-tiles',
+        telemetry,
+        serve=not x.first_run_acceptance_smoke,
+        fallback=lambda: starlink_dish.position,
+        look_path=default_look_path(),
+        qt_cache=DATA / 'map-cache',
     )
     from link_test import LinkTestRuntime
 
