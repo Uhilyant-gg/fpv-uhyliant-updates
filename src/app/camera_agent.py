@@ -624,10 +624,11 @@ def _uptime_text(seconds) -> str:
     return f"{minutes} хв"
 
 
-def health_line(online: bool, report: dict, video: dict) -> str:
+def health_line(online: bool, report: dict, video: dict, reason: str = "") -> str:
     """«На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с»; «—» for what is unknown.
 
-    The bitrate is what the camera really sends (the agent's /metrics), else its setting; the frames its setting."""
+    The bitrate is what the camera really sends (the agent's /metrics), else its setting; the frames its setting.
+    Nothing known at all: «На зв’язку · <reason>», never a row of dashes (2.1.13 showed only «—»)."""
     dash = "—"
     temp = report.get("tempC")
     busy = report.get("cpuBusy")
@@ -639,8 +640,11 @@ def health_line(online: bool, report: dict, video: dict) -> str:
     fps = round(real) if real is not None else video.get("fps")
     # The CPU busy % only: the load average is no CPU figure on the SSC30KQ (12–13 with the CPU 90 % idle).
     cpu = f"{busy} %" if busy is not None else dash
+    head = "На зв’язку" if online else "Не в мережі"
+    if temp is None and busy is None and not uptime and not kbps and not fps:
+        return head + " · " + (reason or "камера ще не дала цифр")
     parts = [
-        "На зв’язку" if online else "Не в мережі",
+        head,
         "чип " + (f"{temp:.0f} °C" if temp is not None else dash),
         "процесор " + cpu,
         "працює " + (_uptime_text(uptime) if uptime else dash),
@@ -769,6 +773,9 @@ class CameraAgent(QObject):
         self._ensure_timer.setInterval(ENSURE_MS)
         self._ensure_timer.timeout.connect(self._ensure)
         self._seen_active = ""
+        # The camera ⚙ open on the home screen (no camera flown): its agent is started for that camera, so the window
+        # shows the chip, CPU, uptime and bitrate (2.1.13: all «—», the agent ran only on the flown camera).
+        self._watch = ""
         self._idr_lock = threading.Lock()
         self._idr_ssh_busy = False
         self._idr_ssh_at = -1e9
@@ -793,6 +800,26 @@ class CameraAgent(QObject):
         self._next_try = 0.0
         if self._session and device != self._device:
             self._ask_status()  # the old camera's agent is dropped first; _finish then starts the new one
+            return
+        QTimer.singleShot(0, self._ensure)
+
+    def _wanted(self) -> str:
+        """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen."""
+        return getattr(self._devices, "activeId", "") or self._watch
+
+    @Slot(str)
+    def watchFor(self, device_id):
+        """The camera ⚙ opened (its id) or closed (""): with no camera flown, the agent follows that camera. Closing
+        leaves it running there (status only), as after «Вийти»."""
+        device_id = str(device_id or "")
+        if device_id == self._watch:
+            return
+        self._watch = device_id
+        if not device_id or getattr(self._devices, "activeId", "") or not self._ensure_timer.isActive():
+            return
+        self._next_try = 0.0
+        if self._session and device_id != self._device:
+            self._ask_status()  # the other camera's agent is dropped first; _finish then starts this one
             return
         QTimer.singleShot(0, self._ensure)
 
@@ -838,7 +865,7 @@ class CameraAgent(QObject):
 
     def _has_agent(self, device=None) -> bool:
         """The station's own build to put there, or our firmware, which carries the agent already."""
-        device = device or getattr(self._devices, "activeId", "") or ""
+        device = device or self._wanted()
         return self._binary.is_file() or (bool(device) and self._runs_ours(device))
 
     @Property(bool, notify=changed)
@@ -993,8 +1020,33 @@ class CameraAgent(QObject):
     def healthFor(self, device_id, online, video):
         """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
         The agent runs on the camera flown now: another camera's numbers are «—» (never another camera's)."""
-        report = self._report() if device_id and device_id == self._device else {}
-        return health_line(bool(online), report, dict(video or {}))
+        mine = bool(device_id) and device_id == self._device
+        report = self._report() if mine else {}
+        video = dict(video or {})
+        if report:
+            # The agent's own figures: what the encoder holds and the frames really given (the window needs no video).
+            agent_video = self._status.get("video") or {}
+            for key in ("fps", "bitrateKbps"):
+                if not video.get(key) and agent_video.get(key):
+                    video[key] = agent_video[key]
+            real = (self._status.get("fps") or {}).get("realFps")
+            if real is not None:
+                video["realFps"] = real
+        return health_line(bool(online), report, video, self._health_reason(device_id, mine, report))
+
+    def _health_reason(self, device_id, mine, report) -> str:
+        """Why the ⚙ status line has no numbers, in a few words."""
+        if report:
+            return "камера ще не дала цифр"
+        active = getattr(self._devices, "activeId", "") or ""
+        if active and active != device_id:
+            return "цифри — лише з камери, на якій зараз політ"
+        if not self._has_agent(device_id):
+            return "агента камери немає: оновіть прошивку Uhiles"
+        just_started = self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S
+        if self._busy or not mine or not self._session or just_started:
+            return "запускаю агента камери…"
+        return "агент камери не відповідає"
 
     @Property(str, notify=changed)
     def agentText(self):
@@ -1006,7 +1058,7 @@ class CameraAgent(QObject):
             # Our firmware carries the agent: it is started there, not put on (2.0.62 showed «ставлю на камеру…»).
             if self._session:
                 return "не відповідає · перезапускаю…"
-            return "запускаю…" if self._runs_ours(getattr(self._devices, "activeId", "") or "") else "ставлю на камеру…"
+            return "запускаю…" if self._runs_ours(self._wanted()) else "ставлю на камеру…"
         if not self._session:
             return "ще не запущено"
         if not report:
@@ -1169,7 +1221,7 @@ class CameraAgent(QObject):
 
     # --- on the camera ------------------------------------------------------------------
     def _control_host(self, device=None):
-        device = device or getattr(self._devices, "activeId", "") or ""
+        device = device or self._wanted()
         return self._connections.control_host(device) if device else ""
 
     def _run(self, work):
@@ -1216,7 +1268,7 @@ class CameraAgent(QObject):
         already running there is left alone (it may be flying the drone) and nothing is changed. link: the flight
         controller's port (status only too: its data are read through the agent on fc_link's request)."""
         link = fc_conf(link) or self._fc_link_now()
-        device = getattr(self._devices, "activeId", "") or ""
+        device = self._wanted()
         host = self._control_host(device)
         if not host:
             self._refuse("Камера не підключена.")
@@ -1289,7 +1341,7 @@ class CameraAgent(QObject):
         only) if not."""
         if self._busy:
             return
-        device = getattr(self._devices, "activeId", "") or ""
+        device = self._wanted()
         if not device or time.monotonic() < self._next_try:
             return
         if self._enabled:
@@ -1513,7 +1565,7 @@ class CameraAgent(QObject):
             self._open_socket()
 
     def _ask_status(self):
-        active = getattr(self._devices, "activeId", "") or ""
+        active = self._wanted()
         if self._session and not self._busy and active != self._device:
             if not active and not self._enabled:
                 # «Вийти» (home screen, no camera picked): the status-only agent STAYS on the camera and keeps
