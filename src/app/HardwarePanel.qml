@@ -463,7 +463,7 @@ Item {
     title: "Агент камери"
     hint: "Наша маленька програма на камері, яка двічі на секунду розповідає станції, як справи в камери. Перестала відповідати — станція сама запускає її знову."
     value: state
-    detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, завантаження процесора й бітрейт. Станція ставить і запускає її сама. Дроном вона керує лише тоді, коли ви ввімкнули «Керування дроном через станцію» в «Пульті»."
+    detail: "Наша маленька програма на камері: двічі на секунду шле станції температуру, завантаження процесора й бітрейт. Станція ставить і запускає її сама. Дроном вона керує, коли пульт підключено через наш скрипт: це вмикається само, лише коли дрон на землі."
     dot: root.dotOf(check.agent)
    }
    // «Підготовка камери» (camera_prepare): what the station put on this camera after flashing.
@@ -514,6 +514,17 @@ Item {
       Layout.fillWidth: true
      }
     ]
+   }
+   // The controls over IP (owner 2026-12-10): no switch, they come on by themselves — here their state or why not.
+   Line_ {
+    order: 4
+    objectName: "hardwareIpControl"
+    readonly property var st: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.state : ({})
+    show: typeof cameraAgent !== "undefined" && cameraAgent !== null && !check.setup
+    title: "Керування пультом"
+    hint: "Канали пульта через станцію й камеру в польотник. Вмикається само, коли пульт (наш скрипт), камера й польотник на місці, а дрон точно на землі."
+    value: st.text || "—"
+    dot: root.levelColor(st.level === "unknown" ? "" : (st.level || ""))
    }
    Line_ {
     id: fcLine

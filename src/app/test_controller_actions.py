@@ -362,25 +362,19 @@ def test_status_line():
     from controller_actions import status_line
 
     assert status_line("", 0, True, {})["level"] == "bad"
-    ok = status_line(
-        "script",
-        16,
-        True,
-        {"present": True, "enabled": True, "link": {"answering": True, "state": "active", "ageMs": 12}},
+    ok = status_line("script", 16, True, {"present": True, "state": {"text": "працює · 12 мс", "level": "ok"}})
+    assert ok == {"text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: працює · 12 мс", "level": "ok"}
+    wait = status_line(
+        "script", 16, True, {"present": True, "state": {"text": "чекаю, поки дрон на землі", "level": "warn"}}
     )
-    assert ok == {"text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: увімкнено · 12 мс", "level": "ok"}
-    off = status_line("script", 16, True, {"present": True, "enabled": False})
-    assert off["text"] == "✓ Пульт: наш скрипт · 16 каналів · керування дроном: вимкнено"
-    silent = status_line("script", 16, True, {"present": True, "enabled": True, "link": {"answering": False}})
-    assert silent["level"] == "bad" and "камера не відповідає" in silent["text"] and silent["text"].startswith("✗")
-    late = status_line(
-        "script",
-        16,
-        True,
-        {"present": True, "enabled": True, "link": {"answering": True, "state": "active", "ageMs": 150}},
+    assert wait == {
+        "text": "⚠ Пульт: наш скрипт · 16 каналів — керування дроном: чекаю, поки дрон на землі",
+        "level": "warn",
+    }
+    silent = status_line(
+        "script", 16, True, {"present": True, "state": {"text": "камера не відповідає", "level": "bad"}}
     )
-    assert late["level"] == "warn" and "150 мс" in late["text"]
+    assert silent["level"] == "bad" and silent["text"].startswith("✗")
     assert "старий скрипт" in status_line("script", 16, False, {})["text"]
-    assert "два дії" not in status_line("script", 16, True, {}, conflicts=1)["text"]
     assert "один тумблер на дві дії" in status_line("script", 16, True, {}, conflicts=1)["text"]
     assert status_line("joystick", 4, True, {})["text"].startswith("⚠ Пульт: як джойстик · 4 канали")

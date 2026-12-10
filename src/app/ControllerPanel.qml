@@ -25,13 +25,9 @@ Item {
  readonly property string via: controllerActions.via || ""
  readonly property var roles: controllerActions.channelRoles || []
  readonly property var sticks: controllerActions.sticks || ({})
-  readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
- // Why the controls cannot go on now ("" = they can); re-read with the agent's state line (it changes 2×/s).
- readonly property string agentBlock: hasAgent && !cameraAgent.enabled ? (cameraAgent.text, cameraAgent.blockReason || "") : ""
+ readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
  function secondsText(v) { return Number(v).toLocaleString(Qt.locale("uk_UA"), "f", Number(v) % 1 === 0 ? 0 : 1) }
  readonly property string holdText: hasAgent ? secondsText(cameraAgent.holdSeconds) : "3"
- property bool confirmAgent: false
- property bool confirmAgentOff: false
  // Owner, 2026-12-04 (option 1): the main things on top, the rare ones folded.
  property bool allChannels: false
  // Nothing known about the channels yet (a joystick without its stick setup): show them all.
@@ -47,8 +43,7 @@ Item {
  }
  // The one line on top (controller_actions.status_line).
  readonly property var status: (root.ch, controllerActions.conflicts, controllerActions.sticksKnown,
-  controllerActions.statusLine({present: hasAgent, enabled: hasAgent && cameraAgent.enabled,
-                                link: hasAgent ? cameraAgent.link : ({}), takes: hasAgent ? cameraAgent.takes : null}))
+  controllerActions.statusLine({present: hasAgent, state: hasAgent ? cameraAgent.state : ({})}))
 
  function healthColor(health) {
   return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
@@ -145,7 +140,8 @@ Item {
     }
 
     // The main thing first (owner 2026-12-10, item 4): the drone's controls over IP (radio → station → our agent on
-    // the camera → the flight controller) with what happens when the link is gone. On and off only on the ground.
+    // the camera → the flight controller). No switch (owner 2026-12-10, «прибери тумблер повністю скрізь»): they come on
+    // by themselves on the known ground; here only their state and what happens when the link is gone.
     Rectangle {
      objectName: "controllerDrone"
      visible: root.hasAgent
@@ -156,124 +152,57 @@ Item {
       id: droneColumn
       anchors.fill: parent; anchors.margins: 10; spacing: 6
       RowLayout {
-       Layout.fillWidth: true
        spacing: 6
        Text { text: "Керування дроном через станцію"; color: root.fg; font.bold: true; font.pixelSize: 16 }
-       Text { objectName: "agentOnText"; text: root.hasAgent ? "· " + (cameraAgent.enabled ? "увімкнено" : "вимкнено") : ""; color: root.hasAgent && cameraAgent.enabled ? root.green : root.sub; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-       Switch {
-        objectName: "agentSwitch"
-        palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
-        checked: root.hasAgent && cameraAgent.enabled
-        // Off and it cannot go on: greyed, the reason under it («Тести 2.1.3»: it stayed off without a word).
-        enabled: root.hasAgent && !cameraAgent.busy && !root.confirmAgent && !root.confirmAgentOff
-                 && (cameraAgent.enabled || root.agentBlock === "")
-        // Both ways only after «Так»: switching off by a stray click would hand the drone to its failsafe. The switch
-        // always shows the agent's real state (owner's recording 2026-12-08: a broken binding showed «вимкнено» and
-        // asked «Вимкнути?»): the click only asks, by what is running now, and the binding is put back.
-        onToggled: {
-         var on = root.hasAgent && cameraAgent.enabled
-         checked = Qt.binding(function() { return root.hasAgent && cameraAgent.enabled })
-         if (on) root.confirmAgentOff = true
-         else root.confirmAgent = true
-        }
+       Text {
+        objectName: "agentHelp"
+        text: "?"; color: root.sub; font.pixelSize: 13; font.bold: true
+        HoverHint { text: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Вмикається само, щойно пульт (наш скрипт), камера й польотник на місці, а дрон точно на землі; якщо польотник чує свій приймач — не вмикається. Зв’язок зник на 0,5 с — спрацьовує вибране нижче: «Без сигналу» — failsafe самого польотника, як при втраті приймача; «Тримати» — коротка втрата не смикає дрон, довша — failsafe польотника." }
        }
-      }
-      Text {
-       objectName: "agentBlock"
-       visible: text !== ""
-       text: root.agentBlock !== "" ? "Не вмикається: " + root.agentBlock : ""
-       color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      }
-      Text {
-       text: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Вмикається й вимикається лише на землі."
-       color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      }
-      RowLayout {
-       objectName: "agentConfirm"
-       visible: root.confirmAgent
-       spacing: 6
-       Text { text: "Перший раз — без пропелерів. Увімкнути?"; color: root.amber; font.pixelSize: 12 }
-       Button { objectName: "agentConfirmYes"; text: "Так, увімкнути"; highlighted: true; onClicked: { root.confirmAgent = false; cameraAgent.setEnabled(true) } }
-       Button { text: "Скасувати"; flat: true; onClicked: root.confirmAgent = false }
-      }
-      RowLayout {
-       objectName: "agentConfirmOff"
-       visible: root.confirmAgentOff
-       spacing: 6
-       Text { text: "Пульт більше не керуватиме дроном через станцію. Вимкнути?"; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-       Button { objectName: "agentConfirmOffYes"; text: "Так, вимкнути"; onClicked: { root.confirmAgentOff = false; cameraAgent.setEnabled(false) } }
-       Button { text: "Скасувати"; flat: true; onClicked: root.confirmAgentOff = false }
       }
       Text {
        objectName: "agentState"
-       visible: root.hasAgent && cameraAgent.enabled
-       text: root.hasAgent ? "Стан: " + cameraAgent.text : ""
-       color: root.hasAgent && cameraAgent.takes === true ? root.green : (root.hasAgent && cameraAgent.takes === false ? root.amber : root.fg)
-       font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+       readonly property var st: root.hasAgent ? cameraAgent.state : ({})
+       text: "Керування пультом: " + (st.text || "—")
+       color: st.level === "ok" ? root.green : (st.level === "bad" ? root.red : (st.level === "warn" ? root.amber : root.sub))
+       font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
       }
-      Text { objectName: "agentFix"; visible: text !== ""; text: root.hasAgent ? cameraAgent.fixHint : ""; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-      // The failsafe, always in sight (item 4: no fold).
-      ColumnLayout {
+      // The failsafe in one row (owner 2026-12-10): «Якщо зв’язок зник: [Без сигналу] [Тримати _3_ с]».
+      RowLayout {
        objectName: "agentDetails"
        Layout.fillWidth: true
        spacing: 6
-       Text { text: "Якщо зв’язок зі станцією зник (0,5 с):"; color: root.fg; font.pixelSize: 13; font.bold: true; Layout.topMargin: 4 }
-       Flow {
-        Layout.fillWidth: true
-        spacing: 6
-        Repeater {
-         model: [
-          {key: "stop", label: "Без сигналу (рекомендовано)"},
-          {key: "hold", label: "Тримати " + root.holdText + " с, далі без сигналу"}
-         ]
-         Button {
-          objectName: "agentFailsafe_" + modelData.key
-          text: modelData.label
-          checkable: true
-          checked: root.hasAgent && cameraAgent.failsafe === modelData.key
-          highlighted: checked
-          onClicked: cameraAgent.setFailsafe(modelData.key)
-         }
-        }
+       Text { text: "Якщо зв’язок зник:"; color: root.fg; font.pixelSize: 13 }
+       Button {
+        objectName: "agentFailsafe_stop"
+        text: "Без сигналу (рекомендовано)"
+        checkable: true
+        checked: root.hasAgent && cameraAgent.failsafe === "stop"
+        highlighted: checked
+        onClicked: cameraAgent.setFailsafe("stop")
        }
-       // «Тримати останні команди» in seconds (owner, 2026-12-10): typed by hand, 3 s recommended, «Як із заводу» back.
-       RowLayout {
-        objectName: "agentHold"
+       Button {
+        objectName: "agentFailsafe_hold"
+        text: "Тримати"
+        checkable: true
+        checked: root.hasAgent && cameraAgent.failsafe === "hold"
+        highlighted: checked
+        onClicked: cameraAgent.setFailsafe("hold")
+       }
+       TextField {
+        id: holdField
+        objectName: "agentHoldField"
         visible: root.hasAgent && cameraAgent.failsafe === "hold"
-        Layout.fillWidth: true
-        spacing: 6
-        Text { text: "Тримати останні команди пульта"; color: root.fg; font.pixelSize: 12 }
-        TextField {
-         id: holdField
-         objectName: "agentHoldField"
-         text: root.holdText
-         implicitWidth: 56
-         horizontalAlignment: TextInput.AlignHCenter
-         inputMethodHints: Qt.ImhFormattedNumbersOnly
-         validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
-         onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
-         HoverHint { text: "Скільки секунд після втрати зв’язку (і ще 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с." }
-        }
-        Text { text: "с"; color: root.fg; font.pixelSize: 12 }
-        Button {
-         objectName: "agentHoldReset"
-         text: "↺ Як із заводу"
-         flat: true
-         enabled: cameraAgent.holdSeconds !== cameraAgent.holdDefault
-         onClicked: cameraAgent.resetHold()
-         HoverHint { text: "Повернути рекомендовані " + root.secondsText(cameraAgent.holdDefault) + " с." }
-        }
-        Text {
-         text: cameraAgent.holdSeconds === cameraAgent.holdDefault ? "· рекомендовано" : "· рекомендовано " + root.secondsText(cameraAgent.holdDefault) + " с"
-         color: cameraAgent.holdSeconds === cameraAgent.holdDefault ? root.green : root.sub; font.pixelSize: 11
-         Layout.fillWidth: true; elide: Text.ElideRight
-        }
+        text: root.holdText
+        implicitWidth: 52
+        horizontalAlignment: TextInput.AlignHCenter
+        inputMethodHints: Qt.ImhFormattedNumbersOnly
+        validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
+        onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
+        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
        }
-       Text {
-        text: !root.hasAgent ? "" : cameraAgent.failsafe === "stop" ? "Камера перестає слати канали — спрацьовує failsafe самого польотника (як при втраті приймача)."
-              : "Коротка втрата не смикає дрон; довша — failsafe польотника."
-        color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-       }
+       Text { visible: holdField.visible; text: "с"; color: root.fg; font.pixelSize: 13 }
+       Item { Layout.fillWidth: true }
       }
       // Messages: a refusal must be seen.
       Text { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : ""; color: root.amber; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }

@@ -405,6 +405,8 @@ def build(rt):
         controller_actions,
         telemetry,
         settings_path=ACCOUNT_DATA / 'camera-agent.json',
+        # The running agent's key: a station closed or crashed in flight takes the controls back at its next start.
+        vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
