@@ -1,8 +1,11 @@
 """The drone's way on the map for the whole time on the flight screen, kept by the station.
 
 Owner decisions (2026-12-02): the trail (the orange line) always reaches the drone's arrow, is kept
-for the whole flight (old points thinned), and does not disappear when the map window is closed,
-reopened or moved to another window. When the GPS position stops coming (the link, the telemetry or the
+for the whole flight, and does not disappear when the map window is closed, reopened or moved to
+another window. Owner 2026-12-10 («Б»): the WHOLE trail of this flight from its very start — every point
+is kept (nothing cut by length or time, nothing thinned); only the line the map draws is lighter: past
+DRAW_MAX points it skips points closer than a few metres to the one before (the start always stays),
+so the map never slows down on a long flight. Past flights' trails are never shown. When the GPS position stops coming (the link, the telemetry or the
 GPS lost), the map keeps the last known position: the arrow turns grey with the seconds since. All of it
 is cleared only when the pilot leaves the flight screen (disconnects or leaves the simulation).
 """
@@ -17,7 +20,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from starlink_mount import HeadingCheck
 
 STEP_M = 2.0  # a new trail point once the drone has moved this far
-KEEP = 4000  # points; beyond it the older half is thinned to every other point
+DRAW_MAX = 3000  # points the map draws at most; beyond it the drawn line skips points closer together
 STALE_S = 2.0  # no fresh position for this long: the last known one, greyed
 
 
@@ -32,6 +35,13 @@ def _position(tel):
     """The drone's position from telemetry when it is fresh, else None."""
     if not tel or tel.get('connected') is not True:
         return None
+    fix = tel.get('gpsFix')
+    if fix is not None:
+        try:
+            if float(fix) < 2:  # no GPS fix: the numbers are no place (often 0, 0)
+                return None
+        except (TypeError, ValueError):
+            pass
     lat, lon = tel.get('latitude'), tel.get('longitude')
     fresh = tel.get('freshness') or {}
     if lat is None or lon is None or fresh.get('latitude') is False or fresh.get('longitude') is False:
@@ -45,6 +55,18 @@ def _position(tel):
     return lat, lon
 
 
+def sparse(points, min_m):
+    """The points at least ``min_m`` apart along the way; the first and the last always in."""
+    if len(points) <= 2:
+        return list(points)
+    out = [points[0]]
+    for p in points[1:-1]:
+        if _distance_m(out[-1], p) >= min_m:
+            out.append(p)
+    out.append(points[-1])
+    return out
+
+
 class FlightTrackRuntime(QObject):
     changed = Signal()  # the position, heading, home: twice a second
     # The trail itself: only when a point is added, the trail thinned or cleared. The map adds just the
@@ -56,7 +78,9 @@ class FlightTrackRuntime(QObject):
         super().__init__(parent)
         self._router = router
         self._clock = clock
-        self._points = []
+        self._points = []  # every point of this flight
+        self._drawn = []  # what the map draws: points at least self._draw_m apart (the last one always in)
+        self._draw_m = STEP_M
         self._revision = 0  # grows when the old points change (thinned, cleared), not when one is added
         self._last = None  # (lat, lon)
         self._heading = 0.0
@@ -90,6 +114,7 @@ class FlightTrackRuntime(QObject):
     def clear(self):
         self._points, self._last, self._seen_at, self._home = [], None, None, None
         self._home_from_fallback = False
+        self._drawn, self._draw_m = [], STEP_M
         self._heading_check.reset()
         self._revision += 1
         self.changed.emit()
@@ -125,12 +150,19 @@ class FlightTrackRuntime(QObject):
                     pass
             if not self._points or _distance_m(self._points[-1], pos) > STEP_M:
                 self._points.append(pos)
-                if len(self._points) > KEEP:
-                    half = len(self._points) // 2
-                    self._points = self._points[:half:2] + self._points[half:]
-                    self._revision += 1
+                self._draw(pos)
                 self.trailChanged.emit()
         self.changed.emit()
+
+    def _draw(self, pos):
+        """A new point for the drawn line; too many drawn: the whole line again, twice as sparse."""
+        if not self._drawn or _distance_m(self._drawn[-1], pos) >= self._draw_m:
+            self._drawn.append(pos)
+        if len(self._drawn) > DRAW_MAX:
+            while len(self._drawn) > DRAW_MAX // 2:
+                self._draw_m *= 2
+                self._drawn = sparse(self._points, self._draw_m)
+            self._revision += 1
 
     @Property('QVariantList', notify=trailChanged)
     def points(self):
@@ -138,12 +170,21 @@ class FlightTrackRuntime(QObject):
 
     @Slot(int, result='QVariantList')
     def pointsFrom(self, start):
-        """The trail's points from this index on (the map asks only for the ones it has not drawn)."""
-        return [{'lat': p[0], 'lon': p[1]} for p in self._points[max(0, int(start)) :]]
+        """The drawn line's points from this index on (the map asks only for the ones it has not drawn)."""
+        return [{'lat': p[0], 'lon': p[1]} for p in self._drawn[max(0, int(start)) :]]
 
     @Property(int, notify=trailChanged)
     def count(self):
+        """Points of the drawn line."""
+        return len(self._drawn)
+
+    @Property(int, notify=trailChanged)
+    def keptCount(self):
+        """Every point of this flight's trail (none dropped)."""
         return len(self._points)
+
+    def allPoints(self):
+        return list(self._points)
 
     @Property(int, notify=trailChanged)
     def revision(self):

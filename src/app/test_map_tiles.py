@@ -1,4 +1,5 @@
 import os
+import math
 import urllib.request
 
 from PySide6.QtCore import QCoreApplication
@@ -13,8 +14,8 @@ class Telemetry:
 
 
 def fake_fetch(calls):
-    def fetch(z, x, y):
-        calls.append((z, x, y))
+    def fetch(z, x, y, source=mt.IMAGERY):
+        calls.append((z, x, y) if source == mt.IMAGERY else (source, z, x, y))
         return b"\xff\xd8jpeg" + bytes(f"{z}/{x}/{y}", "ascii")
 
     return fetch
@@ -136,3 +137,143 @@ def test_a_typed_point_loads_the_area_around_it(tmp_path):
     before = len(calls)
     rt.prefetchAround(91.0, 0.0)
     assert len(calls) == before, "a wrong point loads nothing"
+
+
+def test_layers_go_through_the_same_server_and_folder(tmp_path):
+    calls = []
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), fetcher=fake_fetch(calls), run_async=False)
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        roads = next(c for c in rt.layerChoices if c["key"] == "roads")
+        assert roads["name"] == "Дороги" and roads["cache"] == "roads"
+        url = roads["url"].replace("%z", "5").replace("%y", "11").replace("%x", "18")
+        assert "/tile/roads/5/11/18" in url
+        response = opener.open(url, timeout=5)
+        assert response.headers["Content-Type"] == "image/png", "a layer over the map is a see-through picture"
+        opener.open(url, timeout=5).read()
+        assert calls == [("roads", 5, 18, 11)], "kept after the first time, in its own folder"
+        assert (tmp_path / "layers" / "roads" / "5" / "18" / "11.png").is_file()
+        assert not (tmp_path / "5").exists(), "the imagery's folder is not touched"
+        for bad in ("/tile/imagery/5/11/18", "/tile/nope/5/11/18"):
+            try:
+                opener.open(url.split("/tile/")[0] + bad, timeout=5)
+                raise AssertionError(bad)
+            except urllib.error.HTTPError as error:
+                assert error.code == 404
+    finally:
+        rt.shutdown()
+
+
+def test_the_look_is_kept_and_only_what_is_drawn_is_fetched_ahead(tmp_path):
+    calls, telemetry = [], Telemetry()
+    ini = str(tmp_path / "flight-map.ini")
+    rt = mt.MapTilesRuntime(tmp_path, telemetry, fetcher=fake_fetch(calls), serve=False, run_async=False, look_path=ini)
+    assert (rt.baseMap, rt.layers, rt.dim) == ("imagery", [], 0), "as before: the satellite map, nothing over it"
+    assert [c["name"] for c in rt.baseChoices] == ["Супутник", "Схема"]
+    seen = []
+    rt.lookChanged.connect(lambda: seen.append(1))
+    rt.setLayer("places", True)
+    rt.setLayer("roads", True)
+    rt.setLayer("roads", True)
+    rt.setDim(90)
+    rt.setBaseMap("nope")
+    assert rt.layers == ["roads", "places"], "always drawn in the same order"
+    assert rt.dim == mt.DIM_MAX and len(seen) == 3
+    assert "OpenStreetMap" in rt.credit and rt.credit.startswith("© Esri, Maxar")
+    telemetry.telemetry = {"latitude": 50.45, "longitude": 30.52}
+    rt.check()
+    sources = {c[0] if isinstance(c[0], str) else "imagery" for c in calls}
+    assert sources == {"imagery", "roads", "places"}, sources
+    rt.setBaseMap("streets")
+    rt.setLayer("roads", False)
+    assert any(c[0] == "streets" for c in calls), "the new base is kept around the drone at once"
+    again = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
+    assert (again.baseMap, again.layers, again.dim) == ("streets", ["places"], mt.DIM_MAX), "remembered by the station"
+    assert again.credit.startswith("© Esri, HERE")
+
+
+def test_one_limit_covers_every_layer(tmp_path):
+    store = mt.TileStore(tmp_path, limit=25)
+    roads = mt.TileStore(tmp_path, source="roads")
+    store.write(10, 0, 0, b"0123456789")
+    os.utime(store.path(10, 0, 0), (1000, 1000))
+    roads.write(10, 1, 0, b"0123456789")
+    os.utime(roads.path(10, 1, 0), (1001, 1001))
+    store.write(10, 2, 0, b"0123456789")
+    os.utime(store.path(10, 2, 0), (1002, 1002))
+    store.prune()
+    assert not store.has(10, 0, 0) and roads.has(10, 1, 0) and store.has(10, 2, 0)
+
+
+def _jpeg(color, text=""):
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtGui import QColor, QImage
+
+    image = QImage(256, 256, QImage.Format_RGB32)
+    image.fill(QColor(color))
+    if text:  # white «letters» in the middle, as Esri's (no fonts: the checks run without a screen)
+        for i in range(len(text)):
+            for dy in range(8):
+                image.setPixelColor(60 + i * 5, 120 + dy, QColor("white"))
+    data = QByteArray()
+    buffer = QBuffer(data)
+    buffer.open(QIODevice.WriteOnly)
+    image.save(buffer, "JPG", 75)
+    return bytes(data)
+
+
+def test_esri_placeholder_is_never_kept_nor_shown(tmp_path):
+    """Owner 2026-12-10: the whole map was grey «Map data not yet available»; a coarser picture enlarged instead."""
+    placeholder = _jpeg("#cccccc", "Map data not yet available")
+    real = _jpeg("darkgreen")
+    assert mt.is_placeholder(placeholder) and not mt.is_placeholder(real)
+    assert not mt.is_placeholder(_jpeg("#f2eecf")), "a plain field on the street map is a real tile"
+    calls = []
+
+    def fetch(z, x, y, source=mt.IMAGERY):
+        calls.append((source, z, x, y))
+        return placeholder if z >= 19 else real
+
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), fetcher=fetch, run_async=False)
+    try:
+        url = rt.url.replace("%z", "19").replace("%y", str(803 * 2)).replace("%x", str(401 * 2))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        shown = opener.open(url, timeout=5).read()
+        assert not mt.is_placeholder(shown) and shown != placeholder, "a coarser tile, enlarged"
+        store = mt.TileStore(tmp_path)
+        assert not store.path(19, 802, 1606).exists() and store.known_empty(19, 802, 1606), "never kept"
+        assert store.has(18, 401, 803), "the coarser real tile is kept"
+        before = len(calls)
+        opener.open(url, timeout=5).read()
+        assert len(calls) == before, "Esri is not asked again for a month"
+        # How deep the pictures go where the map looks: the map is not zoomed deeper.
+        lat = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (1606.5 / 2**19)))))
+        lon = (802.5 / 2**19) * 360 - 180
+        rt.prefetchView(lat + 0.001, lon - 0.001, lat - 0.001, lon + 0.001, 17)
+        APP.processEvents()
+        assert rt.detailZoom == 18
+    finally:
+        rt.shutdown()
+
+
+def test_placeholders_kept_by_an_older_station_are_removed(tmp_path):
+    placeholder = _jpeg("#cccccc", "Map data not yet available")
+    store = mt.TileStore(tmp_path / "tiles")
+    store.write(17, 5, 6, placeholder)
+    store.write(17, 5, 7, _jpeg("darkgreen"))
+    qt = tmp_path / "qt"
+    qt.mkdir()
+    (qt / "osm_100-l-8-17-5-6.jpg").write_bytes(placeholder)
+    (qt / "osm_100-l-8-17-5-7.jpg").write_bytes(_jpeg("darkgreen"))
+    assert store.clean() == 1 and mt.clean_qt_cache(qt) == 1
+    assert not store.path(17, 5, 6).exists() and store.known_empty(17, 5, 6) and store.has(17, 5, 7)
+    assert sorted(f.name for f in qt.iterdir()) == ["osm_100-l-8-17-5-7.jpg"]
+    assert store.read(17, 5, 7) is not None
+
+
+def test_no_gps_fix_is_no_place(tmp_path):
+    calls, telemetry = [], Telemetry()
+    rt = mt.MapTilesRuntime(tmp_path, telemetry, fetcher=fake_fetch(calls), serve=False, run_async=False)
+    telemetry.telemetry = {"latitude": 50.45, "longitude": 30.52, "gpsFix": 1}
+    rt.check()
+    assert calls == [], "the numbers of a flight controller without a fix are not fetched around"

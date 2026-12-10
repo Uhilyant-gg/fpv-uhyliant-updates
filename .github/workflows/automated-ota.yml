@@ -134,6 +134,8 @@ jobs:
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\radio\uhpult.lua')) { throw 'Radio script missing from package' }
           if (-not (Test-Path 'dist\FPV-Uhyliant\_internal\agent\uhagent-armv7')) { throw 'Camera agent missing from package' }
           if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_osm*.dll')) { throw 'Map plugin (geoservices osm) missing from package' }
+          # The map draws the drone on a picture-less map over its layers (FlightMap.qml).
+          if (-not (Get-ChildItem dist\FPV-Uhyliant -Recurse -File -Filter 'qtgeoservices_itemsoverlay*.dll')) { throw 'Map plugin (geoservices itemsoverlay) missing from package' }
       - name: Packaged application tests
         shell: pwsh
         run: |

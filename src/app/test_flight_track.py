@@ -1,6 +1,6 @@
 """The trail tells the map only about new points, so a long flight does not freeze the map (2.0.34)."""
 
-from flight_track import KEEP, FlightTrackRuntime
+from flight_track import DRAW_MAX, FlightTrackRuntime, sparse
 
 
 class Router:
@@ -26,16 +26,38 @@ def test_trail_signal_only_when_a_point_is_added():
     assert track.pointsFrom(1) == [{'lat': 50.001, 'lon': 30.0}]
 
 
-def test_revision_changes_only_when_old_points_change():
+def test_the_whole_trail_is_kept_and_only_the_drawn_line_is_lighter():
+    """Owner 2026-12-10 «Б»: the trail of this flight from its very start, nothing dropped; the map stays quick."""
+    import time
+
     router = Router()
     track = FlightTrackRuntime(router, interval_ms=10**6)
     start = track.revision
-    for i in range(KEEP):
-        _at(router, 50.0 + i * 0.001)
+    for i in range(DRAW_MAX):
+        _at(router, 50.0 + i * 0.0001)  # ≈11 m apart
         track.sample()
-    assert track.revision == start
-    _at(router, 60.0)
-    track.sample()  # over KEEP: the older half thinned, the map redraws the whole line once
-    assert track.revision == start + 1 and track.count < KEEP
+    assert track.revision == start and track.count == DRAW_MAX, "short flight: every point drawn"
+    began = time.monotonic()
+    for i in range(DRAW_MAX, 40000):
+        _at(router, 50.0 + i * 0.0001)
+        track.sample()
+    assert time.monotonic() - began < 20
+    assert track.keptCount == 40000, "nothing dropped, however long the flight"
+    assert track.allPoints()[0] == (50.0, 30.0) and track.allPoints()[-1][0] == 50.0 + 39999 * 0.0001
+    assert track.count <= DRAW_MAX and track.revision > start, "the drawn line is redrawn sparser now and then"
+    drawn = track.pointsFrom(0)
+    assert drawn[0] == {'lat': 50.0, 'lon': 30.0}, "the drawn line still starts where the flight began"
+    gap_m = (50.0 + 39999 * 0.0001 - drawn[-1]['lat']) * 111320
+    assert 0 <= gap_m < track._draw_m, "and comes within one drawn step of the last point (the map joins the rest)"
+    # The link or the telemetry lost: nothing is cleared.
+    router.telemetry = {'connected': False}
+    track.sample()
+    assert track.keptCount == 40000 and track.hasPosition
     track.clear()
-    assert track.revision == start + 2 and track.count == 0
+    assert track.count == 0 and track.keptCount == 0
+
+
+def test_sparse_keeps_the_ends():
+    pts = [(50.0, 30.0 + i * 1e-6) for i in range(100)]
+    out = sparse(pts, 10)
+    assert out[0] == pts[0] and out[-1] == pts[-1] and len(out) < 20
