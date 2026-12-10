@@ -316,3 +316,22 @@ def test_a_conf_from_an_older_scan_gets_one_full_scan(binary, tmp_path, fcs):
     assert state["quick"] == "0" and state["rc"] == f"{crsf.path} 420000 CRSF"
     state, _ = scan(binary, tmp_path, [bf.path, crsf.path])
     assert state["quick"] == "1"
+
+
+def test_msp_and_the_crsf_receiver_input_are_both_named_at_every_boot(binary, tmp_path, fcs):
+    """Real drone 2026-12-10 (2.1.5 + Uhiles 0.2.14, 10 power cycles): the older quick path kept only the saved MSP
+    port, the CRSF input was gone from boot 2 on. Now the conf keeps both and every quick boot checks and names both
+    (the CRSF one by the same proof as the full scan: the flight controller's own CRSF frames, only listened to)."""
+    bf, crsf = fcs("msp", 115200), fcs("crsf", 420000)
+    for boot in range(1, 6):
+        scan.boot = f"boot-{boot}"
+        try:
+            state, took = scan(binary, tmp_path, [bf.path, crsf.path])
+        finally:
+            del scan.boot
+        assert state["quick"] == ("0" if boot == 1 else "1"), (boot, state)
+        assert f"{bf.path} 115200 MSP BTFL" in state["found"], (boot, state)
+        assert f"{crsf.path} 420000 CRSF -" in state["found"], (boot, state)
+        assert state["port"] == bf.path and state["rc"] == f"{crsf.path} 420000 CRSF", (boot, state)
+        if boot > 1:
+            assert took < 3, (boot, took)
