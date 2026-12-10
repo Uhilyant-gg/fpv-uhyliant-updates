@@ -22,6 +22,9 @@ LOSS_WARN_PCT = 3.0
 JITTER_WARN_MS = 30.0
 INTERNET_EVERY_S = 3.0
 PROBE_WHEN_LOST_EVERY_S = 2.0
+# Uhiles 0.2.16 starts a dead video service again within seconds (uhwbwatch: 1, 2, 5, then every 10 s); still down
+# this long = it does not come back by itself (older image, or the camera's drivers are stuck): the pilot is told so.
+SERVICE_DOWN_LONG_S = 20.0
 INTERNET_HOSTS = (("1.1.1.1", 443), ("8.8.8.8", 53), ("9.9.9.9", 443))
 
 CAMERA_UNREACHABLE = {
@@ -135,6 +138,7 @@ class LinkDoctor(QObject):
         self._starlink = starlink
         self._camera = camera  # the camera's own health (temperature, load, video service)
         self._lost_at = None
+        self._service_down_at = None
         self._outage_start = None  # (monotonic, wall-clock text) while the video is lost
         self._outage_verdict = None  # the most telling verdict while it lasted
         self._outages: list[dict] = []
@@ -324,11 +328,18 @@ class LinkDoctor(QObject):
                 and self._verdict["code"] in ("camera-silent", "checking", "no-packets", "video-only")
                 and self._camera.video_service_down()
             ):
-                self._verdict = {
-                    "code": "camera-service",
-                    "level": "lost",
-                    "text": "Відеосервіс камери не працює · камера зазвичай перезапускає його сама",
-                }
+                if self._service_down_at is None:
+                    self._service_down_at = now
+                down_s = now - self._service_down_at
+                text = (
+                    f"Відеосервіс камери не працює вже {int(down_s)} с і сам не повернувся · "
+                    "вимкніть і ввімкніть живлення камери"
+                    if down_s >= SERVICE_DOWN_LONG_S
+                    else "Відеосервіс камери не працює · чекаю, чи камера запустить його знову"
+                )
+                self._verdict = {"code": "camera-service", "level": "lost", "text": text}
+            else:
+                self._service_down_at = None
             warning = self._camera.warning()
             if warning and self._verdict["level"] == "ok":
                 self._verdict = {"code": "camera-health", "level": "warning", "text": warning}

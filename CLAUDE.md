@@ -208,6 +208,20 @@
   hint for CRSF, «Обладнання» FC line «· приймач CRSF: ttyS2». Virtual camera: FakeCrsfRx on ttyS4 (console «crsf
   увімк»), e2e 12б. Known limit: a CRSF wire added later while the saved FC still answers is found only after the
   conf changes (quick boot). Firmware repo: the image's own uhagent to bump (the station puts its build over it).
+- CRSF CONTROL REALLY CRSF (owner's drone 2026-12-10, 2.1.9 + Uhiles 0.2.14: «Пульт» said «через MSP (ttyS3) · ⚠
+  польотник не бере канали» while the camera's /etc/uhfc.conf had rc=/dev/ttyS2 420000 CRSF; version 2.1.11; NOT verified
+  on hardware). Cause: the station's fc-link.json kept ttyS3 MSP from its own OLD SSH search (no «scan» record), and the
+  camera's scan was re-read only after a restart of a camera whose scan had been read before → the link never got «rc»,
+  the agent's config had no rc_port. Now fc_link.refreshScan (read-only `cat` of /tmp/uhfc.state, every 2 s check, ≥10 s
+  apart, only while the agent answers, never with a port set by hand): reads the scan for such a record and after every
+  camera restart (agent uptime); no scanner = «scanAbsent» (the old find stays, no search). camera_agent: a new rc
+  restarts the agent on the KNOWN ground also with the controls on; «Пульт» shows the RUNNING agent's route; fc_ready
+  ignores rc (FC data go on). Agent (uhagent.c make_raw): tcsetattr only when the line is not raw, NEVER on a port in
+  the scan's /tmp/uh-uart-boot (config held=); a held port not raw = unused (rcBad / speedBad). The scanner keeps
+  holding its ports for the whole boot (hand-off = two fds on one tty, no driver start-up, no line change). e2e 12в:
+  old record → refreshScan → CRSF frames on ttyS4, MSP «BTFL» through the agent meanwhile, no speed change on the held
+  ports. Changelog in 2.1.11. Test day: the safety test (props off, owner's OK): «через CRSF (ttyS2)», «польотник
+  приймає канали ✓».
 - REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
   kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
   released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps
@@ -491,7 +505,13 @@
   bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
   USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
   (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
-  window (mask). e2e 10d++++. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
+  window (mask). e2e 10d++++. BLACK WINDOW on the owner's drone (2026-12-10, 2.1.9 + 0.2.14; fixed in firmware PR
+  fpv-uhyliant-firmware#41 → image v0.2.16, to pin; NOT verified on hardware): port1 frames were read by MI_SYS_Mmap per
+  plane, the kernel refused every chroma map (logread «MI_SYS_IMPL_Mmap») → nothing drawn; the RGN canvas was taken and
+  not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
+  Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
+  window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
+  the same mapping. Same PR: a new window size is made only after it stood 0.6 s; uhwbwatch (S96) starts a dead Waybeam again (1, 2, 5, then every 10 s, logged); the station's «Зв’язок» says «чекаю, чи камера запустить його знову», after 20 s «…вимкніть і ввімкніть живлення камери» (link_doctor SERVICE_DOWN_LONG_S). LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
   after the 2.1.4 fixes) and the firmware pin. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
   Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
   вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки

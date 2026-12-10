@@ -1373,6 +1373,61 @@ def test_the_agent_never_writes_to_mavlink_and_never_reads_a_port_at_another_spe
             os.close(slave)
 
 
+def test_a_port_the_boot_scan_holds_is_never_set_by_the_agent(tmp_path, agent_binary):
+    """The camera's boot scan (`uhagent --scan-fc --hold`) set every port raw at its speed and holds it open; the
+    station's agent starts beside it (2.1.7). On the SSC30KQ ANY tcsetattr reprograms the UART's divisor and LCR, the
+    race under a flight controller's stream that hung the camera: the agent never sets a held port's line, it only
+    opens it and checks it. A held port that is not raw is left as it is and not used (rcBad); a port nobody holds is
+    made raw once, as before (an image without the scanner)."""
+    import termios
+
+    def run(held, raw):
+        tel_master, tel_slave, tel_path = open_pty(termios.B115200)
+        rc_master, rc_slave, rc_path = open_pty(termios.B115200)
+        for fd in (tel_slave, rc_slave):  # as the scan leaves its ports: raw, receiving, no modem lines
+            attrs = termios.tcgetattr(fd)
+            attrs[2] |= termios.CLOCAL | termios.CREAD
+            termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        if not raw:
+            attrs = termios.tcgetattr(rc_slave)
+            attrs[1] |= termios.OPOST | termios.ONLCR
+            attrs[3] |= termios.ECHO | termios.ICANON
+            termios.tcsetattr(rc_slave, termios.TCSANOW, attrs)
+        before = termios.tcgetattr(rc_slave)
+        (tmp_path / "held").write_text(f"{tel_path} 115200\n{rc_path} 115200\n" if held else "")
+        port = free_port()
+        link = {"port": tel_path, "baud": 115200, "protocol": "MSP"}
+        conf = ca.config_text(link, KEY, "stop", [], control=True).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+        conf += f"rc_port={rc_path}\nrc_baud=115200\nrc_protocol=crsf\nheld={tmp_path / 'held'}\n"
+        (tmp_path / "conf").write_text(conf)
+        proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        time.sleep(0.2)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(1)
+        addr = ("127.0.0.1", port)
+        try:
+            for seq in range(1, 16):
+                sock.sendto(ca.build_frame(seq, [1500] * 8, KEY), addr)
+                time.sleep(0.02)
+            st = status(sock, addr, 16)
+            return st, read_all(rc_master), before, termios.tcgetattr(rc_slave), read_all(tel_master)
+        finally:
+            proc.kill()
+            for fd in (tel_master, tel_slave, rc_master, rc_slave):
+                os.close(fd)
+
+    st, wire, before, after, tel = run(held=True, raw=True)
+    assert after == before, "a held raw port: its line settings untouched"
+    assert len(crsf_channels(wire)) >= 5 and not st["rcBad"], "the channels go out as CRSF"
+    assert tel == b"", "no MSP_SET_RAW_RC on the telemetry port beside CRSF"
+    st, wire, before, after, _tel = run(held=True, raw=False)
+    assert after == before, "a held port that is not raw is left as it is"
+    assert wire == b"" and st["rcBad"], "and nothing is written to it (never mangled frames on the receiver input)"
+    st, wire, before, after, _tel = run(held=False, raw=False)
+    assert after != before and not after[3] & termios.ECHO, "a port nobody holds is made raw (an image without scan)"
+    assert len(crsf_channels(wire)) >= 5 and not st["rcBad"]
+
+
 # --- video presets on the camera (owner, 2026-12-09, roadmap items 5 and 6) ---------------------------------------
 def video_block(
     table_id=0, number=0, flags=1, w=1280, h=720, fps=30, kbps=2048, enc=2048, share=0, reason=0, why=0, trend=0
@@ -2588,6 +2643,42 @@ def test_control_switches_on_with_a_crsf_receiver_port(tmp_path):
     agent, *_ = make(tmp_path, protocol="CRSF")  # a CRSF-only flight controller: the channels on the same port
     agent.setEnabled(True)
     assert agent.enabled
+
+
+def test_a_receiver_input_learnt_after_the_controls_went_on_restarts_the_agent_with_it_on_the_ground(tmp_path):
+    """2.1.9 on the owner's drone: the controls went on while the station knew only the MSP port (the camera's scan was
+    never read), so they went as MSP_SET_RAW_RC and Betaflight with a CRSF receiver took none. Once fc_link reads the
+    camera's scan with the CRSF receiver input, the agent is started again with it, the controls on, only on the known
+    ground; meanwhile the line says where the channels really go."""
+    agent, shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._ensure()
+    agent._status, agent._status_at = {"switchable": True, "uptimeS": 900}, time.monotonic()
+    agent.setEnabled(True)
+    assert agent.enabled and "rc_port" not in shell.files[ca.CONF][0].decode()
+    agent._fc_link.rc = RC_OTHER  # the camera's scan was read now
+    agent._status = {"state": "active", "switchable": True, "uptimeS": 901}
+    assert "через MSP (ttyS2)" in agent.text, "the running agent's route, not the one it does not have yet"
+    assert agent.fc_ready({"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "rc": RC_OTHER}) == agent.fc_ready(
+        {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    ), "the flight controller's data go on from the same port meanwhile"
+    telemetry.telemetry = {"armed": True}
+    shell.ran.clear()
+    agent._ensure()
+    assert shell.ran == [], "in the air the channels stay where they go"
+    telemetry.telemetry = {"armed": None}
+    agent._ensure()
+    assert shell.ran == [], "arm state not known: nothing restarted"
+    telemetry.telemetry = {"armed": False}
+    agent._ensure()
+    conf = shell.files[ca.CONF][0].decode()
+    assert any("start-stop-daemon" in c for c in shell.ran)
+    assert "control=1" in conf and "rc_port=/dev/ttyS3" in conf and "rc_protocol=crsf" in conf
+    assert agent.enabled and agent._fc_conf["rc"] == RC_OTHER
+    agent._status, agent._status_at = {"state": "active", "switchable": True}, time.monotonic()
+    assert "через CRSF (ttyS3)" in agent.text
+    shell.ran.clear()
+    agent._ensure()
+    assert shell.ran == [], "once: the agent has it now"
 
 
 def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_never_a_steering_one_replaced(
