@@ -120,7 +120,9 @@ assert item(panel, "osdLogoRow") is not None and item(panel, "osdLogoChoose") is
 # Point 1: a live preview with the real OsdOverlay over the setup photo (no drone: the sample numbers).
 overlay = item(panel, "osdPreviewOverlay")
 assert overlay is not None and item(panel, "osdPreviewPhoto").property("visible") is True
-assert overlay.property("telemetry")["connected"] is True
+tel = overlay.property("telemetry")
+tel = tel.toVariant() if hasattr(tel, "toVariant") else tel
+assert tel["connected"] is True
 assert "дрона немає" in item(panel, "osdPreviewNote").property("text")
 assert item(panel, "osd-arm").property("visible") is True, "the sample's ARM tile is drawn"
 station.setOSDElementEnabled("arm", False)
