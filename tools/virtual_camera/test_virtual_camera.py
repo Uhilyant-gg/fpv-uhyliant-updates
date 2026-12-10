@@ -782,7 +782,9 @@ def test_our_image_sends_the_microphone_tone_in_the_video_stream():
     assert waybeam.default_config()["audio"]["enabled"] is True
     assert waybeam.default_config()["outgoing"]["audioPort"] == 0
     packets = rtsp.tone_packets()
-    assert 90 <= len(packets) <= 110 and all(0 < len(p) < 200 for p in packets)  # 2 s of ≈24 kbit/s Opus
+    assert 290 <= len(packets) <= 310 and all(0 < len(p) < 200 for p in packets)  # 6 s of ≈24 kbit/s Opus
+    quiet = packets[150:]  # beeps 2 s, then the board's empty input: DTX (Uhiles 0.2.15)
+    assert sum(1 for p in quiet if len(p) <= 2) > 0.8 * len(quiet), "most of the quiet part is DTX, never sent"
     link, on = Link(), [True]
     streamer = rtsp.AudioStreamer(link, lambda: ("127.0.0.1", 5600), lambda: on[0])
     streamer.start()
@@ -796,6 +798,36 @@ def test_our_image_sends_the_microphone_tone_in_the_video_stream():
     first, second = link.sent[0][0], link.sent[1][0]
     assert first[1] == 98 and first[0] >> 6 == 2 and link.sent[0][1] == (("127.0.0.1", 5600),)
     assert int.from_bytes(second[4:8], "big") - int.from_bytes(first[4:8], "big") == 960
+
+
+def test_silence_is_not_sent_and_its_time_still_passes():
+    """Uhiles 0.2.15 (owner 2026-12-10: «вимикається сам і вмикається сам, якщо є звук»): an Opus DTX frame (2 bytes
+    or less) never goes out; the next real one carries the RTP time of its own place and the next sequence number."""
+    import time
+
+    from virtual_camera import rtsp
+
+    class Link:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, send, data, *args):
+            self.sent.append(data)
+
+    link = Link()
+    clip = [b"A" * 40, b"", b"", b"", b"B" * 40]
+    streamer = rtsp.AudioStreamer(link, lambda: ("127.0.0.1", 5600), lambda: True, packets=clip)
+    streamer.start()
+    time.sleep(0.35)
+    streamer.stop()
+    assert len(link.sent) >= 4 and all(len(d) == 12 + 40 for d in link.sent), "no DTX frame on the link"
+    seqs = [int.from_bytes(d[2:4], "big") for d in link.sent]
+    stamps = [int.from_bytes(d[4:8], "big") for d in link.sent]
+    assert seqs == list(range(seqs[0], seqs[0] + len(seqs))), "the sequence stays unbroken: no loss for the station"
+    steps = {b - a for a, b in zip(stamps, stamps[1:])}
+    assert steps <= {960 * 4, 960}, steps
+    after_quiet = [b - a for a, b, d in zip(stamps, stamps[1:], link.sent[1:]) if d[12:13] == b"B"]
+    assert after_quiet and set(after_quiet) == {960 * 4}, "the sound after the silence sits at its own time"
 
 
 def test_waybeam_never_runs_under_its_floor(tmp_path):
