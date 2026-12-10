@@ -497,7 +497,7 @@
   not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
   Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
   window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
-  the same mapping. Follow-up: nobody restarts Waybeam when it dies. LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
+  the same mapping. Same PR: a new window size is made only after it stood 0.6 s; uhwbwatch (S96) starts a dead Waybeam again (1, 2, 5, then every 10 s, logged); the station's «Зв’язок» says «чекаю, чи камера запустить його знову», after 20 s «…вимкніть і ввімкніть живлення камери» (link_doctor SERVICE_DOWN_LONG_S). LEFT: agent type 6 (target at frame rate over UDP 5771, uhagent.c + camera_agent.py,
   after the 2.1.4 fixes) and the firmware pin. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
   Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
   вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
