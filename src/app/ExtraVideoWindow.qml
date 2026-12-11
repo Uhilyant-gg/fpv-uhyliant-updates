@@ -181,7 +181,7 @@ Item {
   width: (root.fullscreen || root.shownAsMain ? root.width : frame.width) - 12
   height: (root.fullscreen || root.shownAsMain ? root.height : frame.height) - 12
   z: root.fullscreen ? 61.5 : root.baseZ + 2.5
-  source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+  source: station.osdSourceMode; fontColor: station.osdFontColor; osdStyle: station.osdStyle || "classic"; outline: station.osdOutline || station.osdFontColor === "auto"
   thresholds: station.alertThresholds
   fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
@@ -396,7 +396,7 @@ Item {
    visible: !root.isMap && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
    anchors.fill: parent; anchors.margins: 12
    z: 3
-   source: station.osdSourceMode; fontColor: station.osdFontColor; outline: station.osdOutline || station.osdFontColor === "auto"
+   source: station.osdSourceMode; fontColor: station.osdFontColor; osdStyle: station.osdStyle || "classic"; outline: station.osdOutline || station.osdFontColor === "auto"
    thresholds: station.alertThresholds
    fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0

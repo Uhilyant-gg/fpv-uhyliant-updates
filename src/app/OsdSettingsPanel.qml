@@ -169,6 +169,7 @@ Item {
         editing: false
         source: station.osdSourceMode
         fontColor: station.osdFontColor
+        osdStyle: station.osdStyle || "classic"
         outline: station.osdOutline || station.osdFontColor === "auto"
         thresholds: station.alertThresholds
         fcActive: root.fcActive
@@ -266,6 +267,30 @@ Item {
       readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
       readonly property var fonts: station.osdFcFonts
       readonly property var chosenFont: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
+      // The station's own elements: one click switches the whole look (owner 2026-12-11).
+      RowLayout {
+       visible: lookCard.showTiles
+       Layout.fillWidth: true; spacing: 6
+       Text { text: "Стиль"; color: theme.text; Layout.preferredWidth: 110 }
+       Repeater {
+        model: [
+         {value: "corners", label: "Кутки", hint: "Значки й цифри по кутах, як в окулярах DJI: батарея, що тоншає, смужки зв’язку, стрілка додому, що повертається. Центр чистий."},
+         {value: "hud", label: "HUD", hint: "Як у винищувача: швидкість і висота на шкалах, що рухаються, ліворуч і праворуч від центру; решта — малими значками в кутах."},
+         {value: "rings", label: "Кільця", hint: "Кільцеві шкали внизу (заряд, затримка, скільки ще летіти), стрілка додому в маленькій розі вітрів."},
+         {value: "classic", label: "Класичний", hint: "Рядки тексту шрифтом OSD, як було раніше."}
+        ]
+        delegate: Button {
+         required property var modelData
+         objectName: "osdStyle-" + modelData.value
+         implicitHeight: 34
+         onClicked: station.chooseOSDStyle(modelData.value)
+         background: Rectangle { radius: 8; color: "#202a33"; border.color: station.osdStyle === modelData.value ? theme.accent : theme.line; border.width: station.osdStyle === modelData.value ? 3 : 1 }
+         contentItem: Text { text: modelData.label; color: theme.text; font.bold: station.osdStyle === modelData.value; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
+         HoverHint { text: modelData.hint }
+        }
+       }
+       Item { Layout.fillWidth: true }
+      }
       RowLayout {
        Layout.fillWidth: true; spacing: 10
        Text { text: "Шрифт"; color: theme.text; Layout.preferredWidth: 110 }

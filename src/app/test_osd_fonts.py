@@ -108,7 +108,10 @@ def test_every_builtin_font_is_there_and_readable():
     text = (osd_fonts.FONT_DIR / "LICENSES.md").read_text(encoding="utf-8")
     for name in ("GPL-3.0.txt", "hdzero/LICENSE-MIT.txt"):
         assert (osd_fonts.FONT_DIR / name).exists() and name in text
-    assert not list(osd_fonts.FONT_DIR.rglob("*.ttf")), "no look-alike TTF fonts any more"
+    # No look-alike TTF of the controller's OSD; the only TTF is the icon styles' figures font (owner 2026-12-11), OFL.
+    ttf = [p.relative_to(osd_fonts.FONT_DIR).as_posix() for p in osd_fonts.FONT_DIR.rglob("*.ttf")]
+    assert ttf == ["fira/FiraSansCondensed-SemiBold.ttf"], ttf
+    assert (osd_fonts.FONT_DIR / "fira/OFL.txt").exists() and "fira/OFL.txt" in text
 
 
 def test_auto_takes_the_controllers_own_font_hd_on_an_hd_grid():

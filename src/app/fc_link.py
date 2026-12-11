@@ -36,7 +36,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from crsf_runtime import CrsfParser
+from crsf_runtime import crc8_dvb_s2
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
@@ -391,9 +391,32 @@ def identify(data: bytes) -> dict | None:
     if frames:
         variant = next((f.payload[:4].decode("ascii", "ignore") for f in frames if f.command == MSP_FC_VARIANT), "")
         return {"protocol": "MSP", "detail": VARIANTS.get(variant, variant)}
-    if len(CrsfParser().feed(data)) >= 2:
+    if crsf_stream(data):
         return {"protocol": "CRSF", "detail": ""}
     return None
+
+
+# CRSF frames start with a device address: the flight controller, the radio, the TX module, the receiver.
+CRSF_ADDRESSES = frozenset({0xC8, 0xEA, 0xEE, 0xEC})
+CRSF_MIN_SHARE = 0.5  # a real CRSF line is frames end to end; noise has a stray valid frame now and then
+
+
+def crsf_stream(data: bytes) -> bool:
+    """The bytes are a CRSF stream: ≥2 frames that start with a CRSF address and pass the CRC, together covering at
+    least half of the bytes. A stream read at the wrong speed is noise, and noise once in a while holds a frame whose
+    one-byte CRC happens to match: the old check (any 2 frames, no address) called ~7 % of 4 KB of noise «CRSF» and
+    took a MAVLink port heard at the wrong speed for a receiver (virtual camera e2e 11а, 2026-12-11)."""
+    data = bytes(data or b"")
+    frames = covered = i = 0
+    while i + 4 <= len(data):
+        length = data[i + 1]
+        end = i + 2 + length
+        if data[i] in CRSF_ADDRESSES and 2 <= length <= 62 and end <= len(data):
+            if crc8_dvb_s2(data[i + 2 : end - 1]) == data[end - 1]:
+                frames, covered, i = frames + 1, covered + end - i, end
+                continue
+        i += 1  # not a frame here: look at the next byte
+    return frames >= 2 and covered >= CRSF_MIN_SHARE * len(data)
 
 
 PROBE_PAUSE_S = 0.5  # one look at a time, with a pause between them

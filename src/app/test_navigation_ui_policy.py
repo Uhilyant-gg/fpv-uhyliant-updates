@@ -116,7 +116,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'instructions'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'instructions', 'hotkeys'])
 
     def test_device_archive_sits_right_of_add_camera(self):
         row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]

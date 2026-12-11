@@ -23,6 +23,7 @@ Item {
  signal openService()
  signal openWhatsNew()
  signal openInstructions()
+ signal openHotkeys()
  signal openFlightScreenSettings()
  signal openAccount()
  signal addServer()
@@ -59,6 +60,7 @@ Item {
   {label: "Налаштування польотного екрана", detail: "Без дрона: OSD, пресети, пороги попереджень, кнопки", glyph: "▦", action: "flightscreen", section: "main"},
   {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних, діагностика", glyph: "⚙", action: "station", section: "main"},
   {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
+  {label: "Гарячі клавіші", detail: "Усі клавіші станції (F1)", glyph: "?", action: "hotkeys", section: "main"},
  ]
 
  // A camera with newer firmware gets «Оновити» on its card (owner, 2.0.44 tests). The station reads the
@@ -234,6 +236,7 @@ Item {
   else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
+  else if (action === "hotkeys") openHotkeys()
   else if (action === "service") openService()
  }
 

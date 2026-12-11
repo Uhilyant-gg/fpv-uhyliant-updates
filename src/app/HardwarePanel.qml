@@ -78,6 +78,9 @@ Item {
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  function fcValue() {
   if (telemetry.connected === true && telemetry.health === "stale") return "дані не оновлюються"
+  // The camera's agent runs with no key the station knows (2.1.15: left from before a restart): it says why, not «не видно».
+  var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
+  if (telemetry.connected !== true && stuck) return "немає даних: " + stuck
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних від польотника" : "польотник не видно · політ без телеметрії"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
  }
