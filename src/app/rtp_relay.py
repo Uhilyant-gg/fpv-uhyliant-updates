@@ -660,9 +660,34 @@ class RtpRelay:
         self._sets: dict = {}  # the stream's newest VPS/SPS/PPS (a decoder opened mid-stream needs them)
         self._lock = threading.Lock()
         self._sock = None
+        self._out = None
         self._thread = None
 
+    def _sender(self):
+        """The socket the video goes on to the player from, bound now, never on the player's own ports.
+
+        Left unbound, Windows gave it a port at the first forwarded packet, and that was the port free_loopback_port
+        had just found and let go: the player's RTP port or its RTCP one (measured: 300 of 300 on the owner's PC).
+        FFmpeg then could not take its port («Invalid data found when processing input»), «Не вдалося підключитися
+        до пристрою», and every reopen of that flight failed the same way while the video kept coming (owner's drone
+        over Starlink 2026-12-11: no picture for minutes; «Вийти» and back = a new port = the picture at once)."""
+        taken = []
+        try:
+            for _ in range(20):
+                out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                out.bind(("127.0.0.1", 0))
+                if out.getsockname()[1] not in (self.forward_port, self.forward_port + 1):
+                    return out
+                taken.append(out)  # kept until another one is found, so Windows hands out the next port
+            return None
+        finally:
+            for sock in taken:
+                sock.close()
+
     def start(self) -> bool:
+        self._out = self._out or self._sender()
+        if self._out is None:
+            return False
         if self._given_sock is not None:
             self._sock, self._given_sock = self._given_sock, None
             self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
@@ -672,6 +697,8 @@ class RtpRelay:
         # address (the router forwards the port here), exactly like the pre-flight listener.
         sock = self._bind()
         if sock is None:
+            self._out.close()
+            self._out = None
             return False
         self._sock = sock
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
@@ -712,7 +739,7 @@ class RtpRelay:
 
     def _run(self):
         sock = self._sock
-        out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        out = self._out
         target = ("127.0.0.1", self.forward_port)
 
         payload = self.forward_payload
@@ -925,6 +952,9 @@ class RtpRelay:
         if self._thread is not None:
             self._thread.join(timeout=1)
             self._thread = None
+        out, self._out = self._out, None
+        if out is not None:
+            out.close()  # the thread closes it too: closing twice is nothing
 
 
 class DisplayHold:
