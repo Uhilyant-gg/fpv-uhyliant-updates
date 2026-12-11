@@ -372,10 +372,6 @@ Popup {
    }
    Button { objectName: "nightDay"; text: "День"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "day"; onClicked: cameraNight.setNightFor(root.deviceId, false) }
    Button { objectName: "nightNight"; text: "Ніч"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "night"; onClicked: cameraNight.setNightFor(root.deviceId, true) }
-   Button {
-    objectName: "nightUnstick"; text: "Клацнути"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; onClicked: cameraNight.unstickFor(root.deviceId)
-    HoverHint { text: "Якщо вдень картинка чорно-біла — шторка запала: станція клацне нею кілька разів." }
-   }
   }
   Text { objectName: "nightMessage"; visible: root.nightKnown && text !== ""; text: root.nightKnown ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
