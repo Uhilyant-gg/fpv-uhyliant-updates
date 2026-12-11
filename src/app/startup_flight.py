@@ -397,6 +397,7 @@ def build(rt):
     station_reports.watch_camera_flash(camera_flash)
     station_reports.watch_flight(black_box, link_doctor)
     group.reports = station_reports  # a failed group creation leaves its real reason there
+    camera_agent.reports = station_reports  # every handover / takeover of a drone between the group's stations
     # «Камера зникла»: the station's last actions on a camera that stopped answering (owner, 2026-12-07, «А + Б»).
     from camera_blackbox import CameraBlackBox
 

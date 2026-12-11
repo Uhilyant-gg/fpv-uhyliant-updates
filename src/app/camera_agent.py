@@ -227,6 +227,90 @@ def build_status_request(
 
 PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 
+# Group stations and ONE pilot (owner 2026-12-11, «А»): every station that opens a camera already flown by another one
+# puts a key of its own on the camera (KEYS_DIR, its own SSH login = group membership) and reads the agent's status only.
+# The drone changes hands only (a) when the pilot offers it (type 7) and that station accepts within OFFER_S (type 10),
+# or (b) when a station takes it (type 8) after the pilot said nothing for TAKEOVER_S: the AGENT checks that silence, so
+# no station can grab a drone whose pilot is alive. The failsafe meanwhile is the pilot's own one, unchanged.
+KEYS_DIR = "/tmp/uhagent.keys"
+OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
+OFFER_S = 15.0
+TAKEOVER_S = 10.0
+ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
+_PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
+_READER_LINE = re.compile(r"^uh_reader ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
+_OFFER_LINE = re.compile(r"^uh_offer ([0-9a-f]{1,16}) (-?\d+)$", re.M)
+_CHANGES_LINE = re.compile(r"^uh_changes (\d+)$", re.M)
+NAME_SEP = "\x1f"  # «station<SEP>pilot» in one slot name
+
+
+def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
+    """The pilot offers the drone to a reader (its id), or takes the offer back (empty id)."""
+    raw = "".join(c for c in str(target_id or "").lower() if c in "0123456789abcdef")[:16].encode("ascii")
+    if len(raw) % 2:
+        raw += bytes(1)
+    body = b"UH" + bytes([VERSION, OFFER_KIND]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
+    return body + mac(key, body)
+
+
+def build_claim(seq: int, kind: int, key: bytes) -> bytes:
+    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND)."""
+    if kind not in (TAKE_KIND, ACCEPT_KIND):
+        raise ValueError(kind)
+    body = b"UH" + bytes([VERSION, kind]) + struct.pack("<IB", seq & 0xFFFFFFFF, 0)
+    return body + mac(key, body)
+
+
+def slot_label(raw: str) -> dict:
+    """A slot's name from the agent (percent-encoded «station<SEP>pilot») → {station, pilot}."""
+    text = urllib.parse.unquote(raw) if raw and raw != "-" else ""
+    station, _sep, person = text.partition(NAME_SEP)
+    return {"station": station.strip() or "інша станція", "pilot": person.strip()}
+
+
+def parse_slots(metrics: str) -> dict:
+    """The agent's lines about the stations (agents from 2026-12-11; {} from older ones)."""
+    found = _PILOT_LINE.search(metrics or "")
+    if not found:
+        return {}
+    pilot = {"id": found.group(1), "silentMs": max(0, int(found.group(2))), **slot_label(found.group(3))}
+    readers = [
+        {"id": m.group(1), "silentMs": max(0, int(m.group(2))), **slot_label(m.group(3))}
+        for m in _READER_LINE.finditer(metrics)
+    ]
+    offer = _OFFER_LINE.search(metrics)
+    changes = _CHANGES_LINE.search(metrics)
+    return {
+        "pilot": pilot,
+        "readers": readers,
+        "offer": {"to": offer.group(1), "leftMs": max(0, int(offer.group(2)))} if offer else None,
+        "changes": int(changes.group(1)) if changes else 0,
+    }
+
+
+def join_command(owner_id: str, key: bytes, name: str) -> str:
+    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent)."""
+    import shlex
+
+    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n"
+    path = f"{KEYS_DIR}/{owner_id}"
+    return (
+        f"[ -d {KEYS_DIR} ] || exit 3; umask 077; printf %s {shlex.quote(text)} > {path}.tmp && mv -f {path}.tmp {path}"
+    )
+
+
+def owner_command(owner_id: str, name: str, wkey: str) -> str:
+    """The session file names the new pilot (after a handover or a takeover): only it can resume the agent later."""
+    import shlex
+
+    lines = f"owner={owner_id}\nowner_name={_plain(name.split(NAME_SEP)[0]) or 'станція'}\n" + (
+        f"wkey={wkey}\n" if wkey else ""
+    )
+    return (
+        f"[ -f {SESSION} ] || exit 0; sed -i -e '/^owner=/d' -e '/^owner_name=/d' -e '/^wkey=/d' {SESSION}; "
+        f"printf %s {shlex.quote(lines)} >> {SESSION}"
+    )
+
 
 ZONE_KIND = 6
 ZONE_OFF = 1  # flags bit 0: the camera forgets the target
@@ -456,6 +540,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
         "fps": _fps_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
+        "slots": parse_slots(metrics),
         "fc": {
             "configured": bool(fc_flags & 1),
             "reading": bool(fc_flags & 2),
@@ -513,6 +598,8 @@ def config_text(
     ircut_pins=None,
     switchable: bool = False,
     hold_ms: int = int(HOLD_DEFAULT_S * 1000),
+    owner_id: str = "",
+    name: str = "",
 ) -> str:
     """The agent's config. link: the flight controller's port (read on the station's request; written only with
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
@@ -524,6 +611,8 @@ def config_text(
     # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
     mode = 1 if control else (2 if switchable and steer else 0)
     lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"]
+    if owner_id:  # the starting station = the first pilot (group stations, owner 2026-12-11)
+        lines += [f"id={owner_id}", f"name={''.join(c for c in name if c not in chr(10) + chr(13))[:60]}"]
     if link:
         lines += [
             f"port={link['port']}",
@@ -614,9 +703,6 @@ def session_record(text, wall: float, secret: bytes | None = None) -> dict | Non
         "mine": mine,
         "control": values.get("control", ""),
     }
-    key = unwrap_key(secret, values.get("wkey", "")) if mine else None
-    if not key or len(key) != 16:
-        return record
     names = {p.lower(): p for p in fc_link_mod.PROTOCOLS}
     link = None
     if values.get("port"):
@@ -632,12 +718,11 @@ def session_record(text, wall: float, secret: bytes | None = None) -> dict | Non
                 "protocol": names.get(values.get("rc_protocol", "").lower()),
             }
     failsafe = values.get("failsafe")
-    record.update(
-        key=key.hex(),
-        epoch=wall - (now - started),
-        fc=fc_conf(link),
-        failsafe=failsafe if failsafe in FAILSAFE_MODES else "stop",
-    )
+    # The agent's port and failsafe (no secret in them): a reader that becomes the pilot goes on with them.
+    record.update(fc=fc_conf(link), failsafe=failsafe if failsafe in FAILSAFE_MODES else "stop")
+    key = unwrap_key(secret, values.get("wkey", "")) if mine else None
+    if key and len(key) == 16:
+        record.update(key=key.hex(), epoch=wall - (now - started))
     return record
 
 
@@ -863,6 +948,8 @@ class CameraAgent(QObject):
 
     _encoder_out = Signal(str, object)  # (path, waiter) from any thread: sent on the station's own thread
     arm_hold = None  # arm_block.ArmHold: set by the station («Заборона арму»)
+    _reader = False  # (set per instance) another station of the group steers this camera
+    _claim = None
 
     def __init__(
         self,
@@ -904,6 +991,16 @@ class CameraAgent(QObject):
         self._foreign: dict[str, str] = {}  # camera -> the other station whose agent runs there (never stopped by us)
         self._secret = None  # RESUME_SECRET, read once
         self._station_name = socket.gethostname()
+        # One pilot for the group's stations (owner 2026-12-11, «А»): who steers, the offers and the takeovers.
+        self.reports = None  # station_reports.StationReports (set by the station): every change goes to «Звіти»
+        self.pilot_name = None  # callable: the account's name, shown to the other stations beside the station's
+        self._reader = False  # this station reads the agent's status only: another station is the pilot
+        self._claim = None  # {"kind", "until"}: accepted / taking over, the agent has not named this station yet
+        self._offer = None  # {"id", "station", "pilot", "until"}: this pilot offers the drone to that station
+        self._declined_until = 0.0  # the offer this station said «Ні» to is not asked again until it runs out
+        self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
+        self._role_note = ""  # «Керування забрала станція Y» / «Керування передано станції X»
+        self._joined_epoch = 0.0
         self._auto_next = 0.0
         self._held_off = False  # setEnabled(False) (no button any more: tests, a future «off»): no auto-on this run
         self._enabled = False  # the controls go through the agent
@@ -1241,6 +1338,8 @@ class CameraAgent(QObject):
 
     def foreign_for(self, device_id) -> str:
         """The other station of the group whose agent runs on this camera ("" = none): this one leaves it alone."""
+        if self._reader and device_id and device_id == self._device:
+            return self._pilot_text()
         return self._foreign.get(device_id, "") if device_id and not self._session else ""
 
     def stuck_for(self, device_id) -> bool:
@@ -1252,6 +1351,8 @@ class CameraAgent(QObject):
     def stuckText(self):
         """«Обладнання»: why nothing comes from the camera's agent, for the camera flown now ("" = nothing stuck)."""
         device = self._wanted()
+        if self._reader:
+            return ""  # another station flies it; this one reads its state (not stuck)
         other = self.foreign_for(device)
         if other:
             return foreign_text(other)
@@ -1328,6 +1429,8 @@ class CameraAgent(QObject):
             if self._session:
                 return "не відповідає · перезапускаю…"
             return "запускаю…" if self._runs_ours(self._wanted()) else "ставлю на камеру…"
+        if self._reader:
+            return f"працює · керує {self._pilot_text()}, ця станція лише читає стан" if report else "не відповідає"
         if self.foreign_for(self._wanted()):
             return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
         if self.stuck_for(self._wanted()):
@@ -1408,6 +1511,8 @@ class CameraAgent(QObject):
         switch-on of an agent session only on the KNOWN ground."""
         if not self._has_agent():
             return "у цій збірці станції немає програми для камери"
+        if self._reader:
+            return f"керує {self._pilot_text()}"
         via = getattr(self._actions, "via", "")
         if via == "joystick":
             return "пульт як джойстик: керувати дроном можна лише через наш скрипт (усі канали)"
@@ -1439,7 +1544,7 @@ class CameraAgent(QObject):
 
     def _auto(self):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""
-        if self._enabled or self._busy or not self._session or self._adopting_until:
+        if self._enabled or self._busy or not self._session or self._adopting_until or self._reader or self._claim:
             return
         if self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
             return
@@ -1450,6 +1555,9 @@ class CameraAgent(QObject):
     def setEnabled(self, on):
         on = bool(on)
         if on == self._enabled or self._busy:
+            return
+        if self._reader:
+            self._refuse(f"Дроном керує {self._pilot_text()}: керування вмикається лише передачею від неї.")
             return
         self._held_off = not on
         if self._armed():
@@ -1629,6 +1737,8 @@ class CameraAgent(QObject):
             ircut_pins=self._ircut_pins(device),
             switchable=True,
             hold_ms=self.hold_ms(),
+            owner_id=self._me(),
+            name=self._slot_name(),
         )
         session = session_text(conf, key, self._resume_secret(), self._station_name)
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
@@ -1687,6 +1797,12 @@ class CameraAgent(QObject):
         if self._busy:
             return
         device = self._wanted()
+        if self._reader:
+            # Another station flies this camera: never installed over, never stopped. A silent agent (the camera
+            # restarted, or this station's key was not taken) ends the reading; the camera's session is read again.
+            if device != self._device or time.monotonic() - max(self._status_at, self._started_at) >= SILENT_S:
+                self._end_reader()
+            return
         if not device or time.monotonic() < self._next_try:
             return
         if self._enabled:
@@ -1802,6 +1918,8 @@ class CameraAgent(QObject):
                     self._fc_wait_why = ""
                 self._fc_restart()
                 self._session = True
+                self._reader = False
+                self._pilot_seen = self._claim = self._offer = None
                 self._started_at = time.monotonic()
                 self._next_try = 0.0
                 with self._ctl_lock:
@@ -1846,10 +1964,17 @@ class CameraAgent(QObject):
                 self._foreign[device] = record["ownerName"]
                 self._adopt_read = ""
                 self._next_try = time.monotonic() + RETRY_RUNNING_S
+                self._join(device, host, record)  # its state read-only, with a key of this station's own
             else:
                 self._foreign.pop(device, None)
                 self._next_try = 0.0  # no key there: the usual rules (an agent that may steer the drone stays)
                 self._ensure()
+        elif kind == "join":
+            device, host, key, record = result
+            if key and not self._session and device == self._wanted():
+                self._start_reader(device, host, key, record)
+        elif kind == "owner":
+            pass
         elif kind == "stop":
             self._message = "Керування через станцію вимкнено."
         if kind in ("stop", "drop") and self._ensure_timer.isActive():
@@ -1952,8 +2077,8 @@ class CameraAgent(QObject):
         """The radio's channels as they are; nothing is sent without them (the agent's failsafe then). Runs in the
         control thread (ControlLoop): it never waits for the screen."""
         sock, host, key = self._sock, self._host, self._key
-        if sock is None:
-            return
+        if sock is None or (self._reader and not self._claim):
+            return  # another station steers: none of this one's channels go out
         channels = self._channels_now()
         if channels is None:
             return
@@ -2001,6 +2126,9 @@ class CameraAgent(QObject):
 
     def _ask_status(self):
         active = self._wanted()
+        if self._reader and active != self._device:
+            self._end_reader()  # another station's agent: never stopped by this one
+            return
         if self._session and not self._busy and active != self._device:
             if not active and not self._enabled:
                 # «Вийти» (home screen, no camera picked): the status-only agent STAYS on the camera and keeps
@@ -2024,19 +2152,23 @@ class CameraAgent(QObject):
         self._judge_read()
         seq = self._next_seq()
         self._pings[seq] = (time.monotonic(), self._sent_count)
-        request = build_status_request(
-            seq,
-            self._fec_pct,
-            self._key,
-            fc_data=self._fc_on,
-            control=self._enabled and self._live,
-            video=self._video_request(),
-            hold_ms=self.hold_ms(),
-        )
+        if self._reader:  # the agent takes nothing from a reader's request: only the answer
+            request = build_status_request(seq, 0, self._key, control=self._enabled and self._live)
+        else:
+            request = build_status_request(
+                seq,
+                self._fec_pct,
+                self._key,
+                fc_data=self._fc_on,
+                control=self._enabled and self._live,
+                video=self._video_request(),
+                hold_ms=self.hold_ms(),
+            )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
         except OSError:
             pass
+        self._offer_look()
         if self._adopting_until and time.monotonic() > self._adopting_until:
             # A GUI stall right after the station's start must not end it: answers waiting in the socket are read, and
             # it is given up only when a few more asks went unanswered.
@@ -2073,7 +2205,8 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
-            if self._adopting_until:
+            self._role_from(status)
+            if self._adopting_until and not self._reader:
                 self._adopting_until = 0.0  # the agent left steering answered with our stored key: going on
                 self._orphan = ""
                 self._adopt_read = ""
@@ -2124,7 +2257,7 @@ class CameraAgent(QObject):
     def zone_target(self, host, x, y, vx=0, vy=0, off=False) -> bool:
         """«Зона»'s target to the camera at once (GUI thread; one datagram, never waits). False = not sent: the caller
         uses the encoder bridge then."""
-        if not self.zone_fast_at(host) or self._sock is None or not self._key:
+        if not self.zone_fast_at(host) or self._sock is None or not self._key or self._reader:
             return False
         self._zone_seq += 1
         try:
@@ -2160,7 +2293,12 @@ class CameraAgent(QObject):
         item["waits"] = [w for w in item["waits"] if not w.get("gone")]
         if not item["waits"]:
             return False
-        if self._sock is None or not self._key or any(w.get("host") != self._host for w in item["waits"]):
+        if (
+            self._sock is None
+            or not self._key
+            or self._reader
+            or any(w.get("host") != self._host for w in item["waits"])
+        ):
             self._enc_finish(item, 0)
             return False
         return True
@@ -2375,6 +2513,8 @@ class CameraAgent(QObject):
     def fc_ready(self, link) -> bool:
         """The agent on the connected camera has this port in its config and can read it: fc_link may take the data
         from it instead of its own SSH reader."""
+        if self._reader:
+            return False  # the flight controller's data go to the pilot only
         st = self._status
         fc = st.get("fc") or {}
         return bool(
@@ -2505,7 +2645,7 @@ class CameraAgent(QObject):
         """The table to the camera's agent when its status shows another one (≤ once a second: a lost one goes again)."""
         st = self._status
         video = st.get("video") or {}
-        if self._table is None or self._sock is None or not video.get("presets"):
+        if self._table is None or self._sock is None or not video.get("presets") or self._reader:
             return
         text, table_id = self._table
         if video.get("tableId") == table_id or time.monotonic() - self._table_sent_at < 1.0:
@@ -2547,6 +2687,345 @@ class CameraAgent(QObject):
         self._device = ""
         self.changed.emit()
         self._ensure_timer.start()
+
+    # --- one pilot among the group's stations (owner 2026-12-11, «А») ------------------------
+    def _me(self) -> str:
+        """This station's id on the camera (the same one the session file names its owner with)."""
+        secret = self._resume_secret()
+        return owner_of(secret) if secret else "0"
+
+    def _slot_name(self) -> str:
+        person = ""
+        try:
+            person = str(self.pilot_name() if callable(self.pilot_name) else "").strip()
+        except Exception:  # noqa: BLE001 - no account: the station's name alone
+            person = ""
+        name = _plain(self._station_name) or "станція"
+        return f"{name}{NAME_SEP}{_plain(person)}" if person else name
+
+    def video_mine(self, device_id) -> bool:
+        """May this station point the camera's video at itself: not while another station of the group flies it."""
+        if self._reader and device_id == self._device:
+            return False
+        return not (device_id in self._foreign and not self._session)
+
+    def _pilot(self) -> dict:
+        return (self._status.get("slots") or {}).get("pilot") or {}
+
+    @staticmethod
+    def _label(slot) -> str:
+        station = (slot or {}).get("station") or "інша станція"
+        person = (slot or {}).get("pilot") or ""
+        return f"станція «{station}»" + (f" ({person})" if person else "")
+
+    def _pilot_text(self) -> str:
+        pilot = self._pilot()
+        if pilot:
+            return self._label(pilot)
+        return f"станція «{self._foreign.get(self._device) or 'інша станція'}»"
+
+    def _join(self, device, host, record):
+        """Another station flies this camera: this one puts a key of its own there and reads the agent's status."""
+        me = self._me()
+        if me == "0" or self._busy:
+            return  # no Credential Manager: no id of its own on the camera
+        key = self._random(16)
+        name = self._slot_name()
+        self._busy = True
+
+        def work():
+            try:
+                with self._shell_for(host) as shell:
+                    code, _out = shell.run(join_command(me, key, name))
+                ok = code == 0
+            except Exception:  # noqa: BLE001 - the camera does not answer now: tried again later
+                ok = False
+            camera_journal.note(host, "агент: керує інша станція, ця читає стан", "так" if ok else "ні")
+            self._done.emit("join", (device, host, key if ok else None, record))
+
+        self._run(work)
+
+    def _start_reader(self, device, host, key, record):
+        self._device, self._host, self._key = device, host, key
+        self._fc_conf = (record or {}).get("fc")
+        self._running_fs = (record or {}).get("failsafe")
+        self._session = True
+        self._reader = True
+        self._pilot_seen = self._claim = self._offer = None
+        self._joined_epoch = self._wall()
+        self._started_at = time.monotonic()
+        with self._ctl_lock:
+            self._seq = 0
+            self._sent_count = 0
+        self._zone_seq = 0
+        self._status = {}
+        self._counts = []
+        self._open_socket()
+        self._status_timer.start()
+        self._read_timer.start()
+        self._ask_status()
+
+    def _end_reader(self):
+        if self._claim or self._enabled:
+            self._stop_claim()
+        self._stop_sending()
+        self._reader = False
+        self._claim = None
+        self._adopt_read = ""  # the camera's session file is read again: who flies it now
+        self._next_try = 0.0
+        self.changed.emit()
+
+    def _stop_claim(self):
+        feed = getattr(self._actions, "setFeeding", None)
+        if callable(feed):
+            feed(False)
+        self._send_timer.stop()
+        self._copy_timer.stop()
+        self._copy = None
+        self._enabled = False
+        self._live = False
+        self._note_steering(False)
+
+    def _role_from(self, status):
+        """Each status answer names the pilot: this station becomes it, or stops being it, only as the agent says."""
+        slots = status.get("slots") or {}
+        pilot = slots.get("pilot")
+        if not pilot:
+            return  # an older agent: the station that started it is the only one
+        mine = pilot["id"] == self._me()
+        before, self._pilot_seen = self._pilot_seen, pilot["id"]
+        if mine and self._reader:
+            self._become_pilot()
+        elif not mine and not self._reader:
+            self._become_reader(pilot)
+        elif before is not None and before != pilot["id"] and not mine:
+            self._note_change(f"Дрон передано: тепер керує {self._label(pilot)}", "between", pilot)
+        if self._claim and not mine and time.monotonic() > self._claim["until"]:
+            kind = self._claim["kind"]
+            self._claim = None
+            self._stop_claim()
+            self._message = (
+                "Передача не вдалася: станція-пілот уже забрала пропозицію."
+                if kind == ACCEPT_KIND
+                else f"Забрати керування не вдалося: {self._label(pilot)} знову на зв’язку."
+            )
+
+    def _become_pilot(self):
+        kind = (self._claim or {}).get("kind", TAKE_KIND)
+        self._claim = None
+        self._reader = False
+        self._role_note = ""
+        self._foreign.pop(self._device, None)
+        self._epoch = self._joined_epoch
+        self._store_session()  # this station's key steers now: kept for its next start
+        if not self._enabled:
+            self._control_on(live=True)
+        self._note_steering(True)
+        take = getattr(self._connections, "takeVideo", None)
+        if callable(take):
+            take(self._device)  # the video comes to the new pilot at once
+        secret = self._resume_secret()
+        command = owner_command(self._me(), self._slot_name(), wrap_key(secret, self._key) if secret else "")
+        host = self._host
+
+        def work():
+            try:
+                with self._shell_for(host) as shell:
+                    shell.run(command)
+            except Exception:  # noqa: BLE001 - only the next start's resume needs it
+                pass
+            self._done.emit("owner", None)
+
+        self._run(work)
+        text = (
+            "Керування прийнято: тепер керуєте ви." if kind == ACCEPT_KIND else "Керування забрано: тепер керуєте ви."
+        )
+        self._message = text
+        self._note_change(text, "handover-in" if kind == ACCEPT_KIND else "takeover-in", self._pilot())
+        self._ask_status()
+
+    def _become_reader(self, pilot):
+        offered = bool(self._offer and self._offer["id"] == pilot["id"])
+        self._offer = None
+        self._joined_epoch = self._epoch or self._wall()  # this key's numbers count from its own start
+        self._stop_claim()
+        self._reader = True
+        self._adopting_until = 0.0
+        self._forget_session()  # this station's key only reads now; the camera's session names the new pilot
+        self._foreign[self._device] = pilot.get("station") or "інша станція"
+        if offered:
+            text = f"Керування передано: тепер керує {self._label(pilot)}."
+        else:
+            text = f"Керування забрала {self._label(pilot)}."
+        self._role_note = text
+        self._message = text
+        self._note_change(text, "handover-out" if offered else "takeover-out", pilot)
+
+    def _note_change(self, text, why, pilot):
+        camera_journal.note(self._host, "агент: " + text, "так")
+        try:
+            import flight_recorder
+
+            flight_recorder.event("control-" + why, pilot=(pilot or {}).get("station", ""))
+        except Exception:  # noqa: BLE001 - no recorder running
+            pass
+        reports = self.reports
+        if reports is not None:
+            reports.write(
+                "control",
+                text,
+                extra={
+                    "control": {
+                        "why": why,
+                        "camera": self._device,
+                        "thisStation": self._station_name,
+                        "pilotNow": {k: (pilot or {}).get(k, "") for k in ("station", "pilot")},
+                    }
+                },
+            )
+        self.changed.emit()
+
+    def _offer_look(self):
+        """Our offer: still pending, or run out (the drone stays with this station)."""
+        offer = self._offer
+        if offer is None or self._reader:
+            return
+        if time.monotonic() > offer["until"]:
+            self._offer = None
+            self._message = f"Станція «{offer['station']}» не прийняла дрон: керування лишилось у вас."
+            self.changed.emit()
+
+    def _ready_to_steer(self) -> str:
+        """Why this station cannot take the drone now ("" = it can): its radio must give the channels already."""
+        if getattr(self._actions, "via", "") != "script":
+            return "Спершу підключіть пульт через наш скрипт (усі канали): без нього дрон піде у failsafe."
+        if self._channels_now() is None:
+            return "Пульт не дає каналів: увімкніть його й перевірте підключення."
+        return ""
+
+    def _claim_now(self, kind):
+        why = self._ready_to_steer()
+        if why:
+            self._refuse(why)
+            return False
+        if self._sock is None or not self._key:
+            return False
+        # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
+        # gap the flight controller would see.
+        self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S}
+        self._control_on(live=True)
+        self._send_frame()
+        try:
+            self._sock.sendto(build_claim(self._next_seq(), kind, self._key), (self._host, UDP_PORT))
+        except OSError:
+            pass
+        self._ask_status()
+        return True
+
+    @Property(str, notify=changed)
+    def controlRole(self):
+        """ "pilot": this station steers the drone; "reader": another one does; "" = no agent session."""
+        if not self._session:
+            return ""
+        return "reader" if self._reader else "pilot"
+
+    @Property(str, notify=changed)
+    def pilotLabel(self):
+        return self._pilot_text() if self._reader else ""
+
+    @Property(str, notify=changed)
+    def roleNote(self):
+        return self._role_note
+
+    @Property("QVariantList", notify=changed)
+    def stations(self):
+        """The group's stations that read this camera now: the pilot may offer them the drone."""
+        if self._reader or not self._session:
+            return []
+        slots = self._status.get("slots") or {}
+        return [
+            {"id": r["id"], "station": r["station"], "pilot": r["pilot"], "label": self._label(r)}
+            for r in slots.get("readers") or []
+        ]
+
+    @Property("QVariantMap", notify=changed)
+    def offer(self):
+        """This pilot's offer waiting for an answer: {station, label, leftS}."""
+        offer = self._offer
+        if offer is None:
+            return {}
+        left = max(0, int(offer["until"] - time.monotonic() + 0.99))
+        return {"station": offer["station"], "label": offer["label"], "leftS": left}
+
+    @Property(str, notify=changed)
+    def offerFrom(self):
+        """Another station offers this one the drone: «<pilot> передає вам дрон — прийняти?» ("" = none)."""
+        if not self._reader or self._claim or time.monotonic() < self._declined_until:
+            return ""
+        slots = self._status.get("slots") or {}
+        offer = slots.get("offer")
+        if not offer or offer["to"] != self._me() or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
+            return ""
+        return self._label(slots.get("pilot"))
+
+    @Property(int, notify=changed)
+    def pilotSilentS(self):
+        if not self._reader or not self._status:
+            return 0
+        heard = (self._pilot().get("silentMs") or 0) / 1000 + (time.monotonic() - self._status_at)
+        return int(heard)
+
+    @Property(bool, notify=changed)
+    def canTakeOver(self):
+        """The pilot station has said nothing for TAKEOVER_S (the agent's own count): this one may take the drone."""
+        fresh = self._status and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+        return bool(self._reader and fresh and not self._claim and self.pilotSilentS >= TAKEOVER_S)
+
+    @Slot(str)
+    def offerTo(self, station_id):
+        """«Передати керування» → that station: it is asked; the drone stays here until it accepts (OFFER_S)."""
+        if self._reader or not self._session or not self._enabled or self._sock is None:
+            return
+        target = next((r for r in self.stations if r["id"] == station_id), None)
+        if target is None:
+            return
+        self._offer = {**target, "until": time.monotonic() + OFFER_S}
+        try:
+            self._sock.sendto(build_offer(self._next_seq(), station_id, self._key), (self._host, UDP_PORT))
+        except OSError:
+            pass
+        self._message = ""
+        self.changed.emit()
+
+    @Slot()
+    def cancelOffer(self):
+        if self._offer is None or self._sock is None:
+            return
+        self._offer = None
+        try:
+            self._sock.sendto(build_offer(self._next_seq(), "", self._key), (self._host, UDP_PORT))
+        except OSError:
+            pass
+        self.changed.emit()
+
+    @Slot()
+    def acceptOffer(self):
+        if self.offerFrom:
+            self._claim_now(ACCEPT_KIND)
+            self.changed.emit()
+
+    @Slot()
+    def declineOffer(self):
+        offer = (self._status.get("slots") or {}).get("offer") or {}
+        self._declined_until = time.monotonic() + (offer.get("leftMs") or OFFER_S * 1000) / 1000 + 1
+        self.changed.emit()
+
+    @Slot()
+    def takeOver(self):
+        """«Забрати керування» (confirmed): the agent gives it only if the pilot is still silent."""
+        if self.canTakeOver:
+            self._claim_now(TAKE_KIND)
+            self.changed.emit()
 
     # --- the session kept across a station restart (owner 2026-12-10) ------------------------
     def _store_session(self):
@@ -2619,6 +3098,8 @@ class CameraAgent(QObject):
             self._sent_count = 0
         self._zone_seq = self._seq
         self._session = True
+        self._reader = False
+        self._pilot_seen = self._claim = self._offer = None
         self._started_at = time.monotonic()
         self._status = {}
         self._sent_count = 0
@@ -2643,6 +3124,11 @@ class CameraAgent(QObject):
     def close(self):
         """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in
         the air it keeps its failsafe (the station's frames stop anyway) and nothing starts it again."""
+        if self._reader:  # another station's agent: nothing is done on the camera
+            self._ensure_timer.stop()
+            self._stop_sending()
+            self._reader = False
+            return
         was_on, running = self._enabled, self._session
         armed = self._armed()
         self._ensure_timer.stop()

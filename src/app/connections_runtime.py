@@ -137,6 +137,9 @@ class ConnectionsRuntime(QObject):
         # The pilot changed the connection type of a camera of ours, or this PC changed network: the camera is
         # pointed at the new way at once, in flight too (owner, 2026-12-08: ≤10 s to video).
         self._urgent: set[str] = set()
+        # camera_agent.video_mine: another station of the group flies this camera, its video is never pointed here
+        # (owner 2026-12-11, «А»: one pilot; the others never take the drone's video away from it by opening the camera).
+        self.video_owner = None
         self._publicRead.connect(self._apply_public)
         # «IPv6» in «Зв’язок» (owner, 2026-12-05): only shows whether a direct path could work.
         import ipv6_check as _ipv6
@@ -1021,6 +1024,9 @@ class ConnectionsRuntime(QObject):
     # --- configure the camera itself (over SSH, on the local network) -------------
     def _auto_setup(self, device_id):
         """Point the camera at the pilot's static IP as soon as that is possible and safe."""
+        owner = self.video_owner
+        if callable(owner) and not owner(device_id):
+            return
         addresses = self._addresses.get(device_id, {})
         address, port = self._video_target(device_id)
         # In flight the station leaves the camera alone — unless its video is gone anyway: a camera of ours whose
@@ -1077,6 +1083,11 @@ class ConnectionsRuntime(QObject):
             threading.Thread(target=work, daemon=True).start()
         else:
             work()
+
+    def takeVideo(self, device_id):
+        """This station became the camera's pilot (a handover or a takeover): its video comes here at once."""
+        self._urgent.add(device_id)
+        self._auto_setup(device_id)
 
     def _setup_wait(self, device_id, state) -> float:
         """How long after a write that ended in ``state`` it is tried again."""

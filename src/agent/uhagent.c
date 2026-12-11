@@ -52,6 +52,8 @@
  *
  * Config, one key=value per line:
  *   key=<32 hex>  udp=5770  control=0|1|2   (2: off until the station's status request switches it on)
+ *   id=<16 hex>  name=<text>  keys=/tmp/uhagent.keys   (the starting station = the first pilot; other stations'
+ *                                                        key files: see struct slot)
  *   port=/dev/ttyS2  baud=115200  protocol=msp|mavlink|crsf   (the flight controller: read on request; written
  *                                                              only with control on and the MSP questions above)
  *   rc_port=/dev/ttyS3  rc_baud=420000  rc_protocol=crsf|msp|mavlink   (where the channels go when not as `port`'s
@@ -93,6 +95,7 @@
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <termios.h>
@@ -131,8 +134,39 @@ static char held_path[128] = "/tmp/uh-uart-boot";
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
 #define HOLD_MAX_MS 10000
 static int timeout_ms = 500, hold_ms = 3000;
-static uint8_t key[KEY_LEN];
 static int have_key = 0;
+/* Stations of a group (owner 2026-12-11, «А»): ONE pilot steers the drone, the others only read its state. Every
+ * station has a slot with a key of its own: slot 0 is the one from the config (the station that started the agent),
+ * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
+ * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
+ * the status (read-only: nothing it sends changes the spares, the flight controller's data, the presets or the
+ * controls), its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
+ * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
+ * (b) when a reader takes it (type 8) after the pilot has said NOTHING for TAKEOVER_MS: nobody can grab a drone
+ * whose pilot is alive. The failsafe in between is the pilot's own one, unchanged. */
+#define SLOT_MAX 8
+#define SLOT_ID 16
+#define SLOT_NAME 60
+#define TAKEOVER_MS 10000
+static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
+#define OFFER_MS 15000
+#define READER_SEEN_MS 10000
+#define SLOT_TEXT_MAX 512
+struct slot {
+    int used;
+    uint8_t key[KEY_LEN];
+    char id[SLOT_ID + 1];
+    char name[SLOT_NAME + 1]; /* percent-encoded: no spaces or control characters */
+    uint32_t last_seq;
+    uint8_t last_tag[MAC_LEN];
+    int64_t heard_ms;
+};
+static struct slot slots[SLOT_MAX];
+static volatile int pilot = 0;
+static char keys_dir[128] = "/tmp/uhagent.keys";
+static int offer_to = -1;
+static int64_t offer_until = 0;
+static uint32_t pilot_changes = 0;
 static uint16_t fs_ch[MAX_CH];
 static int fs_count = 0;
 static int control = 0;
@@ -178,10 +212,8 @@ static int fec_to_port = 0;
 
 static uint16_t ch[MAX_CH];
 static int ch_count = 0;
-static uint32_t last_seq = 0;
 static int64_t last_frame_ms = -1;
 static uint32_t frames = 0, rejected = 0, sent = 0, copies = 0;
-static uint8_t last_tag[MAC_LEN];
 static uint8_t mav_seq = 0;
 
 static int64_t now_ms(void) {
@@ -201,6 +233,36 @@ static int hexval(char c) {
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
+}
+
+static int parse_key(const char *v, uint8_t *out) {
+    if (strlen(v) != KEY_LEN * 2) return 0;
+    for (int i = 0; i < KEY_LEN; i++) {
+        int a = hexval(v[2 * i]), b = hexval(v[2 * i + 1]);
+        if (a < 0 || b < 0) return 0;
+        out[i] = (uint8_t)(a * 16 + b);
+    }
+    return 1;
+}
+
+/* A station's id: up to 16 hex digits (camera_agent.owner_of), anything else dropped. */
+static void slot_id(char *out, const char *v) {
+    int n = 0;
+    for (; *v && n < SLOT_ID; v++)
+        if (hexval(*v) >= 0) out[n++] = (char)tolower((unsigned char)*v);
+    out[n] = 0;
+}
+
+/* A station's name as the station wrote it (UTF-8), kept percent-encoded so a status line stays one word. */
+static void slot_name(char *out, const char *v) {
+    static const char hex[] = "0123456789ABCDEF";
+    int n = 0;
+    for (const unsigned char *c = (const unsigned char *)v; *c && n + 3 <= SLOT_NAME; c++) {
+        if (*c <= ' ' || *c == '%' || *c == 0x7f) {
+            out[n++] = '%'; out[n++] = hex[*c >> 4]; out[n++] = hex[*c & 15];
+        } else out[n++] = (char)*c;
+    }
+    out[n] = 0;
 }
 
 static void load_config(const char *path) {
@@ -268,14 +330,11 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "timeout_ms")) timeout_ms = atoi(v);
         else if (!strcmp(line, "hold_ms")) hold_ms = atoi(v);
         else if (!strcmp(line, "failsafe")) failsafe = !strcmp(v, "hold") ? FS_HOLD : !strcmp(v, "values") ? FS_VALUES : FS_STOP;
-        else if (!strcmp(line, "key") && strlen(v) == KEY_LEN * 2) {
-            have_key = 1;
-            for (int i = 0; i < KEY_LEN; i++) {
-                int a = hexval(v[2 * i]), b = hexval(v[2 * i + 1]);
-                if (a < 0 || b < 0) { have_key = 0; break; }
-                key[i] = (uint8_t)(a * 16 + b);
-            }
-        } else if (!strcmp(line, "fs")) {
+        else if (!strcmp(line, "key")) have_key = parse_key(v, slots[0].key);
+        else if (!strcmp(line, "id")) slot_id(slots[0].id, v);
+        else if (!strcmp(line, "name")) slot_name(slots[0].name, v);
+        else if (!strcmp(line, "keys")) snprintf(keys_dir, sizeof keys_dir, "%s", v);
+        else if (!strcmp(line, "takeover_ms")) takeover_ms = atoi(v) < 1000 ? 1000 : atoi(v); else if (!strcmp(line, "fs")) {
             fs_count = 0;
             for (char *p = strtok(v, ","); p && fs_count < MAX_CH; p = strtok(NULL, ","))
                 fs_ch[fs_count++] = (uint16_t)atoi(p);
@@ -296,6 +355,8 @@ static void load_config(const char *path) {
     }
     if (rc_path[0] && rc_baud <= 0) rc_baud = !strcmp(rc_path, port) ? baud : 420000;
     if (!rc_path[0]) control_cap = 0;
+    slots[0].used = have_key;
+    if (!slots[0].id[0]) snprintf(slots[0].id, sizeof slots[0].id, "0");
     if (!have_key || (control && !rc_path[0])) { fprintf(stderr, "uhagent: config needs a key (and a port for control)\n"); exit(2); }
 }
 
@@ -512,7 +573,7 @@ static void sha256_final(sha256_ctx *c, uint8_t out[32]) {
     }
 }
 
-static void hmac_sha256(const uint8_t *msg, size_t n, uint8_t out[32]) {
+static void hmac_sha256k(const uint8_t *key, const uint8_t *msg, size_t n, uint8_t out[32]) {
     uint8_t pad[64], inner[32];
     sha256_ctx c;
     memset(pad, 0x36, sizeof pad);
@@ -523,9 +584,12 @@ static void hmac_sha256(const uint8_t *msg, size_t n, uint8_t out[32]) {
     sha256_init(&c); sha256_update(&c, pad, 64); sha256_update(&c, inner, 32); sha256_final(&c, out);
 }
 
-static int tag_ok(const uint8_t *msg, size_t n, const uint8_t *tag) {
+/* Everything the agent sends by itself (the encoder's answers, the flight controller's data) goes to the pilot. */
+static void hmac_sha256(const uint8_t *msg, size_t n, uint8_t out[32]) { hmac_sha256k(slots[pilot].key, msg, n, out); }
+
+static int tag_ok(const uint8_t *key, const uint8_t *msg, size_t n, const uint8_t *tag) {
     uint8_t want[32], d = 0;
-    hmac_sha256(msg, n, want);
+    hmac_sha256k(key, msg, n, want);
     for (int i = 0; i < MAC_LEN; i++) d |= want[i] ^ tag[i];  /* constant time */
     return d == 0;
 }
@@ -2159,33 +2223,159 @@ static void zone_forward(uint32_t seq, const uint8_t *v, int count) {
 }
 
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
- * 6 = the zone's target with its own sequence)
+ * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
+ * offer taken back), 8 = a reader takes the drone (only after TAKEOVER_MS of the pilot's silence), 10 = a reader
+ * accepts the drone offered to it). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
+ * the settings in its status requests are taken.
  * seq(u32 LE) count(u8) count*u16 LE, then HMAC-SHA256(key, everything before) cut to 16 bytes. A status request
  * carries the spares for the video in % (0 = none) and (v5) bit 0 of a second value: send the flight controller's
  * data; a station that keeps its presets on the camera adds values 2…10: the preset's number, losses (×100 %),
  * uneven arrival (ms), ping (ms, 0xFFFF unknown), flags (bit 0 the figures are measured, bit 1 the video is lost)
  * and the pilot's own kbps, fps, width, height (number 11), then (value 11) the hold time in ms. Video presets: their table as text (up to 255 values). An encoder request
  * carries its path as bytes (two per value, NUL-padded). MSP questions carry the command ids. */
+/* ---- Pilot and readers (see struct slot) ---- */
+static int slot_of(const char *id) {
+    for (int i = 0; i < SLOT_MAX; i++)
+        if (slots[i].used && !strcmp(slots[i].id, id)) return i;
+    return -1;
+}
+
+static void pilot_to(int s, const char *why) {
+    if (s == pilot || s < 0 || !slots[s].used) return;
+    fprintf(stderr, "uhagent: pilot %s -> %s (%s)\n", slots[pilot].id, slots[s].id, why);
+    pilot = s;
+    offer_to = -1;
+    pilot_changes++;
+    /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
+    slots[s].heard_ms = now_ms();
+}
+
+/* A station's key file in keys_dir: id=<hex>, key=<32 hex>, name=<text>; read once and deleted. A new id takes a free
+ * slot (none free: the reader heard longest ago gives its slot up); a known id gets its new key and its numbers start
+ * again (that station started again) — never the pilot's: the pilot's key changes only with the agent. */
+static void keys_take(int64_t now) {
+    DIR *d = opendir(keys_dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char path[400], line[256], id[SLOT_ID + 1] = "", name[SLOT_NAME + 1] = "";
+        uint8_t k[KEY_LEN];
+        int have = 0;
+        snprintf(path, sizeof path, "%s/%s", keys_dir, e->d_name);
+        FILE *f = fopen(path, "r");
+        if (f) {
+            while (fgets(line, sizeof line, f)) {
+                char *v = strchr(line, '=');
+                if (!v) continue;
+                *v++ = 0;
+                v[strcspn(v, "\r\n")] = 0;
+                if (!strcmp(line, "key")) have = parse_key(v, k);
+                else if (!strcmp(line, "id")) slot_id(id, v);
+                else if (!strcmp(line, "name")) slot_name(name, v);
+            }
+            fclose(f);
+        }
+        unlink(path);
+        if (!have || !id[0]) continue;
+        int s = slot_of(id);
+        if (s == pilot) continue;
+        if (s < 0) {
+            int64_t oldest = now + 1;
+            for (int i = 0; i < SLOT_MAX; i++) {
+                if (!slots[i].used) { s = i; break; }
+                if (i != pilot && i != offer_to && slots[i].heard_ms < oldest) { oldest = slots[i].heard_ms; s = i; }
+            }
+            if (s < 0) continue;
+        }
+        memset(&slots[s], 0, sizeof slots[s]);
+        memcpy(slots[s].key, k, KEY_LEN);
+        snprintf(slots[s].id, sizeof slots[s].id, "%s", id);
+        snprintf(slots[s].name, sizeof slots[s].name, "%s", name);
+        slots[s].heard_ms = now;
+        slots[s].used = 1;
+    }
+    closedir(d);
+}
+
+/* Lines after the /metrics ones (every station reads them): «uh_pilot <id> <ms since the pilot was heard> <name>»,
+ * «uh_reader <id> <ms> <name>» for the readers heard lately, «uh_offer <id> <ms left>» while the pilot offers the
+ * drone, «uh_changes <n>». */
+static size_t slot_text(char *out, size_t cap, int64_t now) {
+    size_t used = 0;
+    int n = snprintf(out, cap, "uh_pilot %s %lld %s\n", slots[pilot].id, (long long)(now - slots[pilot].heard_ms),
+                     slots[pilot].name[0] ? slots[pilot].name : "-");
+    if (n > 0 && (size_t)n < cap) used = (size_t)n;
+    for (int i = 0; i < SLOT_MAX; i++) {
+        if (!slots[i].used || i == pilot || now - slots[i].heard_ms > READER_SEEN_MS) continue;
+        char line[128];
+        n = snprintf(line, sizeof line, "uh_reader %s %lld %s\n", slots[i].id, (long long)(now - slots[i].heard_ms),
+                     slots[i].name[0] ? slots[i].name : "-");
+        if (n <= 0 || used + (size_t)n >= cap) break;
+        memcpy(out + used, line, (size_t)n);
+        used += (size_t)n;
+    }
+    if (offer_to >= 0 && now < offer_until) {
+        n = snprintf(out + used, cap - used, "uh_offer %s %lld\n", slots[offer_to].id, (long long)(offer_until - now));
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
+    n = snprintf(out + used, cap - used, "uh_changes %u\n", pilot_changes);
+    if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    return used;
+}
+
 static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *from, socklen_t fromlen) {
     if (n < 9 + MAC_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
     int count = b[8];
-    if ((count > 32 && b[3] != 5) || n != 9 + 2 * count + MAC_LEN || !tag_ok(b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) {
-        rejected++;
-        return;
+    if ((count > 32 && b[3] != 5) || n != 9 + 2 * count + MAC_LEN) { rejected++; return; }
+    /* Whose packet: the pilot's key first (the 50 Hz channels), then the readers'. */
+    int me = pilot;
+    if (!tag_ok(slots[me].key, b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) {
+        me = -1;
+        for (int i = 0; i < SLOT_MAX && me < 0; i++)
+            if (slots[i].used && i != pilot && tag_ok(slots[i].key, b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) me = i;
+        if (me < 0) { rejected++; return; }
     }
+    struct slot *sl = &slots[me];
+    int is_pilot = me == pilot;
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
-    if (b[3] == 6) { zone_forward(seq, b + 9, count); return; }
+    if (b[3] == 6) { if (is_pilot) zone_forward(seq, b + 9, count); return; }
     int64_t now = now_ms();
     /* Only newer than anything seen with this key (channels and status share the count): no replay. */
-    if (seq <= last_seq) {
+    if (seq <= sl->last_seq) {
         /* The station's copy of the frame just taken (same number, same tag): dropped quietly, never applied. */
-        if (seq == last_seq && !memcmp(b + n - MAC_LEN, last_tag, MAC_LEN)) { copies++; return; }
+        if (seq == sl->last_seq && !memcmp(b + n - MAC_LEN, sl->last_tag, MAC_LEN)) { copies++; return; }
         rejected++;
         return;
     }
-    if (b[3] < 1 || b[3] > 5) { rejected++; return; }
-    last_seq = seq;
-    memcpy(last_tag, b + n - MAC_LEN, MAC_LEN);
+    if (b[3] < 1 || b[3] > 10 || b[3] == 6) { rejected++; return; }
+    sl->last_seq = seq;
+    memcpy(sl->last_tag, b + n - MAC_LEN, MAC_LEN);
+    sl->heard_ms = now;
+    if (b[3] == 7) {
+        /* The pilot offers the drone to a reader (its id as text, NUL-padded) or takes the offer back (no values). */
+        if (!is_pilot) return;
+        char id[SLOT_ID + 1] = "";
+        size_t len = (size_t)count * 2 > SLOT_ID ? SLOT_ID : (size_t)count * 2;
+        char raw[SLOT_ID + 1];
+        memcpy(raw, b + 9, len);
+        raw[len] = 0;
+        slot_id(id, raw);
+        int to = id[0] ? slot_of(id) : -1;
+        offer_to = to != pilot ? to : -1;
+        offer_until = offer_to >= 0 ? now + OFFER_MS : 0;
+        return;
+    }
+    if (b[3] == 10) {  /* a reader accepts the drone offered to it */
+        if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover");
+        return;
+    }
+    if (b[3] == 8) {  /* a reader takes the drone: only when the pilot has been silent TAKEOVER_MS */
+        if (!is_pilot && now - slots[pilot].heard_ms >= takeover_ms) pilot_to(me, "takeover");
+        return;
+    }
+    if (!is_pilot && b[3] != 2) return;  /* a reader's channels, encoder requests, questions, presets: never taken */
+    if (b[3] == 9) return;
     if (b[3] == 3) {
         char path[ENC_PATH_MAX + 1] = "";
         size_t len = (size_t)count * 2 > ENC_PATH_MAX ? ENC_PATH_MAX : (size_t)count * 2;
@@ -2235,6 +2425,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
+        if (!is_pilot) goto answer;
         if (count >= 1) fec_set(b[9] | b[10] << 8);
         int was = fc_reading(now);
         fc_want = count >= 2 && (b[11] & 1);
@@ -2254,6 +2445,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             hold_ms = h > HOLD_MAX_MS ? HOLD_MAX_MS : h;
         }
         fc_keep(sock, now);
+    answer:;
         /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
          * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read, bit 1: the video
          * is watched, bit 2: spares go from the video's own port, bit 3: the encoder bridge is there, bit 4: control=2, the
@@ -2265,7 +2457,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
          * bit 7 the channels go as CRSF RC_CHANNELS_PACKED)
          * fc_bytes(u32) fc_packets(u32) fc_asks(u32) fc_refused(u32), mlen(u16) then mlen bytes of /metrics lines,
          * then the tag. */
-        uint8_t r[63 + METRICS_MAX + VP_BLOCK + MAC_LEN], tag[32];
+        uint8_t r[63 + METRICS_MAX + SLOT_TEXT_MAX + VP_BLOCK + MAC_LEN], tag[32];
         int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
         r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
         memcpy(r + 4, b + 4, 4);
@@ -2288,12 +2480,13 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
                           (rc_path[0] && rc_proto == RC_CRSF ? 128 : 0));
         memcpy(r + 45, &fc_bytes, 4); memcpy(r + 49, &fc_packets, 4);
         memcpy(r + 53, &fc_asks, 4); memcpy(r + 57, &fc_refused, 4);
-        r[61] = mlen & 0xff; r[62] = mlen >> 8;
         memcpy(r + 63, metrics_text, mlen);
         pthread_mutex_unlock(&health_lock);
+        mlen = (uint16_t)(mlen + slot_text((char *)r + 63 + mlen, SLOT_TEXT_MAX, now));
+        r[61] = mlen & 0xff; r[62] = mlen >> 8;
         size_t len = 63 + mlen;
         if (enc_host[0]) { vp_block(r + len); len += VP_BLOCK; }  /* (bit 5) the video presets on the camera */
-        hmac_sha256(r, len, tag);
+        hmac_sha256k(sl->key, r, len, tag);  /* to the station that asked, with its own key */
         memcpy(r + len, tag, MAC_LEN);
         sendto(sock, r, len + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
         (void)sent;
@@ -2932,7 +3125,9 @@ int main(int argc, char **argv) {
     }
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     if (control) rc_open(now_ms());
-    int64_t next = now_ms();
+    int64_t next = now_ms(), keys_next = 0;
+    slots[0].heard_ms = next;  /* the pilot's silence counts from the agent's start */
+    mkdir(keys_dir, 0700);
     for (;;) {
         /* Slept to the microsecond: a wait cut to whole milliseconds woke the loop several times a tick for nothing. */
         int64_t due = next;
@@ -2960,6 +3155,7 @@ int main(int argc, char **argv) {
             if (fec_sock >= 0 && fec_pct > 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
         }
         now = now_ms();
+        if (now >= keys_next) { keys_take(now); keys_next = now + 1000; }
         fec_tick(now);
         if (fc_watch(now) && now >= fc_next_ms) {
             fc_read(sock, now);

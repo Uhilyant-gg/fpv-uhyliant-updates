@@ -628,6 +628,7 @@ def test_status_parse_roundtrip():
         "video": {"presets": False},
         "fps": {},
         "zoneFast": False,
+        "slots": {},
         "fc": {
             "configured": False,
             "reading": False,
@@ -3129,14 +3130,15 @@ def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_p
     plain = shell.run
     shell.run = lambda c: (shell.ran.append(c) or (0, _session_file())) if c == ca.READ_SESSION else plain(c)
     agent._ensure()
-    assert shell.ran == [ca.READ_SESSION] and not shell.files, "nothing killed, nothing written"
-    assert not agent._session and not agent.enabled
-    assert agent.foreign_for("cam") == "ПК пілота" and "інша станція («ПК пілота»)" in agent.stuckText
-    assert agent.state["level"] == "bad" and "іншої станції" in agent.agentText
-    agent._next_try = 0.0
+    assert shell.ran[0] == ca.READ_SESSION and not shell.files, "nothing killed, no agent or config written"
+    assert len(shell.ran) == 2 and shell.ran[1].startswith(f"[ -d {ca.KEYS_DIR} ]"), "only a key of its own, to read"
+    assert agent._session and agent.controlRole == "reader" and not agent.enabled
+    assert agent.foreign_for("cam") == "станція «ПК пілота»" and agent.stuckText == ""
+    assert "керує станція «ПК пілота»" in agent.state["text"], "no answer yet: the session file's name"
+    # The other station's agent went silent (stopped, or the camera restarted): reading ends, the camera is read again.
+    agent._started_at = agent._status_at = time.monotonic() - ca.SILENT_S - 1
     agent._ensure()
-    assert shell.ran == [ca.READ_SESSION] * 2, "looked at again later, still left alone"
-    # The owning station stopped it (or the camera restarted): no session file any more → this one starts its own.
+    assert not agent._session and agent.controlRole == ""
     shell.run = lambda c: (shell.ran.append(c) or (0, "now=600\n")) if c == ca.READ_SESSION else plain(c)
     agent._next_try = 0.0
     agent._ensure()
