@@ -518,12 +518,20 @@ class FakeBetaflight:
         self.asked = 0
         self.rx = None  # FakeCrsfRx: the receiver input
         self.map = "AETR1234"
+        self.plugged = True  # console «betaflight вимк»: its wire pulled out (the port stays quiet)
         self._stop = threading.Event()
         threading.Thread(target=self._read, name="fake-betaflight", daemon=True).start()
         threading.Thread(target=self._watch, name="fake-betaflight-speed", daemon=True).start()
 
     def state(self) -> dict:
-        return {"protocol": "MSP", "asked": self.asked, "map": self.map, "rc": self.rc_channels(), **self.line.state()}
+        return {
+            "protocol": "MSP",
+            "plugged": self.plugged,
+            "asked": self.asked,
+            "map": self.map,
+            "rc": self.rc_channels(),
+            **self.line.state(),
+        }
 
     def rc_channels(self) -> list[int]:
         """What MSP_RC reports: the receiver's channels after the map (fresh ≤0.5 s), else the receiver failsafe."""
@@ -565,7 +573,7 @@ class FakeBetaflight:
             except OSError:
                 time.sleep(0.02)
                 continue
-            if self.line.matches():
+            if self.plugged and self.line.matches():
                 reply = self.answer(data)
                 if reply:
                     self.line.send(reply)

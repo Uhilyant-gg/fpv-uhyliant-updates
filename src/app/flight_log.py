@@ -109,7 +109,7 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "lossMaxPct": max(loss) if loss else None,
         "causes": causes[:5],
         "events": len(events),
-        "verdict": {key: verdict[key] for key in ("level", "title", "causes")},
+        "verdict": {key: verdict[key] for key in ("level", "title", "causes", "recovery")},
     }
 
 
@@ -123,6 +123,9 @@ def summary_lines(summary: dict) -> list[str]:
             for t in flight_verdict.tiles(summary)
         ]
         lines += [str(c.get("text", "")) for c in verdict.get("causes") or []]
+        back = verdict.get("recovery") or {}
+        if back.get("text"):
+            lines += [back["text"]] + ["  " + line for line in back.get("lines") or []]
         return lines
     lines = [f"Тривалість: {format_duration(summary.get('durationS', 0))}"]
     if summary.get("outages"):

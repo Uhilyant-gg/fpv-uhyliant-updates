@@ -244,6 +244,11 @@ class StationReports(QObject):
         if active and not self._box_active:
             self._flight_lines, self._flight_extra = [], {}
         elif self._box_active and not active:
+            # How fast the link came back each time (flight_verdict.recovery), from the flight just summed up.
+            back = ((getattr(black_box, "lastSummary", None) or {}).get("verdict") or {}).get("recovery") or {}
+            if back.get("text") and self._flight_lines:
+                self._flight_lines += [back["text"]] + list(back.get("lines") or [])
+                self._flight_extra["recovery"] = back.get("outages") or []
             self.flightEnded()
         self._box_active = active
 
