@@ -240,10 +240,6 @@ class CameraPicture(QObject):
         """Grows at every change: QML bindings that call stateFor() read it to be told."""
         return self._revision
 
-    @Property("QVariantList", constant=True)
-    def shutters(self):
-        return list(SHUTTERS)
-
     def reason(self, camera) -> str:
         """Why the «Камера» block shows no controls for this camera, as one line for the operator."""
         if not camera:
