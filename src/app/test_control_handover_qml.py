@@ -147,6 +147,12 @@ for name in ("handOverPopup", "takeOverPopup"):
 w.close()
 pump(0.3)
 print("ok", flush=True)
+if sys.platform == "win32":
+    # os._exit still runs every DLL's detach on Windows, and Qt's crashed there on the release runner
+    # (0xC0000005 after «ok», runs 48765422260/48769437720); TerminateProcess ends the process without it.
+    import ctypes
+
+    ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), 0)
 os._exit(0)
 """
 
