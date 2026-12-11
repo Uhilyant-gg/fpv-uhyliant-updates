@@ -1004,6 +1004,7 @@ class CameraAgent(QObject):
         # The paths to the camera the agent answered on (or called the station from): host -> {"rtt": [ms...],
         # "at": last answer, "hello": last call}; owner 2026-12-11, «завжди відновлюватись»: whichever works, quickest.
         self._paths: dict[str, dict] = {}
+        self._hello_seq = 0  # the agent's last call taken (its own count, from 1)
         self._probe_at = 0.0
         self._moved_at = 0.0  # the last move to a quicker path
         self._sent: list = []
@@ -1987,6 +1988,7 @@ class CameraAgent(QObject):
         self._session = False
         self._key = b""
         self._paths = {}
+        self._hello_seq = 0
         with self._ctl_lock:
             self._sent = []
             self._judge.reset()
@@ -2233,6 +2235,10 @@ class CameraAgent(QObject):
         called from works camera → station; the station moves there at once when the one in use is silent."""
         if not host or not self._session:
             return
+        # Only a newer call than any heard in this session: a copy played back from elsewhere moves nothing.
+        if hello["seq"] <= self._hello_seq:
+            return
+        self._hello_seq = hello["seq"]
         self._path(host)["hello"] = time.monotonic()
         if host != self._host and self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
             self._move_to(host, "камера сама знайшла станцію")

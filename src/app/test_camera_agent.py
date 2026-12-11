@@ -3230,6 +3230,10 @@ def test_a_hello_moves_the_station_at_once_and_only_with_our_key(tmp_path):
     sock.answers.append((ca.build_hello(2, 30, 2500, 0, False, b"k" * 16), "192.168.7.20"))
     agent._read_answers()
     assert agent._host == "192.168.7.20" and noted[-1] == "192.168.7.20", "the camera's new address, found by itself"
+    agent._status_at = time.monotonic() - 2
+    sock.answers.append((ca.build_hello(2, 30, 2500, 0, False, b"k" * 16), "192.168.66.6"))
+    agent._read_answers()
+    assert agent._host == "192.168.7.20", "a call played back from elsewhere (same number) moves nothing"
 
 
 def test_the_quicker_path_wins_and_the_video_follows_on_the_pilots_type_only(tmp_path):
