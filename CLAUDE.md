@@ -25,7 +25,18 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-11, late): RELEASED 2.1.19 (run 48858593893; PR #590). Checked by Claude on the owner's drone over
+- CURRENT STATE (2026-12-12): RELEASED 2.1.21 (run 48899595662; «Тести 2.1.21» https://claude.ai/artifact/VzmiYYCa18Apm5ZQ5ZsFCb;
+  Uhiles v0.2.22 pinned; PRs #592–#599, fw #46/#47). 2.1.20 = WireGuard tunnel no longer restarted at station start (#592).
+  2.1.21 = Starlink: real dish state (fw 2026.11 dropped field 1006), dish outage log in «Підсумок польоту», PC-side dish,
+  FEC up on dish loss, read-only menu (#594); camera search every 2 s, «Авто» ignores ≤1.5 s handovers (#595); uhguard 15 min
+  + agent requests = station present (#596, fw #46); Cloudflare TURN relay (#597, fw #47; OFF without the owner's TURN key —
+  the owner does NOT want to give a card for now); tunnel back 2–3 s after a network change on the bench
+  (tools/virtual_camera/net_move.py, CI) (#599). OWNER'S LINKS: main = wired ISP, WHITE IPv4, no IPv6; backup = a second
+  Starlink (IPv6); drone on its own Starlink; never mobile internet. Hotspot test 2026-12-11: no direct path (both CGNAT).
+  Bench autotest 2.1.20 (https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh): 26 так / 1 ні (fixed) / 11 wait (radio 17–20,
+  35–38; daylight 12, 21) — owner: the rest at the next release. FC channel 5 (ARM) stuck at 1675 from the last radio session.
+  NEXT: live test — drone on Starlink, PC on wired ISP (UPnP on), then PC → backup Starlink without props. NEXT 2.1.22.
+- PREVIOUS STATE (2026-12-11, late): RELEASED 2.1.19 (run 48858593893; PR #590). Checked by Claude on the owner's drone over
   Starlink (one router) with 2.1.18: video at once after a camera power-on, 5 min home screen without a reboot, 5× start/exit,
   3 min 29–31 fps 0 % loss. 2.1.19 fixes: camera_agent reads answers via QSocketNotifier (the 20-ms timer phase was added to
   the ping: 12–21 ms shown vs 1 ms real); camera_guard remembers the last flown camera on disk (camera-guard.json) so a
