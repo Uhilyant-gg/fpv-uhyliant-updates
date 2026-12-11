@@ -361,6 +361,7 @@ def why_text(why: int, report: dict) -> str:
     return ", ".join(parts) or "канал гірший"
 
 
+PING_AFTER_PAUSE_S = 6.0  # see VideoPresetsRuntime.agent_report
 MESSAGE_FADE_MS = 3000  # a good news line goes away by itself (owner 2026-12-10); errors stay until the next action
 
 # What the link carries, from the station's own figures of the last seconds in flight (observe: what came in and how
@@ -477,6 +478,7 @@ class VideoPresetsRuntime(QObject):
         self._message = ""
         self._ok = True
         self._report: dict = {}  # the link's last second (observe), for the words of «Авто»'s reason
+        self._paused_at = -1e18  # the last second the video was lost or held (observe)
         self._link = LinkEstimate(self._clock)
         self._fade = QTimer(self)
         self._fade.setSingleShot(True)
@@ -829,8 +831,20 @@ class VideoPresetsRuntime(QObject):
         self._link.add(self._report)
         setter = getattr(self._agent, "set_video_report", None)
         if callable(setter):
-            setter(self._report)
+            setter(self.agent_report(self._report))
         self.changed.emit()
+
+    def agent_report(self, sample: dict) -> dict:
+        """The figures «Авто» on the camera decides by. A ping measured across an outage (a Starlink handover: the
+        video paused or was lost) tells the outage, not the link: 1007 ms for 5 s after a 1-s gap on the owner's drone
+        (2026-12-11), and «Авто» stepped down for it. So for PING_AFTER_PAUSE_S after the video paused the ping goes
+        as unknown (the losses still count; the camera itself forgives a short episode, uhagent.c AU_SHORT_BAD)."""
+        now = self._clock()
+        if sample.get("lost") or sample.get("held"):
+            self._paused_at = now
+        if now - self._paused_at < PING_AFTER_PAUSE_S and sample.get("latencyMs") is not None:
+            return {**sample, "latencyMs": None}
+        return sample
 
     def _on(self, channel, action):
         """A slot for one stream of the flight bar: only the camera's own (0) has presets."""

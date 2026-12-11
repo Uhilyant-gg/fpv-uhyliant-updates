@@ -21,11 +21,13 @@ the release writes it into agent/meet.url from the repository variable MEET_URL;
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import urllib.error
@@ -42,6 +44,16 @@ CAMERA_EVERY_S = 30  # a camera that does not answer: its record read this often
 # place and at its silent cameras' records every FAST_EVERY_S (reads and /v1/ip only: a KV write only on a change).
 FAST_S = 60
 FAST_EVERY_S = 2
+# A camera that was flying and went silent (owner 2026-12-11, Starlink proposal 4: «питати кожні 2 с, поки камера
+# мовчить»): its agent answered within LOST_FAST_S, so its record is read every FAST_EVERY_S, not every 30 s — after the
+# drone's dish restarts (1–2 min) the camera's new public address is taken within seconds of its publishing it. Only
+# reads (no write, no knock on the camera: its silent agent is the sign), so a camera left off is asked fast for
+# these minutes only, then at the old pace.
+LOST_FAST_S = 300
+LOST_AFTER_S = 4  # silent this long first (the agent answers 2×/s): a 1-s handover or an agent restart is no loss
+# With several addresses for a camera (IPv4, IPv6) each is given this long before the next: pointing the hub's peer
+# elsewhere is a run of the hub's SYSTEM task, never every 2 s. A new record is tried at once.
+ROTATE_S = 6
 TOKEN_KEY = "station/meet-hub-token"
 CAMERA_PORT = 51848  # the camera's fixed WireGuard port (uhwg listen=)
 TIMEOUT_S = 8
@@ -112,12 +124,72 @@ def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
     return out[:4]
 
 
+def _create_v4(address, timeout=socket.getdefaulttimeout(), source_address=None, **_):
+    """socket.create_connection over IPv4 only."""
+    host, port = address
+    error = OSError(f"no IPv4 address for {host}")
+    for family, kind, proto, _name, where in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as exc:
+            error = exc
+            sock.close()
+    raise error
+
+
+class _V4Http(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_v4
+
+
+class _V4Https(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_v4
+
+
+class _V4HttpHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_V4Http, req)
+
+
+class _V4HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_V4Https, req, context=self._context)
+
+
+def ipv4_open():
+    """urlopen over IPv4 only. The rendezvous records the address a request came from: a dual-stack PC asked over IPv6
+    (the owner's Starlink, 2026-12-11: the hub's record held only its IPv6), so a camera without IPv6 never learnt the
+    hub's IPv4 address. The IPv6 address goes in the record's own «v6» list anyway."""
+    return urllib.request.build_opener(_V4HttpHandler(), _V4HttpsHandler()).open
+
+
 class Client:
-    """The worker's three calls (blocking; run them off the GUI thread)."""
+    """The worker's three calls (blocking; run them off the GUI thread). Over IPv4 first (see ipv4_open), any way when
+    this PC has no IPv4 route to the worker."""
 
     def __init__(self, base: str, opener=None):
         self.base = base
-        self._open = opener or urllib.request.urlopen
+        self._opens = [opener] if opener else [ipv4_open(), urllib.request.urlopen]
+
+    def _open(self, request, timeout):
+        error = OSError("no way to the rendezvous")
+        for open_ in self._opens:
+            try:
+                return open_(request, timeout=timeout)
+            except urllib.error.HTTPError:
+                raise
+            except OSError as exc:  # URLError too
+                error = exc
+        raise error
 
     def _call(self, method, path, body=None, token=""):
         from version import VERSION
@@ -239,12 +311,13 @@ class CameraFinder:
         self._client, self._clock = client, clock
         self._asked: dict[str, float] = {}
         self._turn: dict[str, int] = {}
+        self._points: dict[str, list] = {}  # camera id -> the addresses its record gave last time
+        self._since: dict[str, float] = {}  # camera id -> when its present address was first given
         self.notes: dict[str, str] = {}  # camera id -> "found" / "unknown" (never published) / "unreachable"
 
     def forget(self, camera_id):
-        self._asked.pop(camera_id, None)
-        self._turn.pop(camera_id, None)
-        self.notes.pop(camera_id, None)
+        for book in (self._asked, self._turn, self._points, self._since, self.notes):
+            book.pop(camera_id, None)
 
     def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool, every: float = CAMERA_EVERY_S):
         """An address to point the camera's peer at now, "" for none, or None when it is not time to ask yet."""
@@ -261,6 +334,9 @@ class CameraFinder:
             self.notes[camera_id] = "unreachable" if status == 0 else "unknown"
             return ""
         self.notes[camera_id] = "found"
-        turn = self._turn.get(camera_id, -1) + 1
-        self._turn[camera_id] = turn
-        return points[turn % len(points)]
+        if points != self._points.get(camera_id):  # a new record (the camera moved): its first address at once
+            self._points[camera_id], self._turn[camera_id], self._since[camera_id] = points, 0, now
+        elif now - self._since.get(camera_id, -1e18) >= ROTATE_S - 0.01:
+            self._turn[camera_id] = self._turn.get(camera_id, -1) + 1
+            self._since[camera_id] = now
+        return points[self._turn[camera_id] % len(points)]

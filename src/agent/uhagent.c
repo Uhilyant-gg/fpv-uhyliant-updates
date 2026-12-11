@@ -1546,7 +1546,9 @@ static int state_at(int64_t now) {
  *   <key 2…9, 0>=<W>x<H> <fps> <kbps>                                                                          */
 #define VP_FIRST 2
 #define VP_OWN 11       /* number 11: the pilot's own values (in the status request) */
-#define VP_LINK_OUT_MS 1500
+/* No status request this long = no station. The station asks 2×/s, so a Starlink handover outage of up to 1.5 s
+ * (0.2–1.1 s seen on the owner's dish, 2026-12-11) leaves at most ~2 s between two requests heard: not a lost link. */
+#define VP_LINK_OUT_MS 2200
 #define VP_TABLE_MAX 600
 #define VP_KBPS_CAP 12288
 #define VP_FPS_HIGH_FROM 4096 /* below: 30 frames look better than 60 (the station's quality bench) */
@@ -1605,6 +1607,15 @@ static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reaso
 static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
 #define AU_FAST_TO_TARGET 2.0  /* up to the proven rate: ×2 each clean second */
 #define AU_FAST_BEYOND 1.25    /* above it (or none proven yet): ×1.25 every 2 clean seconds */
+/* Short outages (owner 2026-12-11, Starlink proposal 6: «обрив до 1,5 с — якість не знижувати»). A satellite handover
+ * stops the video for 0.2–1.1 s; the station's 1-s figures then show one to three bad seconds (the gap's lost packets
+ * counted when the video resumes, the catch-up). On the owner's drone one such episode took «Авто» 4.1 → 3.1 Mbit/s
+ * and ~35 s to climb back. Now the first bad episode on a link clean for AU_CLEAN_BEFORE seconds is forgiven for
+ * AU_SHORT_BAD seconds whatever the reaction: «Авто» steps down only when it lasts longer (real sustained loss), and
+ * at the usual pace for every episode after that until the link has been clean that long again. */
+#define AU_SHORT_BAD 3
+#define AU_CLEAN_BEFORE 10
+static int au_clean_run = 0, au_episode_short = 0;
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
@@ -1971,6 +1982,7 @@ static void au_start(int kbps, int fps, int w, int h) {
      * stored pair's. The sensor's own most (fps_cap_for) caps it; vp_check_fps lowers it to what it really gives. */
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
+    au_clean_run = au_episode_short = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
     au_target = au_good_k;
@@ -1985,11 +1997,22 @@ static void au_second(int w, int h) {
     int r = lim_react < 0 || lim_react > 2 ? 1 : lim_react;
     int low = lim_min_k, high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
     int flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
-    if (rep_lost) { au_bad = au_good = 0; return; }  /* the video is lost: the cause is elsewhere */
+    /* The video is lost: the cause is elsewhere. How clean the link was before (au_clean_run) is kept: a short
+     * outage the station saw as «lost» is no reason to forget it. */
+    if (rep_lost) { au_bad = au_good = 0; return; }
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
-    au_bad = why ? au_bad + 1 : 0;
+    if (why) {
+        if (au_bad == 0) au_episode_short = au_clean_run >= AU_CLEAN_BEFORE;  /* a new episode on a clean link */
+        au_bad++;
+        au_clean_run = 0;
+    } else {
+        au_bad = 0;
+        if (good) au_clean_run++;
+    }
     au_good = good ? au_good + 1 : 0;
+    int needed = react[r][0];
+    if (au_episode_short && needed <= AU_SHORT_BAD) needed = AU_SHORT_BAD + 1;
     if (why) au_fast = 0;  /* the quick climb ends at the first bad second */
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
@@ -1998,8 +2021,9 @@ static void au_second(int w, int h) {
     if (au_fps < flow) au_fps = flow;
     if (au_fps > fhigh) au_fps = fhigh;
     if (au_kbps != k0 || au_fps != f0) { au_reason = AR_LIMITS; au_why = 0; au_trend = 0; }
-    if (au_bad >= react[r][0]) {
+    if (au_bad >= needed) {
         au_bad = 0;
+        au_episode_short = 0;
         int before_k = au_kbps, before_f = au_fps;
         int stepped = round64(au_kbps * down_k[r]);
         if (stepped >= au_kbps) stepped = (au_kbps - 1) / 64 * 64;
@@ -2116,6 +2140,7 @@ static void *vp_loop(void *unused) {
                     int c = fps_ceiling(au_kbps, lim_min_f, fhigh);
                     if (au_fps > c) au_fps = c;
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
+                    au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
             } else if (au_reason == AR_NO_STATION) {
                 au_reason = AR_NONE;  /* heard again: climbs back quickly to the last proven rate while the link is clean */
