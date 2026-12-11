@@ -569,6 +569,24 @@ Item {
      HoverHint { text: "Для цього дрона попередження про GPS більше не показується (назавжди). Повернути — у ⚙ камери на головному екрані."; delay: 600 }
     }
    }
+   // The dish's health and power (owner 2026-12-11, proposal 10): its self-test, watts, heat, a speed limit.
+   Line_ {
+    order: 4
+    objectName: "hardwareStarlinkHealth"
+    readonly property var dish: typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.details || ({})) : ({})
+    readonly property var st: dish.side === "ground" ? ((starlinkDish.ground || {}).status || ({})) : (dish.side === "drone" ? (starlinkDish.status || ({})) : ({}))
+    readonly property var problems: (st.alerts || []).concat(dish.selfTest === "failed" ? ["самоперевірка: " + dish.selfTestText] : []).concat(dish.speedLimited ? ["швидкість: " + dish.speedLimited] : [])
+    show: dish.side !== undefined
+    title: "Starlink"
+    hint: "Здоров’я антени Starlink: її самоперевірка, скільки ватів вона бере, перегрів і обмеження швидкості. Подробиці — у вікні Starlink."
+    value: show ? [dish.sideText === "Starlink" ? "" : (dish.side === "drone" ? "на дроні" : "біля ПК"),
+                   dish.selfTest === "passed" ? "самоперевірка ✓" : (dish.selfTest === "failed" ? "самоперевірка ✗" : ""),
+                   (dish.power || {}).nowW !== undefined ? dish.power.nowW + " Вт (до " + dish.power.maxW + ")" : "",
+                   (st.alertsShort || []).join(", "),
+                   dish.speedLimited ? "швидкість обмежена" : ""].filter(function (x) { return x !== "" }).join(" · ") : ""
+    detail: problems.length ? "Антена каже: " + problems.join("; ") + "." : ""
+    dot: !show ? root.sub : (problems.length ? root.amber : root.green)
+   }
   }
 
   Group {

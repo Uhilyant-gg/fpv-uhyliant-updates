@@ -217,6 +217,19 @@ def build(rt):
 
     threading.Thread(target=read_process_stats, name='station-stats', daemon=True).start()
 
+    def ground_dish_sample():
+        # The dish next to the PC (owner 2026-12-11, p5): told apart only when it is not the drone's own dish.
+        ground = starlink_dish.ground
+        if not ground.get('available') or ground.get('same'):
+            return {}
+        status = ground.get('status') or {}
+        return {
+            'gDishMs': status.get('latencyMs'),
+            'gDishDropPct': status.get('dropPct'),
+            'gDishState': status.get('state'),
+            'gDishOutage': status.get('outageText') or None,
+        }
+
     def recorder_sample(slow):
         device_id = d.activeId
         link = camera_agent.link
@@ -286,6 +299,8 @@ def build(rt):
                 'dishDropPct': dish.get('dropPct'),
                 'dishBlocked': dish.get('currentlyObstructed') if dish else None,
                 'dishState': dish.get('state') if dish else None,
+                'dishOutage': dish.get('outageText') or None if dish else None,
+                **ground_dish_sample(),
                 'cpuPct': cpu,
                 'ramMb': ram,
                 'threads': threads,
@@ -413,6 +428,7 @@ def build(rt):
     from camera_blackbox import CameraBlackBox
 
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
+    starlink_dish.outageSeen.connect(black_box.noteStarlink)  # the dishes' outages in «Підсумок польоту» (p2)
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()

@@ -171,8 +171,13 @@ def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
             counts[cause] = counts.get(cause, 0) + 1
     for event in outage_events:  # a Starlink outage's cause told by the dish afterwards
         t = _number(event.get("t")) or 0.0
-        if run["end"] - 2 <= t <= run["end"] + STARLINK_REFINE_S and "бік: тарілка · " in str(event.get("text")):
-            return "Starlink: " + str(event["text"]).split("бік: тарілка · ", 1)[1]
+        text = str(event.get("text"))
+        if not run["end"] - 2 <= t <= run["end"] + STARLINK_REFINE_S:
+            continue
+        for side, name in (("бік: тарілка біля ПК · ", "Starlink біля ПК: "), ("бік: тарілка · ", "Starlink: ")):
+            if side in text:
+                cause = text.split(side, 1)[1]
+                return cause if cause.startswith("Starlink") else name + cause
     if counts:
         return max(counts, key=counts.get)
     # A cause the doctor named in its own words (a Starlink dish's reason): told as it said it.
@@ -474,6 +479,14 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
                 text = lower_first(text)
                 level = LEVEL_BAD if code in ALERT_RED else LEVEL_WARN
                 add(text, _number(event.get("t")) or 0.0, _event_clock(event, started), level, key="alert:" + code)
+        elif kind == "starlink":
+            # An outage or a stretch of lost packets the dish itself reported (owner 2026-12-11, proposal 2), at the
+            # time it began; the same cause told again is counted («3 рази, усього 25 с»).
+            t = (_number(event.get("t")) or 0.0) - float(data.get("agoS") or 0)
+            text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}".strip(": ")
+            seconds = float(data.get("seconds") or 0) or None
+            add(text, max(0.0, t), _clock_at(started, max(0.0, t)), LEVEL_WARN, seconds, key="starlink:" + text)
+            groups["starlink:" + text]["word"] = "тривало"
         elif kind == "preflight":
             text = f"перед польотом: {data.get('label', '')} — {lower_first(str(data.get('text', '')))}".strip(" —:")
             add(text, _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_WARN)
@@ -489,7 +502,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if group.get("lossPct"):
             details.append(f"втрати до {_pct(group['lossPct'])}")
         if group["timed"] and group["seconds"]:
-            word = "пауз" if "lossPct" in group else "без відео"
+            word = group.get("word") or ("пауз" if "lossPct" in group else "без відео")
             total = group["seconds"]
             amount = f"{round(total, 1):g} с".replace(".", ",") if total < 10 else short_duration(total)
             details.append(f"{word}{' усього' if group['n'] > 1 else ''} {amount}")

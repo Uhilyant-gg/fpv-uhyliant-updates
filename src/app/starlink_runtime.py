@@ -1,13 +1,16 @@
-"""The Starlink dish on the drone, watched in flight through the camera.
+"""The Starlink dishes, watched in flight: the one on the drone (through the camera) and the one next to the PC
+(straight from the PC; owner 2026-12-11, proposal 5: an outage is blamed on the right end).
 
-Every few seconds the station asks the dish for its state (latency, loss,
-obstruction, alerts). The dish can only be reached while the link works, so the
-cause of a dropout is told right after the link is back, from the dish's own
-per-second history ("перешкода в небі", "немає супутника", …).
+Every few seconds the station asks each dish for its state (latency, loss, obstruction, alerts). The drone's dish
+can only be reached while the link works, so the cause of a dropout is told right after the link is back, from the
+dishes' own outage lists and event logs ("перешкода в небі", "великі втрати на прийомі", …). Every outage a dish
+reports during a flight goes to «Підсумок польоту» and the flight recorder (outageSeen). Only reading requests are
+ever sent to a dish or a router.
 """
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
 
@@ -30,6 +33,19 @@ HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of
 # often. The owner's camera (2026-12-09) was logged in to every 6 s the whole flight: each 3-s poll waited 5 s for
 # 192.168.100.1, then threw the SSH session away, so the next one logged in again.
 NO_DISH_EVERY_S = 30
+DIAGNOSTICS_EVERY_S = 60  # the dish's self-test changes rarely
+CLIENTS_EVERY_S = 30  # the Starlink router's clients, while the Starlink window is open
+GROUND_TIMEOUT_S = 1.5  # the dish next to the PC answers in a few ms; a PC without one must not wait long
+EVENTS_SHOWN = 30  # the Starlink window's outage list
+FLIGHT_EVENT_SLACK_S = 5  # an event that began this long before «Почати політ» still belongs to the flight
+EARLY_DROP_PCT = 2.0  # the dish loses this many pings: the video's spares go up before the picture suffers (p7)
+EARLY_WINDOW_S = 5
+SIDE_TEXT = {"drone": "Starlink на дроні", "ground": "Starlink біля ПК", "same": "Starlink"}
+
+
+def open_direct(host, port, timeout=GROUND_TIMEOUT_S):
+    """A plain TCP channel from this PC (the dish next to it, the Starlink router)."""
+    return socket.create_connection((host, port), timeout=timeout)
 
 
 class StarlinkRuntime(QObject):
@@ -39,6 +55,11 @@ class StarlinkRuntime(QObject):
     _located = Signal(object)
     _sky = Signal(object)
     _hist = Signal(object)
+    _ground_status = Signal(object)
+    _ground_hist = Signal(object)
+    _diag = Signal(str, object)
+    _clients_found = Signal(object)
+    outageSeen = Signal("QVariantMap")  # a dish's outage during the flight: {side, sideText, kind, text, agoS, seconds}
 
     def __init__(
         self,
@@ -50,8 +71,15 @@ class StarlinkRuntime(QObject):
         clock=time.monotonic,
         telemetry=None,
         mount_path=None,
+        ground_open=None,
+        router_open=None,
+        wall=time.time,
     ):
         super().__init__()
+        # The dish next to the PC and the Starlink router: opened straight from this PC (None: not read, as in tests).
+        self._ground_open = ground_open
+        self._router_open = router_open
+        self._wall = wall
         self._telemetry = telemetry  # the telemetry router: the drone's heading for the mount angle
         self._mount_store = sm.MountStore(mount_path)
         self._estimators = {source: sm.MountEstimator() for source in sm.SOURCES}
@@ -92,6 +120,32 @@ class StarlinkRuntime(QObject):
         self._location_busy = False
         self._dish_seen = False  # a dish answered since the flight screen opened
         self._no_dish_at = -1e9  # when the last poll found no dish (while none was seen)
+        # The dish next to the PC (proposal 5), its history, both dishes' events / power / self-test, the router.
+        self._ground: dict = {}
+        self._ground_available = False
+        self._ground_reason = ""
+        self._ground_busy = False
+        self._ground_seen = False
+        self._no_ground_at = -1e9
+        self._ground_hist_at = -1e9
+        self._ground_hist_busy = False
+        self._events = {"drone": [], "ground": []}  # each: the dish's events with «atWall» (this PC's clock)
+        self._power = {"drone": {}, "ground": {}}
+        self._diagnostics = {"drone": {}, "ground": {}}
+        self._diag_at = {"drone": -1e9, "ground": -1e9}
+        self._diag_busy = {"drone": False, "ground": False}
+        self._recent_drop = {"drone": 0.0, "ground": 0.0}  # the most lost pings over the last seconds (history)
+        self._seen_events: set = set()
+        self._flight_wall = None  # when the flight screen opened (this PC's clock)
+        self._clients: list = []
+        self._clients_reason = ""
+        self._clients_at = -1e9
+        self._clients_busy = False
+        self._menu_open = False
+        self._ground_status.connect(self._apply_ground)
+        self._ground_hist.connect(self._apply_ground_hist)
+        self._diag.connect(self._apply_diag)
+        self._clients_found.connect(self._apply_clients)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
@@ -191,18 +245,101 @@ class StarlinkRuntime(QObject):
         def work():
             try:
                 message = self._with_session(host, lambda s: sd.call(s.open_tcp, sd.GET_HISTORY, sd.DISH_GET_HISTORY))
-                found = sd.quality(sd.history(message))
+                found = sd.history(message, self._wall())
             except Exception:
                 found = None
             self._hist.emit(found)
 
         self._run(work)
 
-    def _apply_quality(self, found):
+    def _apply_quality(self, hist):
         self._hist_busy = False
-        if found is not None and found != self._quality:
+        if hist is None:
+            return
+        found = sd.quality(hist)
+        if found != self._quality:
             self._quality = dict(found)
+        self._take_history("drone", hist)
+        self.changed.emit()
+
+    # --- events, power, self-test of both dishes --------------------------------------------------------------
+    def _take_history(self, side, hist):
+        """The dish's events (with this PC's time), power and recent losses from one history read."""
+        now = self._wall()
+        key = self._dish_key(side)
+        found = []
+        for event in hist.get("events") or []:
+            ago = event.get("agoS")
+            if ago is None:
+                continue
+            found.append({**event, "atWall": now - ago, "dish": key})
+        self._events[side] = found[-200:]
+        self._power[side] = sd.power(hist)
+        drop = sd.last_seconds(hist.get("drop", []), hist.get("current", 0), EARLY_WINDOW_S)
+        self._recent_drop[side] = round(100 * max(drop), 1) if drop else 0.0
+        self._report_flight_events(side)
+
+    def _dish_key(self, side):
+        data = self._data if side == "drone" else self._ground
+        return str((data or {}).get("dishKey") or side)
+
+    def _same_dish(self) -> bool:
+        """The PC and the drone share one dish (one Starlink router, case A): told once, never as two."""
+        a, b = (self._data or {}).get("dishKey"), (self._ground or {}).get("dishKey")
+        return bool(a) and a == b and self._available and self._ground_available
+
+    def _side_text(self, side):
+        return SIDE_TEXT["same" if self._same_dish() else side]
+
+    def _report_flight_events(self, side):
+        """Each outage a dish reports while the flight screen is open: once, for «Підсумок польоту» (p2)."""
+        if self._flight_wall is None:
+            return
+        for event in self._events[side]:
+            mark = (event["dish"], event["key"])
+            if mark in self._seen_events or event.get("ongoing"):
+                continue
+            self._seen_events.add(mark)
+            if event["kind"] not in ("outage", "loss", "signal", "cable", "router"):
+                continue
+            if event["atWall"] < self._flight_wall - FLIGHT_EVENT_SLACK_S:
+                continue
+            self.outageSeen.emit(
+                {
+                    "side": "same" if self._same_dish() else side,
+                    "sideText": self._side_text(side),
+                    "kind": event["kind"],
+                    "text": event["text"],
+                    "agoS": round(self._wall() - event["atWall"], 1),
+                    "seconds": event["seconds"],
+                }
+            )
+
+    def _ask_diagnostics(self, side, opener):
+        if self._diag_busy[side] or self._clock() - self._diag_at[side] < DIAGNOSTICS_EVERY_S:
+            return
+        self._diag_busy[side], self._diag_at[side] = True, self._clock()
+
+        def work():
+            try:
+                found = sd.diagnostics(opener(sd.GET_DIAGNOSTICS, sd.DISH_GET_DIAGNOSTICS))
+            except Exception:
+                found = None
+            self._diag.emit(side, found)
+
+        self._run(work)
+
+    def _apply_diag(self, side, found):
+        self._diag_busy[side] = False
+        if found is not None and found != self._diagnostics[side]:
+            self._diagnostics[side] = dict(found)
             self.changed.emit()
+
+    def _drone_ask(self, host):
+        return lambda field, answer: self._with_session(host, lambda s: sd.call(s.open_tcp, field, answer))
+
+    def _ground_ask(self, field, answer):
+        return sd.call(self._ground_open, field, answer, timeout=GROUND_TIMEOUT_S)
 
     def _count_traffic(self):
         now = self._clock()
@@ -215,6 +352,97 @@ class StarlinkRuntime(QObject):
     def lastOutageCause(self):
         return self._last_cause
 
+    @Property("QVariantMap", notify=changed)
+    def ground(self):
+        """The dish next to the PC: {available, same (the drone's own dish), reason, status}."""
+        return plain(
+            {
+                "available": self._ground_available,
+                "same": self._same_dish(),
+                "reason": self._ground_reason,
+                "status": self._ground if self._ground_available else {},
+                "read": self._ground_open is not None,
+            }
+        )
+
+    @Property("QVariantList", notify=changed)
+    def events(self):
+        """Both dishes' outages and troubles, newest first: [{time, text, seconds, side, kind}] (M2)."""
+        same = self._same_dish()
+        rows, seen = [], set()
+        for side in ("drone", "ground"):
+            for event in self._events[side]:
+                mark = (event["dish"], event["key"])
+                if mark in seen:
+                    continue
+                seen.add(mark)
+                rows.append(
+                    {
+                        "at": event["atWall"],
+                        "time": time.strftime("%H:%M:%S", time.localtime(event["atWall"])),
+                        "text": event["text"],
+                        "seconds": event["seconds"],
+                        "ongoing": bool(event.get("ongoing")),
+                        "kind": event["kind"],
+                        "side": SIDE_TEXT["same" if same else side],
+                    }
+                )
+        rows.sort(key=lambda r: r["at"], reverse=True)
+        return plain(rows[:EVENTS_SHOWN])
+
+    @Property("QVariantMap", notify=changed)
+    def details(self):
+        """The dish the Starlink window tells about (the drone's, else the PC's): model, firmware, boots, uptime,
+        settings, power and self-test (M6–M9, p10)."""
+        side = "drone" if self._available else ("ground" if self._ground_available else "")
+        if not side:
+            return {}
+        data = self._data if side == "drone" else self._ground
+        keys = ("hardware", "software", "country", "bootcount", "uptimeS", "config", "notes", "speedLimited")
+        return plain(
+            {
+                "side": side,
+                "sideText": self._side_text(side),
+                **{k: data.get(k) for k in keys},
+                "power": self._power[side],
+                **self._diagnostics[side],
+            }
+        )
+
+    @Property("QVariantList", notify=changed)
+    def clients(self):
+        """Who is connected to the Starlink router next to the PC (M10)."""
+        return plain(self._clients)
+
+    @Property(str, notify=changed)
+    def clientsReason(self):
+        return self._clients_reason
+
+    def loss_warning(self) -> str:
+        """The dish on the video's way is losing pings now (p7): the video's spares go up before the picture suffers.
+        Empty when no dish says so."""
+        for side, available, data in (
+            ("drone", self._available, self._data),
+            ("ground", self._ground_available and not self._same_dish(), self._ground),
+        ):
+            if not available:
+                continue
+            if int(data.get("state") or 0) == 4:
+                return f"{SIDE_TEXT[side]}: {data.get('stateText')}"
+            drop = max(float(data.get("dropPct") or 0), self._recent_drop[side])
+            if drop >= EARLY_DROP_PCT:
+                return f"{SIDE_TEXT[side]}: втрати {drop:g} %".replace(".", ",")
+        return ""
+
+    @Slot(bool)
+    def setMenuOpen(self, open_):
+        """The Starlink window is open: its self-tests and the router's clients are read now and kept fresh."""
+        self._menu_open = bool(open_)
+        if self._menu_open:
+            self._diag_at = {"drone": -1e9, "ground": -1e9}
+            self._clients_at = -1e9
+            self._poll_extras()
+
     def warning(self) -> str:
         """A problem the dish reports while the video still plays (for the link doctor)."""
         return sd.warning(self._data) if self._available else ""
@@ -226,10 +454,13 @@ class StarlinkRuntime(QObject):
         if self._active:
             self._flight_bytes, self._traffic_at = 0.0, None
             self._dish_seen, self._no_dish_at = False, -1e9
+            self._ground_seen, self._no_ground_at = False, -1e9
+            self._flight_wall, self._seen_events = self._wall(), set()
             self._timer.start()
             self.poll()
         else:
             self._timer.stop()
+            self._flight_wall = None
             self._close()
 
     def _device_id(self):
@@ -331,6 +562,105 @@ class StarlinkRuntime(QObject):
 
     @Slot()
     def poll(self):
+        self._poll_ground()
+        self._poll_drone()
+
+    def _poll_extras(self):
+        host = self._host()
+        if self._available and host:
+            self._ask_diagnostics("drone", self._drone_ask(host))
+        if self._ground_available and not self._same_dish():
+            self._ask_diagnostics("ground", self._ground_ask)
+        if self._menu_open:
+            self._ask_clients()
+
+    # --- the dish next to the PC ------------------------------------------------------------------------------
+    def _poll_ground(self):
+        if self._ground_open is None or self._ground_busy:
+            return
+        if not self._ground_seen and self._clock() - self._no_ground_at < NO_DISH_EVERY_S:
+            return
+        self._ground_busy = True
+
+        def work():
+            try:
+                result = sd.status(self._ground_ask(sd.GET_STATUS, sd.DISH_GET_STATUS))
+            except Exception:
+                result = {"error": "Антени Starlink біля ПК не видно"}
+            self._ground_status.emit(result)
+
+        self._run(work)
+
+    def _apply_ground(self, result):
+        self._ground_busy = False
+        if "error" in result:
+            was = self._ground_available
+            self._ground_available, self._ground_reason = False, result["error"]
+            if not self._ground_seen:
+                self._no_ground_at = self._clock()
+            if was:
+                self.changed.emit()
+            return
+        self._ground_seen = True
+        self._ground_available, self._ground_reason, self._ground = True, "", result
+        if not self._same_dish() and self._clock() - self._ground_hist_at >= HISTORY_EVERY_S:
+            self._ask_ground_history()
+        self._poll_extras()
+        self.changed.emit()
+
+    def _ask_ground_history(self):
+        if self._ground_hist_busy:
+            return
+        self._ground_hist_busy, self._ground_hist_at = True, self._clock()
+
+        def work():
+            try:
+                found = sd.history(self._ground_ask(sd.GET_HISTORY, sd.DISH_GET_HISTORY), self._wall())
+            except Exception:
+                found = None
+            self._ground_hist.emit(found)
+
+        self._run(work)
+
+    def _apply_ground_hist(self, hist):
+        self._ground_hist_busy = False
+        if hist is not None:
+            self._take_history("ground", hist)
+            self.changed.emit()
+
+    # --- the Starlink router's clients (M10) --------------------------------------------------------------------
+    def _ask_clients(self):
+        if self._router_open is None or self._clients_busy or self._clock() - self._clients_at < CLIENTS_EVERY_S:
+            return
+        self._clients_busy, self._clients_at = True, self._clock()
+
+        def work():
+            try:
+                message = sd.call(
+                    self._router_open,
+                    sd.WIFI_GET_CLIENTS,
+                    sd.WIFI_GET_CLIENTS,
+                    timeout=GROUND_TIMEOUT_S,
+                    host=sd.ROUTER_HOST,
+                    port=sd.ROUTER_GRPC_WEB_PORT,
+                )
+                found = sd.router_clients(message)
+            except Exception:
+                found = None
+            self._clients_found.emit(found)
+
+        self._run(work)
+
+    def _apply_clients(self, found):
+        self._clients_busy = False
+        if found is None:
+            self._clients, self._clients_reason = [], "Роутер Starlink біля ПК не відповідає"
+        else:
+            self._clients, self._clients_reason = list(found), ""
+        self.changed.emit()
+
+    # --- the dish on the drone ----------------------------------------------------------------------------------
+    def _poll_drone(self):
         if self._busy:
             return
         if not self._dish_seen and self._clock() - self._no_dish_at < NO_DISH_EVERY_S:
@@ -427,6 +757,7 @@ class StarlinkRuntime(QObject):
                 self._ask_location(host)
                 self._ask_sky_map(host)
                 self._ask_history(host)
+                self._ask_diagnostics("drone", self._drone_ask(host))
         self._safety = self._gate.observe(self._available, self._data)
         self.changed.emit()
 
@@ -434,16 +765,35 @@ class StarlinkRuntime(QObject):
     def explainOutage(self, seconds):
         """Right after the link is back: ask the dish what happened during the last ``seconds``."""
         host = self._host()
-        if not host or seconds <= 0:
+        if seconds <= 0 or (not host and not self._ground_available):
             return
         self._last_cause = ""  # an older outage's cause must not be read as this one's
 
+        ground = self._ground_open is not None and self._ground_available and not self._same_dish()
+
         def work():
+            cause = ""
             try:
-                message = self._with_session(host, lambda s: sd.call(s.open_tcp, sd.GET_HISTORY, sd.DISH_GET_HISTORY))
-                cause = sd.outage_cause(sd.history(message), seconds + 2)
+                if host:
+                    message = self._with_session(
+                        host, lambda s: sd.call(s.open_tcp, sd.GET_HISTORY, sd.DISH_GET_HISTORY)
+                    )
+                    hist = sd.history(message, self._wall())
+                    if sd.recent_events(hist, seconds + 2) or not ground:
+                        cause = sd.outage_cause(hist, seconds + 2)
+                    if ground and cause.startswith("Starlink: "):
+                        cause = f"{SIDE_TEXT['drone']}: " + cause[len("Starlink: ") :]
             except Exception:
                 cause = ""
+            if ground and not cause.startswith((SIDE_TEXT["drone"], "перешкода")):
+                # The drone's dish lost nothing (or did not answer): the dish next to the PC may have (proposal 5).
+                try:
+                    hist = sd.history(self._ground_ask(sd.GET_HISTORY, sd.DISH_GET_HISTORY), self._wall())
+                    found = sd.recent_events(hist, seconds + 2)
+                    if found:
+                        cause = f"{SIDE_TEXT['ground']}: " + max(found, key=lambda e: e["seconds"])["text"]
+                except Exception:
+                    pass
             self._cause.emit(cause)
 
         self._run(work)
