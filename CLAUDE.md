@@ -25,7 +25,15 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-11, evening): RELEASED 2.1.17 (run 48824103470; «Тести 2.1.17»
+- CURRENT STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
+  https://claude.ai/artifact/HoYDwyrp1G2npptGQHV92W, carries all of 2.1.17's page; PR #588). Owner: STARLINK = TOP PRIORITY
+  now. Found on the owner's drone (PC and drone on ONE Starlink router, 192.168.1.x, no CGNAT issue): (1) rtp_relay took
+  the local port the video player needed → «Не вдалося підключитися до пристрою», minutes of «чекаю повного кадру»;
+  now it never takes the player's port; (2) camera_guard wrote /tmp/uh_station only for activeId, so on the home screen
+  Uhiles' uhguard (REBOOT_S 180) rebooted the camera 3 min after «Вийти»; now the last flown camera is told too.
+  FIRMWARE TODO: uhguard 180 s vs the station's 15 min (make 15 min), and treat the station agent's requests as presence.
+  Measured after the fix: 28–30 fps, 0 % loss, ping 1.3 ms. NEXT 2.1.19.
+- PREVIOUS STATE (2026-12-11, evening): RELEASED 2.1.17 (run 48824103470; «Тести 2.1.17»
   https://claude.ai/artifact/B8NTn7sDPTv2TgJnmUtpVp, carries every unchecked item of 2.1.16 and earlier; PRs #576–#586):
   reader station «Лише перегляд» (#581); no radio = grey «Керування пультом» (#580); exact ping clock (Windows 15.6 ms
   tick made LAN ping jump 1↔16 ms and the agent switch LAN/WireGuard), the flight bar shows the network ping to the camera
