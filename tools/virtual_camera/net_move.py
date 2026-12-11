@@ -130,19 +130,21 @@ def router(name, kind):
         sh("ip", "-n", P + "inet", "-6", "route", "add", f"2a0e:97c1:{n}::/64", "via", f"2a0e:97c0:{n}::2")
         ns(name, "sysctl", "-qw", "net.ipv6.conf.all.forwarding=1")
     white = kind.startswith("white")
+    random = "" if white else " fully-random"
+    dnat = f'iifname "wan" udp dport {HUB_PORT} dnat to 192.168.{n}.10;' if white else ""
+    dnat_in = 'iifname "wan" ct status dnat accept;' if white else ""
+    v6_in = f'iifname "wan" udp dport {HUB_PORT} accept;' if white else ""
     rules = f"""
 table ip uh {{
-  chain natout {{ type nat hook postrouting priority 100; oifname "wan" masquerade{"" if white else " fully-random"}; }}
-  chain natin {{ type nat hook prerouting priority -100; {
-        f'iifname "wan" udp dport {HUB_PORT} dnat to 192.168.{n}.10;' if white else ""
-    } }}
+  chain natout {{ type nat hook postrouting priority 100; oifname "wan" masquerade{random}; }}
+  chain natin {{ type nat hook prerouting priority -100; {dnat} }}
   chain guard {{ type filter hook forward priority 0; policy accept;
-    iifname "wan" ct state established,related accept; {"iifname \"wan\" ct status dnat accept;" if white else ""}
+    iifname "wan" ct state established,related accept; {dnat_in}
     iifname "wan" drop; }}
 }}
 table ip6 uh6 {{
   chain guard {{ type filter hook forward priority 0; policy accept;
-    iifname "wan" ct state established,related accept; {f'iifname "wan" udp dport {HUB_PORT} accept;' if white else ""}
+    iifname "wan" ct state established,related accept; {v6_in}
     iifname "wan" drop; }}
 }}
 """
@@ -201,10 +203,10 @@ def camera_up(uhwg: Path, config: str, key: str):
     )
 
 
-def echo(port: int) -> int:
+def echo(host: str, port: int) -> int:
     """The camera's agent, as far as the station's hub sees it: answers every status request."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("0.0.0.0", port))
+    s.bind((host, port))  # the camera's tunnel address only
     while True:
         data, peer = s.recvfrom(2048)
         s.sendto(data, peer)
@@ -410,14 +412,14 @@ def scenario(key: str, uhwg: Path) -> dict:
             return result
         address, config = line[1], base64.b64decode(line[2]).decode()
         threading.Thread(target=lambda: lines.extend(station_proc.stdout), daemon=True).start()
+        procs.append(camera_up(uhwg, config, cam_private))
         procs.append(
             subprocess.Popen(
-                ["ip", "netns", "exec", P + "cam", sys.executable, "-m", "virtual_camera.net_move", "echo"],
+                ["ip", "netns", "exec", P + "cam", sys.executable, "-m", "virtual_camera.net_move", "echo", address],
                 cwd=TOOLS, env=dict(os.environ, PYTHONPATH=str(TOOLS)),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         )  # fmt: skip
-        procs.append(camera_up(uhwg, config, cam_private))
         first = _wait_tunnel(address, 60)
         result["firstS"] = first
         if first is None:
@@ -489,7 +491,7 @@ def main(argv=None) -> int:
     r.add_argument("scenarios", nargs="*")
     r.add_argument("--uhwg", help="uhwg to run on the camera (default: the pinned one, downloaded)")
     sub.add_parser("meet")
-    sub.add_parser("echo")
+    sub.add_parser("echo").add_argument("host")
     s = sub.add_parser("station")
     s.add_argument("meet_url")
     s.add_argument("camera_key")
@@ -497,7 +499,7 @@ def main(argv=None) -> int:
     if args.cmd == "meet":
         return serve_meet()
     if args.cmd == "echo":
-        return echo(AGENT_PORT)
+        return echo(args.host, AGENT_PORT)
     if args.cmd == "station":
         return station(args.meet_url, args.camera_key)
     keys = [k for k in (args.scenarios or SCENARIOS) if k in SCENARIOS]
