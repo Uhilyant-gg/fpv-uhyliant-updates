@@ -25,7 +25,21 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
+- CURRENT STATE (2026-12-11): RELEASED 2.1.16 (run 48777680799; «Тести 2.1.16» https://claude.ai/artifact/K27kr72qYd6THJUMLk44zh,
+  carries every unchecked item of 2.1.15/2.1.14; PRs #548–#574): reopened station with the drone armed → its flight
+  screen opens by itself, the drone stays in failsafe (0 control frames) until that screen shows (owner «А» + «failsafe
+  до польотного екрана»); group control handover (one pilot, «Передати», takeover after 10 s silence counted by the
+  camera; owner «А»); the camera calls the station after an outage (agent protocol still 5; the Uhiles image's own
+  /usr/bin/uhagent should be updated in the next firmware); agent resume after a station restart (#563); chaos e2e
+  (CI job virtual-camera-chaos, 11 scenarios) + recovery times in «Підсумок польоту» (shown after EVERY flight, owner «Б»);
+  OSD styles Кутки/HUD/Кільця/Класичний (only the station's OSD, never what the FC draws); Ukrainian station OSD;
+  target lock = LEFT click, fixed 1 m@40 m box, «Захват цілі» tile + ⚙; latency graph; GPS grey without module/fix;
+  corner windows flush. Owner decisions: NO station watchdog/auto-restart (PR #566 closed); the map window does NOT
+  close by an outside click/Esc (by design, «так і залиш»); StabX «тримає точку» OSD status when the ArduPilot drone
+  arrives. OPEN: test_control_handover_qml crashes with 0xC0000005 AFTER «ok» only on the Windows release runner
+  (not locally, not on Linux) — tolerated in #574, faulthandler writes the stack to stderr: find the cause and check
+  the station does not crash at exit the same way. Read-only status for non-pilot stations = later. NEXT VERSION 2.1.17.
+- PREVIOUS STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
   in 2.1.14/2.1.15): RELEASED 2.1.14 (run 48633122086; «Тести 2.1.14» https://claude.ai/artifact/MaY9bwYY94CfhaakTLq58o)
   and 2.1.15 (run 48649212907, PRs #538–#547: camera ⚙ numbers/buttons; server + account windows with the outside port
   check via Cloudflare TURN + UPnP/PCP/NAT-PMP; map ⚙ layers/dimming/full trail/no Esri placeholders; flight top/side
