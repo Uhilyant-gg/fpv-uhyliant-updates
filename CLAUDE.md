@@ -162,7 +162,13 @@
   2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
   workflow), #440 (4 flaky tests), and release tests running beside the build (proved only by the next release).
   scenario-ci + tools/hardware_simulator* stay: required check in the ruleset (the owner removes it there first).
-  6) dead code, 7) one JSON store, 8) split Main.qml/main(): their own sessions. 10) measure start-up, memory, CPU on
+  6) dead code #576 (−228 lines: 7 Python functions, the home screen's old readiness block, unused QML functions/
+  signals), 7) one JSON store #577 (json_store: one lock per file for writes from threads; the last 9 stores moved to
+  it, names/formats unchanged), 8) split #579 (14 popups out of Main.qml: 2270 → 1931 lines with #576; main() → 10
+  functions) — all merged 2026-12-11, NOT released, no user-visible change. Left: Main.qml's flight page (other sessions
+  work there); Main.qml's `Connections { target: dvrRuntime; onStatusChanged }` listens for a signal DvrRuntime lacks
+  (its notice never shows — a fix changes behaviour, owner's call); test_route_discovery
+  test_each_camera_is_reported_the_moment_it_answers is flaky under load. 10) measure start-up, memory, CPU on
   the test day. Changelog line: «Програма стала приблизно на третину меншою, оновлення швидші.»
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
