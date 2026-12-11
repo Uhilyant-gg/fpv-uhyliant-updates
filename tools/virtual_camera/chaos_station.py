@@ -212,6 +212,12 @@ def make_station(args):
         connections.push_url_for(devices.items[0])
         fc.setActive(True)
 
+    def resume(_device):
+        # Main.qml: cameraAgent.resumeFlight → connectDevice (the drone armed, the station reopened on the home screen).
+        if not devices.activeId:
+            fly()
+
+    agent.resumeFlight.connect(resume)
     connections.start()
     agent.start()
     fc.startSurvey()  # as the real station: finds each home-screen camera's flight controller by itself
@@ -237,6 +243,8 @@ def make_station(args):
             "fcHeardAt": heard["fc"],
             "armed": telemetry.telemetry.get("armed"),
             "controlOn": bool(agent.enabled),
+            "flying": bool(devices.activeId),
+            "holding": agent.holding(),
             "agentReport": bool(agent.report),
             "fcState": getattr(fc, "_state", ""),
             "control": {k: link.get(k) for k in ("answering", "state", "ageMs", "lossPct")},

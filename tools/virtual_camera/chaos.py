@@ -42,8 +42,7 @@ LAN_A, LAN_B = "10.231.0.1", "10.231.0.2"  # the PC's address before / after it 
 
 # key → why it fails now (owner's rule: never skipped silently). Kept in step with the shared note chaos-findings.md.
 # Known failures: reported «✗ очікувано», never skipped; a pass then says «ТЕПЕР ПРОХОДИТЬ».
-_HOME_FIRST = "станція після відкриття стоїть на головному екрані (активна камера порожня): агента не підхоплено, відео й телеметрії немає, поки пілот не натисне «Почати політ» — рішення власника (див. chaos-findings.md)"
-EXPECTED: dict[str, str] = {"a1": _HOME_FIRST, "a2": _HOME_FIRST}
+EXPECTED: dict[str, str] = {}
 
 
 @dataclass
@@ -53,6 +52,7 @@ class Result:
     limit_s: float
     back: dict = field(default_factory=dict)  # part → seconds after the break ended (None: never within the wait)
     during: dict = field(default_factory=dict)  # share of the time each part was up while it lasted
+    broken: str = ""  # a safety rule broken (the failsafe cut short): fails whatever the times
     must_hold: bool = False  # a scenario nothing should drop in (no internet on a LAN flight): during ≥ 90 % each
     note: str = ""
     ok: bool = False
@@ -149,7 +149,7 @@ class Watch:
             try:
                 now = self._look()
             except Exception:  # noqa: BLE001 - a look that failed is a look with nothing up
-                now = {p: False for p in self.PARTS}
+                now = {p: False for p in self.PARTS} | {"flying": False, "camFrames": None}
             with self._lock:
                 self.timeline.append((time.monotonic(), now))
                 del self.timeline[:-20000]
@@ -166,6 +166,8 @@ class Watch:
         self._frames = frames
         control = st.get("control") or {}
         return {
+            "flying": bool(st.get("flying")),  # that camera's flight screen is shown
+            "camFrames": frames,  # control frames the camera's flight controller got so far
             "video": bool(st) and time.time() - st.get("pictureAt", 0) <= PICTURE_FRESH_S,
             "fc": bool(st.get("fcAlive")),
             "control": bool(
@@ -230,6 +232,8 @@ def _root(*args):
 
 
 def passes(result: Result) -> bool:
+    if result.broken:
+        return False
     back = result.back
     ok = bool(back) and all(v is not None and v <= result.limit_s for v in back.values())
     return ok and (not result.must_hold or all(v >= 0.9 for v in result.during.values()))
@@ -244,6 +248,8 @@ def judge(result: Result, log) -> Result:
         text += " · під час: " + ", ".join(f"{k} {round(v * 100)} %" for k, v in result.during.items())
     if result.note:
         text += f" · {result.note}"
+    if result.broken:
+        text += f" · ⚠ {result.broken}"
     if why and not result.ok:
         text += f" — {why}"
     if why and result.ok:
@@ -317,13 +323,29 @@ def settle(watch: Watch, station: Station, log, wait=60) -> bool:
 # --- the scenarios -----------------------------------------------------------------------------------------------
 def station_crash(t, key, title, down_s, home, limit_s):
     """(a) The station's process killed in flight (a crash or closed), opened again by the pilot after ``down_s`` (owner
-    2026-12-11: no automatic restart): it starts as the real station does, on the home screen (home=True); video,
-    telemetry and control must come back by themselves, no «Почати політ» click."""
+    2026-12-11: no automatic restart): it starts as the real station does, on the home screen (home=True). The drone
+    is armed, so the station opens that camera's flight screen by itself (owner «А»): video, telemetry and control come
+    back with no click, and the drone stays in its failsafe until that screen is shown."""
     t0 = time.monotonic()
     t.station.kill()
     time.sleep(down_s)
+    t1 = time.monotonic()
     t.station.start(home=home)
-    return Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 20))
+    result = Result(key, title, limit_s, back=t.watch.recovered(t0, t1, limit_s + 20))
+    # Owner 2026-12-11: «головне, щоб failsafe продовжився, поки я не зайду в польотний екран» — from the crash until the
+    # flight screen is shown again the drone gets NO control frame (the camera's flight controller counts them).
+    looks = t.watch._since(t0)
+    settled = [frames for t, now in looks if t >= t0 + 1.5 and (frames := now.get("camFrames")) is not None]
+    flown_at = next((t for t, now in looks if t >= t1 and now.get("flying")), None)
+    before = [now.get("camFrames") for t, now in looks if t >= t0 + 1.5 and (flown_at is None or t < flown_at)]
+    before = [f for f in before if f is not None]
+    if settled and before and max(before) > settled[0]:
+        result.broken = (
+            f"до польотного екрана дрон отримав {max(before) - settled[0]} кадрів керування (failsafe перервано)"
+        )
+    elif flown_at is not None:
+        result.note = f"failsafe тривав до польотного екрана (через {round(flown_at - t1, 1)} с після відкриття)"
+    return result
 
 
 def link_cut(t, key, title, down_s, limit_s):

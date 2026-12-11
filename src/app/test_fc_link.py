@@ -956,3 +956,25 @@ def test_an_image_without_the_scanner_keeps_the_stations_find_and_is_never_searc
     rt._store["cam"]["manual"] = {"port": "/dev/ttyS1", "baud": 115200, "protocol": "MSP"}
     rt._store["cam"].pop("scanAbsent")
     assert rt._scan_due("cam"), "an old port by hand is ignored (owner 2026-12-10: no port by hand)"
+
+
+def test_peek_on_the_home_screen_reads_only_the_saved_port_never_searches(tmp_path):
+    """Reopened in flight (owner 2026-12-11): the camera's flight controller is read on the home screen only to learn
+    the arm state — its saved port, never a search (that listens on every port while the drone may fly)."""
+    calls = []
+    channel = Channel([])
+
+    def shell(host):
+        calls.append(host)
+        return Shell(Session(), channel)
+
+    home = type("Home", (), {"activeId": ""})()
+    rt = fl.FcLinkRuntime(home, Connections(), shell, tmp_path / "fc.json", may_probe=lambda: True, run_async=False)
+    rt.peek("cam")
+    assert calls == [] and rt._state != "searching", "nothing saved: no search, even though probing is allowed"
+    rt.peek("")
+    set_found(rt, "/dev/ttyS2", 115200, "MAVLink")
+    rt.peek("cam")
+    assert calls and "exec cat /dev/ttyS2" in channel.command, "the saved port is read"
+    rt.peek("")
+    assert not rt._active and rt._device() == ""
