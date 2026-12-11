@@ -36,9 +36,12 @@
   target lock = LEFT click, fixed 1 m@40 m box, «Захват цілі» tile + ⚙; latency graph; GPS grey without module/fix;
   corner windows flush. Owner decisions: NO station watchdog/auto-restart (PR #566 closed); the map window does NOT
   close by an outside click/Esc (by design, «так і залиш»); StabX «тримає точку» OSD status when the ArduPilot drone
-  arrives. OPEN: test_control_handover_qml crashes with 0xC0000005 AFTER «ok» only on the Windows release runner
-  (not locally, not on Linux) — tolerated in #574, faulthandler writes the stack to stderr: find the cause and check
-  the station does not crash at exit the same way. Read-only status for non-pilot stations = later. NEXT VERSION 2.1.17.
+  arrives. FIXED (NOT released): test_control_handover_qml's 0xC0000005 after «ok» = the test's own os._exit with
+  the QML engine alive after find() had PySide wrap QML's popup items; PySide6 6.8.3 (the pinned one; local 6.12 never
+  crashed) crashes in the libraries' exit teardown. #573's TerminateProcess never ran (ctypes passed the -1 pseudo-handle
+  as a 32-bit int). The test now deletes window + engine first like main.py; #574's tolerance gone; QML tests ending in
+  os._exit run on windows-latest in verify.yml. The station's own exit (main.py deletes QML first) ends 0 on 6.8.3.
+  Local repro: a Python 3.11 venv with PySide6==6.8.3. Read-only status for non-pilot stations = later. NEXT VERSION 2.1.17.
 - PREVIOUS STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
   in 2.1.14/2.1.15): RELEASED 2.1.14 (run 48633122086; «Тести 2.1.14» https://claude.ai/artifact/MaY9bwYY94CfhaakTLq58o)
   and 2.1.15 (run 48649212907, PRs #538–#547: camera ⚙ numbers/buttons; server + account windows with the outside port
