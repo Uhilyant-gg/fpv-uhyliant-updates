@@ -66,7 +66,7 @@ class FlashTimer:
 class VideoDelayMeter(QObject):
     changed = Signal()
 
-    def __init__(self, clock=time.monotonic, wall=None):
+    def __init__(self, clock=time.perf_counter, wall=None):  # monotonic steps 15.6 ms on Windows (Python 3.11)
         super().__init__()
         self._clock = clock
         self._wall = wall or (lambda: time.strftime("%H:%M"))
