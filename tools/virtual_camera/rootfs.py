@@ -822,8 +822,8 @@ def stored_hash(root: Path) -> str:
 # script. `wg` and `ip link` are stand-ins: the «hub» answers a handshake only while the camera points at the hub's
 # current address (/etc/vcam/hub_at, written by the e2e acting as the hub PC), which is what matters when the PC
 # changes network. curl is this computer's, as on the camera (the rendezvous over HTTP to the e2e's stand-in).
-UHWG_COMMIT = "945295602d1fdde8c637fe1cebfc8f00f1f742ce"
-UHWG_SHA256 = "f92d4cde2abead9e520493f7091f1007128e1c46e3ed3232a9a12baacc74c486"
+UHWG_COMMIT = "b8f32b7c055c072be99233c3214125c203fef087"
+UHWG_SHA256 = "f9c241e55cafeae8b75cf4b7ae90c37c4c4b7226e0d0edb7e1fc9a467832814d"
 # uhircut (firmware v0.2.8): the IR-cut filter's pins, from the same commit; fw_printenv/fw_setenv are this tool's.
 UHIRCUT_SHA256 = "311689b5294d2ea366e0307699830b854d7672d59f034854fdbd673923b06c60"
 UHWG_URL = (

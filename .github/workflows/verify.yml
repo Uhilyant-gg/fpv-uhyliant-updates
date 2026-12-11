@@ -119,6 +119,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends coturn nftables
           sudo systemctl stop coturn 2>/dev/null || true
           sudo "$(which python)" -m pytest -v -s -p no:cacheprovider virtual_camera/test_relay_nat.py
+      - name: PC or camera changes network (wired white IPv4, Starlink, relay) - seconds until the tunnel is back
+        working-directory: tools
+        run: sudo "$(which python)" -m pytest -v -s -p no:cacheprovider virtual_camera/test_net_move.py
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true

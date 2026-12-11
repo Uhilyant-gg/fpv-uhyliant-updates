@@ -116,6 +116,12 @@ def agent_heard(host: str) -> float:
         return _agent.get(host, 0.0)
 
 
+def device_agent_heard(device_id: str) -> float:
+    """When the camera's agent last answered at any of its addresses (time.monotonic), 0.0 never."""
+    with _lock:
+        return _device.get(str(device_id or ""), (0.0, ""))[0]
+
+
 def agent_heard_all() -> dict[str, float]:
     with _lock:
         return dict(_agent)

@@ -7,7 +7,7 @@ on the PC's side too) the direct link fails: then the hub reaches the camera thr
 (turn_relay.py, owner 2026-12-11), its address in the hub's record («relay»).
 
 - the hub publishes ``id = sha256(its public key)[:32]`` → ``{v: 1, port: 51847, v6: [...], lan: [...]}``; the
-  worker records the public address itself. Sent when it changed (this PC's network is looked at every 2 s), else
+  worker records the public address itself. Sent when it changed (this PC's network is looked at every second), else
   every hour; the worker writes an unchanged record only once a day (Durable Object since 2026-12-08: a new record
   is seen at once; the older KV worker showed it elsewhere only after ~60 s and works the same, only slower);
 - each camera (uhwg in our firmware) publishes its own record the same way (its own port 51848);
@@ -44,16 +44,18 @@ CAMERA_EVERY_S = 30  # a camera that does not answer: its record read this often
 # After this PC changed network (owner, 2026-12-08: video back in under 10 s): for FAST_S the hub looks at its own
 # place and at its silent cameras' records every FAST_EVERY_S (reads and /v1/ip only: a KV write only on a change).
 FAST_S = 60
-FAST_EVERY_S = 2
+FAST_EVERY_S = 1
 # A camera that was flying and went silent (owner 2026-12-11, Starlink proposal 4: «питати кожні 2 с, поки камера
 # мовчить»): its agent answered within LOST_FAST_S, so its record is read every FAST_EVERY_S, not every 30 s — after the
 # drone's dish restarts (1–2 min) the camera's new public address is taken within seconds of its publishing it. Only
 # reads (no write, no knock on the camera: its silent agent is the sign), so a camera left off is asked fast for
 # these minutes only, then at the old pace.
 LOST_FAST_S = 300
-LOST_AFTER_S = 4  # silent this long first (the agent answers 2×/s): a 1-s handover or an agent restart is no loss
+LOST_AFTER_S = (
+    3  # silent this long first (the agent answers 2×/s; camera_journal.AGENT_FRESH_S): a 1-s handover is no loss
+)
 # With several addresses for a camera (IPv4, IPv6) each is given this long before the next: pointing the hub's peer
-# elsewhere is a run of the hub's SYSTEM task, never every 2 s. A new record is tried at once.
+# elsewhere is a run of the hub's SYSTEM task, never every second. A new record is tried at once.
 ROTATE_S = 6
 TOKEN_KEY = "station/meet-hub-token"
 CAMERA_PORT = 51848  # the camera's fixed WireGuard port (uhwg listen=)
@@ -119,8 +121,9 @@ def camera_ipv4(answer: dict | None) -> str:
 
 
 def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
-    """Where a camera's record says it is: its public address and port first, then its IPv6 (only when this PC has
-    IPv6). Anything that is not a plain address is dropped."""
+    """Where a camera's record says it is: its IPv6 first when this PC has IPv6 too (no NAT there: both ends send to
+    each other's fixed ports and both firewalls open — Starlink↔Starlink, owner 2026-12-11), then the public address
+    it wrote from. Anything that is not a plain address is dropped."""
     if not isinstance(answer, dict) or not isinstance(answer.get("rec"), dict):
         return []
     rec = answer["rec"]
@@ -128,14 +131,14 @@ def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return []
     out = []
-    seen = _address(answer.get("ip"))
-    if seen and (":" not in seen or ipv6_here):
-        out.append(_endpoint(seen, port))
     if ipv6_here:
         for value in rec.get("v6") or []:
             address = _address(value, 6)
             if address and _endpoint(address, port) not in out:
                 out.append(_endpoint(address, port))
+    seen = _address(answer.get("ip"))
+    if seen and (":" not in seen or ipv6_here) and _endpoint(seen, port) not in out:
+        out.append(_endpoint(seen, port))
     return out[:4]
 
 
