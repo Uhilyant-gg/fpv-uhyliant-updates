@@ -62,6 +62,7 @@ import socket
 import struct
 import threading
 import time
+import weakref
 import urllib.parse
 from pathlib import Path
 
@@ -103,7 +104,13 @@ LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counte
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
-VAULT_KEY = "camera-agent/session"
+# Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
+# no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
+# 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
+VAULT_KEY = "station/camera-agent-session"
+ORPHAN_TEXT = "агент камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)"
+# After ADOPT_S this many more asks go unanswered before a resume is given up (a GUI stall at the station's start).
+ADOPT_LATE_ASKS = 3
 ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
@@ -143,15 +150,32 @@ AGENT_PIDS = (
 KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
 AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
 PID_FILE = "/tmp/uhagent.pid"
-# Start: the agent reads its config once, then the config (with the key) is deleted. No init script.
+# The running agent's session on the camera, in RAM (0600, gone at power-off; never in /etc, the flash): its settings,
+# WHICH STATION owns it, and its key wrapped with that station's own secret (RESUME_SECRET, Credential Manager). Every
+# station of a group logs in as root on the camera (uh_keys): only the owning station can resume the agent (opened
+# again without the key in Credential Manager); another one reads only «керує станція X» and never stops that agent.
+SESSION = "/tmp/uhagent.session"
+RESUME_SECRET = "station/agent-resume-secret"
+WRAP_LABEL = b"uhagent-session"
+# The session file, only while the agent it belongs to runs (our pid file, the agent's own command line), and the
+# camera's clock: the resumed session's numbers start past everything the old one can have sent.
+READ_SESSION = (
+    f"p=$(cat {PID_FILE} 2>/dev/null); c=$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null); "
+    f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null ;; esac; '
+    "echo now=$(cut -d. -f1 /proc/uptime)"
+)
+# Start: the agent reads its config once, then the config (with the key) is deleted; SESSION (put beside it) gets the
+# camera's clock at the start. No init script.
 START = (
     f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
-    f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {AGENT} -- {CONF}; sleep 1; rm -f {CONF}; {AGENT_RUNS}"
+    f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {AGENT} -- {CONF}; sleep 1; "
+    f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
 )
 # The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
 # and without the controls; the station puts the port in once the camera has settled.
-NO_FC = f"sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/' {CONF}"
-STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE}; true"
+_NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
+NO_FC = f"{_NO_FC_SED} {SESSION} 2>/dev/null; {_NO_FC_SED} {CONF}"
+STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION}; true"
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
 
@@ -605,6 +629,95 @@ def config_text(
     return "\n".join(lines) + "\n"
 
 
+def foreign_text(name: str) -> str:
+    return f"камерою керує інша станція («{name}»): цю камеру не чіпаю — перезапустіть камеру, щоб керувати звідси"
+
+
+def wrap_key(secret: bytes, key: bytes) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    nonce = os.urandom(12)
+    return (nonce + AESGCM(secret).encrypt(nonce, key, WRAP_LABEL)).hex()
+
+
+def unwrap_key(secret: bytes, text: str) -> bytes | None:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    try:
+        raw = bytes.fromhex(text)
+        return AESGCM(secret).decrypt(raw[:12], raw[12:], WRAP_LABEL)
+    except (ValueError, InvalidTag):
+        return None
+
+
+def owner_of(secret: bytes) -> str:
+    """A station's id in the session file: from its secret, telling nothing of it."""
+    return hashlib.sha256(b"uhagent-owner" + secret).hexdigest()[:16]
+
+
+def _plain(text) -> str:
+    return "".join(c for c in str(text or "") if c.isprintable() and c not in "=")[:40].strip()
+
+
+def session_text(conf: str, key: bytes, secret: bytes | None, name: str) -> str:
+    """SESSION: the agent's config without its key, the owning station and the key wrapped for that station only."""
+    lines = [line for line in conf.splitlines() if not line.startswith("key=")]
+    if secret:
+        lines += [f"owner={owner_of(secret)}", f"wkey={wrap_key(secret, key)}"]
+    lines.append(f"owner_name={_plain(name) or 'станція'}")
+    return "\n".join(lines) + "\n"
+
+
+def session_record(text, wall: float, secret: bytes | None = None) -> dict | None:
+    """READ_SESSION's answer → {owner, ownerName, mine} and, for the owning station (its secret unwraps the key), the same
+    record Credential Manager keeps (key, port, failsafe, epoch); None when no agent of ours runs there with a session
+    (an older start, a camera started again). epoch: the agent's start in wall time, from the camera's own clock."""
+    values = {}
+    for line in str(text or "").splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name.strip() and name.strip() not in values:
+            values[name.strip()] = value.strip()
+    try:
+        started, now = int(values["started"]), int(values["now"])
+    except (KeyError, ValueError):
+        return None
+    if not 0 <= started <= now or not (values.get("owner") or values.get("owner_name")):
+        return None
+    mine = bool(secret) and values.get("owner") == owner_of(secret)
+    record = {
+        "owner": values.get("owner", ""),
+        "ownerName": _plain(values.get("owner_name")) or "інша станція",
+        "mine": mine,
+        "control": values.get("control", ""),
+    }
+    key = unwrap_key(secret, values.get("wkey", "")) if mine else None
+    if not key or len(key) != 16:
+        return record
+    names = {p.lower(): p for p in fc_link_mod.PROTOCOLS}
+    link = None
+    if values.get("port"):
+        link = {
+            "port": values.get("port"),
+            "baud": values.get("baud"),
+            "protocol": names.get(values.get("protocol", "").lower()),
+        }
+        if values.get("rc_port"):
+            link["rc"] = {
+                "port": values["rc_port"],
+                "baud": values.get("rc_baud"),
+                "protocol": names.get(values.get("rc_protocol", "").lower()),
+            }
+    failsafe = values.get("failsafe")
+    record.update(
+        key=key.hex(),
+        epoch=wall - (now - started),
+        fc=fc_conf(link),
+        failsafe=failsafe if failsafe in FAILSAFE_MODES else "stop",
+    )
+    return record
+
+
 def fc_conf(link) -> dict | None:
     """The part of fc_link's link the agent needs (fc_link checked the port's name; here only that it is one path
     on one line, and a speed from the fixed list), or None."""
@@ -765,6 +878,62 @@ def control_loss(counts) -> float | None:
     return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
 
 
+class ControlLoop:
+    """Sends the control frames every SEND_MS (and each one's copy COPY_MS later) from its own «control» thread.
+
+    Bench 2026-12-10 (2.1.15): the frames went from a timer on the screen's thread; the screen stood ~1 s and the
+    drone got no frame for 983 ms («hold»). Now the screen can stand: the frames still go. Same calls as the QTimer
+    it replaces (start / stop / isActive); stop never waits for the thread (it ends at its next tick by itself).
+    Without a thread (tests) it only says whether it runs: the tests send the frames themselves."""
+
+    def __init__(self, tick, copy, threaded=True, every_s=SEND_MS / 1000, copy_s=COPY_MS / 1000):
+        # Weak: the agent (a QObject) must not sit in a reference cycle with its own loop; Python would then free it
+        # in whatever thread collects next, and Qt crashes on Linux (conftest.py, 2026-12-07).
+        self._tick = weakref.WeakMethod(tick) if hasattr(tick, "__self__") else (lambda: tick)
+        self._copy = weakref.WeakMethod(copy) if hasattr(copy, "__self__") else (lambda: copy)
+        self._threaded = threaded
+        self._every_s, self._copy_s = every_s, copy_s
+        self._stop: threading.Event | None = None
+        self.ticks = 0  # frames tried (tests, the flight log)
+
+    def isActive(self) -> bool:  # noqa: N802 - QTimer's name
+        return self._stop is not None
+
+    def start(self):
+        if self._stop is not None:
+            return
+        self._stop = stop = threading.Event()
+        if self._threaded:
+            threading.Thread(target=self._run, args=(stop,), name="control", daemon=True).start()
+
+    def stop(self):
+        if self._stop is not None:
+            self._stop.set()
+        self._stop = None
+
+    def _run(self, stop):
+        due = time.monotonic()
+        while not stop.is_set():
+            tick, copy = self._tick(), self._copy()
+            if tick is None or copy is None:
+                return  # the agent is gone
+            try:
+                tick()
+                self.ticks += 1
+                del tick
+                if stop.wait(self._copy_s):
+                    break
+                copy()
+                del copy
+            except Exception:  # noqa: BLE001 - one bad tick must not end the drone's controls
+                pass
+            due += self._every_s
+            now = time.monotonic()
+            if due < now - self._every_s:
+                due = now  # fell far behind (the PC stood): no burst of old frames, the next one now
+            stop.wait(max(0.0, due - now))
+
+
 class CameraAgent(QObject):
     changed = Signal()
     _done = Signal(str, object)
@@ -802,7 +971,16 @@ class CameraAgent(QObject):
         self._wall = wall
         self._epoch = 0.0  # wall time the running session's key was made (a resumed session's counts start past it)
         self._adopting_until = 0.0  # a resumed session not yet answered: given up after ADOPT_S
-        self._adopt_tried = ""  # the camera a resume was tried for in this run (once)
+        self._adopt_tried = ""  # the camera a resume was tried for in this run (once) with Credential Manager's key
+        self._adopt_read = ""  # … and with the key read from the camera itself (SESSION, over SSH)
+        self._adopt_late = 0  # asks sent after ADOPT_S with no answer yet
+        # The camera whose agent may still steer the drone (the station gave it the controls) and whose key is lost (not
+        # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
+        # never killed while the drone may fly, and the pilot is told to restart the camera.
+        self._orphan = ""
+        self._foreign: dict[str, str] = {}  # camera -> the other station whose agent runs there (never stopped by us)
+        self._secret = None  # RESUME_SECRET, read once
+        self._station_name = socket.gethostname()
         self._auto_next = 0.0
         self._held_off = False  # setEnabled(False) (no button any more: tests, a future «off»): no auto-on this run
         self._enabled = False  # the controls go through the agent
@@ -867,9 +1045,11 @@ class CameraAgent(QObject):
         self._enc_retry.setInterval(ENCODER_BUSY_PAUSE_MS)
         self._enc_retry.timeout.connect(self._enc_resend)
         self._done.connect(self._finish)
-        self._send_timer = QTimer(self)
-        self._send_timer.setInterval(SEND_MS)
-        self._send_timer.timeout.connect(self._send)
+        # The control frames go from their own thread (ControlLoop), never paced by the screen's thread: a 1-s screen
+        # stall held them 983 ms (bench 2026-12-10). The lock keeps the numbers, the sent frames and the judge whole.
+        self._ctl_lock = threading.Lock()
+        self._armed_seen = None  # the flight controller's last «armed» the control thread could read
+        self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
         self._copy_timer = QTimer(self)
         self._copy_timer.setSingleShot(True)
@@ -1096,7 +1276,8 @@ class CameraAgent(QObject):
             return {"text": "запускаю агента камери…", "level": "unknown"}
         reason = self.auto_reason()
         # Only what keeps the controls off for good is red; waiting, the radio, the flight controller: amber.
-        return {"text": reason or "вмикаю…", "level": "bad" if reason.startswith("у цій збірці") else "warn"}
+        bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
+        return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
     @Property(str, notify=changed)
     def failsafe(self):
@@ -1139,6 +1320,24 @@ class CameraAgent(QObject):
         elif takes is False:
             parts.append("⚠ польотник не бере канали")
         return " · ".join(parts)
+
+    def foreign_for(self, device_id) -> str:
+        """The other station of the group whose agent runs on this camera ("" = none): this one leaves it alone."""
+        return self._foreign.get(device_id, "") if device_id and not self._session else ""
+
+    def stuck_for(self, device_id) -> bool:
+        """The agent on this camera runs, may still steer the drone, and the station has no key to talk to it: no status,
+        no flight controller data, no presets until the camera is restarted."""
+        return bool(device_id) and not self._session and (device_id == self._orphan or device_id in self._foreign)
+
+    @Property(str, notify=changed)
+    def stuckText(self):
+        """«Обладнання»: why nothing comes from the camera's agent, for the camera flown now ("" = nothing stuck)."""
+        device = self._wanted()
+        other = self.foreign_for(device)
+        if other:
+            return foreign_text(other)
+        return ORPHAN_TEXT if self.stuck_for(device) else ""
 
     @Property("QVariantMap", notify=changed)
     def report(self):
@@ -1211,6 +1410,10 @@ class CameraAgent(QObject):
             if self._session:
                 return "не відповідає · перезапускаю…"
             return "запускаю…" if self._runs_ours(self._wanted()) else "ставлю на камеру…"
+        if self.foreign_for(self._wanted()):
+            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
+        if self.stuck_for(self._wanted()):
+            return "не відповідає станції (лишився від станції до перезапуску) — перезапустіть камеру"
         if not self._session:
             return "ще не запущено"
         if not report:
@@ -1252,8 +1455,9 @@ class CameraAgent(QObject):
             return
         read = (getattr(self._telemetry, "telemetry", None) or {}).get("rcChannels")
         protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
-        before = self._judge.verdict
-        after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
+        with self._ctl_lock:
+            before = self._judge.verdict
+            after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
         if after is not before:
             self.changed.emit()
 
@@ -1300,6 +1504,8 @@ class CameraAgent(QObject):
         left = self._fc_wait_until - time.monotonic()
         if self._fc_wait_why:
             return "порт польотника ще не налаштовано: " + wait_text(self._fc_wait_why, left)
+        if self.stuckText:
+            return self.stuckText
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         receiver = own_receiver(telemetry)
         if receiver:
@@ -1383,7 +1589,8 @@ class CameraAgent(QObject):
         self._note_steering(True)
         self._enabled = True
         self._live = live
-        self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
+        with self._ctl_lock:
+            self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = ""
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed):
@@ -1417,6 +1624,30 @@ class CameraAgent(QObject):
     def _control_host(self, device=None):
         device = device or self._wanted()
         return self._connections.control_host(device) if device else ""
+
+    def _host_of(self, device) -> str:
+        try:
+            return self._control_host(device) or self._host
+        except Exception:  # noqa: BLE001 - no address now
+            return self._host
+
+    def _read_session(self, device, host):
+        """No key in Credential Manager (or it went unanswered): the running agent's own session file is read from the
+        camera (read-only, one SSH login), and the same agent is resumed with it; never restarted."""
+        self._adopt_read = device
+        self._busy = True
+        self.changed.emit()
+
+        def work():
+            try:
+                with self._shell_for(host) as shell:
+                    code, out = shell.run(READ_SESSION)
+                result = (device, host, out if code == 0 else "")
+            except Exception:  # noqa: BLE001 - the camera does not answer now: the usual rules then
+                result = (device, host, "")
+            self._done.emit("session", result)
+
+        self._run(work)
 
     def _run(self, work):
         if self._run_async:
@@ -1481,6 +1712,7 @@ class CameraAgent(QObject):
             switchable=True,
             hold_ms=self.hold_ms(),
         )
+        session = session_text(conf, key, self._resume_secret(), self._station_name)
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
         binary = self._binary.read_bytes() if self._binary.is_file() else None
         self._busy = True
@@ -1501,6 +1733,7 @@ class CameraAgent(QObject):
                         shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
                         shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
+                    shell.put(SESSION, session.encode(), 0o600)
                     code, out = shell.run(start_command(link))
                 waited = fc_link_mod.parse_wait(out) if link else None
                 if waited:  # started without the flight controller's port (and so without the controls)
@@ -1588,8 +1821,16 @@ class CameraAgent(QObject):
             return
         if not host:
             return
-        if not self._session and self._steering and self._adopt_tried != device and self._adopt(device, host):
-            return
+        if not self._session:
+            # The station's agent may still steer the drone (the station closed or crashed with the controls on): the
+            # same agent is resumed with its key — from Credential Manager at once, else read from the camera. The
+            # camera's session file is read before ANY agent there is replaced: one owned by another station of the
+            # group is never stopped by this one (it may be flying the drone).
+            if self._steering and self._adopt_tried != device and self._adopt(device, host):
+                return
+            if self._adopt_read != device:
+                self._read_session(device, host)
+                return
         # An agent left running may be flying the drone: replaced only when the drone is known on the ground, or when
         # the station never gave it the controls.
         self._install(None, control=False, kill=self._may_replace())
@@ -1617,6 +1858,14 @@ class CameraAgent(QObject):
             status, control = result[0], result[-1]
             if status == "running":
                 self._next_try = time.monotonic() + RETRY_RUNNING_S  # someone else's agent: left alone
+                if self._steering and self._adopt_read == self._device and self._orphan != self._device:
+                    self._orphan = self._device
+                    camera_journal.note(
+                        self._host_of(self._device), "агент: ключа сесії немає, станція не може з ним говорити", "ні"
+                    )
+                    self._message = (
+                        "Агент камери не відповідає станції: перезапустіть камеру (вимкніть і ввімкніть живлення)."
+                    )
             elif status == "failed":
                 self._next_try = time.monotonic() + RETRY_FAILED_S
                 if control:
@@ -1637,10 +1886,11 @@ class CameraAgent(QObject):
                 self._session = True
                 self._started_at = time.monotonic()
                 self._next_try = 0.0
-                self._seq = 0
+                with self._ctl_lock:
+                    self._seq = 0
+                    self._sent_count = 0
                 self._zone_seq = 0
                 self._status = {}
-                self._sent_count = 0
                 self._counts = []
                 self._open_socket()
                 self._status_timer.start()
@@ -1649,9 +1899,39 @@ class CameraAgent(QObject):
                 self._running_fs = self._installing_fs
                 self._epoch = self._wall()
                 self._store_session()
+                self._orphan = ""
+                self._adopt_read = ""  # a later loss of this session reads the camera's session file again
+                self._foreign.pop(self._device, None)
                 if control:
                     self._control_on()
+                else:
+                    self._note_steering(
+                        False
+                    )  # the agent that may have steered is gone (replaced, or the camera restarted)
 
+        elif kind == "session":
+            device, host, out = result
+            record = session_record(out, self._wall(), self._resume_secret(create=False))
+            if self._session or device != self._wanted():
+                pass
+            elif record and record.get("key"):
+                self._foreign.pop(device, None)
+                record["device"] = device
+                if not self._steering:
+                    record["control"] = "0"  # this station never gave it the controls: status only
+                self._adopt(device, host, record)
+                return
+            elif record and not record["mine"] and record["control"] != "0":
+                # Another station's agent, maybe steering the drone: left alone, looked at again later (it may stop).
+                if self._foreign.get(device) != record["ownerName"]:
+                    camera_journal.note(host, f"агент: керує інша станція («{record['ownerName']}»), не чіпаю", "так")
+                self._foreign[device] = record["ownerName"]
+                self._adopt_read = ""
+                self._next_try = time.monotonic() + RETRY_RUNNING_S
+            else:
+                self._foreign.pop(device, None)
+                self._next_try = 0.0  # no key there: the usual rules (an agent that may steer the drone stays)
+                self._ensure()
         elif kind == "stop":
             self._message = "Керування через станцію вимкнено."
         if kind in ("stop", "drop") and self._ensure_timer.isActive():
@@ -1707,41 +1987,81 @@ class CameraAgent(QObject):
         self._session = False
         self._key = b""
         self._paths = {}
-        self._sent = []
-        self._judge.reset()
-        self._sent_count = 0
+        with self._ctl_lock:
+            self._sent = []
+            self._judge.reset()
+            self._sent_count = 0
         self._counts = []
         self._status = {}
         self._rtt_ms = None
 
+    def _next_seq(self) -> int:
+        """The next number for anything sent to the agent (any thread: the control thread numbers frames too)."""
+        with self._ctl_lock:
+            self._seq += 1
+            return self._seq
+
     def _send(self):
-        """The radio's channels as they are; nothing is sent without them (the agent's failsafe then)."""
+        """One control frame now (tests; the control thread calls _send_frame itself)."""
         self._read_answers()
-        if self._sock is None or getattr(self._actions, "via", "") != "script":
-            return
-        age = getattr(self._actions, "channelsAge", None)
-        age = age() if callable(age) else None
+        self._send_frame()
+        if not self._run_async and self._copy is not None:
+            self._copy_timer.start()
+
+    def _channels_now(self):
+        """The radio's channels for the drone and how old they are, read without the screen's thread when the
+        radio gives them so (controller_actions.liveChannels); None = nothing to send."""
+        live = getattr(self._actions, "liveChannels", None)
+        if callable(live):
+            got = live()
+            if got is None:
+                return None
+            channels, age = got
+        else:
+            if getattr(self._actions, "via", "") != "script":
+                return None
+            age = getattr(self._actions, "channelsAge", None)
+            age = age() if callable(age) else None
+            channels = list(getattr(self._actions, "channels", []) or [])
         if age is None or age > CHANNELS_MAX_AGE:
-            return  # old channels are never sent: the agent's failsafe takes over
-        channels = list(getattr(self._actions, "channels", []) or [])[:CHANNELS]
-        if not channels:
+            return None  # old channels are never sent: the agent's failsafe takes over
+        return list(channels)[:CHANNELS] or None
+
+    def _armed_for_hold(self):
+        """The flight controller's «armed» for «Заборона арму» (control thread): its last readable value."""
+        try:
+            self._armed_seen = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        except Exception:  # noqa: BLE001 - read while the screen changed it: the last value stands
+            pass
+        return self._armed_seen
+
+    def _send_frame(self):
+        """The radio's channels as they are; nothing is sent without them (the agent's failsafe then). Runs in the
+        control thread (ControlLoop): it never waits for the screen."""
+        sock, host, key = self._sock, self._host, self._key
+        if sock is None:
+            return
+        channels = self._channels_now()
+        if channels is None:
             return
         hold = self.arm_hold
         if hold is not None:
             # «Заборона арму» (arm_block): a critical problem keeps the arm switch low while the drone is known disarmed.
-            armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
-            channels = hold.apply(channels, armed)
-        self._seq += 1
-        self._sent = [int(round(v)) for v in channels]
-        self._judge.note_sent(time.monotonic(), self._sent)
-        frame = build_frame(self._seq, self._sent, self._key)
+            channels = hold.apply(channels, self._armed_for_hold())
+        sent = [int(round(v)) for v in channels]
+        with self._ctl_lock:
+            self._seq += 1
+            seq = self._seq
+            self._sent = sent
+            self._judge.note_sent(time.monotonic(), sent)
+        frame = build_frame(seq, sent, key)
         try:
-            self._sock.sendto(frame, (self._host, UDP_PORT))
-            self._sent_count += 1
-        except OSError:
+            sock.sendto(frame, (host, UDP_PORT))
+            with self._ctl_lock:
+                self._sent_count += 1
+        except (OSError, ValueError):
             pass
-        self._copy = (self._sock, self._host, frame)
-        self._copy_timer.start()
+        self._copy = (sock, host, frame)
 
     def _send_copy(self):
         """The same frame again (same number and tag): the agent takes whichever comes first."""
@@ -1753,7 +2073,7 @@ class CameraAgent(QObject):
             return  # the session or the address changed meanwhile
         try:
             sock.sendto(frame, (host, UDP_PORT))
-        except OSError:
+        except (OSError, ValueError):
             pass
 
     def _retarget(self):
@@ -1794,10 +2114,10 @@ class CameraAgent(QObject):
         # The other paths first (a quicker one's answer comes before the one in use: never a later number that makes
         # the request in use «old» on the agent).
         self._probe_paths(video)
-        self._seq += 1
-        self._pings[self._seq] = (time.monotonic(), self._sent_count, self._host)
+        seq = self._next_seq()
+        self._pings[seq] = (time.monotonic(), self._sent_count, self._host)
         request = build_status_request(
-            self._seq,
+            seq,
             self._fec_pct,
             self._key,
             fc_data=self._fc_on,
@@ -1811,7 +2131,12 @@ class CameraAgent(QObject):
         except OSError:
             pass
         if self._adopting_until and time.monotonic() > self._adopting_until:
-            self._adopt_failed()
+            # A GUI stall right after the station's start must not end it: answers waiting in the socket are read, and
+            # it is given up only when a few more asks went unanswered.
+            self._read_answers()
+            self._adopt_late += 1
+            if self._adopting_until and self._adopt_late > ADOPT_LATE_ASKS:
+                self._adopt_failed()
         self._auto()
         self.changed.emit()
 
@@ -1862,6 +2187,9 @@ class CameraAgent(QObject):
             self._status_at = time.monotonic()
             if self._adopting_until:
                 self._adopting_until = 0.0  # the agent left steering answered with our stored key: going on
+                self._orphan = ""
+                self._adopt_read = ""
+                self._store_session()  # a key read from the camera is kept too, for the next start
                 camera_journal.note(self._host, "агент: станція повернулась, керування продовжено", "так")
             self._idr_ssh_left = SSH_IDR_TRIES  # the agent answers: a later silence may ask over SSH again
             if status.get("uptimeS"):
@@ -1949,10 +2277,10 @@ class CameraAgent(QObject):
             return
         self._probe_at = now
         for host in others:
-            self._seq += 1
-            self._pings[self._seq] = (now, self._sent_count, host)
+            seq = self._next_seq()
+            self._pings[seq] = (now, self._sent_count, host)
             request = build_status_request(
-                self._seq,
+                seq,
                 self._fec_pct,
                 self._key,
                 fc_data=self._fc_on,
@@ -2100,14 +2428,14 @@ class CameraAgent(QObject):
     def _enc_transmit(self, item) -> bool:
         if not self._enc_live(item):
             return False
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_encoder_request(self._seq, item["path"], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_encoder_request(seq, item["path"], self._key), (self._host, UDP_PORT))
         except (OSError, ValueError):
             self._enc_finish(item, 0)
             return False
         item["tries"] += 1
-        self._enc_flight = {"seq": self._seq, "item": item}
+        self._enc_flight = {"seq": seq, "item": item}
         wait_s = max(float(w.get("wait_s") or ENCODER_WAIT_S) for w in item["waits"])
         self._enc_timer.start(int(wait_s * 1000))
         return True
@@ -2349,9 +2677,9 @@ class CameraAgent(QObject):
         """One MSP read question to the flight controller through the agent."""
         if not self._fc_on or self._sock is None or not self._key or int(command) not in MSP_READS:
             return False
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_msp_ask(self._seq, [command], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_msp_ask(seq, [command], self._key), (self._host, UDP_PORT))
             return True
         except (OSError, ValueError):
             return False
@@ -2443,9 +2771,9 @@ class CameraAgent(QObject):
         if video.get("tableId") == table_id or time.monotonic() - self._table_sent_at < 1.0:
             return
         self._table_sent_at = time.monotonic()
-        self._seq += 1
+        seq = self._next_seq()
         try:
-            self._sock.sendto(build_presets_table(self._seq, text, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_presets_table(seq, text, self._key), (self._host, UDP_PORT))
         except (OSError, ValueError):
             pass
 
@@ -2497,6 +2825,19 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - no Credential Manager: no resume, nothing else changes
             pass
 
+    def _resume_secret(self, create=True) -> bytes | None:
+        """This station's own secret the session file's key is wrapped with (Credential Manager; made once)."""
+        if self._secret is None and self._vault is not None:
+            try:
+                raw = self._vault.get(RESUME_SECRET)
+                if (not raw or len(bytes(raw)) != 32) and create:
+                    raw = self._random(32)
+                    self._vault.put(RESUME_SECRET, raw)
+                self._secret = bytes(raw) if raw and len(bytes(raw)) == 32 else None
+            except Exception:  # noqa: BLE001 - no Credential Manager: the file names the owner, no key in it
+                self._secret = None
+        return self._secret
+
     def _stored_session(self) -> dict:
         if self._vault is None:
             return {}
@@ -2516,12 +2857,14 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - nothing stored
             pass
 
-    def _adopt(self, device, host) -> bool:
+    def _adopt(self, device, host, record=None) -> bool:
         """The station starts again while its agent may still steer the drone (it closed or crashed in flight): the
         stored key is used at once and the controls go on (no arm check: this goes on, it is not a new switch-on). The
-        agent has ADOPT_S to answer; if not, the usual rules (an agent maybe in the air is left alone)."""
-        self._adopt_tried = device
-        record = self._stored_session()
+        agent has ADOPT_S to answer; if not, the usual rules (an agent maybe in the air is left alone). record: the key
+        read from the camera (READ_SESSION) when Credential Manager had none."""
+        if record is None:
+            self._adopt_tried = device
+            record = self._stored_session()
         if record.get("device") != device:
             return False
         self._device = device
@@ -2531,7 +2874,9 @@ class CameraAgent(QObject):
         self._running_fs = record.get("failsafe")
         self._epoch = float(record.get("epoch") or 0.0)
         # The agent only takes numbers above the last it saw: the first session counted ≤ 1000 a second.
-        self._seq = int(max(0.0, self._wall() - self._epoch) * 1000) + 1000
+        with self._ctl_lock:
+            self._seq = int(max(0.0, self._wall() - self._epoch) * 1000) + 1000
+            self._sent_count = 0
         self._zone_seq = self._seq
         self._session = True
         self._started_at = time.monotonic()
@@ -2542,7 +2887,9 @@ class CameraAgent(QObject):
         self._status_timer.start()
         self._read_timer.start()
         self._adopting_until = time.monotonic() + ADOPT_S
-        self._control_on(live=True)
+        self._adopt_late = 0
+        if record.get("control") != "0":  # an agent started without a port to steer (control=0) only reports
+            self._control_on(live=True)
         self._ask_status()
         return True
 
@@ -2563,7 +2910,8 @@ class CameraAgent(QObject):
         flying = was_on and armed
         # Maybe in the air (armed or not known, owner 2026-12-10): nothing is done on the camera — the agent goes to its
         # failsafe as on any link loss and waits; its key stays in Credential Manager for the station's next start.
-        self._note_steering(flying)
+        # An agent whose key is lost may still be the one that steered: the next start looks at it the same careful way.
+        self._note_steering(flying or bool(self._orphan and self._steering and not running))
         if flying:
             return
         self._forget_session()

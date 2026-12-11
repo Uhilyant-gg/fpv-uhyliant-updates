@@ -609,20 +609,26 @@ class GroupServerState:
         with self.lock:
             if self.member(node) is None or not isinstance(body, dict):
                 return 403, {'error': 'member'}
+            changed = 'flashKeys' not in self.data or 'flashMarks' not in self.data
             keys = self.data.setdefault('flashKeys', {})
             pub = str(body.get('pub') or '')
             if 40 <= len(pub) <= 64 and all(c.isalnum() or c in '-_' for c in pub):
                 if (keys.get(node) or {}).get('pub') != pub:
                     keys[node] = {'pub': pub, 'since': int(self.clock())}
+                    changed = True
             mine = (keys.get(node) or {}).get('pub', '')
             marks = self.data.setdefault('flashMarks', {})
             for mark in (body.get('marks') or [])[:50] if isinstance(body.get('marks'), list) else []:
                 if isinstance(mark, dict) and mine and mark.get('pub') == mine and flash_mark.signature_ok(mark):
-                    marks.setdefault(flash_mark.digest(mark), {'node': node, 'at': int(self.clock())})
+                    digest = flash_mark.digest(mark)
+                    if digest not in marks:
+                        marks[digest] = {'node': node, 'at': int(self.clock())}
+                        changed = True
             if len(marks) > 20000:
                 for old in sorted(marks, key=lambda d: marks[d].get('at', 0))[: len(marks) - 20000]:
                     del marks[old]
-            self.save()
+            if changed:  # every 5 s from every station: saved (JSON + sealed keys) only when something is new
+                self.save()
         return 200, self.flash_trust()
 
     # --- the group's one camera password (owner, 2026-12-06: option «Б») ------------------

@@ -12,6 +12,7 @@ checked). They are separate data files the station reads; none of them is part o
 | `betaflight/clarity.mcm` | Betaflight analogue font «clarity» (MAX7456, 12×18) | [betaflight/betaflight-app](https://github.com/betaflight/betaflight-app) (formerly betaflight-configurator) `resources/osd/2` @ 9cdacaf | GPL-3.0, `GPL-3.0.txt` | none |
 | `inav/clarity.mcm` | INAV analogue font «clarity» (MAX7456, 512 glyphs) | [iNavFlight/inav-configurator](https://github.com/iNavFlight/inav-configurator) `resources/osd/analogue` @ 923c4c4 | GPL-3.0, `GPL-3.0.txt` | none |
 | `ardupilot/clarity.mcm` | ArduPilot analogue font «clarity» (MAX7456) | [ArduPilot/ardupilot](https://github.com/ArduPilot/ardupilot) `libraries/AP_OSD/fonts` @ 4f5b0a9 | GPL-3.0, `GPL-3.0.txt` | none |
+| `fira/FiraSansCondensed-SemiBold.ttf` | Fira Sans Condensed SemiBold: the figures of the station's icon OSD styles («Кутки», «HUD», «Кільця»; OsdIconStyle.qml), Latin + Cyrillic | [google/fonts](https://github.com/google/fonts) `ofl/firasanscondensed` (main, 2026-12-11; SHA-256 5a9586bc…6c01cd) | SIL Open Font License 1.1, `fira/OFL.txt` (Copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A.) | none |
 
 The GPL-3.0 fonts are shipped unchanged; their source is the files themselves (and the projects above).
 

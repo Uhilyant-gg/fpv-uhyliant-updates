@@ -87,6 +87,7 @@ class Station(QObject):
     OSD_ELEMENT_VISIBILITY_KEY = "osd/station-element-visibility"
     OSD_SOURCE_KEY = "osd/source"
     OSD_FONT_COLOR_KEY = "osd/font-color"
+    OSD_STYLE_KEY = "osd/style"
     OSD_OUTLINE_KEY = "osd/outline"
     OSD_MARKS_KEY = "osd/marks"
     OSD_FC_LOOK_KEY = "osd/fc-look"
@@ -120,6 +121,7 @@ class Station(QObject):
         self._font_color = self._read_choice(
             self.OSD_FONT_COLOR_KEY, station_settings.FONT_COLORS, station_settings.DEFAULT_FONT_COLOR
         )
+        self._style = self._read_style()
         self._outline = str(self._settings.value(self.OSD_OUTLINE_KEY, True)).strip().lower() not in (
             "0",
             "false",
@@ -172,6 +174,7 @@ class Station(QObject):
                 "elementVisibility": dict(self._element_visibility),
                 "source": self._osd_source,
                 "fontColor": self._font_color,
+                "style": self._style,
                 "outline": self._outline,
                 "marks": {name: dict(values) for name, values in self._marks.items()},
                 "fcLook": dict(self._fc_look),
@@ -193,6 +196,7 @@ class Station(QObject):
         self._elements = {name: list(pos) for name, pos in osd["elements"].items()}
         self._element_visibility = dict(osd["elementVisibility"])
         self._osd_source, self._font_color, self._outline = osd["source"], osd["fontColor"], osd["outline"]
+        self._style = osd["style"]
         self._marks = {name: dict(values) for name, values in osd["marks"].items()}
         self._fc_look = dict(osd["fcLook"])
         alerts = dict(value["alerts"])
@@ -285,6 +289,42 @@ class Station(QObject):
         """The OSD elements in their groups (osd_elements.catalogue): what «Елементи на екрані» lists."""
         return osd_elements.catalogue()
 
+    def _read_style(self):
+        """The OSD style; never stored yet: «Класичний» for a station that already has OSD settings (it keeps its
+        look), «Кутки» for a new one. Stored at once, so it never changes by itself later."""
+        value = str(self._settings.value(self.OSD_STYLE_KEY, ""))
+        if value in station_settings.STYLES:
+            return value
+        old = any(
+            self._settings.value(key) not in (None, "")
+            for key in (
+                self.OSD_SOURCE_KEY,
+                self.OSD_FONT_COLOR_KEY,
+                self.OSD_ELEMENTS_KEY,
+                self.OSD_POSITION_KEY,
+                self.OSD_MARKS_KEY,
+                self.OSD_ELEMENT_VISIBILITY_KEY,
+                self.OSD_ENABLED_KEY,
+            )
+        )
+        value = station_settings.OLD_STYLE if old else station_settings.DEFAULT_STYLE
+        self._settings.setValue(self.OSD_STYLE_KEY, value)
+        return value
+
+    @Property(str, notify=changed)
+    def osdStyle(self):
+        """classic / corners / hud / rings: station_settings.STYLES."""
+        return self._style
+
+    @Slot(str, result=bool)
+    def chooseOSDStyle(self, value):
+        if value not in station_settings.STYLES:
+            return False
+        if value != self._style:
+            self._style = value
+            self._look_changed()
+        return True
+
     def _read_choice(self, key, allowed, default):
         value = str(self._settings.value(key, default))
         return value if value in allowed else default
@@ -346,6 +386,7 @@ class Station(QObject):
         self._settings.setValue(self.OSD_FC_LOOK_KEY, json.dumps(self._fc_look, sort_keys=True))
         self._settings.setValue(self.OSD_SOURCE_KEY, self._osd_source)
         self._settings.setValue(self.OSD_FONT_COLOR_KEY, self._font_color)
+        self._settings.setValue(self.OSD_STYLE_KEY, self._style)
         self._settings.setValue(self.OSD_OUTLINE_KEY, self._outline)
 
     def _look_changed(self):

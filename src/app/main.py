@@ -315,6 +315,7 @@ def main():
             return
         rt.connections.start()
         # A daily automatic copy of the station's data: checked now and every hour.
+        rt.transfer.background = True  # written in a thread: never stands the screen, also in flight
         rt.transfer.dailyCheck()
         daily = QTimer(app)
         daily.setInterval(3600 * 1000)

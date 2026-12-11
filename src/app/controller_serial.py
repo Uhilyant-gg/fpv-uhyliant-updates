@@ -68,13 +68,29 @@ def parse(buffer: bytearray) -> list[float] | None:
     return parse_frames(buffer)[0]
 
 
+class _PySerialPort:
+    """A pyserial port with the two calls ``poll()`` makes. pyserial, not QSerialPort: the port lives in the radio's
+    own thread (controller_discovery.ThreadedSource), which has no Qt event loop; listing and opening ports there
+    never holds the screen (bench 2026-12-10: the screen stood 0.5 s and the drone's controls with it)."""
+
+    def __init__(self, port):
+        self._port = port
+
+    def readAll(self):  # noqa: N802 - the name QSerialPort has (tests' fake ports too)
+        waiting = self._port.in_waiting
+        return self._port.read(waiting) if waiting else b""
+
+    def close(self):
+        self._port.close()
+
+
 class RadioSerialSource:
     """Reads the script's frames; ``poll()`` gives the same device list as the joystick source."""
 
     def __init__(self, ports=None, open_port=None, clock=None):
         self._clock = clock or time.monotonic
-        self._ports = ports or self._qt_ports
-        self._open_port = open_port or self._qt_open
+        self._ports = ports or self._serial_ports
+        self._open_port = open_port or self._serial_open
         self._port = None
         self._name = ""
         self._opened_at = 0.0
@@ -86,27 +102,20 @@ class RadioSerialSource:
         self._next_scan = 0.0
 
     @staticmethod
-    def _qt_ports():
-        from PySide6.QtSerialPort import QSerialPortInfo
+    def _serial_ports():
+        from serial.tools import list_ports
 
-        return [
-            p.portName()
-            for p in QSerialPortInfo.availablePorts()
-            if p.hasVendorIdentifier() and p.vendorIdentifier() == VENDOR_ID and p.productIdentifier() == PRODUCT_ID
-        ]
+        return [p.device for p in list_ports.comports() if p.vid == VENDOR_ID and p.pid == PRODUCT_ID]
 
     @staticmethod
-    def _qt_open(name):
-        from PySide6.QtCore import QIODevice
-        from PySide6.QtSerialPort import QSerialPort
+    def _serial_open(name):
+        import serial
 
-        port = QSerialPort()
-        port.setPortName(name)
-        port.setBaudRate(115200)
-        if not port.open(QIODevice.OpenModeFlag.ReadOnly):
+        try:
+            port = serial.Serial(name, 115200, timeout=0)  # DTR on (some USB-VCP stacks send only with it)
+        except (serial.SerialException, OSError, ValueError):
             return None
-        port.setDataTerminalReady(True)  # some USB-VCP stacks send only with DTR set
-        return port
+        return _PySerialPort(port)
 
     def _close(self, skip):
         if self._port is not None:
@@ -142,8 +151,6 @@ class RadioSerialSource:
         if self._port is None:
             return []
         try:
-            if hasattr(self._port, "waitForReadyRead"):
-                self._port.waitForReadyRead(0)
             data = bytes(self._port.readAll())
         except Exception:  # noqa: BLE001 - unplugged
             self._close(False)
@@ -173,6 +180,7 @@ class RadioSerialSource:
                 "sticks": list(self._sticks) if self._sticks is not None else None,
                 "unit": "us",
                 "via": "script",
+                "frameAt": self._last_frame_at,  # the radio's last frame (this source's clock): how old they are
             }
         ]
 

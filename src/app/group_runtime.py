@@ -14,6 +14,7 @@ import threading
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
+import gui_offload
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import GroupSync
@@ -127,6 +128,7 @@ class GroupRuntime(QObject):
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
         self._synced.connect(self._on_synced)
+        self._sync_worker = gui_offload.Worker('group-sync')
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
@@ -595,38 +597,8 @@ class GroupRuntime(QObject):
             for scope, fs in self._files
         ]
         if self._account.mode == 'owner':
-            node = self._state.node_id
-            result = {
-                'sent': [],
-                'me': node,
-                'refused': '',
-                'settingsSent': [],
-                'settings': {},
-                'settingsPending': [scope for scope, blob in outgoing if blob],
-            }
-            for record in changes:
-                code, body = self._state.put_camera(node, record)
-                if code == 200:
-                    result['sent'].append(body['camera'])
-            if flash_out is not None:
-                code, body = self._state.put_flash(node, flash_out)
-                if code == 200:
-                    result['flash'] = (flash_out['marks'], body)
-            for scope, blob in outgoing:
-                if blob and self._state.put_settings(node, scope, blob)[0] == 200:
-                    result['settingsSent'].append((scope, blob))
-            for scope, _ in self._files:
-                result['settings'][scope] = self._state.settings(node, scope)[1]
-            code, body = self._state.camera_password(node)
-            if code == 200:
-                result['cameraPassword'] = body.get('gens')
-            if release:
-                self._state.flight(node, release, False)
-            if active:
-                code, body = self._state.flight(node, active, True)
-                result['refused'] = body.get('flyingBy', '') if code == 409 else ''
-            result['cameras'] = self._state.cameras()
-            self._on_synced(result)
+            self._sync_busy = True
+            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, flash_out, outgoing, release, active)))
             return
         self._sync_busy = True
         hub = self.wireguard_hub
@@ -684,7 +656,65 @@ class GroupRuntime(QObject):
                 pass
             self._synced.emit(result)
 
-        self._work(work)
+        self._sync_run(work)
+
+    def _sync_run(self, fn):
+        """Every 5 s: in ONE long-lived thread (gui_offload.Worker), never on the screen's thread. The group PC's own
+        sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
+        the bench run 2026-12-10)."""
+        if self._run_async:
+            self._sync_worker.submit(fn)
+        else:
+            fn()
+
+    def _owner_sync(self, changes, flash_out, outgoing, release, active):
+        """The group PC talks to its own group server's state directly (no HTTP); in the sync thread."""
+        try:
+            return self._owner_sync_steps(changes, flash_out, outgoing, release, active)
+        except (OSError, ValueError, KeyError):
+            return {
+                'sent': [],
+                'cameras': None,
+                'me': self._my_node,
+                'refused': '',
+                'settingsSent': [],
+                'settings': {},
+                'settingsPending': [],
+            }
+
+    def _owner_sync_steps(self, changes, flash_out, outgoing, release, active):
+        node = self._state.node_id
+        result = {
+            'sent': [],
+            'me': node,
+            'refused': '',
+            'settingsSent': [],
+            'settings': {},
+            'settingsPending': [scope for scope, blob in outgoing if blob],
+        }
+        for record in changes:
+            code, body = self._state.put_camera(node, record)
+            if code == 200:
+                result['sent'].append(body['camera'])
+        if flash_out is not None:
+            code, body = self._state.put_flash(node, flash_out)
+            if code == 200:
+                result['flash'] = (flash_out['marks'], body)
+        for scope, blob in outgoing:
+            if blob and self._state.put_settings(node, scope, blob)[0] == 200:
+                result['settingsSent'].append((scope, blob))
+        for scope, _ in self._files:
+            result['settings'][scope] = self._state.settings(node, scope)[1]
+        code, body = self._state.camera_password(node)
+        if code == 200:
+            result['cameraPassword'] = body.get('gens')
+        if release:
+            self._state.flight(node, release, False)
+        if active:
+            code, body = self._state.flight(node, active, True)
+            result['refused'] = body.get('flyingBy', '') if code == 409 else ''
+        result['cameras'] = self._state.cameras()
+        return result
 
     def _on_synced(self, result):
         self._sync_busy = False

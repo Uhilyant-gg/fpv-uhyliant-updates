@@ -147,6 +147,13 @@ tel = overlay.property("telemetry")
 tel = tel.toVariant() if hasattr(tel, "toVariant") else tel
 assert tel["connected"] is True
 assert "дрона немає" in item(panel, "osdPreviewNote").property("text")
+# A new station starts with the icon style «Кутки» (the controller's OSD shows ARM, so it draws none); the style
+# buttons switch the preview at once.
+assert station.osdStyle == "corners" and item(panel, "osdIconStyle").property("active") is True
+assert item(panel, "osd-arm").property("visible") is False
+item(panel, "osdStyle-classic").clicked.emit()
+app.processEvents()
+assert station.osdStyle == "classic" and item(panel, "osdIconStyle").property("active") is False
 assert item(panel, "osd-arm").property("visible") is True, "the sample's ARM tile is drawn"
 station.setOSDElementEnabled("arm", False)
 app.processEvents()

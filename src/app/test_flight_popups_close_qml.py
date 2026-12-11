@@ -28,6 +28,7 @@ ApplicationWindow {
  property int barPresses: 0
  property int buttonClicks: 0
  property int flightEscapes: 0
+ property int leaves: 0
  property var sideSheets: []
  function sideSheetOpened(s) { sideSheets = sideSheets.filter(function (x) { return x !== s }).concat([s]) }
  function sideSheetClosed(s) { sideSheets = sideSheets.filter(function (x) { return x !== s }) }
@@ -40,6 +41,7 @@ ApplicationWindow {
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 48; color: "#123"
    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onPressed: w.barPresses++ }
+   Button { id: leave; objectName: "leave"; x: 500; y: 4; width: 90; height: 40; text: "Вийти"; onClicked: w.leaves++ }
   }
   Item {
    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.top: flightBar.bottom
@@ -52,6 +54,7 @@ ApplicationWindow {
    anchors.fill: parent
    anchors.topMargin: w.sideSheets.length > 0 ? flightBar.height : 0
    popups: [sheet, menu]
+   passThrough: [leave]
   }
  }
  ZoneKeys { active: !catcher.anyOpen; onEscaped: w.flightEscapes++ }
@@ -161,6 +164,11 @@ assert not opened(menu) and w.property("barPresses") == 1, "a menu alone: the ba
 menu.open(); pump(0.3)
 key_esc()
 assert not opened(menu) and w.property("flightEscapes") == 1
+# «Вийти» leaves at the first click also with a menu open (bench 2026-12-10: the first click only closed the menu).
+menu.open(); pump(0.3)
+click(QPoint(545, 24))
+assert not opened(menu) and w.property("leaves") == 1, "the menu closes and «Вийти» is pressed, one click"
+assert w.property("barPresses") == 1, "the bar's other clicks still only close the menu"
 
 # A window in the middle (CenterPopup, every other window of the station): the same, typed text saved first.
 SIDE = QPoint(100, 400)       # the video, beside the window in the middle
