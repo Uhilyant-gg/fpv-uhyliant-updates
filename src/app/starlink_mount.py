@@ -12,10 +12,9 @@ kept for that camera. A pilot may type the angle instead; a typed angle wins unt
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
-from json_store import read_json
+from json_store import read_json, write_json_atomic
 
 MIN_SPEED_MPS = 5.0
 MAX_TILT_DEG = 25.0  # a multirotor leans forward to fly; more than this is a turn or a dive
@@ -216,8 +215,7 @@ class MountStore:
         self._data[device_id] = entry
         if self._path:
             try:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                self._path.write_text(json.dumps(self._data, ensure_ascii=False), encoding='utf-8')
+                write_json_atomic(self._path, self._data, ensure_ascii=False)
             except OSError:
                 pass
 

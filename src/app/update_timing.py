@@ -12,9 +12,10 @@ instead of a negative time.
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
+
+from json_store import read_json, write_json_atomic
 
 # The usual seconds of each step before anything was measured on this PC.
 DEFAULT_S = {
@@ -37,10 +38,7 @@ class StepTimes:
         self._path = Path(path) if path else None
         self._data = {}
         if self._path is not None:
-            try:
-                raw = json.loads(self._path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raw = {}
+            raw = read_json(self._path, {})
             if isinstance(raw, dict):
                 for key, values in raw.items():
                     if key in DEFAULT_S and isinstance(values, list):
@@ -68,8 +66,7 @@ class StepTimes:
         if self._path is None:
             return
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
+            write_json_atomic(self._path, self._data, ensure_ascii=False)
         except OSError:
             pass  # only an estimate: the next update starts from the defaults again
 
