@@ -103,6 +103,10 @@ ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відпові�
 LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
+# auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
+# the drone's own receiver in charge, another station is the pilot.
+NOT_USED = ("пульт не підключено",)
+NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
 # no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
@@ -1435,7 +1439,11 @@ class CameraAgent(QObject):
         if self._busy:
             return {"text": "запускаю агента камери…", "level": "unknown"}
         reason = self.auto_reason()
-        # Only what keeps the controls off for good is red; waiting, the radio, the flight controller: amber.
+        # Only what keeps the controls off for good is red; waiting, the radio as a joystick, the flight controller:
+        # amber. Grey ("off") = simply not used, nothing wrong (owner 2026-12-11: no radio on this PC is no problem):
+        # no radio here, the drone's own receiver in charge, another station flies it.
+        if reason in NOT_USED or reason.startswith(NOT_USED_PREFIXES):
+            return {"text": reason, "level": "off"}
         bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 

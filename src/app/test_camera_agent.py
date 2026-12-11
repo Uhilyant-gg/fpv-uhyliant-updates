@@ -2988,6 +2988,22 @@ def test_controls_stay_off_while_the_flight_controller_has_its_own_receiver(tmp_
     assert agent.enabled
 
 
+def test_not_used_is_grey_never_amber(tmp_path):
+    """Owner 2026-12-11: no radio on this PC is no problem (the drone flies from its own receiver), so «Керування
+    пультом» is grey («off»), not amber; the FC's own receiver in charge too. Waiting for the ground stays amber."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, via="", auto=True)
+    agent._ensure()
+    agent._status = {"switchable": True}
+    assert agent.state == {"text": "пульт не підключено", "level": "off"}
+    actions.via = "joystick"
+    assert agent.state["level"] == "warn", "a radio as a joystick cannot steer: worth the pilot's look"
+    actions.via = "script"
+    telemetry.telemetry = {"armed": False, "rssi": 87}
+    assert agent.state["level"] == "off" and "свій приймач" in agent.state["text"]
+    telemetry.telemetry = {"armed": True}
+    assert agent.state["level"] == "warn"
+
+
 def test_closing_in_flight_keeps_the_key_and_a_restart_takes_the_controls_back(tmp_path):
     """The station closes (or crashes) in flight: nothing on the camera, the key stays; at its next start it takes the
     controls back at once, armed — going on, not a new switch-on."""
