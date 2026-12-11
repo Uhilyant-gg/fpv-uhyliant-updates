@@ -312,10 +312,88 @@ def test_a_click_on_the_held_target_releases_it_and_elsewhere_captures_anew(qapp
     zone.aim(0.7, 0.2)  # another object
     assert zone.hasTarget and zone.aim_point() == (0.7, 0.2) and tracker.aimed[-1] == (0.7, 0.2)
     tracker.move(0.71, 0.21)
-    zone.aim(0.71 + 0.02, 0.21)  # on it (the box is tiny: a little beside it counts)
+    zone.aim(0.71 + 0.005, 0.21)  # on it (the box is tiny: a little beside it counts)
     assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
     zone.aim(0.71, 0.21)  # released: the same place captures again
     assert zone.hasTarget
+
+
+def test_a_click_beside_the_held_target_captures_the_other_object(qapp):
+    """Owner 2026-12-11, «біля прицілу не захоплює»: the pilot aims the drone so the object is at the reticle (the
+    picture's middle), where the held target often sits too. A click on an object 2 % of the width beside it released
+    the target (the old 3 % radius, four times the 14-px mark) and captured nothing. Now only a click on the mark itself
+    releases; beside it = a new capture."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.setMarkSize(0.0072)  # 1 m at 40 m through 120° (target_look.sideFraction)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.move(0.5, 0.5)
+    zone.aim(0.52, 0.5)  # the object beside it, near the reticle
+    assert zone.hasTarget and zone.aim_point() == (0.52, 0.5) and tracker.aimed[-1] == (0.52, 0.5)
+    tracker.move(0.52, 0.5)
+    zone.aim(0.52 + 0.006, 0.5)  # on its mark
+    assert not zone.hasTarget
+    # a bigger mark (the pilot's 4 m box) is hit wider
+    zone.setMarkSize(0.029)
+    zone.aim(0.5, 0.5)
+    tracker.move(0.5, 0.5)
+    zone.aim(0.52, 0.5)
+    assert not zone.hasTarget
+
+
+def test_a_click_on_a_searched_target_captures_it_anew(qapp):
+    """Lost in the frame («шукаю…»): a click where the pilot sees it is «here it is», never a release."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    tracker.lost = True
+    tracker.move(0.5, 0.5)
+    assert zone.searching
+    tracker.lost = False
+    zone.aim(0.503, 0.5)
+    assert zone.hasTarget and not zone.searching and tracker.aimed[-1] == (0.503, 0.5)
+
+
+def test_with_the_zone_off_a_capture_is_only_the_mark(qapp):
+    """«Показувати зону (збільшення) при захваті» off (owner 2026-12-11): the target is captured and tracked, the
+    camera's window never opens (its zone is switched off) and gets no target; on again = the window at once."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.setZoneWanted(False)
+    assert agent.calls[-1] == "/api/v1/zone?enabled=0" and not zone.enabled
+    before = len(agent.calls)
+    zone.aim(0.4, 0.45)
+    assert zone.hasTarget and zone.markOnly and zone.wants_tracking()
+    tracker.move(0.42, 0.45)
+    assert targets(agent) == [] and len(agent.calls) == before, agent.calls
+    assert tracker.shown is not None, "the mark lies on the target"
+    zone.refresh()  # the camera answers its zone is off: the target stays
+    assert zone.hasTarget and zone.mode == "off"
+    zone.setZoneWanted(True)
+    assert zone.enabled and agent.calls[-1].startswith("/api/v1/zone?enabled=1&x=4200&y=4500"), agent.calls
+    assert zone.hasTarget and not zone.markOnly
+
+
+def test_with_the_zone_off_a_camera_without_a_zone_still_captures(qapp):
+    """Only the mark needs no camera: an image without the zone (404) still holds a target."""
+    tracker = Tracker()
+    agent = Agent()
+    agent.missing = True
+    zone, agent, clock = make(agent, tracker=tracker)
+    zone.setZoneWanted(False)
+    zone.refresh()
+    zone.aim(0.5, 0.5)
+    assert zone.hasTarget and zone.wants_tracking() and zone.notice == ""
+
+
+def test_a_camera_that_kept_its_zone_on_is_switched_off_when_only_the_mark_is_wanted(qapp):
+    zone, agent, clock = make(Agent())
+    zone.setZoneWanted(False)
+    zone.refresh()
+    assert agent.calls[-1] == "/api/v1/zone?enabled=0" and not zone.enabled
 
 
 def test_a_click_on_plain_ground_closes_at_once(qapp):

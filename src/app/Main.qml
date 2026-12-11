@@ -487,8 +487,9 @@ ApplicationWindow {
             if (rows.length)
                 videoPresets.chooseFor(0, rows[Math.min(pos - 1, rows.length - 1)].key);
         } else if (key === "zone") {
-            if (typeof cameraZone !== "undefined" && cameraZone && cameraZone.available)
-                cameraZone.setEnabled(pos > 0);
+            // «Показувати зону (збільшення) при захваті» (the «Захват цілі» ⚙, owner 2026-12-11)
+            if (typeof targetLook !== "undefined" && targetLook)
+                targetLook.setZone(pos > 0);
         } else if (key === "rec") {
             var on = dvrRuntime.recording;
             if ((pos === 2) !== on && (pos === 2 || pos === 0)) {

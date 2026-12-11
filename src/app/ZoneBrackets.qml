@@ -19,11 +19,11 @@ Item {
  readonly property var shown: tracker ? tracker.shown : ({})
  readonly property bool lost: (tracker !== null && tracker.lost === true) || (zoneModel !== null && zoneModel.searching === true)
  readonly property bool outside: zoneModel !== null && zoneModel.outside === true
- property color colour: "#9cf0b4"
+ // The pilot's look (targetLook, the «Захват цілі» ⚙, owner 2026-12-11): shape, colour, size as «N m at 40 m», opacity.
+ readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
+ property color colour: look ? look.colourHex : "#9cf0b4"  // a lost target is always amber
  property color lostColour: "#ffb84d"
  // The lens the station assumes (as the OSD's horizon and the landing area: 120°) and the object it sizes the box for.
- // The pilot's look (targetLook, the «Захват цілі» ⚙, owner 2026-12-11): shape, size as «N m at 40 m», opacity.
- readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
  property string shape: look ? look.shape : "corners"
  property real markOpacity: look ? look.opacity / 100 : 0.6
  property real lensHfovDeg: 120
@@ -38,7 +38,9 @@ Item {
  clip: true
  // the camera lays the zone into the video (camera_zone)
  readonly property bool cameraShows: typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.showing === true
- visible: video !== null && video.visible && cameraShows && shown.valid === true && box.width > 0
+ // the zone switched off in the «Захват цілі» ⚙: only this mark shows the held target (camera_zone.markOnly)
+ readonly property bool markOnly: zoneModel !== null && zoneModel.markOnly === true
+ visible: video !== null && video.visible && (cameraShows || markOnly) && shown.valid === true && box.width > 0
 
  // Where the whole frame lies in the video item, before the wheel zoom.
  readonly property rect frame: {

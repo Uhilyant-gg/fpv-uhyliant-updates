@@ -12,7 +12,7 @@ Actions (Main.qml does them):
   preset  a three-position switch: down «Авто», middle and up the presets in the menu's order;
   rec     up = recording, down = stopped;
   zoom    a knob: the main video's zoom, 1…8×;
-  zone    up = «Зона» on (the camera's zoom window, a left click on the video captures its target), down = off;
+  zone    up = the zone shown at a capture (the camera's zoom window round the target), down = only the mark;
   zoneZoom a knob: the zone's zoom, ×2…×6.
 
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses

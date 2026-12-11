@@ -677,6 +677,14 @@
   presets 0,5/1/2/4, default 1; side = N/2/40/tan(60°) of the width, ≥12 px), opacity 20–100 % (60). ⚙ = targetPopup in
   StreamsSidebar, NO preview (owner «живий перегляд не потрібно»: changes show on the video), «Як із заводу». Changelog
   line in 2.1.16.
+  ONE TILE (owner 2026-12-11; NOT released, goes with 2.1.17; NOT verified on hardware): the «Зона» tile and zonePopup
+  are GONE; targetPopup holds «Показувати зону (збільшення) при захваті» (target_look.zone, default on, Z, the remote's
+  «zone» switch; off = camera_zone.setZoneWanted(False): the target is tracked here, only the mark (markOnly), the
+  camera's zone switched off and sent no target), the zone's Авто/zoom/size/corner, then the mark: shape, colour
+  (target_look.colour green default / white / yellow / cyan / red), size as a slider only, opacity; no «Як із заводу».
+  «Біля прицілу не захоплює»: a click within the old RELEASE_RADIUS 3 % of the width (4× the 14-px mark) of the held
+  target released it and captured nothing; now only a click on the mark (max(1 %, sideFraction)) releases, and a click
+  on a searched («шукаю…») target captures anew. QML passes a centre click (checked with the reticle/horizon shown).
 - «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
   right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
   predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary

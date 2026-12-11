@@ -1,7 +1,7 @@
 """The zone's state on the camera's window (CameraZoneFrame.qml) and the Z key (ZoneKeys.qml), owner 2026-12-10.
 
 On the screen only: the zoom «×4 авто» in the window's corner; the target lost: an amber frame «ціль втрачено · шукаю…».
-Z switches the zone like the «Зона» tile."""
+Z switches «Показувати зону (збільшення) при захваті» of the one «Захват цілі» tile's ⚙, T the capture."""
 
 import os
 import subprocess
@@ -68,6 +68,23 @@ class Zone(QObject):
         calls.append(('place', p))
 
 
+class Look(QObject):
+    # targetLook: T and Z (owner 2026-12-11: Z = «Показувати зону (збільшення) при захваті»), the mark's look
+    changed = Signal()
+    shape = Property(str, lambda self: 'corners', notify=changed)
+    colourHex = Property(str, lambda self: '#9cf0b4', notify=changed)
+    opacity = Property(int, lambda self: 60, notify=changed)
+    metres = Property(float, lambda self: 1.0, notify=changed)
+
+    @Slot()
+    def toggleZone(self):
+        calls.append('zone')
+
+    @Slot()
+    def toggle(self):
+        calls.append('capture')
+
+
 qml = b'''
 import QtQuick
 Item {
@@ -99,6 +116,8 @@ try:
     view = QQuickView()
     view.rootContext().setContextProperty('zoneTracker', tracker)
     view.rootContext().setContextProperty('cameraZone', zone)
+    look = Look()
+    view.rootContext().setContextProperty('targetLook', look)
     view.setSource(QUrl.fromLocalFile(str(path.resolve())))
     assert view.status() == QQuickView.Ready, [e.toString() for e in view.errors()]
     view.show()
@@ -147,17 +166,19 @@ try:
     assert calls == [('zoomBy', 1.0), ('zoomBy', 3.0), ('zoomBy', -1.0)], calls
     del calls[:]
 
-    # Z switches the zone like the tile; not when the zone is unknown to the camera, not off the flight screen.
+    # Z switches «Показувати зону (збільшення) при захваті» (the one tile's ⚙), T the capture; not off the flight screen.
     QTest.keyClick(view, Qt.Key_Z)
     app.processEvents()
-    assert calls == ['toggle'], calls
-    zone.set(available=False)
-    QTest.keyClick(view, Qt.Key_Z)
+    assert calls == ['zone'], calls
+    QTest.keyClick(view, Qt.Key_T)
+    app.processEvents()
+    assert calls == ['zone', 'capture'], calls
     root.setProperty('keys', False)
-    zone.set(available=True)
     QTest.keyClick(view, Qt.Key_Z)
     app.processEvents()
-    assert calls == ['toggle'], calls
+    assert calls == ['zone', 'capture'], calls
+    del calls[:]
+    calls.append('toggle')  # (the Esc checks below count from here)
     # Esc: the target first (one Esc on the flight screen: it really fires), then what Main.qml goes back from
     root.setProperty('keys', True)
     QTest.keyClick(view, Qt.Key_Escape)
