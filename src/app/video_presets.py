@@ -449,6 +449,17 @@ class VideoPresetStore:
         write_json_atomic(self.path, data)
 
 
+def read_only_why(agent, device_id) -> str:
+    """Why this station may not change the camera now ("" = it may): another station of the group flies it."""
+    reads_only = getattr(agent, "reads_only", None)
+    try:
+        if not device_id or not callable(reads_only) or not reads_only(device_id):
+            return ""
+        return str(agent.readOnlyWhy or "")
+    except Exception:  # noqa: BLE001 - an agent stand-in without these
+        return ""
+
+
 class VideoPresetsRuntime(QObject):
     changed = Signal()
 
@@ -881,6 +892,11 @@ class VideoPresetsRuntime(QObject):
         """The camera can take a preset by its number: its agent answers and keeps the presets (Uhiles)."""
         if not self._device_id():
             self._say(MESSAGES["no-camera"], False)
+            return False
+        why = read_only_why(self._agent, self._device_id())
+        if why:
+            # Another station of the group flies this camera (owner 2026-12-11): its agent takes no preset from here.
+            self._say(why, False)
             return False
         video = self._video()
         if video and not video.get("presets"):

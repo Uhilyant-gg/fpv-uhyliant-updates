@@ -152,8 +152,12 @@ ApplicationWindow {
         var win = extraWindows.windows[mainSource] || {};
         return win.channel === undefined ? -1 : win.channel;
     }
+    // Another station of the group flies this camera (owner 2026-12-11): this one only looks — the flight's state, no
+    // control that would change the drone or the camera (each says who steers), no video (it goes to the pilot only).
+    readonly property bool readOnly: !setupMode && typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.readOnly === true
+    readonly property string readOnlyWhy: readOnly ? cameraAgent.readOnlyWhy : ""
     function choosePreset(key) {
-        if (keysChannel >= 0)
+        if (keysChannel >= 0 && !w.readOnly)
             videoPresets.chooseFor(keysChannel, key);
     }
     function val(v, suffix, digits) {
@@ -442,6 +446,8 @@ ApplicationWindow {
         target: controllerActions
         function onSwapRequested() {
             // A USB camera's small picture on the drone's camera (our firmware): the camera swaps the two.
+            if (w.readOnly)
+                return;  // the camera is the pilot station's
             if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported && cameraPip.enabled)
                 cameraPip.swap();
             else
@@ -453,12 +459,15 @@ ApplicationWindow {
         function onActionValue(key, v) {
             if (key === "zoom")
                 mainZoom.setFactor(1 + v * (mainZoom.maxFactor - 1));
-            else if (key === "zoneZoom" && typeof cameraZone !== "undefined" && cameraZone)
+            else if (key === "zoneZoom" && !w.readOnly && typeof cameraZone !== "undefined" && cameraZone)
                 cameraZone.setZoomFraction(v);
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.
     function controllerAction(key, pos) {
+        // A station that only looks never changes the camera: the pilot station's switches do (owner 2026-12-11).
+        if (w.readOnly && (key === "pip" || key === "ircut" || key === "preset" || key === "zone"))
+            return;
         if (key === "pip") {
             // A USB camera on the drone's camera (our firmware): the switch shows/hides its small picture.
             if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported) {
@@ -814,7 +823,7 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyUsbPip"
         sequence: "U"
-        enabled: pages.currentIndex === 1 && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
         onActivated: cameraPip.toggle()
     }
     Shortcut {
@@ -835,7 +844,7 @@ ApplicationWindow {
     }
     // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
     function stepBitrate(direction) {
-        if (keysChannel >= 0 && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
+        if (keysChannel >= 0 && !w.readOnly && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
             videoPresets.stepBitrateFor(keysChannel, direction);
     }
     Shortcut {
@@ -1103,6 +1112,7 @@ ApplicationWindow {
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
+                readOnlyWhy: w.readOnlyWhy
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
@@ -1133,6 +1143,7 @@ ApplicationWindow {
                 mainDetached: primaryDetached
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
+                readOnlyWhy: w.readOnlyWhy
                 osdArranging: w.osdMoving
                 onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
@@ -1381,7 +1392,7 @@ ApplicationWindow {
                         // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
                         // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
                         // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
-                        pickEnabled: !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
+                        pickEnabled: !w.readOnly && !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
                                 cameraZone.aim(fx, fy);
@@ -1455,9 +1466,17 @@ ApplicationWindow {
                 TopNotes {
                     id: topNotes
                 }
+                // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
+                ReadOnlyNotice {
+                    objectName: "readOnlyNotice"
+                    visible: w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 48, 560)
+                    pilot: w.readOnly ? cameraAgent.pilotLabel : ""
+                }
                 Column {
                     objectName: "videoStartOverlay"
-                    visible: !w.setupMode && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
+                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
                     Text {
@@ -1479,7 +1498,7 @@ ApplicationWindow {
                 // A video that did not open is told with the common problem template, not as raw text.
                 ProblemCard {
                     objectName: "videoProblemCard"
-                    visible: player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
+                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     what: "Не вдалося підключитися до пристрою."

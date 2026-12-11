@@ -635,3 +635,23 @@ def test_labels_say_the_frames_the_camera_really_gives(tmp_path):
     assert all(p["givenFps"] == 0 for p in rt.presetsFor(0) if p["key"] != "0")
     agent.answer(realFps=59.0, sensorFps=60, wantFps=60, fpsReason="")
     assert not rt.label.endswith("к/с") and next(p for p in rt.presetsFor(0) if p["key"] == "0")["givenFps"] == 0
+
+
+def test_a_station_that_only_looks_changes_no_preset(tmp_path):
+    """Owner 2026-12-11: another station of the group flies the camera; this one's presets are refused with the reason
+    (its agent takes no preset from here), nothing is stored or sent."""
+    rt, agent, store = make(tmp_path)
+    why = "Керує станція «ПК А» (Іван): змінювати камеру й дрон може лише вона."
+    agent.reads_only = lambda device: device == "c1"
+    agent.readOnlyWhy = why
+    for choose in (
+        lambda: rt.apply("7"),
+        lambda: rt.choose("1"),
+        lambda: rt.chooseFor(0, "5"),
+        lambda: rt.setBitrate(2048),
+    ):
+        assert not choose()
+    assert rt.message == why and not rt.messageOk
+    assert agent.want is None and "c1" not in store.load(), "nothing chosen, nothing kept"
+    agent.reads_only = lambda device: False
+    assert rt.apply("7") and agent.want == {"number": 7}, "the pilot station again: as before"
