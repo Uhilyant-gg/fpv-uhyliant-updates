@@ -31,6 +31,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "BroadcastSettingsPanel.qml",
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",
+                "ControlHandover.qml",
                 "DevicesPanel.qml",
                 "CameraAddDialog.qml",
                 "ExtraVideoWindow.qml",

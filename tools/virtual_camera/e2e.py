@@ -1325,6 +1325,7 @@ def run_ours(t, host):
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")
 
+    run_ours_handover(t, host, devices, connections, agent, fc, telemetry, lambda h: shell(h, *login), fly)
     run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly)
 
     log("12а. Вимкнути й увімкнути: камера забула адресу станції і знайшла польотники на нових швидкостях")
@@ -1435,7 +1436,11 @@ def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, t
         other._ensure()
         with shell_for(host) as session:
             _, still = session.run(f"cat {camera_agent.PID_FILE}")
-        t.check("інша станція групи не чіпає агента", not other._session and still.strip() == before.strip(), still)
+        t.check(
+            "інша станція групи не чіпає агента (лише читає стан)",
+            not other.enabled and other.controlRole in ("", "reader") and still.strip() == before.strip(),
+            still,
+        )
     other._ensure_timer.stop()
     other._stop_sending()
     # The rest of the run goes on with the first station object: its numbers past the resumed ones (the agent takes
@@ -1641,6 +1646,97 @@ def takes_check(t, agent, actions, msp_bytes, fly):
     t.admin.cmd("crsf увімк")
     t.admin.cmd("betaflight карта AETR1234")
     telemetry.telemetry = known
+
+
+def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell_for, fly):
+    """12п. Two stations of a group see the drone (owner 2026-12-11, «А»): the second one only reads; the pilot hands the
+    drone over and it is taken from the next frame; nobody takes it while the pilot talks; after 10 s of the pilot's
+    silence the other station takes it. The SAME agent all along (its pid unchanged), the channels never stop."""
+    import camera_agent
+
+    t.log("12п. Дві станції групи: одна керує, друга читає; передача, перехоплення після 10 с тиші")
+    _, Vault, _, _, Actions, _ = make_fakes()
+    with shell_for(host) as session:
+        _, pid = session.run(f"cat {camera_agent.PID_FILE}")
+    other = camera_agent.CameraAgent(
+        devices, connections, shell_for, fc, Actions(), telemetry, run_async=False, vault=Vault()
+    )
+    other._station_name = "ПК Б"
+    agent._station_name = agent._station_name or "ПК А"
+
+    def tick(*stations, frames=True):
+        for st in stations:
+            if frames and st.enabled:
+                st._send()
+            st._ask_status()
+        time.sleep(0.06)
+        for st in stations:
+            st._read_answers()
+
+    other._ensure()
+    t.check(
+        "друга станція поставила свій ключ і читає стан (керує перша)",
+        t.wait(lambda: tick(agent, other) or (other.controlRole == "reader" and bool(other.report)), 10, 0.2),
+        (other.controlRole, other.message),
+    )
+    t.check("друга станція не керує й не шле каналів", not other.enabled and other.pilotLabel != "", other.pilotLabel)
+    t.check(
+        "пілот бачить другу станцію в «Передати керування»",
+        t.wait(lambda: tick(agent, other) or bool(agent.stations), 5, 0.2),
+        agent.stations,
+    )
+    frames0 = t.admin.state()["fc"]["frames"]
+    agent.offerTo(agent.stations[0]["id"])
+    t.check(
+        "друга станція бачить «… передає вам дрон — прийняти?»",
+        t.wait(lambda: tick(agent, other) or other.offerFrom != "", 5, 0.1),
+        other.offerFrom,
+    )
+    other.acceptOffer()
+    t.check(
+        "після «Прийняти» керує друга станція",
+        t.wait(lambda: tick(agent, other) or other.controlRole == "pilot", 5, 0.05),
+        (other.controlRole, other.message),
+    )
+    t.check(
+        "перша станція: «Керування передано…», каналів не шле",
+        t.wait(lambda: tick(agent, other) or (agent.controlRole == "reader" and not agent.enabled), 5, 0.1),
+        agent.roleNote,
+    )
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        tick(other, agent)
+    st = t.admin.state()["fc"]
+    t.check("канали до польотника йдуть далі (від нової станції)", st["frames"] > frames0 + 20, st)
+    # Nobody takes a drone whose pilot talks: even a forced takeover is refused by the agent itself.
+    agent._sock.sendto(
+        camera_agent.build_claim(agent._next_seq(), camera_agent.TAKE_KIND, agent._key), (host, camera_agent.UDP_PORT)
+    )
+    tick(other, agent)
+    t.check("поки пілот на зв’язку, забрати не можна", other.controlRole == "pilot" and not agent.canTakeOver)
+    # The new pilot's PC goes silent: the first station takes the drone back after 10 s.
+    end = time.monotonic() + camera_agent.TAKEOVER_S + 0.8
+    while time.monotonic() < end:
+        tick(agent)
+    t.check("пілот мовчить ≥10 с: «Забрати керування»", agent.canTakeOver, agent.pilotSilentS)
+    agent.takeOver()
+    t.check(
+        "перша станція забрала керування",
+        t.wait(lambda: tick(agent) or agent.controlRole == "pilot", 5, 0.05),
+        (agent.controlRole, agent.message),
+    )
+    tick(other)
+    t.check(
+        "друга станція, повернувшись, бачить «Керування забрала …» і не керує",
+        other.controlRole == "reader" and not other.enabled and other.roleNote.startswith("Керування забрала"),
+        other.roleNote,
+    )
+    with shell_for(host) as session:
+        _, after = session.run(f"cat {camera_agent.PID_FILE}")
+    t.check("той самий агент увесь час", pid.strip() and pid.strip() == after.strip(), (pid, after))
+    other._ensure_timer.stop()
+    other._stop_sending()
+    fly(0.5)
 
 
 def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):

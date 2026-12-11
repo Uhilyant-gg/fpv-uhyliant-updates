@@ -1,0 +1,158 @@
+"""The strip «Ви керуєте» / «Керує станція …» and its three windows (owner 2026-12-11, «А»), with a stand-in agent."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys, time
+from pathlib import Path
+from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem  # noqa: F401 - QQuickItem* properties readable
+from PySide6.QtTest import QTest
+
+app = QGuiApplication(sys.argv)
+
+
+class Agent(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
+                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": ""}
+        self.calls = []
+
+    def set(self, **kw):
+        self.v.update(kw)
+        self.changed.emit()
+
+    controlRole = Property(str, lambda s: s.v["controlRole"], notify=changed)
+    pilotLabel = Property(str, lambda s: s.v["pilotLabel"], notify=changed)
+    stations = Property("QVariantList", lambda s: s.v["stations"], notify=changed)
+    offer = Property("QVariantMap", lambda s: s.v["offer"], notify=changed)
+    offerFrom = Property(str, lambda s: s.v["offerFrom"], notify=changed)
+    pilotSilentS = Property(int, lambda s: s.v["pilotSilentS"], notify=changed)
+    canTakeOver = Property(bool, lambda s: s.v["canTakeOver"], notify=changed)
+    message = Property(str, lambda s: s.v["message"], notify=changed)
+    roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
+
+    @Slot(str)
+    def offerTo(self, i): self.calls.append(("offerTo", i))
+    @Slot()
+    def cancelOffer(self): self.calls.append(("cancelOffer",))
+    @Slot()
+    def acceptOffer(self): self.calls.append(("acceptOffer",))
+    @Slot()
+    def declineOffer(self): self.calls.append(("declineOffer",))
+    @Slot()
+    def takeOver(self): self.calls.append(("takeOver",))
+
+
+agent = Agent()
+engine = QQmlApplicationEngine()
+engine.rootContext().setContextProperty("cameraAgent", agent)
+engine.loadData('''
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ id: w
+ width: 1100; height: 620; visible: true
+ Theme { id: theme }
+ Rectangle { anchors.fill: parent; color: "#2d3b2a" }
+ Rectangle { id: bar; anchors.left: parent.left; anchors.right: parent.right; height: 48; color: "#101820" }
+ ControlHandover { id: handover; objectName: "handover"; anchors.top: bar.bottom; anchors.topMargin: 6; anchors.horizontalCenter: parent.horizontalCenter }
+}
+'''.encode('utf-8'), QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
+assert engine.rootObjects(), "loads"
+w = engine.rootObjects()[0]
+w.requestActivate(); QTest.qWaitForWindowActive(w)
+
+def pump(seconds=0.2):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.01)
+
+def find(name):
+    item = w.findChild(QObject, name)
+    if item is None:  # a Repeater's delegate: looked for among the visual children
+        stack = []
+        for popup in w.findChildren(QObject):
+            if popup.metaObject().indexOfProperty("contentItem") >= 0 and popup.property("contentItem") is not None:
+                stack.append(popup.property("contentItem"))
+        while stack and item is None:
+            node = stack.pop()
+            if node.objectName() == name:
+                item = node
+            stack.extend(node.childItems())
+    assert item is not None, name
+    return item
+
+pump()
+assert find("handover").property("visible"), "a reader always sees who steers"
+assert find("controlWho").property("text") == "Керує станція «ПК А» (Іван)"
+assert not find("takeOverButton").property("visible"), "the pilot is alive: no takeover"
+
+# Offered: the question opens by itself; «Прийняти» calls the agent.
+agent.set(offerFrom="станція «ПК А» (Іван)")
+pump(0.4)
+popup = find("offerPopup")
+assert popup.property("opened")
+assert find("offerText").property("text") == "Станція «ПК А» (Іван) передає вам дрон — прийняти?"
+shot = os.environ.get("SHOT")
+if shot:
+    pump(0.3)
+    w.grabWindow().save(shot)
+find("acceptOffer").clicked.emit()
+assert agent.calls[-1] == ("acceptOffer",)
+agent.set(offerFrom="")
+pump(0.4)
+assert not popup.property("opened")
+assert ("declineOffer",) not in agent.calls, "closed because it was accepted, not declined"
+
+# The pilot silent ≥10 s: «Забрати керування» with its confirmation.
+agent.set(pilotSilentS=12, canTakeOver=True)
+pump()
+assert find("controlSilent").property("text") == "мовчить 12 с"
+assert find("takeOverButton").property("visible")
+find("takeOverButton").clicked.emit(); pump(0.4)
+assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
+find("confirmTakeOver").clicked.emit(); pump(0.4)
+assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
+
+# The pilot: hidden while no other station reads the camera; then «Передати керування».
+agent.set(controlRole="pilot", stations=[], canTakeOver=False)
+pump()
+assert not find("handover").property("visible"), "alone: nothing to show"
+agent.set(stations=[{"id": "bbbb", "station": "ПК Б", "pilot": "Олена", "label": "станція «ПК Б» (Олена)"}])
+pump()
+assert find("controlWho").property("text") == "Ви керуєте"
+find("handOverButton").clicked.emit(); pump(0.4)
+assert find("handOverPopup").property("opened")
+find("handOverTo_bbbb").clicked.emit(); pump(0.4)
+assert agent.calls[-1] == ("offerTo", "bbbb")
+agent.set(offer={"station": "ПК Б", "label": "станція «ПК Б» (Олена)", "leftS": 14})
+pump()
+assert find("controlWho").property("text") == "Ви керуєте · чекаю відповіді станції «ПК Б»… 14 с"
+assert find("cancelOfferButton").property("visible") and not find("handOverButton").property("visible")
+print("ok", flush=True)
+os._exit(0)
+"""
+
+
+def test_the_strip_and_its_windows():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-"],
+        input=SCRIPT,
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
