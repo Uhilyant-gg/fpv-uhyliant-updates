@@ -138,6 +138,14 @@ agent.set(offer={"station": "ПК Б", "label": "станція «ПК Б» (О�
 pump()
 assert find("controlWho").property("text") == "Ви керуєте · чекаю відповіді станції «ПК Б»… 14 с"
 assert find("cancelOfferButton").property("visible") and not find("handOverButton").property("visible")
+# Close the popups and the window before leaving: a popup still open while the process ends
+# crashed Qt's software renderer on Windows (0xC0000005 after «ok», release run 48765422260).
+for name in ("handOverPopup", "takeOverPopup"):
+    popup = find(name)
+    if popup is not None:
+        popup.close()
+w.close()
+pump(0.3)
 print("ok", flush=True)
 os._exit(0)
 """
