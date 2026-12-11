@@ -68,7 +68,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_home_exposes_encrypted_backup_and_restore(self):
         self.assertIn('signal openBackup()', self.home)
         self.assertIn(
-            'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}', self.main
+            'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsPopup.content,"station");return}', self.main
         )
         self.assertIn('{key:"station",label:"Перенесення даних"', self.main, 'the copy lives in the station settings')
         self.assertIn('DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}', self.main)
