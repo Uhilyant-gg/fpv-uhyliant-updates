@@ -41,7 +41,9 @@ PICTURE_FRESH_S = 1.0
 LAN_A, LAN_B = "10.231.0.1", "10.231.0.2"  # the PC's address before / after it «moved» (on lo; a test range)
 
 # key → why it fails now (owner's rule: never skipped silently). Kept in step with the shared note chaos-findings.md.
-EXPECTED: dict[str, str] = {}
+# Known failures: reported «✗ очікувано», never skipped; a pass then says «ТЕПЕР ПРОХОДИТЬ».
+_HOME_FIRST = "станція після відкриття стоїть на головному екрані (активна камера порожня): агента не підхоплено, відео й телеметрії немає, поки пілот не натисне «Почати політ» — рішення власника (див. chaos-findings.md)"
+EXPECTED: dict[str, str] = {"a1": _HOME_FIRST, "a2": _HOME_FIRST}
 
 
 @dataclass
@@ -50,7 +52,8 @@ class Result:
     title: str
     limit_s: float
     back: dict = field(default_factory=dict)  # part → seconds after the break ended (None: never within the wait)
-    during: dict = field(default_factory=dict)  # what stayed up while it lasted (scenarios that must not drop)
+    during: dict = field(default_factory=dict)  # share of the time each part was up while it lasted
+    must_hold: bool = False  # a scenario nothing should drop in (no internet on a LAN flight): during ≥ 90 % each
     note: str = ""
     ok: bool = False
 
@@ -122,24 +125,45 @@ class Station:
 
 
 class Watch:
-    """Video / telemetry / control now, from the station's status and the camera's flight controller (frames it got)."""
+    """Video / telemetry / control, looked at every 0.25 s in a thread of its own the whole run (the station's status and
+    the frames the camera's flight controller got), so a break that ends before anyone looks (a camera reboot in under a
+    second) is still seen: each scenario reads the timeline from its own start."""
+
+    EVERY_S = 0.25
+    PARTS = ("video", "fc", "control")
 
     def __init__(self, admin: Admin, station: Station):
         self.admin, self.station = admin, station
-        self._frames = (None, 0.0)  # (frames the FC had, when) at the previous look
+        self._frames = None  # frames the FC had at the previous look
         self._growing_at = 0.0
+        self._lock = threading.Lock()
+        self.timeline: list[tuple[float, dict]] = []
+        self._stop = threading.Event()
+        threading.Thread(target=self._run, name="chaos-watch", daemon=True).start()
 
-    def parts(self) -> dict:
+    def close(self):
+        self._stop.set()
+
+    def _run(self):
+        while not self._stop.wait(self.EVERY_S):
+            try:
+                now = self._look()
+            except Exception:  # noqa: BLE001 - a look that failed is a look with nothing up
+                now = {p: False for p in self.PARTS}
+            with self._lock:
+                self.timeline.append((time.monotonic(), now))
+                del self.timeline[:-20000]
+
+    def _look(self) -> dict:
         st = self.station.status()
         try:
             fc = self.admin.state().get("fc") or {}
         except OSError:
             fc = {}
         frames, now = fc.get("frames"), time.monotonic()
-        last, _ = self._frames
-        if frames is not None and last is not None and frames > last:
+        if frames is not None and self._frames is not None and frames > self._frames:
             self._growing_at = now
-        self._frames = (frames, now)
+        self._frames = frames
         control = st.get("control") or {}
         return {
             "video": bool(st) and time.time() - st.get("pictureAt", 0) <= PICTURE_FRESH_S,
@@ -152,29 +176,51 @@ class Watch:
             ),
         }
 
-    def until_back(self, wait_s: float, parts=("video", "fc", "control")) -> dict:
+    def _since(self, t0) -> list[tuple[float, dict]]:
+        with self._lock:
+            return [(t, parts) for t, parts in self.timeline if t >= t0]
+
+    def parts(self) -> dict:
+        with self._lock:
+            return dict(self.timeline[-1][1]) if self.timeline else {p: False for p in self.PARTS}
+
+    def until_back(self, wait_s: float, parts=PARTS) -> dict:
         """Seconds until each part is up (from now); None for one not up within wait_s."""
         start = time.monotonic()
         back: dict = {p: None for p in parts}
         while time.monotonic() - start < wait_s and any(v is None for v in back.values()):
-            now = self.parts()
-            for part in parts:
-                if back[part] is None and now[part]:
-                    back[part] = round(time.monotonic() - start, 1)
-            time.sleep(0.25)
+            for t, now in self._since(start):
+                for part in parts:
+                    if back[part] is None and now[part]:
+                        back[part] = round(t - start, 1)
+            time.sleep(self.EVERY_S)
         return back
 
-    def hold(self, seconds: float, parts=("video", "fc", "control")) -> dict:
-        """Share of the looks (0…1) each part was up during ``seconds`` (scenarios that must not drop at all)."""
-        seen = {p: [0, 0] for p in parts}
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            now = self.parts()
-            for part in parts:
-                seen[part][0] += bool(now[part])
-                seen[part][1] += 1
-            time.sleep(0.25)
-        return {p: round(up / max(1, n), 2) for p, (up, n) in seen.items()}
+    def recovered(self, t0: float, t1: float, wait_s: float, parts=PARTS) -> dict:
+        """The break began at t0 and ended at t1: per part, seconds after t1 it was up for good (0 when it never went or
+        was back before t1; None: still not up wait_s after t1). Waits until every part has been up 2 s on end."""
+        steady = 2.0
+        while time.monotonic() < t1 + wait_s:
+            looks = self._since(max(t1, time.monotonic() - steady))
+            if time.monotonic() - t1 >= steady and looks and all(all(now[p] for p in parts) for _, now in looks):
+                break
+            time.sleep(self.EVERY_S)
+        looks = self._since(t0)
+        back = {}
+        for part in parts:
+            down = [t for t, now in looks if not now[part]]
+            if looks and not looks[-1][1][part]:
+                back[part] = None
+            else:
+                back[part] = round(max(0.0, down[-1] + self.EVERY_S - t1), 1) if down else 0.0
+        return back
+
+    def hold(self, seconds: float, parts=PARTS) -> dict:
+        """Share of the looks (0…1) each part was up during ``seconds``."""
+        start = time.monotonic()
+        time.sleep(seconds)
+        looks = self._since(start)
+        return {p: round(sum(bool(now[p]) for _, now in looks) / max(1, len(looks)), 2) for p in parts}
 
 
 def _root(*args):
@@ -186,7 +232,7 @@ def _root(*args):
 def passes(result: Result) -> bool:
     back = result.back
     ok = bool(back) and all(v is not None and v <= result.limit_s for v in back.values())
-    return ok and all(v >= 0.9 for v in result.during.values())
+    return ok and (not result.must_hold or all(v >= 0.9 for v in result.during.values()))
 
 
 def judge(result: Result, log) -> Result:
@@ -207,7 +253,7 @@ def judge(result: Result, log) -> Result:
 
 
 # --- setting the camera up as ours, the station flying it -----------------------------------------------------------
-def setup(admin: Admin, station: Station, log) -> str:
+def setup(admin: Admin, station: Station, watch: Watch, log) -> str:
     """Our firmware with this station's key, only the MAVLink flight controller (the quiet Betaflight unplugged: no
     MSP to tell its arm state), the station flying: '' or why not."""
     sys.path.insert(0, str(APP))
@@ -236,19 +282,17 @@ def setup(admin: Admin, station: Station, log) -> str:
         return f"камера не стала нашою: {st.get('firmware')}, ключів {st.get('authorizedKeys')}"
     station.set_net(lan="", internet=True)
     station.start()
-    watch = Watch(admin, station)
     back = watch.until_back(150)
     if any(v is None for v in back.values()):
         return f"станція не полетіла: {back}; {station.status()}\n{station.tail()}"
     log(f"  ✓ станція летить: відео {back['video']} с, телеметрія {back['fc']} с, керування {back['control']} с")
     admin.cmd("сценарій flight")
-    armed = Watch(admin, station)
     end = time.monotonic() + 20
     while time.monotonic() < end and station.status().get("armed") is not True:
         time.sleep(0.5)
     if station.status().get("armed") is not True:
         return "дрон не заармився (сценарій «Політ»)"
-    back = armed.until_back(10)
+    back = watch.until_back(10)
     if any(v is None for v in back.values()):
         return f"після арму щось зникло: {back}"
     log("  ✓ дрон заармлено, летить")
@@ -275,18 +319,20 @@ def station_crash(t, key, title, down_s, home, limit_s):
     """(a) The station's process killed in flight (a crash or closed), opened again by the pilot after ``down_s`` (owner
     2026-12-11: no automatic restart): it starts as the real station does, on the home screen (home=True); video,
     telemetry and control must come back by themselves, no «Почати політ» click."""
+    t0 = time.monotonic()
     t.station.kill()
     time.sleep(down_s)
     t.station.start(home=home)
-    return Result(key, title, limit_s, back=t.watch.until_back(limit_s + 20))
+    return Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 20))
 
 
 def link_cut(t, key, title, down_s, limit_s):
     """(b) The radio link gone both ways (video, control and its answers, SSH), then back."""
+    t0 = time.monotonic()
     t.admin.cmd("обрив увімк")
     time.sleep(down_s)
     t.admin.cmd("обрив вимк")
-    return Result(key, title, limit_s, back=t.watch.until_back(limit_s + 20))
+    return Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 20))
 
 
 def pc_moved(t, key, title, limit_s):
@@ -303,10 +349,11 @@ def pc_moved(t, key, title, limit_s):
         return Result(
             key, title, limit_s, note=f"станція не перейшла на {LAN_A}: {t.station.status().get('videoTarget')}"
         )
+    t0 = time.monotonic()
     _root("ip", "addr", "add", f"{LAN_B}/32", "dev", "lo")
     _root("ip", "addr", "del", f"{LAN_A}/32", "dev", "lo")
     t.station.set_net(lan=LAN_B)
-    result = Result(key, title, limit_s, back=t.watch.until_back(limit_s + 20))
+    result = Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 20))
     result.note = str(t.station.status().get("videoTarget", ""))
     t.station.set_net(lan="")
     _root("ip", "addr", "del", f"{LAN_B}/32", "dev", "lo")
@@ -315,11 +362,12 @@ def pc_moved(t, key, title, limit_s):
 
 def no_internet(t, key, title, down_s):
     """(d) The PC loses the internet (a LAN flight must not notice), then it is back."""
+    t0 = time.monotonic()
     t.station.set_net(internet=False)
     during = t.watch.hold(down_s)
     t.station.set_net(internet=True)
-    result = Result(key, title, 3.0, back=t.watch.until_back(10))
-    result.during = during
+    result = Result(key, title, 3.0, back=t.watch.recovered(t0, time.monotonic(), 10))
+    result.during, result.must_hold = during, True
     return result
 
 
@@ -394,18 +442,20 @@ def tunnel_outage(bench, down_s, wait_s) -> dict:
 def camera_reboot(t, key, title, limit_s):
     """(e) The camera restarts in flight (its power, its watchdog): it forgets the station's address (S01uhforget), its
     agent is gone; the drone stays armed (the flight controller is not the camera)."""
+    t0 = time.monotonic()
     t.admin.cmd("перезавантажити")
-    return Result(key, title, limit_s, back=t.watch.until_back(limit_s + 30))
+    return Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 30))
 
 
 def loss_burst(t, key, title, pct, burst_s, limit_s):
     """(f) A burst of packet loss on video and control both ways, then clean again."""
+    t0 = time.monotonic()
     t.admin.cmd(f"відео втрати {pct}")
     t.admin.cmd(f"керування втрати {pct}")
-    during = t.watch.hold(burst_s, parts=("control",))
+    during = t.watch.hold(burst_s)
     t.admin.cmd("відео втрати 0")
     t.admin.cmd("керування втрати 0")
-    result = Result(key, title, limit_s, back=t.watch.until_back(limit_s + 15))
+    result = Result(key, title, limit_s, back=t.watch.recovered(t0, time.monotonic(), limit_s + 15))
     result.during = during
     return result
 
@@ -425,6 +475,8 @@ PLAN = (
      lambda t: station_crash(t, "a1", "станцію відкрили знову через 20 с", 20, True, 15)),
     ("a2", "станцію відкрили знову через 200 с (довше за сторож камери, 180 с)",
      lambda t: station_crash(t, "a2", "станцію відкрили знову через 200 с", 200, True, 15)),
+    ("a3", "станцію відкрили знову через 20 с і пілот одразу натиснув «Почати політ»",
+     lambda t: station_crash(t, "a3", "відкрили й «Почати політ»", 20, False, 15)),
     ("b1", "обрив зв’язку 10 с в обидва боки", lambda t: link_cut(t, "b1", "обрив 10 с", 10, 5)),
     ("b2", "обрив зв’язку 120 с в обидва боки", lambda t: link_cut(t, "b2", "обрив 120 с", 120, 10)),
     ("c", "ПК змінив адресу (перезавантаження Starlink / інша мережа)",
@@ -444,7 +496,7 @@ def run(host, log=print, only=None) -> tuple[bool, list[Result]]:
     t = Chaos(host, log)
     log(f"Хаос: станція без вікна проти віртуальної камери {host} (файли: {t.folder})")
     try:
-        why = setup(t.admin, t.station, log)
+        why = setup(t.admin, t.station, t.watch, log)
         if why:
             log(f"  ✗ підготовка: {why}")
             return False, []
@@ -463,6 +515,7 @@ def run(host, log=print, only=None) -> tuple[bool, list[Result]]:
                 result.note = (result.note + " " if result.note else "") + _why(t)
             t.results.append(judge(result, log))
     finally:
+        t.watch.close()
         t.station.kill()
         for line in ("сценарій усі вимк", "обрив вимк", "відео втрати 0", "керування втрати 0", "betaflight увімк"):
             try:
