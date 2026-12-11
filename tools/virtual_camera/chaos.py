@@ -334,12 +334,18 @@ def station_crash(t, key, title, down_s, home, limit_s):
     result = Result(key, title, limit_s, back=t.watch.recovered(t0, t1, limit_s + 20))
     # Owner 2026-12-11: «головне, щоб failsafe продовжився, поки я не зайду в польотний екран» — from the crash until the
     # flight screen is shown again the drone gets NO control frame (the camera's flight controller counts them).
+    # Exact, on the station: frames it sent before its flight screen. And on the camera: its flight controller's count
+    # must not grow until 0.5 s before the first look that saw the flight screen (the station's status file is up to
+    # 0.2 s old and a look takes 0.25 s: frames sent right after the screen opened are no failsafe cut short).
     looks = t.watch._since(t0)
     settled = [frames for t, now in looks if t >= t0 + 1.5 and (frames := now.get("camFrames")) is not None]
     flown_at = next((t for t, now in looks if t >= t1 and now.get("flying")), None)
-    before = [now.get("camFrames") for t, now in looks if t >= t0 + 1.5 and (flown_at is None or t < flown_at)]
+    before = [now.get("camFrames") for t, now in looks if t >= t0 + 1.5 and (flown_at is None or t < flown_at - 0.5)]
     before = [f for f in before if f is not None]
-    if settled and before and max(before) > settled[0]:
+    sent = t.station.status().get("sentBeforeFlight")
+    if sent:
+        result.broken = f"станція надіслала {sent} кадрів керування до польотного екрана (failsafe перервано)"
+    elif settled and before and max(before) > settled[0]:
         result.broken = (
             f"до польотного екрана дрон отримав {max(before) - settled[0]} кадрів керування (failsafe перервано)"
         )
