@@ -25,7 +25,13 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
+- CURRENT STATE (2026-12-11, late): RELEASED 2.1.19 (run 48858593893; PR #590). Checked by Claude on the owner's drone over
+  Starlink (one router) with 2.1.18: video at once after a camera power-on, 5 min home screen without a reboot, 5× start/exit,
+  3 min 29–31 fps 0 % loss. 2.1.19 fixes: camera_agent reads answers via QSocketNotifier (the 20-ms timer phase was added to
+  the ping: 12–21 ms shown vs 1 ms real); camera_guard remembers the last flown camera on disk (camera-guard.json) so a
+  restarted/updated station tells it «station here» at once (uhguard rebooted it 80 s after the 2.1.18 update). Owner's
+  page «Тести 2.1.19» (see the artifact list). NEXT 2.1.20. Firmware TODO from 2.1.18 still open.
+- PREVIOUS STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
   https://claude.ai/artifact/HoYDwyrp1G2npptGQHV92W, carries all of 2.1.17's page; PR #588). Owner: STARLINK = TOP PRIORITY
   now. Found on the owner's drone (PC and drone on ONE Starlink router, 192.168.1.x, no CGNAT issue): (1) rtp_relay took
   the local port the video player needed → «Не вдалося підключитися до пристрою», minutes of «чекаю повного кадру»;
