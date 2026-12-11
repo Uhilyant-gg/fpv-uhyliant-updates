@@ -49,6 +49,17 @@ PROBE_IP = "10.47.255.254"
 PROBE_KEY = "station/wg-probe-key"
 TURN_REUSE_S = 480  # TURN credentials (10 min) asked again after this
 NO_TURN_AGAIN_S = 600  # the rendezvous has no TURN key: asked again after this
+# The relay (turn_relay.py, owner 2026-12-11 «А»): a camera that published its place but has not met the hub for
+# RELAY_AFTER_S is reached through a Cloudflare TURN relay; while one is being decided the rendezvous is looked at
+# every RELAY_LOOK_MS. A relay that carried nothing for RELAY_IDLE_S while its camera stays silent is renewed.
+RELAY_AFTER_S = 20
+RELAY_LOOK_MS = 5000
+RELAY_IDLE_S = 60
+TURN_HELP_URL = "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/blob/main/tools/meet_worker/README_UA.md"
+NO_TURN_TEXT = (
+    "Прямого шляху до камери немає (обидві сторони за сірими адресами), а ретранслятора немає: у довіднику не"
+    " поставлено ключ TURN. Один крок власника — «Налаштування сервера» → «Як поставити ключ»."
+)
 STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cameras)
 # A WireGuard group's lobby (owner, 2026-12-07): whoever has the invitation code enters the hub with the lobby's key
 # (made from the code's secret, invite_code.lobby_keys) at this address, outside 10.47.0.0/16: the cameras and the
@@ -769,6 +780,14 @@ class WireGuardHub(QObject):
         self._probe_private = ""
         self._probe_applied = ""
         self._turn: tuple[float, dict | None] = (-1e18, None)
+        self.turn_status = 0  # the rendezvous' last TURN answer: 200 key there, 501 no key, 0 not asked/reached
+        self._relays: dict = {}  # camera id -> turn_relay.Relay
+        self._silent_since: dict[str, float] = {}
+        self._relay_asked = -1e18  # credentials for a relay last asked (501: again after NO_TURN_AGAIN_S)
+        self._relay_note: dict[str, str] = {}  # camera id -> "no-key" / "failed" / "no-ipv4"
+        self._drop_relays = False
+        self._relay_wanted = False
+        self._relay_factory = None  # tests: (ice, camera_ip, camera_port, hub_port) -> Relay-like
         self._opener = None  # the router's port opener of the last check (its mapping given back at exit)
         self._mapped: dict | None = None
         self._publisher = (
@@ -952,6 +971,9 @@ class WireGuardHub(QObject):
             return self._server.remove_camera_wireguard(camera_id) == "closed"
         self._hints.pop(str(camera_id), None)
         self._silent.discard(str(camera_id))
+        relay = self._relays.pop(str(camera_id), None)
+        if relay is not None:
+            threading.Thread(target=relay.stop, name="turn-relay-stop", daemon=True).start()
         if not self._book.remove(camera_id):
             return False
         if self._backend is not None and self._backend.installed():
@@ -1383,6 +1405,7 @@ class WireGuardHub(QObject):
             status, ice = self._meet_client.turn(_meet.id_for(hub_key), token)
         if status == 0:
             return None  # not reached: asked again at the next check
+        self.turn_status = status
         self._turn = (now, ice)
         return ice
 
@@ -1450,6 +1473,12 @@ class WireGuardHub(QObject):
     @Slot()
     def shutdown(self):
         self._timer.stop()
+        for camera_id in list(self._relays):  # the relay addresses given back (Refresh 0)
+            relay = self._relays.pop(camera_id)
+            try:
+                relay.stop()
+            except OSError:
+                pass
         if not self._mapped:
             return
         worker = threading.Thread(target=self.close_port, name="wireguard-close-port", daemon=True)
@@ -1529,7 +1558,12 @@ class WireGuardHub(QObject):
 
         # This hub's own place: on the minute's look (and every 2 s after this PC moved); a look a lost camera made
         # early (lostLook) only reads the cameras' records.
-        moved = self._publisher.tick(self.hub_key(), PORT) if publish or self._fast() else False
+        if self._drop_relays:  # this PC moved: its old allocations are dead; direct first again
+            self._drop_relays = False
+            for camera_id in list(self._relays):
+                self._stop_relay(camera_id, "pc-moved")
+            self._silent_since.clear()
+        moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map()) if publish or self._fast() else False
         ipv6_here = bool(self._reach.get("ipv6")) or any(e.startswith("[") for e in self.endpoints())
         apply = False
         silent = set()
@@ -1540,29 +1574,164 @@ class WireGuardHub(QObject):
                 alive = False  # its agent just went silent: that is the sign, no knock on its SSH port every 2 s
             else:
                 alive = bool(self._alive(peer["ip"]))
+            relay = self._relays.get(camera_id)
             if alive:
-                self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
+                self._silent_since.pop(camera_id, None)
+                self._relay_note.pop(camera_id, None)
+                if (
+                    relay is not None
+                    and not relay.carrying(RELAY_IDLE_S)
+                    and self._clock() - relay.started >= RELAY_IDLE_S
+                ):
+                    self._stop_relay(camera_id, "direct")  # it answers, but not through the relay: direct again
+                    relay = None
+                    apply = True
+                if relay is None:
+                    self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
                 self._finder.forget(camera_id)
                 continue
             silent.add(camera_id)
+            since = self._silent_since.setdefault(camera_id, self._clock())
             fast = self._fast() or self._just_lost(camera_id)
             every = _meet.FAST_EVERY_S if fast else _meet.CAMERA_EVERY_S
             point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here, every)
+            if relay is not None and (not relay.alive() or not self._relay_still_good(camera_id, relay, since)):
+                self._stop_relay(camera_id, relay.dead or "idle")
+                relay = None
+                apply = True
+            if relay is not None:
+                point = relay.endpoint  # through the relay: the hub keeps sending to the bridge
+            elif self._finder.notes.get(camera_id) == "found" and self._clock() - since >= RELAY_AFTER_S:
+                relay = self._start_relay(camera_id, peer["key"])
+                if relay is not None:
+                    point = relay.endpoint
+                    moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map()) or moved
             if point and point != self._hints.get(camera_id):
                 self._hints[camera_id] = point
                 apply = True
         for gone in set(self._hints) - set(self._book.items()):
             self._hints.pop(gone, None)
+        for gone in set(self._relays) - set(self._book.items()):
+            self._stop_relay(gone, "removed")
         self._silent = silent
+        self._relay_wanted = any(
+            c not in self._relays and self._finder.notes.get(c) == "found" and not self._relay_note.get(c)
+            for c in silent
+        )
         if apply:
             self._apply()
         return moved
+
+    # --- the relay (turn_relay.py) ---------------------------------------------------------------------------------
+    def _relay_map(self) -> dict:
+        """Camera id in the rendezvous -> relay address, for the hub's record."""
+        import meet as _meet
+
+        out = {}
+        peers = self._book.items()
+        for camera_id, relay in self._relays.items():
+            peer = peers.get(camera_id)
+            if peer and relay.address:
+                out[_meet.id_for(peer["key"])] = relay.address
+        return out
+
+    def _relay_still_good(self, camera_id, relay, since) -> bool:
+        """A relay is kept while it carries the camera, or while the camera was silent for less than RELAY_IDLE_S
+        since it started; the camera at a new public address gets a new permission (a new relay)."""
+        import meet as _meet
+
+        seen = _meet.camera_ipv4(self._finder.seen.get(camera_id))
+        if seen and seen != relay.camera_ip:
+            return False
+        if relay.carrying(RELAY_IDLE_S):
+            return True
+        return self._clock() - max(since, relay.started) < RELAY_IDLE_S
+
+    def _start_relay(self, camera_id, camera_key):
+        """A relay for a silent camera (in the rendezvous' thread: TURN's Allocate blocks a few hundred ms)."""
+        import flight_recorder
+        import meet as _meet
+        import turn_relay
+
+        answer = self._finder.seen.get(camera_id)
+        camera_ip = _meet.camera_ipv4(answer)
+        if not camera_ip:
+            self._relay_note[camera_id] = "no-ipv4"
+            return None
+        now = self._clock()
+        if self.turn_status == 501 and now - self._relay_asked < NO_TURN_AGAIN_S:
+            self._relay_note[camera_id] = "no-key"
+            return None
+        self._relay_asked = now
+        hub_key = self.hub_key()
+        try:
+            status, ice = self._meet_client.turn(
+                _meet.id_for(hub_key), self._publisher._token.get(), ttl=turn_relay.RELAY_TTL_S
+            )
+        except (AttributeError, TypeError, OSError):  # a client without relays (tests, an older build's stand-in)
+            status, ice = 0, None
+        if status:
+            self.turn_status = status
+        if not ice:
+            if status == 501:
+                self._relay_note[camera_id] = "no-key"
+            else:  # refused; not reached = "later": asked again at the usual pace, nothing said
+                self._relay_note[camera_id] = "failed" if status else "later"
+            return None
+        port = ((answer or {}).get("rec") or {}).get("port") or 0
+        make = self._relay_factory or (lambda i, ip, p, h: turn_relay.start(i, ip, p, h))
+        relay = make(ice, camera_ip, port if isinstance(port, int) else 0, PORT)
+        if relay is None:
+            self._relay_note[camera_id] = "failed"
+            return None
+        relay.started = now
+        self._relays[camera_id] = relay
+        self._relay_note.pop(camera_id, None)
+        flight_recorder.event(
+            "relay-on",
+            "Камера йде через ретранслятор Cloudflare",
+            camera=camera_id,
+            relay=relay.address,
+            ms=relay.rtt_ms,
+        )
+        return relay
+
+    def _stop_relay(self, camera_id, why=""):
+        import flight_recorder
+
+        relay = self._relays.pop(camera_id, None)
+        if relay is None:
+            return
+        if self._hints.get(camera_id) == relay.endpoint:
+            self._hints.pop(camera_id, None)
+        relay.stop()
+        flight_recorder.event("relay-off", "Ретранслятор знято", camera=camera_id, why=why)
+
+    @Slot(str, result="QVariantMap")
+    def relayFor(self, camera_id):
+        """«Зв’язок»: {on, ms} when this camera goes through the relay (ms: this PC ↔ the relay)."""
+        relay = self._relays.get(str(camera_id))
+        if relay is None:
+            return {"on": False}
+        return {"on": True, "ms": int(relay.rtt_ms), "carrying": bool(relay.carrying())}
+
+    @Property(str, notify=changed)
+    def turnKey(self):
+        """The rendezvous' TURN key (the outside check and the relay): "missing", "ok" or "" (not known yet)."""
+        return {501: "missing", 200: "ok"}.get(self.turn_status, "")
+
+    @Property(str, constant=True)
+    def turnHelpUrl(self):
+        return TURN_HELP_URL
 
     def _meet_done(self, moved):
         import meet as _meet
 
         self._meet_busy = False
-        self._meet_timer.setInterval(int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000))
+        every = int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000)
+        if self._relay_wanted:  # a silent camera that may need the relay: decided within seconds, not a minute
+            every = min(every, RELAY_LOOK_MS)
+        self._meet_timer.setInterval(every)
         if moved:  # this PC's place changed: the cameras' configs get the new addresses (camera_prepare resyncs)
             self.checkReach()
         self.changed.emit()
@@ -1603,6 +1772,8 @@ class WireGuardHub(QObject):
         import meet as _meet
 
         self._fast_until = self._clock() + _meet.FAST_S
+        if self._relays:
+            self._drop_relays = True
         self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
         self.meetTick()
         self.checkReach()  # the new network's router and port, checked from outside again at once
@@ -1643,6 +1814,18 @@ class WireGuardHub(QObject):
         if self._publisher.state == "taken":
             return "Довідник не прийняв адресу ПК (інший ключ). Повідомте розробника."
         note = self._finder.notes.get(camera_id, "") if self._finder else ""
+        if camera_id in self._relays:
+            return "Камера йде через ретранслятор Cloudflare: чекаю, поки вона з’єднається…"
+        relay_note = self._relay_note.get(camera_id, "")
+        if note == "found" and relay_note == "no-key":
+            return NO_TURN_TEXT
+        if note == "v6only" or (note == "found" and relay_note == "no-ipv4"):
+            return (
+                "Камера повідомила довіднику лише IPv6, а прямого шляху немає: ретранслятору потрібна її IPv4."
+                " Оновіть прошивку камери Uhiles."
+            )
+        if note == "found" and relay_note == "failed":
+            return "Прямого шляху немає, ретранслятор Cloudflare зараз не відповідає: пробую ще."
         if note == "unknown":
             return "Камера не повідомила довіднику, де вона: на дроні немає інтернету або стара прошивка камери."
         if note == "unreachable":

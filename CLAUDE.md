@@ -31,6 +31,19 @@
   the ping: 12–21 ms shown vs 1 ms real); camera_guard remembers the last flown camera on disk (camera-guard.json) so a
   restarted/updated station tells it «station here» at once (uhguard rebooted it 80 s after the 2.1.18 update). Owner's
   page «Тести 2.1.19» (see the artifact list). NEXT 2.1.20. Firmware TODO from 2.1.18 still open.
+- RELAY FOR CGNAT ON BOTH ENDS (owner «А» 2026-12-11, proposal 11; station side NOT released, NOT verified on hardware):
+  turn_relay.py — the hub PC takes a Cloudflare TURN relay address R (credentials from uh-meet POST /v1/turn/<hub id>
+  with {"ttl": 43200}; worker.js takes ttl 60…86400, the OWNER redeploys it with the TURN key) and bridges it to its
+  WireGuard (hub endpoint for the camera = 127.0.0.1:<bridge>; ChannelData; permission = the camera's public IPv4 from
+  its uh-meet record). The camera needs no TURN client: its WireGuard sends to R, read from the hub's record
+  «relay»: {<camera meet id>: "ip:port"} (firmware uhwg: last candidate — after fw PR #46). wireguard_hub: a camera that
+  published but stayed silent RELAY_AFTER_S 20 s → relay (meet looked at every 5 s meanwhile); dropped when the PC
+  moves network, the camera answers directly, or nothing came through it for 60 s; relay-on/relay-off recorder events.
+  «Зв’язок»: amber «через ретранслятор Cloudflare · до нього N мс»; no key → «Налаштування сервера» line +
+  «Як поставити ключ» (README_UA.md on GitHub), meetReason NO_TURN_TEXT. CI: virtual-camera-e2e step
+  tools/virtual_camera/test_relay_nat.py (netns, both ends behind nft masquerade fully-random, real coturn + kernel
+  WireGuard: direct fails, relay 3 s handshake, 4 Mbit/s 0 % loss). Test day: Windows WireGuard to/from 127.0.0.1,
+  Cloudflare TURN delay, PC on the phone hotspot + drone on Starlink.
 - PREVIOUS STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
   https://claude.ai/artifact/HoYDwyrp1G2npptGQHV92W, carries all of 2.1.17's page; PR #588). Owner: STARLINK = TOP PRIORITY
   now. Found on the owner's drone (PC and drone on ONE Starlink router, 192.168.1.x, no CGNAT issue): (1) rtp_relay took
