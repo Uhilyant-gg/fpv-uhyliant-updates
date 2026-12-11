@@ -215,11 +215,6 @@ class RouteAwareDevices(LegacyDevices):
         worker.done.connect(self._on_done)
         worker.start()
 
-    @Slot()
-    def cancelDiscovery(self):
-        if self._worker:
-            self._worker.stop()
-
     def _on_progress(self, stage, done, total, found):
         self._stage = stage
         self._pd = done
