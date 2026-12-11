@@ -52,7 +52,7 @@ Item {
  function describe(i) {
   if (i < 0) return ""
   var parts = [times[i] || ""]
-  parts.push(delayValues[i] !== null && delayValues[i] !== undefined ? "затримка " + Math.round(Number(delayValues[i])) + " мс" : "затримка невідома")
+  parts.push(delayValues[i] !== null && delayValues[i] !== undefined ? "до екрана ≈" + Math.round(Number(delayValues[i])) + " мс" : "затримка невідома")
   if (lost[i] === true) parts.push("відео немає (обрив)")
   else if (lossValues[i] !== null && lossValues[i] !== undefined) parts.push("втрати " + num(Number(lossValues[i])) + " %")
   return parts.join(" · ")
@@ -142,15 +142,25 @@ Item {
  }
  // Hover only: a click goes through to «Зв’язок».
  MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+ // Compact (owner 2026-12-11 «підказка займає забагато місця»): ≤420 px, the second's numbers first, then two short
+ // lines, nothing said twice.
  ToolTip {
+  id: tip
   objectName: "latencyPulseTip"
   visible: root.hovered
-  text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) + "\n" : "")
-      + "Затримка відео до екрана за останню хвилину, крапка праворуч — зараз. Зелена — до " + (root.bands[0] || 150)
-      + " мс, жовта — до " + (root.bands[1] || 300) + " мс, червона — більше. «▲» і рамка — затримка саме зараз помітно вища, ніж звичайно за цю хвилину"
-      + (root.delay.normal !== null && root.delay.normal !== undefined ? " (звичайно " + Math.round(Number(root.delay.normal)) + " мс)" : "")
-      + ". Червоний стовпчик — обрив відео, риска внизу — втрати пакетів. Це оцінка: половина пінгу до камери + час,"
-      + " за який цей ПК розкодовує й показує кадр (без монітора; точно — «Виміряти точно» у «Зв’язок»). Натисніть — графіки зв’язку."
   y: root.height + 6
+  width: Math.min(420, tipText.implicitWidth + leftPadding + rightPadding)
+  text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
+      + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона · ▲ вище звичайного"
+      + (root.delay.normal !== null && root.delay.normal !== undefined ? " (" + Math.round(Number(root.delay.normal)) + " мс)" : "")
+      + "\nЧервоний стовпчик — обрив, риска — втрати · Натисніть — графіки"
+  contentItem: Text {
+   id: tipText
+   text: tip.text
+   color: theme.text
+   font.pixelSize: 12
+   wrapMode: Text.WordWrap
+   width: Math.min(420 - tip.leftPadding - tip.rightPadding, implicitWidth)
+  }
  }
 }

@@ -192,7 +192,7 @@ from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
 assert '12:00:03' in _desc and 'обрив' in _desc, _desc
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
-assert 'втрати 12 %' in _desc and 'затримка 400 мс' in _desc, _desc
+assert 'втрати 12 %' in _desc and 'до екрана ≈400 мс' in _desc, _desc
 # All three sit in the bar's one row: their x is in the same frame.
 from PySide6.QtQuick import QQuickItem
 _streams = bar.findChild(QQuickItem, 'flightBarStreams')  # as an item first: PySide keeps the first wrapper's type
