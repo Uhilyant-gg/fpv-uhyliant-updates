@@ -32,6 +32,12 @@ DEFAULT_SOURCE = "auto"
 # Choices taken away: a saved one becomes this ("video", the station drawing nothing, was dropped by the owner
 # on 2026-12-07; the controller's own OSD is the nearest to «only what the drone shows»).
 FONT_COLORS = ("auto", "white", "yellow", "green", "cyan")
+# The whole look of the station's OSD (owner 2026-12-11, three concepts approved): «Класичний» = the tiles in the
+# OSD font as before; «Кутки» / «HUD» / «Кільця» = icon + number, moving gauges (OsdIconStyle.qml). A station that
+# already had OSD settings keeps «Класичний»; a new one starts with «Кутки».
+STYLES = ("classic", "corners", "hud", "rings")
+DEFAULT_STYLE = "corners"
+OLD_STYLE = "classic"  # an OSD preset / settings saved before styles existed
 DEFAULT_FONT_COLOR = "auto"  # owner 2026-12-09: «Авто» as the recommended OSD look
 SCALE_MIN, SCALE_MAX = 0.7, 2.0
 
@@ -94,6 +100,7 @@ def default_settings() -> dict[str, Any]:
             "elementVisibility": dict(DEFAULT_ELEMENT_VISIBILITY),
             "source": DEFAULT_SOURCE,
             "fontColor": DEFAULT_FONT_COLOR,
+            "style": DEFAULT_STYLE,
             "outline": True,
             "marks": default_marks(),
             "fcLook": dict(osd_fonts.DEFAULT_LOOK),
@@ -137,11 +144,13 @@ def validate_station_settings(value: Any) -> dict[str, Any]:
         if osd["position"] not in POSITIONS:
             raise ValueError("station-settings-invalid")
         out["position"] = osd["position"]
-    for key, allowed in (("source", SOURCES), ("fontColor", FONT_COLORS)):
+    for key, allowed in (("source", SOURCES), ("fontColor", FONT_COLORS), ("style", STYLES)):
         if key in osd:
             if osd[key] not in allowed:
                 raise ValueError("station-settings-invalid")
             out[key] = osd[key]
+    if "style" not in osd and osd:
+        out["style"] = OLD_STYLE  # saved before styles: the look it had
     if "outline" in osd:
         if not isinstance(osd["outline"], bool):
             raise ValueError("station-settings-invalid")

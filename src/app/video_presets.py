@@ -262,6 +262,7 @@ MESSAGES = {
     "failed": "Камера не прийняла зміну. Спробуйте ще раз",
     "old-agent": "Агент камери застарий: пресети не перемикаються, поки станція його не оновить (на землі, сама)",
     "waiting": "Агент камери ще не відповідає: пресет застосується, щойно відповість",
+    "stuck": "Пресет не застосовано: агент камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
     "fps-bitrate": "{fps} к/с потребують щонайменше {need} — підніміть бітрейт або зменшіть кадри",
@@ -889,6 +890,13 @@ class VideoPresetsRuntime(QObject):
 
     def _chosen(self, number, text, kbps=0):
         """The choice is sent; the camera confirms it by showing it in its status."""
+        stuck = getattr(self._agent, "stuck_for", None)
+        if not self._video() and callable(stuck) and stuck(self._device_id()):
+            # The agent left from before the station's restart, with no key the station knows (2.1.15): nothing it is
+            # sent reaches the camera; said plainly, kept as the choice for when the camera has been restarted.
+            self._say(MESSAGES["stuck"], False)
+            self._pending = None
+            return True
         if not self._video():
             self._say(MESSAGES["waiting"], True)  # sent as soon as the agent answers
             self._pending = None
