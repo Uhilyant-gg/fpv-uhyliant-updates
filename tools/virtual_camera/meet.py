@@ -2,7 +2,8 @@
 
 Same three calls and rules (first token pins an id; 403 for another; an unchanged record is written again only after
 6 h). The «public address» of a writer is what the test says (``public``: id -> address), since here everyone
-connects from 127.0.0.1.
+connects from 127.0.0.1; with ``real_ip`` (net_move.py: network namespaces behind NATs) it is where the request came
+from, as on Cloudflare. ``turn``: the TURN credentials /v1/turn/<id> gives the record's owner (None: 501, no key).
 """
 
 from __future__ import annotations
@@ -19,8 +20,9 @@ REFRESH_S = 6 * 3600
 
 
 class MeetStandIn:
-    def __init__(self, host="127.0.0.1"):
+    def __init__(self, host="127.0.0.1", port=0, real_ip=False, turn=None):
         self.records: dict[str, dict] = {}
+        self.turn = turn
         self.public: dict[str, str] = {}
         self.writes = 0
         stand_in = self
@@ -37,9 +39,12 @@ class MeetStandIn:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def _from(self, key):
+                return self.client_address[0] if real_ip else stand_in.public.get(key, "")
+
             def do_GET(self):
                 if self.path == "/v1/ip":
-                    return self._send(200, {"ip": stand_in.public.get("station", "")})
+                    return self._send(200, {"ip": self._from("station")})
                 match = ID.match(self.path)
                 stored = stand_in.records.get(match.group(1)) if match else None
                 if not stored:
@@ -65,7 +70,7 @@ class MeetStandIn:
                     return self._send(400, {"error": "json"})
                 key = match.group(1)
                 th = hashlib.sha256(token.encode()).hexdigest()
-                ip = stand_in.public.get(key, "")
+                ip = self._from(key)
                 now = int(time.time())
                 stored = stand_in.records.get(key)
                 if stored and stored["th"] != th:
@@ -76,7 +81,19 @@ class MeetStandIn:
                 stand_in.writes += 1
                 return self._send(200, {"ok": True, "ip": ip, "written": True})
 
-        self._server = http.server.ThreadingHTTPServer((host, 0), Handler)
+            def do_POST(self):
+                match = re.match(r"^/v1/turn/([0-9a-f]{32})$", self.path)
+                stored = stand_in.records.get(match.group(1)) if match else None
+                auth = self.headers.get("authorization") or ""
+                token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+                self.rfile.read(int(self.headers.get("content-length") or 0))
+                if not stored or stored["th"] != hashlib.sha256(token.encode()).hexdigest():
+                    return self._send(403, {"error": "not yours"})
+                if stand_in.turn is None:
+                    return self._send(501, {"error": "no TURN key"})
+                return self._send(200, {"iceServers": stand_in.turn})
+
+        self._server = http.server.ThreadingHTTPServer((host, port), Handler)
         self.url = f"http://{host}:{self._server.server_address[1]}"
         threading.Thread(target=self._server.serve_forever, name="meet-stand-in", daemon=True).start()
 

@@ -52,7 +52,7 @@ NO_TURN_AGAIN_S = 600  # the rendezvous has no TURN key: asked again after this
 # The relay (turn_relay.py, owner 2026-12-11 «А»): a camera that published its place but has not met the hub for
 # RELAY_AFTER_S is reached through a Cloudflare TURN relay; while one is being decided the rendezvous is looked at
 # every RELAY_LOOK_MS. A relay that carried nothing for RELAY_IDLE_S while its camera stays silent is renewed.
-RELAY_AFTER_S = 20
+RELAY_AFTER_S = 10
 RELAY_LOOK_MS = 5000
 RELAY_IDLE_S = 60
 TURN_HELP_URL = "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/blob/main/tools/meet_worker/README_UA.md"
@@ -69,8 +69,8 @@ LOBBY_IP = "10.46.0.2"
 PORT = 51847
 TUNNEL = "uhhub"
 KEEPALIVE_S = 15
-NET_EVERY_MS = 2000  # this PC's network looked at (LAN address, IPv6, gateway): a change = it moved
-LOST_LOOK_MS = 2000  # every camera's agent looked at (no packet): a camera that just went silent is looked for at once
+NET_EVERY_MS = 1000  # this PC's network looked at (LAN address, IPv6, gateway): a change = it moved
+LOST_LOOK_MS = 1000  # every camera's agent looked at (no packet): a camera that just went silent is looked for at once
 HEARTBEAT_MS = 1000  # a small packet to each camera through the tunnel (uhwg: «lost» after 3 s without them)
 HEARTBEAT_PORT = 9  # discard: nothing listens on the camera, the packet only counts as received
 KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
@@ -798,6 +798,7 @@ class WireGuardHub(QObject):
         self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
         self._silent: set[str] = set()  # cameras that did not answer at the last look
         self._meet_busy = False
+        self._meet_again = False  # this PC moved while a look ran: its new place is published right after it
         self._clock = clock
         # Fast return after this PC changed network (owner, 2026-12-08: video back in under 10 s): the PC's network
         # is looked at every NET_EVERY_MS; a change publishes the new place at once and looks for the cameras fast.
@@ -807,6 +808,11 @@ class WireGuardHub(QObject):
         self._net_worker = gui_offload.Worker("wireguard-net")
         self._meet_worker = gui_offload.Worker("wireguard-meet")
         self._fast_until = -1e18
+        # Right after the station starts the cameras have not answered yet: their records are read at the fast pace
+        # for meet.FAST_S (2026-12-11 bench, PC and drone both on Starlink: at the minute's pace the first tunnel
+        # took over a minute — the PC's IPv6 firewall lets the camera in only after the hub sent toward it).
+        self._started = clock()
+        self._reach_place = None
         self._agent_heard: dict[str, float] = {}  # camera id -> when its agent was last seen answering (hub's clock)
         # A small packet to every camera through the tunnel each second: the camera (uhwg) sees within 3 s that the
         # hub is gone when they stop, instead of the 2-minute handshake.
@@ -1349,6 +1355,7 @@ class WireGuardHub(QObject):
     def _reach_done(self, result):
         self._reach_busy = False
         self._reach = dict(result)
+        self._reach_place = self._net_seen  # the network this answer is about (a move makes it old at once)
         if self._publisher is not None and self._reach.get("state") == "cgnat":
             self._reach["message"] = CGNAT_MEET_TEXT
         # Not open: looked at again soon, so a port forwarded by hand (or UPnP switched on) turns green by itself.
@@ -1495,7 +1502,10 @@ class WireGuardHub(QObject):
         self._meet_start(publish=True)
 
     def _meet_start(self, publish):
-        if self._publisher is None or self._meet_busy or self._member() or not self.ready():
+        if self._publisher is None or self._member() or not self.ready():
+            return
+        if self._meet_busy:
+            self._meet_again = self._meet_again or publish
             return
         self._meet_busy = True
 
@@ -1515,16 +1525,32 @@ class WireGuardHub(QObject):
     def _fast(self) -> bool:
         return self._clock() < self._fast_until
 
+    def _dialled_in(self) -> bool:
+        """This PC is reachable from the internet in the network it is in now (a white IPv4 with the hub's port open,
+        UPnP, or checked from outside): the camera dials in by itself and the hub's peer follows it (WireGuard roaming).
+        Then the hub never points the peer at the camera's rendezvous address: that address (behind the drone's
+        carrier NAT a dead port) written just after the camera came back overwrote the working one, and the tunnel
+        stood until the camera's next keepalive (2026-12-11 bench, PC on a wired white IPv4: 18 s instead of 3)."""
+        return self._reach.get("state") in ("open", "public", "upnp") and self._reach_place == self._net_seen
+
+    def _starting(self) -> bool:
+        import meet as _meet
+
+        return self._clock() - self._started < _meet.FAST_S
+
     def _agent_answers(self, camera_id, ip) -> bool:
         """The camera's agent answered just now (at its tunnel address or any other): it is there, no packet sent.
-        Otherwise a camera is knocked on its SSH port (a TCP connect, no login) once per look — once a minute, every 2 s
+        Otherwise a camera is knocked on its SSH port (a TCP connect, no login) once per look — once a minute, every second
         only for a minute after this PC moved — and never while its agent just went silent (_just_lost: the agent is
         the sign). A camera whose agent answers at another of its addresses (the LAN) is never knocked (owner's camera,
         2026-12-09: one «Exit before auth» a minute); its own uhwg keeps the tunnel."""
         import camera_journal
 
         if camera_journal.agent_alive(ip) or camera_journal.device_agent_alive(camera_id):
-            self._agent_heard[camera_id] = self._clock()
+            # when it really answered last, not now: an answer counts as fresh for AGENT_FRESH_S, so «now» would add
+            # those seconds to the silence before the camera is looked for (2026-12-11 bench: 6 s instead of 3)
+            at = max(camera_journal.agent_heard(ip), camera_journal.device_agent_heard(camera_id))
+            self._agent_heard[camera_id] = self._clock() - max(0.0, time.monotonic() - at)
             return True
         return False
 
@@ -1541,8 +1567,8 @@ class WireGuardHub(QObject):
 
     @Slot()
     def lostLook(self):
-        """Every 2 s (owner 2026-12-11, Starlink proposal 4): a camera whose agent stopped answering is looked for in
-        the rendezvous at once and then every 2 s (meetTick), not at the next minute's look. Nothing is sent to the
+        """Every second (owner 2026-12-11, Starlink proposal 4): a camera whose agent stopped answering is looked for in
+        the rendezvous at once and then every second (meetTick), not at the next minute's look. Nothing is sent to the
         camera here: its agent's answers (camera_journal) are the only sign looked at."""
         if self._publisher is None or self._member():
             return
@@ -1556,7 +1582,7 @@ class WireGuardHub(QObject):
     def _meet_work(self, publish=True) -> bool:
         import meet as _meet
 
-        # This hub's own place: on the minute's look (and every 2 s after this PC moved); a look a lost camera made
+        # This hub's own place: on the minute's look (and every second after this PC moved); a look a lost camera made
         # early (lostLook) only reads the cameras' records.
         if self._drop_relays:  # this PC moved: its old allocations are dead; direct first again
             self._drop_relays = False
@@ -1571,7 +1597,7 @@ class WireGuardHub(QObject):
             if self._agent_answers(camera_id, peer["ip"]):
                 alive = True
             elif self._just_lost(camera_id):
-                alive = False  # its agent just went silent: that is the sign, no knock on its SSH port every 2 s
+                alive = False  # its agent just went silent: that is the sign, no knock on its SSH port every second
             else:
                 alive = bool(self._alive(peer["ip"]))
             relay = self._relays.get(camera_id)
@@ -1592,7 +1618,7 @@ class WireGuardHub(QObject):
                 continue
             silent.add(camera_id)
             since = self._silent_since.setdefault(camera_id, self._clock())
-            fast = self._fast() or self._just_lost(camera_id)
+            fast = self._fast() or self._just_lost(camera_id) or self._starting()
             every = _meet.FAST_EVERY_S if fast else _meet.CAMERA_EVERY_S
             point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here, every)
             if relay is not None and (not relay.alive() or not self._relay_still_good(camera_id, relay, since)):
@@ -1606,6 +1632,8 @@ class WireGuardHub(QObject):
                 if relay is not None:
                     point = relay.endpoint
                     moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map()) or moved
+            if point and relay is None and self._dialled_in():
+                point = ""  # the camera reaches this PC itself: its own address on the hub is the right one
             if point and point != self._hints.get(camera_id):
                 self._hints[camera_id] = point
                 apply = True
@@ -1728,7 +1756,12 @@ class WireGuardHub(QObject):
         import meet as _meet
 
         self._meet_busy = False
+        if self._meet_again:  # this PC moved during that look (its publish may have gone out from the old network)
+            self._meet_again = False
+            QTimer.singleShot(0, self.meetTick)
         every = int((_meet.FAST_EVERY_S if self._fast() else _meet.EVERY_S) * 1000)
+        if self._silent and self._starting():  # just started, a camera not there yet: looked for every second
+            every = int(_meet.FAST_EVERY_S * 1000)
         if self._relay_wanted:  # a silent camera that may need the relay: decided within seconds, not a minute
             every = min(every, RELAY_LOOK_MS)
         self._meet_timer.setInterval(every)
@@ -1739,7 +1772,7 @@ class WireGuardHub(QObject):
     # --- this PC changed network: follow it within seconds ----------------------------------------------------------
     @Slot()
     def netLook(self):
-        """Every 2 s: this PC's LAN address, IPv6 and gateway (no packet to the internet). A change = it moved."""
+        """Every second: this PC's LAN address, IPv6 and gateway (no packet to the internet). A change = it moved."""
         if self._net_busy:
             return
         self._net_busy = True
@@ -1747,12 +1780,12 @@ class WireGuardHub(QObject):
         def work():
             try:
                 seen = tuple(self._net_look())
-            except Exception:  # noqa: BLE001 - looked at again in 2 s
+            except Exception:  # noqa: BLE001 - looked at again in a second
                 seen = None
             self._netLooked.emit(seen)
 
         if self._run_async:
-            self._net_worker.submit(work)  # one long-lived thread: no Thread.start() on the screen every 2 s
+            self._net_worker.submit(work)  # one long-lived thread: no Thread.start() on the screen every second
         else:
             work()
 
@@ -1761,13 +1794,15 @@ class WireGuardHub(QObject):
         if seen is None:
             return
         before, self._net_seen = self._net_seen, seen
+        if before is None and self._reach_place is None:
+            self._reach_place = seen  # a reach answer from before the first look is about this same network
         if before is not None and not same_place(before, seen):
             self.networkMoved()
 
     @Slot()
     def networkMoved(self):
         """This PC is in another network now: its new place goes to the rendezvous at once (a KV write only when
-        it really changed), the silent cameras are looked for every 2 s for a minute, and the rest of the station
+        it really changed), the silent cameras are looked for every second for a minute, and the rest of the station
         (connections_runtime: «Адреса станції», the LAN address) follows."""
         import meet as _meet
 
@@ -1898,7 +1933,7 @@ def _gateway() -> str:
 
 def same_place(before, seen) -> bool:
     """This PC is where it was: the same addresses and gateway. The gateway's MAC read now and then fails (SendARP):
-    an empty MAC on either side is no move, or the hub would look for its cameras every 2 s for ever."""
+    an empty MAC on either side is no move, or the hub would look for its cameras every second for ever."""
     before, seen = tuple(before or ()), tuple(seen or ())
     if before == seen:
         return True

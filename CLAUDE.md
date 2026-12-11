@@ -44,6 +44,15 @@
   tools/virtual_camera/test_relay_nat.py (netns, both ends behind nft masquerade fully-random, real coturn + kernel
   WireGuard: direct fails, relay 3 s handshake, 4 Mbit/s 0 % loss). Test day: Windows WireGuard to/from 127.0.0.1,
   Cloudflare TURN delay, PC on the phone hotspot + drone on Starlink.
+- FAST RETURN AFTER A NETWORK CHANGE (owner 2026-12-11 «максимально швидке з’єднання після зміни IP»; goes with 2.1.21
+  + Uhiles 0.2.22 pinned; NOT verified on hardware): station NET_EVERY_MS / LOST_LOOK_MS 1 s, meet.FAST_EVERY_S 1,
+  LOST_AFTER_S 3 counted from the agent's REAL last answer (was fresh-window + 4 s ≈ 6–7 s), the camera's IPv6 tried
+  first (camera_endpoints), a silent camera looked for every second for FAST_S after the station starts (Starlink↔
+  Starlink: the first tunnel never came up at the minute's pace), a PC move during a busy look published right after
+  it (_meet_again), RELAY_AFTER_S 10. Bench tools/virtual_camera/net_move.py (netns, real kernel WireGuard, the real
+  WireGuardHub + uhwg, nft routers white/white4/starlink/starlink4, coturn; CI step test_net_move.py): see the PR for
+  the before/after seconds. Owner's real links: wired provider with a WHITE IPv4 and no IPv6 (main), backup Starlink
+  (IPv6); the relay stays off without the TURN key (owner does not want a card in Cloudflare yet).
 - PREVIOUS STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
   https://claude.ai/artifact/HoYDwyrp1G2npptGQHV92W, carries all of 2.1.17's page; PR #588). Owner: STARLINK = TOP PRIORITY
   now. Found on the owner's drone (PC and drone on ONE Starlink router, 192.168.1.x, no CGNAT issue): (1) rtp_relay took
