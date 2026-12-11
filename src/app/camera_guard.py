@@ -27,6 +27,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
+import json_store
 
 NOTE_EVERY_MS = 20000
 AGENT_NOTE_S = 60.0  # while the camera's agent answers: the same note only once a minute (still 3 inside RESTART_NET_S)
@@ -62,6 +63,7 @@ class CameraGuard(QObject):
         run_async=True,
         every_ms=NOTE_EVERY_MS,
         on_ground=None,
+        memory=None,
     ):
         super().__init__()
         self._devices, self._connections, self._shell_for = devices, connections, shell_for
@@ -80,6 +82,16 @@ class CameraGuard(QObject):
         self._session_host = ""
         self._busy = False
         self._installed_on = ""
+        # The camera noted last, kept on disk (owner's drone 2026-12-11 20:33: the station restarted for an update and
+        # stayed on the home screen; the new run knew no flown camera, so uhguard rebooted it 180 s after the old
+        # run's last note). The next run goes on noting it from its first tick.
+        self._memory = memory
+        self._remembered = ""
+        if memory is not None:
+            try:
+                self._remembered = str(json_store.read_json_dict(memory).get("device") or "")
+            except Exception:  # noqa: BLE001 - nothing remembered
+                self._remembered = ""
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
         self._noted_at = -1e9  # when (time.monotonic) it got it
         self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
@@ -147,7 +159,7 @@ class CameraGuard(QObject):
         # Uhiles' uhguard reboots a disarmed camera 180 s after the last note (owner's drone over Starlink
         # 2026-12-11: «no station for 187 s: reboot» 3 minutes after «Вийти»; the next «Почати політ» met a camera
         # still starting). A camera never flown this run has no note on it and its guard does nothing.
-        device = getattr(self._devices, "activeId", "") or self._installed_on or ""
+        device = getattr(self._devices, "activeId", "") or self._installed_on or self._remembered or ""
         return (self._connections.control_host(device) if device else ""), device
 
     def _run(self, work):
@@ -249,12 +261,22 @@ class CameraGuard(QObject):
             return
         self.changed.emit()
 
+    def _remember(self, device):
+        if device == self._remembered or self._memory is None:
+            return
+        self._remembered = device
+        try:
+            json_store.write_json_atomic(self._memory, {"device": device})
+        except Exception:  # noqa: BLE001 - only the next run's first notes depend on it
+            pass
+
     def _finish(self, kind, result):
         self._busy = False
         if kind == "note":
             _, installed, noted = result
             if installed:
                 self._installed_on = installed
+                self._remember(installed)
             self._noted = noted
             if noted != "none":
                 self._noted_at = time.monotonic()

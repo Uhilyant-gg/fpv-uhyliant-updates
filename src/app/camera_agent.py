@@ -69,7 +69,7 @@ from pathlib import Path
 import camera_journal
 import camera_pace
 import camera_metrics
-from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import camera_temp
 import fc_link as fc_link_mod
 import rc_readback
@@ -1108,6 +1108,7 @@ class CameraAgent(QObject):
         self._seq = 0
         self._zone_seq = 0  # «Зона»'s targets (type 6): a sequence of their own
         self._sock = None
+        self._notifier = None
         self._status: dict = {}
         self._status_at = 0.0
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
@@ -2167,8 +2168,26 @@ class CameraAgent(QObject):
             self._sock = self._socket_factory(self._host)
         except OSError:
             self._sock = None
+        # The answers are read the moment they arrive («Тести 2.1.18», owner's drone: read only on the 20-ms timer,
+        # ≈16–31 ms on Windows, the bar said 12 / 15 / 21 ms for minutes while the camera answered a ping in 1 ms).
+        # The timer stays as the fallback.
+        fileno = getattr(self._sock, "fileno", None)
+        if callable(fileno):
+            try:
+                notifier = QSocketNotifier(fileno(), QSocketNotifier.Type.Read, self)
+                notifier.activated.connect(self._data_here)
+                self._notifier = notifier
+            except (OSError, TypeError, ValueError):
+                self._notifier = None
+
+    def _data_here(self, *_):
+        self._read_answers()
 
     def _close_socket(self):
+        notifier, self._notifier = getattr(self, "_notifier", None), None
+        if notifier is not None:
+            notifier.setEnabled(False)
+            notifier.deleteLater()
         if self._sock is not None:
             try:
                 self._sock.close()
