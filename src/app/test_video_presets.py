@@ -601,6 +601,23 @@ def test_fewer_frames_than_set_are_said_with_the_reason(tmp_path):
     assert rt.fpsNote == ""
 
 
+def test_the_bar_says_when_the_camera_does_not_hold_the_chosen_preset(tmp_path):
+    """Owner's drone 2026-12-11: «Мінімум» on the bar while the camera sent 6,3 Мбіт/с · 30 к/с (its agent was silent)."""
+    rt, agent, _ = make(tmp_path)
+    assert rt.notAppliedFor(0) == "", "nothing chosen: «Як у камері»"
+    assert rt.apply("2")
+    agent.answer()
+    assert rt.notAppliedFor(0) == ""
+    agent.state = None  # the agent stops answering
+    assert rt.notAppliedFor(0) == "камера не відповідає — пресет не застосовано"
+    assert rt.notAppliedFor(1) == "", "another stream has no presets"
+    agent.answer()
+    agent.state["number"] = 10  # the camera holds another preset, nothing is being applied
+    assert rt.notAppliedFor(0) == "камера тримає інший пресет"
+    agent.state["number"] = vp.NUMBER_OWN
+    assert rt.notAppliedFor(0) == "", "the pilot's own values (− / +) are the chosen preset changed by hand"
+
+
 def test_labels_say_the_frames_the_camera_really_gives(tmp_path):
     """Bench 2026-12-11: «Авто · 2,5 Мбіт/с · 5 к/с» for an hour after a power-on (the agent held the boot's 5) while 30
     came; «0 · Максимум — 60 к/с» while the sensor's mode gives 30. The labels follow the frames really given."""
