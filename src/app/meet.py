@@ -2,8 +2,9 @@
 
 Owner's decision (2026-12-07, «2 зараз, 1 потім»): when the hub PC changes network (home Wi-Fi → Starlink) the
 camera knew only the old addresses and went offline. Now both sides publish where they are on a small Cloudflare
-Worker of the owner's (tools/meet_worker/worker.js) and find each other there; no relay yet (option 1, later), so
-behind two strict NATs (Starlink/SIM on the PC's side too) the direct link may still fail, and «Зв’язок» says so.
+Worker of the owner's (tools/meet_worker/worker.js) and find each other there. Behind two strict NATs (Starlink/SIM
+on the PC's side too) the direct link fails: then the hub reaches the camera through a Cloudflare TURN relay
+(turn_relay.py, owner 2026-12-11), its address in the hub's record («relay»).
 
 - the hub publishes ``id = sha256(its public key)[:32]`` → ``{v: 1, port: 51847, v6: [...], lan: [...]}``; the
   worker records the public address itself. Sent when it changed (this PC's network is looked at every 2 s), else
@@ -91,8 +92,10 @@ def _endpoint(address: str, port: int) -> str:
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
-def hub_record(port: int, v6=(), lan=()) -> dict:
-    """What the hub publishes (the public IPv4 is added by the worker from the connection)."""
+def hub_record(port: int, v6=(), lan=(), relay=None) -> dict:
+    """What the hub publishes (the public IPv4 is added by the worker from the connection). ``relay``: camera id in
+    the rendezvous -> the TURN relay address «ip:port» that camera reaches the hub through (turn_relay.py); a camera
+    tries it after the hub's own addresses."""
     rec: dict = {"v": 1, "port": int(port)}
     six = [a for a in (_address(x, 6) for x in v6 or ()) if a][:4]
     four = [a for a in (_address(x, 4) for x in lan or ()) if a][:4]
@@ -100,7 +103,19 @@ def hub_record(port: int, v6=(), lan=()) -> dict:
         rec["v6"] = six
     if four:
         rec["lan"] = four
+    relays = {}
+    for camera, point in sorted((relay or {}).items()):
+        host, _, port_text = str(point).rpartition(":")
+        if ID.fullmatch(str(camera)) and _address(host, 4) and port_text.isdigit() and 0 < int(port_text) < 65536:
+            relays[str(camera)] = f"{_address(host, 4)}:{int(port_text)}"
+    if relays:
+        rec["relay"] = dict(list(relays.items())[:16])
     return rec
+
+
+def camera_ipv4(answer: dict | None) -> str:
+    """The camera's public IPv4 as the rendezvous saw it (its relay permission), "" when it wrote over IPv6."""
+    return _address((answer or {}).get("ip"), 4) if isinstance(answer, dict) else ""
 
 
 def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
@@ -224,12 +239,13 @@ class Client:
         flight_recorder.event("meet", "uh-meet: запис камери прочитано" if status == 200 else "uh-meet", status=status)
         return status, (body if status == 200 and isinstance(body, dict) else None)
 
-    def turn(self, record_id: str, token: str) -> tuple[int, dict | None]:
+    def turn(self, record_id: str, token: str, ttl: int = 0) -> tuple[int, dict | None]:
         """(status, {urls, username, credential}): short-lived TURN credentials for the outside check of the hub's
-        port (hub_probe); 501 = the worker has no TURN key, 0 = not reached."""
+        port (hub_probe) or, with a longer ``ttl``, for a relay (turn_relay); 501 = the worker has no TURN key, 0 =
+        not reached. An older worker ignores ``ttl`` (10 min: the relay then gets a new address after that)."""
         if not ID.fullmatch(record_id):
             return 404, None
-        status, body = self._call("POST", f"/v1/turn/{record_id}", {}, token)
+        status, body = self._call("POST", f"/v1/turn/{record_id}", {"ttl": int(ttl)} if ttl else {}, token)
         ice = body.get("iceServers") if status == 200 and isinstance(body, dict) else None
         return status, (ice if isinstance(ice, dict) else None)
 
@@ -280,12 +296,12 @@ class HubPublisher:
         self.state = ""  # "", "ok", "taken", "unreachable"
         self.public_ip = ""
 
-    def tick(self, hub_key: str, port: int) -> bool:
+    def tick(self, hub_key: str, port: int, relay=None) -> bool:
         """True when the hub's place changed (or was published for the first time)."""
         if not hub_key:
             return False
         lan, v6 = self._gather()
-        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [])
+        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay)
         seen = self._client.my_ip()
         if not seen and not v6:
             self.state = "unreachable"
@@ -314,9 +330,10 @@ class CameraFinder:
         self._points: dict[str, list] = {}  # camera id -> the addresses its record gave last time
         self._since: dict[str, float] = {}  # camera id -> when its present address was first given
         self.notes: dict[str, str] = {}  # camera id -> "found" / "unknown" (never published) / "unreachable"
+        self.seen: dict[str, dict] = {}  # camera id -> its last record answer (its public address for a relay)
 
     def forget(self, camera_id):
-        for book in (self._asked, self._turn, self._points, self._since, self.notes):
+        for book in (self._asked, self._turn, self._points, self._since, self.notes, self.seen):
             book.pop(camera_id, None)
 
     def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool, every: float = CAMERA_EVERY_S):
@@ -331,9 +348,14 @@ class CameraFinder:
             return ""
         points = camera_endpoints(answer, ipv6_here)
         if not points:
+            if status == 200 and camera_endpoints(answer, True):  # it wrote over IPv6 only, and this PC has none
+                self.notes[camera_id] = "v6only"
+                self.seen[camera_id] = answer
+                return ""
             self.notes[camera_id] = "unreachable" if status == 0 else "unknown"
             return ""
         self.notes[camera_id] = "found"
+        self.seen[camera_id] = answer
         if points != self._points.get(camera_id):  # a new record (the camera moved): its first address at once
             self._points[camera_id], self._turn[camera_id], self._since[camera_id] = points, 0, now
         elif now - self._since.get(camera_id, -1e18) >= ROTATE_S - 0.01:

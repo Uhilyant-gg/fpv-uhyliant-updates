@@ -113,6 +113,12 @@ jobs:
       - name: Outside check of the group hub's port against a real WireGuard (hub_probe through a TURN relay)
         working-directory: src/app
         run: sudo UH_REAL_WG=1 "$(which python)" -m pytest -v -p no:cacheprovider test_hub_probe.py
+      - name: CGNAT on both ends - the tunnel through the station's relay bridge and a real TURN server (coturn)
+        working-directory: tools
+        run: |
+          sudo apt-get install -y --no-install-recommends coturn nftables
+          sudo systemctl stop coturn 2>/dev/null || true
+          sudo "$(which python)" -m pytest -v -s -p no:cacheprovider virtual_camera/test_relay_nat.py
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true
