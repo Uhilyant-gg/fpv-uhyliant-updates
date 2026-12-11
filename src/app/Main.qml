@@ -422,6 +422,16 @@ ApplicationWindow {
             flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight
         }
     }
+    // Reopened in flight (owner 2026-12-11, «А»): the camera this station left steering answers and its drone is armed →
+    // its flight screen opens by itself (presets / OSD / windows as for «Почати політ»); the controls go on only then.
+    Connections {
+        target: typeof cameraAgent !== "undefined" ? cameraAgent : null
+        ignoreUnknownSignals: true
+        function onResumeFlight(id) {
+            if (!w.connected && !w.setupMode)
+                w.connectDevice(id);
+        }
+    }
     Connections {
         target: linkDoctor
         function onOutageRecorded(text) {

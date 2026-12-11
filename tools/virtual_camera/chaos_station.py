@@ -206,12 +206,23 @@ def make_station(args):
 
     def fly():
         """«Почати політ»: the camera flown, the relay takes its video, the flight controller's data on."""
+        # Control frames this station sent before the flight screen (reopened in flight: must be 0, the drone's
+        # failsafe goes on until then). Taken right before the camera is flown: the frames are let go only after it.
+        flown["sentBefore"] = agent._sent_count if agent._session else 0
         devices.activeId = DEVICE_ID
         devices.changed.emit()
         connections.select(DEVICE_ID, "local")
         connections.push_url_for(devices.items[0])
         fc.setActive(True)
 
+    flown = {"sentBefore": None}
+
+    def resume(_device):
+        # Main.qml: cameraAgent.resumeFlight → connectDevice (the drone armed, the station reopened on the home screen).
+        if not devices.activeId:
+            fly()
+
+    agent.resumeFlight.connect(resume)
     connections.start()
     agent.start()
     fc.startSurvey()  # as the real station: finds each home-screen camera's flight controller by itself
@@ -237,8 +248,16 @@ def make_station(args):
             "fcHeardAt": heard["fc"],
             "armed": telemetry.telemetry.get("armed"),
             "controlOn": bool(agent.enabled),
+            "flying": bool(devices.activeId),
+            "holding": agent.holding(),
+            "sentBeforeFlight": flown["sentBefore"],
             "agentReport": bool(agent.report),
             "fcState": getattr(fc, "_state", ""),
+            # why the flight controller's data do not come (CI 2026-12-11: none in 150 s)
+            "fcLink": fc._link() if devices.activeId else {},
+            "agentFcConf": getattr(agent, "_fc_conf", None),
+            "agentFc": (getattr(agent, "_status", {}) or {}).get("fc"),
+            "steering": getattr(agent, "_steering", None),
             "control": {k: link.get(k) for k in ("answering", "state", "ageMs", "lossPct")},
             "agentState": agent.state_line(),
             "agentMessage": agent.message,

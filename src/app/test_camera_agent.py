@@ -3018,6 +3018,71 @@ def test_closing_in_flight_keeps_the_key_and_a_restart_takes_the_controls_back(t
     assert sock2.sent[-1][0][3] == 1, "channels go"
 
 
+def _reopened_on_the_home_screen(tmp_path, armed):
+    """Closed in flight with the controls on, opened again: the real station starts on the home screen (no camera)."""
+    vault, clock = Vault(), [1000.0]
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    telemetry.telemetry = {"armed": True}
+    agent.close()
+    clock[0] += 20
+    again, shell2, sock2, telemetry2, actions2 = make(
+        tmp_path, armed=armed, auto=True, vault=vault, wall=lambda: clock[0]
+    )
+    again._devices = Obj(activeId="")
+    telemetry2.telemetry = {}  # nothing known yet about the arm state
+    peeks = []
+    again._fc_link.peek = peeks.append
+    again.start()
+    again._ensure_timer.stop()
+    again._state_timer.stop()
+    again._ensure()
+    return again, sock2, telemetry2, actions2, peeks
+
+
+def test_reopened_on_the_home_screen_the_failsafe_goes_on_until_the_flight_screen(tmp_path):
+    """Owner 2026-12-11: «головне, щоб failsafe продовжився, поки я не зайду в польотний екран» — the agent is taken
+    back with the controls' bit on but no frame; the drone known armed → resumeFlight; the frames only once that camera's
+    flight screen is shown."""
+    again, sock2, telemetry2, actions2, peeks = _reopened_on_the_home_screen(tmp_path, armed=True)
+    assert again.enabled and again.holding() and peeks == ["cam"], "taken back, frames held, arm state read"
+    request = [d for d, _ in sock2.sent if d[3] == 2][-1]
+    assert struct.unpack_from("<H", request, 11)[0] & 2, "the controls' bit stays on: the agent keeps its failsafe"
+    again._send()
+    assert not [d for d, _ in sock2.sent if d[3] == 1] and actions2.feeding is not True, "no control frame at home"
+    assert not again._send_timer.isActive()
+    told = []
+    again.resumeFlight.connect(told.append)
+    again._resume_look()
+    assert told == [], "arm state unknown: stays on the home screen"
+    again._status = {"switchable": True, "fc": {}}
+    telemetry2.telemetry = {"armed": True}
+    again._resume_look()
+    again._resume_look()
+    assert told == ["cam"], "armed: that camera's flight screen, once"
+    again._send()
+    assert not [d for d, _ in sock2.sent if d[3] == 1], "still no frame until the flight screen is shown"
+    again._devices.activeId = "cam"
+    again._active_changed()
+    assert not again.holding() and actions2.feeding is True and peeks[-1] == "" and again._send_timer.isActive()
+    again._send_timer.stop()
+    again._send()
+    assert [d for d, _ in sock2.sent if d[3] == 1], "the frames go once the flight screen is shown"
+
+
+def test_reopened_with_the_drone_on_the_ground_stays_home_and_switches_the_controls_off(tmp_path):
+    again, sock2, telemetry2, actions2, peeks = _reopened_on_the_home_screen(tmp_path, armed=False)
+    told = []
+    again.resumeFlight.connect(told.append)
+    again._status = {"switchable": True, "fc": {}}
+    telemetry2.telemetry = {"armed": False}
+    again._resume_look()
+    assert told == [] and not again.holding() and not again.enabled, "known disarmed: as «Вийти» on the ground"
+    assert peeks[-1] == "" and not again._send_timer.isActive(), "no frames start"
+
+
 def test_a_resume_nobody_answers_leaves_the_agent_alone(tmp_path):
     vault, clock = Vault(), [1000.0]
     agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
@@ -3455,3 +3520,41 @@ def test_presets_say_why_they_cannot_go_while_the_agent_is_stuck(tmp_path):
     runtime._say = lambda text, ok: said.append((text, ok))
     runtime._pending = "old"
     assert runtime._chosen(2, "Мінімум") and said == [(MESSAGES["stuck"], False)] and runtime._pending is None
+
+
+def test_a_flight_controller_found_after_the_status_agent_started_gets_its_port_while_the_arm_state_is_unknown(
+    tmp_path,
+):
+    """CI chaos 2026-12-11: the camera's scan was read after the status-only agent had started; its port went into a
+    fresh config only «on the known ground», and the arm state comes only through the agent with that port: no
+    telemetry ever. A status-only agent this station never gave the controls steers nothing: it is restarted."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    assert agent._fc_conf is None and "start-stop-daemon" in " ".join(shell.ran)
+    telemetry.telemetry = {}  # no flight controller data: the arm state is unknown
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"  # the scan now names the port
+    shell.ran.clear()
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran) and agent._fc_conf, "restarted with the port"
+    # Known armed: never (the port's open may hang the camera in flight); one that steered: never while it may fly.
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    telemetry.telemetry = {"armed": True}
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"
+    shell.ran.clear()
+    agent._ensure()
+    assert not any("start-stop-daemon" in c for c in shell.ran)
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    agent._note_steering(True)
+    telemetry.telemetry = {}
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"
+    shell.ran.clear()
+    agent._ensure()
+    assert not any("start-stop-daemon" in c for c in shell.ran)

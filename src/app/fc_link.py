@@ -713,6 +713,7 @@ class FcLinkRuntime(QObject):
         self._clock = clock
         self._store = self._load()
         self._active = False
+        self._peek = ""  # a camera read on the home screen only to learn the drone's arm state (station reopened)
         self._state = "idle"  # idle, searching, none, streaming, waiting
         self._generation = 0
         self._channel = None
@@ -777,7 +778,26 @@ class FcLinkRuntime(QObject):
             pass
 
     def _device(self):
-        return getattr(self._devices, "activeId", "") or ""
+        return getattr(self._devices, "activeId", "") or self._peek
+
+    def _peeking(self) -> bool:
+        return bool(self._peek) and not getattr(self._devices, "activeId", "")
+
+    def peek(self, device_id):
+        """The station opened again while its agent was steering a drone (owner 2026-12-11, «А»): the flight
+        controller's data are read on the home screen only to learn whether the drone is armed — its saved port only,
+        never a search (that listens on every port of a camera whose drone may be flying). "" ends it."""
+        device_id = str(device_id or "")
+        if device_id == self._peek:
+            return
+        self._peek = device_id
+        if getattr(self._devices, "activeId", ""):
+            return  # the flight screen has the data already
+        if device_id:
+            self._active = True
+            self._start()
+        else:
+            self.setActive(False)
 
     def _entry(self, device=None) -> dict:
         return dict(self._store.get(self._device() if device is None else device, {}))
@@ -1066,6 +1086,10 @@ class FcLinkRuntime(QObject):
             return
         link = self._link()
         stale = self._scan_stale(self._device())
+        if self._peeking():
+            stale = False  # only the saved port when peeking: never a search
+            if not link:
+                return
         if stale or not link:
             device = self._device()
             # Searching listens on every port: never while armed, and not more than once a minute.

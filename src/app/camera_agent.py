@@ -1021,6 +1021,9 @@ class ControlLoop:
 
 class CameraAgent(QObject):
     changed = Signal()
+    # The station opened again while its agent steered a drone that is ARMED (owner 2026-12-11, «А»): the flight screen
+    # of that camera is opened by itself (QML: connectDevice). Its id.
+    resumeFlight = Signal(str)
     _done = Signal(str, object)
 
     _encoder_out = Signal(str, object)  # (path, waiter) from any thread: sent on the station's own thread
@@ -1061,6 +1064,13 @@ class CameraAgent(QObject):
         self._adopt_tried = ""  # the camera a resume was tried for in this run (once) with Credential Manager's key
         self._adopt_read = ""  # … and with the key read from the camera itself (SESSION, over SSH)
         self._adopt_late = 0  # asks sent after ADOPT_S with no answer yet
+        # Reopened in flight (owner 2026-12-11): the camera whose agent this station left steering. Its agent is taken
+        # back on the home screen with the controls' bit on but NO frames sent («головне, щоб failsafe продовжився,
+        # поки я не зайду в польотний екран»): the drone stays in its failsafe until that camera's flight screen is
+        # shown, then the frames go again. Its arm state is read meanwhile (fc_link.peek): armed → resumeFlight.
+        self._resume = ""
+        self._hold_frames = False
+        self._resume_told = False
         # The camera whose agent may still steer the drone (the station gave it the controls) and whose key is lost (not
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
@@ -1184,12 +1194,15 @@ class CameraAgent(QObject):
 
     def start(self):
         """The station runs: keep the agent on the connected camera (status only until the controls come on)."""
+        if self._steering and not getattr(self._devices, "activeId", ""):
+            self._resume = str(self._stored_session().get("device") or "")
         self._ensure_timer.start()
         self._state_timer.start()
 
     def _state_look(self):
         """«Керування пультом: …» follows the radio and the flight controller also while no agent answers (nothing else
         tells the screen then)."""
+        self._resume_look()
         line = self.state_line()
         if line != self._state_seen:
             self._state_seen = line
@@ -1201,6 +1214,13 @@ class CameraAgent(QObject):
         if device == self._seen_active:
             return
         self._seen_active = device
+        if device and self._hold_frames:
+            if device == self._device:
+                self._release_frames()
+            else:
+                self._hold_frames = False  # another camera flown: this one's agent follows the usual rules
+                self._resume = ""
+                self._peek("")
         if not device or not self._ensure_timer.isActive():
             return
         self._next_try = 0.0
@@ -1210,8 +1230,50 @@ class CameraAgent(QObject):
         QTimer.singleShot(0, self._ensure)
 
     def _wanted(self) -> str:
-        """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen."""
-        return getattr(self._devices, "activeId", "") or self._watch
+        """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen, else the
+        one this station left steering (reopened in flight)."""
+        return getattr(self._devices, "activeId", "") or self._watch or self._resume
+
+    def holding(self) -> bool:
+        """The controls are on but no frames go: reopened, the flight screen of that camera not shown yet."""
+        return self._hold_frames and self._enabled
+
+    def _release_frames(self):
+        """That camera's flight screen is shown: the frames go again (the failsafe ends here)."""
+        if not self._hold_frames:
+            return
+        self._hold_frames = False
+        self._resume = ""
+        self._peek("")
+        if self._enabled and self._session:
+            feed = getattr(self._actions, "setFeeding", None)
+            if callable(feed):
+                feed(True)
+            self._send_timer.start()
+            self._message = ""
+            camera_journal.note(self._host, "агент: польотний екран відкрито, керування продовжено", "так")
+        self.changed.emit()
+
+    def _peek(self, device):
+        peek = getattr(self._fc_link, "peek", None)
+        if callable(peek):
+            peek(device)
+
+    def _resume_look(self):
+        """Reopened, the agent taken back on the home screen: the drone KNOWN armed → that camera's flight screen opens
+        by itself; known disarmed → the controls go off as at «Вийти» on the ground; unknown → home, failsafe goes on."""
+        if not self._hold_frames or not self._resume or getattr(self._devices, "activeId", ""):
+            return
+        armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        if armed is True and not self._resume_told and self._status:
+            self._resume_told = True
+            camera_journal.note(self._host, "агент: дрон заармлено — відкриваю польотний екран", "так")
+            self.resumeFlight.emit(self._resume)
+        elif armed is False:
+            self._hold_frames = False
+            self._resume = ""
+            self._peek("")
+            self._ask_status()  # no camera wanted now: the controls go off (on the known ground), the agent stays
 
     @Slot(str)
     def watchFor(self, device_id):
@@ -1701,6 +1763,10 @@ class CameraAgent(QObject):
         with self._ctl_lock:
             self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = ""
+        if self._hold_frames:
+            self._message = "Дрон у failsafe: керування продовжиться, щойно відкриється польотний екран цієї камери."
+            self.changed.emit()
+            return
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed):
             feed(True)
@@ -1925,9 +1991,14 @@ class CameraAgent(QObject):
                     # An older agent (no presets on the camera, owner «3 А»): our own build replaces it on the ground.
                     self._install(link, control=False, kill=True)
                     return
-                if link and link != self._fc_conf and not self._armed() and self._fc_may_retry():
+                armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+                unknown_idle = armed is None and not self._steering
+                if link and link != self._fc_conf and (not self._armed() or unknown_idle) and self._fc_may_retry():
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
-                    # fresh config, so its data come through the agent. Only on the ground.
+                    # fresh config, so its data come through the agent. On the known ground, or with the arm state
+                    # unknown when this agent never had the controls (status only: it steers nothing). CI chaos
+                    # 2026-12-11: «only on the known ground» was a dead end — with the camera's own scan the arm
+                    # state comes only through the agent that has the port. Known armed: left as it is.
                     self._install(link, control=False, kill=True)
                 return
             if self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S + RETRY_FAILED_S:
@@ -2110,6 +2181,7 @@ class CameraAgent(QObject):
             self._note_steering(False)
         self._enabled = False
         self._live = False
+        self._hold_frames = False
         self._session = False
         self._key = b""
         self._paths = {}
@@ -2166,8 +2238,10 @@ class CameraAgent(QObject):
         """The radio's channels as they are; nothing is sent without them (the agent's failsafe then). Runs in the
         control thread (ControlLoop): it never waits for the screen."""
         sock, host, key = self._sock, self._host, self._key
-        if sock is None or (self._reader and not self._claim):
-            return  # another station steers: none of this one's channels go out
+        if sock is None or self._hold_frames or (self._reader and not self._claim):
+            # reopened: no frame before that camera's flight screen is shown (the drone's failsafe goes on); another
+            # station steers: none of this one's channels go out
+            return
         channels = self._channels_now()
         if channels is None:
             return
@@ -2789,7 +2863,8 @@ class CameraAgent(QObject):
         return bool(
             self._session
             and self._sock is not None
-            and self._device == (getattr(self._devices, "activeId", "") or "")
+            # the flown camera, or (reopened, home screen) the one whose arm state is read before its flight screen
+            and self._device == (getattr(self._devices, "activeId", "") or self._resume)
             and st
             and time.monotonic() - self._status_at <= FC_FRESH_S
             and fc.get("configured")
@@ -3378,6 +3453,12 @@ class CameraAgent(QObject):
         self._read_timer.start()
         self._adopting_until = time.monotonic() + ADOPT_S
         self._adopt_late = 0
+        # Reopened on the home screen: the frames wait for this camera's flight screen (the failsafe goes on).
+        self._hold_frames = getattr(self._devices, "activeId", "") != device
+        if self._hold_frames:
+            self._resume = device
+            self._resume_told = False
+            self._peek(device)
         if record.get("control") != "0":  # an agent started without a port to steer (control=0) only reports
             self._control_on(live=True)
         self._ask_status()
@@ -3385,6 +3466,10 @@ class CameraAgent(QObject):
 
     def _adopt_failed(self):
         self._adopting_until = 0.0
+        if self._hold_frames:
+            self._hold_frames = False
+            self._resume = ""
+            self._peek("")
         camera_journal.note(self._host, "агент: станція повернулась, керування продовжити не вдалося", "ні")
         self._stop_sending()
         self._note_steering(True)  # still maybe steering: never killed while the drone may fly
