@@ -581,6 +581,24 @@ def test_a_pc_reachable_from_outside_never_overrides_where_the_camera_dialled_in
     assert h._hints["cam-1"] == "100.64.20.3:51848"
 
 
+def test_a_router_that_went_over_to_its_backup_line_lets_the_hub_point_at_the_camera_again(tmp_path):
+    """The router itself switched to its backup line (another provider, a Starlink): this PC's own addresses are the
+    same, only the public IPv4 the rendezvous sees changed. The open port of the old line says nothing then."""
+    server, clock = FakeMeet(), Clock()
+    open_port = lambda: {"state": "upnp", "ok": True, "endpoints": [f"{server.ip}:51847"]}  # noqa: E731
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: False, clock=clock, reach=open_port)
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    h._reach_done(open_port())
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848, "v6": ["2a0d:3341::5"]}, "100.64.20.3")
+    h.meetTick()
+    assert "cam-1" not in h._hints
+    server.ip = "100.70.1.2"  # the backup Starlink's carrier NAT
+    clock.now += meet.CAMERA_EVERY_S
+    h.meetTick()
+    assert "cam-1" in h._hints
+
+
 def test_pc_moved_while_a_look_runs_is_published_right_after_it(tmp_path):
     """Owner 2026-12-11 («максимально швидке з’єднання»): the PC moved while the rendezvous' thread was still busy
     with the last look (its publish may have gone out from the old network). The new place goes out right after it,

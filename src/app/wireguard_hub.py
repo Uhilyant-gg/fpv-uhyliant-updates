@@ -1531,7 +1531,14 @@ class WireGuardHub(QObject):
         Then the hub never points the peer at the camera's rendezvous address: that address (behind the drone's
         carrier NAT a dead port) written just after the camera came back overwrote the working one, and the tunnel
         stood until the camera's next keepalive (2026-12-11 bench, PC on a wired white IPv4: 18 s instead of 3)."""
-        return self._reach.get("state") in ("open", "public", "upnp") and self._reach_place == self._net_seen
+        if self._reach.get("state") not in ("open", "public", "upnp") or self._reach_place != self._net_seen:
+            return False
+        # the same public IPv4 as the rendezvous sees now: a router that went over to its backup line (another
+        # provider, a Starlink) keeps this PC's own addresses, only this changes
+        points = self._reach.get("endpoints") or []
+        checked = points[0].rsplit(":", 1)[0] if points and not points[0].startswith("[") else ""
+        seen = self._publisher.public_ip if self._publisher is not None else ""
+        return bool(checked) and checked == seen
 
     def _starting(self) -> bool:
         import meet as _meet
