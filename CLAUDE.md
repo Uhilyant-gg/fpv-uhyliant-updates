@@ -25,7 +25,17 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-11): RELEASED 2.1.16 (run 48777680799; «Тести 2.1.16» https://claude.ai/artifact/K27kr72qYd6THJUMLk44zh,
+- CURRENT STATE (2026-12-11, evening): RELEASED 2.1.17 (run 48824103470; «Тести 2.1.17»
+  https://claude.ai/artifact/B8NTn7sDPTv2TgJnmUtpVp, carries every unchecked item of 2.1.16 and earlier; PRs #576–#586):
+  reader station «Лише перегляд» (#581); no radio = grey «Керування пультом» (#580); exact ping clock (Windows 15.6 ms
+  tick made LAN ping jump 1↔16 ms and the agent switch LAN/WireGuard), the flight bar shows the network ping to the camera
+  (green <100 / amber <200 / red), the screen-delay estimate only in «Зв’язок», small latency tooltip (#582); ONE tile
+  «Захват цілі» with the zone settings + «Показувати зону при захваті» + frame colour, size slider only, no «Як із заводу»,
+  capture next to the reticle fixed (#585); presets «Скинути» with a question, IR-cut «Клацнути» removed (#584); handover
+  test crash cause fixed (#578: os._exit with live QML on PySide6 6.8.3); code cleanup 6/7/8 done (#576/#577/#579/#583).
+  Owner: «Чіткість відео» stays in the camera ⚙. Still waiting for the owner's results of any «Тести» page. NEXT 2.1.18.
+  Left from cleanup: Main.qml `dvrRuntime.onStatusChanged` listens for a signal nobody sends (owner to decide).
+- PREVIOUS STATE (2026-12-11): RELEASED 2.1.16 (run 48777680799; «Тести 2.1.16» https://claude.ai/artifact/K27kr72qYd6THJUMLk44zh,
   carries every unchecked item of 2.1.15/2.1.14; PRs #548–#574): reopened station with the drone armed → its flight
   screen opens by itself, the drone stays in failsafe (0 control frames) until that screen shows (owner «А» + «failsafe
   до польотного екрана»); group control handover (one pilot, «Передати», takeover after 10 s silence counted by the
