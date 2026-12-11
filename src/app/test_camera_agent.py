@@ -3574,3 +3574,48 @@ def test_a_flight_controller_found_after_the_status_agent_started_gets_its_port_
     shell.ran.clear()
     agent._ensure()
     assert not any("start-stop-daemon" in c for c in shell.ran)
+
+
+class RealAnswerSock(AnswerSock):
+    """A real UDP socket underneath: the agent's answer really arrives in it, as on the camera's LAN."""
+
+    def __init__(self):
+        super().__init__()
+        self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.rx.bind(("127.0.0.1", 0))
+        self.rx.setblocking(False)
+        self.tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def fileno(self):
+        return self.rx.fileno()
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        while self.answers:
+            self.tx.sendto(self.answers.pop(0), self.rx.getsockname())
+
+    def recvfrom(self, n):
+        data, _ = self.rx.recvfrom(n)
+        return data, "10.1.1.2"
+
+    def close(self):
+        self.rx.close()
+        self.tx.close()
+
+
+def test_the_ping_is_the_network_s_not_the_read_timer_s(tmp_path):
+    """«Тести 2.1.18» on the owner's drone: the bar said 12 / 15 / 21 ms for minutes while the camera answered a ping in
+    1 ms. The answers were read only on the 20-ms timer (≈16–31 ms on Windows), so its phase was added to the ping. The
+    answer is read the moment it arrives."""
+    agent, *_ = make(tmp_path)
+    sock = RealAnswerSock()
+    agent._socket_factory = lambda h: sock
+    agent.setEnabled(True)
+    agent._read_timer.stop()  # only the socket's own «data here» may read it
+    agent._ask_status()
+    end = time.perf_counter() + 0.5
+    while agent._rtt_ms is None and time.perf_counter() < end:
+        app.processEvents()
+    assert agent._rtt_ms is not None, "the answer is read without the timer"
+    assert agent._rtt_ms <= 5
+    agent._stop_sending()

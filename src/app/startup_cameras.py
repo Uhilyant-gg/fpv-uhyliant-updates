@@ -312,7 +312,12 @@ def build(rt):
 
     # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
     camera_guard = CameraGuard(
-        d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'), on_ground=not_armed
+        d,
+        connections,
+        dish_shell,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        on_ground=not_armed,
+        memory=ACCOUNT_DATA / 'camera-guard.json',
     )
     if not x.first_run_acceptance_smoke:
         camera_features.start()
