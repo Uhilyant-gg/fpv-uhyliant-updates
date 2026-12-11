@@ -247,6 +247,11 @@ def make_station(args):
             "holding": agent.holding(),
             "agentReport": bool(agent.report),
             "fcState": getattr(fc, "_state", ""),
+            # why the flight controller's data do not come (CI 2026-12-11: none in 150 s)
+            "fcLink": fc._link() if devices.activeId else {},
+            "agentFcConf": getattr(agent, "_fc_conf", None),
+            "agentFc": (getattr(agent, "_status", {}) or {}).get("fc"),
+            "steering": getattr(agent, "_steering", None),
             "control": {k: link.get(k) for k in ("answering", "state", "ageMs", "lossPct")},
             "agentState": agent.state_line(),
             "agentMessage": agent.message,

@@ -1991,9 +1991,14 @@ class CameraAgent(QObject):
                     # An older agent (no presets on the camera, owner «3 А»): our own build replaces it on the ground.
                     self._install(link, control=False, kill=True)
                     return
-                if link and link != self._fc_conf and not self._armed() and self._fc_may_retry():
+                armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+                unknown_idle = armed is None and not self._steering
+                if link and link != self._fc_conf and (not self._armed() or unknown_idle) and self._fc_may_retry():
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
-                    # fresh config, so its data come through the agent. Only on the ground.
+                    # fresh config, so its data come through the agent. On the known ground, or with the arm state
+                    # unknown when this agent never had the controls (status only: it steers nothing). CI chaos
+                    # 2026-12-11: «only on the known ground» was a dead end — with the camera's own scan the arm
+                    # state comes only through the agent that has the port. Known armed: left as it is.
                     self._install(link, control=False, kill=True)
                 return
             if self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S + RETRY_FAILED_S:

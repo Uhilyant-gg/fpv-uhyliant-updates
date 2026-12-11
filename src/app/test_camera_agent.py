@@ -3520,3 +3520,41 @@ def test_presets_say_why_they_cannot_go_while_the_agent_is_stuck(tmp_path):
     runtime._say = lambda text, ok: said.append((text, ok))
     runtime._pending = "old"
     assert runtime._chosen(2, "Мінімум") and said == [(MESSAGES["stuck"], False)] and runtime._pending is None
+
+
+def test_a_flight_controller_found_after_the_status_agent_started_gets_its_port_while_the_arm_state_is_unknown(
+    tmp_path,
+):
+    """CI chaos 2026-12-11: the camera's scan was read after the status-only agent had started; its port went into a
+    fresh config only «on the known ground», and the arm state comes only through the agent with that port: no
+    telemetry ever. A status-only agent this station never gave the controls steers nothing: it is restarted."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    assert agent._fc_conf is None and "start-stop-daemon" in " ".join(shell.ran)
+    telemetry.telemetry = {}  # no flight controller data: the arm state is unknown
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"  # the scan now names the port
+    shell.ran.clear()
+    agent._ensure()
+    assert any("start-stop-daemon" in c for c in shell.ran) and agent._fc_conf, "restarted with the port"
+    # Known armed: never (the port's open may hang the camera in flight); one that steered: never while it may fly.
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    telemetry.telemetry = {"armed": True}
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"
+    shell.ran.clear()
+    agent._ensure()
+    assert not any("start-stop-daemon" in c for c in shell.ran)
+    agent, shell, sock, telemetry, actions = make(tmp_path, protocol="")
+    agent._ensure()
+    agent._note_steering(True)
+    telemetry.telemetry = {}
+    agent._status = {"switchable": True, "fc": {}}
+    agent._status_at = time.monotonic()
+    agent._fc_link.protocol = "MAVLink"
+    shell.ran.clear()
+    agent._ensure()
+    assert not any("start-stop-daemon" in c for c in shell.ran)
