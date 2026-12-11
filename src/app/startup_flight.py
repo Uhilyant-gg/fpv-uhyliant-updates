@@ -110,6 +110,13 @@ def build(rt):
     link_doctor.changed.connect(feed_auto)
     from flight_log import BlackBoxRuntime
 
+    def control_state():
+        # The controls over IP: 'active' (on, answered), 'silent' (on, not answered), 'off'.
+        link = camera_agent.link
+        if not link.get('on'):
+            return 'off'
+        return (link.get('state') or 'silent') if link.get('answering') else 'silent'
+
     def flight_sample():
         # Once a second in flight: what the station sees, for the black box.
         device_id = d.activeId
@@ -131,6 +138,9 @@ def build(rt):
             'sound': rt.camera_audio.state,
             'windows': extra_windows.openCount,
             'autoReason': video_preset_runtime.autoReason,
+            # «Підсумок польоту»: how fast telemetry and the controls came back after each outage (flight_verdict).
+            'fcOk': fc_link.alive(),
+            'ctrl': control_state(),
         }
         if group.serverPingMs > 0:
             sample['serverPingMs'] = group.serverPingMs
@@ -213,9 +223,7 @@ def build(rt):
             'fps': link_monitor.fps,
             'lost': link_monitor.lost if link_monitor.watching else None,
             'held': link_monitor.held,
-            'ctrl': (link.get('state') or 'silent')
-            if link.get('on') and link.get('answering')
-            else ('silent' if link.get('on') else 'off'),
+            'ctrl': control_state(),
             'ctrlAgeMs': link.get('ageMs'),
             'ctrlLossPct': link.get('lossPct'),
             'agentRttMs': link.get('rttMs'),

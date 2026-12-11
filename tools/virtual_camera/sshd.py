@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import threading
+import time
 from pathlib import Path
 
 import logging
@@ -164,7 +165,21 @@ class SshServer:
             except OSError:
                 return
             self.camera.note_connect(peer)
+            if getattr(self.camera, "cut", False):
+                threading.Thread(target=self._silent, args=(client,), daemon=True).start()
+                continue
             threading.Thread(target=self._session, args=(client, peer), daemon=True).start()
+
+    def _silent(self, client):
+        """The link is cut (console «обрив»): the connection is never answered while it lasts, then closed."""
+        while getattr(self.camera, "cut", False):
+            time.sleep(0.2)
+        client.close()
+
+    def drop_sessions(self):
+        """The link was cut: the sessions open now die (the station's side times out or sees them closed)."""
+        for transport in list(self.transports):
+            transport.close()
 
     def _session(self, client, peer):
         transport = paramiko.Transport(client)

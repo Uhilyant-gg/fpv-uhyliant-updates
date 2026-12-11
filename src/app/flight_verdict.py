@@ -281,6 +281,105 @@ def _disturbed(samples: list[dict]) -> list[dict]:
     return [s for s in stretches if s["frozenMs"] >= DISTURBED_FROZEN_MS or s["hidden"] >= DISTURBED_HIDDEN]
 
 
+PARTS = (("video", "відео"), ("fc", "телеметрія"), ("control", "керування"))
+NOT_BACK = {"video": "не повернулось", "fc": "не повернулась", "control": "не повернулось"}
+
+
+def _down(sample: dict) -> dict:
+    """Which of the three were gone in this 1-s sample (None: not known in it)."""
+    fc = sample.get("fcOk")
+    ctrl = sample.get("ctrl")
+    return {
+        "video": bool(sample.get("lost")) if "lost" in sample else None,
+        "fc": (fc is False) if isinstance(fc, bool) else None,
+        # The controls switched off are no outage; on and not answered are.
+        "control": (ctrl == "silent") if ctrl in ("active", "silent") else None,
+    }
+
+
+def link_outages(samples: list[dict]) -> list[dict]:
+    """Owner 2026-12-11: every time the link went, how fast video, telemetry and control came back BY THEMSELVES.
+
+    An outage = consecutive seconds with any of the three gone (each counted only after it was first seen working: a
+    flight controller never seen, controls never on are no outage). Each: {start, seconds, back: {part: seconds after
+    the outage began it was there again, None = still gone at the end}}; a part never gone in it is left out."""
+    seen = {part: False for part, _ in PARTS}
+    out: list[dict] = []
+    current = None
+    for sample in samples:
+        t = _number(sample.get("t")) or 0.0
+        down = _down(sample)
+        gone = {part for part, _ in PARTS if down[part] and seen[part]}
+        for part, _ in PARTS:
+            if down[part] is False:
+                seen[part] = True
+        if not gone:
+            if current is not None:
+                for part in current["gone"]:
+                    current["back"].setdefault(part, round(t - current["start"], 1))
+                out.append(current)
+                current = None
+            continue
+        if current is None:
+            current = {"start": t, "gone": set(), "back": {}}
+        for part in list(current["gone"]):
+            if part not in gone:
+                current["back"].setdefault(part, round(t - current["start"], 1))
+        current["gone"] |= gone
+        current["last"] = t
+    if current is not None:
+        for part in current["gone"]:
+            if part not in current["back"]:
+                current["back"][part] = None
+        out.append(current)
+    for outage in out:
+        outage["end"] = outage.pop("last", outage["start"]) + 1
+        outage["seconds"] = round(outage["end"] - outage["start"], 1)
+        gone = outage.pop("gone")
+        outage["back"] = {part: outage["back"].get(part) for part, _ in PARTS if part in gone}
+    return out
+
+
+def _secs(value) -> str:
+    return f"{round(value):g} с" if value >= 10 else f"{round(value, 1):g} с".replace(".", ",")
+
+
+def recovery(samples: list[dict], started: str) -> dict:
+    """{text: «Зв’язок зникав 2 рази: повернувся за 3 с і 5 с», lines: one per outage with each part, outages}."""
+    outages = link_outages(samples)
+    if not outages:
+        return {"text": "", "lines": [], "outages": []}
+    whole = []
+    lines = []
+    for outage in outages:
+        back = outage["back"]
+        never = [name for part, name in PARTS if part in back and back[part] is None]
+        whole.append(None if never else max(v for v in back.values() if v is not None))
+        parts = ", ".join(
+            f"{name} — " + (NOT_BACK[part] if back[part] is None else "за " + _secs(back[part]))
+            for part, name in PARTS
+            if part in back
+        )
+        clock = _clock_at(started, outage["start"])
+        lines.append((f"{clock} — " if clock else "") + parts)
+    told = [("не повернувся" if w is None else _secs(w)) for w in whole[:6]]
+    said = told[0] if len(told) == 1 else ", ".join(told[:-1]) + " і " + told[-1]
+    if len(whole) > 6:
+        said += " …"
+    head = "Зв’язок зникав " + times_word(len(outages)) + ": "
+    if all(w is None for w in whole):
+        text = head + "не повернувся"
+    elif all(w is not None for w in whole):
+        text = head + "повернувся за " + said
+    else:
+        text = head + "повертався за " + said
+    return {
+        "text": text,
+        "lines": lines,
+        "outages": [{"start": o["start"], "seconds": o["seconds"], "back": o["back"]} for o in outages],
+    }
+
+
 def _pct(value: float) -> str:
     return f"{round(value, 1):g}".replace(".", ",") + " %"
 
@@ -405,6 +504,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         "videoNever": never,
         "outages": len(counted),
         "longestOutageS": max(counted) if counted else 0,
+        "recovery": recovery(samples, started),
     }
 
 

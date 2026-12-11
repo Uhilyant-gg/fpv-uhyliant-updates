@@ -243,3 +243,36 @@ def test_a_flight_without_any_video_is_its_whole_length_without_video():
     tiles = fv.tiles({"durationS": 152, "lostS": verdict["noVideoS"], "videoNever": True, "outages": 0})
     assert (tiles[1]["value"], tiles[1]["hint"]) == ("2 хв 32 с", "відео не було весь політ")
     assert fv.build(flight(), [], STARTED, 480)["videoNever"] is False
+
+
+def _link(t, lost=False, fc=True, ctrl="active"):
+    return {"t": t, "fps": 0 if lost else 30, "lost": lost, "fcOk": fc, "ctrl": ctrl}
+
+
+def test_every_outage_says_how_fast_video_telemetry_and_control_came_back():
+    # Owner 2026-12-11: «зв’язок зникав 2 рази: повернувся за 3 с і 5 с», from the black box's 1-s samples.
+    samples = [_link(t) for t in range(10)]
+    samples += [_link(t, lost=True, fc=False, ctrl="silent") for t in range(10, 13)] + [_link(13, fc=False)]
+    samples += [_link(t) for t in range(14, 30)]
+    samples += [_link(t, lost=True, ctrl="silent") for t in range(30, 35)] + [_link(t) for t in range(35, 40)]
+    back = fv.build(samples, [], STARTED, 40)["recovery"]
+    assert back["text"] == "Зв’язок зникав 2 рази: повернувся за 4 с і 5 с"
+    assert back["lines"] == [
+        "21:00 — відео — за 3 с, телеметрія — за 4 с, керування — за 3 с",
+        "21:00 — відео — за 5 с, керування — за 5 с",
+    ]
+
+
+def test_parts_never_seen_working_and_controls_off_are_no_outage():
+    # No flight controller found (fcOk never true), the controls never on: only the video counts.
+    samples = [{**_link(t, fc=False, ctrl="off")} for t in range(5)]
+    samples += [{**_link(t, lost=True, fc=False, ctrl="off")} for t in range(5, 7)]
+    samples += [{**_link(t, fc=False, ctrl="off")} for t in range(7, 12)]
+    back = fv.recovery(samples, STARTED)
+    assert back["outages"] == [{"start": 5, "seconds": 2, "back": {"video": 2}}]
+    # Gone until the end: «не повернувся», each part that stayed gone said so.
+    samples = [_link(t) for t in range(5)] + [_link(t, ctrl="silent") for t in range(5, 9)]
+    back = fv.recovery(samples, STARTED)
+    assert back["text"] == "Зв’язок зникав 1 раз: не повернувся"
+    assert back["lines"] == ["21:00 — керування — не повернулось"]
+    assert fv.recovery([_link(t) for t in range(30)], STARTED)["text"] == ""

@@ -53,6 +53,8 @@ HELP = """Команди:
   польотник швидкість 57600    швидкість польотника MAVLink на ttyS2 (на ttyS3 — тихий Betaflight на 57600)
   betaflight швидкість 115200  швидкість тихого Betaflight на ttyS3
   crsf увімк | вимк            вхід приймача CRSF того ж Betaflight на ttyS4 (420000): телеметрія + канали від агента
+  betaflight вимк | увімк      від’єднати / під’єднати тихий Betaflight (ttyS3 мовчить; скан при ввімкненні його не знайде)
+  обрив увімк | вимк           зв’язок зник в обидва боки: відео, керування й SSH (як мертвий радіоканал), потім повернувся
   betaflight карта TAER1234    карта каналів Betaflight (map): порядок, у якому він бере канали приймача
   команда <shell>              виконати команду на камері (як по SSH)
   ipv6 <адреса> | вимк         публічна IPv6-адреса камери (SSH і агент відповідають і там)
@@ -161,6 +163,11 @@ def command(camera, line: str) -> str:
             return "Швидкості: " + ", ".join(map(str, fakefc.SPEEDS))
         camera.betaflight.line.set_baud(baud)
         return f"Betaflight на ttyS3 тепер на {baud} (камера знайде його при наступному ввімкненні)."
+    if head in ("betaflight", "бетафлайт") and len(words) == 2 and words[1] in ("вимк", "off", "увімк", "on"):
+        camera.betaflight.plugged = words[1] in ("увімк", "on")
+        return "Betaflight на ttyS3 " + ("під’єднано." if camera.betaflight.plugged else "від’єднано: порт мовчить.")
+    if head in ("обрив", "cut") and len(words) > 1:
+        return camera.set_cut(words[1] not in ("вимк", "off"))
     if head in ("betaflight", "бетафлайт") and len(words) > 2 and words[1] in ("карта", "map"):
         from . import fakefc
 
