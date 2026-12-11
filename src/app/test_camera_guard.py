@@ -191,3 +191,25 @@ def test_notes_go_through_one_kept_session(monkeypatch):
     guard.tick()
     assert len(logins) == 2, "the broken session is dropped, the next note logs in again"
     guard.stop()
+
+
+def test_the_flown_camera_keeps_its_notes_on_the_home_screen():
+    # Owner's drone over Starlink 2026-12-11: the station on the home screen left no note, Uhiles' uhguard rebooted the
+    # disarmed camera after 180 s («no station for 187 s: reboot»).
+    shell = Shell()
+    devices = Devices()
+    guard = g.CameraGuard(devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False)
+    guard.tick()
+    shell.ran.clear()
+    devices.activeId = ""  # «Вийти»: the home screen
+    guard.tick()
+    assert len(shell.ran) == 1 and g.NOTE in shell.ran[0], "the camera flown last still gets its note"
+
+
+def test_a_camera_never_flown_gets_no_note_from_the_home_screen():
+    shell = Shell()
+    devices = Devices()
+    devices.activeId = ""
+    guard = g.CameraGuard(devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False)
+    guard.tick()
+    assert shell.ran == []

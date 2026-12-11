@@ -130,6 +130,37 @@ def test_relay_forwards_every_packet_and_counts_them():
     again.stop()
 
 
+def test_the_player_can_always_take_its_ports_while_the_relay_forwards(tmp_path):
+    """Owner's drone over Starlink 2026-12-11: the relay's sender took the player's port as Windows handed it out
+    (free_loopback_port had just let it go), FFmpeg failed every open of that flight. Now the sender never sits on the
+    player's RTP or RTCP port, and the player opens while the camera's packets already go through."""
+    import av
+
+    import push_video as pv
+
+    for _ in range(10):
+        listen, forward = free_udp_port(), pv.free_loopback_port()
+        relay = RtpRelay(listen, forward)
+        assert relay.start()
+        camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            for seq in range(3):
+                camera.sendto(packet(seq), ("127.0.0.1", listen))  # forwarded before the player listens
+            time.sleep(0.05)
+            sdp = tmp_path / "v.sdp"
+            sdp.write_text(pv.sdp_text(forward, "h265", 97))
+            try:
+                container = av.open(str(sdp), format="sdp", options={"protocol_whitelist": "file,rtp,udp"}, timeout=0.3)
+                container.close()
+            except av.error.InvalidDataError as error:
+                pytest.fail(f"the player could not take its port {forward}: {error}")
+            except av.error.ExitError:
+                pass  # nothing decodable came in time: the port itself was taken
+        finally:
+            camera.close()
+            relay.stop()
+
+
 def test_relay_that_cannot_take_the_port_says_so():
     port = free_udp_port()
     busy = RtpRelay(port, free_udp_port())  # another relay already holds the port

@@ -143,7 +143,11 @@ class CameraGuard(QObject):
         self._session_host = ""
 
     def _host(self):
-        device = getattr(self._devices, "activeId", "") or ""
+        # Back on the home screen the station still talks to the camera it flew (its agent 2×/s): the notes go on.
+        # Uhiles' uhguard reboots a disarmed camera 180 s after the last note (owner's drone over Starlink
+        # 2026-12-11: «no station for 187 s: reboot» 3 minutes after «Вийти»; the next «Почати політ» met a camera
+        # still starting). A camera never flown this run has no note on it and its guard does nothing.
+        device = getattr(self._devices, "activeId", "") or self._installed_on or ""
         return (self._connections.control_host(device) if device else ""), device
 
     def _run(self, work):
