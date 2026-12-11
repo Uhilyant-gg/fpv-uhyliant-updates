@@ -42,7 +42,7 @@ def test_every_tile_hint_names_its_key():
     side = text("StreamsSidebar.qml")
     for part in (
         '"Мапа (M). "',
-        '"Зона (Z).',
+        '"Захват цілі (T): "',
         '"Звук (S): "',
         '"OSD (O): "',
         '"Розставити OSD (P): "',
