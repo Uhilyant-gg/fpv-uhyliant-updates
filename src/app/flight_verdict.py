@@ -465,7 +465,12 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)
     for stretch in _disturbed(video_samples):
-        text = "канал не встигав, картинка зупинялась"
+        # No packet lost on the way (owner's drone 2026-12-11: 6 frames hidden, 0,08 s, 0 % loss): the link kept up,
+        # so it is not «канал не встигав»; a broken frame came from the camera or the PC.
+        if stretch["lossPct"] > 0:
+            text = "канал не встигав, картинка зупинялась"
+        else:
+            text = "картинка зупинялась, хоча втрат у мережі не було"
         group = groups.get(text)
         add(text, stretch["start"], _clock_at(started, stretch["start"]), LEVEL_WARN, stretch["frozenMs"] / 1000)
         groups[text]["lossPct"] = max((group or {}).get("lossPct", 0.0), stretch["lossPct"])

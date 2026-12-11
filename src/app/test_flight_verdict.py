@@ -99,6 +99,14 @@ def test_packet_loss_is_a_cause_only_when_the_picture_really_stopped():
     )
 
 
+def test_a_pause_with_no_packet_lost_is_not_blamed_on_the_link():
+    paused = flight(**{"47": {"lossPct": 0.0, "frozenMs": 78, "hiddenFrames": 6}})
+    verdict = fv.build(paused, [], STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert "канал не встигав" not in verdict["causes"][0]["text"]
+    assert "втрат у мережі не було" in verdict["causes"][0]["text"]
+
+
 def test_the_video_gone_after_landing_is_not_counted():
     landed = lost(flight(armed=False), 470, 10)
     assert fv.build(landed, [], STARTED, 480)["level"] == "ok"
