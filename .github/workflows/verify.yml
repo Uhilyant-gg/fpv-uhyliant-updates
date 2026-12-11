@@ -198,3 +198,6 @@ jobs:
       - name: Run pairing unit and real Credential Manager integration tests
         working-directory: src/app
         run: python -m pytest -v -p no:cacheprovider test_pairing.py test_windows_secret_store.py test_windows_secret_store_integration.py
+      - name: QML windows end cleanly on Windows (a crash at the process's exit shows only here and in a release)
+        working-directory: src/app
+        run: python -m pytest -v -p no:cacheprovider test_control_handover_qml.py test_dvr_compose_qml.py test_flight_popups_close_qml.py test_home_connection_qml.py test_remember_screen_qml.py test_window_clicks_stay_qml.py test_windows_never_overlap_qml.py
