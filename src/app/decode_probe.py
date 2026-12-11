@@ -11,13 +11,14 @@ The recording is built by tools/build_decode_probe.py and shipped as probe/decod
 
 from __future__ import annotations
 
-import json
 import socket
 import statistics
 import struct
 import threading
 import time
 from pathlib import Path
+
+from json_store import read_json_dict, write_json_atomic
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
@@ -127,7 +128,7 @@ class DecodeProbe(QObject):
 
     def _load(self):
         try:
-            data = json.loads(self._store.read_text(encoding="utf-8"))
+            data = read_json_dict(self._store)
             if data.get("version") == self._version and int(data.get("ms", 0)) > 0:
                 self._result = int(data["ms"])
         except (OSError, ValueError, TypeError, AttributeError):
@@ -234,8 +235,7 @@ class DecodeProbe(QObject):
         if ms:
             self._result = ms
             try:
-                self._store.parent.mkdir(parents=True, exist_ok=True)
-                self._store.write_text(json.dumps({"version": self._version, "ms": ms}), encoding="utf-8")
+                write_json_atomic(self._store, {"version": self._version, "ms": ms})
             except OSError:
                 pass
         self.changed.emit()

@@ -29,6 +29,7 @@ from PySide6.QtGui import QDesktopServices
 
 import flight_recorder
 import flight_verdict
+from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
@@ -177,12 +178,7 @@ def day_label(day, today) -> str:
     return f"{day.day} {MONTHS[day.month - 1]} {day.year}"
 
 
-def _read_json(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+_read_json = read_json_dict
 
 
 def list_flights(root: Path, today) -> list[dict]:
@@ -226,7 +222,7 @@ class FlightLog:
         self.samples: list[dict] = []
         self.events: list[dict] = []
         self.header = dict(header)
-        (self.folder / HEADER).write_text(json.dumps(self.header, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json_atomic(self.folder / HEADER, self.header, ensure_ascii=False, indent=1)
         self._seconds = open(self.folder / "seconds.jsonl", "a", encoding="utf-8")
         self._events = open(self.folder / "events.jsonl", "a", encoding="utf-8")
 
@@ -273,7 +269,7 @@ class FlightLog:
         summary["camera"] = self.header.get("camera", "")
         summary["cameraId"] = self.header.get("cameraId", "")  # «Втрачено» in the summary (owner, 2026-12-08)
         summary["folder"] = str(self.folder)
-        (self.folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json_atomic(self.folder / "summary.json", summary, ensure_ascii=False, indent=1)
         text = [f"Політ {self.header.get('started', '')} · {self.header.get('camera', '')}", ""] + summary_lines(
             summary
         )

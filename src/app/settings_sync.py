@@ -14,7 +14,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from json_store import read_json, write_json_atomic, write_text_atomic
+from json_store import read_json, read_json_dict, write_json_atomic, write_text_atomic
 
 PERSONAL = (
     'osd-presets.json',
@@ -71,10 +71,7 @@ class FileSet:
         return hashlib.sha256(json.dumps(files, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
     def _state(self):
-        try:
-            return json.loads(self.state_path.read_text(encoding='utf-8')).get(self.scope, {})
-        except (OSError, ValueError, AttributeError):
-            return {}
+        return read_json_dict(self.state_path).get(self.scope, {})
 
     def _remember(self, fp, at):
         data = read_json(self.state_path, {})
