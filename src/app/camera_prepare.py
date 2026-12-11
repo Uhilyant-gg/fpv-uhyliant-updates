@@ -308,7 +308,9 @@ class CameraPreparation(QObject):
             self._start(self._stamp, device_id, host)
             return
         # Our firmware: the hub's key and addresses on the camera (a hub set up later, its public address changed).
-        signature = self._wireguard.signature() if self._wireguard is not None and self._wireguard.ready() else ""
+        hub = self._wireguard
+        settled = hub is not None and hub.ready() and getattr(hub, "settled", lambda: True)()
+        signature = hub.signature() if settled else ""
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
@@ -659,13 +661,14 @@ class CameraPreparation(QObject):
         plain = wireguard_hub.plain_config(config)
         if (current or "").strip() == config.strip():
             return out
-        code, _ = session.run(wireguard_hub.set_command(config))
+        # Only the hub's addresses changed: written without a restart (the link the video goes over stays up).
+        code, _ = session.run(wireguard_hub.set_command(config, wireguard_hub.restart_needed(current, config)))
         if code != 0 and plain != config:
             # An older uhwg (before the rendezvous, our image < v0.2.4) refuses its keys: the plain config there.
             out["meet"] = False
             if (current or "").strip() == plain.strip():
                 return out
-            code, _ = session.run(wireguard_hub.set_command(plain))
+            code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
         return out if code == 0 else {"state": "failed"}
 
     def _wg_sync(self, device_id, host):
