@@ -50,6 +50,32 @@ def test_protocols_are_named_by_valid_packets_only():
     assert fl.identify(b"") is None
 
 
+def test_noise_and_a_stream_at_the_wrong_speed_are_never_crsf():
+    """e2e 11а (2026-12-11): a MAVLink port heard at the wrong speed is noise, and the old check (any 2 frames with a
+    matching one-byte CRC, no address) called ~7 % of 4 KB of noise «CRSF»."""
+    import random
+
+    for seed in range(300):
+        rnd = random.Random(seed)
+        noise = bytes(rnd.randrange(256) for _ in range(4096))
+        assert fl.identify(noise) is None, seed
+    # MAVLink 57600 read at 115200: each byte smeared into two; still nothing.
+    wrong = bytes(b for byte in mavlink_bytes() * 40 for b in (byte | 0x80, (byte >> 4) | 0xF0))
+    assert fl.identify(wrong) is None
+    # Two lucky frames inside noise are still noise.
+    battery = crsf_frame(0x08, b"\x00\x98\x00\x0c\x00\x00\x01\x4b")
+    assert not fl.crsf_stream(bytes(1000) + battery * 2 + bytes(1000))
+
+
+def test_a_real_crsf_stream_is_still_found_even_cut_mid_frame():
+    battery = crsf_frame(0x08, b"\x00\x98\x00\x0c\x00\x00\x01\x4b")
+    link = crsf_frame(0x14, bytes(10))
+    stream = (battery + link) * 30
+    assert fl.identify(stream[5:-3]) == {"protocol": "CRSF", "detail": ""}
+    radio = bytes((0xEA,)) + crsf_frame(0x16, bytes(22))[1:]  # a receiver's channels to the radio's address
+    assert fl.crsf_stream(radio * 5)
+
+
 def test_commands_take_only_checked_ports_and_speeds():
     command = fl.sample_command("/dev/ttyS2", 115200)
     assert "stty -F /dev/ttyS2 115200 raw" in command and fl.STOP_OLD in command

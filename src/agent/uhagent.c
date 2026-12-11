@@ -104,7 +104,7 @@
 
 #define VERSION 5
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
-#define METRICS_OWN 96  /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast) */
+#define METRICS_OWN 140 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
 #define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
@@ -608,6 +608,8 @@ static int metrics_ok = 0;
  * connection the encoder serves; real SSC30KQ 2026-12-09: the agent took 11 % of the CPU). */
 #define METRICS_RETRY_S 60
 static char metrics_text[METRICS_MAX + 1] = "";
+#define ROAM_LEVEL 1 /* finding the station again (see roam_tick): the line «uh_roam» */
+static uint32_t roam_hellos = 0, roam_follows = 0, follow_fails = 0;
 
 static void read_temp(void) {
     FILE *p = popen(temp_cmd, "r");
@@ -673,7 +675,7 @@ static int http_get(const char *host, int port, const char *path, char *buf, siz
     a.sin_family = AF_INET;
     a.sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, host, &a.sin_addr) == 1 && connect(s, (struct sockaddr *)&a, sizeof a) == 0) {
-        char req[ENC_PATH_MAX + 96];
+        char req[256];
         int len = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n", path);
         if (len > 0 && len < (int)sizeof req && write(s, req, (size_t)len) == len) {
             ssize_t n;
@@ -834,6 +836,10 @@ static void read_metrics(void) {
      * every frame; without the line it uses the encoder bridge). */
     if (zone_sock >= 0)
         used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_zone_fast %u %u\n", zone_fwd, zone_old);
+    /* «uh_roam <level> <video re-pointed> <hellos sent> <re-points refused>»: this agent calls the station when it is
+     * quiet and moves the video to it (value 12 of the status request); old stations skip the line. */
+    used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_roam %d %u %u %u\n", ROAM_LEVEL, roam_follows,
+                             roam_hellos, follow_fails);
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
     pthread_mutex_unlock(&health_lock);
@@ -2207,6 +2213,177 @@ static void vp_block(uint8_t *r) {
     pthread_mutex_unlock(&vp_lock);
 }
 
+/* ---- Finding the station again (owner 2026-12-11, «завжди відновлюватись», item 2) -------------------------------
+ * The agent remembers the last few addresses the station's SIGNED status requests came from (its LAN address, its
+ * WireGuard address, its IPv6 address: one per path, the oldest replaced). When none came for CALL_AFTER_MS, it calls
+ * the station on every one of them, once a second (every CALL_SLOW_MS after a minute), with a signed «hello» (type
+ * 0x86, below): the station hears the camera on whichever path still works, from whatever address the camera has
+ * now, and moves its requests there. Paths that are not in use get a hello every KEEP_EVERY_MS anyway, so a router's
+ * or Starlink's NAT keeps them open. A hello carries nothing that changes anything: the session key signs it, so only
+ * the station that holds the key believes it, and a copy played back later only says «I was alive».
+ *
+ * Video follows the station (value 12 of a status request: the station's video port; 0 or absent = never): Waybeam's
+ * one destination is re-pointed to udp://<the address that signed request came from>:<port> through its own API on
+ * the camera, at once, then a full frame is asked. The station sends the port only on requests that go the way the
+ * pilot chose for the video (LAN, WireGuard, IPv6), never on a probe of another path: the pilot's type never changes
+ * by itself (owner 2026-12-08). Only a request that passed the tag and the sequence check gets here: an unsigned or
+ * replayed packet never moves the video. Feature level ROAM_LEVEL in the line «uh_roam» (protocol stays v5: old
+ * stations and agents keep working with each other). */
+#define ROAM_PATHS 4
+#define CALL_AFTER_MS 2000
+#define CALL_EVERY_MS 1000
+#define CALL_SLOW_AFTER_MS 60000
+#define CALL_SLOW_MS 5000
+#define KEEP_EVERY_MS 10000
+#define FOLLOW_RETRY_MS 2000
+#define FOLLOW_MAX 80
+typedef struct {
+    struct sockaddr_storage a;
+    socklen_t len;
+    int64_t heard_ms;
+} roam_path;
+static roam_path roam[ROAM_PATHS];
+static int roam_n = 0;
+static int64_t roam_heard_ms = -1, roam_call_ms = -1, roam_keep_ms = -1;
+static uint32_t roam_hello_seq = 0;
+
+static int same_path(const struct sockaddr_storage *x, const struct sockaddr_storage *y) {
+    if (x->ss_family != y->ss_family) return 0;
+    if (x->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *a = (const void *)x, *b = (const void *)y;
+        return a->sin6_port == b->sin6_port && !memcmp(&a->sin6_addr, &b->sin6_addr, sizeof a->sin6_addr);
+    }
+    const struct sockaddr_in *a = (const void *)x, *b = (const void *)y;
+    return a->sin_port == b->sin_port && a->sin_addr.s_addr == b->sin_addr.s_addr;
+}
+
+static void roam_note(const struct sockaddr_storage *from, socklen_t len, int64_t now) {
+    int at = -1, oldest = 0;
+    for (int i = 0; i < roam_n; i++) {
+        if (same_path(&roam[i].a, from)) at = i;
+        if (roam[i].heard_ms < roam[oldest].heard_ms) oldest = i;
+    }
+    if (at < 0) at = roam_n < ROAM_PATHS ? roam_n++ : oldest;
+    memcpy(&roam[at].a, from, sizeof roam[at].a);
+    roam[at].len = len;
+    roam[at].heard_ms = now;
+    roam_heard_ms = now;
+}
+
+/* Hello (little endian): "UH" version 0x86 seq(u32, its own) uptime(u32 s) silent(u32 ms since the station's last
+ * signed request, 0xFFFFFFFF never) state(u8) control(u8), then the tag. */
+static void roam_hello(int sock, const roam_path *p, int64_t now) {
+    uint8_t r[18 + MAC_LEN], tag[32];
+    int64_t quiet = roam_heard_ms < 0 ? -1 : now - roam_heard_ms;
+    uint32_t q = quiet < 0 || quiet > 0xFFFFFFFELL ? 0xFFFFFFFFu : (uint32_t)quiet, up = uptime_s;
+    r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x86;
+    roam_hello_seq++;
+    memcpy(r + 4, &roam_hello_seq, 4);
+    memcpy(r + 8, &up, 4);
+    memcpy(r + 12, &q, 4);
+    r[16] = (uint8_t)state_at(now);
+    r[17] = (uint8_t)control;
+    hmac_sha256(r, 18, tag);
+    memcpy(r + 18, tag, MAC_LEN);
+    if (sendto(sock, r, sizeof r, MSG_DONTWAIT, (const struct sockaddr *)&p->a, p->len) == (ssize_t)sizeof r) roam_hellos++;
+}
+
+static void roam_tick(int sock, int64_t now) {
+    if (!have_key || !roam_n) return;
+    int64_t quiet = now - roam_heard_ms;
+    if (quiet >= CALL_AFTER_MS) {
+        int64_t every = quiet >= CALL_SLOW_AFTER_MS ? CALL_SLOW_MS : CALL_EVERY_MS;
+        if (roam_call_ms >= 0 && now - roam_call_ms < every) return;
+        roam_call_ms = now;
+        for (int i = 0; i < roam_n; i++) roam_hello(sock, &roam[i], now);
+        return;
+    }
+    roam_call_ms = -1;  /* the next silence calls at once */
+    if (roam_keep_ms >= 0 && now - roam_keep_ms < KEEP_EVERY_MS) return;
+    roam_keep_ms = now;
+    for (int i = 0; i < roam_n; i++)
+        if (now - roam[i].heard_ms >= KEEP_EVERY_MS) roam_hello(sock, &roam[i], now);  /* the paths not in use */
+}
+
+/* Video follows the station: Waybeam's destination set in a thread of its own (the 50 Hz loop and the encoder bridge
+ * never wait for it). follow_done = what Waybeam took last; a failure is tried again FOLLOW_RETRY_MS later. */
+static pthread_mutex_t follow_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t follow_cond = PTHREAD_COND_INITIALIZER;
+static char follow_want[FOLLOW_MAX] = "", follow_done[FOLLOW_MAX] = "";
+static int follow_busy = 0;
+static int64_t follow_fail_ms = -1;
+
+static void url_escape(const char *in, char *out, size_t cap) {
+    size_t o = 0;
+    for (; *in && o + 4 < cap; in++) {
+        unsigned char c = (unsigned char)*in;
+        if (isalnum(c) || c == '.' || c == '-') out[o++] = (char)c;
+        else o += (size_t)snprintf(out + o, cap - o, "%%%02X", c);
+    }
+    out[o] = 0;
+}
+
+static void *follow_loop(void *unused) {
+    (void)unused;
+    static char buf[2048];
+    for (;;) {
+        char want[FOLLOW_MAX], esc[3 * FOLLOW_MAX], path[4 * FOLLOW_MAX];
+        pthread_mutex_lock(&follow_lock);
+        while (!follow_busy) pthread_cond_wait(&follow_cond, &follow_lock);
+        memcpy(want, follow_want, sizeof want);
+        pthread_mutex_unlock(&follow_lock);
+        url_escape(want, esc, sizeof esc);
+        snprintf(path, sizeof path, "/api/v1/set?outgoing.server=%s&outgoing.enabled=true", esc);
+        char *body;
+        int status = http_get(enc_host, enc_port, path, buf, sizeof buf, 3000, &body);
+        int ok = status == 200 && (strstr(body, "\"ok\":true") || strstr(body, "\"ok\": true")) &&
+                 !strstr(body, "reinit_pending");
+        if (ok) http_get(enc_host, enc_port, "/request/idr", buf, sizeof buf, 2000, &body);
+        pthread_mutex_lock(&follow_lock);
+        if (ok) {
+            memcpy(follow_done, want, sizeof follow_done);
+            roam_follows++;
+            follow_fail_ms = -1;
+        } else {
+            follow_fails++;
+            follow_fail_ms = now_ms();
+        }
+        follow_busy = 0;
+        pthread_mutex_unlock(&follow_lock);
+    }
+    return NULL;
+}
+
+static void follow_request(const struct sockaddr_storage *from, int vport, int64_t now) {
+    if (!enc_host[0] || vport <= 0 || vport > 65535) return;
+    char ip[INET6_ADDRSTRLEN] = "", want[FOLLOW_MAX];
+    if (from->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *a = (const void *)from;
+        if (IN6_IS_ADDR_V4MAPPED(&a->sin6_addr)) {
+            inet_ntop(AF_INET, a->sin6_addr.s6_addr + 12, ip, sizeof ip);
+            snprintf(want, sizeof want, "udp://%s:%d", ip, vport);
+        } else {
+            if (IN6_IS_ADDR_LINKLOCAL(&a->sin6_addr)) return;  /* needs a scope Waybeam cannot be given */
+            inet_ntop(AF_INET6, &a->sin6_addr, ip, sizeof ip);
+            snprintf(want, sizeof want, "udp://[%s]:%d", ip, vport);
+        }
+    } else if (from->ss_family == AF_INET) {
+        inet_ntop(AF_INET, &((const struct sockaddr_in *)from)->sin_addr, ip, sizeof ip);
+        snprintf(want, sizeof want, "udp://%s:%d", ip, vport);
+    } else {
+        return;
+    }
+    if (!ip[0]) return;
+    pthread_mutex_lock(&follow_lock);
+    if (!follow_busy && strcmp(want, follow_done) &&
+        (follow_fail_ms < 0 || now - follow_fail_ms >= FOLLOW_RETRY_MS || strcmp(want, follow_want))) {
+        memcpy(follow_want, want, sizeof follow_want);
+        follow_busy = 1;
+        pthread_cond_signal(&follow_cond);
+    }
+    pthread_mutex_unlock(&follow_lock);
+}
+
 /* Type 6, the zone's target: values x y (0..10000 of the main picture) vx vy (int16, units a second) flags (bit 0:
  * forget the target), a sequence of its own. Sent to uh_zone at once, never waited for (MSG_DONTWAIT, loopback). */
 static void zone_forward(uint32_t seq, const uint8_t *v, int count) {
@@ -2248,6 +2425,8 @@ static void pilot_to(int s, const char *why) {
     pilot_changes++;
     /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
     slots[s].heard_ms = now_ms();
+    /* The old pilot's paths are not this one's: the hellos (signed with the pilot's key) go only where it was heard. */
+    roam_n = 0;
 }
 
 /* A station's key file in keys_dir: id=<hex>, key=<32 hex>, name=<text>; read once and deleted. A new id takes a free
@@ -2444,6 +2623,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             int h = b[9 + 22] | b[9 + 23] << 8;
             hold_ms = h > HOLD_MAX_MS ? HOLD_MAX_MS : h;
         }
+        roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
+        if (count >= 13) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
         fc_keep(sock, now);
     answer:;
         /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
@@ -3123,6 +3304,10 @@ int main(int argc, char **argv) {
         addr4.sin_addr.s_addr = htonl(INADDR_ANY);
         if (sock < 0 || bind(sock, (struct sockaddr *)&addr4, sizeof addr4) < 0) { perror("uhagent: udp"); return 3; }
     }
+    if (enc_host[0]) {
+        pthread_t follow;
+        pthread_create(&follow, NULL, follow_loop, NULL);
+    }
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     if (control) rc_open(now_ms());
     int64_t next = now_ms(), keys_next = 0;
@@ -3156,6 +3341,7 @@ int main(int argc, char **argv) {
         }
         now = now_ms();
         if (now >= keys_next) { keys_take(now); keys_next = now + 1000; }
+        roam_tick(sock, now);
         fec_tick(now);
         if (fc_watch(now) && now >= fc_next_ms) {
             fc_read(sock, now);
