@@ -3,7 +3,7 @@ import QtQuick.Controls
 
 // The flight bar's delay pulse (owner 2026-12-10, in place of the two strips): the last minute of the delay to the
 // screen as a line, one point a second, newest on the right, and the delay right now as a number beside it.
-//   colours — the chain's thresholds (link_watch.BANDS: green, amber over 150 ms, red over 300 ms);
+//   colours — the chain's thresholds (link_watch.BANDS: delay amber over 150 ms, red over 300; ping over 100 / 200);
 //   right now clearly above the minute's own normal (link_watch.spike) — the number and the last stretch lit at once;
 //   an outage (no video) — a red column, losses — an amber/red tick at the bottom.
 // The data are linkWatch.graph (link_watch.py), the same minute the «Зв’язок» window draws. Hover: that second's numbers.
@@ -12,6 +12,9 @@ Item {
  id: root
  objectName: "latencyPulse"
  property var graph: ({})
+ // Which line: "delay" (to the screen, an estimate) or "ping" (the network's round trip alone: the flight bar, owner
+ // 2026-12-11 «на верхній панелі тільки пінг мережі»).
+ property string series: "delay"
  // Narrow bar: the number only.
  property bool lineShown: true
  // Sizes (owner 2026-12-11 «збільш його розмір»): the flight bar gives the line ≈2× the first width and its full
@@ -21,7 +24,7 @@ Item {
  readonly property var lost: graph.lost || []
  readonly property var lossValues: (graph.loss || {}).values || []
  readonly property var lossLevels: (graph.loss || {}).levels || []
- readonly property var delay: graph.delay || ({})
+ readonly property var delay: graph[series] || ({})
  readonly property var delayValues: delay.values || []
  readonly property var delayLevels: delay.levels || []
  readonly property var bands: delay.bands || []
@@ -52,7 +55,7 @@ Item {
  function describe(i) {
   if (i < 0) return ""
   var parts = [times[i] || ""]
-  parts.push(delayValues[i] !== null && delayValues[i] !== undefined ? "до екрана ≈" + Math.round(Number(delayValues[i])) + " мс" : "затримка невідома")
+  parts.push(delayValues[i] !== null && delayValues[i] !== undefined ? (root.series === "ping" ? "пінг " : "до екрана ≈") + Math.round(Number(delayValues[i])) + " мс" : (root.series === "ping" ? "пінг невідомий" : "затримка невідома"))
   if (lost[i] === true) parts.push("відео немає (обрив)")
   else if (lossValues[i] !== null && lossValues[i] !== undefined) parts.push("втрати " + num(Number(lossValues[i])) + " %")
   return parts.join(" · ")

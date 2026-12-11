@@ -378,6 +378,7 @@ Rectangle {
    // The bar's full height (owner 2026-12-11 «збільш його розмір»); narrow bar: the number only, a little smaller.
    Layout.preferredWidth: implicitWidth; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
    graph: root.watchGraph
+   series: "ping"
    lineShown: !root.compact
    lineWidth: 180
    numberSize: root.compact ? 17 : 22

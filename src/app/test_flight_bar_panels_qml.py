@@ -134,7 +134,10 @@ Watch = make('Watch', {'graph': 'QVariantMap', 'worsening': bool, 'trendText': s
 props['linkWatch'] = Watch(graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
                                   'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad']},
                                   'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
-                                            'bands': [150.0, 300.0], 'normal': 145.0, 'spike': True}},
+                                            'bands': [150.0, 300.0], 'normal': 145.0, 'spike': True},
+                                  # The bar shows the network's ping alone (owner 2026-12-11), never the screen estimate.
+                                  'ping': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
+                                           'bands': [100.0, 200.0], 'normal': 145.0, 'spike': True}},
                            worsening=False, trendText='')
 for name, obj in props.items():
     ctx.setContextProperty(name, obj)
@@ -192,17 +195,17 @@ from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
 assert '12:00:03' in _desc and 'обрив' in _desc, _desc
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
-assert 'втрати 12 %' in _desc and 'до екрана ≈400 мс' in _desc, _desc
+assert 'втрати 12 %' in _desc and 'пінг 400 мс' in _desc, _desc
 # All three sit in the bar's one row: their x is in the same frame.
 from PySide6.QtQuick import QQuickItem
 _streams = bar.findChild(QQuickItem, 'flightBarStreams')  # as an item first: PySide keeps the first wrapper's type
 assert _streams.property('x') + _streams.property('width') <= pulse.property('x') < link.property('x'), 'right of the preset, before «Зв’язок»'
 # A jump above the minute's normal is lit even while still green; an outage right now says so.
 _g = props['linkWatch']._v['graph']
-props['linkWatch']._v['graph'] = dict(_g, lost=[False] * 4, delay=dict(_g['delay'], values=[50.0, 50.0, 50.0, 110.0], levels=['ok'] * 4, spike=True))
+props['linkWatch']._v['graph'] = dict(_g, lost=[False] * 4, delay=dict(_g['delay'], values=[999.0] * 4), ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, 110.0], levels=['ok'] * 4, spike=True))
 props['linkWatch'].changed.emit(); app.processEvents()
 assert now.property('level') == 'warn' and now.property('text') == '110 мс'
-props['linkWatch']._v['graph'] = dict(_g, lost=[False, False, False, True], delay=dict(_g['delay'], values=[50.0, 50.0, 50.0, None], spike=False))
+props['linkWatch']._v['graph'] = dict(_g, lost=[False, False, False, True], ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, None], spike=False))
 props['linkWatch'].changed.emit(); app.processEvents()
 assert now.property('text') == 'обрив' and now.property('level') == 'bad'
 props['linkWatch']._v['graph'] = _g

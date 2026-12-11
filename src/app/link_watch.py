@@ -23,7 +23,9 @@ import flight_recorder
 SAMPLE_S = 1.0  # one sample a second: the graph model changes ≤1×/s (≤10 Hz is the limit)
 KEEP = 60
 # The chain's thresholds (ConnectionCheck.qml): loss ≥3 % amber, ≥10 % red; delay to the screen >150 ms amber, >300 red.
-BANDS = {"loss": (3.0, 10.0), "delay": (150.0, 300.0), "jitter": (30.0, 60.0)}
+# «ping» = the network's round trip to the camera alone (owner 2026-12-11: «на верхній панелі тільки пінг мережі»):
+# >100 ms amber, >200 red (≈ the delay's 150/300 to the screen less this PC's share).
+BANDS = {"loss": (3.0, 10.0), "delay": (150.0, 300.0), "jitter": (30.0, 60.0), "ping": (100.0, 200.0)}
 # The trend: the last RECENT seconds against the first RECENT of a WINDOW-second stretch.
 WINDOW = 10
 RECENT = 4
@@ -143,15 +145,15 @@ class LinkWatch(QObject):
             self._timer.start()
 
     def _clear(self):
-        self._series = {k: [] for k in ("loss", "delay", "kbps", "jitter", "lost", "at")}
+        self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at")}
 
     # --- QML ---------------------------------------------------------------------------------------------------
     @Property("QVariantMap", notify=changed)
     def graph(self):
-        """{loss|delay|kbps: {values, levels, now, level, worseAt}, lost: [bool], at: [HH:MM:SS]} for the last 60 s."""
+        """{loss|delay|ping|kbps: {values, levels, now, level, worseAt}, lost: [bool], at: [HH:MM:SS]} for the last 60 s."""
         s = self._series
         out = {"lost": list(s["lost"]), "at": list(s["at"])}
-        for name in ("loss", "delay", "kbps"):
+        for name in ("loss", "delay", "ping", "kbps"):
             values = list(s[name])
             levels = [level_of(name, v) for v in values]
             now = next((v for v in reversed(values) if v is not None), None)
@@ -163,8 +165,9 @@ class LinkWatch(QObject):
                 "worseAt": worse_at(levels, s["at"]),
                 "bands": list(BANDS.get(name, ())),
             }
-        jump = spike(s["delay"])
-        out["delay"].update(normal=jump["normal"], spike=jump["spike"])
+        for name in ("delay", "ping"):
+            jump = spike(s[name])
+            out[name].update(normal=jump["normal"], spike=jump["spike"])
         return out
 
     @Property(bool, notify=changed)
@@ -180,6 +183,10 @@ class LinkWatch(QObject):
         split = getattr(self._doctor, "delaySplit", None) or {}
         if split.get("total") is not None:
             return float(split["total"])
+        return self._ping(device_id)
+
+    def _ping(self, device_id):
+        """The network's round trip to the active camera over the chosen link (ms), None when unknown."""
         kind = (self._connections.selected or {}).get(device_id, "") if device_id else ""
         entry = (self._connections.statuses or {}).get(device_id, {}).get(kind, {}) if kind else {}
         latency = entry.get("latencyMs") if entry.get("state") == "available" else None
@@ -206,6 +213,7 @@ class LinkWatch(QObject):
             "jitter": float(details.get("jitterMs") or 0) if stream else None,
             "kbps": float(details.get("kbps") or 0) if stream else None,
             "delay": None if lost else self._delay(device_id),
+            "ping": None if lost else self._ping(device_id),
             "lost": lost,
             "at": self._wall(),
         }
