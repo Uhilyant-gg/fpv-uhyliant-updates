@@ -26,8 +26,8 @@ class TurnServer:
     """RFC 5766 over UDP on 127.0.0.1, long-term credentials (401 first, then integrity), stale nonce once,
     permissions by IP, ChannelBind/ChannelData. One allocation per client address."""
 
-    def __init__(self, user="u", password="p", stale_once=False):
-        self.user, self.password = user, password
+    def __init__(self, user="u", credential="p", stale_once=False):
+        self.user, self.credential = user, credential
         self.realm, self.nonce = b"example.test", b"n1"
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("127.0.0.1", 0))
@@ -47,7 +47,9 @@ class TurnServer:
         self.sock.close()
 
     def _key(self):
-        return hashlib.md5(self.user.encode() + b":" + self.realm + b":" + self.password.encode()).digest()
+        return hashlib.md5(
+            self.user.encode() + b":" + self.realm + b":" + self.credential.encode(), usedforsecurity=False
+        ).digest()
 
     def _reply(self, kind, txid, attrs, client, signed=True):
         self.sock.sendto(hp.message(kind, attrs, txid, self._key() if signed else b""), client)
