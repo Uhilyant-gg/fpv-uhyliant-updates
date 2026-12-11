@@ -183,11 +183,14 @@ def _root(*args):
     return subprocess.run(prefix + list(args), capture_output=True, text=True)
 
 
-def judge(result: Result, log) -> Result:
+def passes(result: Result) -> bool:
     back = result.back
-    result.ok = bool(back) and all(v is not None and v <= result.limit_s for v in back.values())
-    if result.during:
-        result.ok = result.ok and all(v >= 0.9 for v in result.during.values())
+    ok = bool(back) and all(v is not None and v <= result.limit_s for v in back.values())
+    return ok and all(v >= 0.9 for v in result.during.values())
+
+
+def judge(result: Result, log) -> Result:
+    result.ok = passes(result)
     why = EXPECTED.get(result.key, "")
     mark = "✓" if result.ok else ("✗ очікувано" if why else "✗")
     text = f"  {mark} {result.line()}"
@@ -269,8 +272,9 @@ def settle(watch: Watch, station: Station, log, wait=60) -> bool:
 
 # --- the scenarios -----------------------------------------------------------------------------------------------
 def station_crash(t, key, title, down_s, home, limit_s):
-    """(a) The station's process killed in flight (a crash), started again after ``down_s``: as the real station starts
-    (home screen) or straight into the flight (what a station watchdog should do)."""
+    """(a) The station's process killed in flight (a crash or closed), opened again by the pilot after ``down_s`` (owner
+    2026-12-11: no automatic restart): it starts as the real station does, on the home screen (home=True); video,
+    telemetry and control must come back by themselves, no «Почати політ» click."""
     t.station.kill()
     time.sleep(down_s)
     t.station.start(home=home)
@@ -417,12 +421,10 @@ class Chaos:
 
 
 PLAN = (
-    ("a1", "станція впала в польоті на 20 с і запустилась як зазвичай (головний екран)",
-     lambda t: station_crash(t, "a1", "станція впала на 20 с, запуск як зазвичай", 20, True, 15)),
-    ("a2", "станція впала на 20 с і одразу повернулась у політ",
-     lambda t: station_crash(t, "a2", "станція впала на 20 с, одразу політ", 20, False, 10)),
-    ("a3", "станція впала на 200 с (довше за сторож камери, 180 с)",
-     lambda t: station_crash(t, "a3", "станція впала на 200 с, одразу політ", 200, False, 15)),
+    ("a1", "станцію закрили (впала) в польоті, пілот відкрив її знову через 20 с",
+     lambda t: station_crash(t, "a1", "станцію відкрили знову через 20 с", 20, True, 15)),
+    ("a2", "станцію відкрили знову через 200 с (довше за сторож камери, 180 с)",
+     lambda t: station_crash(t, "a2", "станцію відкрили знову через 200 с", 200, True, 15)),
     ("b1", "обрив зв’язку 10 с в обидва боки", lambda t: link_cut(t, "b1", "обрив 10 с", 10, 5)),
     ("b2", "обрив зв’язку 120 с в обидва боки", lambda t: link_cut(t, "b2", "обрив 120 с", 120, 10)),
     ("c", "ПК змінив адресу (перезавантаження Starlink / інша мережа)",
@@ -457,7 +459,7 @@ def run(host, log=print, only=None) -> tuple[bool, list[Result]]:
                     result = scenario(t)
                 except Exception as error:  # noqa: BLE001 - one broken scenario never hides the others
                     result = Result(key, title, 0, note=f"{type(error).__name__}: {error}")
-            if not result.ok:
+            if not passes(result):
                 result.note = (result.note + " " if result.note else "") + _why(t)
             t.results.append(judge(result, log))
     finally:

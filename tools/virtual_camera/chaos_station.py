@@ -142,7 +142,7 @@ def make_station(args):
             data, _ = sock.recvfrom(65536)
             for message in parser.parse_buffer(data) or []:
                 if message.get_type() == "HEARTBEAT" and message.autopilot != 8:  # not a GCS / the agent's own
-                    telemetry.telemetry = dict(telemetry.telemetry, armed=bool(message.base_mode & 128))
+                    telemetry.telemetry = dict(telemetry.telemetry, armed=bool(message.base_mode & 128), connected=True)
                     heard["fc"] = time.time()
 
     threading.Thread(target=mavlink_reader, name="mavlink-14550", daemon=True).start()
@@ -188,7 +188,9 @@ def make_station(args):
         connections,
         lambda h: shell(h),
         state / "fc-link.json",
-        may_probe=lambda: telemetry.telemetry.get("armed") is False,
+        # startup_cameras.not_armed: unknown while the flight controller talks = maybe armed
+        may_probe=lambda: telemetry.telemetry.get("armed") is False
+        or (telemetry.telemetry.get("armed") is None and telemetry.telemetry.get("connected") is not True),
     )
     agent = camera_agent.CameraAgent(
         devices,
@@ -212,6 +214,7 @@ def make_station(args):
 
     connections.start()
     agent.start()
+    fc.startSurvey()  # as the real station: finds each home-screen camera's flight controller by itself
     if not args.home:
         QTimer.singleShot(0, fly)
 
@@ -234,6 +237,8 @@ def make_station(args):
             "fcHeardAt": heard["fc"],
             "armed": telemetry.telemetry.get("armed"),
             "controlOn": bool(agent.enabled),
+            "agentReport": bool(agent.report),
+            "fcState": getattr(fc, "_state", ""),
             "control": {k: link.get(k) for k in ("answering", "state", "ageMs", "lossPct")},
             "agentState": agent.state_line(),
             "agentMessage": agent.message,

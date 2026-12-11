@@ -96,6 +96,31 @@ Popup {
                 }
             }
         }
+        // 3. Every time the link went: how fast video, telemetry and control came back by themselves (owner 2026-12-11).
+        Text {
+            objectName: "flightSummaryRecovery"
+            visible: text !== ""
+            text: (blackBox.lastVerdict.recovery || {}).text || ""
+            color: theme.text
+            font.pixelSize: 15
+            font.bold: true
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+        }
+        Repeater {
+            model: ((blackBox.lastVerdict.recovery || {}).lines || []).slice(0, 6)
+            delegate: Text {
+                required property var modelData
+                objectName: "flightSummaryRecoveryLine"
+                text: modelData
+                color: theme.textDim
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+            }
+        }
         // 2. What went wrong: one line per real cause, with its time.
         Text {
             visible: (blackBox.lastVerdict.causes || []).length > 0
