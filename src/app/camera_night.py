@@ -2,7 +2,7 @@
 
 The filter is a small shutter in front of the sensor: day = in (colour), night = out (black-and-white,
 sees infrared). When it sticks, the picture stays black-and-white in daylight. The camera's agent switches it
-with /night/on and /night/off; «клацнути» flips it a few times to knock it loose and ends in day mode.
+with /night/on and /night/off (the «Клацнути» button that flipped it a few times went, owner 2026-12-11).
 
 The filter alone does not make the picture black and white (Тести 2.1.3: «Ніч» clicked the filter, the picture stayed
 in colour): after it the ISP's colour-to-grey is switched through Uhiles' picture module (``/api/v1/picture?mono=on``,
@@ -14,12 +14,9 @@ comes here too (Main.qml → setNight). NOT verified on the real SSC30KQ (the fi
 from __future__ import annotations
 
 import threading
-import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-UNSTICK = (True, False, True, False)  # night, day, night, day
-UNSTICK_GAP_S = 0.6
 MONO = "/api/v1/picture?mono="  # Uhiles v0.2.13+: on / off; the answer is the picture module's status
 
 
@@ -30,14 +27,13 @@ class CameraNight(QObject):
     changed = Signal()
     _done = Signal(object, str, bool)
 
-    def __init__(self, devices, connections, call, picture=None, run_async=True, sleep=time.sleep):
+    def __init__(self, devices, connections, call, picture=None, run_async=True):
         super().__init__()
         self._devices = devices
         self._connections = connections
         self._call = call  # (host, path) -> {"state": ...}
         self._picture = picture  # (host, path) -> the encoder's JSON answer or None (camera_agent.encoder_json)
         self._run_async = run_async
-        self._sleep = sleep
         self._night = None  # None = not known yet
         self._busy = False
         self._message = ""
@@ -62,21 +58,13 @@ class CameraNight(QObject):
 
     @Slot(bool)
     def setNight(self, night):
-        self._run((bool(night),))
+        self._run(bool(night))
 
-    @Slot()
-    def unstick(self):
-        self._run(UNSTICK, unstick=True)
-
-    # The camera ⚙ («Налаштування камери», owner 2026-12-10: «День / Ніч / Клацнути» moved there from «Пульт»): that
+    # The camera ⚙ («Налаштування камери», owner 2026-12-10: «День / Ніч» moved there from «Пульт»): that
     # camera, not only the one flown (with none flown the agent follows the ⚙'s camera, cameraAgent.watchFor).
     @Slot(str, bool)
     def setNightFor(self, camera, night):
-        self._run((bool(night),), camera=str(camera or ""))
-
-    @Slot(str)
-    def unstickFor(self, camera):
-        self._run(UNSTICK, unstick=True, camera=str(camera or ""))
+        self._run(bool(night), camera=str(camera or ""))
 
     def _mono(self, host, night) -> str:
         """The ISP's colour-to-grey after the filter: "ok" (the camera says it is so now), "unsupported" (an image
@@ -94,10 +82,7 @@ class CameraNight(QObject):
         return "ok" if bool(answer["mono"].get("on")) == bool(night) else "failed"
 
     @staticmethod
-    def _text(night, mono, unstick=False) -> str:
-        if unstick:
-            text = "Шторку клацнуто кілька разів, камера в денному режимі"
-            return text + (", але колір камера не повернула" if mono == "failed" else "")
+    def _text(night, mono) -> str:
         if night:
             return {
                 "ok": "Ніч: шторку прибрано, картинка чорно-біла",
@@ -110,7 +95,7 @@ class CameraNight(QObject):
             "failed": "День: шторка на місці, але колір камера не повернула",
         }[mono]
 
-    def _run(self, steps, unstick=False, camera=""):
+    def _run(self, night, camera=""):
         if self._busy:
             return
         camera = camera or getattr(self._devices, "activeId", "") or ""
@@ -127,26 +112,19 @@ class CameraNight(QObject):
         self.changed.emit()
 
         def work():
-            last = None
-            ok = True
-            for i, night in enumerate(steps):
-                if i:
-                    self._sleep(UNSTICK_GAP_S)
-                try:
-                    result = self._call(host, "/night/on" if night else "/night/off")
-                except Exception:
-                    result = {"state": "failed"}
-                if result.get("state") != "applied":
-                    ok = False
-                    text_out = (
-                        "Камера ще не на прошивці Uhiles: шторку не перемкнути"
-                        if result.get("state") == "unsupported"
-                        else "Камера не перемкнула шторку"
-                    )
-                    self._done.emit(last, text_out, False)
-                    return
-                last = night
-            self._done.emit(last, self._text(last, self._mono(host, last), unstick), ok)
+            try:
+                result = self._call(host, "/night/on" if night else "/night/off")
+            except Exception:
+                result = {"state": "failed"}
+            if result.get("state") != "applied":
+                text_out = (
+                    "Камера ще не на прошивці Uhiles: шторку не перемкнути"
+                    if result.get("state") == "unsupported"
+                    else "Камера не перемкнула шторку"
+                )
+                self._done.emit(None, text_out, False)
+                return
+            self._done.emit(night, self._text(night, self._mono(host, night)), True)
 
         if self._run_async:
             threading.Thread(target=work, name="camera-night", daemon=True).start()

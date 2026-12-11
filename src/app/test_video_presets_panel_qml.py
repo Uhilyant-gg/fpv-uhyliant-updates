@@ -78,7 +78,7 @@ assert not all_named('videoPresetsNow0'), 'no «ЗАРАЗ» block any more (own
 assert all_named('videoPresetsAutoCard'), 'AUTO: a big card on top'
 assert all_named('videoPresetsAutoHead')[0].property('text') == 'Авто вимкнено'
 assert len(all_named('videoPresetQuality')) == 9 and len(all_named('videoPresetSmooth')) == 9, 'a bar each'
-assert all_named('videoPresetsMenu'), 'one ⚙ in the header'
+assert not all_named('videoPresetsMenu') and all_named('videoPresetsReset'), '«Скинути» in place of the ⚙ (owner 2026-12-11)'
 assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelaySlider')) == 1, 'AUTO: the limits as sliders'
 all_named('autoReaction_fast')[0].clicked.emit()
 app.processEvents()
@@ -141,6 +141,29 @@ assert runtime.slots[7]['name'] == 'Ніч' and runtime.slots[7]['size'] == '128
 assert runtime.slots[7]['fec'] == 'off', 'the choice is kept in the preset'
 assert not all_named('videoPresetEditor'), 'closed after saving'
 assert not sent, 'nothing sent to the camera from this window'
+
+# «Скинути» asks first (owner 2026-12-11): «Ні» keeps the edited preset, «Так» brings the station's 9 back.
+confirm = panel.findChild(QObject, 'videoPresetsResetConfirm')
+def in_confirm(name):
+    found = []
+    def walk(item):
+        if item.objectName() == name:
+            found.append(item)
+        for child in item.childItems():
+            walk(child)
+    walk(confirm.property('contentItem'))
+    return found[0]
+all_named('videoPresetsReset')[0].clicked.emit()
+app.processEvents()
+assert confirm.property('opened') or confirm.property('visible'), 'a question first'
+in_confirm('videoPresetsResetNo').clicked.emit()
+app.processEvents()
+assert runtime.slots[7]['name'] == 'Ніч' and not confirm.property('visible'), '«Ні» changes nothing'
+all_named('videoPresetsReset')[0].clicked.emit()
+app.processEvents()
+in_confirm('videoPresetsResetYes').clicked.emit()
+app.processEvents()
+assert runtime.slots[7]['name'] != 'Ніч', '«Так» = the standard presets'
 
 # The title and «Закрити» stand still while the presets scroll under them (owner 2.1.14).
 from PySide6.QtCore import QPointF

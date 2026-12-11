@@ -145,18 +145,31 @@ Item {
    HoverHint { delay: 300; text: "«Авто» — головний режим: камера сама підбирає бітрейт і кадри/с за каналом. Або один із 9 пресетів (клавіші 2…9, 0): кожен наступний — помітно чіткіша або плавніша картинка й ≈1,7 раза більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
   }
   Item { Layout.fillWidth: true }
+  // «Скинути» asks first, then the station's 9 presets come back (owner 2026-12-11: the ⚙ with one item went).
   Button {
-   id: presetsMore
-   objectName: "videoPresetsMenu"
-   flat: true; text: "⚙"; font.pixelSize: 16
-   onClicked: presetsMenu.open()
-   HoverHint { text: "Як із заводу та інше" }
-   Menu {
-    id: presetsMenu
-    // A click outside closes the list and does nothing else (owner 2.1.14).
+   id: presetsReset
+   objectName: "videoPresetsReset"
+   flat: true; text: "Скинути"
+   onClicked: resetConfirm.open()
+   HoverHint { text: "Повернути стандартні 9 пресетів" }
+   Popup {
+    id: resetConfirm
+    objectName: "videoPresetsResetConfirm"
+    // A click outside closes it and does nothing else.
     modal: true; dim: false
-    y: presetsMore.height
-    MenuItem { objectName: "videoPresetsRebuild"; text: "Як із заводу: стандартні 9 пресетів"; onTriggered: { root.editKey = ""; videoPresets.rebuildLadder() } }
+    y: presetsReset.height
+    x: presetsReset.width - width
+    padding: 12
+    background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 8 }
+    ColumnLayout {
+     spacing: 10
+     Text { text: "Повернути стандартні 9 пресетів?\nВаші зміни пресетів зникнуть."; color: root.fg; font.pixelSize: 13 }
+     RowLayout {
+      Layout.alignment: Qt.AlignRight
+      Button { objectName: "videoPresetsResetNo"; flat: true; text: "Ні"; onClicked: resetConfirm.close() }
+      Button { objectName: "videoPresetsResetYes"; highlighted: true; text: "Так"; onClicked: { resetConfirm.close(); root.editKey = ""; videoPresets.rebuildLadder() } }
+     }
+    }
    }
   }
   Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
