@@ -1,11 +1,12 @@
-"""Read the Starlink dish on the drone: state, latency, loss, obstructions, alerts and
-the last minutes of history, to tell the pilot why the link dropped.
+"""Read a Starlink dish: state, latency, loss, obstructions, alerts, its outages and power, its self-test and
+settings, and the clients of a Starlink router, to tell the pilot why the link dropped.
 
-The dish answers on its own network (192.168.100.1) next to the camera, so the
-station reaches it through the SSH connection to the camera (a forwarded TCP
-channel) and speaks gRPC-Web over plain HTTP. No extra libraries: the few
-protobuf messages needed are encoded and decoded here. Field numbers follow the
-public SpaceX.API.Device protos (device.proto, dish.proto).
+The dish answers on its own network (192.168.100.1). The one on the drone is reached through the SSH connection
+to the camera (a forwarded TCP channel), the one next to the PC straight from the PC (it answers there in bypass
+mode too). It speaks gRPC-Web over plain HTTP. No extra libraries: the few protobuf messages needed are encoded and
+decoded here. Field numbers follow the dish's own protos (its gRPC reflection, api_version 45, firmware 2026.11).
+
+Only reading requests are ever sent from here.
 """
 
 from __future__ import annotations
@@ -15,18 +16,88 @@ import struct
 
 DISH_HOST = "192.168.100.1"
 GRPC_WEB_PORT = 9201
+# A Starlink router (Gen 3, the Mini's built-in one) answers the same API on its own address.
+ROUTER_HOST = "192.168.1.1"
+ROUTER_GRPC_WEB_PORT = 9001
 PATH = "/SpaceX.API.Device.Device/Handle"
 
 # Request oneof → Response oneof
 GET_STATUS, DISH_GET_STATUS = 1004, 2004
 GET_HISTORY, DISH_GET_HISTORY = 1007, 2006
-# The dish's own position. Since May 2026 Starlink no longer answers it over the local API; the
-# station keeps asking now and then, so the map gets it again by itself if Starlink brings it back.
+# The dish's own position (firmware 2026.11 gives it again, ±0.3 m; between May and November 2026 it did not):
+# asked now and then, a backup GPS for the map.
 GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
+GET_DEVICE_INFO, DEVICE_INFO_ANSWER = 1008, 1004
+GET_DIAGNOSTICS, DISH_GET_DIAGNOSTICS = 6000, 6001
+WIFI_GET_CLIENTS = 3002
 # The sky map: which parts of the sky the dish sees clearly and which are blocked.
 GET_OBSTRUCTION_MAP = DISH_GET_OBSTRUCTION_MAP = 2008
 
-STATE_TEXT = {0: "стан невідомий", 1: "на зв’язку", 2: "шукає супутник", 3: "завантажується"}
+STATE_TEXT = {
+    0: "стан невідомий",
+    1: "на зв’язку",
+    2: "шукає супутник",
+    3: "завантажується",
+    4: "обрив",
+    5: "немає обслуговування",
+}
+# Firmware 2026.11 dropped the state field (1006 is reserved now): the state is told from what the dish still sends.
+# DishOutage.Cause → what the pilot reads.
+OUTAGE_TEXT = {
+    0: "невідома причина",
+    1: "антена завантажується",
+    2: "антена складена",
+    3: "антена вимкнулась від перегріву",
+    4: "немає супутника в розкладі",
+    5: "немає супутників",
+    6: "перешкода в небі",
+    7: "немає прийому від супутника",
+    8: "мережа Starlink не відповідає",
+    9: "рухаються двигуни антени",
+    10: "перевірка кабелю",
+    11: "антена спить (енергозбереження)",
+    13: "антена шукає небо",
+    14: "передавач вимкнено («тиша в ефірі»)",
+}
+# The flight bar's few words (owner 2026-12-09: «Starlink: <це>» ≤ 26 characters).
+OUTAGE_SHORT = {
+    0: "обрив",
+    2: "складена",
+    3: "перегрів",
+    6: "перешкода в небі",
+    7: "немає прийому",
+    8: "мережа мовчить",
+    9: "рухаються двигуни",
+    10: "тест кабелю",
+    11: "спить",
+    14: "тиша в ефірі",
+}
+OUTAGE_STATE = {1: 3, 4: 2, 5: 2, 13: 2}  # these causes are the old states; any other is «обрив: …»
+DISABLEMENT_TEXT = {
+    2: "немає активного акаунта",
+    3: "задалеко від адреси обслуговування",
+    4: "антена в океані",
+    6: "країну заблоковано",
+    7: "вичерпано трафік",
+    8: "комірку вимкнено",
+    10: "роумінг обмежено",
+    11: "невідоме місце",
+    12: "акаунт вимкнено",
+    13: "застаріла прошивка",
+    14: "надто швидкий рух для тарифу",
+    15: "обмеження над авіацією",
+    16: "заблокована зона",
+    17: "поза домашнім регіоном",
+}
+RATE_LIMIT_TEXT = {
+    2: "обмеження тарифу",
+    3: "обмеження користувача",
+    5: "перевищено трафік",
+    6: "низька швидкість тарифу",
+}
+READY_PARTS = (2, 3, 4, 5, 6)  # DishReadyStates: scp, l1l2, xphy, aap, rf (cady is false on a working dish)
+# Outage times in the dish's outage list are GPS time; its event log is Unix time.
+GPS_UNIX_OFFSET_S = 315964800 - 18
 SOFTWARE_UPDATE_TEXT = {
     0: "стан невідомий",
     1: "немає оновлення",
@@ -45,6 +116,21 @@ ALERT_TEXT = {
     4: "антена в незвичному місці",
     5: "антена нахилена",
     6: "повільне підключення кабелю",
+    10: "блок живлення перегрітий, швидкість знижена",
+    16: "слабкий струм двигунів",
+    17: "сигнал слабший, ніж мав би бути",
+    18: "кабель працює лише на 100 Мбіт/с",
+    20: "вода в антені",
+    21: "вода в роутері",
+    22: "повільний порт роутера",
+    23: "немає зв’язку по кабелю Ethernet",
+}
+# Facts, not problems: told in the Starlink window only.
+NOTE_TEXT = {
+    8: "чекає встановлення оновлення",
+    9: "гріється (танення снігу)",
+    11: "енергозбереження: антена простоює",
+    19: "мапу неба скинуто",
 }
 # The flight bar's one line (owner 2026-12-09: «скороти опис, тільки конкретика»): «Starlink: <це>» ≤ 26 characters.
 ALERT_SHORT = {
@@ -54,6 +140,14 @@ ALERT_SHORT = {
     4: "незвичне місце",
     5: "нахилена",
     6: "повільний кабель",
+    10: "блок живлення гарячий",
+    16: "слабкі двигуни",
+    17: "сигнал слабший",
+    18: "кабель 100 Мбіт/с",
+    20: "вода в антені",
+    21: "вода в роутері",
+    22: "повільний порт",
+    23: "немає кабелю",
 }
 
 
@@ -175,10 +269,10 @@ def unframe(body: bytes) -> bytes:
     raise ValueError("no data frame")
 
 
-def http_request(message: bytes) -> bytes:
+def http_request(message: bytes, host: str = DISH_HOST, port: int = GRPC_WEB_PORT) -> bytes:
     body = frame(message)
     head = (
-        f"POST {PATH} HTTP/1.1\r\nHost: {DISH_HOST}:{GRPC_WEB_PORT}\r\n"
+        f"POST {PATH} HTTP/1.1\r\nHost: {host}:{port}\r\n"
         "Content-Type: application/grpc-web+proto\r\nX-Grpc-Web: 1\r\nAccept: application/grpc-web+proto\r\n"
         f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
     )
@@ -202,12 +296,12 @@ def http_body(raw: bytes) -> bytes:
     return body
 
 
-def call(open_channel, field: int, answer: int, timeout=4.0) -> dict:
-    """Ask the dish through a channel opened to it; the decoded answer message."""
-    channel = open_channel(DISH_HOST, GRPC_WEB_PORT)
+def call(open_channel, field: int, answer: int, timeout=4.0, host=DISH_HOST, port=GRPC_WEB_PORT) -> dict:
+    """Ask the dish (or a router: ``host``/``port``) through a channel opened to it; the decoded answer message."""
+    channel = open_channel(host, port)
     try:
         channel.settimeout(timeout)
-        channel.sendall(http_request(request(field)))
+        channel.sendall(http_request(request(field), host, port))
         raw = bytearray()
         while True:
             chunk = channel.recv(65536)
@@ -301,6 +395,82 @@ def dish_attitude(w: float, x: float, y: float, z: float) -> dict | None:
 ATTITUDE_TEXT = {0: "скидається", 1: "уточнює", 2: "впевнена", 3: "збій", 4: "недійсне"}
 
 
+def _text(fields, number) -> str:
+    raw = fields.get(number)
+    return raw[-1].decode("utf-8", "replace") if raw and isinstance(raw[-1], bytes) else ""
+
+
+def dish_state(message: dict) -> dict:
+    """{state, stateText, outageCause (-1 none), outageText}.
+
+    An older firmware sends the state itself (field 1006). Firmware 2026.11 does not: then a current outage (1014,
+    present only while it lasts) tells its cause, a disabled service its reason, a dish whose radio parts are not
+    ready yet is still starting, a dish whose every ping is lost is cut off, and any other dish is on the link."""
+    outage = _message(message, 1014) if message.get(1014) else None
+    cause = _int(outage, 1, 0) if outage is not None else -1
+    out = {"outageCause": cause, "outageText": OUTAGE_TEXT.get(cause, OUTAGE_TEXT[0]) if cause >= 0 else ""}
+    if message.get(1006):
+        state = _int(message, 1006, 0)
+        text = STATE_TEXT.get(state, STATE_TEXT[0])
+        return {**out, "state": state, "stateText": text, "stateShort": text, "stateDerived": False}
+    if outage is not None:
+        state = OUTAGE_STATE.get(cause, 4)
+        text = STATE_TEXT[state] if state != 4 else "обрив: " + out["outageText"]
+        short = STATE_TEXT[state] if state != 4 else OUTAGE_SHORT.get(cause, OUTAGE_SHORT[0])
+        return {**out, "state": state, "stateText": text, "stateShort": short, "stateDerived": True}
+    disabled = _int(message, 1024, 0)
+    if disabled not in (0, 1):
+        text = STATE_TEXT[5] + ": " + DISABLEMENT_TEXT.get(disabled, "причину не сказано")
+        return {**out, "state": 5, "stateText": text, "stateShort": STATE_TEXT[5], "stateDerived": True}
+    ready = _message(message, 1019) if message.get(1019) else None
+    if ready is not None and not all(_int(ready, n, 0) for n in READY_PARTS):
+        return {**out, "state": 3, "stateText": STATE_TEXT[3], "stateShort": STATE_TEXT[3], "stateDerived": True}
+    if message.get(1003) and _float(message, 1003, 0.0) >= 0.99:
+        text = "обрив: " + OUTAGE_TEXT[8]
+        out["outageText"] = OUTAGE_TEXT[8]
+        return {**out, "state": 4, "stateText": text, "stateShort": OUTAGE_SHORT[8], "stateDerived": True}
+    if ready is None and not message.get(1003) and not message.get(1009):
+        # nothing to tell it from
+        return {**out, "state": 0, "stateText": STATE_TEXT[0], "stateShort": STATE_TEXT[0], "stateDerived": True}
+    return {**out, "state": 1, "stateText": STATE_TEXT[1], "stateShort": STATE_TEXT[1], "stateDerived": True}
+
+
+def config(message: dict) -> dict:
+    """The dish's own settings (DishConfig, sent inside its status), to show only."""
+    if not message:
+        return {}
+    snow = {0: "авто", 1: "завжди", 2: "вимкнено"}.get(_int(message, 1, 0), "авто")
+    start, length = _int(message, 4, 0), _int(message, 5, 0)
+    return {
+        "snowMelt": snow,
+        "updateHour": _int(message, 9, 0),
+        "updateDeferral": bool(_int(message, 7, 0)),
+        "powerSave": bool(_int(message, 6, 0)),
+        "powerSaveFrom": f"{start // 60 % 24:02d}:{start % 60:02d}",
+        "powerSaveMinutes": length,
+        "autoOffNoPower": bool(_int(message, 10, 0)),
+        "autoOffNoPowerS": _int(message, 12, 0),
+        "autoOffNoSats": bool(_int(message, 11, 0)),
+        "autoOffNoSatsS": _int(message, 13, 0),
+        "levelDish": bool(_int(message, 3, 0)),
+        "locationLocal": _int(message, 2, 0) == 1,
+    }
+
+
+def device_info(info: dict) -> dict:
+    """Model, firmware, boots (DeviceInfo). ``dishKey`` only tells two readings of one dish apart (never shown)."""
+    import hashlib
+
+    ident = _text(info, 1)
+    return {
+        "hardware": _text(info, 2),
+        "software": _text(info, 3),
+        "country": _text(info, 4),
+        "bootcount": _int(info, 8, 0),
+        "dishKey": hashlib.sha256(ident.encode()).hexdigest()[:12] if ident else "",
+    }
+
+
 def status(message: dict) -> dict:
     gps = _message(message, 1015) if message.get(1015) else None
     alignment = _message(message, 1027)
@@ -317,15 +487,16 @@ def status(message: dict) -> dict:
     update_state = _int(update, 1, _int(message, 1021, 0))
     progress = max(0.0, min(1.0, _float(update, 2, 0.0)))
     requires_reboot = bool(_int(update, 3, 0)) or bool(_int(message, 1030, 0)) or update_state == 6
+    limits = [RATE_LIMIT_TEXT[_int(message, n, 0)] for n in (1044, 1045) if _int(message, n, 0) in RATE_LIMIT_TEXT]
     return {
+        **dish_state(message),
+        **device_info(info),
         "softwareUpdateState": update_state,
         "softwareUpdateText": SOFTWARE_UPDATE_TEXT.get(update_state, "стан невідомий"),
         "softwareUpdateProgress": round(progress * 100),
         "updateRequiresReboot": requires_reboot,
         "rebootScheduledUtc": _int(update, 4, 0),
         "secondsUntilRebootPossible": _int(message, 1031, 0),
-        "state": _int(message, 1006, 0),
-        "stateText": STATE_TEXT.get(_int(message, 1006, 0), "стан невідомий"),
         "latencyMs": round(_float(message, 1009, 0.0)),
         "dropPct": round(100 * _float(message, 1003, 0.0), 1),
         "downMbps": round(_float(message, 1007, 0.0) / 1e6, 1),
@@ -334,8 +505,10 @@ def status(message: dict) -> dict:
         "currentlyObstructed": bool(_int(obstruction, 5, 0)),
         "alerts": [ALERT_TEXT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
         "alertsShort": [ALERT_SHORT[n] for n in sorted(ALERT_TEXT) if _int(alerts, n, 0)],
+        "notes": [NOTE_TEXT[n] for n in sorted(NOTE_TEXT) if _int(alerts, n, 0)],
+        "speedLimited": limits[0] if limits else "",
         "uptimeS": _int(device, 1, 0),
-        "software": (info.get(3) or [b""])[-1].decode("utf-8", "replace") if info.get(3) else "",
+        "config": config(_message(message, 2000)),
         # Signal: whether the dish hears the satellites above the noise, and whether it is low for long.
         "snrAboveNoise": bool(_int(message, 1018, 0)),
         "snrPersistentlyLow": bool(_int(message, 1022, 0)),
@@ -358,6 +531,78 @@ def status(message: dict) -> dict:
     }
 
 
+SELF_TEST_CODE_TEXT = {
+    0: "загальна",
+    1: "запуск",
+    2: "живлення процесора",
+    3: "антенна решітка",
+    4: "антенна решітка",
+    5: "антенна решітка",
+    6: "температура решітки",
+    7: "температура решітки",
+    8: "температура решітки",
+    9: "температура решітки",
+    10: "Ethernet",
+    11: "потужність передавача",
+    12: "підсилювачі",
+    13: "живлення",
+    14: "GPS",
+    15: "датчик положення",
+    16: "радіоканал",
+    17: "захищений процесор",
+    18: "температура",
+    19: "датчики напруги",
+    20: "периферія",
+}
+
+
+def diagnostics(message: dict) -> dict:
+    """The dish's own self-test: {selfTest passed|failed|"", selfTestText}."""
+    result = _int(message, 7, 0)
+    codes = []
+    for raw in message.get(11, []):
+        values = [raw] if isinstance(raw, int) else []
+        if isinstance(raw, bytes):
+            i = 0
+            while i < len(raw):
+                value, i = _read_varint(raw, i)
+                values.append(value)
+        for value in values:
+            text = SELF_TEST_CODE_TEXT.get(value, f"код {value}")
+            if text not in codes:
+                codes.append(text)
+    if result == 1:
+        return {"selfTest": "passed", "selfTestText": "пройдена"}
+    if result == 2:
+        return {"selfTest": "failed", "selfTestText": "помилка" + (": " + ", ".join(codes) if codes else "")}
+    return {"selfTest": "", "selfTestText": ""}
+
+
+CLIENT_VIA = {1: "кабель", 2: "Wi‑Fi 2,4 ГГц", 3: "Wi‑Fi 5 ГГц", 4: "Wi‑Fi 5 ГГц"}
+
+
+def router_clients(message: dict) -> list[dict]:
+    """Who is connected to a Starlink router: [{name, ip, via, signalDbm, minutes}] (the router itself left out)."""
+    out = []
+    for raw in message.get(1, []):
+        if not isinstance(raw, bytes):
+            continue
+        client = decode(raw)
+        if _int(client, 14, 0) == 3:  # CONTROLLER: the router itself
+            continue
+        signal = _float(client, 4)
+        out.append(
+            {
+                "name": _text(client, 31) or _text(client, 1) or _text(client, 3) or "без назви",
+                "ip": _text(client, 3),
+                "via": CLIENT_VIA.get(_int(client, 9, 0), ""),
+                "signalDbm": None if signal is None or not signal else round(signal),
+                "minutes": _int(client, 7, 0) // 60,
+            }
+        )
+    return sorted(out, key=lambda c: c["name"].lower())
+
+
 def obstruction_map(message: dict) -> dict:
     """The sky above the dish as a square grid (the zenith in the middle, the horizon at the circle's edge).
 
@@ -373,8 +618,97 @@ def obstruction_map(message: dict) -> dict:
     return {"rows": rows, "cols": cols, "snr": cells, "frame": _int(message, 6, 0)}
 
 
-def history(message: dict) -> dict:
-    """The dish keeps per-second rings; ``current`` is the total count written."""
+# The dish's event log (firmware 2026.11): EventReason → (kind, text). Outages, long stretches of lost packets, the
+# signal, the cable and the router's own troubles; reasons not listed (Wi-Fi clients, mesh) are not the link's.
+EVENT_TEXT = {
+    1: ("outage", OUTAGE_TEXT[0]),
+    2: ("outage", OUTAGE_TEXT[1]),
+    3: ("outage", OUTAGE_TEXT[2]),
+    4: ("outage", OUTAGE_TEXT[3]),
+    5: ("outage", OUTAGE_TEXT[4]),
+    6: ("outage", OUTAGE_TEXT[5]),
+    7: ("outage", OUTAGE_TEXT[6]),
+    8: ("outage", OUTAGE_TEXT[7]),
+    9: ("outage", OUTAGE_TEXT[8]),
+    10: ("outage", OUTAGE_TEXT[11]),
+    11: ("outage", "антену рухали, а тариф цього не дозволяє"),
+    19: ("outage", OUTAGE_TEXT[13]),
+    50: ("outage", OUTAGE_TEXT[14]),
+    12: ("loss", "великі втрати на прийомі"),
+    22: ("signal", "слабкий сигнал (дощ або сніг)"),
+    23: ("cable", "немає зв’язку по кабелю"),
+    24: ("cable", "повільний кабель"),
+    25: ("cable", "кабель лише 100 Мбіт/с"),
+    14: ("router", "роутер перезапустився"),
+    15: ("router", "роутер вимикали"),
+    17: ("router", "роутер оновлювався"),
+    18: ("router", "роутер перегрівся"),
+    20: ("router", "роутер перезапустився після зміни налаштувань"),
+    21: ("router", "змінилась публічна адреса IPv4"),
+    26: ("router", "роутер не чує мережу Starlink (IPv4)"),
+    27: ("router", "роутер не чує мережу Starlink (IPv6)"),
+    28: ("router", "втрати на кабелі до ПК"),
+    29: ("router", "втрати на кабелі до антени"),
+    40: ("router", "роутер не чує антену"),
+    53: ("router", "порт роутера до антени впав"),
+}
+# The outage list's causes as event reasons (for a firmware with outages but no event log).
+OUTAGE_REASON = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 11: 10, 13: 19, 14: 50}
+
+
+def events(message: dict, now: float | None = None) -> list[dict]:
+    """The dish's outages and troubles, oldest first: [{key, kind, text, agoS, seconds, ongoing, didSwitch}].
+
+    ``agoS``: how long before the dish's own «now» it began (the dish's clock is never compared with the PC's when
+    it says its «now»: the event log does; the outage list alone is GPS time, put against ``now``)."""
+    import time
+
+    out = []
+    log = _message(message, 1011) if message.get(1011) else None
+    if log is not None and log.get(1):
+        current = _int(log, 3, 0)
+        for raw in log.get(1, []):
+            event = decode(raw) if isinstance(raw, bytes) else {}
+            reason = _int(event, 2, 0)
+            if reason not in EVENT_TEXT:
+                continue
+            kind, text = EVENT_TEXT[reason]
+            start, length = _int(event, 3, 0), _int(event, 4, 0)
+            out.append(
+                {
+                    "key": f"e{start}",
+                    "kind": kind,
+                    "text": text,
+                    "agoS": round(max(0.0, (current - start) / 1e9), 1) if current else None,
+                    "seconds": round(max(0, length) / 1e9, 1),
+                    "ongoing": bool(current) and length <= 0,
+                    "didSwitch": False,
+                }
+            )
+        return out
+    now = time.time() if now is None else now
+    for raw in message.get(1009, []):
+        outage = decode(raw) if isinstance(raw, bytes) else {}
+        cause, start, length = _int(outage, 1, 0), _int(outage, 2, 0), _int(outage, 3, 0)
+        _, text = EVENT_TEXT[OUTAGE_REASON.get(cause, 1)]
+        unix = start / 1e9 + GPS_UNIX_OFFSET_S
+        out.append(
+            {
+                "key": f"e{int(unix * 1e9)}",
+                "kind": "outage",
+                "text": text,
+                "agoS": round(max(0.0, now - unix), 1),
+                "seconds": round(max(0, length) / 1e9, 1),
+                "ongoing": False,
+                "didSwitch": bool(_int(outage, 4, 0)),
+            }
+        )
+    return out
+
+
+def history(message: dict, now: float | None = None) -> dict:
+    """The dish keeps per-second rings; ``current`` is the total count written. Firmware 2026.11 keeps no
+    «obstructed»/«scheduled» rings (their numbers are reserved) but an outage list, an event log and the power."""
     return {
         "current": _int(message, 1, 0),
         "drop": _floats(message, 1001),
@@ -383,6 +717,23 @@ def history(message: dict) -> dict:
         "up": _floats(message, 1004),
         "obstructed": _bools(message, 1007),
         "scheduled": _bools(message, 1006),
+        "powerW": _floats(message, 1012),
+        "events": events(message, now),
+    }
+
+
+def power(hist: dict, step: int = 10) -> dict:
+    """What the dish draws (W): now, average and most over its history (15 min), and ``step``-s points for a chart."""
+    watts = [w for w in last_seconds(hist.get("powerW", []), hist.get("current", 0), 3600) if w == w and w >= 0]
+    if not watts:
+        return {}
+    series = [round(sum(watts[i : i + step]) / len(watts[i : i + step]), 1) for i in range(0, len(watts), step)]
+    return {
+        "nowW": round(sum(watts[-5:]) / len(watts[-5:])),
+        "avgW": round(sum(watts) / len(watts)),
+        "maxW": round(max(watts)),
+        "minutes": round(len(watts) / 60),
+        "series": series,
     }
 
 
@@ -445,9 +796,28 @@ def warning(status: dict) -> str:
     return f"Starlink: {alerts[0]}" if alerts else ""
 
 
+def recent_events(hist: dict, seconds: float, kinds=("outage", "loss")) -> list[dict]:
+    """The dish's events that overlapped the last ``seconds`` (by its own clock)."""
+    out = []
+    for event in hist.get("events") or []:
+        ago = event.get("agoS")
+        if event.get("kind") not in kinds or ago is None:
+            continue
+        if ago - float(event.get("seconds") or 0) <= seconds or event.get("ongoing"):
+            out.append(event)
+    return out
+
+
 def outage_cause(hist: dict, seconds: int) -> str:
     """Why the link dropped during the last ``seconds``, from the dish's own history."""
     seconds = max(1, int(seconds))
+    found = recent_events(hist, seconds)
+    outages = [e for e in found if e["kind"] == "outage"]
+    if outages:
+        text = max(outages, key=lambda e: e["seconds"])["text"]
+        return "перешкода в небі (дерева, будівлі, корпус дрона)" if text == OUTAGE_TEXT[6] else "Starlink: " + text
+    if found:
+        return "Starlink: " + found[-1]["text"]
     obstructed = last_seconds(hist.get("obstructed", []), hist.get("current", 0), seconds)
     scheduled = last_seconds(hist.get("scheduled", []), hist.get("current", 0), seconds)
     drop = last_seconds(hist.get("drop", []), hist.get("current", 0), seconds)

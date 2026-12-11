@@ -59,6 +59,17 @@ def test_status_for_the_pilot():
     assert s == {
         "state": 1,
         "stateText": "на зв’язку",
+        "stateDerived": False,
+        "stateShort": "на зв’язку",
+        "outageCause": -1,
+        "outageText": "",
+        "hardware": "",
+        "country": "",
+        "bootcount": 0,
+        "dishKey": "",
+        "notes": [],
+        "speedLimited": "",
+        "config": {},
         "latencyMs": 42,
         "dropPct": 2.0,
         "downMbps": 85.3,
@@ -260,3 +271,99 @@ def test_negative_int64_fields_are_read_as_negative_not_as_huge_numbers():
     s = sd.status(sd.decode(msg(1026, vint(1, 0) + vint(4, 2**64 - 1)) + vint(1031, 2**64 - 30)))
     assert s["secondsUntilRebootPossible"] == -30
     assert s["rebootScheduledUtc"] == -1
+
+
+# --- firmware 2026.11 (recorded on the owner's dish, 2026-12-11) ------------------------------------------------
+from test_starlink_recorded import DIAGNOSTICS_2026_11, HISTORY_2026_11, HISTORY_NOW, STATUS_2026_11  # noqa: E402
+
+
+def recorded(blob, answer):
+    return sd._message(sd.decode(blob), answer)
+
+
+def test_firmware_2026_11_without_the_state_field_is_on_the_link_not_unknown():
+    # The bug of 2026-12-11: «Starlink: стан невідомий» and an amber banner all day, the recorder wrote state 0.
+    message = recorded(STATUS_2026_11, sd.DISH_GET_STATUS)
+    assert 1006 not in message
+    s = sd.status(message)
+    assert (s["state"], s["stateText"], s["stateDerived"]) == (1, "на зв’язку", True)
+    assert s["hardware"] == "rev4_panda_prod1" and s["software"].startswith("2026.11.16") and s["bootcount"] == 189
+    assert s["config"]["updateHour"] == 9 and s["config"]["autoOffNoSats"] and s["config"]["autoOffNoSatsS"] == 900
+    assert s["speedLimited"] == "" and s["dishKey"]
+
+
+def with_fields(message: bytes, *extra: bytes) -> dict:
+    return sd.decode(message + b"".join(extra))
+
+
+def test_the_state_is_told_from_what_firmware_2026_11_still_sends():
+    base = sd._message(sd.decode(STATUS_2026_11), sd.DISH_GET_STATUS)
+    raw = sd.decode(STATUS_2026_11)[sd.DISH_GET_STATUS][-1]
+    # A current outage (field 1014, present only while it lasts): its cause.
+    s = sd.status(with_fields(raw, msg(1014, vint(1, 6))))
+    assert (s["state"], s["stateText"], s["outageCause"]) == (4, "обрив: перешкода в небі", 6)
+    assert sd.status(with_fields(raw, msg(1014, vint(1, 1))))["stateText"] == "завантажується"
+    assert sd.status(with_fields(raw, msg(1014, vint(1, 13))))["stateText"] == "шукає супутник"
+    # A service that is off (disablement_code), radio parts not ready, every ping lost.
+    assert sd.status(with_fields(raw, vint(1024, 7)))["stateText"] == "немає обслуговування: вичерпано трафік"
+    assert sd.status(with_fields(raw, msg(1019, vint(2, 1) + vint(3, 0))))["stateText"] == "завантажується"
+    assert sd.status(with_fields(raw, f32(1003, 1.0)))["stateText"] == "обрив: мережа Starlink не відповідає"
+    # An older firmware's own state still wins.
+    assert sd.status(with_fields(raw, vint(1006, 2)))["stateText"] == "шукає супутник"
+    assert base.get(1014) is None
+
+
+def test_outages_and_losses_from_the_event_log_of_firmware_2026_11():
+    hist = sd.history(recorded(HISTORY_2026_11, sd.DISH_GET_HISTORY), HISTORY_NOW)
+    kinds = [e["kind"] for e in hist["events"]]
+    assert kinds.count("outage") == 8 and kinds.count("loss") == 18
+    last = hist["events"][-1]
+    assert (last["kind"], last["text"], last["seconds"]) == ("loss", "великі втрати на прийомі", 21.8)
+    assert round(last["agoS"]) == 4246
+    blocked = [e for e in hist["events"] if e["text"] == "перешкода в небі"]
+    assert len(blocked) == 1 and blocked[0]["seconds"] == 0.8
+    # The rings of the old firmware are gone: the cause comes from the events.
+    assert hist["obstructed"] == [] and hist["scheduled"] == []
+    assert sd.outage_cause(hist, 5000) == "Starlink: великі втрати на прийомі"
+    assert sd.outage_cause(hist, 10) == "Starlink працював — причина між Starlink і ПК (інтернет, WireGuard)"
+
+
+def test_outage_list_alone_is_gps_time():
+    # A firmware with the outage list but no event log: GPS-time starts, put against the PC's clock.
+    start_gps_ns = int((HISTORY_NOW - 30 - sd.GPS_UNIX_OFFSET_S) * 1e9)
+    outage = msg(1009, vint(1, 6) + vint(2, start_gps_ns) + vint(3, 2_000_000_000) + vint(4, 1))
+    hist = sd.history(sd.decode(vint(1, 10) + outage), HISTORY_NOW)
+    (event,) = hist["events"]
+    assert event["text"] == "перешкода в небі" and event["seconds"] == 2.0 and event["didSwitch"]
+    assert abs(event["agoS"] - 30) < 0.01
+    assert sd.outage_cause(hist, 40).startswith("перешкода в небі")
+
+
+def test_power_and_self_test_of_firmware_2026_11():
+    power = sd.power(sd.history(recorded(HISTORY_2026_11, sd.DISH_GET_HISTORY), HISTORY_NOW))
+    assert (power["avgW"], power["maxW"], power["minutes"]) == (39, 79, 15) and len(power["series"]) == 90
+    diag = sd.diagnostics(recorded(DIAGNOSTICS_2026_11, sd.DISH_GET_DIAGNOSTICS))
+    assert diag == {"selfTest": "failed", "selfTestText": "помилка: загальна"}
+    assert sd.diagnostics(sd.decode(vint(7, 1)))["selfTest"] == "passed"
+
+
+def test_router_clients_without_the_router_itself():
+    def client(name, ip, iface, role, signal=None, seconds=0):
+        body = msg(1, name.encode()) + msg(3, ip.encode()) + vint(9, iface) + vint(14, role) + vint(7, seconds)
+        return msg(1, body + (f32(4, signal) if signal is not None else b""))
+
+    message = sd.decode(
+        client("Controller", "", 0, 3)
+        + client("PILOT-PC", "192.168.1.152", 3, 1, -48.0, 2879)
+        + client("ssc30kq-imx335", "192.168.1.220", 1, 1)
+    )
+    assert sd.router_clients(message) == [
+        {"name": "PILOT-PC", "ip": "192.168.1.152", "via": "Wi‑Fi 5 ГГц", "signalDbm": -48, "minutes": 47},
+        {"name": "ssc30kq-imx335", "ip": "192.168.1.220", "via": "кабель", "signalDbm": None, "minutes": 0},
+    ]
+
+
+def test_new_alerts_and_notes_and_a_speed_limit():
+    s = sd.status(sd.decode(msg(1005, vint(20, 1) + vint(9, 1)) + vint(1044, 2)))
+    assert s["alerts"] == ["вода в антені"] and s["notes"] == ["гріється (танення снігу)"]
+    assert s["speedLimited"] == "обмеження тарифу"

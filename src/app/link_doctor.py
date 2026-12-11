@@ -67,6 +67,11 @@ def outage_side(code, kind, starlink_cause="") -> str:
     """Which side the link broke on: дрон, камера, тарілка, інтернет / сервер, станція, мережа, не визначено."""
     if starlink_cause in SIDE_BY_STARLINK:
         return SIDE_BY_STARLINK[starlink_cause]
+    # The dishes' own outage lists (firmware 2026.11): «Starlink біля ПК: …» is the PC's dish, any other the drone's.
+    if starlink_cause.startswith("Starlink біля ПК"):
+        return "тарілка біля ПК"
+    if starlink_cause.startswith("Starlink"):
+        return "тарілка"
     if code in SIDE_BY_CODE:
         return SIDE_BY_CODE[code]
     if code == "camera-unreachable":

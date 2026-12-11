@@ -412,7 +412,7 @@ Rectangle {
    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
    value: safety.blocked === true ? (safety["short"] || safety.text)
-     : (known && starlinkDish.available ? (starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+     : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
    level: safety.blocked === true ? "problem"
      : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")

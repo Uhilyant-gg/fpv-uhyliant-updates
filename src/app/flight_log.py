@@ -582,6 +582,14 @@ class BlackBoxRuntime(QObject):
                 text = "Камера перезапустилась"  # told only by its uptime: nobody saw it gone (no agent)
             self._log.event(f"{text}: {data.get('host', '')}", f"camera-{kind}", data)
 
+    @Slot("QVariantMap")
+    def noteStarlink(self, data):
+        """An outage a Starlink dish reported (starlink_runtime.outageSeen): a cause of the summary, at its time."""
+        if self._log is not None and data:
+            data = dict(data)
+            text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}"
+            self._log.event(text, "starlink", data)
+
     @Slot("QVariantList")
     def notePreflight(self, problems):
         """The silent check at «Почати політ» found problems: each one a cause of the summary."""

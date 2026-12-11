@@ -303,3 +303,36 @@ def test_after_a_handover_only_the_seconds_flown_here_count_for_the_video():
         samples[i] = dict(samples[i], reader=True, lost=True, fps=0)
     verdict = fv.build(samples, [], STARTED, 120)
     assert verdict["level"] == "bad" and verdict["noVideoS"] == 8
+
+
+def test_starlink_outages_the_dishes_reported_are_causes_at_their_own_time():
+    # Owner 2026-12-11, proposal 2: «21:26 — Starlink: втрати на прийомі 22 с».
+    def dish(t, ago, side, text, seconds):
+        data = {"sideText": side, "text": text, "agoS": ago, "seconds": seconds, "kind": "loss"}
+        return {"t": t, "time": "", "kind": "starlink", "data": data}
+
+    events = [
+        dish(130, 10, "Starlink на дроні", "великі втрати на прийомі", 22.0),
+        dish(330, 8, "Starlink на дроні", "великі втрати на прийомі", 6.0),
+        dish(400, 5, "Starlink біля ПК", "мережа Starlink не відповідає", 0.8),
+    ]
+    verdict = fv.build(flight(), events, STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:02 — Starlink на дроні: великі втрати на прийомі (2 рази, тривало усього 28 с)",
+        "21:06 — Starlink біля ПК: мережа Starlink не відповідає (тривало 0,8 с)",
+    ]
+
+
+def test_a_video_outage_blamed_on_the_dish_next_to_the_pc():
+    samples = lost(flight(), 100, 3, verdictCode="camera-unreachable")
+    events = [
+        {
+            "t": 105,
+            "time": "",
+            "kind": "outage",
+            "text": "Обрив зв’язку 3 с · бік: тарілка біля ПК · Starlink біля ПК: немає прийому від супутника",
+        }
+    ]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["causes"][0]["text"].startswith("21:01 — Starlink біля ПК: немає прийому від супутника")

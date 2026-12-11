@@ -21,8 +21,9 @@ SHOW_WINDOW = 30  # seconds the line's figures cover
 class VideoFec(QObject):
     changed = Signal()
 
-    def __init__(self, devices, connections, agent, presets, clock=time.monotonic):
+    def __init__(self, devices, connections, agent, presets, clock=time.monotonic, starlink=None):
         super().__init__()
+        self._starlink = starlink  # the dishes' own word on lost pings (proposal 7); None: not used
         self._devices, self._connections, self._agent, self._presets = devices, connections, agent, presets
         self._clock = clock
         self._policy = video_fec.ReservePolicy()
@@ -48,7 +49,8 @@ class VideoFec(QObject):
         relay = self._connections.relay_for(device) if device and hasattr(self._connections, "relay_for") else None
         window = relay.fec_window() if relay is not None and hasattr(relay, "fec_window") else {}
         mode = getattr(self._presets, "fecMode", "auto") or "auto"
-        pct = self._policy.update(mode, window) if relay is not None else 0
+        early = self._early(device)
+        pct = self._policy.update(mode, window, early=bool(early)) if relay is not None else 0
         self._history = (self._history + [window])[-SHOW_WINDOW:]
         setter = getattr(self._agent, "set_fec", None)
         if callable(setter):
@@ -56,7 +58,20 @@ class VideoFec(QObject):
         camera = self._agent.fec_state() if hasattr(self._agent, "fec_state") else None
         self._measure(camera)
         # Their share comes out of the pilot's bitrate on the camera itself (its agent knows what it really sends).
-        self._show(self._describe(mode, pct, relay, camera))
+        state = self._describe(mode, pct, relay, camera)
+        if early and pct and mode != "off" and state.get("state") == "ready":
+            state = {**state, "text": state["text"] + f" · заздалегідь: {early}"}
+        self._show(state)
+
+    def _early(self, device) -> str:
+        """What a Starlink dish says about lost pings now ("" none). Not on a LAN: the video crosses no dish there."""
+        if self._starlink is None or not device:
+            return ""
+        kind = (getattr(self._connections, "selected", {}) or {}).get(device, "")
+        if kind == "local":
+            return ""
+        warning = getattr(self._starlink, "loss_warning", None)
+        return warning() if callable(warning) else ""
 
     def _measure(self, camera):
         """The spares' real share from the camera's own counts (a frame of few packets gets relatively more)."""
