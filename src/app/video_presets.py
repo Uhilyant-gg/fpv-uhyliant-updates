@@ -948,14 +948,6 @@ class VideoPresetsRuntime(QObject):
         return self.apply(key)
 
     @Slot(str, result=bool)
-    def chooseMain(self, key):
-        return self.choose(key)
-
-    @Slot(int, result=bool)
-    def stepBitrateMain(self, direction):
-        return self.stepBitrate(direction)
-
-    @Slot(str, result=bool)
     def apply(self, key):
         preset = self._preset(key)
         if preset is None:

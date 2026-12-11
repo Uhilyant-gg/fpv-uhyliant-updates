@@ -15,7 +15,6 @@ Rectangle {
  signal openStarlink()
  signal openBroadcastSettings()
  signal leaveFlight()
- signal lostRequested()  // «Втрачено» (owner, 2026-12-05): Main asks first
  signal hideRequested()
  // «Чистий екран» (H): the bar is shown only while the mouse is at the screen's edge; its ▾ brings the panels back.
  property bool cleanScreen: false
@@ -107,9 +106,6 @@ Rectangle {
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
- function fcLevel() {
-  return fcLive ? "ready" : (fcSeen ? "problem" : "unknown")
- }
  // What is missing, said in words (nothing when everything works).
  function sentence() {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
@@ -179,9 +175,6 @@ Rectangle {
  // The last minute of the link (link_watch.py), the same the «Зв’язок» window draws.
  readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
- function fcColor() {
-  return fcLive ? green : (fcSeen ? red : theme.unknown)
- }
  function fcValue() {
   if (telemetry.connected === true && !fcLive) return "дані не оновлюються"
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"

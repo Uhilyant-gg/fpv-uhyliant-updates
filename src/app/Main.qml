@@ -279,18 +279,6 @@ ApplicationWindow {
             secondaryPlayer.play();
         }
     }
-    function rebuildPlayback() {
-        var wasPlaying = player.playbackState === MediaPlayer.PlayingState || videoRuntime.streamId !== "";
-        var keepPip = pipEnabled && streamWorkspace.state.pipAvailable;
-        stopPrimary();
-        stopSecondary();
-        if (wasPlaying)
-            startSelected();
-        if (keepPip && streamWorkspace.state.pipAvailable) {
-            videoWorkspaceRuntime.setPipEnabled(true);
-            startSecondary();
-        }
-    }
     function recoverPrimary() {
         if (!connected)
             return;
@@ -1015,34 +1003,6 @@ ApplicationWindow {
                 if (connected) {
                     preflightCheck.start();
                     w.sayLowSpaceOnce();
-                }
-            }
-            onRunNextAction: function (action) {
-                if (action === "calibrate-controller") {
-                    w.openStationSettings("controller");
-                } else if (action === "diagnose") {
-                    w.openService("diagnostics");
-                } else if (action === "review-firmware") {
-                    w.openService("firmware");
-                } else if (action === "find-camera") {
-                    devices.open();
-                } else if (action === "show-video" || action === "connect-camera") {
-                    var activeId = "";
-                    for (var i = 0; i < devicesModel.items.length; i++) {
-                        if (devicesModel.items[i].active && devicesModel.items[i].onboardingState === "ready") {
-                            activeId = devicesModel.items[i].id;
-                            break;
-                        }
-                    }
-                    if (activeId === "") {
-                        activeId = devicesModel.homeItems.length > 0 ? devicesModel.homeItems[0].id : "";
-                    }
-                    if (activeId !== "")
-                        w.connectDevice(activeId);
-                    else
-                        devices.open();
-                } else {
-                    devices.open();
                 }
             }
         }

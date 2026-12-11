@@ -30,7 +30,6 @@ Item {
  signal addAccount()
  signal openServerSettings()
  signal connectDevice(string deviceId)
- signal runNextAction(string action)
  signal quitRequested()
  signal minimizeRequested()
  signal maximizeToggleRequested()
@@ -66,21 +65,6 @@ Item {
  // A camera with newer firmware gets «Оновити» on its card (owner, 2.0.44 tests). The station reads the
  // official catalog by itself in the background: at the start and every 6 hours.
 
- // The camera the readiness block talks about: the active one, the one the pilot clicked, or the first.
- property string pickedId: ""
- readonly property var focusCamera: {
-  var items = devicesModel.homeItems
-  var picked = null, active = null
-  for (var i = 0; i < items.length; i++) {
-   if (items[i].id === root.pickedId) picked = items[i]
-   if (items[i].active) active = items[i]
-  }
-  return picked || active || (items.length > 0 ? items[0] : null)
- }
- readonly property string focusId: focusCamera ? focusCamera.id : ""
- readonly property var telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.fields || ({})) : ({})
- readonly property string controllerHealth: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.health || "unknown") : "unknown"
- readonly property string controllerSummary: typeof controllerRuntime !== "undefined" && controllerRuntime ? (controllerRuntime.summary || "") : ""
 
  function canEnterFpv(deviceId) {
   if (!deviceId) return false
@@ -98,10 +82,6 @@ Item {
  function connectionReady(deviceId) {
   var kind = connectionsRuntime.selected[deviceId] || ""
   return kind !== "" && connectionState(deviceId, kind) === "available"
- }
- function connectionLabel(key) {
-  for (var i = 0; i < connectionsRuntime.types.length; i++) if (connectionsRuntime.types[i].key === key) return connectionsRuntime.types[i].label
-  return ""
  }
  // The flight screen gets only a prepared camera (owner, 2026-12-05 «менше кнопок»): «Почати політ» waits for
  // «Підготовка камери». {} = nothing to wait for. A flight controller is never needed for it (owner).
@@ -133,82 +113,8 @@ Item {
   if (age < 86400) return Math.round(age / 3600) + " год тому"
   return Math.round(age / 86400) + " дн тому"
  }
- function fresh(field) {
-  return telemetry.connected === true && (telemetry.freshness || {})[field] !== false &&
-   telemetry[field] !== undefined && telemetry[field] !== null && telemetry[field] !== ""
- }
 
- // Readiness lines: only what is connected or set up. Unknown stays unknown.
- readonly property var checks: {
-  var list = []
-  var cam = root.focusCamera
-  if (!cam) {
-   list.push({label: "Камера", level: devicesModel.pendingCount ? "attention" : "unknown",
-              detail: devicesModel.pendingCount ? "Камера проходить перевірку" : "Камеру ще не знайдено"})
-   return list
-  }
-  list.push({label: "Камера", level: cam.health || "unknown", stateLabel: cam.healthLabel || "", detail: cam.displayName + " · " + root.lastSeenText(cam.lastObservedAt)})
-  var video = root.canEnterFpv(cam.id)
-  list.push({label: "Відео", level: video ? "ready" : "attention",
-             detail: video ? "Відеопотік налаштовано, запуститься з польотом" : "Відеопотік камери ще не налаштовано"})
-  var kind = connectionsRuntime.selected[cam.id] || ""
-  var status = ((connectionsRuntime.statuses[cam.id] || {})[kind]) || {}
-  if (kind === "") list.push({label: "Зв’язок", level: "attention", detail: "Виберіть, як з’єднатися з камерою"})
-  else list.push({label: "Зв’язок",
-                  level: status.state === "available" ? "ready" : (status.state === "unavailable" ? "problem" : (status.state === "checking" ? "attention" : "unknown")),
-                  detail: root.connectionLabel(kind) + (status.label ? " · " + status.label : "")})
-  if (telemetry.connected === true) {
-   list.push({label: "Польотник", level: "ready",
-              detail: root.fresh("batteryVoltage") ? "Дані надходять · АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В" : "Дані надходять"})
-   var fix = Number(telemetry.gpsFix)
-   // gps_source.py: a drone without GPS / ignored / the position from Starlink is no warning.
-   var gpsSrc = typeof gpsSource !== "undefined" && gpsSource !== null ? gpsSource : null
-   if (gpsSrc !== null) {  // the one GPS verdict (gps_source.verdict); nothing when it is not used / not sent
-    if (gpsSrc.level !== "off" || gpsSrc.quiet && gpsSrc.text !== "")
-     list.push({label: "GPS", level: ({ok: "ready", warn: "attention"})[gpsSrc.level] || "unknown", detail: gpsSrc.value})
-   } else if (telemetry.gpsFix !== undefined && telemetry.gpsFix !== null)
-    list.push({label: "GPS", level: fix >= 3 ? "ready" : "attention",
-               detail: (fix >= 3 ? "3D" : (fix === 2 ? "2D" : "Немає фіксу")) + (telemetry.satellites !== undefined && telemetry.satellites !== null ? " · супутників: " + telemetry.satellites : "")})
-  }
-  if (root.controllerHealth !== "unknown" && root.controllerHealth !== "")
-   list.push({label: "Пульт", level: root.controllerHealth, detail: root.controllerSummary})
-  return list
- }
- readonly property string overall: {
-  if (!root.focusCamera) return devicesModel.pendingCount ? "attention" : "unknown"
-  var worst = "ready"
-  for (var i = 0; i < checks.length; i++) {
-   var s = theme.normalize(checks[i].level)
-   if (s === "problem") return "problem"
-   if (s === "attention") worst = "attention"
-   else if (s === "unknown" && worst === "ready") worst = "unknown"
-  }
-  return worst
- }
- readonly property string overallTitle: !focusCamera && !devicesModel.pendingCount ? "Камери ще немає" : overall === "ready" ? "Усе готово" : (overall === "problem" ? "Є проблема" : (overall === "attention" ? "Потрібна увага" : "Ще перевіряю"))
 
- // The single "what to do now".
- readonly property var primary: {
-  if (devicesModel.homeItems.length === 0)
-   return {text: devicesModel.pendingCount ? "Відкрити пристрої" : "Знайти пристрій", action: "find-camera", enabled: true}
-  // A version the owner marked unsafe does not fly until it is updated (signed manifest: minVersion).
-  if (updater.updateRequired) return {text: "⬆  Спершу оновіть станцію до " + updater.requiredVersion, action: "update", enabled: true}
-  var prep = root.prepareBlock(root.focusId)
-  if (prep.state === "update") return {text: "⬆  Спершу оновіть прошивку камери", action: "camera-fw-update", enabled: true}
-  if (prep.state) return {text: prep.problem ? "Камеру не підготовлено" : "Готую камеру…", action: "fly", enabled: false}
-  if (root.canFly(root.focusId)) return {text: "▶  Почати політ", action: "fly", enabled: true}
-  var next = homeDashboard.nextAction
-  if (next.available && next.action !== "show-video" && next.action !== "connect-camera" && next.action !== "find-camera")
-   return {text: next.label, action: next.action, enabled: true}
-  return {text: "▶  Почати політ", action: "fly", enabled: false}
- }
- function runPrimary() {
-  if (primary.action === "update") { if (updater.updateState === "ready") updater.install(); else root.openUpdate() }
-  else if (primary.action === "fly") root.connectDevice(root.focusId)
-  else if (primary.action === "camera-fw-update") root.startUpdate(root.focusId)
-  else if (primary.action === "find-camera") root.openDevices()
-  else root.runNextAction(primary.action)
- }
 
  function serverStateText(state) {
   return {online: "сервер на зв’язку", here: "сервер працює на цій станції", offline: "сервер не відповідає",

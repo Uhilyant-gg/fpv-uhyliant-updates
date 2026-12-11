@@ -57,8 +57,7 @@ Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 
 polled = []
 NOW0 = {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True}
 VP = make('VP', {'busy': bool, 'label': str},
-          {'stepBitrateMain': ((int,), bool, lambda self, d: steps.append(d) or True),
-           'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
+          {'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
            'autoFor': ((int,), bool, lambda self, c: False),
            'shortLabelFor': ((int,), str, lambda self, c: 'Середній' if c == 0 else ''),
            'notAppliedFor': ((int,), str, lambda self, c: ''),

@@ -64,13 +64,6 @@ Item {
   return "не вибрано"
  }
  function stateColor(state) { return state === "available" ? green : (state === "unavailable" ? red : amber) }
- function videoValue() {
-  if (!video.streamId) return "немає потоку"
-  if (linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
-  if (video.state !== "playing") return "підключення…"
-  var size = video.width && video.height ? video.width + "×" + video.height : ""
-  return [size, linkMonitor.fps + " к/с"].filter(function(p) { return p !== "" }).join(" · ")
- }
  // The flight controller's data arrive now (not only the old ones kept).
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  // Seen in this flight and then lost = a fault (red); never seen = a warning only (owner, 2026-12-05: a camera
@@ -83,11 +76,6 @@ Item {
   if (telemetry.connected !== true && stuck) return "немає даних: " + stuck
   if (telemetry.connected !== true) return root.fcSeen ? "немає даних від польотника" : "польотник не видно · політ без телеметрії"
   return "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "")
- }
- function streamText() {
-  var d = linkDoctor.details
-  if (!d.hasStream) return ""
-  return "втрачено " + String(d.lossPct).replace(".", ",") + "% пакетів · нерівність " + Math.round(d.jitterMs) + " мс · " + (d.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (d.smoothingMs ? " · згладжування " + d.smoothingMs + " мс" : "") + (d.hiddenFrames ? " · сховано битих кадрів " + d.hiddenFrames + " (пауза " + Math.round(d.frozenMs) + " мс)" : "")
  }
  function videoValue2() {
   var d = linkDoctor.details
