@@ -55,6 +55,15 @@
   2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
   camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
   with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- ONE PILOT IN A GROUP (owner 2026-12-11, «А»; goes with 2.1.16; NOT verified on hardware): the agent keeps one key
+  per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
+  station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
+  ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
+  (only after the pilot said nothing 10 s — the AGENT counts); status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
+  VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
+  another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
+  re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the
+  pilot only). Test day: two PCs on one camera, handover in the air without props.
 - «ПУЛЬТ» REWORKED (owner 2026-12-10, items 2–8; item 1 failsafe test NOT approved; goes with 2.1.15; NOT verified on
   hardware): fc_switches.py reads the FC's own ARM / mode switches (MSP_MODE_RANGES 34 polled now and then — added to
   the agent's MSP_READS, uhagent.c too; ArduPilot FLTMODE_CH / RCn_OPTION from PARAM_VALUE as they go by) → telemetry

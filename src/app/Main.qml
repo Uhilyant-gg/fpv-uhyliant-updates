@@ -1069,6 +1069,15 @@ ApplicationWindow {
                 interval: 1000
                 onTriggered: if (!streamSettingsPopup.opened && !audioPopup.opened) w.chromePeek = false
             }
+            // Who steers the drone when several stations of the group see it (owner 2026-12-11, «А»).
+            ControlHandover {
+                objectName: "controlHandover"
+                allowed: !w.setupMode
+                z: 41
+                anchors.top: flightBar.bottom
+                anchors.topMargin: 6
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"

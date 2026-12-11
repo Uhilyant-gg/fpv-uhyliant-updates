@@ -409,6 +409,9 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
+    connections.video_owner = camera_agent.video_mine
+    camera_agent.pilot_name = lambda: account.displayName
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)
     from camera_lost import CameraLost
