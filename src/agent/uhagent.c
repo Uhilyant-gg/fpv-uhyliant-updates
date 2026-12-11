@@ -139,8 +139,9 @@ static int have_key = 0;
  * station has a slot with a key of its own: slot 0 is the one from the config (the station that started the agent),
  * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
- * the status (read-only: nothing it sends changes the spares, the flight controller's data, the presets or the
- * controls), its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
+ * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
+ * key; its MSP questions are not taken: it hears the answers to the pilot's), nothing it sends changes the spares, the
+ * presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
  * (b) when a reader takes it (type 8) after the pilot has said NOTHING for TAKEOVER_MS: nobody can grab a drone
  * whose pilot is alive. The failsafe in between is the pilot's own one, unchanged. */
@@ -160,6 +161,12 @@ struct slot {
     uint32_t last_seq;
     uint8_t last_tag[MAC_LEN];
     int64_t heard_ms;
+    /* The flight controller's data for this station (protocol v5; owner 2026-12-11: readers see the flight too): it
+     * asks in its status requests, the pieces go to the address of its last such request, tagged with its own key. */
+    int fc_want;
+    int64_t fc_want_ms;
+    struct sockaddr_storage fc_to;
+    socklen_t fc_tolen;
 };
 static struct slot slots[SLOT_MAX];
 static volatile int pilot = 0;
@@ -1328,10 +1335,6 @@ static int fec_start(void) {
 
 /* ---- the flight controller's data for the station (protocol v5) ---------------------------------------- */
 static int fc_fd = -1;                /* the port (also used for the channels with control=1) */
-static int fc_want = 0;               /* the station asks for the data */
-static int64_t fc_want_ms = -1;       /* its last status request asking for it */
-static struct sockaddr_storage fc_to; /* where the data go: the station's address of that request */
-static socklen_t fc_tolen = 0;
 static uint8_t fc_buf[FC_CHUNK];
 static int fc_len = 0;
 static int64_t fc_first_ms = 0, fc_next_ms = 0;
@@ -1351,27 +1354,52 @@ static int msp_read_ok(int cmd) {
     return 0;
 }
 
+/* This slot asked for the data lately (its last status request said so, ≤ FC_IDLE_MS ago). */
+static int fc_slot_wants(int i, int64_t now) {
+    return slots[i].used && slots[i].fc_want && slots[i].fc_tolen && now - slots[i].fc_want_ms <= FC_IDLE_MS;
+}
+
 static void fc_flush(int sock) {
     if (!fc_len) return;
-    if (fc_tolen) {
-        /* Data (little endian): "UH" version 0x84 seq(u32, own count of these pieces) len(u16) then len bytes, then
-         * the tag. */
-        uint8_t r[10 + FC_CHUNK + MAC_LEN], tag[32];
-        r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x84;
-        fc_seq++;
-        memcpy(r + 4, &fc_seq, 4);
-        r[8] = (uint8_t)(fc_len & 0xff); r[9] = (uint8_t)(fc_len >> 8);
-        memcpy(r + 10, fc_buf, (size_t)fc_len);
-        hmac_sha256(r, 10 + (size_t)fc_len, tag);
+    /* Data (little endian): "UH" version 0x84 seq(u32, own count of these pieces) len(u16) then len bytes, then the
+     * tag. The same piece (one number) to every station that asks — the pilot and the group's readers — each tagged
+     * with that station's own key. */
+    uint8_t r[10 + FC_CHUNK + MAC_LEN], tag[32];
+    int64_t now = now_ms();
+    int counted = 0;
+    for (int i = 0; i < SLOT_MAX; i++) {
+        if (!fc_slot_wants(i, now)) continue;
+        if (!counted) {
+            r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x84;
+            fc_seq++;
+            memcpy(r + 4, &fc_seq, 4);
+            r[8] = (uint8_t)(fc_len & 0xff); r[9] = (uint8_t)(fc_len >> 8);
+            memcpy(r + 10, fc_buf, (size_t)fc_len);
+            counted = 1;
+            fc_packets++;
+        }
+        hmac_sha256k(slots[i].key, r, 10 + (size_t)fc_len, tag);
         memcpy(r + 10 + fc_len, tag, MAC_LEN);
-        sendto(sock, r, 10 + (size_t)fc_len + MAC_LEN, 0, (struct sockaddr *)&fc_to, fc_tolen);
-        fc_packets++;
+        sendto(sock, r, 10 + (size_t)fc_len + MAC_LEN, 0, (struct sockaddr *)&slots[i].fc_to, slots[i].fc_tolen);
     }
     fc_len = 0;
 }
 
 static int fc_reading(int64_t now) {
-    return fc_want && port[0] && fc_want_ms >= 0 && now - fc_want_ms <= FC_IDLE_MS;
+    if (!port[0]) return 0;
+    for (int i = 0; i < SLOT_MAX; i++)
+        if (fc_slot_wants(i, now)) return 1;
+    return 0;
+}
+
+/* A status request's wish for the flight controller's data (bit 0 of its second value), for the station that sent it. */
+static void fc_wish(struct slot *sl, const uint8_t *b, int count, struct sockaddr_storage *from, socklen_t fromlen,
+                    int64_t now) {
+    int was = fc_reading(now);
+    sl->fc_want = count >= 2 && (b[11] & 1);
+    sl->fc_want_ms = now;
+    if (sl->fc_want) { memcpy(&sl->fc_to, from, sizeof sl->fc_to); sl->fc_tolen = fromlen; }
+    if (fc_reading(now) && !was && fc_fd >= 0) tcflush(fc_fd, TCIFLUSH);  /* only what comes from now on */
 }
 
 /* The port is read on a clock, every FC_FLUSH_MS, everything it gathered in one read, and sent as one piece (a byte
@@ -2604,13 +2632,14 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
-        if (!is_pilot) goto answer;
+        fc_wish(sl, b, count, from, fromlen, now);
+        if (!is_pilot) {
+            /* A reader: only its wish for the flight controller's data (it sees the flight too, owner 2026-12-11);
+             * nothing else of its request is taken. */
+            fc_keep(sock, now);
+            goto answer;
+        }
         if (count >= 1) fec_set(b[9] | b[10] << 8);
-        int was = fc_reading(now);
-        fc_want = count >= 2 && (b[11] & 1);
-        if (fc_want && !was && fc_fd >= 0) tcflush(fc_fd, TCIFLUSH);  /* only what comes from now on */
-        fc_want_ms = now;
-        if (fc_want) { memcpy(&fc_to, from, sizeof fc_to); fc_tolen = fromlen; }
         if (control_cap) {
             /* (v5, control=2) bit 1 of the second value: the controls on. A change starts from idle: no old
              * channels, no failsafe positions, nothing written until the station's next channels. */

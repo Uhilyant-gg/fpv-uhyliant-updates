@@ -15,9 +15,10 @@
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
+
+from json_store import read_json_dict, write_json_atomic
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -141,20 +142,14 @@ class GpsSource(QObject):
     def _load(self) -> set:
         if not self._path or not Path(self._path).exists():
             return set()
-        try:
-            data = json.loads(Path(self._path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return set()
+        data = read_json_dict(self._path)
         return {str(x) for x in (data.get("ignored") or []) if x}
 
     def _save(self):
         if not self._path:
             return
         try:
-            Path(self._path).parent.mkdir(parents=True, exist_ok=True)
-            tmp = Path(str(self._path) + ".tmp")
-            tmp.write_text(json.dumps({"ignored": sorted(self._ignored)}, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(self._path)
+            write_json_atomic(self._path, {"ignored": sorted(self._ignored)}, ensure_ascii=False)
         except OSError:
             pass
 

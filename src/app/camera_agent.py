@@ -103,6 +103,10 @@ ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відпові�
 LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
+# auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
+# the drone's own receiver in charge, another station is the pilot.
+NOT_USED = ("пульт не підключено",)
+NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
 # no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
@@ -1437,7 +1441,11 @@ class CameraAgent(QObject):
         if self._busy:
             return {"text": "запускаю агента камери…", "level": "unknown"}
         reason = self.auto_reason()
-        # Only what keeps the controls off for good is red; waiting, the radio, the flight controller: amber.
+        # Only what keeps the controls off for good is red; waiting, the radio as a joystick, the flight controller:
+        # amber. Grey ("off") = simply not used, nothing wrong (owner 2026-12-11: no radio on this PC is no problem):
+        # no radio here, the drone's own receiver in charge, another station flies it.
+        if reason in NOT_USED or reason.startswith(NOT_USED_PREFIXES):
+            return {"text": reason, "level": "off"}
         bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
@@ -2322,8 +2330,8 @@ class CameraAgent(QObject):
         self._probe_paths(video)
         seq = self._next_seq()
         self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
-        if self._reader:  # the agent takes nothing from a reader's request: only the answer
-            request = build_status_request(seq, 0, self._key, control=self._enabled and self._live)
+        if self._reader:  # the agent takes only a reader's wish for the flight controller's data (it sees the flight)
+            request = build_status_request(seq, 0, self._key, fc_data=self._fc_on, control=self._enabled and self._live)
         else:
             request = build_status_request(
                 seq,
@@ -2494,8 +2502,10 @@ class CameraAgent(QObject):
         for host in others:
             seq = self._next_seq()
             self._pings[seq] = (time.perf_counter(), self._sent_count, host)
-            if self._reader:  # as on the path in use: nothing taken from a reader's request
-                request = build_status_request(seq, 0, self._key, control=self._enabled and self._live)
+            if self._reader:  # as on the path in use: only the wish for the flight controller's data
+                request = build_status_request(
+                    seq, 0, self._key, fc_data=self._fc_on, control=self._enabled and self._live
+                )
             else:
                 request = build_status_request(
                     seq,
@@ -2788,7 +2798,10 @@ class CameraAgent(QObject):
 
     def encoder_call(self, host, path) -> dict:
         """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}. A full frame
-        asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only."""
+        asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only. Another station
+        flies this camera: nothing is sent (its agent takes no request from here), never an SSH login either."""
+        if self._reader and host and host == self._host:
+            return {"state": "failed", "message": self.readOnlyWhy}
         idr = (
             path == "/request/idr"
             and threading.current_thread() is not threading.main_thread()
@@ -2857,9 +2870,8 @@ class CameraAgent(QObject):
 
     def fc_ready(self, link) -> bool:
         """The agent on the connected camera has this port in its config and can read it: fc_link may take the data
-        from it instead of its own SSH reader."""
-        if self._reader:
-            return False  # the flight controller's data go to the pilot only
+        from it instead of its own SSH reader. A reader station gets the same data (owner 2026-12-11: it sees the flight
+        too), through the pilot's agent only."""
         st = self._status
         fc = st.get("fc") or {}
         return bool(
@@ -2875,6 +2887,18 @@ class CameraAgent(QObject):
             and self._fc_conf is not None
             and data_part(self._fc_conf) == data_part(fc_conf(link))
         )
+
+    def reads_only(self, device_id) -> bool:
+        """Another station of the group flies this camera and this one reads its state: nothing of this station's may
+        touch the camera (no SSH reader or search on its flight controller's port, no MSP questions)."""
+        return bool(self._reader and device_id and device_id == self._device)
+
+    def reader_link(self, device_id) -> dict:
+        """The flight controller's port the pilot's agent reads (from the camera's session file), for a reader station's
+        fc_link: its data come from there ({} = not known: none of the pilot's agent's config read)."""
+        if not self.reads_only(device_id):
+            return {}
+        return dict(data_part(self._fc_conf) or {})
 
     def fc_flowing(self) -> bool:
         """The agent says it sends the data now (or a piece came in the last seconds)."""
@@ -2903,6 +2927,8 @@ class CameraAgent(QObject):
         """One MSP read question to the flight controller through the agent."""
         if not self._fc_on or self._sock is None or not self._key or int(command) not in MSP_READS:
             return False
+        if self._reader:
+            return False  # the agent takes MSP questions from the pilot only; a reader hears the answers to the pilot's
         seq = self._next_seq()
         try:
             self._sock.sendto(build_msp_ask(seq, [command], self._key), (self._host, UDP_PORT))
@@ -3278,6 +3304,18 @@ class CameraAgent(QObject):
     @Property(str, notify=changed)
     def pilotLabel(self):
         return self._pilot_text() if self._reader else ""
+
+    @Property(bool, notify=changed)
+    def readOnly(self):
+        """Another station of the group flies the camera on the screen: this one only looks (owner 2026-12-11)."""
+        return bool(self._session and self._reader)
+
+    @Property(str, notify=changed)
+    def readOnlyWhy(self):
+        """The reason every control that would change the drone or the camera is greyed here ("" = none)."""
+        if not (self._session and self._reader):
+            return ""
+        return f"Керує {self._pilot_text()}: змінювати камеру й дрон може лише вона."
 
     @Property(str, notify=changed)
     def roleNote(self):

@@ -449,6 +449,17 @@ class VideoPresetStore:
         write_json_atomic(self.path, data)
 
 
+def read_only_why(agent, device_id) -> str:
+    """Why this station may not change the camera now ("" = it may): another station of the group flies it."""
+    reads_only = getattr(agent, "reads_only", None)
+    try:
+        if not device_id or not callable(reads_only) or not reads_only(device_id):
+            return ""
+        return str(agent.readOnlyWhy or "")
+    except Exception:  # noqa: BLE001 - an agent stand-in without these
+        return ""
+
+
 class VideoPresetsRuntime(QObject):
     changed = Signal()
 
@@ -882,6 +893,11 @@ class VideoPresetsRuntime(QObject):
         if not self._device_id():
             self._say(MESSAGES["no-camera"], False)
             return False
+        why = read_only_why(self._agent, self._device_id())
+        if why:
+            # Another station of the group flies this camera (owner 2026-12-11): its agent takes no preset from here.
+            self._say(why, False)
+            return False
         video = self._video()
         if video and not video.get("presets"):
             self._say(MESSAGES["old-agent"], False)
@@ -930,14 +946,6 @@ class VideoPresetsRuntime(QObject):
             self._save_camera(camera)
             return self._chosen(NUMBER_AUTO, "Авто: камера сама регулює бітрейт і кадри в межах, які ви задали")
         return self.apply(key)
-
-    @Slot(str, result=bool)
-    def chooseMain(self, key):
-        return self.choose(key)
-
-    @Slot(int, result=bool)
-    def stepBitrateMain(self, direction):
-        return self.stepBitrate(direction)
 
     @Slot(str, result=bool)
     def apply(self, key):

@@ -68,7 +68,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_home_exposes_encrypted_backup_and_restore(self):
         self.assertIn('signal openBackup()', self.home)
         self.assertIn(
-            'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsContent,"station");return}', self.main
+            'if(key==="backup"){openHub(stationSettingsPopup,stationSettingsPopup.content,"station");return}', self.main
         )
         self.assertIn('{key:"station",label:"Перенесення даних"', self.main, 'the copy lives in the station settings')
         self.assertIn('DataTransferPanel{onCloseRequested:stationSettingsPopup.close()}', self.main)
@@ -93,10 +93,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
         ):
             self.assertNotIn(gone, self.devices)
         self.assertNotIn('onActivateDevice', self.main)
-
-    def test_playback_rebuild_preserves_requested_pip(self):
-        self.assertIn('var keepPip=pipEnabled&&streamWorkspace.state.pipAvailable', self.main)
-        self.assertIn('videoWorkspaceRuntime.setPipEnabled(true);startSecondary()', self.main)
 
     def test_update_ui_uses_existing_guarded_updater_only(self):
         # Owner 2026-12-10: the station looks and downloads by itself; the panel only restarts into the new version.

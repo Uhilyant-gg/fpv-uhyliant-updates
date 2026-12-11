@@ -36,9 +36,13 @@
   target lock = LEFT click, fixed 1 m@40 m box, «Захват цілі» tile + ⚙; latency graph; GPS grey without module/fix;
   corner windows flush. Owner decisions: NO station watchdog/auto-restart (PR #566 closed); the map window does NOT
   close by an outside click/Esc (by design, «так і залиш»); StabX «тримає точку» OSD status when the ArduPilot drone
-  arrives. OPEN: test_control_handover_qml crashes with 0xC0000005 AFTER «ok» only on the Windows release runner
-  (not locally, not on Linux) — tolerated in #574, faulthandler writes the stack to stderr: find the cause and check
-  the station does not crash at exit the same way. Read-only status for non-pilot stations = later. NEXT VERSION 2.1.17.
+  arrives. FIXED (NOT released): test_control_handover_qml's 0xC0000005 after «ok» = the test's own os._exit with
+  the QML engine alive after find() had PySide wrap QML's popup items; PySide6 6.8.3 (the pinned one; local 6.12 never
+  crashed) crashes in the libraries' exit teardown. #573's TerminateProcess never ran (ctypes passed the -1 pseudo-handle
+  as a 32-bit int). The test now deletes window + engine first like main.py; #574's tolerance gone; QML tests ending in
+  os._exit run on windows-latest in verify.yml. The station's own exit (main.py deletes QML first) ends 0 on 6.8.3.
+  Local repro: a Python 3.11 venv with PySide6==6.8.3. Read-only status for non-pilot stations: DONE (see «ONE PILOT IN
+  A GROUP»; NOT released, goes with 2.1.17). NEXT VERSION 2.1.17.
 - PREVIOUS STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
   in 2.1.14/2.1.15): RELEASED 2.1.14 (run 48633122086; «Тести 2.1.14» https://claude.ai/artifact/MaY9bwYY94CfhaakTLq58o)
   and 2.1.15 (run 48649212907, PRs #538–#547: camera ⚙ numbers/buttons; server + account windows with the outside port
@@ -78,6 +82,19 @@
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
   re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the
   pilot only). Test day: two PCs on one camera, handover in the air without props.
+  READ-ONLY STATUS FOR A READER (2026-12-11; NOT released, goes with 2.1.17; NOT verified on hardware): the agent
+  (uhagent.c fc_wish/fc_slot_wants, per-slot fc_to) sends the flight controller's pieces to EVERY station that asks
+  (one number, each tagged with that station's key; a reader's MSP questions are not taken, it hears the answers to the
+  pilot's; no VERSION bump, an older agent simply sends a reader nothing). Station: a reader asks for the data in its
+  status requests, fc_link takes them from the pilot's agent only (camera_agent.reads_only / reader_link = the port in
+  the camera's session file; never a search, scan read or SSH reader there). cameraAgent.readOnly / readOnlyWhy
+  («Керує станція «ПК А» (Іван): змінювати камеру й дрон може лише вона.»): presets refused with it (video_presets
+  read_only_why), encoder_call refused (night, full frame: no SSH either), Main.qml w.readOnly: preset keys/menu,
+  remote switches for pip/ircut/preset/zone, target pick, U key off; the side panel hides Зона/Захват цілі/USB; the
+  strip says «Лише перегляд · керує …»; ReadOnlyNotice.qml in the middle (video goes to the pilot only); TopNotes'
+  video banners hidden. «Підсумок польоту»: black box samples «reader» are no video outage (flight_verdict
+  READ_ONLY_TITLE when the whole flight was read-only; alerts still count). Test day: two PCs, the reader's OSD/battery
+  from the pilot's agent.
 - «ПУЛЬТ» REWORKED (owner 2026-12-10, items 2–8; item 1 failsafe test NOT approved; goes with 2.1.15; NOT verified on
   hardware): fc_switches.py reads the FC's own ARM / mode switches (MSP_MODE_RANGES 34 polled now and then — added to
   the agent's MSP_READS, uhagent.c too; ArduPilot FLTMODE_CH / RCn_OPTION from PARAM_VALUE as they go by) → telemetry

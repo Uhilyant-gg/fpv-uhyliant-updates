@@ -68,6 +68,7 @@ ApplicationWindow {
  Rectangle { anchors.fill: parent; color: "#2d3b2a" }
  Rectangle { id: bar; anchors.left: parent.left; anchors.right: parent.right; height: 48; color: "#101820" }
  ControlHandover { id: handover; objectName: "handover"; anchors.top: bar.bottom; anchors.topMargin: 6; anchors.horizontalCenter: parent.horizontalCenter }
+ ReadOnlyNotice { objectName: "notice"; anchors.centerIn: parent; width: 520; visible: cameraAgent.controlRole === "reader"; pilot: cameraAgent.pilotLabel }
 }
 '''.encode('utf-8'), QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "loads"
@@ -96,8 +97,11 @@ def find(name):
 
 pump()
 assert find("handover").property("visible"), "a reader always sees who steers"
-assert find("controlWho").property("text") == "Керує станція «ПК А» (Іван)"
+assert find("controlWho").property("text") == "Лише перегляд · керує станція «ПК А» (Іван)"
 assert not find("takeOverButton").property("visible"), "the pilot is alive: no takeover"
+assert find("notice").property("visible"), "a reader is told it only looks, where the video would be"
+assert find("readOnlyPilot").property("text") == "Дроном керує станція «ПК А» (Іван)."
+assert "лише станції, що керує" in find("readOnlyVideo").property("text"), "and that the video goes to the pilot only"
 
 # Offered: the question opens by itself; «Прийняти» calls the agent.
 agent.set(offerFrom="станція «ПК А» (Іван)")
@@ -128,6 +132,7 @@ assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("
 
 # The pilot: hidden while no other station reads the camera; then «Передати керування».
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)
+assert not find("notice").property("visible"), "the pilot station sees its video, no notice"
 pump()
 assert not find("handover").property("visible"), "alone: nothing to show"
 agent.set(stations=[{"id": "bbbb", "station": "ПК Б", "pilot": "Олена", "label": "станція «ПК Б» (Олена)"}])
@@ -141,22 +146,17 @@ agent.set(offer={"station": "ПК Б", "label": "станція «ПК Б» (О�
 pump()
 assert find("controlWho").property("text") == "Ви керуєте · чекаю відповіді станції «ПК Б»… 14 с"
 assert find("cancelOfferButton").property("visible") and not find("handOverButton").property("visible")
-# Close the popups and the window before leaving: a popup still open while the process ends
-# crashed Qt's software renderer on Windows (0xC0000005 after «ok», release run 48765422260).
-for name in ("handOverPopup", "takeOverPopup"):
-    popup = find(name)
-    if popup is not None:
-        popup.close()
-w.close()
-pump(0.3)
 print("ok", flush=True)
-if sys.platform == "win32":
-    # os._exit still runs every DLL's detach on Windows, and Qt's crashed there on the release runner
-    # (0xC0000005 after «ok», runs 48765422260/48769437720); TerminateProcess ends the process without it.
-    import ctypes
+# QML goes first, the way main.py ends the station. os._exit with the engine still alive crashed on Windows with
+# PySide6 6.8.3 (0xC0000005 after «ok», every run): find() above made PySide wrap QML's own popup items, and the
+# PySide/Qt libraries' teardown at process exit then touched them (release runs 48765422260…48772618634).
+from PySide6.QtCore import QEvent
 
-    ctypes.windll.kernel32.TerminateProcess(ctypes.windll.kernel32.GetCurrentProcess(), 0)
-os._exit(0)
+w.deleteLater()
+app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+engine.deleteLater()
+app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+del w, engine
 """
 
 
@@ -172,10 +172,5 @@ def test_the_strip_and_its_windows():
         encoding="utf-8",
         timeout=60,
     )
-    # «ok» is printed only after every check. On the Windows release runner (only there: locally on Windows
-    # and on Linux it ends with 0) the finished process then dies with 0xC0000005 while Qt winds down
-    # (runs 48765422260, 48769437720, 48772618634); faulthandler puts that stack into stderr for a later look.
-    crashed_after_ok = sys.platform == "win32" and result.returncode == 0xC0000005 and result.stdout.strip() == "ok"
-    assert (result.returncode == 0 or crashed_after_ok) and "ok" in result.stdout, (
-        result.stdout[-3000:] + result.stderr[-3000:]
-    )
+    # A crash after «ok» (the process ending) fails too: the station ends the same way.
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]

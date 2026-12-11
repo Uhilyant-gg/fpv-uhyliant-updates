@@ -88,8 +88,4 @@ QtObject {
   var s = normalize(state)
   return s === "ready" ? "✓" : (s === "problem" ? "✕" : (s === "attention" ? "!" : "?"))
  }
- function stateWord(state) {
-  var s = normalize(state)
-  return s === "ready" ? "Готово" : (s === "problem" ? "Проблема" : (s === "attention" ? "Увага" : "Невідомо"))
- }
 }

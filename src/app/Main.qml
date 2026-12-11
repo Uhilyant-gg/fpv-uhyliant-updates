@@ -152,8 +152,12 @@ ApplicationWindow {
         var win = extraWindows.windows[mainSource] || {};
         return win.channel === undefined ? -1 : win.channel;
     }
+    // Another station of the group flies this camera (owner 2026-12-11): this one only looks — the flight's state, no
+    // control that would change the drone or the camera (each says who steers), no video (it goes to the pilot only).
+    readonly property bool readOnly: !setupMode && typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.readOnly === true
+    readonly property string readOnlyWhy: readOnly ? cameraAgent.readOnlyWhy : ""
     function choosePreset(key) {
-        if (keysChannel >= 0)
+        if (keysChannel >= 0 && !w.readOnly)
             videoPresets.chooseFor(keysChannel, key);
     }
     function val(v, suffix, digits) {
@@ -252,8 +256,8 @@ ApplicationWindow {
         devices.open();
     }
     function openOsdSettings() {
-        if (!osdSettingsLoader.active) {
-            osdSettingsLoader.active = true;
+        if (!osdSettingsPopup.content.active) {
+            osdSettingsPopup.content.active = true;
             Qt.callLater(openOsdSettings);
             return;
         }
@@ -273,18 +277,6 @@ ApplicationWindow {
         if (pipEnabled && connected && secondaryStreamId !== "" && videoWorkspaceRuntime.prepareSecondary(secondaryStreamId)) {
             secondaryPlayer.source = secondaryVideoRuntime.url;
             secondaryPlayer.play();
-        }
-    }
-    function rebuildPlayback() {
-        var wasPlaying = player.playbackState === MediaPlayer.PlayingState || videoRuntime.streamId !== "";
-        var keepPip = pipEnabled && streamWorkspace.state.pipAvailable;
-        stopPrimary();
-        stopSecondary();
-        if (wasPlaying)
-            startSelected();
-        if (keepPip && streamWorkspace.state.pipAvailable) {
-            videoWorkspaceRuntime.setPipEnabled(true);
-            startSecondary();
         }
     }
     function recoverPrimary() {
@@ -442,6 +434,8 @@ ApplicationWindow {
         target: controllerActions
         function onSwapRequested() {
             // A USB camera's small picture on the drone's camera (our firmware): the camera swaps the two.
+            if (w.readOnly)
+                return;  // the camera is the pilot station's
             if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported && cameraPip.enabled)
                 cameraPip.swap();
             else
@@ -453,12 +447,15 @@ ApplicationWindow {
         function onActionValue(key, v) {
             if (key === "zoom")
                 mainZoom.setFactor(1 + v * (mainZoom.maxFactor - 1));
-            else if (key === "zoneZoom" && typeof cameraZone !== "undefined" && cameraZone)
+            else if (key === "zoneZoom" && !w.readOnly && typeof cameraZone !== "undefined" && cameraZone)
                 cameraZone.setZoomFraction(v);
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.
     function controllerAction(key, pos) {
+        // A station that only looks never changes the camera: the pilot station's switches do (owner 2026-12-11).
+        if (w.readOnly && (key === "pip" || key === "ircut" || key === "preset" || key === "zone"))
+            return;
         if (key === "pip") {
             // A USB camera on the drone's camera (our firmware): the switch shows/hides its small picture.
             if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported) {
@@ -611,7 +608,7 @@ ApplicationWindow {
     Connections {
         target: stationBackup
         function onAutomaticFailure(message) {
-            backupFailureText.text = message;
+            backupFailurePopup.message = message;
             backupFailurePopup.open();
         }
     }
@@ -814,7 +811,7 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyUsbPip"
         sequence: "U"
-        enabled: pages.currentIndex === 1 && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
         onActivated: cameraPip.toggle()
     }
     Shortcut {
@@ -835,7 +832,7 @@ ApplicationWindow {
     }
     // − / + step the bitrate of the stream on the big screen (the flight bar's buttons left it, owner 2026-12-07).
     function stepBitrate(direction) {
-        if (keysChannel >= 0 && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
+        if (keysChannel >= 0 && !w.readOnly && !videoPresets.busy && !videoPresets.autoFor(keysChannel))
             videoPresets.stepBitrateFor(keysChannel, direction);
     }
     Shortcut {
@@ -1008,34 +1005,6 @@ ApplicationWindow {
                     w.sayLowSpaceOnce();
                 }
             }
-            onRunNextAction: function (action) {
-                if (action === "calibrate-controller") {
-                    w.openStationSettings("controller");
-                } else if (action === "diagnose") {
-                    w.openService("diagnostics");
-                } else if (action === "review-firmware") {
-                    w.openService("firmware");
-                } else if (action === "find-camera") {
-                    devices.open();
-                } else if (action === "show-video" || action === "connect-camera") {
-                    var activeId = "";
-                    for (var i = 0; i < devicesModel.items.length; i++) {
-                        if (devicesModel.items[i].active && devicesModel.items[i].onboardingState === "ready") {
-                            activeId = devicesModel.items[i].id;
-                            break;
-                        }
-                    }
-                    if (activeId === "") {
-                        activeId = devicesModel.homeItems.length > 0 ? devicesModel.homeItems[0].id : "";
-                    }
-                    if (activeId !== "")
-                        w.connectDevice(activeId);
-                    else
-                        devices.open();
-                } else {
-                    devices.open();
-                }
-            }
         }
         Item {
             id: flightPage
@@ -1103,6 +1072,7 @@ ApplicationWindow {
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
                 onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
+                readOnlyWhy: w.readOnlyWhy
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
@@ -1133,6 +1103,7 @@ ApplicationWindow {
                 mainDetached: primaryDetached
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
+                readOnlyWhy: w.readOnlyWhy
                 osdArranging: w.osdMoving
                 onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
@@ -1381,7 +1352,7 @@ ApplicationWindow {
                         // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
                         // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
                         // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
-                        pickEnabled: !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
+                        pickEnabled: !w.readOnly && !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
                                 cameraZone.aim(fx, fy);
@@ -1455,9 +1426,17 @@ ApplicationWindow {
                 TopNotes {
                     id: topNotes
                 }
+                // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
+                ReadOnlyNotice {
+                    objectName: "readOnlyNotice"
+                    visible: w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 48, 560)
+                    pilot: w.readOnly ? cameraAgent.pilotLabel : ""
+                }
                 Column {
                     objectName: "videoStartOverlay"
-                    visible: !w.setupMode && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
+                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
                     Text {
@@ -1479,7 +1458,7 @@ ApplicationWindow {
                 // A video that did not open is told with the common problem template, not as raw text.
                 ProblemCard {
                     objectName: "videoProblemCard"
-                    visible: player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
+                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     what: "Не вдалося підключитися до пристрою."
@@ -1756,20 +1735,20 @@ ApplicationWindow {
             return;
         }
         if (key === "backup") {
-            openHub(stationSettingsPopup, stationSettingsContent, "station");
+            openHub(stationSettingsPopup, stationSettingsPopup.content, "station");
             return;
         }
-        openHub(stationSettingsPopup, stationSettingsContent, key === "appearance" ? "" : key);
+        openHub(stationSettingsPopup, stationSettingsPopup.content, key === "appearance" ? "" : key);
     }
     property bool accountCameraPassword: false
     function openAccount(key) {
         if (key === "server") {
-            serverSettingsContent.active = true;
+            serverSettingsPopup.content.active = true;
             serverSettingsPopup.open();
         } else {
             // From the home screen's reminder: «Пароль камер» opens ready for typing.
             accountCameraPassword = key === "cameraPassword";
-            accountSettingsContent.active = true;
+            accountSettingsPopup.content.active = true;
             accountSettingsPopup.open();
         }
     }
@@ -1792,125 +1771,16 @@ ApplicationWindow {
         }
         connectionPopup.open();
     }
-    CenterPopup {
+    StationSettingsPopup {
         id: stationSettingsPopup
-        objectName: "stationSettingsPopup"
-        maxWidth: 1240
-        maxHeight: 900
-        fill: theme.glassDense
-        onClosed: stationSettingsContent.active = false
-        contentItem: Loader {
-            id: stationSettingsContent
-            objectName: "stationSettingsContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                TabbedHub {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    title: "Налаштування станції"
-                    tabs: [
-                        {
-                            key: "controller",
-                            label: "Пульт",
-                            detail: controllerActions.via === "script" ? "Усі канали (скрипт)" : (controllerRuntime.controllerName ? controllerRuntime.controllerName : "Не підключено")
-                        },
-                        {
-                            key: "recording",
-                            label: "Запис відео",
-                            detail: dvrRuntime.options.format.toUpperCase() + " · " + ({
-                                    clean: "чисте відео",
-                                    screen: "як на екрані",
-                                    custom: "вибраний вміст"
-                                })[dvrRuntime.options.content]
-                        },
-                        {
-                            key: "broadcast",
-                            label: "Трансляція",
-                            detail: broadcastRuntime.destinationSet ? broadcastRuntime.contentLabel + " · " + broadcastRuntime.protocol.toUpperCase() : "Адресу не задано"
-                        },
-                        {
-                            key: "station",
-                            label: "Перенесення даних",
-                            detail: "Копія у файл і відновлення"
-                        }
-                    ]
-                    pages: ({
-                            controller: controllerPage,
-                            recording: recordingSettingsPage,
-                            broadcast: broadcastPage,
-                            station: stationPage
-                        })
-                    onCloseRequested: stationSettingsPopup.close()
-
-                    Component {
-                        id: controllerPage
-                        ControllerPanel {
-                            onInstructionsRequested: {
-                                stationSettingsPopup.close();
-                                w.openInstructions("radio");
-                            }
-                        }
-                    }
-                    Component {
-                        id: recordingSettingsPage
-                        RecordingSettingsPanel {}
-                    }
-                    Component {
-                        id: broadcastPage
-                        BroadcastSettingsPanel {}
-                    }
-                    Component {
-                        id: stationPage
-                        DataTransferPanel {
-                            onCloseRequested: stationSettingsPopup.close()
-                        }
-                    }
-                }
-            }
-        }
     }
     // Flashing a camera that is not on the network (from «+ Додати пристрій»); the owner chose to drop «Сервіс».
-    CenterPopup {
+    FlashPopup {
         id: flashPopup
-        objectName: "flashPopup"
-        maxWidth: 1000
-        maxHeight: 760
-        fill: theme.glassDense
-        onAboutToShow: flashContent.active = true
-        onClosed: flashContent.active = false
-        contentItem: Loader {
-            id: flashContent
-            anchors.fill: parent
-            anchors.margins: 16
-            active: false
-            sourceComponent: Component {
-                CameraFlashPanel {
-                    onCloseRequested: flashPopup.close()
-                }
-            }
-        }
     }
     // «Додавання камери»: one window from «found» to «on the home screen» (camera_add; owner, 2026-12-05).
-    CenterPopup {
+    CameraAddPopup {
         id: cameraAddPopup
-        objectName: "cameraAddPopup"
-        readonly property bool wanted: typeof cameraAdd !== "undefined" && cameraAdd !== null && cameraAdd.shown
-        maxWidth: cameraAddContent.item && cameraAddContent.item.adapter ? 1000 : 620
-        maxHeight: cameraAddContent.item && cameraAddContent.item.adapter ? 760 : (cameraAddContent.item ? Math.min(640, Math.max(220, cameraAddContent.item.contentHeight + 70)) : 520)
-        fill: theme.glassDense
-        onWantedChanged: wanted ? open() : close()
-        // A click outside or Esc closes it the way its «Закрити» does (camera_add.close: flashing goes on by itself).
-        onClosed: if (wanted) cameraAdd.close()
-        contentItem: Loader {
-            id: cameraAddContent
-            anchors.fill: parent
-            anchors.margins: 20
-            active: cameraAddPopup.wanted
-            sourceComponent: Component {
-                CameraAddDialog {}
-            }
-        }
     }
     FlightLogsPopup {
         id: flightsPopup
@@ -1925,124 +1795,24 @@ ApplicationWindow {
         onTriggered: if (account.needsSetup && !firstRunWizard.opened)
             firstRunWizard.begin(false)
     }
-    CenterPopup {
+    InstructionsPopup {
         id: instructionsPopup
-        objectName: "instructionsPopup"
-        maxWidth: 760
-        maxHeight: 820
-        // Long texts: a dense background, nothing of the screen behind shows through the words.
-        fill: theme.glassDense
-        onAboutToShow: instructionsContent.active = true
-        onClosed: instructionsContent.active = false
-        contentItem: Loader {
-            id: instructionsContent
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                InstructionsPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    transport: player.transport
-                    openKey: w.instructionsGuide
-                    onCloseRequested: instructionsPopup.close()
-                }
-            }
-        }
     }
-    CenterPopup {
+    WhatsNewPopup {
         id: whatsNewPopup
-        objectName: "whatsNewPopup"
-        maxWidth: 760
-        maxHeight: 760
-        contentItem: WhatsNewPanel {
-            anchors.fill: parent
-            anchors.margins: 16
-            onCloseRequested: whatsNewPopup.close()
-        }
     }
-    CenterPopup {
+    HotkeysPopup {
         id: hotkeysPopup
-        objectName: "hotkeysPopup"
-        maxWidth: 720
-        maxHeight: 760
-        contentItem: HotkeysPanel {
-            anchors.fill: parent
-            anchors.margins: 16
-            flight: pages.currentIndex === 1
-            onCloseRequested: hotkeysPopup.close()
-        }
     }
     // Two separate windows: the account (⚙ next to the account) and the current server (⚙ next to the server).
-    CenterPopup {
+    AccountSettingsPopup {
         id: accountSettingsPopup
-        objectName: "accountSettingsPopup"
-        maxWidth: 760
-        maxHeight: Math.min(720, (accountSettingsContent.item ? accountSettingsContent.item.wantedHeight : 360) + 2 * padding)
-        padding: 20
-        onClosed: accountSettingsContent.active = false
-        contentItem: Loader {
-            id: accountSettingsContent
-            objectName: "accountSettingsContent"
-            active: false
-            sourceComponent: Component {
-                AccountPanel {
-                    anchors.fill: parent
-                    startCameraPassword: w.accountCameraPassword
-                    onCloseRequested: accountSettingsPopup.close()
-                }
-            }
-        }
     }
-    CenterPopup {
+    ServerSettingsPopup {
         id: serverSettingsPopup
-        objectName: "serverSettingsPopup"
-        maxWidth: 760
-        maxHeight: Math.min(800, (serverSettingsContent.item ? serverSettingsContent.item.wantedHeight : 360) + 2 * padding)
-        padding: 20
-        onClosed: serverSettingsContent.active = false
-        contentItem: Loader {
-            id: serverSettingsContent
-            objectName: "serverSettingsContent"
-            active: false
-            sourceComponent: Component {
-                ServerPanel {
-                    anchors.fill: parent
-                    onCloseRequested: serverSettingsPopup.close()
-                }
-            }
-        }
     }
-    CenterPopup {
+    OsdSettingsPopup {
         id: osdSettingsPopup
-        objectName: "osdSettingsPopup"
-        maxWidth: 1180
-        maxHeight: 900
-        onAboutToShow: osdSettingsLoader.active = true
-        contentItem: Loader {
-            id: osdSettingsLoader
-            objectName: "osdSettingsLoader"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                OsdSettingsPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    // The preview (owner 2026-12-10): the main video's live picture under the real OSD.
-                    videoSource: videoOut
-                    videoPlaying: !w.setupMode && w.vd.state === "playing"
-                    previewVideo: w.vd
-                    previewIpLink: flightOsd.ipLink
-                    previewIpControl: flightOsd.ipControl
-                    onCloseRequested: osdSettingsPopup.close()
-                    onArrangeOnScreen: {
-                        osdSettingsPopup.close();
-                        if (!w.connected && !w.setupMode)
-                            setupScreen.start();
-                        w.startOsdMove();
-                    }
-                }
-            }
-        }
     }
     // No system title bar: leaving the program is a menu item and always asks first.
     function askQuit() {
@@ -2136,23 +1906,8 @@ ApplicationWindow {
             width: 360
         }
     }
-    SideSheet {
+    VideoPresetsPopup {
         id: videoPresetsPopup
-        objectName: "videoPresetsPopup"
-        onAboutToShow: videoPresetsContent.active = true
-        contentItem: Loader {
-            id: videoPresetsContent
-            objectName: "videoPresetsContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                VideoPresetsPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: videoPresetsPopup.close()
-                }
-            }
-        }
     }
     // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7; 2026-12-11: after EVERY flight): the coloured
     // verdict (green «✓ Політ без проблем» with no cause lines), one line per real cause, four numbers
@@ -2171,28 +1926,8 @@ ApplicationWindow {
     }
     // Opened from the flight bar: a side sheet on the right, never a modal over the centre of the video.
     // «Зв’язок»: the last minute of the link as charts (opened from the link block on the flight bar).
-    SideSheet {
+    ControllerSidePopup {
         id: controllerSidePopup
-        objectName: "controllerSidePopup"
-        onAboutToShow: controllerSideContent.active = true
-        onClosed: controllerSideContent.active = false
-        contentItem: Loader {
-            id: controllerSideContent
-            objectName: "controllerSideContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                ControllerPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: controllerSidePopup.close()
-                    onInstructionsRequested: {
-                        controllerSidePopup.close();
-                        w.openInstructions("radio");
-                    }
-                }
-            }
-        }
     }
     VideoDelayPopup {
         id: delayPopup
@@ -2200,71 +1935,16 @@ ApplicationWindow {
     ConnectionSheet {
         id: connectionPopup
     }
-    SideSheet {
+    StarlinkPopup {
         id: starlinkPopup
-        objectName: "starlinkPopup"
-        onAboutToShow: starlinkContent.active = true
-        contentItem: Loader {
-            id: starlinkContent
-            objectName: "starlinkContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                StarlinkPanel {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    onCloseRequested: starlinkPopup.close()
-                }
-            }
-        }
     }
-    CenterPopup {
+    UpdatePopup {
         id: updatePopup
-        objectName: "updatePopup"
-        maxWidth: 740
-        maxHeight: 580
-        onAboutToShow: updateContent.active = true
-        contentItem: Loader {
-            id: updateContent
-            objectName: "updateContent"
-            anchors.fill: parent
-            active: false
-            sourceComponent: Component {
-                UpdatePanel {
-                    anchors.fill: parent
-                    anchors.margins: 18
-                    onCloseRequested: updatePopup.close()
-                }
-            }
-        }
     }
     DevicesPopup {
         id: devices
     }
-    Popup {
+    BackupFailurePopup {
         id: backupFailurePopup
-        modal: true
-        focus: true  // Esc closes it (owner 2.1.14)
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(500, w.width - 40)
-        padding: 18
-        background: Rectangle {
-            color: theme.glass
-            border.color: theme.bad
-            radius: 12
-        }
-        contentItem: ColumnLayout {
-            spacing: 12
-            Text {
-                id: backupFailureText
-                color: fg
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-            Button {
-                text: "Зрозуміло"
-                onClicked: backupFailurePopup.close()
-            }
-        }
     }
 }

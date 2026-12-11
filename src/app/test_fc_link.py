@@ -398,6 +398,67 @@ def test_the_ssh_reader_stays_while_the_agent_cannot_and_takes_over_when_it_stop
     assert channel.command.count("exec cat") == 1 and agent.started == 1
 
 
+class ReaderAgent(FakeAgent):
+    """Another station of the group flies the camera: this station's agent session only reads (camera_agent reader)."""
+
+    def __init__(self, link=None):
+        super().__init__(ready=False)
+        self.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"} if link is None else link
+
+    def reads_only(self, device_id):
+        return device_id == "cam"
+
+    def reader_link(self, device_id):
+        return dict(self.link)
+
+    def fc_ready(self, link):
+        return self.ready and link == self.link
+
+    def fc_ask(self, command):
+        self.asked.append(command)
+        return False
+
+    def report_for(self, device_id):
+        return {}
+
+
+def test_a_reader_station_takes_the_data_from_the_pilots_agent_only(tmp_path):
+    """Owner 2026-12-11: a station that only looks sees the flight too. Its flight controller's data come from the
+    pilot station's agent (its port from the camera's session); never a search, a scan read or an SSH reader on the
+    camera's port, also with no port known here and while that agent cannot give them yet."""
+    msp, shells = MspRuntime(), []
+
+    def shell(host):
+        shells.append(host)
+        return Shell(Session(), Channel([]))
+
+    clock = [100.0]
+    rt = fl.FcLinkRuntime(
+        Devices(), Connections(), shell, tmp_path / "fc.json", msp=msp, run_async=False, clock=lambda: clock[0]
+    )
+    agent = ReaderAgent()
+    rt.use_agent(agent)
+    rt.setActive(True)  # no port known on this station: no search
+    assert shells == [] and rt.route == "" and rt._state == "waiting"
+    assert rt.text == "чекаю дані · MSP · порт ttyS2 · 115200"
+    clock[0] += 60
+    rt._after_wait()
+    rt.refreshScan()
+    assert shells == [], "still no login while the pilot's agent cannot give them"
+    agent.ready = True
+    rt._after_wait()
+    assert rt.route == "agent" and agent.started == 1 and shells == []
+    agent.sink(msp_variant_reply(b"BTFL"))
+    APP.processEvents()
+    assert msp.telemetry["link"]["fcVariant"] == "BTFL" and rt.streaming
+    rt._check_route()
+    assert rt.route == "agent", "the reader's link is the pilot agent's port: it stays"
+    agent.link = {}
+    rt._restart()
+    assert shells == [] and rt.text == "чекаю дані від агента камери (керує інша станція)"
+    rt.setActive(False)
+
+
 class WaitChannel(Channel):
     """The SSH reader's command ends at once: the port's speed has to change and the camera is busy (WAIT_CODE)."""
 

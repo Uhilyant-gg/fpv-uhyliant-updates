@@ -24,6 +24,9 @@ Rectangle {
  signal openOsdSettings()
  signal openAudio()
  property bool osdArranging: false
+ // Another station of the group flies the camera (owner 2026-12-11): no video comes here, the camera's own tiles
+ // (zone, target, USB picture) are that station's; the reason why.
+ property string readOnlyWhy: ""
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -188,13 +191,13 @@ Rectangle {
     objectName: "sideMain"
     on: true
     number: 1
-    dot: root.dotFor({ kind: "main" }, 0)
+    dot: root.readOnlyWhy !== "" ? "transparent" : root.dotFor({ kind: "main" }, 0)
     readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", deviceId: extraWindows.mainDeviceId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
-    hint: (root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
+    hint: root.readOnlyWhy !== "" ? "Кам 1 — лише перегляд: відео з камери йде лише станції, що керує. " + root.readOnlyWhy : ((root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
           : (Qt.application.screens.length > 1 ? "Кам 1 — на великому екрані. Клік — перенести на інший дисплей. ⚙ — картинка (яскравість, контраст…)."
                                                : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…)."))
           + " F11 — на весь екран, F — вписати чи заповнити, 1…0 — пресети."
-          + root.dotWord(dot, "відео йде", "відео йде з втратами, станція чекає цілого кадру", "відео немає")
+          + root.dotWord(dot, "відео йде", "відео йде з втратами, станція чекає цілого кадру", "відео немає"))
     onClicked: if (root.mainDetached || (Qt.application.screens.length > 1 && root.canDetachMain)) root.detachMainRequested()
     onSettingsRequested: root.openStreamSettings(stream)
    }
@@ -211,7 +214,7 @@ Rectangle {
    Tile {
     id: usbTile
     objectName: "sideUsbPip"
-    visible: root.hasPip && cameraPip.available
+    visible: root.hasPip && cameraPip.available && root.readOnlyWhy === ""
     label: "USB"
     on: root.hasPip && cameraPip.supported && cameraPip.enabled
     muted: root.hasPip && cameraPip.available && !cameraPip.supported
@@ -600,12 +603,12 @@ Rectangle {
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
-  SourceTile { objectName: "sideZone"; source: root.zoneSource }
+  SourceTile { objectName: "sideZone"; source: root.zoneSource; visible: root.readOnlyWhy === "" }
   // Target capture on/off (owner 2026-12-11): off = a left click on the video captures nothing. ⚙ — the box's look.
   Tile {
    id: targetTile
    objectName: "sideTarget"
-   visible: root.hasLook
+   visible: root.hasLook && root.readOnlyWhy === ""
    iconKind: "target"
    on: root.hasLook && targetLook.enabled
    dot: !on || !root.hasZone || !cameraZone.hasTarget ? "transparent" : (cameraZone.searching ? root.amber : root.green)

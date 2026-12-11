@@ -142,6 +142,9 @@ def build(rt):
             'fcOk': fc_link.alive(),
             'ctrl': control_state(),
         }
+        if getattr(camera_agent, 'readOnly', False):
+            # Another station of the group flies this camera: no video comes here (owner 2026-12-11), no outage.
+            sample['reader'] = True
         if group.serverPingMs > 0:
             sample['serverPingMs'] = group.serverPingMs
         extra = [w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('kind') == 'video']
