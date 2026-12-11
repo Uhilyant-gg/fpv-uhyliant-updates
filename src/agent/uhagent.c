@@ -60,6 +60,8 @@
  *                         protocol on `port`: the flight controller's CRSF receiver input the boot scan found. The
  *                         agent never sets its speed (the scan did, and holds it): at another speed it gets nothing)
  *   held=/tmp/uh-uart-boot   (the ports the boot scan holds open: their line settings are never touched)
+ *   heard=/tmp/uhagent.heard (the last signed status request, «at=<uptime s>», at most every HEARD_EVERY_MS: Uhiles'
+ *                             uhguard counts the station as there while it comes; empty = not written)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   fec=0                     (spares in %, until the station asks otherwise)
@@ -130,6 +132,9 @@ static char rc_path[128] = "";
 static int rc_baud = 0, rc_proto = RC_MSP, rc_proto_set = 0;
 /* The boot scan's list of the ports it holds open (see port_held). */
 static char held_path[128] = "/tmp/uh-uart-boot";
+/* The station is there (uhguard, Uhiles 0.2.21): the camera's uptime at the last signed status request. */
+static char heard_path[128] = "/tmp/uhagent.heard";
+#define HEARD_EVERY_MS 5000
 /* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
 #define HOLD_MAX_MS 10000
@@ -328,6 +333,7 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "rc_port")) snprintf(rc_path, sizeof rc_path, "%s", v);
         else if (!strcmp(line, "rc_baud")) rc_baud = atoi(v);
         else if (!strcmp(line, "held")) snprintf(held_path, sizeof held_path, "%s", v);
+        else if (!strcmp(line, "heard")) snprintf(heard_path, sizeof heard_path, "%s", v);
         else if (!strcmp(line, "rc_protocol")) {
             rc_proto = !strcmp(v, "mavlink") ? RC_MAVLINK : !strcmp(v, "msp") ? RC_MSP : RC_CRSF;
             rc_proto_set = 1;
@@ -666,6 +672,25 @@ static void read_proc(void) {
     load_c = load < 0 ? 0xFFFF : load * 100 > 65000 ? 65000 : (uint16_t)(load * 100 + 0.5);
     uptime_s = up < 0 ? 0 : (uint32_t)up;
     pthread_mutex_unlock(&health_lock);
+}
+
+/* A signed status request came (from any station): its time for uhguard, «at=<uptime s>», written whole (a new file
+ * renamed over the old one), at most every HEARD_EVERY_MS. The SSH note /tmp/uh_station can fail on a slow or lossy
+ * link while these requests still get through, and the station is plainly there then. */
+static void heard_note(int64_t now) {
+    static int64_t last = -HEARD_EVERY_MS;
+    if (!heard_path[0] || now - last < HEARD_EVERY_MS) return;
+    last = now;
+    double up = -1;
+    FILE *f = fopen("/proc/uptime", "r");
+    if (f) { if (fscanf(f, "%lf", &up) != 1) up = -1; fclose(f); }
+    if (up < 0) return;
+    char tmp[160];
+    snprintf(tmp, sizeof tmp, "%s.new", heard_path);
+    f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "at=%lu\n", (unsigned long)up);
+    if (fclose(f) == 0) rename(tmp, heard_path);
 }
 
 /* One HTTP/1.0 GET on the camera itself: the status code (0 = no answer) and the body (NUL-terminated). */
@@ -2657,6 +2682,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
+        heard_note(now);
         fc_wish(sl, b, count, from, fromlen, now);
         if (!is_pilot) {
             /* A reader: only its wish for the flight controller's data (it sees the flight too, owner 2026-12-11);
