@@ -28,6 +28,8 @@ Rectangle {
  property var video: ({})
  property string cameraName: ""
  property string presetName: ""
+ // Another station of the group flies the camera (owner 2026-12-11): the presets are that station's; the reason why.
+ property string readOnlyWhy: ""
  // The selected connection of the camera in flight: "local", "static", "cloud" or "starlink".
  property string linkKind: ""
  property string linkKindLabel: ""
@@ -293,7 +295,7 @@ Rectangle {
        HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
      }
-     onClicked: { presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
+     onClicked: { if (root.readOnlyWhy !== "") return; presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
       text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
@@ -304,7 +306,7 @@ Rectangle {
         + "; кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
         + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
-        + ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 — пресети" + (row.auto ? "" : ", − / + — бітрейт на крок") + " (цей потік на весь екран)." : "") : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
+        + (root.readOnlyWhy !== "" ? ". Пресет змінити звідси не можна. " + root.readOnlyWhy : ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 — пресети" + (row.auto ? "" : ", − / + — бітрейт на крок") + " (цей потік на весь екран)." : "")) : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }
   }

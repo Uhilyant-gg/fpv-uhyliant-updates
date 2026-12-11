@@ -822,9 +822,11 @@ class FcLinkRuntime(QObject):
     # --- what QML shows ---------------------------------------------------------------------
     @Property(str, notify=changed)
     def text(self):
-        link = self._link()
+        link = self._use_link()
         if self._state == "searching":
             return "шукаю польотник на портах камери…"
+        if self._reader_link() is not None and not link:
+            return "чекаю дані від агента камери (керує інша станція)"
         if self._state == "streaming" and link:
             return "дані надходять · " + link_text(link) + (" · через агента камери" if self._via_agent else "")
         if self._state == "waiting" and link:
@@ -904,7 +906,7 @@ class FcLinkRuntime(QObject):
         else:
             self._scan_timer.stop()
             self._stop()
-            self._state = "idle" if not self._link() else self._state
+            self._state = "idle" if not self._use_link() else self._state
             self.changed.emit()
 
     @Slot()
@@ -962,6 +964,8 @@ class FcLinkRuntime(QObject):
             return
         if not self._agent_report():
             return  # the camera is starting (no login then); its agent's report also tells a restart
+        if self._reader_link() is not None:
+            return  # another station flies it: that station reads the camera's scan
         host = self._host()
         if not host:
             return
@@ -1084,6 +1088,13 @@ class FcLinkRuntime(QObject):
         if not host:
             self._retry.start()
             return
+        reader = self._reader_link()
+        if reader is not None:
+            # Another station of the group flies this camera: its agent's port, its data through that agent only
+            # (owner 2026-12-11: the reader sees the flight too). Never a search, a scan read or an SSH reader here.
+            if reader:
+                self._open_stream(host, reader)
+            return
         link = self._link()
         stale = self._scan_stale(self._device())
         if self._peeking():
@@ -1201,7 +1212,7 @@ class FcLinkRuntime(QObject):
         """Every second while the data come: to the agent once it can, back to SSH when it stops giving them."""
         if not self._active or self._state == "searching":
             return
-        link = self._link()
+        link = self._use_link()
         if self._via_agent:
             agent = self._agent
             try:
@@ -1222,6 +1233,9 @@ class FcLinkRuntime(QObject):
     def _open_stream(self, host, link):
         if self._agent_can(link):
             self._open_agent(link)
+            return
+        if self._reader_link() is not None:
+            self._wait_for_agent()  # a reader station: the pilot's agent only, never an SSH login on the port
             return
         if not self._external and (self._agent_report() or self._camera_scans() or self._agent_coming()):
             # The agent answers but has not got this port yet (the camera was young or busy at its start): no SSH
@@ -1327,7 +1341,7 @@ class FcLinkRuntime(QObject):
             self._poll.stop()
             if self._via_agent:
                 self._restart()  # the configurator writes: through SSH only
-        elif (self._channel is not None or self._via_agent) and (self._link() or {}).get("protocol") == "MSP":
+        elif (self._channel is not None or self._via_agent) and (self._use_link() or {}).get("protocol") == "MSP":
             self._poll.start()
 
     def _take(self, generation, protocol, data):
@@ -1396,7 +1410,7 @@ class FcLinkRuntime(QObject):
         if generation != self._generation:
             return
         self._close()
-        self._state = "waiting" if self._link() else "idle"
+        self._state = "waiting" if self._use_link() else "idle"
         self.changed.emit()
         wait, self._reader_wait = self._reader_wait, False
         if self._active and wait:
@@ -1408,6 +1422,29 @@ class FcLinkRuntime(QObject):
                 QTimer.singleShot(READER_WAIT_MS, self._start)
         elif self._active:
             self._retry.start()
+
+    def _use_link(self) -> dict:
+        """The port the data come from for the camera flown now: the pilot's agent's when another station flies it."""
+        reader = self._reader_link()
+        return self._link() if reader is None else reader
+
+    def _reader_link(self, device=None):
+        """None: this station may read the camera itself. Else another station of the group flies it and this one only
+        reads its state: the port that station's agent reads ({} = not known yet)."""
+        agent, device = self._agent, device or self._device()
+        reads_only = getattr(agent, "reads_only", None)
+        try:
+            if not device or not callable(reads_only) or not reads_only(device):
+                return None
+            link = dict(agent.reader_link(device) or {})
+        except Exception:  # noqa: BLE001 - an agent stand-in without these
+            return None
+        try:
+            check_port(link.get("port"))
+            check_baud(link.get("baud"))
+        except (TypeError, ValueError):
+            return {}
+        return link if link.get("protocol") in PROTOCOLS else {}
 
     def _agent_report(self) -> dict:
         agent = self._agent
@@ -1447,10 +1484,12 @@ class FcLinkRuntime(QObject):
             self._calm_timer.stop()
             return
         since = self._clock() - self._waited_at
-        if self._agent_report() or self._camera_scans():
-            ready = self._agent_can(self._link()) or self._external
+        if self._reader_link() is not None:
+            ready = self._agent_can(self._use_link())  # a reader station: the pilot's agent only, however long
+        elif self._agent_report() or self._camera_scans():
+            ready = self._agent_can(self._use_link()) or self._external
         elif self._agent_coming():
-            ready = self._agent_can(self._link()) or self._external
+            ready = self._agent_can(self._use_link()) or self._external
             if not ready and since >= AGENT_START_WAIT_S:
                 self._coming_gave_up = self._clock()
                 ready = True

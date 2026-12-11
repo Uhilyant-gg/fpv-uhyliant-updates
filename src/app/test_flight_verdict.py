@@ -276,3 +276,30 @@ def test_parts_never_seen_working_and_controls_off_are_no_outage():
     assert back["text"] == "Зв’язок зникав 1 раз: не повернувся"
     assert back["lines"] == ["21:00 — керування — не повернулось"]
     assert fv.recovery([_link(t) for t in range(30)], STARTED)["text"] == ""
+
+
+def test_a_flight_only_looked_at_is_no_video_failure():
+    """Owner 2026-12-11: another station of the group flew the drone and got its video; this station only looked. Its
+    seconds without video are no outage; the flight's own alerts still count."""
+    samples = [{"t": i, "fps": 0, "lost": True, "armed": True, "reader": True} for i in range(300)]
+    verdict = fv.build(samples, [], STARTED, 300)
+    assert (verdict["level"], verdict["title"], verdict["causes"]) == ("ok", fv.READ_ONLY_TITLE, [])
+    assert verdict["noVideoS"] == 0 and not verdict["videoNever"] and verdict["readOnlyS"] == 300
+    tiles = fv.tiles({"durationS": 300, "lostS": 0, "readOnlyS": 300})
+    assert tiles[1]["hint"] == "лише перегляд: відео йшло станції, що керувала"
+    alert = [{"t": 30, "time": "21:00:30", "kind": "alert", "data": {"code": "battery-low", "text": "Батарея низька"}}]
+    verdict = fv.build(samples, alert, STARTED, 300)
+    assert verdict["level"] != "ok" and verdict["title"].startswith(fv.READ_ONLY_TITLE + " · ")
+
+
+def test_after_a_handover_only_the_seconds_flown_here_count_for_the_video():
+    samples = lost(flight(120), 100, 20)  # the last 20 s: the drone handed over, no video here any more
+    for i in range(100, 120):
+        samples[i]["reader"] = True
+    verdict = fv.build(samples, [], STARTED, 120)
+    assert verdict["level"] == "ok" and verdict["title"] == "Політ без проблем" and verdict["readOnlyS"] == 20
+    samples = lost(flight(120), 10, 8)  # a real outage while this station flew
+    for i in range(100, 120):
+        samples[i] = dict(samples[i], reader=True, lost=True, fps=0)
+    verdict = fv.build(samples, [], STARTED, 120)
+    assert verdict["level"] == "bad" and verdict["noVideoS"] == 8

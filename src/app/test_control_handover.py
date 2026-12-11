@@ -216,9 +216,80 @@ def test_a_readers_status_request_changes_nothing_on_the_camera(tmp_path, agent_
             ca.build_status_request(agent.next(READER_KEY), 30, READER_KEY, fc_data=True, hold_ms=500), agent.addr
         )
         st = ca.parse_status(agent.sock.recv(4096), READER_KEY)
-        assert st["fec"]["pct"] == 0 and not st["fc"]["reading"], "no spares, no flight controller data for a reader"
+        assert st["fec"]["pct"] == 0, "no spares from a reader's request"
     finally:
         agent.close()
+
+
+def _fc_status(agent, key, want):
+    agent.sock.sendto(ca.build_status_request(agent.next(key), 0, key, fc_data=want), agent.addr)
+    while True:
+        st = ca.parse_status(agent.sock.recv(4096), key)
+        if st is not None:
+            return st
+
+
+def _pieces(sock, key, size):
+    got, other, deadline = {}, 0, time.monotonic() + 2
+    while sum(map(len, got.values())) < size and time.monotonic() < deadline:
+        try:
+            data = sock.recv(4096)
+        except socket.timeout:
+            break
+        piece = ca.parse_fc_data(data, key)
+        if piece:
+            got[piece[0]] = piece[1]
+        else:
+            other += 1
+    return got, other
+
+
+def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
+    """Owner 2026-12-11: a station that only reads sees the flight (battery, height, …): the agent sends the same
+    pieces to it, tagged with its own key; its MSP questions are not taken (it hears the answers to the pilot's)."""
+    import termios
+
+    from test_camera_agent import open_pty, read_all
+
+    master, _slave, path = open_pty(termios.B115200)
+    agent = Real(tmp_path, agent_binary)
+    try:
+        conf = (tmp_path / "conf").read_text(encoding="utf-8")
+        assert f"port={tmp_path / 'uart'}" in conf and "control=1" in conf
+        agent.close()
+        (tmp_path / "conf").write_text(
+            conf.replace(f"port={tmp_path / 'uart'}", f"port={path}").replace("control=1", "control=0"),
+            encoding="utf-8",
+        )
+        agent.proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        time.sleep(0.3)
+        agent.add_reader()
+        reader = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        reader.settimeout(1)
+        reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+        st = ca.parse_status(reader.recv(4096), READER_KEY)
+        assert st["fc"]["reading"], "the reader alone asks: the agent reads the port for it"
+        blob = bytes(range(256)) * 6
+        os.write(master, blob)
+        got, _ = _pieces(reader, READER_KEY, len(blob))
+        assert b"".join(got[k] for k in sorted(got)) == blob, "every byte, in order, with the reader's key"
+        # The reader's MSP questions are never written to the flight controller.
+        reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [110], READER_KEY), agent.addr)
+        assert read_all(master) == b""
+        # The pilot asks too: both get the same pieces, each with its own key.
+        assert _fc_status(agent, PILOT_KEY, True)["fc"]["reading"]
+        reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+        reader.recv(4096)
+        os.write(master, b"both")
+        mine, _ = _pieces(agent.sock, PILOT_KEY, 4)
+        theirs, _ = _pieces(reader, READER_KEY, 4)
+        assert list(mine.values()) == [b"both"] and mine == theirs, "one piece, one number, to both stations"
+        # The pilot's questions still go to the flight controller.
+        agent.sock.sendto(ca.build_msp_ask(agent.next(PILOT_KEY), [110], PILOT_KEY), agent.addr)
+        assert read_all(master) == b"$M<\x00\x6e\x6e"
+    finally:
+        agent.close()
+        os.close(master)
 
 
 # --- two stations around an agent stand-in --------------------------------------------------------------------------
@@ -415,6 +486,39 @@ def test_another_station_reads_the_drone_and_never_steers_it(tmp_path):
     assert not b.canTakeOver, "the pilot is alive"
     b.close()
     assert world.agent is not None and not any("kill" in c for c in _shell_b.ran), "closing the reader stops nothing"
+
+
+def test_a_reader_station_only_looks_and_says_who_steers(tmp_path):
+    """Owner 2026-12-11: the station that only reads sees the flight (the flight controller's data through the pilot's
+    agent) and changes nothing on the camera; every refusal names the pilot station."""
+    import threading
+
+    world, (a, *_), (b, shell_b, link_b) = pilot_and_reader(tmp_path)
+    why = "Керує станція «ПК А» (Пілот А): змінювати камеру й дрон може лише вона."
+    assert b.readOnly and b.readOnlyWhy == why
+    assert not a.readOnly and a.readOnlyWhy == "", "the pilot station is no reader"
+    assert b.reads_only("cam") and not b.reads_only("other") and not a.reads_only("cam")
+    assert b.reader_link("cam") == {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}, "the pilot agent's port"
+    assert a.reader_link("cam") == {} and b.reader_link("other") == {}
+    # Night / a full frame / any encoder request: refused at once, never an SSH login (not even for a full frame).
+    ran = len(shell_b.ran)
+    assert b.encoder_call("10.1.1.2", "/night/on") == {"state": "failed", "message": why}
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(b.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join()
+    assert out == {"state": "failed", "message": why} and len(shell_b.ran) == ran
+    # The flight controller's data: asked in the reader's status requests (the agent sends them to it too) …
+    got = []
+    b.fc_start(got.append)
+    status = [d for d in link_b.sent if d[3] == 2][-1]
+    assert status[8] >= 2 and status[11] & 1, "the reader asks for the flight controller's data"
+    b._status["fc"] = {"configured": True}
+    b._status_at = time.monotonic()
+    assert b.fc_ready(b.reader_link("cam")), "taken from the pilot's agent"
+    # … but asks the flight controller nothing itself: only the pilot's questions are written there.
+    assert not b.fc_ask(110) and not [d for d in link_b.sent if d[3] == 4]
+    b.fc_stop()
 
 
 def test_the_pilot_hands_the_drone_over_and_the_other_station_accepts(tmp_path):

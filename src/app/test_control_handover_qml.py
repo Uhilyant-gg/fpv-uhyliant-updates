@@ -68,6 +68,7 @@ ApplicationWindow {
  Rectangle { anchors.fill: parent; color: "#2d3b2a" }
  Rectangle { id: bar; anchors.left: parent.left; anchors.right: parent.right; height: 48; color: "#101820" }
  ControlHandover { id: handover; objectName: "handover"; anchors.top: bar.bottom; anchors.topMargin: 6; anchors.horizontalCenter: parent.horizontalCenter }
+ ReadOnlyNotice { objectName: "notice"; anchors.centerIn: parent; width: 520; visible: cameraAgent.controlRole === "reader"; pilot: cameraAgent.pilotLabel }
 }
 '''.encode('utf-8'), QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "loads"
@@ -96,8 +97,11 @@ def find(name):
 
 pump()
 assert find("handover").property("visible"), "a reader always sees who steers"
-assert find("controlWho").property("text") == "Керує станція «ПК А» (Іван)"
+assert find("controlWho").property("text") == "Лише перегляд · керує станція «ПК А» (Іван)"
 assert not find("takeOverButton").property("visible"), "the pilot is alive: no takeover"
+assert find("notice").property("visible"), "a reader is told it only looks, where the video would be"
+assert find("readOnlyPilot").property("text") == "Дроном керує станція «ПК А» (Іван)."
+assert "лише станції, що керує" in find("readOnlyVideo").property("text"), "and that the video goes to the pilot only"
 
 # Offered: the question opens by itself; «Прийняти» calls the agent.
 agent.set(offerFrom="станція «ПК А» (Іван)")
@@ -128,6 +132,7 @@ assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("
 
 # The pilot: hidden while no other station reads the camera; then «Передати керування».
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)
+assert not find("notice").property("visible"), "the pilot station sees its video, no notice"
 pump()
 assert not find("handover").property("visible"), "alone: nothing to show"
 agent.set(stations=[{"id": "bbbb", "station": "ПК Б", "pilot": "Олена", "label": "станція «ПК Б» (Олена)"}])
