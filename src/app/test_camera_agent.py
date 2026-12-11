@@ -233,6 +233,27 @@ def test_status_only_never_writes_to_the_flight_controller_and_reports_the_camer
         server.shutdown()
 
 
+def test_the_agent_notes_when_it_last_heard_the_station(tmp_path, agent_binary):
+    """Uhiles' uhguard (0.2.21) counts the station as there while its signed status requests come, not only while
+    the SSH note /tmp/uh_station is fresh."""
+    heard = tmp_path / "heard"
+    proc, sock, addr, _out = start(tmp_path, agent_binary, control=False, extra=f"heard={heard}\n")
+    try:
+        sock.sendto(ca.build_frame(1, [], b"x" * 16, kind=2), addr)  # wrong key: not the station
+        time.sleep(0.3)
+        assert not heard.exists()
+        status(sock, addr, 2)
+        up = float(Path("/proc/uptime").read_text().split()[0])
+        line = heard.read_text()
+        assert line.startswith("at=") and line.endswith("\n")
+        assert abs(int(line[3:]) - up) <= 2, "the camera's uptime, the clock uhguard reads"
+        heard.unlink()
+        status(sock, addr, 3)
+        assert not heard.exists(), "at most every 5 s"
+    finally:
+        proc.kill()
+
+
 def test_values_failsafe(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="values", values=[1500, 1500, 988, 1500, 2000])
     try:
