@@ -265,3 +265,54 @@ def test_the_kit_never_probes_the_sensor():
     from test_day import camera as kit
 
     assert not any("ipcinfo" in c and "sensor" in c for c in kit.FACTS.values())
+
+
+# --- failsafe.py: the IP-control safety check without props --------------------------------------------------
+def _msp_answer(command: int, payload: bytes) -> bytes:
+    checksum = len(payload) ^ command
+    for value in payload:
+        checksum ^= value
+    return b"$M>" + bytes([len(payload), command]) + payload + bytes([checksum])
+
+
+def test_failsafe_reads_arm_flags_and_channels_from_betaflight_answers():
+    import struct
+
+    from msp_runtime import MspParser
+    from test_day import failsafe
+
+    status = struct.pack("<HHHIBHBBB", 125, 0, 0x23, 0, 0, 5, 3, 0, 0) + bytes([26]) + struct.pack("<I", 0b110)
+    rc = struct.pack("<6H", 1500, 1500, 988, 1500, 1000, 1000)
+    frames = MspParser().feed(_msp_answer(150, status) + b"\x00junk" + _msp_answer(105, rc))
+    parsed = failsafe.parse_status_ex(frames[0].payload)
+    assert parsed == {"armed": False, "disable": 6, "names": ["FAILSAFE", "RXLOSS"]}
+    assert failsafe.parse_rc(frames[1].payload)[failsafe.ARM_CHANNEL] == 1000
+
+
+def test_failsafe_summary_times_the_reaction_to_the_station_gone_and_back():
+    from test_day import failsafe
+
+    rows = [
+        {"t": 0.0, "kind": "station", "running": True},
+        {"t": 0.5, "kind": "status", "armed": False, "names": []},
+        {"t": 0.6, "kind": "rc", "rc": [1500, 1500, 1000, 1500, 1000]},
+        {"t": 10.0, "kind": "station", "running": False},
+        {"t": 10.4, "kind": "status", "armed": False, "names": []},
+        {"t": 11.2, "kind": "status", "armed": False, "names": ["RXLOSS"]},
+        {"t": 12.6, "kind": "status", "armed": False, "names": ["FAILSAFE", "RXLOSS"]},
+        {"t": 30.0, "kind": "station", "running": True},
+        {"t": 45.5, "kind": "status", "armed": False, "names": []},
+    ]
+    out = failsafe.summarize(rows)
+    assert out["rxloss_after_s"] == 1.2 and out["failsafe_after_s"] == 2.6
+    assert out["rxloss_gone_after_back_s"] == 15.5
+    assert out["armed_ever"] is False and out["arm_max"] == 1000
+
+
+def test_failsafe_camera_side_opens_only_a_held_port_and_stops_by_itself():
+    from test_day import failsafe
+
+    command = failsafe.remote_command("/dev/ttyS3", 30)
+    assert "stty" not in command and "exit 5" in command and "D=30" in command
+    assert command.index("exit 5") < command.index('exec 3<>"$P"')  # the held-port check comes first
+    assert "( exec 3<>" in command  # a subshell: the port never becomes the session's controlling terminal
