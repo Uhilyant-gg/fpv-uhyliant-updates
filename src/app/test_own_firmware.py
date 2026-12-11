@@ -227,10 +227,15 @@ class FakeHub:
         self._ready = ready
         self.state = "ready" if ready else "absent"
         self.points = ["93.184.216.34:51847", "192.168.1.2:51847"]
+        self.hub_key = "A" * 43 + "="
+        self.is_settled = True
         self.added = {}
 
     def ready(self):
         return self._ready
+
+    def settled(self):
+        return self.is_settled
 
     def signature(self):
         return "sig-" + ",".join(self.points)
@@ -242,7 +247,7 @@ class FakeHub:
         import wireguard_hub
 
         self.added[camera_id] = key
-        return wireguard_hub.camera_config("10.47.1.0", "A" * 43 + "=", self.points)
+        return wireguard_hub.camera_config("10.47.1.0", self.hub_key, self.points)
 
 
 def with_uhwg(camera, key="B" * 43 + "="):
@@ -260,7 +265,7 @@ def with_uhwg(camera, key="B" * 43 + "="):
             if command.startswith("cat /etc/uhyliant/wg.conf"):
                 camera.ran.append(command)
                 return 0, getattr(camera, "wg_conf", "")
-            if command.endswith("| /usr/bin/uhwg set && /usr/bin/uhwg restart"):
+            if command.endswith(("| /usr/bin/uhwg set && /usr/bin/uhwg restart", "| /usr/bin/uhwg set")):
                 camera.ran.append(command)
                 camera.wg_conf = "\n".join(p.strip("'") for p in command.split(" | ")[0].split()[2:]) + "\n"
                 return 0, ""
@@ -289,17 +294,56 @@ def test_our_camera_gets_the_hub_and_is_told_again_when_the_hub_moves(tmp_path, 
     assert wg == {"state": "ok", "address": "10.47.1.0", "sig": hub.signature()}
     assert hub.added == {"c1": "B" * 43 + "="}
     assert "endpoint=93.184.216.34:51847" in camera.wg_conf and "address=10.47.1.0/16" in camera.wg_conf
-    # On the home screen; the hub's public address changes: the camera is told again, the link restarts once.
+    # On the home screen; the hub's public address changes: the camera is told again, but the link the video goes
+    # over is NOT restarted (uhwg reads its endpoints at every try; owner's drone 2026-12-11: each restart = 5–10 s
+    # without video and telemetry).
     item = devices.items[0]
     item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
     item["onboardingState"] = "ready"
     restarts = sum(c.endswith("uhwg restart") for c in camera.ran)
+    assert restarts == 1  # the first config: the link is started
     hub.points = ["198.51.100.9:51847"]
     prep.check()  # the 5-minute look at the camera comes first
     prep.check()
     assert devices.prepared["c1"]["wireguard"]["sig"] == hub.signature()
     assert "endpoint=198.51.100.9:51847" in camera.wg_conf
+    assert sum(c.endswith("uhwg restart") for c in camera.ran) == restarts
+    assert camera.ran[-1].endswith("| /usr/bin/uhwg set")
+    # A new hub key (another hub PC): that one needs the link started again.
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    hub.hub_key = "C" * 43 + "="
+    hub.points = ["198.51.100.10:51847"]
+    prep._wg_next.clear()
+    prep.check()
+    prep.check()
+    assert "hub_key=" + hub.hub_key in camera.wg_conf
     assert sum(c.endswith("uhwg restart") for c in camera.ran) == restarts + 1
+
+
+def test_our_camera_is_not_told_the_hubs_provisional_addresses_at_the_start(tmp_path, monkeypatch):
+    """Before the station's first reach check the hub knows only its LAN address: the camera's config (with the public
+    one too) is left alone, so the station's start never touches the tunnel the video goes over."""
+    import test_flash_mark as tfm
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    binary = tmp_path / "uhagent-armv7"
+    binary.write_bytes(b"\x7fELF uhagent")
+    marks = tfm.registry(tmp_path)
+    marks.add_pending("c1", [tfm.MAC], "network")
+    camera = with_uhwg(tfm.Camera(release=OURS_RELEASE))
+    hub = FakeHub()
+    prep, devices, _ = tfm.prepare(binary, camera, marks, wireguard=hub)
+    prep.check()
+    item = devices.items[0]
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    item["onboardingState"] = "ready"
+    written = list(camera.ran)
+    hub.is_settled = False
+    hub.points = ["192.168.1.2:51847"]  # the station started again: only the LAN address so far
+    prep._wg_next.clear()
+    prep.check()
+    prep.check()
+    assert [c for c in camera.ran[len(written) :] if "uhwg" in c] == []
 
 
 def test_our_camera_without_a_hub_is_still_ready(tmp_path, monkeypatch):

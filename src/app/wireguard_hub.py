@@ -232,13 +232,35 @@ def lobby_request(lobby_private, hub_key, endpoint) -> str:
     return f"join {lobby_private} {hub_key} {endpoint}\n"
 
 
-def set_command(config: str) -> str:
-    """Camera command: keep the config and restart the link (each line is checked again on the camera)."""
+# What uhwg reads from wg.conf at every try (endpoints(), value meet / meet_hub): a change of only these needs no
+# restart of the link. Owner's drone 2026-12-11 (2.1.19, Starlink): the station rewrote the camera's config at every
+# start (only its LAN address known before the first reach check, then the full list) and after a PC network change,
+# and each `uhwg restart` dropped the tunnel the video goes over: 5–10 s without video and telemetry right after
+# «Почати політ», once more in flight.
+LIVE_KEYS = ("endpoint=", "meet=", "meet_hub=")
+
+
+def restart_needed(current: str, config: str) -> bool:
+    """Does writing ``config`` over the camera's ``current`` one need the link restarted? Only when a key uhwg takes
+    at the link's start (address, allowed, hub_key, keepalive, listen) differs, or there was no config."""
+
+    def fixed(text):
+        return sorted(
+            x.strip() for x in str(text or "").splitlines() if x.strip() and not x.strip().startswith(LIVE_KEYS)
+        )
+
+    return not str(current or "").strip() or fixed(current) != fixed(config)
+
+
+def set_command(config: str, restart: bool = True) -> str:
+    """Camera command: keep the config and (``restart``) restart the link (each line is checked again on the
+    camera). Without the restart uhwg uses the new hub addresses the next time it looks for the hub."""
     lines = [line for line in str(config).splitlines() if line]
     if not lines or any("'" in line or "\\" in line for line in lines):
         raise ValueError("bad config")
     quoted = " ".join(f"'{line}'" for line in lines)
-    return f"printf '%s\\n' {quoted} | /usr/bin/uhwg set && /usr/bin/uhwg restart"
+    command = f"printf '%s\\n' {quoted} | /usr/bin/uhwg set"
+    return command + " && /usr/bin/uhwg restart" if restart else command
 
 
 PUBKEY_COMMAND = "/usr/bin/uhwg pubkey"
@@ -855,6 +877,13 @@ class WireGuardHub(QObject):
     # --- the station ---
     def ready(self) -> bool:
         return self.state == "ready"
+
+    def settled(self) -> bool:
+        """The hub's addresses are known for the cameras: a member's from its group server, our own after the first
+        reach check (before it only the LAN address: cameras are not told that provisional list)."""
+        if self._member():
+            return bool(self._joined.get("endpoints"))
+        return bool(self._reach) and self._reach.get("state") != "checking"
 
     def own_address(self) -> str:
         """This station's tunnel address: where our cameras send their video over WireGuard."""
