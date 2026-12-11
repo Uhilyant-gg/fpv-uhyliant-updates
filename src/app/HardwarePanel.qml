@@ -572,7 +572,7 @@ Item {
    // The dish's health and power (owner 2026-12-11, proposal 10): its self-test, watts, heat, a speed limit.
    Line_ {
     order: 4
-    objectName: "hardwareStarlink"
+    objectName: "hardwareStarlinkHealth"
     readonly property var dish: typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.details || ({})) : ({})
     readonly property var st: dish.side === "ground" ? ((starlinkDish.ground || {}).status || ({})) : (dish.side === "drone" ? (starlinkDish.status || ({})) : ({}))
     readonly property var problems: (st.alerts || []).concat(dish.selfTest === "failed" ? ["самоперевірка: " + dish.selfTestText] : []).concat(dish.speedLimited ? ["швидкість: " + dish.speedLimited] : [])
