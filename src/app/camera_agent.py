@@ -1106,7 +1106,9 @@ class CameraAgent(QObject):
         self._sock = None
         self._status: dict = {}
         self._status_at = 0.0
-        self._pings: dict[int, tuple] = {}  # seq -> (asked at, frames sent by then, the path asked)
+        # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
+        # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
+        self._pings: dict[int, tuple] = {}
         self._rtt_ms = None
         # The paths to the camera the agent answered on (or called the station from): host -> {"rtt": [ms...],
         # "at": last answer, "hello": last call}; owner 2026-12-11, «завжди відновлюватись»: whichever works, quickest.
@@ -2319,7 +2321,7 @@ class CameraAgent(QObject):
         # the request in use «old» on the agent).
         self._probe_paths(video)
         seq = self._next_seq()
-        self._pings[seq] = (time.monotonic(), self._sent_count, self._host)
+        self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
         if self._reader:  # the agent takes nothing from a reader's request: only the answer
             request = build_status_request(seq, 0, self._key, control=self._enabled and self._live)
         else:
@@ -2383,7 +2385,7 @@ class CameraAgent(QObject):
             asked = self._pings.pop(status["seq"], None)
             if asked is not None:
                 at, sent, path = asked
-                rtt = round((time.monotonic() - at) * 1000)
+                rtt = round((time.perf_counter() - at) * 1000)  # perf_counter: monotonic steps 15.6 ms on Windows
                 self._path_answered(path or source, rtt)
                 if path and path != self._host:
                     continue  # a probe of another path: its delay only (the one in use gives the status)
@@ -2420,7 +2422,7 @@ class CameraAgent(QObject):
                     feed.take_agent_report(report)
                 except Exception:  # noqa: BLE001 - one reader's error never stops the status
                     pass
-        cutoff = time.monotonic() - 10
+        cutoff = time.perf_counter() - 10
         self._pings = {k: v for k, v in self._pings.items() if v[0] > cutoff}
 
     # --- whichever path works, the quickest (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
@@ -2491,7 +2493,7 @@ class CameraAgent(QObject):
         self._probe_at = now
         for host in others:
             seq = self._next_seq()
-            self._pings[seq] = (now, self._sent_count, host)
+            self._pings[seq] = (time.perf_counter(), self._sent_count, host)
             if self._reader:  # as on the path in use: nothing taken from a reader's request
                 request = build_status_request(seq, 0, self._key, control=self._enabled and self._live)
             else:

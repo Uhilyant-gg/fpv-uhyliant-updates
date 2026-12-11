@@ -45,10 +45,10 @@ def round_trip_ms(address, port, timeout=2.0):
     import socket
     import time as _time
 
-    start = _time.monotonic()
+    start = _time.perf_counter()  # monotonic steps 15.6 ms on Windows (Python 3.11)
     try:
         with socket.create_connection((address, port), timeout=timeout):
-            return max(1, round((_time.monotonic() - start) * 1000))
+            return max(1, round((_time.perf_counter() - start) * 1000))
     except OSError:
         return None
 

@@ -69,14 +69,15 @@ def _ipv6_global(address) -> bool:
 
 
 def tcp_probe(host: str, port: int, timeout: float = PROBE_TIMEOUT_S) -> int | None:
-    """Return the TCP connect time in ms, or None when the camera does not answer."""
-    started = time.monotonic()
+    """Return the TCP connect time in ms, or None when the camera does not answer. Timed with perf_counter: on
+    Windows (Python 3.11) time.monotonic steps by 15.6 ms, so a LAN ping read 1 or 16 ms at random."""
+    started = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout):
             pass
     except OSError:
         return None
-    return max(1, round((time.monotonic() - started) * 1000))
+    return max(1, round((time.perf_counter() - started) * 1000))
 
 
 OURS_PROBE_PORT = 22  # our own firmware: SSH (key only) answers, there is no RTSP
