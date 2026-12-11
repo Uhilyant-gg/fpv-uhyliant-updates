@@ -1,5 +1,5 @@
-"""The zone composed on the camera in the flight screen's side panel (owner, 2026-12-10): the «Зона» tile switches the
-camera's window, its ⚙ opens the same kind of menu as the USB picture's (on/off, zoom, size, corner; no swap)."""
+"""The zone composed on the camera in the flight screen's side panel: ONE tile «Захват цілі» (owner 2026-12-11, the
+«Зона» tile is gone); its ⚙ holds «Показувати зону (збільшення) при захваті» and the zone's zoom, size and corner."""
 
 import os
 import subprocess
@@ -15,7 +15,6 @@ from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickWindow
 
 MODE = sys.argv[1]
-SHOT = sys.argv[2] if len(sys.argv) > 2 else ''
 app = QGuiApplication(sys.argv)
 calls = []
 
@@ -142,6 +141,9 @@ engine.addImportPath(str(here))
 ctx = engine.rootContext()
 zone, windows = Zone(), Windows()
 ctx.setContextProperty('cameraZone', zone)  # 'old': a camera whose image has no zone
+import target_look
+look = target_look.TargetLook(Path(os.environ['LOOK_PATH']))
+ctx.setContextProperty('targetLook', look)
 ctx.setContextProperty('cameraPip', None)
 ctx.setContextProperty('extraWindows', windows)
 ctx.setContextProperty('linkMonitor', simple(lost=False))
@@ -181,44 +183,35 @@ def tiles(item, name, out):
     return out
 
 
-assert not [t for t in tiles(bar, 'sideStream', []) if t.property('iconKind') == 'zone'], 'not among the streams'
-zone_tile = find(bar, 'sideZone')  # owner 2026-12-10: in the bottom group, with the map and the OSD
-assert zone_tile is not None and zone_tile.property('iconKind') == 'zone'
-assert zone_tile.mapToItem(bar, 0, 0).y() > find(bar, 'sideMap').mapToItem(bar, 0, 0).y()
-QMetaObject.invokeMethod(zone_tile, 'clicked')
-for _ in range(5):
-    app.processEvents()
-if MODE == 'old':
-    # an image without the zone: no window of the station's (owner 2026-12-10: one zoom window, the camera's); the
-    # click opens the zone's ⚙, which says why
-    assert calls == [], calls
-    assert not zone_tile.property('on') and zone_tile.property('muted') and zone_tile.property('settings')
-    for _ in range(20):
+def pump(n=10):
+    for _ in range(n):
         app.processEvents()
-    popup = bar.findChild(QObject, 'zonePopup')
-    assert popup is not None and popup.property('visible'), 'the ⚙ opens and says why'
-    msg = find(popup.property('contentItem'), 'zoneMessage')
+
+
+assert not [t for t in tiles(bar, 'sideStream', []) if t.property('iconKind') == 'zone'], 'not among the streams'
+assert find(bar, 'sideZone') is None, 'one tile (owner 2026-12-11): no «Зона» tile any more'
+tile = find(bar, 'sideTarget')
+QMetaObject.invokeMethod(tile, 'settingsRequested')
+pump(20)
+popup = bar.findChild(QObject, 'targetPopup')
+assert popup is not None and popup.property('visible'), 'the ⚙ opens the one menu'
+assert bar.findChild(QObject, 'zonePopup') is None
+content = popup.property('contentItem')
+switch = find(content, 'targetZone')
+assert switch.property('checked') and find(content, 'targetZoneBlock').property('visible'), 'the zone is on by default'
+if MODE == 'old':
+    # an image without the zone: its settings cannot go to the camera, the menu says why
+    assert not find(content, 'zoneZoom').property('enabled')
+    msg = find(content, 'zoneMessage')
     assert msg.property('visible') and 'оновіть Uhiles' in msg.property('text')
     print('OK')
     sys.exit(0)
-assert calls == ['toggle'], calls
-assert zone_tile.property('on') and zone_tile.property('settings')
-QMetaObject.invokeMethod(zone_tile, 'settingsRequested')
-for _ in range(20):
-    app.processEvents()
-popup = bar.findChild(QObject, 'zonePopup')
-assert popup is not None and popup.property('visible'), 'the ⚙ opens the zone menu'
-# Owner 2.1.13: opened from the bottom tile the menu ran off the screen and the FC OSD showed through it.
-for _ in range(10):
-    app.processEvents()
+pump()
 top, h = popup.property('y'), popup.property('height')
 assert top >= 0 and top + h <= 640 + 0.5, (top, h)
 assert popup.property('background').property('color').alphaF() == 1.0, 'opaque'
-content = popup.property('contentItem')
-assert find(content, 'zoneEnabled') is None, 'no on/off switch: the tile click does it (owner 2026-12-10)'
-place = find(content, 'zonePlace_tl')
-QMetaObject.invokeMethod(place, 'clicked')
-assert find(content, 'zoneSwap') is None, 'no «Поміняти місцями» for the zone (owner 2026-12-10)'
+assert find(content, 'zoneEnabled') is None and find(content, 'zoneSwap') is None
+QMetaObject.invokeMethod(find(content, 'zonePlace_tl'), 'clicked')
 assert ('place', 'tl') in calls, calls
 assert find(content, 'zonePlace_br').property('highlighted')
 auto = find(content, 'zoneAutoZoom')
@@ -229,48 +222,49 @@ QMetaObject.invokeMethod(auto, 'toggled')
 assert ('auto', False) in calls, calls
 assert find(content, 'zoneInfo').property('visible')
 assert find(content, 'zoneMessage').property('visible') == (MODE == 'usb')
+# the zone switched off: only the mark (kept by the station), the zone's own settings fold away
+QMetaObject.invokeMethod(switch, 'toggle')
+QMetaObject.invokeMethod(switch, 'toggled')
+pump()
+assert not look.zone and not find(content, 'targetZoneBlock').property('visible')
+look.setZone(True)
+pump()
 # a window lower than the menu: it stays inside and scrolls
 popup.close()
 window.resize(420, 300)
 bar.setProperty('height', 300)
-for _ in range(10):
-    app.processEvents()
-QMetaObject.invokeMethod(zone_tile, 'settingsRequested')
-for _ in range(20):
-    app.processEvents()
+pump()
+QMetaObject.invokeMethod(tile, 'settingsRequested')
+pump(20)
 top, h = popup.property('y'), popup.property('height')
 assert top >= 0 and top + h <= 300 + 0.5, (top, h)
-scroll = find(popup.property('contentItem'), 'zonePopupScroll') or popup.property('contentItem')
+scroll = find(popup.property('contentItem'), 'targetPopupScroll')
 assert scroll.property('contentHeight') > scroll.property('height') + 1, 'the rest scrolls'
 popup.close()
 window.resize(420, 640)
 bar.setProperty('height', 640)
-QMetaObject.invokeMethod(zone_tile, 'settingsRequested')
-if SHOT:
-    for _ in range(10):
-        app.processEvents()
-    window.grabWindow().save(SHOT)
 print('OK')
 """
 
 
-def _run(mode, shot=""):
+def _run(mode, tmp_path):
     env = dict(
-        os.environ, APP_DIR=str(Path(__file__).parent), QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen")
+        os.environ,
+        APP_DIR=str(Path(__file__).parent),
+        LOOK_PATH=str(tmp_path / "target-look.json"),
+        QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen"),
     )
-    done = subprocess.run(
-        [sys.executable, "-c", SCRIPT, mode, shot], env=env, capture_output=True, text=True, timeout=120
-    )
+    done = subprocess.run([sys.executable, "-c", SCRIPT, mode], env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0 and "OK" in done.stdout, done.stdout + done.stderr
 
 
-def test_the_zone_tile_switches_the_cameras_window_and_its_menu_sets_it():
-    _run("camera", os.environ.get("ZONE_MENU_SHOT", ""))
+def test_the_one_target_menu_holds_the_zone_and_sets_it(tmp_path):
+    _run("camera", tmp_path)
 
 
-def test_the_menu_says_when_the_usb_picture_took_the_camera():
-    _run("usb")
+def test_the_menu_says_when_the_usb_picture_took_the_camera(tmp_path):
+    _run("usb", tmp_path)
 
 
-def test_an_image_without_the_zone_says_why_and_opens_no_window():
-    _run("old")
+def test_an_image_without_the_zone_says_why(tmp_path):
+    _run("old", tmp_path)

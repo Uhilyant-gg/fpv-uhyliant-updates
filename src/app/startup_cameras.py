@@ -540,6 +540,14 @@ def build(rt):
     # «Захват цілі» on/off and the held target's box look (owner 2026-12-11): the pilot's, kept station-wide.
     target_look = TargetLook(ACCOUNT_DATA / 'target-look.json')
     target_look.released.connect(lambda: camera_zone.clearTarget() if camera_zone.hasTarget else None)
+
+    def _look_to_zone():
+        # «Показувати зону (збільшення) при захваті» and the mark's size (a click on the mark releases the target)
+        camera_zone.setZoneWanted(target_look.zone)
+        camera_zone.setMarkSize(target_look.sideFraction)
+
+    target_look.changed.connect(_look_to_zone)
+    _look_to_zone()
     from camera_picture import CameraPicture
 
     # «Картинка» of an Uhiles camera (owner, 2026-12-09): brightness … WDR, kept per camera, applied live and again
