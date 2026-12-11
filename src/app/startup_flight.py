@@ -92,6 +92,7 @@ def build(rt):
         video_preset_runtime.observe(
             {
                 'lost': link_monitor.lost,
+                'held': link_monitor.held,  # the picture paused (a short outage): see VideoPresetsRuntime.agent_report
                 'lossPct': details.get('lossPct', 0),
                 'jitterMs': details.get('jitterMs', 0),
                 'latencyMs': status.get('latencyMs'),

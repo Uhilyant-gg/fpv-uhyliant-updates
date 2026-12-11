@@ -655,3 +655,24 @@ def test_a_station_that_only_looks_changes_no_preset(tmp_path):
     assert agent.want is None and "c1" not in store.load(), "nothing chosen, nothing kept"
     agent.reads_only = lambda device: False
     assert rt.apply("7") and agent.want == {"number": 7}, "the pilot station again: as before"
+
+
+def test_a_ping_measured_across_a_short_outage_does_not_reach_auto(tmp_path):
+    """Owner's drone 2026-12-11: after a 1-s gap the ping read 1007 ms for 5 s and «Авто» on the camera stepped down
+    for it. For PING_AFTER_PAUSE_S after the picture paused (held) or was lost the camera gets the ping as unknown;
+    the losses still go, and the station's own figures (the reason's words) keep the real value."""
+    rt, agent, _ = make(tmp_path)
+    clock = [100.0]
+    rt._clock = lambda: clock[0]
+    rt.observe({"lost": False, "held": False, "lossPct": 0, "jitterMs": 1, "latencyMs": 30})
+    assert agent.report["latencyMs"] == 30
+    rt.observe({"lost": False, "held": True, "lossPct": 12, "jitterMs": 2, "latencyMs": 1007})
+    assert agent.report["latencyMs"] is None and agent.report["lossPct"] == 12
+    for _ in range(5):
+        clock[0] += 1
+        rt.observe({"lost": False, "held": False, "lossPct": 0, "jitterMs": 1, "latencyMs": 1007})
+        assert agent.report["latencyMs"] is None
+    assert rt._report["latencyMs"] == 1007
+    clock[0] += 1
+    rt.observe({"lost": False, "held": False, "lossPct": 0, "jitterMs": 1, "latencyMs": 400})
+    assert agent.report["latencyMs"] == 400, "a high ping well after the outage still counts"

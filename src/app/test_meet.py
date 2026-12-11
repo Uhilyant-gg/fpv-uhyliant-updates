@@ -515,3 +515,92 @@ def test_client_asks_the_worker_for_turn_credentials():
     assert status == 200 and ice["username"] == "u"
     assert seen == [("POST", URL + "/v1/turn/" + "a" * 32, "Bearer " + "t" * 30)]
     assert client.turn("bad", "t" * 30) == (404, None)
+
+
+def test_a_flying_camera_that_went_silent_is_looked_for_every_2_s_without_knocks(tmp_path):
+    """Owner 2026-12-11, Starlink proposal 4: the drone's dish restarted (new public address); the station used to read
+    the camera's record only every 30 s. Now a camera whose agent was answering is looked for every 2 s, its SSH port
+    is never knocked meanwhile, this hub is not published every 2 s, and after LOST_FAST_S the old pace is back."""
+    import camera_journal
+
+    camera_journal.clear()
+    server, clock, knocks = FakeMeet(), Clock(), []
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: knocks.append(ip) or False, clock=clock)
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    camera_journal.heard(h.address_of("cam-1"), agent=True, device="cam-1")
+    h.lostLook()  # flying: its agent answers
+    assert knocks == [] and "cam-1" not in h._hints
+    camera_journal.clear()  # the drone's dish restarts: the agent goes silent
+    puts = server.puts
+    clock.now += 2
+    h.lostLook()
+    assert "cam-1" not in h._hints and knocks == [], "2 s of silence (a handover): nothing yet"
+    clock.now += 2
+    h.lostLook()
+    assert h._hints["cam-1"] == "100.64.20.3:51848", "looked for at once, not at the next minute's look"
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.77.5")  # it published its new place
+    clock.now += meet.FAST_EVERY_S
+    h.lostLook()
+    assert h._hints["cam-1"] == "100.64.77.5:51848", "the new place taken 2 s later"
+    assert backend.requests[-1].splitlines()[0].endswith("100.64.77.5:51848")
+    assert knocks == [] and server.puts == puts, "no knock on the camera, this hub not published every 2 s"
+    applied = len(backend.requests)
+    for _ in range(10):  # the same record: nothing applied again
+        clock.now += meet.FAST_EVERY_S
+        h.lostLook()
+    assert len(backend.requests) == applied
+    clock.now += meet.LOST_FAST_S
+    assert not h._just_lost("cam-1")
+    h.meetTick()
+    assert knocks, "minutes later: the old pace (a knock per look, a record read every 30 s)"
+    camera_journal.clear()
+
+
+def test_a_camera_with_two_addresses_keeps_each_a_few_seconds():
+    """At a 2-s pace each address (IPv4, IPv6) still gets ROTATE_S: the hub's SYSTEM task is never run every 2 s."""
+    server, clock = FakeMeet(), Clock()
+    camera_key = key(7)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848, "v6": ["2a0d:3341::5"]}, "100.64.20.3")
+    finder = meet.CameraFinder(server, clock)
+    seen = []
+    for _ in range(8):
+        seen.append(finder.next_endpoint("cam-1", camera_key, True, meet.FAST_EVERY_S))
+        clock.now += meet.FAST_EVERY_S
+    assert seen[0] == "100.64.20.3:51848"
+    changes = sum(1 for a, b in zip(seen, seen[1:]) if a != b)
+    assert 1 <= changes <= len(seen) * meet.FAST_EVERY_S // meet.ROTATE_S
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.9.9")
+    assert finder.next_endpoint("cam-1", camera_key, True, meet.FAST_EVERY_S) == "100.64.9.9:51848", "new: at once"
+
+
+def test_the_rendezvous_is_asked_over_ipv4_first_and_any_way_without_it():
+    """Owner's Starlink 2026-12-11: a dual-stack PC asked over IPv6 and the hub's record held no IPv4 (a camera without
+    IPv6 could not find it). IPv4 first; a PC with no IPv4 way still reaches the worker."""
+    import io
+    import urllib.error
+
+    client = meet.Client(URL)
+    assert len(client._opens) == 2
+    tried = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def no_v4(request, timeout):
+        tried.append("v4")
+        raise urllib.error.URLError("no IPv4 route")
+
+    def any_way(request, timeout):
+        tried.append("any")
+        return Answer(b'{"ip": "203.0.113.9"}')
+
+    client._opens = [no_v4, any_way]
+    assert client.my_ip() == "203.0.113.9" and tried == ["v4", "any"]

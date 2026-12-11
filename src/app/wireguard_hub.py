@@ -59,6 +59,7 @@ PORT = 51847
 TUNNEL = "uhhub"
 KEEPALIVE_S = 15
 NET_EVERY_MS = 2000  # this PC's network looked at (LAN address, IPv6, gateway): a change = it moved
+LOST_LOOK_MS = 2000  # every camera's agent looked at (no packet): a camera that just went silent is looked for at once
 HEARTBEAT_MS = 1000  # a small packet to each camera through the tunnel (uhwg: «lost» after 3 s without them)
 HEARTBEAT_PORT = 9  # discard: nothing listens on the camera, the packet only counts as received
 KEY = re.compile(r"^[A-Za-z0-9+/]{43}=$")
@@ -787,6 +788,7 @@ class WireGuardHub(QObject):
         self._net_worker = gui_offload.Worker("wireguard-net")
         self._meet_worker = gui_offload.Worker("wireguard-meet")
         self._fast_until = -1e18
+        self._agent_heard: dict[str, float] = {}  # camera id -> when its agent was last seen answering (hub's clock)
         # A small packet to every camera through the tunnel each second: the camera (uhwg) sees within 3 s that the
         # hub is gone when they stop, instead of the 2-minute handshake.
         self._heartbeat_send = heartbeat_send
@@ -830,6 +832,9 @@ class WireGuardHub(QObject):
         self._meet_timer = QTimer(self)
         self._meet_timer.setInterval(_meet.EVERY_S * 1000)
         self._meet_timer.timeout.connect(self.meetTick)
+        self._lost_timer = QTimer(self)
+        self._lost_timer.setInterval(LOST_LOOK_MS)
+        self._lost_timer.timeout.connect(self.lostLook)
         if timer:
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
@@ -837,6 +842,7 @@ class WireGuardHub(QObject):
             self._net_timer.start()
             if self._publisher is not None:
                 self._meet_timer.start()
+                self._lost_timer.start()
                 QTimer.singleShot(15000, self.meetTick)
 
     # --- QML ---
@@ -1457,6 +1463,9 @@ class WireGuardHub(QObject):
         """Once a minute: publish where this hub is (a change, else every 6 h) and, for each camera that does not
         answer, point the hub at the camera's place from the rendezvous. The hub only (a member's cameras use the
         group server PC's hub)."""
+        self._meet_start(publish=True)
+
+    def _meet_start(self, publish):
         if self._publisher is None or self._meet_busy or self._member() or not self.ready():
             return
         self._meet_busy = True
@@ -1464,7 +1473,7 @@ class WireGuardHub(QObject):
         def work():
             moved = False
             try:
-                moved = self._meet_work()
+                moved = self._meet_work(publish)
             except Exception:  # noqa: BLE001 - looked at again in a minute
                 moved = False
             self._met.emit(moved)
@@ -1474,37 +1483,70 @@ class WireGuardHub(QObject):
         else:
             work()
 
-    def _peer_alive(self, ip, camera_id="") -> bool:
-        """A camera answers over the tunnel: its agent there just now (no packet at all), else its SSH port (a TCP
-        connect, no login: once a minute, every 2 s only for a minute after this PC moved). A knock that answered is
-        never kept: a camera gone silent must be looked for at once. A camera whose agent answers at another of its
-        addresses (the LAN) is there: no knock (owner's camera, 2026-12-09: one «Exit before auth» a minute); its own
-        uhwg keeps the tunnel and finds the hub through the rendezvous by itself."""
-        import camera_journal
-
-        if camera_journal.agent_alive(ip) or (camera_id and camera_journal.device_agent_alive(camera_id)):
-            return True
-        return bool(self._alive(ip))
-
     def _fast(self) -> bool:
         return self._clock() < self._fast_until
 
-    def _meet_work(self) -> bool:
+    def _agent_answers(self, camera_id, ip) -> bool:
+        """The camera's agent answered just now (at its tunnel address or any other): it is there, no packet sent.
+        Otherwise a camera is knocked on its SSH port (a TCP connect, no login) once per look — once a minute, every 2 s
+        only for a minute after this PC moved — and never while its agent just went silent (_just_lost: the agent is
+        the sign). A camera whose agent answers at another of its addresses (the LAN) is never knocked (owner's camera,
+        2026-12-09: one «Exit before auth» a minute); its own uhwg keeps the tunnel."""
+        import camera_journal
+
+        if camera_journal.agent_alive(ip) or camera_journal.device_agent_alive(camera_id):
+            self._agent_heard[camera_id] = self._clock()
+            return True
+        return False
+
+    def _just_lost(self, camera_id) -> bool:
+        """Its agent answered within meet.LOST_FAST_S and has been silent at least meet.LOST_AFTER_S: the camera was
+        flying and went silent (a Starlink handover of ~1 s or the agent's own restart does not count)."""
         import meet as _meet
 
-        moved = self._publisher.tick(self.hub_key(), PORT)
-        every = _meet.FAST_EVERY_S if self._fast() else _meet.CAMERA_EVERY_S
+        silent = self._clock() - self._agent_heard.get(camera_id, -1e18)
+        return _meet.LOST_AFTER_S <= silent <= _meet.LOST_FAST_S
+
+    def _cameras(self):
+        return [(cid, peer) for cid, peer in self._book.items().items() if not cid.startswith(STATION_PREFIX)]
+
+    @Slot()
+    def lostLook(self):
+        """Every 2 s (owner 2026-12-11, Starlink proposal 4): a camera whose agent stopped answering is looked for in
+        the rendezvous at once and then every 2 s (meetTick), not at the next minute's look. Nothing is sent to the
+        camera here: its agent's answers (camera_journal) are the only sign looked at."""
+        if self._publisher is None or self._member():
+            return
+        lost = False
+        for camera_id, peer in self._cameras():
+            if not self._agent_answers(camera_id, peer.get("ip", "")) and self._just_lost(camera_id):
+                lost = True
+        if lost:
+            self._meet_start(publish=False)  # the cameras' records only: this hub's own place on the minute's look
+
+    def _meet_work(self, publish=True) -> bool:
+        import meet as _meet
+
+        # This hub's own place: on the minute's look (and every 2 s after this PC moved); a look a lost camera made
+        # early (lostLook) only reads the cameras' records.
+        moved = self._publisher.tick(self.hub_key(), PORT) if publish or self._fast() else False
         ipv6_here = bool(self._reach.get("ipv6")) or any(e.startswith("[") for e in self.endpoints())
         apply = False
         silent = set()
-        for camera_id, peer in self._book.items().items():
-            if camera_id.startswith(STATION_PREFIX):
-                continue
-            if self._peer_alive(peer["ip"], camera_id):
+        for camera_id, peer in self._cameras():
+            if self._agent_answers(camera_id, peer["ip"]):
+                alive = True
+            elif self._just_lost(camera_id):
+                alive = False  # its agent just went silent: that is the sign, no knock on its SSH port every 2 s
+            else:
+                alive = bool(self._alive(peer["ip"]))
+            if alive:
                 self._hints.pop(camera_id, None)  # the camera's own handshakes keep its address on the hub
                 self._finder.forget(camera_id)
                 continue
             silent.add(camera_id)
+            fast = self._fast() or self._just_lost(camera_id)
+            every = _meet.FAST_EVERY_S if fast else _meet.CAMERA_EVERY_S
             point = self._finder.next_endpoint(camera_id, peer["key"], ipv6_here, every)
             if point and point != self._hints.get(camera_id):
                 self._hints[camera_id] = point
