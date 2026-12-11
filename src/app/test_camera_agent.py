@@ -3144,7 +3144,13 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
         assert wait_for(3) == seen[:2]
         ask(moved, 10, 5600)
         assert wait_for(4)[2] == "/api/v1/set?outgoing.server=udp%3A%2F%2F127.0.0.2%3A5600&outgoing.enabled=true"
-        st = ask(moved, 11, 0)
+        seq, deadline = 11, time.monotonic() + 3  # the line is refreshed once a second
+        while True:
+            st = ask(moved, seq, 0)
+            if st["roam"]["follows"] == 2 or time.monotonic() > deadline:
+                break
+            seq += 1
+            time.sleep(0.2)
         assert st["roam"]["follows"] == 2 and st["roam"]["refused"] == 0
     finally:
         proc.kill()
