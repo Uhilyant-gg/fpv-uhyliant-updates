@@ -76,7 +76,7 @@ class QuietSocket(socket.socket):
     def recv(self, n, *flags):
         while True:
             data = super().recv(n, *flags)
-            if self.hellos or not (len(data) == ca.HELLO_LEN + ca.MAC_LEN and data[3:4] == b""):
+            if self.hellos or not (len(data) == ca.HELLO_LEN + ca.MAC_LEN and data[3] == 0x86):
                 return data
 
 
