@@ -78,8 +78,9 @@ class Station(QObject):
     notice = Signal(str)
     osdSettingsSaved = Signal()
     OSD_ENABLED_KEY = "osd/station-enabled"
-    # «Чіткість відео» (owner, 2026-12-06): the station sharpens the picture on the graphics card; on by default.
-    VIDEO_SHARPEN_KEY = "video/display-sharpen"
+    # «Чіткість відео» (owner 2026-12-12, «А»): always on, no switch; the strength follows the camera's gain
+    # (camera_gain.py). The old saved choice is dropped at start.
+    OLD_VIDEO_SHARPEN_KEY = "video/display-sharpen"
     OSD_OPACITY_KEY = "osd/station-opacity"
     OSD_SCALE_KEY = "osd/station-scale"
     OSD_POSITION_KEY = "osd/station-position"
@@ -105,12 +106,8 @@ class Station(QObject):
         super().__init__()
         self._settings = settings or app_paths.settings()
         self._osd_enabled = self._read_osd_enabled()
-        self._video_sharpen = str(self._settings.value(self.VIDEO_SHARPEN_KEY, True)).strip().lower() not in (
-            "0",
-            "false",
-            "no",
-            "off",
-        )
+        if self._settings.value(self.OLD_VIDEO_SHARPEN_KEY, None) is not None:
+            self._settings.remove(self.OLD_VIDEO_SHARPEN_KEY)
         self._opacity = self._read_osd_number(self.OSD_OPACITY_KEY, self.OSD_DEFAULT_OPACITY, 0, 1)
         self._scale = self._read_osd_number(
             self.OSD_SCALE_KEY, self.OSD_DEFAULT_SCALE, station_settings.SCALE_MIN, station_settings.SCALE_MAX
@@ -498,17 +495,11 @@ class Station(QObject):
     def osdEnabled(self):
         return self._osd_enabled
 
-    @Property(bool, notify=changed)
+    @Property(bool, constant=True)
     def videoSharpen(self):
-        """«Чіткість відео»: contrast-adaptive sharpening on screen (PictureEffect.qml)."""
-        return self._video_sharpen
-
-    @Slot(bool)
-    def setVideoSharpen(self, value):
-        if bool(value) != self._video_sharpen:
-            self._video_sharpen = bool(value)
-            self._settings.setValue(self.VIDEO_SHARPEN_KEY, self._video_sharpen)
-            self.changed.emit()
+        """«Чіткість відео»: contrast-adaptive sharpening + GPU upscale on screen (PictureEffect.qml), always on;
+        how strong is cameraGain.sharpen's (weaker in the dark)."""
+        return True
 
     @Property(float, notify=changed)
     def osdOpacity(self):

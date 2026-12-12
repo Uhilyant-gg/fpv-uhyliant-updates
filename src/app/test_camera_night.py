@@ -79,27 +79,6 @@ def test_old_firmware_and_no_camera():
     assert calls == [] and night.message == "Камера не на зв’язку"
 
 
-def test_the_camera_settings_window_picks_its_camera():
-    """«День / Ніч» moved to the camera ⚙ (owner 2026-12-10): that camera, also with none flown."""
-    seen = []
-
-    class Hosts:
-        def control_host(self, camera):
-            seen.append(camera)
-            return "10.0.0.7" if camera == "other" else ""
-
-    class NoneFlown:
-        activeId = ""
-
-    calls = []
-    night = CameraNight(
-        NoneFlown(),
-        Hosts(),
-        lambda h, p: calls.append((h, p)) or {"state": "applied"},
-        Camera(),
-        run_async=False,
-    )
-    night.setNightFor("other", True)
-    assert seen == ["other"] and calls == [("10.0.0.7", "/night/on")] and night.mode == "night"
-    night.setNightFor("other", False)
-    assert night.mode == "day" and not hasattr(night, "unstickFor"), "«Клацнути» gone (owner 2026-12-11)"
+def test_no_day_night_for_the_camera_settings():
+    """«Шторка» left the camera ⚙ (owner 2026-12-12): only the remote's switch (Main.qml → setNight) drives it."""
+    assert not hasattr(CameraNight, "setNightFor") and not hasattr(CameraNight, "unstickFor")

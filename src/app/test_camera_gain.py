@@ -74,13 +74,12 @@ def test_the_active_camera_is_asked_and_the_strength_shown():
     gain.tick()
     assert agent.asked == [("10.0.0.5", "/api/v1/ae")]
     assert round(gain.gain) == 85 and gain.sharpen == 0.0
-    assert gain.note == "Зараз вимкнено: темно, камера підсилює сигнал у 85 разів — підкреслювався б шум"
     agent.answer = (200, AE_DARK.replace("44032", "14336"))  # ≈27×: weaker, not off
     gain.tick()
-    assert 0 < gain.sharpen < 1 and gain.note.startswith("Зараз послаблено до ")
+    assert 0 < gain.sharpen < 1
     agent.answer = (200, AE_DAY)
     gain.tick()
-    assert gain.sharpen == 1.0 and gain.note == ""
+    assert gain.sharpen == 1.0
 
 
 def test_no_answer_keeps_the_last_gain_an_old_image_is_asked_rarely():

@@ -8,7 +8,7 @@ The filter alone does not make the picture black and white (Тести 2.1.3: «
 in colour): after it the ISP's colour-to-grey is switched through Uhiles' picture module (``/api/v1/picture?mono=on``,
 image v0.2.13+; off by day). The message says only what the camera confirmed: an older image has no «mono» in its
 answer, so the station says the filter moved and the picture could not turn grey. The remote's switch (channel 10)
-comes here too (Main.qml → setNight). NOT verified on the real SSC30KQ (the filter's wiring, ColorToGray there).
+comes here (Main.qml → setNight); the camera ⚙ has no «День / Ніч» row (owner 2026-12-12). NOT verified on the real SSC30KQ (the filter's wiring, ColorToGray there).
 """
 
 from __future__ import annotations
@@ -59,12 +59,6 @@ class CameraNight(QObject):
     @Slot(bool)
     def setNight(self, night):
         self._run(bool(night))
-
-    # The camera ⚙ («Налаштування камери», owner 2026-12-10: «День / Ніч» moved there from «Пульт»): that
-    # camera, not only the one flown (with none flown the agent follows the ⚙'s camera, cameraAgent.watchFor).
-    @Slot(str, bool)
-    def setNightFor(self, camera, night):
-        self._run(bool(night), camera=str(camera or ""))
 
     def _mono(self, host, night) -> str:
         """The ISP's colour-to-grey after the filter: "ok" (the camera says it is so now), "unsupported" (an image
