@@ -129,7 +129,8 @@ Item {
    Text { objectName: "starlinkState"; text: "Антена: " + root.rows[0].detail; color: theme.text; font.pixelSize: 18; font.bold: true }
   }
 
-  // Quality over the last 5 minutes (owner, 2026-12-03): one bar per 5 s, red when the sky was blocked.
+  // Quality over the last 5 minutes (owner, 2026-12-03): a line like the power chart (owner, 2026-12-12), one point
+  // per 5 s, the segment green / amber / red by its level, red where the sky was blocked.
   Rectangle {
    objectName: "starlinkQuality"
    readonly property var q: starlinkDish.quality || ({})
@@ -153,30 +154,14 @@ Item {
       font.pixelSize: 20; font.bold: true
      }
     }
-    Item {
+    StarlinkLineChart {
+     objectName: "starlinkQualityChart"
      Layout.fillWidth: true
-     Layout.preferredHeight: 60
-     readonly property var series: parent.parent.q.series || []
-     Rectangle { anchors.fill: parent; color: theme.surface; radius: 4 }
-     Row {
-      anchors.fill: parent
-      anchors.margins: 2
-      spacing: 1
-      Repeater {
-       model: parent.parent.series.length
-       Rectangle {
-        readonly property var p: parent.parent.series[index] || ({})
-        width: Math.max(2, (parent.width - parent.parent.series.length) / Math.max(1, parent.parent.series.length))
-        height: Math.max(2, (parent.height) * (p.q || 0) / 100)
-        anchors.bottom: parent.bottom
-        color: p.blocked ? theme.bad : (p.q >= 90 ? theme.ok : (p.q >= 70 ? theme.warn : theme.bad))
-       }
-      }
-     }
-    }
-    RowLayout {
-     Text { text: "5 хв тому"; color: theme.textFaint; font.pixelSize: 11; Layout.fillWidth: true }
-     Text { text: "зараз"; color: theme.textFaint; font.pixelSize: 11 }
+     readonly property var points: parent.parent.q.series || []
+     series: points.map(function (p) { return p.q || 0 })
+     maxValue: 100
+     colourAt: function (i) { var p = points[i] || ({}); return p.blocked ? theme.bad : (p.q >= 90 ? theme.ok : (p.q >= 70 ? theme.warn : theme.bad)) }
+     fromLabel: "5 хв тому"
     }
     Text {
      objectName: "starlinkTraffic"
@@ -300,8 +285,11 @@ Item {
     anchors.margins: 10
     spacing: 2
     Text { text: "Обриви й втрати (антена записує сама)"; color: theme.text; font.pixelSize: 15; font.bold: true }
+    // The 4 newest only; the rest fold under «▸ Ще N» (owner, 2026-12-12).
+    readonly property var all: (starlinkDish.events || []).slice(0, 12)
+    property bool unfolded: false
     Repeater {
-     model: (starlinkDish.events || []).slice(0, 12)
+     model: eventsColumn.unfolded ? eventsColumn.all : eventsColumn.all.slice(0, 4)
      RowLayout {
       required property var modelData
       Layout.fillWidth: true
@@ -313,6 +301,15 @@ Item {
       }
       Text { text: modelData.ongoing ? "триває" : String(modelData.seconds).replace(".", ",") + " с"; color: theme.textDim; font.pixelSize: 12; font.features: {"tnum": 1} }
      }
+    }
+    Text {
+     objectName: "starlinkEventsMore"
+     visible: eventsColumn.all.length > 4
+     text: eventsColumn.unfolded ? "▾ Згорнути" : "▸ Ще " + (eventsColumn.all.length - 4)
+     color: theme.accent; font.pixelSize: 12
+     Layout.topMargin: 4
+     TapHandler { onTapped: eventsColumn.unfolded = !eventsColumn.unfolded }
+     HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
    }
   }
@@ -336,27 +333,11 @@ Item {
      Text { text: "Живлення антени"; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
      Text { objectName: "starlinkPowerNow"; text: (parent.parent.parent.p.nowW || 0) + " Вт"; color: theme.text; font.pixelSize: 20; font.bold: true }
     }
-    Canvas {
-     id: powerCanvas
+    StarlinkLineChart {
+     objectName: "starlinkPowerChart"
      Layout.fillWidth: true
-     Layout.preferredHeight: 50
-     property var series: parent.parent.p.series || []
-     onSeriesChanged: requestPaint()
-     onWidthChanged: requestPaint()
-     onPaint: {
-      var ctx = getContext("2d")
-      ctx.reset()
-      var n = series.length
-      if (n < 2) return
-      var top = Math.max(10, Math.max.apply(null, series))
-      ctx.strokeStyle = String(theme.accent || "#3d8bfd"); ctx.lineWidth = 2
-      ctx.beginPath()
-      for (var i = 0; i < n; i++) {
-       var x = i * (width - 1) / (n - 1), y = height - 2 - (height - 4) * series[i] / top
-       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y)
-      }
-      ctx.stroke()
-     }
+     series: parent.parent.p.series || []
+     fromLabel: parent.parent.p.minutes ? parent.parent.p.minutes + " хв тому" : ""
     }
     Text {
      readonly property var p: parent.parent.p

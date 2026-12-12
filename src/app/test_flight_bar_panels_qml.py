@@ -52,7 +52,7 @@ Broadcast = make('Broadcast', {'streaming': bool, 'active': bool, 'canStart': bo
                  {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
 broadcast_toggles = []
 Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 NOW0 = {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True}
@@ -119,7 +119,7 @@ props = dict(
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
-    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0},
+    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
@@ -585,6 +585,22 @@ assert child(sl, 'starlinkDishState').property('text') == 'на зв’язку 
 assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: антена перегріта, швидкість знижена'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
+# Owner (2026-12-12): the link quality is a line like the power chart, red where the sky was blocked.
+props['starlinkDish']._v['quality'] = {'pct': 96, 'series': [{'q': 100}, {'q': 40, 'blocked': True}, {'q': 80}, {'q': 100}], 'downMbps': 3.37, 'upMbps': 0.22, 'mb': 134.6}
+props['starlinkDish'].changed.emit(); app.processEvents()
+qchart = child(sl, 'starlinkQualityChart')
+assert [round(v) for v in qchart.property('series').toVariant()] == [100, 40, 80, 100] and qchart.property('maxValue') == 100
+assert child(sl, 'starlinkTraffic').property('text').startswith('Трафік антени: ↓ 3,37 ↑ 0,22 Мбіт/с · за 5 хв 134,6 МБ')
+assert child(sl, 'starlinkQualityPct').property('text') == '96%'
+# Owner (2026-12-12): the dish's outage list shows the 4 newest, the rest under «▸ Ще N».
+props['starlinkDish']._v['events'] = [{'time': f'13:0{i}', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
+props['starlinkDish'].changed.emit(); app.processEvents()
+def event_rows():
+    return [t for t in tree_texts(child(sl, 'starlinkEvents')) if isinstance(t, str) and t.startswith('обрив')]
+more = child(sl, 'starlinkEventsMore')
+assert event_rows() == ['обрив 0', 'обрив 1', 'обрив 2', 'обрив 3'] and more.property('text') == '▸ Ще 3'
+more.parentItem().setProperty('unfolded', True); app.processEvents()
+assert len(event_rows()) == 7 and more.property('text') == '▾ Згорнути'
 assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
 assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
