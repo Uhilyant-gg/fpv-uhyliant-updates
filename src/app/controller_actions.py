@@ -14,10 +14,9 @@ Actions (Main.qml does them):
   zoom    a knob: the main video's zoom, 1…8×;
   zone    up = the zone shown at a capture (the camera's zoom window round the target), down = only the mark;
   zoneZoom a knob: the zone's zoom, ×2…×6;
-  target  «Захват цілі», ONE three-position switch (owner 2026-12-15, hands stay on the sticks): down = no target
-          (a held one is released), middle = the object under the centre reticle is captured and held (only its
-          mark), up = the same + the zoom window. Capture is an EDGE (down → middle/up); middle ↔ up only shows
-          or hides the window, the target stays; a new target = flick down and back (target_steps).
+  target  «Захват цілі», ONE three-position switch (owner 2026-12-15): middle = capture what is under the centre
+          reticle and hold it (an edge, on ENTERING the middle), up = release / capture off, down = neutral (changes
+          nothing). The zoom window follows «Показувати зону при захваті», not the switch. New target: up or down → middle.
 
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
 them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
@@ -76,8 +75,8 @@ ACTIONS = (
         "key": "target",
         "name": "Захват цілі",
         "kind": "switch",
-        "hint": "трипозиційний: вниз — без цілі, середина — захопити ціль під прицілом і тримати, "
-        "верх — те саме + вікно збільшення; нова ціль — вниз і знову вгору",
+        "hint": "трипозиційний: середина — захопити ціль під прицілом і тримати, вгору — відпустити (захват вимкнено), "
+        "вниз — нічого не змінює; нова ціль — знову в середину",
     },
     {"key": "zoneZoom", "name": "Зум зони", "kind": "axis", "hint": "крутилка або слайдер: ×2…×6"},
 )
@@ -93,21 +92,20 @@ EFFECTS = {
     "preset": {0: "«Авто»", 1: "пресет 1", 2: "пресет 2"},
     "rec": {0: "не пише", 2: "пише"},
     "zone": {0: "вимкнена", 2: "увімкнена"},
-    "target": {0: "без цілі", 1: "ціль", 2: "ціль + зона"},
+    "target": {0: "нейтрально", 1: "захват", 2: "захват вимкнено"},
 }
 
 
 def target_steps(prev: int, now: int) -> list[str]:
-    """What the «Захват цілі» switch does when it goes prev → now (0 down, 1 middle, 2 up): "release", "zone" (the zoom
-    window wanted), "nozone", "capture" (zone/nozone first). Capture only on ENTERING middle/up from down (an edge, not a level)."""
+    """What the «Захват цілі» switch does going prev → now (0 down, 1 middle, 2 up; owner 2026-12-15): ENTERING the
+    middle captures (an edge; from down or from up), up releases, down is neutral (changes nothing)."""
     if now == prev:
         return []
-    if now == 0:
+    if now == 1:
+        return ["capture"]
+    if now == 2:
         return ["release"]
-    steps = ["zone" if now == 2 else "nozone"]  # the window first: a capture then opens it in one request
-    if prev == 0:
-        steps.append("capture")
-    return steps
+    return []
 
 
 def live_text(key: str, entry: dict, value: float) -> str:
