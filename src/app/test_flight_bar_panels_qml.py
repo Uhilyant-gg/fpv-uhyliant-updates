@@ -575,7 +575,15 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 sl = load('StarlinkPanel.qml')
 app.processEvents()
-assert child(sl, 'starlinkState').property('text') == 'Антена на зв’язку · антена перегріта, швидкість знижена', 'one sentence: the state and the reason'
+assert child(sl, 'starlinkState').property('text') == 'На зв’язку · антена перегріта, швидкість знижена', 'one sentence: the state and the reason'
+assert child(sl, 'starlinkAdvice').property('text').startswith('Летіти можна. Дайте антені охолонути')
+assert sl.property('statusLevel') == 'attention'
+_tiles = {t['key']: t for t in sl.property('tiles').toVariant()}
+assert [t for t in _tiles] == ['temp', 'sky', 'power', 'test'] and _tiles['temp']['value'] == 'гаряча' and _tiles['sky']['value'] == 'закрито 3,1%', _tiles
+assert [b['label'] for b in sl.property('bigNumbers').toVariant()] == ['Якість', 'Затримка антени', 'Швидкість ↓ / ↑', 'Обриви за 5 хв']
+sl.setProperty('tileOpen', 'temp'); app.processEvents()
+assert child(sl, 'starlinkTileDetail').property('text') == 'антена перегріта, швидкість знижена.'
+sl.setProperty('tileOpen', '')
 assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
 # Owner (2026-12-04): no «Деталі» / «Перевірити зараз»; the address is a row in the facts.
 assert sl.findChild(QObject, 'starlinkCheckNow') is None and sl.findChild(QObject, 'starlinkDetailsToggle') is None
@@ -593,8 +601,8 @@ props['starlinkDish']._v['quality'] = {'pct': 96, 'series': [{'q': 100}, {'q': 4
 props['starlinkDish'].changed.emit(); app.processEvents()
 qchart = child(sl, 'starlinkQualityChart')
 assert [round(v) for v in qchart.property('series').toVariant()] == [100, 40, 80, 100] and qchart.property('maxValue') == 100
-assert child(sl, 'starlinkTraffic').property('text').startswith('Трафік антени: ↓ 3,37 ↑ 0,22 Мбіт/с · за 5 хв 134,6 МБ')
-assert child(sl, 'starlinkQualityPct').property('text') == '96%'
+_texts = tree_texts(child(sl, 'starlinkBigNumbers'))
+assert '96%' in _texts and '42 мс' in _texts and '85 / 12' in _texts and 'Мбіт/с' in _texts, _texts
 # Owner (2026-12-12): the dish's outage list shows the 4 newest, the rest under «▸ Ще N».
 props['starlinkDish']._v['events'] = [{'time': f'13:0{i}', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
 props['starlinkDish'].changed.emit(); app.processEvents()
@@ -644,8 +652,10 @@ for _w in (608, 438):
     assert _reset is not None and _reset.property('visible'), 'the reset button stands in the sky map card'
     _p = _reset.mapToItem(_sky, _P(0, 0))
     assert _p.y() > child(sl, 'starlinkSkyCanvas').mapToItem(_sky, _P(0, 0)).y() + 100 and _p.y() + _reset.property('height') <= _sky.property('height'), 'under the map, inside the card'
-    for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus'):
+    child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', True); app.processEvents()
+    for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus', 'starlinkBigNumbers', 'starlinkAntenna', 'starlinkFacts', 'starlinkHeader'):
         assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
+child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', False)
 assert child(sl, 'starlinkQualityChart').property('chartHeight') >= 90 and child(sl, 'starlinkQualityChart').property('showScale') is True
 import os as _os
 if _os.environ.get('STARLINK_SHOT'):
