@@ -2535,7 +2535,10 @@ def test_the_overlay_copy_is_removed_when_the_image_has_the_same_agent(tmp_path)
     assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
 
 
-def test_the_station_build_is_put_when_removing_the_overlay_copy_did_not_help(tmp_path):
+def test_the_images_agent_runs_from_rom_while_the_removed_copy_is_still_seen(tmp_path):
+    """The drone, 2.1.25 right after the update from 2.1.24: the image's FC scanner runs the OLD overlay copy and keeps
+    it, so /usr/bin/uhagent still reads as the old program after the drop. A put onto it failed every minute (160 KB on
+    flash each time) and no agent started: now the image's own copy runs from /rom and nothing is written."""
     import hashlib
 
     agent, shell, *_ = make(tmp_path)
@@ -2545,11 +2548,15 @@ def test_the_station_build_is_put_when_removing_the_overlay_copy_did_not_help(tm
         shell.ran.append(command)
         if command == ca.AGENT_LOOK:
             return 0, f"{'b' * 32}\n{same}\noverlay\n"
-        return 0, ""  # the drop's md5 came back empty
+        if command == ca.DROP_OVERLAY_AGENT:
+            return 0, "b" * 32 + "\n"  # the old program, still mapped by the scanner
+        return 0, ""
 
     shell.run = run
     agent._ensure()
-    assert ca.DROP_OVERLAY_AGENT in shell.ran and ca.AGENT in shell.files
+    assert ca.DROP_OVERLAY_AGENT in shell.ran and ca.AGENT not in shell.files, "nothing written to flash"
+    assert any(f"-x {ca.ROM_AGENT} " in c for c in shell.ran), "started from the image's /rom"
+    assert f"{ca.AGENT}.new" in ca.DROP_OVERLAY_AGENT, "a temp file left by a failed put goes too"
 
 
 def test_a_full_frame_goes_over_ssh_while_the_agent_does_not_answer(tmp_path):

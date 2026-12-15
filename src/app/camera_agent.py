@@ -139,8 +139,13 @@ AGENT_LOOK = (
     f"[ -e {OVERLAY_AGENT} ] && echo overlay || echo -"
 )
 # The overlay copy goes, the kernel forgets the cached name, and /usr/bin/uhagent is read again (the image's one).
+# A temp file a failed put left there (AGENT.new) goes too. The drone, 2.1.25: right after an update from 2.1.24 the
+# image's FC scanner was started from the OLD overlay copy and keeps it mapped, so /usr/bin/uhagent still reads as the
+# old program until the camera restarts, and a put onto it failed (mv) again and again, 160 KB on flash each time, the
+# agent never started. Then the image's own copy is started from /rom for this boot (ROM_START) and nothing is written.
 DROP_OVERLAY_AGENT = (
-    f"rm -f {OVERLAY_AGENT}; sync; echo 2 > /proc/sys/vm/drop_caches; md5sum {AGENT} 2>/dev/null | cut -d' ' -f1"
+    f"rm -f {OVERLAY_AGENT} {AGENT}.new; sync; echo 2 > /proc/sys/vm/drop_caches; "
+    f"md5sum {AGENT} 2>/dev/null | cut -d' ' -f1"
 )
 CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
@@ -182,13 +187,20 @@ READ_SESSION = (
     f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null ;; esac; '
     "echo now=$(cut -d. -f1 /proc/uptime)"
 )
+
+
 # Start: the agent reads its config once, then the config (with the key) is deleted; SESSION (put beside it) gets the
 # camera's clock at the start. No init script.
-START = (
-    f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
-    f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {AGENT} -- {CONF}; sleep 1; "
-    f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
-)
+def start_text(program: str = AGENT) -> str:
+    return (
+        f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
+        f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {program} -- {CONF}; sleep 1; "
+        f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
+    )
+
+
+START = start_text()
+ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhagent still shows a removed copy
 # The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
 # and without the controls; the station puts the port in once the camera has settled.
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
@@ -986,7 +998,7 @@ def rc_route(link) -> str:
     return f"{rc['protocol']} ({rc['port'].replace('/dev/', '')})" if rc else ""
 
 
-def start_command(link) -> str:
+def start_command(link, start: str = START) -> str:
     """START, with the flight controller's port at the speed the station's search found. The old agent is left
     running while the port's speed is READ (it holds the port open: no extra open of the UART), and only a different
     speed is changed: a speed
@@ -998,8 +1010,8 @@ def start_command(link) -> str:
     try:
         port, baud = fc_link_mod.check_port(link["port"]), fc_link_mod.check_baud(link["baud"])
     except (TypeError, ValueError):  # no link, or not a camera port name
-        return START
-    return f"{fc_link_mod.speed_once(port, baud, hold=NO_FC)}; {START}"
+        return start
+    return f"{fc_link_mod.speed_once(port, baud, hold=NO_FC)}; {start}"
 
 
 def clean_hold(value) -> float:
@@ -2031,6 +2043,7 @@ class CameraAgent(QObject):
                         if str(pids or "").strip():
                             self._done.emit("start", ("running", control))
                             return
+                    start = START
                     if binary is not None:
                         want = hashlib.md5(binary).hexdigest()
                         _code, out = shell.run(AGENT_LOOK)
@@ -2039,12 +2052,13 @@ class CameraAgent(QObject):
                             shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
                         if step == "drop":
                             _code, out = shell.run(DROP_OVERLAY_AGENT)
-                            step = "keep" if str(out).strip() == want else "put"
+                            # still the removed copy (the scanner holds it): the image's own one from /rom this boot
+                            step, start = ("keep", START) if str(out).strip() == want else ("keep", ROM_START)
                         if step == "put":
                             shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
                     shell.put(SESSION, session.encode(), 0o600)
-                    code, out = shell.run(start_command(link))
+                    code, out = shell.run(start_command(link, start))
                 waited = fc_link_mod.parse_wait(out) if link else None
                 if waited:  # started without the flight controller's port (and so without the controls)
                     result = (
