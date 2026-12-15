@@ -782,6 +782,18 @@ def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     assert firmware_pin.update_for(old_virtual, virtual=True)["to"] == firmware_pin.VIRTUAL_OWN["version"]
 
 
+def test_uhiles_numbered_as_the_station_is_newer_than_0_2_x(monkeypatch):
+    """Owner, 2026-12-15: Uhiles has the station's number (station 2.1.25 ships Uhiles 2.1.25): the jump from 0.2.23
+    is an update, the pinned 2.1.25 itself is not, and an untagged build (0.0.0-dev-<hash>) is older than any."""
+    monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="2.1.25"))
+    ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
+    update = firmware_pin.update_for(ours.format("0.2.23-2fdb0b0"))
+    assert update["to"] == "2.1.25" and update["label"] == "Uhiles v2.1.25"
+    assert firmware_pin.release_ok(ours.format("2.1.25")) and firmware_pin.update_for(ours.format("2.1.25")) is None
+    assert firmware_pin.update_for(ours.format("0.0.0-dev-abc1234"))["to"] == "2.1.25"
+    assert firmware_pin.update_for(ours.format("2.1.26")) is None, "a newer one is foreign"
+
+
 def test_a_camera_of_ours_on_an_older_build_stays_home_and_blocks_flight(tmp_path, binary):
     marks = registry(tmp_path)
     clock = Clock()

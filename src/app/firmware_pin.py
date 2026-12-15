@@ -5,6 +5,10 @@ only something a camera may run before the station flashes Uhiles onto it).
 Per chip: the exact release of fpv-uhyliant-firmware, its file and its SHA-256; the file is refused when its SHA-256
 differs. Moving to a newer build = a code change here after the virtual camera e2e and a test day on the real camera,
 released with the station.
+
+Owner, 2026-12-15: «версії прошивки камери і прошивки станції мають збігатися». From 2.1.25 station X.Y.Z pins Uhiles
+X.Y.Z (firmware tag vX.Y.Z, UHYLIANT_VERSION X.Y.Z), and «agent_md5» = the image's /usr/bin/uhagent, which is this
+station's own agent build byte for byte (the release refuses anything else: tools/check_release_pin.py).
 """
 
 from __future__ import annotations

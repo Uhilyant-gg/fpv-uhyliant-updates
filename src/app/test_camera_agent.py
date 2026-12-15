@@ -2492,13 +2492,63 @@ def test_the_agent_is_not_put_again_when_its_md5_matches(tmp_path):
 
     def run(command):
         shell.ran.append(command)
-        return (0, same + "\n") if command.startswith("md5sum") else (0, "")
+        return (0, same + "\n-\n-\n") if command == ca.AGENT_LOOK else (0, "")
 
     shell.run = run
     agent._ensure()
     assert ca.AGENT not in shell.files, "the same program is not sent again"
     assert not any(c == f"{ca.KILL_AGENTS}; true" for c in shell.ran), "nor the running one killed for it"
     assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
+
+
+def test_agent_step_prefers_the_images_own_agent():
+    """Drone check 2.1.24: an older station's copy on the flash overlay hid the image's agent. When the image (/rom)
+    carries the station's build byte for byte, the overlay copy goes and nothing is written to flash."""
+    want = "a" * 32
+    assert ca.agent_step(f"{want}\n{want}\n-\n", want) == "keep"
+    assert ca.agent_step(f"{want}\n{want}\noverlay\n", want) == "drop", "same bytes on the overlay: removed too"
+    assert ca.agent_step(f"{'b' * 32}\n{want}\noverlay\n", want) == "drop"
+    assert ca.agent_step(f"{'b' * 32}\n{'c' * 32}\noverlay\n", want) == "put", "an older image: the station's build"
+    assert ca.agent_step(f"{want}\n{'c' * 32}\noverlay\n", want) == "keep"
+    assert ca.agent_step("-\n-\n-\n", want) == "put"
+    assert ca.agent_step("", want) == "put"
+
+
+def test_the_overlay_copy_is_removed_when_the_image_has_the_same_agent(tmp_path):
+    import hashlib
+
+    agent, shell, *_ = make(tmp_path)
+    same = hashlib.md5((tmp_path / "uhagent-armv7").read_bytes()).hexdigest()
+
+    def run(command):
+        shell.ran.append(command)
+        if command == ca.AGENT_LOOK:
+            return 0, f"{'b' * 32}\n{same}\noverlay\n"
+        if command == ca.DROP_OVERLAY_AGENT:
+            return 0, same + "\n"
+        return 0, ""
+
+    shell.run = run
+    agent._ensure()
+    assert ca.DROP_OVERLAY_AGENT in shell.ran and ca.AGENT not in shell.files, "the image's own agent, nothing written"
+    assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
+
+
+def test_the_station_build_is_put_when_removing_the_overlay_copy_did_not_help(tmp_path):
+    import hashlib
+
+    agent, shell, *_ = make(tmp_path)
+    same = hashlib.md5((tmp_path / "uhagent-armv7").read_bytes()).hexdigest()
+
+    def run(command):
+        shell.ran.append(command)
+        if command == ca.AGENT_LOOK:
+            return 0, f"{'b' * 32}\n{same}\noverlay\n"
+        return 0, ""  # the drop's md5 came back empty
+
+    shell.run = run
+    agent._ensure()
+    assert ca.DROP_OVERLAY_AGENT in shell.ran and ca.AGENT in shell.files
 
 
 def test_a_full_frame_goes_over_ssh_while_the_agent_does_not_answer(tmp_path):
@@ -2587,8 +2637,8 @@ def flight_start_timing(tmp_path):
                 mark("agent starting")
                 released.wait(2.2 + 2.0)
                 return 0, ""
-            if command.startswith("md5sum"):
-                return 0, md5 + "\n"
+            if command == ca.AGENT_LOOK:
+                return 0, md5 + "\n-\n-\n"
             return 0, ""
 
         def put(self, path, data, mode):

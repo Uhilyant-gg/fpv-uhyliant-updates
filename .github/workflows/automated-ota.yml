@@ -95,7 +95,9 @@ jobs:
         env: {MEET_URL: "${{ vars.MEET_URL }}"}
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
-          python -m pip install ziglang; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
+          python -m pip install -r tools/agent-requirements.txt; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
+          # Station X.Y.Z ships Uhiles X.Y.Z carrying this very agent (owner 2026-12-15; tools/check_release_pin.py).
+          python tools/check_release_pin.py; if ($LASTEXITCODE -ne 0) { throw 'Camera firmware pin: Uhiles must have the station version and its agent' }
           # The rendezvous uh-meet (meet.py): its address is the repository variable MEET_URL (it names the owner's
           # Cloudflare account, so it is not in the source); none = the station runs without it.
           if ($env:MEET_URL) { Set-Content -NoNewline -Encoding ascii -LiteralPath src/app/agent/meet.url -Value $env:MEET_URL } else { Write-Warning 'MEET_URL is not set: no rendezvous in this build' }
