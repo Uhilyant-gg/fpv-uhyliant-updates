@@ -187,7 +187,12 @@ Item {
  function cap(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1) }
  function warnBrief() {
   var f = check.first("warn"), n = check.count("warn")
-  return f ? f.brief + (n > 1 ? " (+" + (n - 1) + ")" : "") : ""
+  return f ? (f.verdict || f.brief) + (n > 1 ? " (+" + (n - 1) + ")" : "") : ""
+ }
+ // What to do about the first amber line; never a bare «це лише попередження» (owner 2026-12-15).
+ function warnTodo() {
+  var f = check.first("warn")
+  return f && f.todo ? f.todo : "Нічого робити не треба: політ не заборонено."
  }
  readonly property bool armHeld: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
  // ONE plain sentence and one short line under it. Red = ARM is blocked (arm_block), yellow = a warning only.
@@ -200,7 +205,7 @@ Item {
                  : "Пульт підключено до польотника напряму: станція не може заборонити — не армте.")}
   }
   if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
-  if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: "Це лише попередження: політ не заборонено."}
+  if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
   if (root.trendWarning) return {level: "attention", text: "Летіти можна · " + root.trendWarning.split(":")[0], hint: root.trendWarning}
   if (check.level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…", hint: "Ще не все перевірено."}
   return {level: "ready", text: "Летіти можна · усе працює", hint: "Станція перевіряє обладнання сама, постійно."}
