@@ -667,6 +667,7 @@ def test_status_parse_roundtrip():
         "heat": {},
         "latency": {},
         "zoneFast": False,
+        "cameraTracker": False,
         "slots": {},
         "fc": {
             "configured": False,
@@ -3079,6 +3080,47 @@ def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
         zone.settimeout(0.3)
         with pytest.raises(socket.timeout):
             zone.recv(200)
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def test_camera_tracker_packets():
+    """The camera's own tracker: lock / arm as type 6 with a 6th value (age), its lines back as type 0x86."""
+    raw = ca.build_zone_target(3, 4000, 6000, 0, 0, KEY, flags=ca.ZONE_LOCK, age_ms=5000)
+    assert struct.unpack("<IB2H2h2H", raw[4 : -ca.MAC_LEN]) == (3, 6, 4000, 6000, 0, 0, 2, ca.ZONE_AGE_MAX)
+    line = b"trk s=1 x=4100 y=6000 q=87 n=12"
+    body = b"UH" + bytes([ca.VERSION, 0x86]) + struct.pack("<IH", 1, len(line)) + line
+    got = ca.parse_camera_target(body + ca.mac(KEY, body), KEY)
+    assert got == {"state": 1, "x": 0.41, "y": 0.6, "score": 0.87, "n": 12}
+    assert ca.parse_camera_target(body + ca.mac(b"other" * 7, body), KEY) is None, "untagged"
+    st = ca.parse_status(status_bytes(3, metrics=b"uh_zone_fast 12 0 5\n", metrics_ok=False), KEY)
+    assert st["zoneFast"] is True and st["cameraTracker"] is True
+    st = ca.parse_status(status_bytes(3, metrics=b"uh_zone_fast 12 0\n", metrics_ok=False), KEY)
+    assert st["zoneFast"] is True and st["cameraTracker"] is False, "an older agent: no camera tracker"
+
+
+def test_agent_passes_the_camera_tracker_both_ways(tmp_path, agent_binary):
+    """Lock / arm reach uh_zone as its query text; uh_zone's «trk» lines come back to the station tagged (0x86)."""
+    zone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    zone.bind(("127.0.0.1", 0))
+    zone.settimeout(1)
+    proc, sock, addr, _ = start(tmp_path, agent_binary, extra=f"zone=127.0.0.1:{zone.getsockname()[1]}\n")
+    try:
+        sock.sendto(ca.build_zone_target(10, 4000, 6000, 0, 0, KEY, flags=ca.ZONE_LOCK, age_ms=160), addr)
+        query, agent_addr = zone.recvfrom(200)
+        assert query == b"lock=1&x=4000&y=6000&age=160"
+        sock.sendto(ca.build_zone_target(11, 0, 0, 0, 0, KEY, flags=ca.ZONE_ARM), addr)
+        assert zone.recv(200) == b"arm=1"
+        zone.sendto(b"trk s=1 x=4100 y=6000 q=87 n=1", agent_addr)
+        sock.settimeout(1)
+        got = None
+        for _ in range(5):
+            data = sock.recv(400)
+            got = ca.parse_camera_target(data, KEY)
+            if got:
+                break
+        assert got is not None and got["state"] == 1 and got["x"] == 0.41
     finally:
         proc.kill()
         proc.wait()
