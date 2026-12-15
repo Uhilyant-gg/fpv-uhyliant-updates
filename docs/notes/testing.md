@@ -149,3 +149,24 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   - NOT tested: camera stepping quality down when video does not reach the PC (no admin on the PC for a firewall/limit,
     no tc/iptables on the camera); «Втрачено» (wipes keys) only checked by code + files: wg.key, meet.token, wg.conf,
     /usr/bin/uhwg present, camera_lost.WIPE command in place.
+- DRONE CHECK 2.1.26 (Claude, 2026-12-15 20:33–21:05; no props, EdgeTX radio on USB, PC and drone on the Starlink router's
+  LAN; page «Тести 2.1.26» https://claude.ai/artifact/LZVcpab43T1XZ4mX14h86Z items 1–12). Fix: PR #654.
+  - Station 2.1.25 → 2.1.26 by itself (download over Starlink ≈3 min, restart ≈20 s). Camera card: compact «↑ 2.1.26» in the
+    icons row; update passed 11 s, written 19 s, restart 1 min 14 s, ready (≈2 min). /usr/bin/uhagent = /rom = pin md5
+    6042136b, overlay empty; firstframe=34 s. Agent started by itself ≈30 s after boot, FC seen with no camera restart
+    (#639 ✓); fcOk false only the first 13 s of the flight, then 0 gaps in 14.5 min.
+  - TRACKER CPU — NOT within budget (firmware): with «Захват цілі» on, the station arms the camera every ARM_S=1 s → uh_zone
+    worker (waybeam tid, user time) costs ≈50 % of the core: camera CPU 96–100 % (recorder camCpu median 98 %) vs 46 % with
+    the capture off and 64 % on 2.1.25. /api/v1/zone meanwhile says trk.cpu 0.0 / fps 0 (the armed history work is not
+    counted nor budgeted). With a target held: trk.cpu 8–11 %, trk.fps ≈2, zone window fps 0.6–6, zone worker cpu ≈39 %.
+    Encoder held 30 fps; station banner «Камера перевантажена» all flight. Details: shared note tracker-cpu-2.1.26.md.
+    /etc/uhtrack-off not tried (needs a Waybeam restart).
+  - Capture switch K9: «Призначити» waits >30 s ✓; middle captured the motor under the crosshair, the box followed it while
+    the owner turned the drone, release worked, no camera hang (uptime grew). BUG (fixed in #654): EdgeTX switch UP = 988 µs
+    and the station called it «вниз» (so «вгору — відпустити» was the physical down); position() now takes the low end as up.
+  - Windows: «Пульт» 15 Гц, 12 мс, через CRSF (ttyS2), dots move; «Обладнання» compact, tiles open their windows; «Зв’язок»
+    compact (its chain shows «Дрон: чекаю відео» yellow while video plays — the overload state, wording to check); Starlink
+    compact, sky map reset cleared at once; clicks/wheel inside windows over video did not capture or zoom; flight started at
+    ×1 (K16 at rest shown «1,5×», video not zoomed); «Перед польотом» ticked itself; camera ⚙ compact, «Прошивка Uhiles 2.1.26».
+  - Compass from Starlink: heading 299° «курс: Starlink», dish azimuth «—» (heading from the dish's attitude); turning NOT
+    tested — owner: «зараз не міні старлінк», moved to a later test.
