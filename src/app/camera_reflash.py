@@ -295,9 +295,11 @@ class CameraReflash(QObject):
             if ours and not key_line:
                 self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})
                 return
-            path = test or self._acq.fetch_own(PLATFORM)
-            with open(path, "rb") as f:
-                package = f.read()
+            if test:
+                with open(test, "rb") as f:
+                    package = f.read()
+            else:
+                package = self._acq.fetch_own_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
             nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
             self._say.emit(device_id, "send")
             # The person asked for it: a camera that answers with a new SSH key is flashed too (it is wiped anyway).

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 import own_firmware
@@ -61,9 +63,9 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
     fetched = []
 
     class Acquisition(tfm.Acquisition):
-        def fetch_own(self, platform):
+        def fetch_own_bytes(self, platform):
             fetched.append(platform)
-            return str(self.path)
+            return Path(self.path).read_bytes()
 
         def fetch_package(self, platform, sensor):
             raise AssertionError("the official firmware must not be fetched")
@@ -116,7 +118,7 @@ def test_an_update_of_ours_to_ours_keeps_the_overlay(tmp_path, monkeypatch):
             run_async=False,
             sleep=lambda s: None,
         )
-        reflash._acq.fetch_own = lambda platform: str(reflash._acq.path)
+        reflash._acq.fetch_own_bytes = lambda platform: Path(reflash._acq.path).read_bytes()
         reflash.start("c1")
         assert reflash.stateFor("c1")["state"] == "done"
         return camera
@@ -381,7 +383,7 @@ def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, mo
     test = str(tfm.package(tmp_path))
 
     class Acquisition(tfm.Acquisition):
-        def fetch_own(self, platform):
+        def fetch_own_bytes(self, platform):
             raise AssertionError("the virtual camera's own image is used")
 
         def fetch_package(self, platform, sensor):

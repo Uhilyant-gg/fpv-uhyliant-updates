@@ -479,3 +479,44 @@ def test_only_the_hubs_addresses_changed_needs_no_restart():
     assert wh.restart_needed(old, wh.camera_config("10.47.1.7", key, ["192.168.1.2:51847"]))
     assert wh.set_command(moved, restart=False).endswith("| /usr/bin/uhwg set")
     assert wh.set_command(moved).endswith("| /usr/bin/uhwg set && /usr/bin/uhwg restart")
+
+
+def test_elevated_command_carries_the_hashes_of_both_scripts(tmp_path):
+    """B8 (audit 2.1.26): a same-user process cannot swap the scripts the administrator's PowerShell runs."""
+    import base64
+    import hashlib
+
+    script, apply = tmp_path / "setup.ps1", tmp_path / "apply.ps1"
+    script.write_text(wh.ELEVATED_SCRIPT, encoding="utf-8-sig")
+    apply.write_text(wh.APPLY_SCRIPT, encoding="utf-8-sig")
+    args = wh.elevated_arguments(script, apply, tmp_path / "it's.msi", "S-1-5-21-1-2-3")
+    assert args[:4] == ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand"] and "-File" not in args
+    command = base64.b64decode(args[4]).decode("utf-16-le")
+    assert hashlib.sha256(script.read_bytes()).hexdigest().upper() in command
+    assert hashlib.sha256(apply.read_bytes()).hexdigest().upper() in command
+    assert "it''s.msi" in command and "-ApplySha" in command
+    # the elevated script checks apply.ps1 as bytes read once, and the installer's signature where only admins write
+    assert "$ApplySha" in wh.ELEVATED_SCRIPT and "ReadAllBytes($Apply)" in wh.ELEVATED_SCRIPT
+    assert "Get-AuthenticodeSignature" in wh.ELEVATED_SCRIPT
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
+def test_elevated_bootstrap_parses(tmp_path):
+    import base64
+
+    script, apply = tmp_path / "setup.ps1", tmp_path / "apply.ps1"
+    script.write_text(wh.ELEVATED_SCRIPT, encoding="utf-8-sig")
+    apply.write_text(wh.APPLY_SCRIPT, encoding="utf-8-sig")
+    text = base64.b64decode(wh.elevated_arguments(script, apply, None, "S-1-5-21-1")[4]).decode("utf-16-le")
+    check = (
+        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:S, [ref]$null, [ref]$e);"
+        " if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
+        capture_output=True,
+        text=True,
+        env={**__import__("os").environ, "S": text},
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr

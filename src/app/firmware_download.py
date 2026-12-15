@@ -38,6 +38,19 @@ def allowed_url(value, final=False) -> bool:
         return False
 
 
+def _check_bytes(data, artifact) -> bool:
+    if not isinstance(artifact, dict):
+        return False
+    expected = _sha(artifact.get("sha256"))
+    try:
+        expected_size = int(artifact.get("size"))
+    except (TypeError, ValueError):
+        return False
+    if not expected or expected_size <= 0 or expected_size > MAX_FIRMWARE_BYTES:
+        return False
+    return len(data) == expected_size and hashlib.sha256(data).hexdigest() == expected
+
+
 def verify_download(path, artifact) -> bool:
     """The file has exactly the pinned size and SHA-256."""
     if not isinstance(artifact, dict):
@@ -80,10 +93,27 @@ def _read_response(response, limit: int) -> bytes:
     return data
 
 
+def verified_bytes(path, artifact) -> bytes:
+    """The file's content, read ONCE and checked against the pin in memory: what is checked is what is flashed (a file
+    swapped between a check and a later read cannot get through)."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as error:
+        raise ValueError("Файл прошивки не прочитано: прошивку не встановлено") from error
+    if not _check_bytes(data, artifact):
+        raise ValueError("Файл прошивки не збігається з перевіреною версією Uhiles (SHA-256): прошивку не встановлено")
+    return data
+
+
 class FirmwareDownload:
     def __init__(self, cache_dir, opener=None):
         self.cache = Path(cache_dir)
         self.opener = opener or urllib.request.urlopen
+
+    def fetch_own_bytes(self, platform) -> bytes:
+        """The pinned image itself, verified in memory (flash from these bytes, never re-read the file)."""
+        path = self.fetch_own(platform)
+        return verified_bytes(path, firmware_pin.own(platform))
 
     def fetch_own(self, platform) -> str:
         """Our pinned image for this chip, checked by its SHA-256. Returns the path; raises ValueError with a plain

@@ -480,8 +480,7 @@ class CameraFlash(QObject):
 
     def _package(self):
         """Uhiles, the only firmware the station puts on a camera (owner, 2026-12-08)."""
-        path = self._acq.fetch_own(PLATFORM)
-        return nl.unpack_firmware(Path(path).read_bytes(), PLATFORM)
+        return nl.unpack_firmware(self._acq.fetch_own_bytes(PLATFORM), PLATFORM)
 
     def _first_start(self):
         """U-Boot settings Uhiles reads at its first start: the station's key (no password on our image) and a new id

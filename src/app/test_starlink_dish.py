@@ -369,3 +369,25 @@ def test_new_alerts_and_notes_and_a_speed_limit():
     s = sd.status(sd.decode(msg(1005, vint(20, 1) + vint(9, 1)) + vint(1044, 2)))
     assert s["alerts"] == ["вода в антені"] and s["notes"] == ["гріється (танення снігу)"]
     assert s["speedLimited"] == "обмеження тарифу"
+
+
+def test_a_dish_reply_is_read_with_a_size_limit_and_a_deadline():
+    """B9: an endless or dribbling peer cannot hold the poller."""
+    import pytest
+
+    import starlink_dish as sd
+
+    class Endless:
+        def recv(self, n):
+            return b"x" * n
+
+    with pytest.raises(ValueError):
+        sd._read_reply(Endless(), 4.0)
+
+    class Done:
+        chunks = [b"ab", b"cd", b""]
+
+        def recv(self, n):
+            return self.chunks.pop(0)
+
+    assert bytes(sd._read_reply(Done(), 4.0)) == b"abcd"

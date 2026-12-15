@@ -75,3 +75,41 @@ def test_offline_without_a_cached_file_says_it_plainly(tmp_path, pinned):
 
     with pytest.raises(ValueError, match="Немає файлу прошивки .* підключіться до інтернету"):
         fd.FirmwareDownload(tmp_path, opener=no_internet).fetch_own("ssc30kq")
+
+
+def _write(tmp_path, data):
+    path = tmp_path / "fw.tgz"
+    path.write_bytes(data)
+    return path
+
+
+def test_verify_download_rejects_everything_but_the_exact_pin(tmp_path, pinned):
+    good = _write(tmp_path, IMAGE)
+    assert fd.verify_download(good, pinned)
+    assert not fd.verify_download(_write(tmp_path, IMAGE[:-1]), pinned), "truncated"
+    assert not fd.verify_download(_write(tmp_path, IMAGE + b"x"), pinned), "oversize"
+    assert not fd.verify_download(_write(tmp_path, b"y" * len(IMAGE)), pinned), "same size, other content"
+    assert not fd.verify_download(tmp_path / "missing.tgz", pinned)
+    for bad in (
+        None,
+        [],
+        "x",
+        {},
+        dict(pinned, sha256="zz"),
+        dict(pinned, sha256=""),
+        dict(pinned, size=0),
+        dict(pinned, size="big"),
+        dict(pinned, size=fd.MAX_FIRMWARE_BYTES + 1),
+    ):
+        assert not fd.verify_download(good, bad), bad
+
+
+def test_verified_bytes_are_the_checked_bytes(tmp_path, pinned):
+    """B6: the content that is flashed is the content that was hashed (read once)."""
+    assert fd.verified_bytes(_write(tmp_path, IMAGE), pinned) == IMAGE
+    with pytest.raises(ValueError):
+        fd.verified_bytes(_write(tmp_path, b"z" * len(IMAGE)), pinned)
+    with pytest.raises(ValueError):
+        fd.verified_bytes(tmp_path / "missing.tgz", pinned)
+    data = fd.FirmwareDownload(tmp_path, opener=lambda r, timeout: Response(IMAGE)).fetch_own_bytes("ssc30kq")
+    assert data == IMAGE

@@ -47,6 +47,7 @@ def fresh_url(url, now=None):
 # (a thread still running when the program ends would abort it).
 FETCH_TIMEOUT = 8
 DOWNLOAD_TIMEOUT = 20
+MAX_PACKAGE_BYTES = 2 * 1024**3
 
 
 def is_newer(version):
@@ -120,6 +121,8 @@ def verify(o):
         raise RuntimeError('Некоректне ім’я файла пакета')
     if not isinstance(pkg.get('sha256'), str) or not re.fullmatch(r'[0-9a-fA-F]{64}', pkg['sha256']):
         raise RuntimeError('Некоректний SHA-256 пакета')
+    if 'size' in pkg and (isinstance(pkg['size'], bool) or not isinstance(pkg['size'], int) or pkg['size'] <= 0):
+        raise RuntimeError('Некоректний розмір пакета')
     try:
         serialization.load_pem_public_key(PUB.read_bytes()).verify(
             base64.b64decode(s['value'], validate=True), canon(o)
@@ -251,11 +254,17 @@ class W(QThread):
             try:
                 with urllib.request.urlopen(pkg['url'], timeout=DOWNLOAD_TIMEOUT) as r, part.open('wb') as f:
                     total = int(r.headers.get('Content-Length') or 0)
+                    # Limit: the size signed in the manifest when present, else a hard ceiling (no endless stream).
+                    limit = int(pkg.get('size') or MAX_PACKAGE_BYTES)
+                    if total > limit:
+                        raise RuntimeError('Пакет більший, ніж має бути: завантаження зупинено')
                     n = 0
                     while True:
                         b = r.read(524288)
                         if not b:
                             break
+                        if n + len(b) > limit:
+                            raise RuntimeError('Пакет більший, ніж має бути: завантаження зупинено')
                         if self.isInterruptionRequested():
                             raise RuntimeError('Завантаження скасовано')
                         f.write(b)
