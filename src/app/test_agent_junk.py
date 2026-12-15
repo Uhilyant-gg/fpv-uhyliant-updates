@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
+from udp_ports import free_udp_port
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
@@ -33,12 +34,7 @@ def junk_agent(tmp_path_factory, agent_cc):
     return out
 
 
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+free_port = free_udp_port
 
 
 def junk(rng: random.Random):

@@ -15,6 +15,7 @@ import pytest
 
 import camera_agent as ca
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes
+from udp_ports import free_udp_port
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
@@ -74,12 +75,7 @@ def agent_binary(tmp_path_factory, agent_cc):
     return out
 
 
-def _free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+_free_port = free_udp_port
 
 
 class Real:
