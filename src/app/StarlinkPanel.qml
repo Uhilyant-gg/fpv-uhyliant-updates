@@ -70,7 +70,7 @@ Item {
    ["Модель", det.hardware || "—"],
    ["Час роботи", root.mins(det.uptimeS)],
    ["Перезапусків усього", det.bootcount === undefined || det.bootcount === null ? "—" : String(det.bootcount)],
-   ["Самоперевірка", det.selfTestText || "—"],
+   ["Самоперевірка", det.selfTest === "failed" ? "не пройшла" + (det.selfTestText && det.selfTestText.indexOf(": ") > 0 ? " (" + det.selfTestText.split(": ")[1] + ")" : "") : (det.selfTestText || "—")],
    ["Обмеження швидкості", det.speedLimited || (det.side ? "немає" : "—")],
    ["Інше", (det.notes || []).join(", ") || "—"]]},
   {group: "Налаштування антени", items: [
@@ -102,6 +102,33 @@ Item {
    detail: typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.summary ? controllerRuntime.summary : "Немає даних"}
  ]
 
+ // The one-sentence state and the last minute's outage (owner 2026-12-15).
+ property real nowS: Date.now() / 1000
+ Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.nowS = Date.now() / 1000 }
+ readonly property var qual: starlinkDish.quality || ({})
+ readonly property var dishPower: det.power || ({})
+ readonly property bool dishUp: starlinkDish.available || ground.available
+ readonly property var dishAlerts: dishUp ? (st.alerts || []) : []
+ readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (dishAlerts.length > 0 || st.currentlyObstructed || (qual.pct !== undefined && qual.pct < 70) ? (qual.pct !== undefined && qual.pct < 40 ? "problem" : "attention") : "ready"))
+ readonly property string statusText: {
+  if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
+  var parts = [pathStep === 3 ? "Антена на зв’язку" : "Антена: " + (st.stateText || "стан невідомий")]
+  if (qual.pct !== undefined) parts.push(qual.pct + "%")
+  if (dishPower.nowW) parts.push(dishPower.nowW + " Вт")
+  if (st.currentlyObstructed) parts.push("зараз перешкода в небі")
+  if (dishAlerts.length > 0) parts.push(dishAlerts.join(", "))
+  return parts.join(" · ")
+ }
+ // The newest outage of the last minute, if any (the full list is below).
+ readonly property string minuteOutage: {
+  var ev = starlinkDish.events || []
+  for (var i = 0; i < ev.length; i++) {
+   var e = ev[i]
+   if (e.kind === "outage" && e.at !== undefined && nowS - e.at < 60)
+    return "Обрив за останню хвилину: " + (e.ongoing ? "триває" : String(e.seconds).replace(".", ",") + " с") + " · " + e.text
+  }
+  return ""
+ }
  // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
  RowLayout {
   id: header
@@ -120,14 +147,41 @@ Item {
  ColumnLayout {
   // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
   width: scroll.availableWidth - theme.scrollGutter
-  spacing: 12
+  spacing: 8
 
-  // Only the dish (owner decision): the link, video and control are in «Зв’язок» on the flight bar.
-  RowLayout {
-   spacing: 10
-   Text { text: theme.stateIcon(root.rows[0].level); color: theme.stateColor(root.rows[0].level); font.pixelSize: 20; font.bold: true }
-   Text { objectName: "starlinkState"; text: "Антена: " + root.rows[0].detail; color: theme.text; font.pixelSize: 18; font.bold: true }
+  // Two dishes (drone and next to the PC): a big switch says which one the commands go to (owner 2026-12-15).
+  StarlinkControls { mode: "target"; Layout.fillWidth: true }
+
+  // One sentence: the state first; a yellow / red line with the reason when something is wrong.
+  Rectangle {
+   objectName: "starlinkStatus"
+   Layout.fillWidth: true
+   implicitHeight: statusRow.implicitHeight + 20
+   radius: theme.radius
+   color: root.statusLevel === "problem" ? theme.badTint : (root.statusLevel === "attention" ? theme.warnTint : theme.okTint)
+   border.color: theme.stateColor(root.statusLevel)
+   RowLayout {
+    id: statusRow
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 10
+    Text { text: theme.stateIcon(root.statusLevel); color: theme.stateColor(root.statusLevel); font.pixelSize: 20; font.bold: true }
+    Text { objectName: "starlinkState"; text: root.statusText; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+   }
   }
+  Text {
+   objectName: "starlinkMinuteOutage"
+   visible: root.minuteOutage !== ""
+   text: root.minuteOutage
+   color: theme.warn; font.pixelSize: 13; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+  }
+  Text {
+   objectName: "starlinkSelfTestNote"
+   visible: root.det.selfTest === "failed" && root.pathStep === 3
+   text: "Антена каже, що самоперевірка не пройшла, але інтернет працює"
+   color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+  }
+
 
   // Quality over the last 5 minutes (owner, 2026-12-03): a line like the power chart (owner, 2026-12-12), one point
   // per 5 s, the segment green / amber / red by its level, red where the sky was blocked.
@@ -172,108 +226,10 @@ Item {
    }
   }
 
-  // The dish's way back: shown step by step, as the dish reports it.
-  Rectangle {
-   objectName: "starlinkPath"
-   // Only once the dish has answered at least once: before that there is no path to show.
-   visible: starlinkDish.available || ground.available || Object.keys(starlinkDish.status || {}).length > 0
-   Layout.fillWidth: true
-   implicitHeight: pathRow.implicitHeight + 24
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   Flow {
-    id: pathRow
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 5
-    Repeater {
-     model: root.path
-     delegate: Row {
-      required property string modelData
-      required property int index
-      spacing: 6
-      Rectangle {
-       width: 20; height: 20; radius: 10
-       color: index < root.pathStep ? theme.okTint : (index === root.pathStep ? (index === 3 ? theme.okTint : theme.warnTint) : theme.surface)
-       border.color: index < root.pathStep || (index === 3 && root.pathStep === 3) ? theme.ok : (index === root.pathStep ? theme.warn : theme.line)
-       Text { anchors.centerIn: parent; text: index < root.pathStep || (index === 3 && root.pathStep === 3) ? "✓" : (index === root.pathStep ? "…" : String(index + 1)); color: theme.text; font.pixelSize: 11; font.bold: true }
-      }
-      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 12; font.bold: index === root.pathStep }
-      Text { anchors.verticalCenter: parent.verticalCenter; visible: index < 3; text: "→"; color: theme.textFaint; font.pixelSize: 14 }
-     }
-    }
-   }
-  }
-
-  Rectangle {
-   objectName: "starlinkDishSection"
-   Layout.fillWidth: true
-   implicitHeight: dishColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: dishColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 4
-    Text { text: root.ground.same ? "Антена Starlink · одна для дрона й ПК" : "Антена на дроні"; color: theme.textDim; font.pixelSize: 12 }
-    Text {
-     objectName: "starlinkDishState"
-     text: starlinkDish.available ? starlinkDish.status.stateText + " · затримка до мережі Starlink " + starlinkDish.status.latencyMs + " мс · втрати " + String(starlinkDish.status.dropPct).replace(".", ",") + "%" : (starlinkDish.reason || "дані ще не отримано")
-     color: theme.text; font.pixelSize: 15; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-    Text {
-     visible: starlinkDish.available
-     text: "небо закрите на " + String(starlinkDish.status.obstructedPct).replace(".", ",") + "%" + (starlinkDish.status.currentlyObstructed ? " · ЗАРАЗ перешкода" : "") + " · ↓ " + String(starlinkDish.status.downMbps).replace(".", ",") + " Мбіт/с · ↑ " + String(starlinkDish.status.upMbps).replace(".", ",") + " Мбіт/с"
-     color: starlinkDish.status.currentlyObstructed ? theme.warn : theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-    Text {
-     objectName: "starlinkDishAlerts"
-     visible: starlinkDish.available && (starlinkDish.status.alerts || []).length > 0
-     text: "Увага: " + (starlinkDish.status.alerts || []).join(", ")
-     color: theme.bad; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-    Text {
-     objectName: "starlinkLastOutage"
-     visible: starlinkDish.lastOutageCause !== ""
-     text: "Останній обрив: " + starlinkDish.lastOutageCause
-     color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-   }
-  }
-
-  // The dish next to the PC (owner 2026-12-11, p5): an outage there is the PC's end, not the drone's.
-  Rectangle {
-   objectName: "starlinkGroundSection"
-   visible: root.ground.read === true && !root.ground.same
-   Layout.fillWidth: true
-   implicitHeight: groundColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: groundColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 4
-    Text { text: "Антена біля ПК"; color: theme.textDim; font.pixelSize: 12 }
-    Text {
-     objectName: "starlinkGroundState"
-     readonly property var g: root.ground.status || ({})
-     text: root.ground.available ? g.stateText + " · затримка " + g.latencyMs + " мс · втрати " + String(g.dropPct).replace(".", ",") + "%" : (root.ground.reason || "читаю…")
-     color: root.ground.available ? theme.text : theme.textDim; font.pixelSize: 15; font.bold: root.ground.available; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-   }
-  }
-
-  StarlinkControls { Layout.fillWidth: true }
-
   // M2: the outages and troubles both dishes reported, with their time (newest first).
   Rectangle {
    objectName: "starlinkEvents"
-   visible: (starlinkDish.events || []).length > 0
+   visible: (starlinkDish.events || []).length > 0 || starlinkDish.lastOutageCause !== ""
    Layout.fillWidth: true
    implicitHeight: eventsColumn.implicitHeight + 20
    radius: theme.radius
@@ -284,7 +240,13 @@ Item {
     anchors.fill: parent
     anchors.margins: 10
     spacing: 2
-    Text { text: "Обриви й втрати (антена записує сама)"; color: theme.text; font.pixelSize: 15; font.bold: true }
+    Text { text: "Обриви й втрати (антена записує сама)"; color: theme.text; font.pixelSize: 15; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text {
+     objectName: "starlinkLastOutage"
+     visible: starlinkDish.lastOutageCause !== ""
+     text: "Останній обрив: " + starlinkDish.lastOutageCause
+     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
     // The 4 newest only; the rest fold under «▸ Ще N» (owner, 2026-12-12).
     readonly property var all: (starlinkDish.events || []).slice(0, 12)
     property bool unfolded: false
@@ -347,48 +309,6 @@ Item {
    }
   }
 
-  // Everything else the dish reports (owner, 2026-12-02: as much as other Starlink programs show).
-  Rectangle {
-   objectName: "starlinkFacts"
-   visible: starlinkDish.available || ground.available
-   Layout.fillWidth: true
-   implicitHeight: factsColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: factsColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    anchors.leftMargin: 14; anchors.rightMargin: 18
-    spacing: 4
-    Repeater {
-     model: root.facts2
-     ColumnLayout {
-      required property var modelData
-      Layout.fillWidth: true
-      spacing: 2
-      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 12; font.bold: true; Layout.topMargin: 4 }
-      GridLayout {
-       Layout.fillWidth: true
-       columns: 2
-       columnSpacing: 32; rowSpacing: 2
-       Repeater {
-        model: modelData.items
-        RowLayout {
-         required property var modelData
-         Layout.fillWidth: true
-         Layout.preferredWidth: 1
-         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-         Text { text: modelData[1]; color: theme.text; font.pixelSize: 13; font.bold: true; font.features: {"tnum": 1} }
-        }
-       }
-      }
-     }
-    }
-   }
-  }
-
   // The sky map from the dish itself: where it hears the satellites and where something blocks them.
   Rectangle {
    objectName: "starlinkSkyMap"
@@ -408,7 +328,7 @@ Item {
      id: skyCanvas
      objectName: "starlinkSkyCanvas"
      property var sky: parent.parent.sky
-     Layout.preferredWidth: 220; Layout.preferredHeight: 200
+     Layout.preferredWidth: 200; Layout.preferredHeight: 180
      onSkyChanged: requestPaint()
      // The dish's map is turned by the mount angle (clockwise, as the angle is measured), so the drone's nose is up and its sides are
      // where the drone silhouette shows them (owner, 2026-12-02).
@@ -491,7 +411,7 @@ Item {
      spacing: 6
      Text { text: "Мапа неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
      Text {
-      text: "Центр — небо прямо над дроном, край кола — горизонт. Антена заповнює мапу сама, коли над нею пролітають супутники."
+      text: "Центр — небо над дроном, край — горизонт. Антена заповнює мапу сама."
       color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Repeater {
@@ -531,6 +451,66 @@ Item {
        onClicked: starlinkDish.clearMountAngle()
       }
      }
+     // «Скинути мапу неба» stands by the map itself (owner 2026-12-15), not among the commands.
+     StarlinkControls { mode: "sky"; Layout.fillWidth: true; Layout.topMargin: 6 }
+    }
+   }
+  }
+
+  // The dish next to the PC (owner 2026-12-11, p5): an outage there is the PC's end, not the drone's.
+  Rectangle {
+   objectName: "starlinkGroundSection"
+   visible: root.ground.read === true && !root.ground.same
+   Layout.fillWidth: true
+   implicitHeight: groundColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: groundColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 4
+    Text { text: "Антена біля ПК"; color: theme.textDim; font.pixelSize: 12 }
+    Text {
+     objectName: "starlinkGroundState"
+     readonly property var g: root.ground.status || ({})
+     text: root.ground.available ? g.stateText + " · затримка " + g.latencyMs + " мс · втрати " + String(g.dropPct).replace(".", ",") + "%" : (root.ground.reason || "читаю…")
+     color: root.ground.available ? theme.text : theme.textDim; font.pixelSize: 15; font.bold: root.ground.available; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
+
+  // The dish's way back: shown step by step, as the dish reports it.
+  Rectangle {
+   objectName: "starlinkPath"
+   // Only once the dish has answered at least once: before that there is no path to show.
+   visible: root.pathStep < 3 && (starlinkDish.available || ground.available || Object.keys(starlinkDish.status || {}).length > 0)
+   Layout.fillWidth: true
+   implicitHeight: pathRow.implicitHeight + 24
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   Flow {
+    id: pathRow
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 5
+    Repeater {
+     model: root.path
+     delegate: Row {
+      required property string modelData
+      required property int index
+      spacing: 6
+      Rectangle {
+       width: 20; height: 20; radius: 10
+       color: index < root.pathStep ? theme.okTint : (index === root.pathStep ? (index === 3 ? theme.okTint : theme.warnTint) : theme.surface)
+       border.color: index < root.pathStep || (index === 3 && root.pathStep === 3) ? theme.ok : (index === root.pathStep ? theme.warn : theme.line)
+       Text { anchors.centerIn: parent; text: index < root.pathStep || (index === 3 && root.pathStep === 3) ? "✓" : (index === root.pathStep ? "…" : String(index + 1)); color: theme.text; font.pixelSize: 11; font.bold: true }
+      }
+      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 12; font.bold: index === root.pathStep }
+      Text { anchors.verticalCenter: parent.verticalCenter; visible: index < 3; text: "→"; color: theme.textFaint; font.pixelSize: 14 }
+     }
     }
    }
   }
@@ -564,6 +544,59 @@ Item {
     }
    }
   }
+
+  // Everything else the dish reports (owner, 2026-12-02: as much as other Starlink programs show).
+  Rectangle {
+   objectName: "starlinkFacts"
+   visible: starlinkDish.available || ground.available
+   Layout.fillWidth: true
+   implicitHeight: factsColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: factsColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    anchors.leftMargin: 14; anchors.rightMargin: 18
+    spacing: 4
+    Text {
+     objectName: "starlinkFactsToggle"
+     text: factsColumn.open ? "▾ Усі дані антени" : "▸ Усі дані антени"
+     color: theme.accent; font.pixelSize: 14; font.bold: true
+     TapHandler { onTapped: factsColumn.open = !factsColumn.open }
+     HoverHandler { cursorShape: Qt.PointingHandCursor }
+    }
+    property bool open: false
+    Repeater {
+     model: factsColumn.open ? root.facts2 : []
+     ColumnLayout {
+      required property var modelData
+      Layout.fillWidth: true
+      spacing: 2
+      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 12; font.bold: true; Layout.topMargin: 4 }
+      GridLayout {
+       Layout.fillWidth: true
+       columns: 2
+       columnSpacing: 32; rowSpacing: 2
+       Repeater {
+        model: modelData.items
+        RowLayout {
+         required property var modelData
+         Layout.fillWidth: true
+         Layout.preferredWidth: 1
+         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+         Text { text: modelData[1]; color: theme.text; font.pixelSize: 13; font.bold: true; font.features: {"tnum": 1} }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+
+  // Commands: folded at the bottom, dangerous ones red and asked first (owner 2026-12-15).
+  StarlinkControls { Layout.fillWidth: true }
 
  }
 }
