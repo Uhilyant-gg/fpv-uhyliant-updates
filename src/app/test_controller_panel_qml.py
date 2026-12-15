@@ -154,7 +154,8 @@ app = QGuiApplication(sys.argv)
 folder = Path(tempfile.mkdtemp())
 (folder / "a.json").write_text(
     '{"actions": {"rec": {"channel": 6, "low": 1000, "high": 2000}, "pip": {"channel": 6, "low": 1000, "high": 2000},'
-    ' "swap": {"channel": 4, "low": 1000, "high": 2000}, "zoom": {"channel": 7, "low": 1000, "high": 2000}}}',
+    ' "swap": {"channel": 4, "low": 1000, "high": 2000}, "zoom": {"channel": 7, "low": 1000, "high": 2000},'
+    ' "target": {"channel": 9, "low": 1000, "high": 2000}}}',
     encoding="utf-8",
 )
 runtime = ControllerRuntime(ControllerOnboarding(Nothing(), JsonControllerProfileStore(folder / "c.json")), interval_ms=60000)
@@ -192,6 +193,13 @@ assert "ще не сказав" in text("controllerFcSwitches"), "FC setup unkno
 # Two actions on K7 (an old file): said, with a fix.
 assert find("controllerConflict_6").property("visible")
 assert text("controllerActionPos_rec") == "вгору · пише" and text("controllerActionPos_zoom") == "1,0×"
+# «Захват цілі» on one three-position switch: its row, its live position (the radio is at 1500 = the middle).
+assert find("controllerAction_target") is not None
+assert text("controllerActionChannel_target") == "канал 10", text("controllerActionChannel_target")
+assert text("controllerActionPos_target") == "посередині · ціль", text("controllerActionPos_target")
+actions.learn("target"); app.processEvents()
+assert text("controllerActionChannel_target") == "Натисніть/перемкніть тумблер захвату…"
+actions.cancelLearning(); app.processEvents()
 # The flight controller says K5 is its ARM: «Поміняти потоки» comes off it, said once.
 actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "arm", "block": True},
                                         {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True}]})

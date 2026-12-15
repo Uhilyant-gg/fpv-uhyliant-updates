@@ -169,12 +169,19 @@ Item {
   // a LEFT click captures the object under the cursor (owner 2026-12-11; a drag pans a zoomed picture, no click)
   acceptedButtons: Qt.LeftButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-  onTapped: function(eventPoint) {
-   var u = root.rx + eventPoint.position.x / Math.max(root.width, 1) / root.factor
-   var v = root.ry + eventPoint.position.y / Math.max(root.height, 1) / root.factor
-   var f = root.itemToFrame(u, v)
-   root.picked(f.x, f.y)
-  }
+  onTapped: function(eventPoint) { root.pickAt(eventPoint.position.x, eventPoint.position.y) }
+ }
+ // A capture at an item point as a left click there does it: the picture point under it (zoom and pan counted).
+ function pickAt(px, py) {
+  var u = root.rx + px / Math.max(root.width, 1) / root.factor
+  var v = root.ry + py / Math.max(root.height, 1) / root.factor
+  var f = root.itemToFrame(u, v)
+  root.picked(f.x, f.y)
+ }
+ // The radio's «Захват цілі» switch (owner 2026-12-15): the same as a click on the screen's centre, the reticle.
+ function pickCentre() {
+  if (root.pickEnabled)
+   root.pickAt(root.width / 2, root.height / 2)
  }
  // Owner, 2.0.43 tests: a zoomed picture is dragged with the mouse to look at another part of it.
  // Only while zoomed: otherwise the drag stays with the window under it.

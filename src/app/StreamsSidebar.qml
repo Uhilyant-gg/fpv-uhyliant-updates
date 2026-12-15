@@ -73,6 +73,7 @@ Rectangle {
   property bool settings: true
   property color dot: "transparent"
   property string hint: ""
+  property string badge: ""  // a tiny word under the icon: the radio switch's position now («вгору»)
   signal settingsRequested()
   Layout.alignment: Qt.AlignHCenter
   implicitWidth: 50
@@ -109,6 +110,12 @@ Rectangle {
     width: 15; height: 15; radius: 5
     color: tile.on ? root.green : theme.hover
     Text { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
+   }
+   Text {
+    objectName: "tileBadge"
+    visible: tile.badge !== ""
+    anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 2
+    text: tile.badge; color: theme.accent; font.pixelSize: 9; font.bold: true
    }
    Rectangle { // state dot
     visible: tile.dot.a > 0
@@ -593,8 +600,13 @@ Rectangle {
    iconKind: "target"
    on: root.hasLook && targetLook.enabled
    dot: !on || !root.hasZone || !cameraZone.hasTarget ? "transparent" : (cameraZone.searching ? root.amber : root.green)
-   hint: "Захват цілі (T): " + (on ? "увімкнено — клік (ліва кнопка) на відео захоплює ціль. Клік або T — вимкнути."
+   // The radio's capture switch (owner 2026-12-15): its position now, «вгору · ціль + зона», on the tile and in the hint.
+   readonly property string radio: typeof controllerActions !== "undefined" && controllerActions ? controllerActions.targetPosition : ""
+   readonly property string radioShort: radio.indexOf("·") >= 0 ? radio.split("·")[0].trim() : radio
+   badge: radioShort
+   hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Захват цілі (T): " + (on ? "увімкнено — клік (ліва кнопка) на відео захоплює ціль. Клік або T — вимкнути."
                                     : "вимкнено — клік на відео нічого не захоплює. Клік або T — увімкнути.")
+         + " Тумблер на пульті (три положення, «Пульт»): вниз — без цілі, середина — захопити ціль під прицілом, верх — те саме + вікно збільшення."
          + " ⚙ — зона (збільшення) при захваті, рамка цілі: форма, колір, розмір, прозорість."
          + root.dotWord(dot, "ціль тримається", "ціль загубилась, шукаю", "")
    onClicked: targetLook.toggle()
