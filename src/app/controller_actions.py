@@ -177,10 +177,12 @@ def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts
 
 
 def position(value: float, low: float, high: float) -> int:
-    """0, 1 or 2 along the switch's learned travel."""
+    """0 (down), 1 (middle) or 2 (up) along the switch's learned travel. EdgeTX/OpenTX give a switch pushed UP
+    −100 % = the LOW end (988 µs) and down +100 % (2012 µs): the drone, 2.1.26 — the owner's K9 up read 988 and the
+    station called it «вниз», so «вгору — відпустити» was his switch down."""
     if high <= low:
         return 0
-    return max(0, min(2, round((value - low) / (high - low) * 2)))
+    return 2 - max(0, min(2, round((value - low) / (high - low) * 2)))
 
 
 def switch_travel(key: str, low: float, high: float) -> tuple[float, float]:

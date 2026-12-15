@@ -144,7 +144,7 @@ class Nothing:
 
 class ScriptRadio(ControllerActions):
     # Our uhpult script: 16 channels with the four sticks named.
-    frame = [1500, 1500, 1000, 1500, 1000, 1500, 2000, 1000] + [1500] * 8
+    frame = [1500, 1500, 1000, 1500, 1000, 1500, 1000, 1000] + [1500] * 8  # K7 up (EdgeTX: up = low)
     def _channels(self):
         self._controller, self._unit, self._via = "radio", "us", "script"
         self._raw_sticks = [1500, 1500, 1000, 1500]
