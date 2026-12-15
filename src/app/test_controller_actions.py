@@ -399,13 +399,18 @@ def test_status_line():
 
     assert status_line("", 0, True, {})["level"] == "bad"
     ok = status_line("script", 16, True, {"present": True, "state": {"text": "працює · 12 мс", "level": "ok"}})
-    assert ok == {"text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: працює · 12 мс", "level": "ok"}
+    assert ok == {
+        "text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: працює · 12 мс",
+        "level": "ok",
+        "problem": "",
+    }
     wait = status_line(
         "script", 16, True, {"present": True, "state": {"text": "чекаю, поки дрон на землі", "level": "warn"}}
     )
     assert wait == {
         "text": "⚠ Пульт: наш скрипт · 16 каналів — керування дроном: чекаю, поки дрон на землі",
         "level": "warn",
+        "problem": "керування дроном: чекаю, поки дрон на землі",
     }
     silent = status_line(
         "script", 16, True, {"present": True, "state": {"text": "камера не відповідає", "level": "bad"}}
@@ -519,3 +524,18 @@ def test_target_switch_with_real_values_middle_captures_up_releases_down_nothing
         assert steps == want, (value, steps)
     assert actions.targetPosition.startswith("посередині")
     actions.setActive(False)
+
+
+def test_update_rate_and_switch_positions(tmp_path):
+    actions, source, clock, _swaps = make(tmp_path)
+    assert actions.updateHz == 0
+    for i in range(11):  # 10 frames per 0.2 s of the fake clock = 50 Hz
+        clock.now += 0.02
+        actions.poll()
+    assert actions.updateHz == 50
+    actions.learn("rec")
+    for value in (1000, 1000, 2000, 2000, 2000, 2000):
+        source.channels = [value] + list(source.channels[1:])
+        clock.now += 0.02
+        actions.poll()
+    assert actions.livePos["rec"] == 2
