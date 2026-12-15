@@ -552,7 +552,7 @@ Item {
                    (st.alertsShort || []).join(", "),
                    dish.speedLimited ? "швидкість обмежена" : ""].filter(function (x) { return x !== "" }).join(" · ") : ""
     detail: problems.length ? "Антена каже: " + problems.join("; ") + "." : ""
-    dot: !show ? root.sub : (problems.length ? root.amber : root.green)
+    dot: root.dotOf(check.starlink)
    }
   }
 
