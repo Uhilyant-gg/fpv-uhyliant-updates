@@ -710,6 +710,10 @@ def test_status_parse_roundtrip():
     assert unknown["latency"]["frameKbit"] is None
     older = ca.parse_status(status_bytes(10), KEY)
     assert older["boot"] == {} and older["latency"] == {}, "an older agent"
+    # The video eased for the chip's heat (agents from 2026-12-15, audit №9): its own line, no bitrate either.
+    heat = ca.parse_status(status_bytes(11, metrics=b"venc0_bitrate_kbps 2000\nuh_heat 1 900 1000 3\n"), KEY)
+    assert heat["heat"] == {"level": 1, "warmC": 90.0, "hotC": 100.0, "rises": 3} and heat["sent"] == {"0": 2000}
+    assert older["heat"] == {}, "an older agent"
     # «Обладнання» → «Камера»: the frames really delivered, not the setting.
     line = ca.health_line(True, {}, {"fps": 30, "realFps": 4.99})
     assert line.endswith("· 5 к/с"), line
@@ -1993,6 +1997,55 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
     proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam)
     try:
         assert ask(0)["tableId"] == table_id, "the table survives the agent's restart (a reboot)"
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_a_hot_chip_eases_the_video_and_never_stops_it(tmp_path, agent_binary):
+    """Audit 2026-12-15 №9 (thresholds NOT verified on hardware): from 90 °C the bitrate −25 % and ≤30 frames, from
+    100 °C −50 %; back only 5 °C under the threshold; the camera keeps sending all the time. The status says the level."""
+    import zlib
+
+    temp = tmp_path / "temp"
+    temp.write_text("95.0\n")
+    waybeam = FakeWaybeam()
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64, extra=f"temp_cmd=cat {temp}\n")
+    table_id = zlib.crc32(TABLE.encode())
+    seq = [0]
+
+    def ask():
+        seq[0] += 1
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video={"number": 9, "report": {}, "own": None}), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    def until(check, timeout=8.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            status = ask()
+            if check(status):
+                return status
+            time.sleep(0.2)
+        return status
+
+    try:
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        warm = until(lambda s: s["heat"].get("level") == 1 and waybeam.values["video0.bitrate"] == 3072)
+        assert warm["heat"]["level"] == 1 and waybeam.values["video0.fps"] == 30, (warm["heat"], waybeam.values)
+        temp.write_text("101.0\n")
+        hot = until(lambda s: s["heat"].get("level") == 2 and waybeam.values["video0.bitrate"] == 2048)
+        assert hot["heat"] == {"level": 2, "warmC": 90.0, "hotC": 100.0, "rises": 2}, hot["heat"]
+        temp.write_text("97.0\n")  # under 100 °C but not 5 °C under: stays eased
+        end = time.monotonic() + 6  # asked all the time: the station is there (no «no station» drop meanwhile)
+        while time.monotonic() < end:
+            assert ask()["heat"]["level"] == 2
+            time.sleep(0.2)
+        assert waybeam.values["video0.bitrate"] == 2048
+        temp.write_text("60.0\n")
+        cool = until(lambda s: s["heat"].get("level") == 0 and waybeam.values["video0.bitrate"] == 4096)
+        assert cool["heat"]["level"] == 0 and waybeam.values["video0.fps"] == 60, waybeam.values
+        assert proc.poll() is None and ("video0.bitrate", 0) not in waybeam.log, "never stopped"
     finally:
         proc.kill()
         waybeam.close()

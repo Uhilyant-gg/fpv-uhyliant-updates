@@ -52,7 +52,9 @@ class FlightAlertsRuntime(QObject):
     def _station_state(self):
         state = {}
         if self._camera is not None:
-            state["cameraTempC"] = ((self._camera.features or {}).get("health") or {}).get("tempC")
+            health = (self._camera.features or {}).get("health") or {}
+            state["cameraTempC"] = health.get("tempC")
+            state["cameraHeatLevel"] = health.get("heatLevel")
         return state
 
     def _follow_session(self, telemetry):

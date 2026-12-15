@@ -392,7 +392,7 @@ class CameraFeaturesRuntime(QObject):
         overloaded = self._cpu_high_since is not None and now - self._cpu_high_since >= CPU_WARN_S
         changed = bool(health.get("cpuOverloaded")) != overloaded
         health["cpuOverloaded"] = overloaded
-        for key in ("tempC", "cpuBusy"):
+        for key in ("tempC", "cpuBusy", "heatLevel"):
             if report.get(key) is not None and health.get(key) != report[key]:
                 health[key] = report[key]
                 changed = True

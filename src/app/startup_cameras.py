@@ -211,6 +211,7 @@ def build(rt):
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         armed=lambda: (telemetry.telemetry or {}).get('armed'),
         group_active=camera_in_group,
+        station_keys=group.station_keys,
         host_for=connections.control_host,
         timer=not x.first_run_acceptance_smoke,
         marks=flash_marks,
@@ -441,6 +442,8 @@ def build(rt):
         passwords=camera_passwords,
         recheck=camera_prepare.recheck_soon,
         wireguard=wireguard_hub,
+        shell=dish_shell,
+        host_for=connections.control_host,
     )
     import platform as _platform
 

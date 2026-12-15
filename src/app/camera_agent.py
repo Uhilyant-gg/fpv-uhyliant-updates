@@ -477,6 +477,19 @@ _ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)$", re.M)
 # <intra-refresh wave ms, -1 unknown> <mean frame kbit×10, -1 unknown>» (agents from 2026-12-15): the time from power-on
 # to the first frame, and the parts of the latency the camera itself knows. Old agents have neither line.
 _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
+# «uh_heat <level 0|1|2> <warm 0.1 °C> <hot 0.1 °C> <rises>» (agents from 2026-12-15, audit №9): the agent eases the
+# video for the chip's heat (level 1: bitrate −25 %, ≤30 frames; level 2: −50 %), never stops it. Old agents: none.
+_HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
+
+
+def _heat_line(metrics: str) -> dict:
+    found = _HEAT_LINE.search(metrics)
+    if not found:
+        return {}
+    level, warm, hot, rises = (int(v) for v in found.groups())
+    return {"level": level, "warmC": warm / 10, "hotC": hot / 10, "rises": rises}
+
+
 _LAT_LINE = re.compile(r"^uh_lat (\d+) (-?\d+) (-?\d+)$", re.M)
 
 
@@ -648,6 +661,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
         "fps": _fps_line(metrics),
         "boot": _boot_line(metrics),
+        "heat": _heat_line(metrics),
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         "slots": parse_slots(metrics),
@@ -1560,6 +1574,8 @@ class CameraAgent(QObject):
             "metricsOk": st.get("metricsOk"),
             "sent": dict(st.get("sent") or {}),
             "control": st.get("control"),
+            # The video eased for the chip's heat (0 none, 1 warm, 2 hot); None from agents without it.
+            "heatLevel": (st.get("heat") or {}).get("level"),
         }
 
     def report_for(self, device_id) -> dict:

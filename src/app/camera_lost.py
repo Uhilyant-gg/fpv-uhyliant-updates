@@ -7,6 +7,9 @@ screen, the station does the rest by itself.
    stations of the group see the same (the archive info travels with the camera's record);
 4. its access is closed: the camera's key comes off the group's WireGuard hub and the station stops listening on its video port (the router is not touched, owner 2026-12-05: nothing reaches the station through
    that port any more); the station no longer connects to it (archived cameras are never checked or logged into);
+   our firmware still on line (audit 2026-12-15, №4): its WireGuard key and uh-meet token are wiped on it first
+   (whoever finds it cannot pass for it before the hub; the link it answers over may be that very tunnel, so this
+   comes before the hub forgets it), the tunnel goes down 2 s later on the camera itself;
 5. a camera taken back from the archive is asked about first (it may have been changed: reflash it).
 
 Nothing here waits on the GUI thread: the network steps run in a thread and are added to the archive card.
@@ -19,6 +22,18 @@ import threading
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import mgrs
+
+# The camera's own secrets of the group's network: its WireGuard key, the rendezvous token, the hub's config. Deleted,
+# flushed to the flash, «wiped» said; the link itself goes down 2 s later in the background (the answer gets back
+# first even over that link). A new key is made at the camera's next start (S02uhfirstboot): unknown to every hub.
+WIPE_COMMAND = (
+    "rm -f /etc/uhyliant/wg.key /etc/uhyliant/meet.token /etc/uhyliant/wg.conf && sync && echo wiped; "
+    "(sleep 2; /usr/bin/uhwg clear) </dev/null >/dev/null 2>&1 &"
+)
+WIPE_TEXT = {
+    "wiped": "ключ WireGuard на камері стерто",
+    "unreachable": "камера не відповіла — ключ на ній не стерто",
+}
 
 ACCESS_TEXT = {
     "closed": "доступ закрито",
@@ -52,6 +67,8 @@ def access_text(info: dict) -> str:
     access = info.get("access")
     if access in ACCESS_TEXT:
         parts.append(ACCESS_TEXT[access])
+    if info.get("wipe") in WIPE_TEXT:
+        parts.append(WIPE_TEXT[info["wipe"]])
     return " · ".join(parts)
 
 
@@ -71,8 +88,12 @@ class CameraLost(QObject):
         passwords=None,
         recheck=None,
         wireguard=None,
+        shell=None,
+        host_for=None,
     ):
         super().__init__()
+        # A login to the camera (our firmware: the station's key) and where it answers: the wipe on the camera.
+        self._shell, self._host_for = shell, host_for
         self._devices, self._connections, self._group = devices, connections, group
         # The cameras' one password (camera_passwords): a new one at once; the other cameras get it on the ground.
         self._passwords, self._recheck = passwords, recheck
@@ -161,6 +182,7 @@ class CameraLost(QObject):
 
         def work():
             wg = "no-group"
+            wipe = self._wipe(device_id)
             try:
                 if self._wireguard is not None and self._wireguard.address_of(device_id):
                     wg = "closed" if self._wireguard.remove(device_id) else "failed"
@@ -168,12 +190,29 @@ class CameraLost(QObject):
                     wg = self._group.remove_camera_wireguard(device_id)  # a member: the hub is the server's PC
             except Exception:  # noqa: BLE001 - said on the archive card, tried again from there
                 wg = "failed"
-            self._closed.emit(device_id, wg)
+            self._closed.emit(device_id, wg + ("|" + wipe if wipe else ""))
 
         if self._run_async:
             threading.Thread(target=work, name="camera-lost", daemon=True).start()
         else:
             work()
+
+    def _wipe(self, device_id) -> str:
+        """Our firmware still on line: its WireGuard key and token wiped there. "" when not tried (not ours, no login)."""
+        if self._shell is None or self._host_for is None or not self._ours(device_id):
+            return ""
+        try:
+            host = self._host_for(device_id)
+        except Exception:  # noqa: BLE001
+            host = ""
+        if not host:
+            return "unreachable"
+        try:
+            with self._shell(host) as session:
+                code, out = session.run(WIPE_COMMAND)
+            return "wiped" if code == 0 and "wiped" in (out or "") else "unreachable"
+        except Exception:  # noqa: BLE001 - lost, off, out of reach: the hub forgets it anyway
+            return "unreachable"
 
     def _ours(self, device_id) -> bool:
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
@@ -184,7 +223,11 @@ class CameraLost(QObject):
         return item.get("archiveInfo") or {}
 
     def _close_done(self, device_id, access):
-        self._devices.update_archive_info(device_id, access=access)
+        access, _, wipe = str(access).partition("|")
+        if wipe:
+            self._devices.update_archive_info(device_id, access=access, wipe=wipe)
+        else:
+            self._devices.update_archive_info(device_id, access=access)
         self._message = "Камеру перенесено в архів як втрачену: " + access_text(dict(self._archive(device_id)))
         self.changed.emit()
 

@@ -72,3 +72,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   firewall, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
   media server, YouTube/Facebook and SRT, and the probable landing area against real flight data.
+- Audit package 2 (2026-12-15), only on the drone: heat easing thresholds (warm the camera on the ground, see the OSD
+  line and the bitrate drop, then cool); SSH still reachable over the cable and the tunnel after DHCP/tunnel changes
+  (uhssh restarts the listener), NOT over a Wi-Fi dongle; «Втрачено» on a camera that answers wipes its WireGuard key
+  (the tunnel drops, the archive card says «ключ WireGuard на камері стерто»); a second group station gets its login
+  on a group camera after a preparation, and loses it after «Видалити зі групи»; the hardened agent (static PIE) runs.

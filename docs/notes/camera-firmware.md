@@ -204,3 +204,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `parse_status` → `boot`, `latency`; the station does not show them yet), and a RAM ring /tmp/uhtape (30 lines, one per
   10 s: up, temp, load, cpu, fps, sens, kbps, quiet) that the firmware's uhlastlog copies to the flash after the log, so
   «Звіти» → «Камера зникла» can show the numbers before a hang the watchdog reset (it clears RAM). METRICS_OWN 140 → 200.
+- AUDIT PACKAGE 2 (2026-12-15, audit №9/№4/№5/№6; NOT verified on hardware). Heat (№9): the agent eases the video
+  from the chip's temperature (uhagent.c HEAT_*: level 1 from 90 °C = bitrate ×0.75 + ≤30 fps, level 2 from 100 °C =
+  ×0.5; back 5 °C under; config `heat=<warm>,<hot>` in 0.1 °C changes them without a new agent; never stops anything,
+  only through the presets/«Авто» path, so a station that drives no preset gets no easing); status line «uh_heat», OSD
+  alert «Камера перегріта … відео полегшено». Thresholds are a guess until the «нагрів» test on the drone.
+  «Втрачено» (№4): the hub removal was already there (wireguard_hub.remove / member → /v1/camera-wg/remove); now the
+  camera, if it answers, gets its wg.key, meet.token and wg.conf wiped first (camera_lost.WIPE_COMMAND), tunnel down 2 s
+  later. SSH (№5): Uhiles `uhssh` binds dropbear to the cable's private IPv4, wg* and 127.0.0.1 (never wlan/public/
+  IPv6; escape hatch /etc/uhyliant/ssh_everywhere); station keys = the group's member list (group_server /v1/ssh-keys,
+  camera_prepare._keys_step writes /etc/uhyliant/station_keys + `uhkeys apply` on group cameras on the ground; a
+  removed station loses its login at each camera's next preparation). Agent hardening (№6): station build static-PIE +
+  stack protector (musl has no FORTIFY), image build PIE + SSP + FORTIFY=2 + relro/now (check_image checks it);
+  test_agent_junk.py (ASan/UBSan, ~6000 junk packets before the signature check) in CI.
