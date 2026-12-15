@@ -242,6 +242,24 @@ def test_key_1_turns_auto_on_on_the_camera(tmp_path):
     assert rt.choose("5") and not rt.auto and agent.want == {"number": 5}, "the pilot's key wins over Auto"
 
 
+def test_auto_on_the_camera_says_why_with_no_video_no_figures_and_heat(tmp_path):
+    """«Авто» on the camera (owner 2026-12-15): the station only shows what the camera chose and why: video lost or
+    figures gone = the camera steps down by itself (uhagent.c AU_QUIET_WAIT), the heat easing named too."""
+    rt, agent, _ = make(tmp_path)
+    rt.choose("1")
+    agent.answer(bitrateKbps=2048, fps=30, reason=8, trend="down")
+    assert rt.autoStateFor(0)["reason"] == "відео не доходить до станції — камера знижує крок за кроком"
+    assert rt.autoReason == "нижче, 2 Мбіт/с · 30 к/с — відео не доходить до станції — камера знижує крок за кроком"
+    agent.answer(bitrateKbps=1536, fps=30, reason=9, trend="down")
+    assert rt.autoStateFor(0)["reason"] == "станція не надсилає дані про канал — камера знижує крок за кроком"
+    agent.answer(bitrateKbps=1536, fps=30, reason=4, trend="", heatLevel=1)
+    assert rt.autoStateFor(0)["reason"] == "канал добрий, камера гаряча — бітрейт −25 %, до 30 к/с"
+    assert "камера гаряча — бітрейт −25 %, до 30 к/с" in rt.autoCard["why"]
+    agent.answer(bitrateKbps=1024, fps=30, reason=1, heatLevel=2)
+    assert rt.autoStateFor(0)["reason"] == "увімкнено, камера дуже гаряча — бітрейт −50 %, до 30 к/с"
+    assert vp.heat_text({"heatLevel": None}) == "" and vp.heat_text({"heatLevel": "x"}) == ""
+
+
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
     assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
     assert vp.DEFAULTS["2"]["fps"] == 10 and vp.DEFAULTS["2"]["bitrateKbps"] == 100, "«Мінімум» (owner «А»)"

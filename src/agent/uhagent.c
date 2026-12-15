@@ -1764,7 +1764,18 @@ static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
 #define AU_SHORT_BAD 3
 #define AU_CLEAN_BEFORE 10
 static int au_clean_run = 0, au_episode_short = 0;
-enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION };
+/* The station heard, but no figures to decide by (owner 2026-12-15, «Авто на камері»: «no reports = degrade step by
+ * step, never stop video»). The station says its video is lost (flag bit 1: a congested link lets the small control
+ * packets through and drops the video), or its figures stopped after they had come (its window closed, its own
+ * thread stalled). Then «Авто» cannot see the link and steps down by itself: nothing for AU_QUIET_WAIT seconds (a
+ * Starlink handover stops the video 0.2–1.1 s and is no reason), then one usual step down every AU_QUIET_STEP
+ * seconds to the lowest limits. The video never stops: only the bitrate/frames move (live keys, no picture size).
+ * Usable figures again = the quick climb back to the last proven rate, as after a no-station drop. Silence of the
+ * station itself stays the owner's «1 А» (VP_LINK_OUT_MS: the lowest at once). */
+#define AU_QUIET_WAIT 3
+#define AU_QUIET_STEP 2
+static int au_quiet = 0, au_figs_seen = 0;
+enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
     char buf[VP_TABLE_MAX + 1], *save = NULL;
@@ -2134,20 +2145,67 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
     au_target = au_good_k;
+    au_quiet = au_figs_seen = 0;
     au_on = 1;
+}
+
+static int au_react(void) { return lim_react < 0 || lim_react > 2 ? 1 : lim_react; }
+
+/* One step down at the pilot's reaction: the bitrate (with the frames it carries), at the lowest bitrate the frames
+ * one step; 1 = something changed (0: already at the lowest limits). */
+static int au_step_down(int w, int h) {
+    static const double down_k[3] = {0.85, 0.75, 0.65};
+    int low = lim_min_k, flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
+    int before_k = au_kbps, before_f = au_fps;
+    int stepped = round64(au_kbps * down_k[au_react()]);
+    if (stepped >= au_kbps) stepped = (au_kbps - 1) / 64 * 64;
+    stepped = au_kbps > low ? (stepped > low ? stepped : low) : au_kbps;
+    if (stepped < au_kbps) {
+        au_kbps = stepped;
+        int c = fps_ceiling(au_kbps, flow, fhigh);
+        if (au_fps > c) au_fps = c;
+    } else if (au_fps > flow) {
+        int next = flow;
+        for (int i = 0; i < FPS_STEPS_N; i++)
+            if (fps_steps[i] < au_fps && fps_steps[i] >= flow) next = fps_steps[i];
+        au_fps = next;
+    }
+    return au_kbps != before_k || au_fps != before_f;
+}
+
+/* One second the station is heard without usable figures (see AU_QUIET_WAIT): kind AR_NO_VIDEO or AR_NO_FIGURES. How
+ * clean the link was before (au_clean_run) is kept until a step is really taken: a short outage is no reason. */
+static void au_quiet_second(int kind, int w, int h) {
+    au_bad = au_good = 0;
+    au_quiet++;
+    if (au_quiet < AU_QUIET_WAIT || (au_quiet - AU_QUIET_WAIT) % AU_QUIET_STEP) return;
+    au_fast = 0;
+    au_clean_run = au_episode_short = 0;
+    au_step_down(w, h);
+    au_reason = kind; au_why = 0; au_trend = 1;
+}
+
+/* Usable figures again after quiet seconds: a quick climb back to the last proven rate while the link stays clean. */
+static void au_quiet_end(void) {
+    int stepped = au_reason == AR_NO_VIDEO || au_reason == AR_NO_FIGURES;
+    au_quiet = 0;
+    if (!stepped) return;
+    au_reason = AR_NONE; au_trend = 0;
+    au_fast = 1;
+    au_target = au_good_k;
 }
 
 /* One second of «Авто» on the station's figures (the station's AutoRegulator.update, without the GOP: our camera runs
  * intra refresh, its GOP is never set). */
 static void au_second(int w, int h) {
     static const int react[3][2] = {{4, 20}, {2, 10}, {1, 5}};
-    static const double down_k[3] = {0.85, 0.75, 0.65}, up_k[3] = {1.05, 1.10, 1.15};
-    int r = lim_react < 0 || lim_react > 2 ? 1 : lim_react;
+    static const double up_k[3] = {1.05, 1.10, 1.15};
+    int r = au_react();
     int low = lim_min_k, high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
     int flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
-    /* The video is lost: the cause is elsewhere. How clean the link was before (au_clean_run) is kept: a short
-     * outage the station saw as «lost» is no reason to forget it. */
-    if (rep_lost) { au_bad = au_good = 0; return; }
+    /* The station's video is lost: «Авто» cannot see the link and steps down by itself (see AU_QUIET_WAIT). */
+    if (rep_lost) { au_quiet_second(AR_NO_VIDEO, w, h); return; }
+    au_quiet_end();
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
     if (why) {
@@ -2172,22 +2230,8 @@ static void au_second(int w, int h) {
     if (au_bad >= needed) {
         au_bad = 0;
         au_episode_short = 0;
-        int before_k = au_kbps, before_f = au_fps;
-        int stepped = round64(au_kbps * down_k[r]);
-        if (stepped >= au_kbps) stepped = (au_kbps - 1) / 64 * 64;
-        stepped = au_kbps > low ? (stepped > low ? stepped : low) : au_kbps;
-        if (stepped < au_kbps) {
-            au_kbps = stepped;
-            int c = fps_ceiling(au_kbps, flow, fhigh);
-            if (au_fps > c) au_fps = c;
-        } else if (au_fps > flow) {
-            int next = flow;
-            for (int i = 0; i < FPS_STEPS_N; i++)
-                if (fps_steps[i] < au_fps && fps_steps[i] >= flow) next = fps_steps[i];
-            au_fps = next;
-        }
         au_why = why; au_trend = 1;
-        au_reason = (au_kbps != before_k || au_fps != before_f) ? AR_DOWN : AR_LOWEST;
+        au_reason = au_step_down(w, h) ? AR_DOWN : AR_LOWEST;
     } else if (au_fast && good) {
         /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
         int below = au_target > 0 && au_kbps < au_target;  /* back to a rate proven good */
@@ -2290,15 +2334,21 @@ static void *vp_loop(void *unused) {
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
                     au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
+                au_quiet = au_figs_seen = 0;  /* figures expected again only once they come */
             } else if (au_reason == AR_NO_STATION) {
                 au_reason = AR_NONE;  /* heard again: climbs back quickly to the last proven rate while the link is clean */
                 au_trend = 0;
                 au_fast = 1;
                 au_target = au_good_k;
             }
-            if (!out && second && rep_valid && rep_count != seen) {
-                seen = rep_count;
-                au_second(ap_w, ap_h);
+            if (!out && second) {
+                if (rep_valid && rep_count != seen) {
+                    seen = rep_count;
+                    au_figs_seen = 1;
+                    au_second(ap_w, ap_h);
+                } else if (au_figs_seen) {
+                    au_quiet_second(AR_NO_FIGURES, ap_w, ap_h);  /* the figures stopped: see AU_QUIET_WAIT */
+                }
             }
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
         } else {

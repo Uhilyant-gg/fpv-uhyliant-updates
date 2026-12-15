@@ -143,6 +143,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Virtual camera: console `сенсор 30`. Changelog line: «Пресети відео й «Авто»
   тепер працюють на самій камері: станція передає лише номер пресета, а камера сама знижує бітрейт, коли зв’язок
   поганий або зник.»
+- «АВТО» НА КАМЕРІ БЕЗ ДАНИХ СТАНЦІЇ (coordinator 2026-12-15, roadmap «Авто/presets on the camera»; NOT released, NOT
+  verified on hardware): «Авто» and presets already ran on the camera (entry above). Gap closed: the station heard but
+  with no figures — its video lost (flag bit 1: a congested link passes the small control packets, drops the video) or
+  its figures stopped after they had come (window closed, its thread stalled) — used to change nothing. Now the agent
+  (uhagent.c AU_QUIET_WAIT 3 s, AU_QUIET_STEP 2 s) steps down by itself one usual step every 2 s to the lowest limits,
+  never stops the video (bitrate/frames only, live keys, never the picture size); figures again = the quick climb back
+  to the last proven rate. Station silence stays the owner's «1 А» (lowest at once after 2.2 s). Reasons 8 «відео не
+  доходить до станції» / 9 «станція не надсилає дані про канал»; the heat easing (uh_heat) is named in «Авто»'s reason
+  and card («камера гаряча — бітрейт −25 %, до 30 к/с»). Tests: src/agent/test_auto_loop.c (the agent's own loop on
+  the host, sanitizers; test_agent_auto_loop.py), e2e 10d+++ run_auto_no_video. Firmware: AGENT_COMMIT must move to
+  this merge. Test day: unplug the PC's video only (block UDP video) in flight — the camera lowers step by step.
+  Changelog line: «Камера сама знижує якість крок за кроком, коли відео не доходить до ПК, і пише чому; «Авто» показує,
+  коли камера гаряча.»
 - LOW BITRATE REALLY LOW (owner 2026-12-09, drone test S5: «0,5 Мбіт/с» sent 1.0–1.2; NOT released, NOT verified on
   hardware): Waybeam floors video0.bitrate at 1000 (VENC_BITRATE_MIN_KBPS, for its SVC-T; ours has none). Firmware PR
   fpv-uhyliant-firmware#27 → image v0.2.11: floor 64, named in /usr/share/uhyliant/venc-min-kbps; an encoder that

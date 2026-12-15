@@ -344,7 +344,21 @@ AUTO_REASONS = {
     5: "канал добрий, на найвищих межах",
     6: "нові межі",
     7: "немає зв’язку зі станцією — найнижчий бітрейт",
+    # The station heard but no figures (uhagent.c AU_QUIET_WAIT): the camera steps down by itself, never stops video.
+    8: "відео не доходить до станції — камера знижує крок за кроком",
+    9: "станція не надсилає дані про канал — камера знижує крок за кроком",
 }
+# The camera eases the video for its chip's heat (uhagent.c heat_cap, the agent's «uh_heat» level), whatever «Авто» says.
+HEAT_TEXT = {1: "камера гаряча — бітрейт −25 %, до 30 к/с", 2: "камера дуже гаряча — бітрейт −50 %, до 30 к/с"}
+
+
+def heat_text(video: dict) -> str:
+    try:
+        return HEAT_TEXT.get(int(video.get("heatLevel") or 0), "")
+    except (TypeError, ValueError):
+        return ""
+
+
 APPLY_WAIT_S = 4.0  # the camera shows the chosen preset within this, else «Камера не прийняла зміну»
 
 
@@ -615,6 +629,7 @@ class VideoPresetsRuntime(QObject):
     def _auto_text(self, video):
         template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
         text = template.format(why=why_text(int(video.get("why") or 0), self._report))
+        text = ", ".join(x for x in (text, heat_text(video)) if x)
         if not text:
             return ""
         trend = video.get("trend")
@@ -692,7 +707,7 @@ class VideoPresetsRuntime(QObject):
         out["head"] = "Авто → " + self._brief(video)
         template = AUTO_REASONS.get(int(video.get("reason") or 0), "")
         reason = template.format(why=why_text(int(video.get("why") or 0), self._report))
-        out["why"] = ", ".join(x for x in (reason if reason != AUTO_REASONS[1] else "", link) if x)
+        out["why"] = ", ".join(x for x in (reason if reason != AUTO_REASONS[1] else "", heat_text(video), link) if x)
         return out
 
     @Property("QVariantMap", notify=changed)
@@ -865,7 +880,11 @@ class VideoPresetsRuntime(QObject):
                 "auto": True,
                 "kbps": real_kbps(video),
                 "fps": video.get("fps") or 0,
-                "reason": template.format(why=why_text(int(video.get("why") or 0), self._report)),
+                "reason": ", ".join(
+                    x
+                    for x in (template.format(why=why_text(int(video.get("why") or 0), self._report)), heat_text(video))
+                    if x
+                ),
                 "trend": video.get("trend") or "",
             }
 
