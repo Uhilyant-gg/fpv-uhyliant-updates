@@ -305,3 +305,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   не обриває ефір (заставка «Немає сигналу з дрона»); бітрейт сам знижується/повертається;
   Windows не засинає під час ефіру. Резервний сервер не потрібен (рішення власника). Лишилося: перевірити
   на реальному сервері, YouTube/Facebook і SRT.
+- TARGET TRACKER ON THE CAMERA (owner 2026-12-15; station #633 + firmware #52; NOT verified on the drone): at a capture
+  (click, or the radio's middle position) the station sends only the point and the age of the frame the pilot saw
+  (type 6 with a 6th value: `lock=1&x&y&age`, age = LEAD_S + rtt/2); while «Захват цілі» is on it sends `arm=1` every
+  1 s (the camera keeps 16 grey frames, so the capture lands on the frame the pilot clicked and is fast-forwarded).
+  The camera's uh_zone thread runs uh_track_core (a port of zone_tracker.ZoneTracker, same constants and rules) on
+  324-px grey frames of VPE port1 (window on: port1 alternates the whole field / the window's crop, frames told apart by
+  8×8 signatures); 10 % CPU token budget; out of the frame 2 s = released on the camera too; `/etc/uhtrack-off`. Each
+  tracked frame → `trk s x y q n` → agent → type 0x86 to the pilot's station → camera_zone: the box, «шукаю…»,
+  «ціль за кадром» follow the camera; the PC tracker keeps running beside it and leads when the camera refuses (plain
+  ground, USB picture took port1) or is silent > 1 s (CAM_STALE_S). Agent metric `uh_zone_fast fwd old trk` (3rd number =
+  capability). Zone ⚙ info: «ціль веде камера (процесор N %)». Status JSON `trk {s,x,y,q,cpu,fps,m,e}`.
