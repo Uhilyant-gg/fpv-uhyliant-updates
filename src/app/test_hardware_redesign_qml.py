@@ -71,6 +71,8 @@ for k in ('fc', 'power', 'gps', 'starlink', 'video', 'audio', 'firmware', 'agent
 assert tile('fc').property('valueText') == 'є' and tile('power').property('valueText') == '15,7 В' and tile('gps').property('valueText') == '12 сат.'
 assert tile('agent').property('valueText') == 'працює'
 assert not find('hardwareCamera').property('visible') and not find('hardwareDetail_Камера').property('visible')
+# The drone, 2.1.25: a tile's own «group» shadowed the card's id, every tile got "" and a click opened no line.
+assert tile('video').property('groupName') == 'Камера' and tile('radio').property('groupName') == 'ПК', tile('video').property('groupName')
 choose('Камера', 'video')
 assert find('hardwareCamera').property('visible') and find('hardwareDetail_Камера').property('visible')
 assert not find('hardwareFlightController').property('visible')

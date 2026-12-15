@@ -307,7 +307,7 @@ Item {
  component Tile: Rectangle {
   id: tile
   property var rec: ({})
-  property string group: ""
+  property string groupName: ""  // not «group»: the card's id has that name and a property shadowed it
   readonly property bool chosen: root.sel === rec.key
   readonly property string valueText: rec.value
   objectName: "hardwareTile_" + rec.key
@@ -327,7 +327,7 @@ Item {
     color: rec.level === "bad" || rec.level === "warn" ? root.levelColor(rec.level) : root.fg
    }
   }
-  TapHandler { onTapped: root.pick(tile.group, tile.rec.key) }
+  TapHandler { onTapped: root.pick(tile.groupName, tile.rec.key) }
  }
  // A group card: its name and state, four tiles, and under them the line of the chosen tile.
  component Group: Rectangle {
@@ -365,7 +365,7 @@ Item {
     Layout.fillWidth: true
     columns: 4; columnSpacing: 8; rowSpacing: 8
     uniformCellWidths: true
-    Repeater { model: group.tiles; Tile { required property var modelData; rec: modelData; group: group.name } }
+    Repeater { model: group.tiles; Tile { required property var modelData; rec: modelData; groupName: group.name } }
    }
    Rectangle {
     objectName: "hardwareDetail_" + group.name
