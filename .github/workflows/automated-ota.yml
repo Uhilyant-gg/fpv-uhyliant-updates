@@ -102,6 +102,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
+          python -m pip install --require-hashes --no-deps -r src/requirements-windows.lock  # the release's runtime packages, pinned by hash
           python -m pip install -r src/requirements-dev.txt
           # PyInstaller's boot loader compiled here from its source, not the prebuilt one every PyInstaller program
           # shares: antiviruses guess at that one (Windows Defender took the launcher away after 2.0.54, 2026-12-06).
@@ -121,7 +122,7 @@ jobs:
         shell: pwsh
         env: {MEET_URL: "${{ vars.MEET_URL }}"}
         run: |
-          $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
+          . tools\qml_data_args.ps1  # $qmlArgs: the QML files and the «Що нового» text
           python -m pip install -r tools/agent-requirements.txt; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
           # Station X.Y.Z ships Uhiles X.Y.Z carrying this very agent (owner 2026-12-15; tools/check_release_pin.py).
           python tools/check_release_pin.py; if ($LASTEXITCODE -ne 0) { throw 'Camera firmware pin: Uhiles must have the station version and its agent' }

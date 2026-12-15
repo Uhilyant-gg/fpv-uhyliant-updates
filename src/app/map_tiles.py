@@ -579,11 +579,10 @@ class MapTilesRuntime(QObject):
             s.setValue("base", self._base)
             s.setValue("layers", ",".join(self._layers))
             s.setValue("dim", self._dim)
-            s.endGroup()
-            s.sync()
+            s.endGroup()  # written to disk by QSettings itself (no sync() on every step of the dim slider)
         self.lookChanged.emit()
-        if self._area is not None:  # a layer just ticked is kept around the drone too
-            self._enqueue(self._missing(tiles_around(*self._area)))
+        if self._area is not None:  # a layer just ticked is kept around the drone too (looked up off the screen thread)
+            self._enqueue_missing(tiles_around(*self._area))
 
     def _shown(self):
         """The sources the map draws now: what is fetched ahead."""

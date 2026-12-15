@@ -589,12 +589,16 @@ class Smoother:
         return max(arrival, ideal + delay)
 
 
+PACER_SLICE_S = 0.05  # the pacer's longest sleep: a stop is seen within this
+
+
 class _PacedSender:
     """Sends queued packets at their release time on its own thread."""
 
-    def __init__(self, send, clock):
+    def __init__(self, send, clock, sleep=time.sleep):
         self._send = send
         self._clock = clock
+        self._sleep = sleep
         self._heap: list = []
         self._order = 0
         self._sending = False
@@ -617,16 +621,27 @@ class _PacedSender:
     def _run(self):
         while True:
             with self._cv:
-                while not self._stopped and (not self._heap or self._heap[0][0] > self._clock()):
-                    wait = (self._heap[0][0] - self._clock()) if self._heap else None
-                    self._cv.wait(timeout=wait)
+                while not self._stopped and not self._heap:
+                    self._cv.wait()  # nothing queued: woken by schedule() at once, no timeout to round
                 if self._stopped:
                     return
-                _, _, data = heapq.heappop(self._heap)
-                self._sending = True
-            self._send(data)
-            with self._cv:
-                self._sending = False
+                wait = self._heap[0][0] - self._clock()
+                if wait <= 0:
+                    _, _, data = heapq.heappop(self._heap)
+                    self._sending = True
+            if wait > 0:
+                # Code audit 2.1.26 (D2): a condition's timeout rounds up to Windows' 15.6-ms tick (~+8 ms per smoothed
+                # packet); time.sleep is ~1 ms precise. A packet queued meanwhile is never due before this one
+                # (RtpRelay._pass_on keeps the camera's order), so nothing is missed while sleeping.
+                self._sleep(min(wait, PACER_SLICE_S))
+                continue
+            try:
+                self._send(data)
+            except Exception:  # noqa: BLE001 - one packet never ends the pacer
+                pass
+            finally:
+                with self._cv:
+                    self._sending = False
 
     def stop(self):
         with self._cv:
@@ -696,6 +711,7 @@ class RtpRelay:
         self._smoother = Smoother() if smoothing else Smoother(max_ms=0.0)
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
+        self.errors = 0  # packets whose handling failed (skipped; the video goes on)
         self.sent_ts = None  # the RTP timestamp of the last frame handed to the player whole (its last packet)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
@@ -770,6 +786,10 @@ class RtpRelay:
                     return None  # another one holds the port (never taken over IPv4 beside it)
         return None
 
+    def alive(self) -> bool:
+        """The relay's thread still forwards (False: never started or ended, e.g. its socket closed under it)."""
+        return self._thread is not None and self._thread.is_alive()
+
     def punch(self, host, port=9):
         """A tiny packet from the video port toward the camera: opens the routers' IPv6 firewalls for its video."""
         sock = self._sock
@@ -818,48 +838,59 @@ class RtpRelay:
                     data = None
                 except OSError:
                     break
+                except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): a sender check's error never ends the video
+                    self.errors += 1
+                    continue
                 now = self._clock()
-                with self._lock:
-                    if data is None:
-                        ready = fec.poll(now)
-                    elif data[:2] == video_fec.MAGIC:
-                        ready = fec.spare(data, now)
-                    elif is_audio(data):
-                        # The microphone's sound in the video's own stream: never in the video's figures or gate.
-                        hear = self.on_audio
-                        if hear is not None:
-                            try:
-                                hear(data, now)
-                            except Exception:  # noqa: BLE001 - the sound never breaks the video
-                                self.on_audio = None
-                        continue
-                    elif parse_rtp(data) is None:
-                        # The camera's test packet for «Адреса станції» (station_reach) is noted, never played.
-                        if data[:5] == b"UHUDP":
-                            udp_probes.note_probe(data)
-                        continue  # the port is open to the internet: only RTP video goes on to the player
-                    else:
-                        ready = fec.feed(data, now)
-                    passed, hidden = [], False
-                    for packet, arrival in ready:
-                        # The figures see every packet that arrived (or was rebuilt), hidden frames too.
-                        self._stats.feed(packet, arrival)
-                        self._note_sets(packet)
-                        got, h = self._gate.feed(packet, arrival, now)
-                        passed += got
-                        hidden = hidden or h
-                if hidden:
-                    listener = DAMAGE["listener"]
-                    if listener is not None:
-                        try:
-                            listener(self)
-                        except Exception:  # noqa: BLE001 - a key frame request never breaks the video
-                            pass
-                for packet, arrival in passed:
-                    last_at = self._pass_on(packet, arrival, now, last_at, pacer, send)
+                try:
+                    last_at = self._take(data, now, fec, pacer, send, last_at)
+                except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): one bad packet never ends the video
+                    self.errors += 1
         finally:
             pacer.stop()
             out.close()
+
+    def _take(self, data, now, fec, pacer, send, last_at):
+        """One received packet (None: the FEC's wait ran out): rebuilt, gated, passed on; the new last release time."""
+        with self._lock:
+            if data is None:
+                ready = fec.poll(now)
+            elif data[:2] == video_fec.MAGIC:
+                ready = fec.spare(data, now)
+            elif is_audio(data):
+                # The microphone's sound in the video's own stream: never in the video's figures or gate.
+                hear = self.on_audio
+                if hear is not None:
+                    try:
+                        hear(data, now)
+                    except Exception:  # noqa: BLE001 - the sound never breaks the video
+                        self.on_audio = None
+                return last_at
+            elif parse_rtp(data) is None:
+                # The camera's test packet for «Адреса станції» (station_reach) is noted, never played.
+                if data[:5] == b"UHUDP":
+                    udp_probes.note_probe(data)
+                return last_at  # the port is open to the internet: only RTP video goes on to the player
+            else:
+                ready = fec.feed(data, now)
+            passed, hidden = [], False
+            for packet, arrival in ready:
+                # The figures see every packet that arrived (or was rebuilt), hidden frames too.
+                self._stats.feed(packet, arrival)
+                self._note_sets(packet)
+                got, h = self._gate.feed(packet, arrival, now)
+                passed += got
+                hidden = hidden or h
+        if hidden:
+            listener = DAMAGE["listener"]
+            if listener is not None:
+                try:
+                    listener(self)
+                except Exception:  # noqa: BLE001 - a key frame request never breaks the video
+                    pass
+        for packet, arrival in passed:
+            last_at = self._pass_on(packet, arrival, now, last_at, pacer, send)
+        return last_at
 
     def _pass_on(self, data, arrival, now, last_at, pacer, send):
         header = parse_rtp(data)

@@ -2,18 +2,27 @@ from copy import deepcopy
 from pathlib import Path
 import time
 from PySide6.QtCore import QObject, Property, Signal, Slot
+import gui_offload
 from diagnostics_bundle import diagnostic_bundle, export_bundle
 from network_remediation import classify_network, remediation
 from network_evidence import collect_network_evidence
 from devices import interfaces
 from route_discovery import system_routes
 
+# The PC's addresses and routes (``route print``: 0.4–2.5 s, up to its 3-s timeout) are read in a worker and kept this
+# long (code audit 2.1.26): a station report written on the screen's thread when a camera is lost or the controls change
+# hands mid-flight never waits for them.
+SYSTEM_VIEW_FRESH_S = 30.0
+
 
 class DiagnosticsRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, version, devices, links, telemetry, updater, events, data_dir, video=None):
+    def __init__(self, version, devices, links, telemetry, updater, events, data_dir, video=None, look=None):
         super().__init__()
+        self._look = look or gui_offload.Worker('diagnostics-net').submit
+        self._system = {'at': None, 'interfaces': [], 'routes': []}
+        self._system_busy = False
         self.version = version
         self.devices = devices
         self.links = links
@@ -43,7 +52,25 @@ class DiagnosticsRuntime(QObject):
         manual = getattr(self.devices, '_manual_result', {}) or {}
         if isinstance(manual, dict) and manual:
             discovered.append(manual)
-        return collect_network_evidence(interfaces(), system_routes(), devices, discovered)
+        found, routes = self._system_view()
+        return collect_network_evidence(found, routes, devices, discovered)
+
+    def _system_view(self):
+        """The kept (addresses, routes); an old or missing view is read again in the worker (empty until then)."""
+        at = self._system['at']
+        if not self._system_busy and (at is None or time.monotonic() - at > SYSTEM_VIEW_FRESH_S):
+            self._system_busy = True
+
+            def job():
+                try:
+                    view = {'interfaces': interfaces(), 'routes': system_routes()}
+                except Exception:  # noqa: BLE001 - diagnostics go without them
+                    view = {'interfaces': [], 'routes': []}
+                self._system = dict(view, at=time.monotonic())
+                self._system_busy = False
+
+            self._look(job)
+        return list(self._system['interfaces']), list(self._system['routes'])
 
     def _network_health(self, network, video, devices, evidence):
         finding = classify_network(network, (video.get('primary') or {}).get('state'), bool(devices))

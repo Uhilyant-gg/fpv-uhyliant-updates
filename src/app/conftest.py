@@ -34,6 +34,54 @@ def _free_qt_objects_on_the_main_thread():
     gc.collect()
 
 
+# Calls known to block (seconds on a bad network, a sleeping disk, a SYSTEM task): never on the screen's thread.
+BLOCKING_CALLS = (
+    ("subprocess", "run"),
+    ("subprocess", "check_output"),
+    ("urllib.request", "urlopen"),
+    ("socket", "create_connection"),
+    ("time", "sleep"),
+    ("shutil", "disk_usage"),
+    ("hashlib", "pbkdf2_hmac"),
+)
+
+
+@pytest.fixture
+def gui_thread_guard(monkeypatch):
+    """Code audit 2.1.26: ``with gui_thread_guard():`` fails the test when a known blocking call (BLOCKING_CALLS, or
+    ``guard.blocking(name)`` from a fake) runs on the main thread — the station's screen thread — inside the block.
+    Calls from worker threads go through untouched. The calls are recorded, not raised: slot code that catches every
+    exception must not hide them."""
+    import contextlib
+    import importlib
+    import threading
+
+    seen = []
+
+    def blocking(name):
+        if threading.current_thread() is threading.main_thread():
+            seen.append(name)
+
+    @contextlib.contextmanager
+    def guard():
+        with monkeypatch.context() as patch:
+            for module_name, attr in BLOCKING_CALLS:
+                module = importlib.import_module(module_name)
+                real = getattr(module, attr)
+
+                def watched(*args, _real=real, _name=f"{module_name}.{attr}", **kwargs):
+                    blocking(_name)
+                    return _real(*args, **kwargs)
+
+                patch.setattr(module, attr, watched)
+            seen.clear()
+            yield guard
+        assert seen == [], f"blocking calls on the screen's thread: {seen}"
+
+    guard.blocking = blocking
+    return guard
+
+
 @pytest.fixture(autouse=True)
 def _forget_refused_camera_logins():
     # camera_setup keeps refused logins for a while (one per address and secret): a test's refusal must not refuse
@@ -44,3 +92,32 @@ def _forget_refused_camera_logins():
         camera_setup.forget_refusals()
     elif camera_setup is not None and hasattr(camera_setup, "_refused"):
         camera_setup._refused.clear()
+
+
+# --- the real camera agent (uhagent.c, a Linux program) -------------------------------------------------------------
+# Audit 2.1.26 E2: its RC / failsafe / handover tests were skipped on Windows without a word. Now a skip is named at the
+# end of the run, and on Linux CI a missing compiler fails instead of skipping (the tests would silently not run).
+AGENT_SKIPS = []
+AGENT_SKIP_WHY = "РЕАЛЬНИЙ АГЕНТ НЕ ЗІБРАНО (Windows або немає C-компілятора): тести uhagent.c НЕ виконано"
+
+
+@pytest.fixture(scope="session")
+def agent_cc():
+    """The C compiler the real agent is built with; skipped loudly where it cannot run (Windows)."""
+    import os
+    import shutil
+
+    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+    if cc and os.name != "nt":
+        return cc
+    if os.environ.get("GITHUB_ACTIONS") and os.name != "nt":
+        pytest.fail("Linux CI without a C compiler: the real agent's tests must run here")
+    AGENT_SKIPS.append(1)
+    pytest.skip(AGENT_SKIP_WHY)
+
+
+def pytest_terminal_summary(terminalreporter):
+    skipped = [r for r in terminalreporter.stats.get("skipped", []) if AGENT_SKIP_WHY in str(r.longrepr)]
+    if skipped:
+        terminalreporter.write_sep("!", f"{len(skipped)} тест(ів) {AGENT_SKIP_WHY}", red=True, bold=True)
+        terminalreporter.write_line("Запустіть їх у Linux / WSL (CI робить це сам): RC, failsafe, передача керування.")

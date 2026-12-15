@@ -72,6 +72,7 @@ class GroupRuntime(QObject):
     _synced = Signal(object)
     _probed = Signal(object)
     _pinged = Signal(int)
+    _left = Signal(str)  # 'current' / 'all': the hub's work for leaving is done
 
     def __init__(
         self,
@@ -115,6 +116,8 @@ class GroupRuntime(QObject):
         self._server_states = {}
         self._probing = False
         self._probed.connect(self._on_probed)
+        self._leaving = False
+        self._left.connect(self._on_left)
         self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main: the group's network
         self._wg_fails = 0
         self._wg_timer = QTimer(self)
@@ -233,23 +236,58 @@ class GroupRuntime(QObject):
         self.changed.emit()
 
     # --- leaving a server ----------------------------------------------------------------
+    # Code audit 2.1.26 (C1): the hub's SYSTEM task waits up to ~60 s (schtasks + its answer), it ran on the screen's
+    # thread and the station stood. Now the hub's work runs in a worker; the account changes (and the station restarts)
+    # on the screen's thread only after it is done, so a restart never cuts the hub's change in half.
+    @Property(bool, notify=changed)
+    def leaving(self):
+        """Leaving a server: the hub's work is under way (the station restarts when it is done)."""
+        return self._leaving
+
+    def _on_a_server(self):
+        return any(s.get('id') == self._account.activeId for s in self._account.servers)
+
+    def _leave_in_worker(self, what, work):
+        self._leaving = True
+        self.changed.emit()
+
+        def job():
+            try:
+                work()
+            except Exception:  # noqa: BLE001 - the account still changes: the group is left on this PC
+                pass
+            finally:
+                self._left.emit(what)
+
+        self._work(job)
+
+    def _on_left(self, what):
+        self._leaving = False
+        ok = self._account.leaveCurrent() if what == 'current' else self._account.leave_all()
+        if not ok:
+            self._message = 'Не вдалося вийти з групи. Спробуйте ще раз.'
+        self.changed.emit()
+
     @Slot(result=bool)
     def leaveServer(self):
         """Leave the current server (a member: this PC leaves the hub's tunnel) or delete the own group (the owner:
-        its lobby and member stations come off the hub), then restart on another account."""
-        if self._flying or self._account.inFlight:
+        its lobby and member stations come off the hub), then restart on another account. True: started."""
+        if self._flying or self._account.inFlight or self._leaving or not self._on_a_server():
             return False
-        if self._account.mode == 'member' and self.wireguard_hub is not None:
-            self.wireguard_hub.leave_group_tunnel()
-        if self._server is not None:
-            self._server.shutdown()
-            self._server = None
-        if self._account.mode == 'owner':
-            try:
-                self._state.delete_group()
-            except Exception:
-                pass
-        return self._account.leaveCurrent()
+        hub = self.wireguard_hub if self._account.mode == 'member' else None
+        state = self._state if self._account.mode == 'owner' else None
+        server, self._server = self._server, None
+
+        def work():
+            if hub is not None:
+                hub.leave_group_tunnel()
+            if server is not None:
+                server.shutdown()
+            if state is not None:
+                state.delete_group()
+
+        self._leave_in_worker('current', work)
+        return True
 
     @Slot(str, result=bool)
     def removeServer(self, server_id):
@@ -261,32 +299,42 @@ class GroupRuntime(QObject):
         if s is None:
             return False
         if s.get('mode') == 'owner':
-            try:
-                GroupServerState(self._path_for(server_id), vault=self._vault).delete_group(lobby=False)
-            except Exception:
-                pass
+            path, vault = self._path_for(server_id), self._vault
+            self._work(lambda: GroupServerState(path, vault=vault).delete_group(lobby=False))
         return self._account.remove_other(server_id)
 
     @Slot(result=bool)
     def leaveAllServers(self):
         """Leave every server of the account (the account stays); an own server stops and its group goes away."""
-        if self._flying or self._account.inFlight:
+        if self._flying or self._account.inFlight or self._leaving or not self._account.servers:
             return False
-        if self._server is not None:
-            self._server.shutdown()
-            self._server = None
-        if self.wireguard_hub is not None and any(s['mode'] == 'member' for s in self._account.servers):
-            self.wireguard_hub.leave_group_tunnel()
-        for s in self._account.servers:
-            if s['mode'] != 'owner':
-                continue
-            try:
-                active = s['id'] == self._account.activeId
-                state = self._state if active else GroupServerState(self._path_for(s['id']), vault=self._vault)
-                state.delete_group(lobby=active)
-            except Exception:
-                pass
-        return self._account.leave_all()
+        server, self._server = self._server, None
+        hub = self.wireguard_hub
+        leave_tunnel = hub is not None and any(s['mode'] == 'member' for s in self._account.servers)
+        owned = [
+            (
+                self._state if s['id'] == self._account.activeId else None,
+                self._path_for(s['id']),
+                s['id'] == self._account.activeId,
+            )
+            for s in self._account.servers
+            if s['mode'] == 'owner'
+        ]
+        vault = self._vault
+
+        def work():
+            if server is not None:
+                server.shutdown()
+            if leave_tunnel:
+                hub.leave_group_tunnel()
+            for state, path, active in owned:
+                try:
+                    (state or GroupServerState(path, vault=vault)).delete_group(lobby=active)
+                except Exception:  # noqa: BLE001 - the next group is still deleted
+                    pass
+
+        self._leave_in_worker('all', work)
+        return True
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -507,7 +555,13 @@ class GroupRuntime(QObject):
     def _key_changed(self, old, new):
         # The account's password changed: the current group server learns the new key.
         if old and new and old != new and self._in_group():
-            self.changePassword(old, new)
+            # Code audit 2.1.26 (C2): the server's HTTP (5 s a step) and the password's hashing run in a worker.
+            mode, url = (
+                self._account.mode,
+                (self._server_url('/v1/me/password') if self._account.mode != 'owner' else ''),
+            )
+            state = self._state
+            self._work(lambda: self._change_password(mode, state, url, old, new))
 
     # --- the group's cameras and settings --------------------------------------------------------
     def attach(self, devices, connections, data_folder=None):
@@ -973,16 +1027,16 @@ class GroupRuntime(QObject):
         self._state.remove_pilot(email)
         self.changed.emit()
 
-    @Slot(str, str, result=str)
-    def changePassword(self, old, new):
-        """Change this pilot's password on the group server; returns '' or a plain reason."""
+    @staticmethod
+    def _change_password(mode, state, url, old, new):
+        """Change this pilot's password on the group server (blocking: a worker thread); '' or a plain reason."""
         if len(new) < MIN_PASSWORD:
             return ERRORS['password-short']
-        if self._account.mode == 'owner':
-            code, body = self._state.change_password(self._state.node_id, old, new)
-        elif self._in_group():
+        if mode == 'owner':
+            code, body = state.change_password(state.node_id, old, new)
+        elif url:
             try:
-                code, body = http_json('POST', self._server_url('/v1/me/password'), {'old': old, 'new': new})
+                code, body = http_json('POST', url, {'old': old, 'new': new})
             except (OSError, ValueError):
                 return 'Сервер групи не відповідає.'
         else:

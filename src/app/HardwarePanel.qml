@@ -294,11 +294,21 @@ Item {
   if (root.trends !== null && root.trends.cellWarning) out.push({k: "Батарея", v: root.trends.cellWarning, obj: "hardwareCellTrend", level: "warn"})
   if (root.trends !== null && root.trends.tempWarning) out.push({k: "Камера", v: root.trends.tempWarning, obj: "hardwareTempTrend", level: "warn"})
   for (i = 0; i < root.readiness.length; i++)
-   if (root.readiness[i].level !== "ok") out.push({k: "Перед зльотом · " + root.readiness[i].label, v: root.readiness[i].text, obj: "hardwareTodoItem_" + root.readiness[i].key, level: root.readiness[i].level === "bad" ? "bad" : "warn"})
+   if (root.readiness[i].level !== "ok") out.push({k: "Перед зльотом · " + root.readiness[i].label, v: root.readiness[i].text, obj: "hardwareTodoItem_" + root.readiness[i].key, tip: root.howTo(root.readiness[i].key), level: root.readiness[i].level === "bad" ? "bad" : "warn"})
   if (check.radioMissing) out.push({k: "Перед зльотом · Пульт", v: "не підключено: станція не керує дроном, лише дивиться", obj: "hardwareTodoItem_radio", level: "warn"})
   if (fixText !== "") out.push({k: "Станція сама", v: fixText, obj: "hardwareAutoFix"})
   out.push({k: "ПЗ камери", v: softwareValue(), obj: "hardwareSoftwareInfo"})
   return out
+ }
+ function howTo(key) {
+  return ({battery: "Замініть акумулятор на заряджений.",
+           video: "Станція відновлює відео сама: зачекайте кілька секунд.",
+           control: "Подробиці — у вікні «Зв’язок» (або Starlink, якщо причина в антені).",
+           fc: "Перезапустіть камеру: під час увімкнення вона сама шукає польотник.",
+           gps: "Дочекайтеся 3D-фіксу під відкритим небом.",
+           temp: "Дайте камері охолонути: не тримайте дрон на сонці.",
+           armguard: "Призначте ARM на тумблер (AUX) у польотнику: станція прочитає це сама й зможе його втримати.",
+           radio: "Підключіть пульт кабелем USB і натисніть «Налаштувати»."})[key] || ""
  }
 
  // The title and × stand still; only the content under them scrolls (owner 2.1.14).

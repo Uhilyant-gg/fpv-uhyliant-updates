@@ -4,7 +4,6 @@ is alive. The real agent (Linux, compiled here) and two real station objects aro
 import os
 import re
 import shlex
-import shutil
 import socket
 import struct
 import subprocess
@@ -68,10 +67,8 @@ def test_the_config_names_the_first_pilot():
 
 # --- the real agent (a Linux program) -------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
-def agent_binary(tmp_path_factory):
-    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
-    if not cc or os.name == "nt":
-        pytest.skip("no C compiler")
+def agent_binary(tmp_path_factory, agent_cc):
+    cc = agent_cc  # conftest: the agent is a Linux program, a skip is named loudly
     out = tmp_path_factory.mktemp("agent") / "uhagent"
     subprocess.run([cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
     return out
@@ -594,3 +591,116 @@ def test_a_station_takes_the_drone_only_after_the_pilot_was_silent_10_s(tmp_path
     a._auto()
     assert len([d for d in link_a.sent if d[3] == 1]) == sent, "no more channels from A"
     assert a.reports.written[-1][2]["control"]["why"] == "takeover-out"
+
+
+ARM5 = [
+    {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]},
+    {"channel": 5, "name": "ANGLE", "kind": "mode", "block": True},
+]
+
+
+def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
+    """Audit 2.1.26 A1: the drone flies armed on A's radio; B's ARM switch is off. «Прийняти» would disarm it in the
+    air: refused (and the hint says what to set) until B's ARM, mode and throttle are where the drone flies."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    flying = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5}
+    b._actions.channels = [1500, 1500, 1400, 1500, 1000, 1300, 1500, 1500]
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._ask_status()
+    b._read_answers()
+    assert b.offerFrom and "ARM" in b.handoverHint, "the live hint while the offer waits"
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled and "ARM" in b.message
+    assert not [d for d in link_b.sent if d[3] in (1, ca.ACCEPT_KIND)], "no channels, no accept went out"
+    b._actions.channels = [1500, 1500, 1000, 1500, 1900, 1300, 1500, 1500]
+    b._ask_status()
+    b._read_answers()
+    assert "Газ" in b.handoverHint
+    b._actions.channels = list(flying)
+    b._ask_status()
+    b._read_answers()
+    assert b.handoverHint == ""
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled
+
+
+def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_throttle(tmp_path):
+    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    world.cut[id(link_a)] = True
+    world.now += 12
+    flying = [1500, 1500, 1000, 1500, 1900, 1300]  # the failsafe's throttle
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5}
+    b._actions.channels = [1500, 1500, 1450, 1500, 1000, 1300]
+    b._ask_status()
+    b._read_answers()
+    assert b.canTakeOver and "ARM" in b.handoverHint
+    b.takeOver()
+    assert b.controlRole == "reader" and "ARM" in b.message
+    b._actions.channels = [1500, 1500, 1450, 1500, 1900, 1300]
+    b._ask_status()
+    b._read_answers()
+    assert b.handoverHint == "", "throttle not compared: the drone holds its failsafe throttle"
+    b.takeOver()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled
+
+
+def _camera_restarts(world, *stations):
+    world.agent = None
+    world.session_file = ""
+    for st in stations:
+        st._status_at = st._started_at = time.monotonic() - ca.SILENT_S - 1
+
+
+def test_a_reader_never_takes_the_camera_after_it_restarted_in_flight(tmp_path):
+    """Audit 2.1.26 A5: the camera restarts in flight; the reader station must not put its agent there first (it would
+    be the pilot of an agent with the controls off, the real pilot locked out). The pilot's own start comes first; the
+    reader joins it again."""
+    world, (a, shell_a, _la), (b, shell_b, _lb) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": None}  # no agent = no flight controller data: maybe flying
+    _camera_restarts(world, b)
+    b._ensure()  # the silent agent ends the reading
+    assert b.controlRole == ""
+    for _ in range(3):
+        b._next_try = 0.0
+        b._ensure()
+        assert world.agent is None, "the reader puts no agent there while the drone may fly"
+    assert not any("start-stop-daemon" in c for c in shell_b.ran)
+    _camera_restarts(world, a)
+    a._ensure()  # the pilot puts its agent back with the controls
+    assert world.agent is not None and world.agent.pilot == ca.owner_of(b"a" * 32)
+    b._next_try = 0.0
+    b._ensure()
+    b._read_answers()
+    assert b.controlRole == "reader" and world.agent.pilot == ca.owner_of(b"a" * 32), "B joined A's agent again"
+
+
+def test_a_reader_starts_the_agent_when_the_drone_is_known_on_the_ground_or_the_pilot_never_came(tmp_path):
+    world, _a, (b, shell_b, _lb) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": None}
+    _camera_restarts(world, b)
+    b._ensure()
+    b._next_try = 0.0
+    b._ensure()
+    assert world.agent is None
+    b._reader_left = (b._reader_left[0], time.monotonic() - ca.READER_YIELD_S - 1)  # the pilot never came back
+    b._next_try = 0.0
+    b._ensure()
+    b._next_try = 0.0
+    b._ensure()
+    assert world.agent is not None and any("start-stop-daemon" in c for c in shell_b.ran)
+
+
+def test_a_reader_on_the_known_ground_does_not_wait(tmp_path):
+    world, _a, (b, shell_b, _lb) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": False}
+    _camera_restarts(world, b)
+    b._ensure()
+    b._next_try = 0.0
+    b._ensure()
+    b._next_try = 0.0
+    b._ensure()
+    assert world.agent is not None, "known disarmed: nothing to yield"

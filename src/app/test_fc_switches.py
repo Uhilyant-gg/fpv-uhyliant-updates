@@ -18,7 +18,7 @@ def test_betaflight_arm_and_modes_from_mode_ranges():
     )
     found = msp_switches(parse_mode_ranges(payload), "BTFL")
     assert found == [
-        {"channel": 4, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]},
         {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True},
         {"channel": 6, "name": "BEEPER", "kind": "other", "block": False},
     ]
@@ -26,7 +26,7 @@ def test_betaflight_arm_and_modes_from_mode_ranges():
 
 def test_inav_ids_differ():
     found = msp_switches(parse_mode_ranges(ranges((10, 2, 32, 48), (51, 0, 32, 48))), "INAV")
-    assert found[0] == {"channel": 4, "name": "PREARM", "kind": "arm", "block": True}
+    assert found[0] == {"channel": 4, "name": "PREARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
     assert found[1]["name"] == "NAV RTH" and found[1]["block"]
 
 
@@ -40,7 +40,7 @@ def test_ardupilot_params():
     found = ardupilot_switches({"FLTMODE_CH": 5, "RC7_OPTION": 153, "RC8_OPTION": 0, "RC9_OPTION": 9})
     assert found == [
         {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True},
-        {"channel": 6, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
         {"channel": 8, "name": "функція 9", "kind": "mode", "block": True},
     ]
     assert ardupilot_switches({"FLTMODE_CH": 0}) == []
@@ -53,7 +53,9 @@ def test_msp_runtime_tells_the_switches():
     assert "fcSwitches" not in msp.telemetry
     msp._decode(2, b"BTFL")
     msp._decode(MSP_MODE_RANGES, ranges((0, 1, 32, 48)))
-    assert msp.telemetry["fcSwitches"] == [{"channel": 5, "name": "ARM", "kind": "arm", "block": True}]
+    assert msp.telemetry["fcSwitches"] == [
+        {"channel": 5, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
+    ]
 
 
 def test_mode_ranges_are_a_read_the_agent_passes():
@@ -81,5 +83,5 @@ def test_mavlink_param_values_tell_the_switches():
         worker._handle(msg)
     assert out[-1]["fcSwitches"] == [
         {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True},
-        {"channel": 6, "name": "ARM", "kind": "arm", "block": True},
+        {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
     ]

@@ -164,40 +164,61 @@ def set_window_icon(app, here):
             break
 
 
-def make_shutdown(rt):
-    def shutdown():
-        rt.pc_power.shutdown()  # the PC may sleep and restart again (also when the station quits mid-flight)
-        rt.zone_runtime.shutdown()
-        # First, while the camera's login still works: stop (on the ground) or forget the camera agent.
-        rt.camera_agent.close()
-        rt.group.shutdown()
-        rt.credentials.clear()
-        rt.camera_audio.shutdown()
-        rt.dvr_runtime.shutdown()
-        rt.timeline.flush()
-        rt.broadcast.shutdown()
-        rt.station_reach.shutdown()  # the router's ports the station opened are given back
-        rt.wireguard_hub.shutdown()  # and the group hub's port too (UPnP / PCP / NAT-PMP)
-        rt.connections.stop()
-        rt.camera_features.stop()
-        rt.black_box.setActive(False)
-        rt.map_tiles.shutdown()
-        rt.fc_link.setActive(False)
-        rt.inspector.close_all()
-        rt.video.stopAll()
-        rt.links.clear()
-        rt.pairing.clearPending()
-        rt.m.shutdown()
-        rt.msp_serial.stop()
-        rt.crsf_serial.stop()
-        rt.controller.stopIdleObservation()
-        rt.controller.deactivate()
-        rt.u.shutdown()
+def make_shutdown(rt, log=None):
+    """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3); the recording is
+    finished and the router's ports are given back first, before anything that may wait on a camera."""
+
+    def keep_awake_off():
         import keep_awake
 
         keep_awake.release_shared()
 
+    steps = (
+        ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
+        ('recording', lambda: rt.dvr_runtime.shutdown()),
+        ('event history', lambda: rt.timeline.flush()),
+        ('router ports', lambda: rt.station_reach.shutdown()),  # the router's ports the station opened are given back
+        ('hub ports', lambda: rt.wireguard_hub.shutdown()),  # and the group hub's port too (UPnP / PCP / NAT-PMP)
+        ('keep awake', keep_awake_off),
+        ('zone', lambda: rt.zone_runtime.shutdown()),
+        # While the camera's login still works: stop (on the ground) or forget the camera agent (waits ≤ 3 s).
+        ('camera agent', lambda: rt.camera_agent.close()),
+        ('group', lambda: rt.group.shutdown()),
+        ('credentials', lambda: rt.credentials.clear()),
+        ('camera audio', lambda: rt.camera_audio.shutdown()),
+        ('broadcast', lambda: rt.broadcast.shutdown()),
+        ('connections', lambda: rt.connections.stop()),
+        ('camera features', lambda: rt.camera_features.stop()),
+        ('black box', lambda: rt.black_box.setActive(False)),
+        ('map tiles', lambda: rt.map_tiles.shutdown()),
+        ('fc link', lambda: rt.fc_link.setActive(False)),
+        ('inspector', lambda: rt.inspector.close_all()),
+        ('video', lambda: rt.video.stopAll()),
+        ('links', lambda: rt.links.clear()),
+        ('pairing', lambda: rt.pairing.clearPending()),
+        ('mavlink', lambda: rt.m.shutdown()),
+        ('msp serial', lambda: rt.msp_serial.stop()),
+        ('crsf serial', lambda: rt.crsf_serial.stop()),
+        ('controller watch', lambda: rt.controller.stopIdleObservation()),
+        ('controller', lambda: rt.controller.deactivate()),
+        ('updater', lambda: rt.u.shutdown()),
+    )
+
+    def shutdown():
+        for name, step in steps:
+            try:
+                step()
+            except Exception as error:  # noqa: BLE001 - the next step still runs
+                try:
+                    (log or _shutdown_log)(name, error)
+                except Exception:  # noqa: BLE001 - a failed note never stops the quit
+                    pass
+
     return shutdown
+
+
+def _shutdown_log(name, error):
+    print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
 
 def watch_restart(rt, app):
@@ -359,6 +380,9 @@ def main():
     code = run_check_mode(x, harness, here)
     if code is not None:
         return code
+    import fine_timer
+
+    fine_timer.enable()  # Windows' 1-ms timer: even control frames and video pacing (code audit 2.1.26, D1/D2)
     harness.mark('qt-imports-begin')
     from PySide6.QtCore import QEvent, QUrl
     from PySide6.QtQml import QQmlApplicationEngine

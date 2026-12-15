@@ -1,0 +1,62 @@
+"""Precise waits for the control frames and the video pacer (code audit 2.1.26, D1/D2).
+
+Windows wakes a waiting thread on its timer tick, 15.6 ms by default: ``Event.wait(0.005)`` measured 15.9 ms and a
+condition's or a socket's timeout rounds up the same way, so the 20-ms control frames went out ~15 / 31 ms apart.
+``time.sleep`` is precise to ~1 ms (a high-resolution timer since Python 3.11), and ``timeBeginPeriod(1)`` makes every
+other wait of the process (socket timeouts, Qt's timers) 1-ms grained too. Measured on the owner's PC: ``Event.wait(5 ms)``
+15.9 ms before, 5.1 ms after; ``time.sleep(5 ms)`` 5.5 ms.
+"""
+
+from __future__ import annotations
+
+import atexit
+import sys
+import threading
+import time
+
+SLICE_S = 0.05  # the longest single sleep: a stop is seen within this
+_state = {"on": False}
+_lock = threading.Lock()
+
+
+def enable(platform: str | None = None, winmm=None) -> bool:
+    """Windows' timer at 1 ms for this process (once; given back at exit). True when it is on."""
+    if (platform or sys.platform) != "win32":
+        return False
+    with _lock:
+        if _state["on"]:
+            return True
+        try:
+            if winmm is None:
+                import ctypes
+
+                winmm = ctypes.WinDLL("winmm")
+            if winmm.timeBeginPeriod(1) != 0:  # TIMERR_NOERROR
+                return False
+        except (OSError, AttributeError):
+            return False
+        _state["on"] = True
+        atexit.register(_disable, winmm)
+        return True
+
+
+def _disable(winmm):
+    with _lock:
+        if _state["on"]:
+            _state["on"] = False
+            try:
+                winmm.timeEndPeriod(1)
+            except (OSError, AttributeError):
+                pass
+
+
+def sleep_until(deadline: float, stop: threading.Event | None = None, clock=time.monotonic, sleep=time.sleep) -> bool:
+    """Sleep until ``clock()`` reaches ``deadline`` with ``time.sleep`` (never an Event's tick-rounded timeout), in
+    slices of at most SLICE_S so a ``stop`` is seen soon. True when ``stop`` was set."""
+    while True:
+        if stop is not None and stop.is_set():
+            return True
+        left = deadline - clock()
+        if left <= 0:
+            return False
+        sleep(min(left, SLICE_S))

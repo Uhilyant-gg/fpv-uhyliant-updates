@@ -11,7 +11,10 @@ would also arm/disarm the drone or change its mode. Read only, from what the con
   41/153/154 = ARM) as their PARAM_VALUE go by (the station never asks for parameters itself).
 
 The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name, kind "arm"|"mode"|"other", block}
-(one entry per channel, names joined), or None while nothing is known.
+(one entry per channel, names joined), or None while nothing is known. An "arm" entry also has ``armUs``: the
+[from, to) µs ranges in which that switch arms (or pre-arms) the drone — «Заборона арму» (arm_block) holds it outside
+them, and a handover compares it (audit 2.1.26 A1, A3). ArduPilot's ARM option arms at the top: anything not at the
+bottom (< 1200 µs, its «low») counts as «may arm».
 """
 
 from __future__ import annotations
@@ -159,10 +162,15 @@ def parse_mode_ranges(payload: bytes) -> list[tuple[int, int, int, int]]:
     return out
 
 
-def _merge(found: dict[int, dict], channel: int, name: str, kind: str) -> None:
-    entry = found.setdefault(channel, {"channel": channel, "names": [], "kind": "other"})
+ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
+
+
+def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=None) -> None:
+    entry = found.setdefault(channel, {"channel": channel, "names": [], "kind": "other", "arm_us": []})
     if name not in entry["names"]:
         entry["names"].append(name)
+    if arm_us is not None and list(arm_us) not in entry["arm_us"]:
+        entry["arm_us"].append(list(arm_us))
     rank = {"other": 0, "mode": 1, "arm": 2}
     if rank[kind] > rank[entry["kind"]]:
         entry["kind"] = kind
@@ -172,14 +180,15 @@ def _finish(found: dict[int, dict]) -> list[dict]:
     out = []
     for channel in sorted(found):
         entry = found[channel]
-        out.append(
-            {
-                "channel": channel,
-                "name": ", ".join(entry["names"]),
-                "kind": entry["kind"],
-                "block": entry["kind"] in ("arm", "mode"),
-            }
-        )
+        item = {
+            "channel": channel,
+            "name": ", ".join(entry["names"]),
+            "kind": entry["kind"],
+            "block": entry["kind"] in ("arm", "mode"),
+        }
+        if entry["kind"] == "arm":
+            item["armUs"] = sorted(entry["arm_us"])
+        out.append(item)
     return out
 
 
@@ -187,15 +196,17 @@ def msp_switches(ranges, variant: str) -> list[dict]:
     """The channels a Betaflight / INAV uses for its modes (from parse_mode_ranges)."""
     table = _variant_table(variant)
     found: dict[int, dict] = {}
-    for box, aux, _start, _end in ranges:
+    for box, aux, start, end in ranges:
         channel = AUX_BASE + aux
+        us = (MIN_US + start * STEP_US, MIN_US + end * STEP_US)
         if table is None:
             # A firmware whose ids the station does not know: id 0 is ARM everywhere, the rest is «a mode».
-            _merge(found, channel, "ARM" if box == 0 else f"режим {box}", "arm" if box == 0 else "mode")
+            arm = box == 0
+            _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None)
             continue
         names, arm, modes = table
         kind = "arm" if box in arm else ("mode" if box in modes else "other")
-        _merge(found, channel, names.get(box, f"функція {box}"), kind)
+        _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None)
     return _finish(found)
 
 
@@ -218,7 +229,8 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         if option <= 0:
             continue
         name = ARDU_NAMES.get(option, f"функція {option}")
-        _merge(found, n - 1, name, "arm" if option in ARDU_ARM else "mode")
+        arm = option in ARDU_ARM
+        _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
     return _finish(found) if seen else None
 
 
