@@ -22,6 +22,10 @@ class Settings:
 
 
 class TimelineRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        TimelineRuntime.SAVE_DELAY_MS = 0
+        self.addCleanup(setattr, TimelineRuntime, "SAVE_DELAY_MS", 1500)
+
     def test_timeline_uses_human_copy_and_excludes_internal_events(self):
         timeline = TimelineRuntime(Settings(), clock=lambda: 60)
 

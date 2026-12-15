@@ -34,8 +34,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   камеру…»). Checked: the real agent (x86-64 musl build) in WSL: status only writes nothing to the UART, temp
   and /metrics arrive; control writes. NOT verified on the SSC30KQ (ipcinfo output, /metrics names, CPU cost).
   FC link in the report: not done (the agent would have to read the FC UART that msposd/telemetry already read).
-  Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
-  import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
+  Left of step 1: presets by number, key login. CI runs Python 3.11. Local agent check: zig cc -target
   x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
 - The camera forgets the operator at power-off (owner chose option «А», 2026-12-05; released in 2.0.48;
   NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network and

@@ -264,6 +264,8 @@ Item {
   if (a.width <= 0 || a.height <= 0) return false
   return root.fcScreen.busy((x - a.x) / a.width, (y - a.y) / a.height, (x + w - a.x) / a.width, (y + h - a.y) / a.height)
  }
+ property var fcStepsCache: []
+ property string fcStepsKey: ""
  function placeAroundFc() {
   var moved = ({})
   if (root.fcAvoiding) {
@@ -271,10 +273,17 @@ Item {
    var cellW = root.cellW, cellH = root.cellH
    var reachX = Math.ceil(10 * root.fcArea.width / Math.max(1, root.fcColumns) / cellW)
    var reachY = Math.ceil(8 * root.fcArea.height / Math.max(1, root.fcRows) / cellH)
-   var steps = []
-   for (var dy = -reachY; dy <= reachY; dy++)
-    for (var dx = -reachX; dx <= reachX; dx++) steps.push([dx, dy, dx * dx * cellW * cellW + dy * dy * cellH * cellH])
-   steps.sort(function(a, b) { return a[2] - b[2] })
+   // The sorted step list depends only on the cell size and reach: built once, not every 500 ms.
+   var stepsKey = reachX + "x" + reachY + "@" + cellW + "x" + cellH
+   if (root.fcStepsKey !== stepsKey) {
+    var built = []
+    for (var dy = -reachY; dy <= reachY; dy++)
+     for (var dx = -reachX; dx <= reachX; dx++) built.push([dx, dy, dx * dx * cellW * cellW + dy * dy * cellH * cellH])
+    built.sort(function(a, b) { return a[2] - b[2] })
+    root.fcStepsCache = built
+    root.fcStepsKey = stepsKey
+   }
+   var steps = root.fcStepsCache
    var placed = []
    for (var i = 0; i < root.children.length; i++) {
     var t = root.children[i]
