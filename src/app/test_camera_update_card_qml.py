@@ -91,7 +91,9 @@ def single_shot(delay, callback):
         update = one(window, 'cameraUpdate')
         state = one(window, 'cameraPrepareState')
         assert not state.property('visible'), 'no text under the name, the button says it'
-        assert update.property('text') == 'Оновити до 0.2.1', update.property('text')
+        assert update.property('text') == '↑ 0.2.1', update.property('text')
+        assert update.property('fullText') == 'Оновити до 0.2.1', 'full words stay as the tooltip'
+        assert update.property('height') <= 32, update.property('height')
         assert update.property('visible'), '«Оновити» on the card'
         assert not one(window, 'cameraFly').property('enabled'), 'flight waits for the update'
         shot = os.environ.get('UH_SCREENSHOT')
