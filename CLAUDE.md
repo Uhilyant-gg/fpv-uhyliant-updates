@@ -63,7 +63,7 @@
 
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
-- Main.qml `dvrRuntime.onStatusChanged` listens for a signal nobody sends (owner decides) — `misc.md`, `osd-ui.md`.
+- Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»; incl. the DVR toast F9).
 - DEFERRED by the owner («повернемося пізніше»): camera firmware ideas (faster boot, thermal protection, camera black box,
   lower latency, A/B, signed firmware, key wipe, IP failsafe on camera); Herelink as an IP bridge; Raspberry Pi as a device — `misc.md`, `camera-firmware.md`.
 - Not decided/started: cloud accounts, paid distribution + firmware licences, group server self-check/action log/backup — `groups-accounts.md`.

@@ -11,6 +11,16 @@ by the agent, signed updates + pinned firmware hashes, no `shell=True`, SSH with
 the GUI thread. The weak spots are edge paths: handover/arm/update gates that treat "unknown" as "ground", group-server
 write endpoints without ownership checks, a few GUI-thread calls, and Windows' 15.6 ms timer tick.
 
+## Owner decisions (2026-12-15)
+
+- YES: everything except the four below — A1–A3, A5, A6, A9, A10, B2–B11, C1–C7, D1–D9, E1–E14, F1–F16 (incl. the
+  not-★ ones: D5, D7, E5, E8, E10–E12, F7, F8, F11–F16).
+- NO: **A4** (update/reboot gates stay as they are), **A7** (MAVLink release), **A8** (heavy preset keys in flight).
+- **B1 — partial:** a member MAY replace/remove another camera's hub key, but NOT while that camera is in flight
+  (refuse while another node holds the flight lock / camera maybe armed). No ownership check.
+- **D6 — changed:** keep the «Пристрої» auto-search, but every 10 s (not 20 s; do not stop after a camera is found).
+- F9: fix the DVR toast (listen to `onChanged`), closes the old open decision.
+
 ## A. Flight safety
 
 - **A1 ★ high, M — handover ignores the new pilot's switches.** `camera_agent.py:3463-3489` (`_ready_to_steer`,
@@ -185,8 +195,8 @@ the hub address and firewall; secrets in Credential Manager; no worker thread to
 
 ## Suggested batches (after the owner's так/ні)
 
-1. Flight safety: A1–A8 (+ E2/E3 tests for them) — strongest model, agent + station.
-2. Group server / network security: B1, B2, B3, B5, B10 — strongest model.
+1. Flight safety: A1–A3, A5, A6, A9, A10 (+ E2/E3 tests for them) — strongest model, agent + station.
+2. Group server / network security: B1 (flight-lock only), B2, B3, B5, B10, B11 — strongest model.
 3. Hangs + timer: C1–C5, D1, D2, D3 — strongest model (timing).
 4. CI/release hardening: B4, B6–B9, E1, E4, E6, E7, E9, E13 — cheaper model.
-5. Clean-up: F1–F6, F9, F10, E14, D4, D6, D8, D9 — cheaper model.
+5. Clean-up: F1–F16, E14, D4, D6 (10 s), D8, D9 (+ D5, D7, E5, E8, E10–E12 where they fit) — cheaper model.
