@@ -15,8 +15,4 @@ jobs:
       - name: Run deterministic simulator scenarios
         working-directory: tools
         run: python hardware_simulator_ci.py
-      - name: Run scenario CI regression tests
-        working-directory: tools
-        run: |
-          pip install "pytest>=8,<10"
-          python -m pytest -v -p no:cacheprovider test_hardware_simulator_ci.py
+      # test_hardware_simulator_ci.py runs with the other tool tests in verify.yml («Run tooling unit tests»).
