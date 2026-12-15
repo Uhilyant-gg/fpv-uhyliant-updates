@@ -433,9 +433,9 @@ Item {
       text: "Центр — небо над дроном, край — горизонт. Антена заповнює мапу сама."
       color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
-     Flow {
-      Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 100
-      spacing: 14
+     ColumnLayout {
+      Layout.fillWidth: true
+      spacing: 4
       Repeater {
        model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
        Row {
