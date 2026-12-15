@@ -186,13 +186,18 @@ class InspectorPool:
         return len(self._sessions)
 
 
+def firmware_name(facts: dict) -> str:
+    """«Uhiles 2.1.25»: the firmware's name and version (the camera ⚙ firmware row)."""
+    variant = "" if str(facts.get("variant", "")).lower() == "uhyliant" else facts.get("variant")
+    return " ".join(x for x in (facts.get("firmware"), variant, facts.get("version")) if x)
+
+
 def summary(facts: dict) -> str:
     """One line for the camera settings, in plain language."""
     if not facts:
         return ""
     parts = []
-    variant = "" if str(facts.get("variant", "")).lower() == "uhyliant" else facts.get("variant")
-    name = " ".join(x for x in (facts.get("firmware"), variant, facts.get("version")) if x)
+    name = firmware_name(facts)
     if name:
         parts.append(name)
     if facts.get("flashMb"):

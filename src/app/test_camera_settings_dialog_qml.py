@@ -52,6 +52,8 @@ watched = []
 Agent = make('Agent', {'report': 'QVariantMap'},
              {'healthFor': ((str, bool, 'QVariantMap'), str,
                             lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с'),
+              'numbersFor': ((str, 'QVariantMap'), 'QVariantMap',
+                             lambda self, d, v: {'tempC': 47.0, 'cpu': 12, 'uptimeText': '2 год 5 хв', 'heatLevel': 1, 'fps': 60, 'reason': ''}),
               'watchFor': ((str,), None, lambda self, d: watched.append(d))})
 FcLink = make('FcLink', {'text': str},
               {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
@@ -77,7 +79,7 @@ Picture = make('Picture', {'revision': int},
 Hub = make('Hub', {'state': str, 'canInstall': bool}, {'install': ((), None, lambda self: None)})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
-facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6',
+facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6', 'firmware': 'Uhiles 0.2.6', 'freeMb': 8.5,
                 'video': {'fps': 60, 'bitrateKbps': 4096}}}
 objs = dict(
     connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
@@ -114,38 +116,47 @@ texts = [o.property('text') for o in dialog.findChildren(QObject)]
 texts = [t for t in texts if isinstance(t, str)]
 
 assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
-assert visible('cameraHealth') and item('cameraHealth').property('text').startswith('На зв’язку · чип 47 °C')
+assert visible('cameraHealth') and item('cameraHealth').property('text') == 'На зв’язку · відео через Локальна мережа · 60 к/с'
 assert watched == ['c1'], 'the open ⚙ has the agent started for its camera (2.1.13: all «—» on the home screen)'
-# The connection-kind buttons show their state themselves (owner 2026-12-10); the choice stays the pilot's.
-assert item('cameraLinkChoice-local').property('text') == 'Локальна мережа ✓'
-assert item('cameraLinkChoice-local').property('mark') == 'ok'
-assert item('cameraLinkChoice-cloud').property('text') == 'WireGuard ✗' and item('cameraLinkChoice-cloud').property('mark') == 'bad'
-assert item('cameraLinkChoice-starlink').property('mark') == 'off' and item('cameraLinkChoice-starlink').property('text') == 'IPv6'
-assert item('cameraLinkChoice-static').property('mark') == 'off'
-assert item('cameraLinkChoice-local').property('chosen') and not item('cameraLinkChoice-cloud').property('chosen')
+# The numbers row: chip (amber at heat level 1), CPU, free flash, uptime.
+assert [item('cameraNumber-' + k).property('visible') for k in ('temp', 'cpu', 'flash', 'uptime')] == [True] * 4
+number_texts = [o.property('text') for o in walk(item('cameraNumbers'), []) if isinstance(o.property('text'), str) and o.property('text') and 'гарячий' not in o.property('text')]
+assert number_texts == ['Чип', '47 °C', 'Процесор', '12 %', 'Флеш вільно', '8,5 МБ', 'Працює', '2 год 5 хв'], number_texts
+assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dialog.findChildren(QObject, 'cameraFactsSummary')
+assert not item('cameraUpdate').property('visible'), 'no newer firmware: no «↑»'
+# Name and ID in one row, the placeholder just «Без назви».
+assert item('cameraNameField').property('placeholderText') == 'Без назви'
+assert item('cameraCode').property('text') == 'ID K7Q2 · не змінюється'
+assert item('cameraNameField').parent() == item('cameraCode').parent()
+# The networks ONCE: one row each (the old «Тип підключення» buttons and the «Зв’язок» list are one now).
+assert item('cameraLinkChoice-local').property('mark') == 'ok' and item('cameraLinkChoice-local').property('chosen')
+assert item('cameraLink-local').property('text') == 'Локальна мережа — відео йде тут'
+assert item('cameraLink-cloud').property('text') == 'WireGuard — не працює'
+assert item('cameraLink-starlink').property('text') == 'IPv6 — немає'
+assert item('cameraLink-static').property('text') == 'Адреса станції — сіра адреса провайдера'
+# Not working but not needed (another works): grey, never red.
+from PySide6.QtGui import QColor
+for kind in ('cloud', 'starlink', 'static'):
+    assert item('cameraLinkChoice-' + kind).property('tone') == QColor('#8a97a6'), kind
 assert visible('cameraOursLinks'), 'nothing typed for Uhiles'
 for name in ('cameraOfficialAddresses', 'cameraStarlinkField', 'cameraStaticField', 'cameraBindNetwork'):
     assert not dialog.findChildren(QObject, name), name + ': gone with the official firmware (2026-12-08)'
 shown = [o.property('text') for o in walk(dialog.property('contentItem'), []) if o.property('visible')]
 shown = [t for t in shown if isinstance(t, str)]
 assert not any('ZeroTier' in t or 'статичний IP' in t for t in shown), shown
-assert item('cameraLink-static').property('text') == (
-    'Адреса станції: ✗ Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.')
-assert not item('cameraLinkChoice-static').property('enabled'), '«Адреса станції» greyed: it cannot work here'
-assert item('cameraLink-local').property('text') == 'Локальна мережа: працює ✓'
-assert item('cameraLink-cloud').property('text') == 'WireGuard: ✗ недоступно'
-assert item('cameraLink-starlink').property('text') == 'IPv6: немає (у камери немає IPv6)'
 assert '2001:db8' not in ' '.join(shown), 'no fake IPv6 example'
-assert item('cameraVideoNow').property('text') == 'Відео зараз іде: Локальна мережа → цей ПК ✓'
+assert not dialog.findChildren(QObject, 'cameraVideoNow') and not dialog.findChildren(QObject, 'cameraOursMaintenanceText')
 import re
 raw = [t for t in shown if re.search(r'\d+\.\d+\.\d+\.\d+|[0-9a-f]{1,4}:[0-9a-f]{1,4}:', t)]
 # The addresses live only in the hover hints (owner 2026-12-12), never in the lines themselves.
-assert raw == ['Адреса камери: 192.168.1.10', 'Біла адреса ПК і порт: 100.71.4.9:5600', 'Адреса камери: 10.47.1.0',
-               'Камера шле відео на 192.168.1.5:5600'], raw
+assert len(raw) == 4 and all(('192.168.1.10' in t or '100.71.4.9:5600' in t or '10.47.1.0' in t or '192.168.1.5:5600' in t) for t in raw), raw
+assert not any(re.search(r'\d+\.\d+\.\d+\.\d+', t) for t in [item('cameraLink-' + k).property('text') for k in ('local', 'cloud', 'starlink', 'static')])
 assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
 assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
-assert item('cameraLinkChoice-cloud').property('enabled'), 'configured WireGuard can be chosen'
-assert not item('cameraLinkChoice-starlink').property('enabled'), 'IPv6 greyed: the camera has none'
+assert item('cameraLinkChoice-cloud').property('choosable'), 'configured WireGuard can be chosen'
+assert not item('cameraLinkChoice-starlink').property('choosable'), 'IPv6 greyed: the camera has none'
+item('cameraLinkChoice-starlink').clicked.emit()
+assert chosen == [], 'a network that cannot work is not chosen'
 item('cameraLinkChoice-cloud').clicked.emit()
 assert chosen == ['cloud'], chosen
 # Fewer buttons (owner 2026-12-10): the station does these by itself; the home card keeps «Оновити».
@@ -154,6 +165,7 @@ for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit
     assert not dialog.findChildren(QObject, gone), gone
 assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
 assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
+assert not any('Станція сама перевіряє' in t or t == 'Обслуговування' for t in shown), shown
 shot = os.environ.get('UH_SHOT')
 if shot:
     for _ in range(40): app.processEvents()

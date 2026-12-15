@@ -1669,15 +1669,10 @@ class CameraAgent(QObject):
         on the camera's UART (2.1.5: the reader opened /dev/ttyS3 for 6 s at «Почати політ» while the agent started)."""
         return bool(device_id) and self._ensure_timer.isActive() and self._has_agent(device_id)
 
-    @Slot(str, bool, "QVariantMap", result=str)
-    def healthFor(self, device_id, online, video):
-        """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
-        The agent runs on the camera flown now: another camera's numbers are «—» (never another camera's)."""
-        mine = bool(device_id) and device_id == self._device
-        report = self._report() if mine else {}
+    def _video_for(self, mine, report, video) -> dict:
+        """The video figures: the agent's own (what the encoder holds, the frames really given) over the setting."""
         video = dict(video or {})
         if report:
-            # The agent's own figures: what the encoder holds and the frames really given (the window needs no video).
             agent_video = self._status.get("video") or {}
             for key in ("fps", "bitrateKbps"):
                 if not video.get(key) and agent_video.get(key):
@@ -1685,7 +1680,35 @@ class CameraAgent(QObject):
             real = (self._status.get("fps") or {}).get("realFps")
             if real is not None:
                 video["realFps"] = real
+        return video
+
+    @Slot(str, bool, "QVariantMap", result=str)
+    def healthFor(self, device_id, online, video):
+        """The camera ⚙ status line (owner «Б», 2026-12-08): link, chip temperature, CPU, uptime, bitrate + fps.
+        The agent runs on the camera flown now: another camera's numbers are «—» (never another camera's)."""
+        mine = bool(device_id) and device_id == self._device
+        report = self._report() if mine else {}
+        video = self._video_for(mine, report, video)
         return health_line(bool(online), report, video, self._health_reason(device_id, mine, report))
+
+    @Slot(str, "QVariantMap", result="QVariantMap")
+    def numbersFor(self, device_id, video):
+        """The camera ⚙ numbers row (2.1.26): {tempC, cpu, uptimeText, heatLevel, fps} (None = unknown) and why there
+        are none ({reason}); only for the camera the agent runs on, never another camera's."""
+        mine = bool(device_id) and device_id == self._device
+        report = self._report() if mine else {}
+        video = self._video_for(mine, report, video)
+        real = video.get("realFps")
+        fps = round(real) if real is not None else video.get("fps")
+        uptime = report.get("uptimeS")
+        return {
+            "tempC": report.get("tempC"),
+            "cpu": report.get("cpuBusy"),
+            "uptimeText": _uptime_text(uptime) if uptime else "",
+            "heatLevel": report.get("heatLevel") or 0,
+            "fps": fps or 0,
+            "reason": "" if report else self._health_reason(device_id, mine, report),
+        }
 
     def _health_reason(self, device_id, mine, report) -> str:
         """Why the ⚙ status line has no numbers, in a few words."""
