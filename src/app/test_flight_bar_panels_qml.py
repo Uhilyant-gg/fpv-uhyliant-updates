@@ -13,6 +13,8 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 
 app = QGuiApplication(sys.argv)
+from PySide6.QtQuickControls2 import QQuickStyle
+QQuickStyle.setStyle('Basic')  # the station's style (main.py)
 
 class Obj(QObject):
     changed = Signal()
@@ -51,7 +53,10 @@ Broadcast = make('Broadcast', {'streaming': bool, 'active': bool, 'canStart': bo
                                'statusLevel': str, 'destinationSet': bool, 'destinationMasked': str, 'contentLabel': str, 'bitrateText': str},
                  {'toggle': ((), None, lambda self: broadcast_toggles.append(1))})
 broadcast_toggles = []
-Dish = make('Dish', {'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
+SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariantList', 'target': str},
+                  {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
+                   'setTarget': ((str,), None, lambda self, t: None)})
+Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
                     'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
@@ -119,7 +124,7 @@ props = dict(
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
-    starlinkDish=Dish(available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
+    starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
                      position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
@@ -628,7 +633,17 @@ for _w in (608, 438):
     assert _sky.property('width') > _w - 80, (_w, _sky.property('width'))
     assert inside_card(_sky) == [], (_w, inside_card(_sky))
     assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('visible')
-    assert child(sl, 'starlinkControls-sky') is not None
+    def _find_item(root, name):
+        for it in root.childItems():
+            if it.objectName() == name:
+                return it
+            f = _find_item(it, name)
+            if f is not None:
+                return f
+    _reset = _find_item(_sky, 'starlinkActionButton-skyMap')
+    assert _reset is not None and _reset.property('visible'), 'the reset button stands in the sky map card'
+    _p = _reset.mapToItem(_sky, _P(0, 0))
+    assert _p.y() > child(sl, 'starlinkSkyCanvas').mapToItem(_sky, _P(0, 0)).y() + 100 and _p.y() + _reset.property('height') <= _sky.property('height'), 'under the map, inside the card'
     for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus'):
         assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
 assert child(sl, 'starlinkQualityChart').property('chartHeight') >= 90 and child(sl, 'starlinkQualityChart').property('showScale') is True
