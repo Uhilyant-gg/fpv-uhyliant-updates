@@ -17,6 +17,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_agent as ca
 import fc_link as fl
+from udp_ports import free_udp_port
 
 app = QCoreApplication.instance() or QCoreApplication([])
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,12 +33,7 @@ def agent_binary(tmp_path_factory, agent_cc):
     return out
 
 
-def free_port():
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+free_port = free_udp_port
 
 
 def start(
