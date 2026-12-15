@@ -100,7 +100,10 @@ assert [l['level'] for l in links().values()] == ['ok', 'ok', 'ok', 'off', 'ok']
 assert links()['channel']['name'] == 'Локальна мережа' and links()['internet']['hidden']
 assert state('channel') == ('ok', '4 мс') and state('camera') == ('ok', '30 к/с') and state('pc') == ('ok', '≈ 90 мс до екрана')
 assert actions() == [] and check.property('level') == 'ready'
-assert numbers('pc')['DNS Cloudflare'] == '23 мс', 'the DNS ping is in «ПК» for a local flight'
+assert 'DNS Cloudflare' not in numbers('pc'), 'the DNS ping moved to «Для діагностики» (2026-12-15)'
+from PySide6.QtCore import QMetaObject as _M, Q_RETURN_ARG as _R
+_diag = _M.invokeMethod(check, 'diagRows', _R('QVariant'))
+assert {r['k']: r['v'] for r in (_diag.toVariant() if hasattr(_diag, 'toVariant') else _diag)}['DNS Cloudflare'] == '23 мс'
 
 # 2. «Втрати відео 5 %» (virtual camera): the channel is amber with the loss, the station adds spares.
 doctor(lossPct=6.0)
