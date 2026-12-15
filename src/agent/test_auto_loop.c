@@ -1,0 +1,146 @@
+/* Unit tests of «Авто» on the camera (owner 2026-12-15: presets and «Авто» run ON THE CAMERA). The agent's own C
+ * code, built for the host (src/app/test_agent_auto_loop.py builds and runs this): uhagent.c is included whole with
+ * its main renamed, so these tests drive the very functions the camera runs, second by second, without Waybeam or a
+ * station. Each check prints its line; the exit code is the number of failures. */
+#define main uhagent_main
+#include "uhagent.c"
+#undef main
+
+static int failures = 0;
+
+#define CHECK(name, cond)                                                                        \
+    do {                                                                                         \
+        int ok_ = (cond);                                                                        \
+        printf("%s %s (kbps %d fps %d reason %d)\n", ok_ ? "ok  " : "FAIL", name, au_kbps, au_fps, \
+               au_reason);                                                                       \
+        if (!ok_) failures++;                                                                    \
+    } while (0)
+
+enum { W = 1280, H = 720 };
+
+/* A fresh «Авто» at the defaults (100…6144 kbit/s, 10…60 frames, ping ≤150 ms, the middle reaction). */
+static void fresh(int kbps) {
+    lim_min_k = 100; lim_max_k = 6144; lim_min_f = 10; lim_max_f = 60; lim_delay = 150; lim_react = 1;
+    sensor_fps = 0;
+    au_good_k = au_good_f = 0;
+    au_start(kbps, 30, W, H);
+    au_kbps = kbps;
+    au_fps = fps_ceiling(kbps, lim_min_f, 60);
+    au_fast = 0;
+    au_target = 0;
+}
+
+static void figures(int loss100, int ping, int lost) {
+    rep_valid = 1;
+    rep_lost = lost;
+    rep_loss100 = loss100;
+    rep_jitter = 1;
+    rep_ping = ping;
+    au_second(W, H);
+}
+
+static void clean(int n) { for (int i = 0; i < n; i++) figures(0, 20, 0); }
+
+static void test_video_lost_steps_down_step_by_step(void) {
+    fresh(4096);
+    clean(12); /* a clean link (au_clean_run) at 4096 */
+    int start = au_kbps;
+    figures(0, 20, 1);
+    figures(0, 20, 1);
+    CHECK("video lost 2 s (a Starlink handover is ≤1.1 s): nothing changes", au_kbps == start);
+    figures(0, 20, 1);
+    CHECK("video lost 3 s: one step down, reason «no video»", au_kbps < start && au_kbps > lim_min_k &&
+          au_reason == AR_NO_VIDEO && au_trend == 1);
+    int first = au_kbps;
+    figures(0, 20, 1);
+    CHECK("the next second: no second step yet (one step every 2 s)", au_kbps == first);
+    figures(0, 20, 1);
+    CHECK("5 s: the second step", au_kbps < first);
+    for (int i = 0; i < 60; i++) figures(0, 20, 1);
+    CHECK("a minute lost: at the lowest limits, never under, video never stopped", au_kbps == lim_min_k &&
+          au_fps == lim_min_f && au_kbps > 0);
+}
+
+static void test_figures_back_climb_quickly(void) {
+    fresh(4096);
+    clean(12);
+    au_good_note(); /* the clean rate proven */
+    int proven = au_kbps;
+    for (int i = 0; i < 20; i++) figures(0, 20, 1);
+    int low = au_kbps;
+    figures(0, 20, 0);
+    CHECK("figures again: the quick climb is on, the reason cleared", au_fast == 1 && au_reason != AR_NO_VIDEO);
+    for (int i = 0; i < 3; i++) figures(0, 20, 0);
+    CHECK("4 clean seconds: back at the proven rate (×2 a second)", low < proven / 4 && au_kbps == proven);
+}
+
+static void test_figures_stop(void) {
+    fresh(3072);
+    clean(5);
+    int start = au_kbps;
+    au_quiet_second(AR_NO_FIGURES, W, H);
+    au_quiet_second(AR_NO_FIGURES, W, H);
+    CHECK("figures stopped 2 s: nothing changes", au_kbps == start);
+    au_quiet_second(AR_NO_FIGURES, W, H);
+    CHECK("figures stopped 3 s: one step down, reason «no figures»", au_kbps < start && au_reason == AR_NO_FIGURES);
+}
+
+static void test_handover_forgiven_loss_kept(void) {
+    fresh(4096);
+    clean(12);
+    int start = au_kbps;
+    figures(0, 20, 1); /* the handover: the video paused under a second */
+    figures(1400, 20, 0);
+    figures(1080, 20, 0);
+    figures(350, 20, 0);
+    clean(3);
+    CHECK("a Starlink handover (1 s lost, 3 lossy seconds) is forgiven", au_kbps == start);
+    for (int i = 0; i < 6; i++) figures(1000, 20, 0);
+    CHECK("losses 10 % for 6 s: steps down", au_kbps < start && au_reason == AR_DOWN && (au_why & 2));
+}
+
+static void test_ping_and_limits(void) {
+    fresh(2048);
+    clean(12);
+    for (int i = 0; i < 4; i++) figures(0, 400, 0);
+    CHECK("ping 400 ms over the 150 limit: steps down, why = ping", au_kbps < 2048 && (au_why & 1));
+    lim_max_k = 512;
+    figures(0, 20, 0);
+    CHECK("the pilot lowered the top limit: inside it at once", au_kbps <= 512 && au_reason == AR_LIMITS);
+    CHECK("bitrate and frames together: ≤512 kbit/s carries ≤30 frames", au_fps <= 30);
+}
+
+static void test_heat(void) {
+    int k = 4000, f = 60;
+    heat_cap(1, 100, &k, &f);
+    CHECK("warm: bitrate −25 %, ≤30 frames", k == 3000 && f == 30);
+    k = 4000; f = 60;
+    heat_cap(2, 100, &k, &f);
+    CHECK("hot: bitrate −50 %", k == 2000 && f == 30);
+    k = 120; f = 10;
+    heat_cap(2, 100, &k, &f);
+    CHECK("hot never under the pilot's lowest", k == 100 && f == 10);
+    CHECK("heat level rises at 90 °C, falls only 5 °C under", heat_next(0, 905, 900, 1000) == 1 &&
+          heat_next(1, 870, 900, 1000) == 1 && heat_next(1, 849, 900, 1000) == 0);
+    CHECK("an unknown temperature changes nothing", heat_next(2, 0x7FFF, 900, 1000) == 2);
+}
+
+static void test_fps_table(void) {
+    CHECK("frames for a bitrate: 100 → 10, 300 → 15, 2000 → 30, 5000 → 60",
+          fps_ceiling(100, 5, 60) == 10 && fps_ceiling(300, 5, 60) == 15 && fps_ceiling(2000, 5, 60) == 30 &&
+          fps_ceiling(5000, 5, 60) == 60);
+}
+
+int main(void) {
+    snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
+    test_video_lost_steps_down_step_by_step();
+    test_figures_back_climb_quickly();
+    test_figures_stop();
+    test_handover_forgiven_loss_kept();
+    test_ping_and_limits();
+    test_heat();
+    test_fps_table();
+    remove(au_good_path);
+    printf("%d failure(s)\n", failures);
+    return failures;
+}

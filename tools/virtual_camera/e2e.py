@@ -748,6 +748,39 @@ def run_auto_handover(t, presets, pump, encoder):
     )
 
 
+def run_auto_no_video(t, presets, pump, encoder):
+    """10d+++ («Авто» на камері, owner 2026-12-15): the station still talks to the camera, but its video is lost (or
+    its figures stop): the camera cannot see the link and steps down by itself, one step every 2 s after 3 s, never
+    at once to the lowest and never to nothing (uhagent.c AU_QUIET_WAIT); figures again = the quick climb back."""
+    good = {"lossPct": 0, "jitterMs": 1, "latencyMs": 20, "lost": False, "held": False}
+    before = int(pump(3, good).get("bitrateKbps") or 0)
+    early = int(pump(1.5, {**good, "lost": True}).get("bitrateKbps") or 0)
+    t.check("станція не бачить відео 1,5 с: камера нічого не міняє", before > 0 and early == before, (before, early))
+    first = int(pump(3, {**good, "lost": True}).get("bitrateKbps") or 0)
+    t.check(
+        "відео не доходить 4,5 с: камера сама знизила на один крок, не одразу до найнижчого",
+        before * 55 // 100 <= first < before,
+        (before, first, encoder()),
+    )
+    state = pump(4, {**good, "lost": True})
+    lowered = int(state.get("bitrateKbps") or 0)
+    t.check(
+        "відео не доходить 8,5 с: камера знижує крок за кроком, причина «відео не доходить до станції»",
+        0 < lowered < first and state.get("reason") == 8 and encoder().get("bitrate"),
+        (first, lowered, state, encoder()),
+    )
+    back = t.wait(lambda: int(pump(1, good).get("bitrateKbps") or 0) >= first, 10, 0.1)
+    t.check("відео знову є: камера швидко повертає якість", back, (lowered, pump(0)))
+    steady = int(pump(1, good).get("bitrateKbps") or 0)
+    state = pump(8)  # the station's own figures stop (its window closed, its thread stalled): requests still go
+    t.check(
+        "станція не надсилає дані 8 с: камера знижує сама, причина «станція не надсилає дані»",
+        0 < int(state.get("bitrateKbps") or 0) < steady and state.get("reason") == 9,
+        (steady, state),
+    )
+    pump(3, good)
+
+
 def run_ours_presets(t, devices, connections, agent):
     """10d+++. Presets on the camera (owner, 2026-12-09, roadmap items 5 and 6): the station's table is kept on the
     camera, a preset goes by its number only, «Авто» runs on the camera on the station's figures and, with no station
@@ -823,6 +856,7 @@ def run_ours_presets(t, devices, connections, agent):
         encoder(),
     )
     run_auto_handover(t, presets, pump, encoder)
+    run_auto_no_video(t, presets, pump, encoder)
     presets.choose("2")
     low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 100, 8, 0.1)
     t.check(
