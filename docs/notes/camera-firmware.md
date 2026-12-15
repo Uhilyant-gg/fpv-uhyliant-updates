@@ -198,3 +198,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   The owner's reference guide (R2D2 PDF): UART pads RX1/TX1 on the back near SPEAKER/MIC, CP2102 «USB TO TTL»,
   CH341A jumper 1-2, «25xx» slot, chip notch = pin 1, WCH driver. Open: verify on the owner's camera; Windows
   firewall for TFTP (port 69); auto-adding the camera after flashing; licences later.
+- AUDIT PACKAGE 1 (2026-12-15; NOT released, NOT verified on the camera): the agent adds the lines «uh_boot <uptime s at the
+  first delivered frame, -1 not yet> <uptime s now>» (the camera's uhwbwatch notes /tmp/uhboot) and «uh_lat <frame interval
+  ms×10> <intra-refresh wave ms> <mean frame kbit×10>» after the /metrics lines (same format as uh_fps; protocol stays v5;
+  `parse_status` → `boot`, `latency`; the station does not show them yet), and a RAM ring /tmp/uhtape (30 lines, one per
+  10 s: up, temp, load, cpu, fps, sens, kbps, quiet) that the firmware's uhlastlog copies to the flash after the log, so
+  «Звіти» → «Камера зникла» can show the numbers before a hang the watchdog reset (it clears RAM). METRICS_OWN 140 → 200.

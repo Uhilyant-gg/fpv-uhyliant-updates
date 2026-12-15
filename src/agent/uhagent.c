@@ -106,7 +106,7 @@
 
 #define VERSION 5
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
-#define METRICS_OWN 140 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam) */
+#define METRICS_OWN 200 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam, uh_boot, uh_lat) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
 #define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
@@ -134,6 +134,12 @@ static int rc_baud = 0, rc_proto = RC_MSP, rc_proto_set = 0;
 static char held_path[128] = "/tmp/uh-uart-boot";
 /* The station is there (uhguard, Uhiles 0.2.21): the camera's uptime at the last signed status request. */
 static char heard_path[128] = "/tmp/uhagent.heard";
+/* boot=/tmp/uhboot: «firstframe=<uptime s>», written by the camera's uhwbwatch when the encoder first delivered frames
+ * (power-on → first frame; the line «uh_boot»). tape=/tmp/uhtape: the camera's numbers every 10 s, the last TAPE_LINES
+ * lines (RAM; uhlastlog copies them to the flash with the log: the «black box» of numbers). */
+static char boot_path[96] = "/tmp/uhboot";
+static char tape_path[96] = "/tmp/uhtape";
+#define TAPE_LINES 30
 #define HEARD_EVERY_MS 5000
 /* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
@@ -334,6 +340,8 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "rc_baud")) rc_baud = atoi(v);
         else if (!strcmp(line, "held")) snprintf(held_path, sizeof held_path, "%s", v);
         else if (!strcmp(line, "heard")) snprintf(heard_path, sizeof heard_path, "%s", v);
+        else if (!strcmp(line, "boot")) snprintf(boot_path, sizeof boot_path, "%s", v);
+        else if (!strcmp(line, "tape")) snprintf(tape_path, sizeof tape_path, "%s", v);
         else if (!strcmp(line, "rc_protocol")) {
             rc_proto = !strcmp(v, "mavlink") ? RC_MAVLINK : !strcmp(v, "msp") ? RC_MSP : RC_CRSF;
             rc_proto_set = 1;
@@ -756,9 +764,12 @@ enum { FR_OK, FR_SENSOR_FIXING, FR_SENSOR_STUCK, FR_ENCODER };
 #define FPS_REBINDS 2 /* the agent's own re-binds for one wanted rate, at most */
 #define FPS_KICKS 3   /* the agent's own sensor kicks (ISP bin reload) for one wanted rate, at most */
 static int fps_real10 = -1, fps_sensor = -1, fps_want = 0, fps_reason = FR_OK, fps_fixes = 0, fps_watcher = 0;
+/* The latency's parts that the camera knows (the line «uh_lat»): the encoder's picture height and the intra-refresh
+ * wave (rows a frame at what frame rate, from our Waybeam's watcher); the uptime at the first delivered frame. */
+static int lat_height = -1, lat_ir_lines = 0, lat_ir_fps = 0, boot_first_s = -1;
 
 /* The value under `column` (a whole word in a header line) on the next line of a SigmaStar proc file. */
-static int mi_column(const char *path, const char *column, double *out) {
+static int mi_column(const char *path, const char *column, int plain, double *out) {
     static char text[16384];
     FILE *f = fopen(path, "r");
     if (!f) return -1;
@@ -793,8 +804,8 @@ static int mi_column(const char *path, const char *column, double *out) {
                     char *end;
                     double v = strtod(w, &end);
                     if (end != e || v < 0 || v > 1e6) return -1;
-                    if (v >= 1000) v /= 1000; /* some SDKs give the sensor's rate ×1000 (30000 = 30) */
-                    if (v > 240) return -1;
+                    if (!plain && v >= 1000) v /= 1000; /* some SDKs give the sensor's rate ×1000 (30000 = 30) */
+                    if (!plain && v > 240) return -1;
                     *out = v;
                     return 0;
                 }
@@ -810,18 +821,32 @@ static int mi_column(const char *path, const char *column, double *out) {
 static void read_real_fps(void) {
     char path[160];
     double v = -1;
-    int real10 = -1, sensor = -1, watcher = 0;
+    int real10 = -1, sensor = -1, watcher = 0, height = -1, ir_lines = 0, ir_fps = 0, first = -1;
     snprintf(path, sizeof path, "%s/mi_venc/mi_venc0", mi_proc);
-    if (mi_column(path, "Fps_1s", &v) == 0) real10 = (int)(v * 10 + 0.5);
+    if (mi_column(path, "Fps_1s", 0, &v) == 0) real10 = (int)(v * 10 + 0.5);
+    if (mi_column(path, "Height", 1, &v) == 0 && v > 0) height = (int)v;
     snprintf(path, sizeof path, "%s/mi_sensor/mi_sensor0", mi_proc);
-    if (mi_column(path, "fps", &v) == 0) sensor = (int)(v + 0.5);
+    if (mi_column(path, "fps", 0, &v) == 0) sensor = (int)(v + 0.5);
     FILE *f = fopen(uhfps_path, "r");
     if (f) {
         unsigned s = 0, w = 0, k = 0;
-        if (fscanf(f, "sensor %u %u kicks %u", &s, &w, &k) == 3) watcher = 1 + (int)k;
+        int venc10 = 0;
+        unsigned irl = 0, irf = 0;
+        int got = fscanf(f, "sensor %u %u kicks %u venc %d ir %u %u", &s, &w, &k, &venc10, &irl, &irf);
+        if (got >= 3) watcher = 1 + (int)k;
+        if (got == 6) { ir_lines = (int)irl; ir_fps = (int)irf; }
+        fclose(f);
+    }
+    if (boot_first_s < 0 && boot_path[0] && (f = fopen(boot_path, "r"))) {
+        int sec = -1;
+        if (fscanf(f, "firstframe=%d", &sec) == 1 && sec >= 0) first = sec;
         fclose(f);
     }
     pthread_mutex_lock(&health_lock);
+    lat_height = height;
+    lat_ir_lines = ir_lines;
+    lat_ir_fps = ir_fps;
+    if (first >= 0) boot_first_s = first;
     fps_real10 = real10;
     fps_sensor = sensor;
     fps_watcher = watcher;
@@ -872,6 +897,23 @@ static void read_metrics(void) {
      * quiet and moves the video to it (value 12 of the status request); old stations skip the line. */
     used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_roam %d %u %u %u\n", ROAM_LEVEL, roam_follows,
                              roam_hellos, follow_fails);
+    /* «uh_boot <uptime s at the first delivered frame, -1 not yet/unknown> <uptime s now>»: the time from power-on to the
+     * first frame (the camera's own clock starts at power-on; the encoder waits up to 20 s for the flight controller
+     * scan). Old stations skip it. */
+    used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_boot %d %u\n", boot_first_s, uptime_s);
+    /* «uh_lat <frame interval ms×10> <intra-refresh wave ms, -1 unknown> <mean frame kbit×10>»: the parts of the
+     * latency the camera itself can tell: how far apart the frames are, how long a damaged picture takes to heal, how
+     * much one frame is on the wire at this bitrate. -1 when the frames or the rate are not known. */
+    if (fps_real10 > 0) {
+        int wave = -1;
+        if (lat_ir_lines > 0 && lat_ir_fps > 0 && lat_height > 0) {
+            int rows = (lat_height + 31) / 32, frames = (rows + lat_ir_lines - 1) / lat_ir_lines;
+            wave = frames * 1000 / lat_ir_fps;
+        }
+        int kbit10 = video_kbps >= 0 ? (int)((int64_t)video_kbps * 100 / fps_real10) : -1;
+        used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_lat %d %d %d\n", 100000 / fps_real10, wave,
+                                 kbit10);
+    }
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
     pthread_mutex_unlock(&health_lock);
@@ -995,11 +1037,37 @@ static int ircut(int night) {
     return 200;
 }
 
+static int64_t tape_quiet_s(void); /* seconds since a station was last heard, -1 never (defined with the roaming) */
+
+/* The camera's numbers every 10 s (the «black box» of numbers): the last TAPE_LINES lines in tape_path, rewritten whole
+ * (a RAM file: costs no flash; uhlastlog copies it to the flash next to the log, so a hang the watchdog resets, which
+ * clears RAM, still leaves the minutes before it). «up=<s> temp=<0.1 °C> load=<x100> cpu=<%> fps=<delivered x10>
+ * sens=<sensor> kbps=<bitrate> quiet=<s since a station>», -1/32767 unknown. */
+static void tape_note(void) {
+    static char ring[TAPE_LINES][112];
+    static int count = 0;
+    if (!tape_path[0]) return;
+    pthread_mutex_lock(&health_lock);
+    char *slot = ring[count % TAPE_LINES];
+    snprintf(slot, sizeof ring[0], "up=%u temp=%d load=%d cpu=%d fps=%d sens=%d kbps=%d quiet=%lld", uptime_s, temp_dc,
+             load_c == 0xFFFF ? -1 : (int)load_c, cpu_busy, fps_real10, fps_sensor, video_kbps,
+             (long long)tape_quiet_s());
+    pthread_mutex_unlock(&health_lock);
+    count++;
+    char tmp[128];
+    snprintf(tmp, sizeof tmp, "%s.new", tape_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    for (int n = count > TAPE_LINES ? count - TAPE_LINES : 0; n < count; n++) fprintf(f, "%s\n", ring[n % TAPE_LINES]);
+    if (fclose(f) == 0) rename(tmp, tape_path);
+}
+
 static void *health_loop(void *unused) {
     (void)unused;
     for (int i = 0;; i++) {
         read_proc();
         read_metrics();
+        if (i % 10 == 5) tape_note();
         if (i % 5 == 0) read_temp();  /* ipcinfo starts a process: every 5 s is enough for a temperature */
         sleep(1);
     }
@@ -2323,6 +2391,7 @@ typedef struct {
 static roam_path roam[ROAM_PATHS];
 static int roam_n = 0;
 static int64_t roam_heard_ms = -1, roam_call_ms = -1, roam_keep_ms = -1;
+static int64_t tape_quiet_s(void) { return roam_heard_ms < 0 ? -1 : (now_ms() - roam_heard_ms) / 1000; }
 static uint32_t roam_hello_seq = 0;
 
 static int same_path(const struct sockaddr_storage *x, const struct sockaddr_storage *y) {

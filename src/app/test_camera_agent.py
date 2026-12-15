@@ -3,6 +3,7 @@ flight controller; its failsafe; the key; the station side."""
 
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -662,6 +663,8 @@ def test_status_parse_roundtrip():
         "copies": 0,
         "video": {"presets": False},
         "fps": {},
+        "boot": {},
+        "latency": {},
         "zoneFast": False,
         "slots": {},
         "fc": {
@@ -695,6 +698,18 @@ def test_status_parse_roundtrip():
     unknown_fps = ca.parse_status(status_bytes(6, metrics=b"uh_fps -1 30 0 0 0\n"), KEY)["fps"]
     assert unknown_fps["realFps"] is None and unknown_fps["wantFps"] is None and unknown_fps["fpsReason"] == ""
     assert ca.parse_status(status_bytes(7), KEY)["fps"] == {}, "an older agent"
+    # Power-on → first frame and the latency's parts (agents from 2026-12-15): own lines, no bitrate either.
+    timing = ca.parse_status(
+        status_bytes(8, metrics=b"venc0_bitrate_kbps 3000\nuh_boot 23 612\nuh_lat 333 500 1000\n"), KEY
+    )
+    assert timing["boot"] == {"firstFrameS": 23, "uptimeS": 612}
+    assert timing["latency"] == {"frameMs": 33.3, "healMs": 500, "frameKbit": 100.0}
+    assert timing["sent"] == {"0": 3000}
+    unknown = ca.parse_status(status_bytes(9, metrics=b"uh_boot -1 5\nuh_lat 333 -1 -1\n"), KEY)
+    assert unknown["boot"]["firstFrameS"] is None and unknown["latency"]["healMs"] is None
+    assert unknown["latency"]["frameKbit"] is None
+    older = ca.parse_status(status_bytes(10), KEY)
+    assert older["boot"] == {} and older["latency"] == {}, "an older agent"
     # «Обладнання» → «Камера»: the frames really delivered, not the setting.
     line = ca.health_line(True, {}, {"fps": 30, "realFps": 4.99})
     assert line.endswith("· 5 к/с"), line
@@ -1833,6 +1848,38 @@ def test_the_frames_really_delivered_and_why(tmp_path, agent_binary):
     finally:
         proc.kill()
         waybeam.close()
+
+
+def test_the_agent_tells_boot_time_latency_parts_and_keeps_a_tape(tmp_path, agent_binary):
+    """Audit 2026-12-15: time from power-on to the first frame (the camera's uhwbwatch notes it), the latency parts the
+    camera knows (frame interval, intra-refresh wave, frame size) in the metrics lines, and the camera's numbers every
+    10 s in a small ring file that uhlastlog copies to the flash."""
+    proc_dir, uhfps, boot, tape = tmp_path / "mi", tmp_path / "uhfps", tmp_path / "uhboot", tmp_path / "uhtape"
+    mi_files(proc_dir, 30.0, 30)
+    uhfps.write_text(
+        "sensor 30 30 kicks 0 venc 300 ir 2 30\n"
+    )  # 720 p = 23 rows: 12 frames of 2 rows at 30 fps = 400 ms
+    boot.write_text("firstframe=17\n")
+    extra = f"mi_proc={proc_dir}\nuhfps={uhfps}\nboot={boot}\ntape={tape}\n"
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False, extra=extra)
+    try:
+        status = {}
+        end = time.monotonic() + 8
+        while time.monotonic() < end and not (status.get("boot") and status.get("latency")):
+            sock.sendto(ca.build_status_request(1, 0, KEY), addr)
+            status = ca.parse_status(sock.recv(2048), KEY) or {}
+            time.sleep(0.25)
+        assert status["boot"]["firstFrameS"] == 17, status
+        assert status["latency"]["frameMs"] == 33.3 and status["latency"]["healMs"] == 400, status["latency"]
+        end = time.monotonic() + 14  # the tape: first line at ~5 s, then every 10 s
+        while time.monotonic() < end and not tape.exists():
+            time.sleep(0.25)
+        lines = tape.read_text().splitlines()
+        assert lines and re.fullmatch(
+            r"up=\d+ temp=-?\d+ load=-?\d+ cpu=-?\d+ fps=300 sens=30 kbps=-?\d+ quiet=-?\d+", lines[-1]
+        ), lines
+    finally:
+        proc.kill()
 
 
 def test_a_sensor_stuck_low_is_kicked_through_the_isp_bin(tmp_path, agent_binary):

@@ -473,6 +473,33 @@ FPS_REASONS = {1: "sensor-fixing", 2: "sensor-stuck", 3: "encoder"}
 _ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)$", re.M)
 
 
+# «uh_boot <uptime s at the first delivered frame, -1 not yet> <uptime s now>» and «uh_lat <frame interval ms×10>
+# <intra-refresh wave ms, -1 unknown> <mean frame kbit×10, -1 unknown>» (agents from 2026-12-15): the time from power-on
+# to the first frame, and the parts of the latency the camera itself knows. Old agents have neither line.
+_BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
+_LAT_LINE = re.compile(r"^uh_lat (\d+) (-?\d+) (-?\d+)$", re.M)
+
+
+def _boot_line(metrics: str) -> dict:
+    found = _BOOT_LINE.search(metrics)
+    if not found:
+        return {}
+    first, now = (int(v) for v in found.groups())
+    return {"firstFrameS": first if first >= 0 else None, "uptimeS": now}
+
+
+def _lat_line(metrics: str) -> dict:
+    found = _LAT_LINE.search(metrics)
+    if not found:
+        return {}
+    frame10, wave, kbit10 = (int(v) for v in found.groups())
+    return {
+        "frameMs": round(frame10 / 10, 1),
+        "healMs": wave if wave >= 0 else None,
+        "frameKbit": round(kbit10 / 10, 1) if kbit10 >= 0 else None,
+    }
+
+
 def _fps_line(metrics: str) -> dict:
     found = _FPS_LINE.search(metrics)
     if not found:
@@ -620,6 +647,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         # The presets on the camera (agents from 2026-12-09): what its encoder holds and what «Авто» does.
         "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
         "fps": _fps_line(metrics),
+        "boot": _boot_line(metrics),
+        "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         "slots": parse_slots(metrics),
         "fc": {
