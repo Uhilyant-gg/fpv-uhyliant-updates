@@ -92,6 +92,7 @@ component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 panel.setProperty("width", 1000); panel.setProperty("height", 680)
+panel.setProperty("alertsOpen", True); panel.setProperty("moreOpen", True)
 app.processEvents()
 # Owner 2026-12-09 («оптимізувати вікно»): no «Де стоять спочатку» (the tiles start in the corners and are dragged on
 # the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it).
@@ -162,8 +163,8 @@ station.setOSDElementEnabled("arm", True)
 # Point 4: «Авто» is the default and first; the three manual choices stay.
 assert station.osdSourceMode == "auto"
 assert item(panel, "osdSource-video") is None
-titles = [item(panel, "osdSource-" + v).childItems()[0] for v in ("auto", "fc", "both", "station")]
-assert all(t is not None for t in titles)
+assert all(item(panel, "osdSource-" + v) is not None for v in ("auto", "fc", "both", "station"))
+assert item(panel, "osdSourceNow").property("text").startswith("Зараз: ")
 assert item(panel, "osdFcState").property("visible") is False, "«Авто» switches by itself: no warning"
 assert overlay.property("tilesShown") is True and overlay.property("fcShown") is False
 fc_osd._active = True; fc_osd.changed.emit()
@@ -184,16 +185,25 @@ import osd_elements
 for key, _label in osd_elements.GROUPS:
     assert item(panel, "osdGroup-" + key) is not None, key
 # Greyed with the reason while there are no data: no flight controller → «польотник не надсилає дані».
-reason = item(panel, "osd-reason-battery")
-assert reason.property("visible") is True and "польотник" in reason.property("text")
-assert item(panel, "osd-reason-reticle").property("visible") is False, "the reticle needs no data"
+station.setOSDElementEnabled("battery", True); station.setOSDElementEnabled("gps", True); station.setOSDElementEnabled("reticle", True)
+app.processEvents()
+assert "польотник" in item(panel, "osd-toggle-battery").property("reason")
+assert item(panel, "osd-toggle-reticle").property("reason") == "", "the reticle needs no data"
+verdict = item(panel, "osdVerdict")
+assert verdict.property("waiting") is True and "чекають даних" in item(panel, "osdVerdictText").property("text")
 telemetry.values = {"connected": True, "batteryVoltage": 16.0, "gpsFix": 0}; telemetry.changed.emit()
 app.processEvents()
-assert item(panel, "osd-reason-battery").property("visible") is False
-assert item(panel, "osd-reason-gps").property("text") == "немає GPS"
-assert item(panel, "osd-toggle-gps").property("opacity") < 1
+assert item(panel, "osd-toggle-battery").property("reason") == ""
+assert item(panel, "osd-toggle-gps").property("reason") == "немає GPS"
+assert item(panel, "osd-dot-battery").property("color").name() == "#34d17f", "green: data arrive"
+assert item(panel, "osd-dot-gps").property("color").name() == "#f2c037", "yellow: no data yet"
+station.setOSDElementEnabled("gps", False)
+app.processEvents()
+assert item(panel, "osd-toggle-gps").property("opacity") < 1 and item(panel, "osd-dot-gps").property("color").name() == "#8a97a6"
+station.setOSDElementEnabled("gps", True)
+app.processEvents()
 hint = next(c for c in item(panel, "osd-toggle-gps").childItems() if c.objectName() == "osd-hint-gps")
-assert "Зараз сірий: немає GPS" in hint.property("text")
+assert "Жовта крапка: немає GPS" in hint.property("text")
 telemetry.values = {"connected": False}; telemetry.changed.emit()
 app.processEvents()
 # «Тести 2.0.49» test 14: every OSD element has a hover hint: what it shows and where the data come from.
@@ -234,8 +244,8 @@ assert item(panel, "osdMark-horizon-tilt").property("value") == 25
 # The new elements are in the list with their switch and hint.
 for name in ("timeLeft", "compass"):
     assert item(panel, "osd-toggle-" + name) is not None, name
-assert item(panel, "osd-toggle-compass").property("checked") is True
-assert item(panel, "osd-toggle-timeLeft").property("checked") is False
+assert item(panel, "osd-toggle-compass").property("shown") is True
+assert item(panel, "osd-toggle-timeLeft").property("shown") is False
 assert item(panel, "osdMark-reticle-kind-cross").property("chosen") is True
 station.setOSDMark("reticle", "shape", "ticks")
 app.processEvents()
@@ -248,7 +258,7 @@ assert station.osdMarks["reticle"]["size"] == "large" and station.osdMarks["reti
 # Card 3 «Вигляд OSD» (owner 2026-12-09): the pilot chooses the font («шрифт обирає не станція, а користувач»),
 # for the controller's OSD and the tiles; one colour row for both; what it shows follows card 2's choice.
 card = item(panel, "osdCardLook")
-font_box, outline_box, size = item(panel, "osdFcFont"), item(panel, "osdFcOutline"), item(panel, "osdScaleSlider")
+font_box, outline_box, size = item(panel, "osdFcFont"), item(panel, "osdFcOutline"), item(panel, "osdScaleValue").parentItem()
 mismatch = item(panel, "osdFcFontMismatch")
 labels = [f["label"] for f in station.osdFcFonts]
 assert len(labels) == 7 and labels[0].startswith("Як у польотника"), labels
@@ -257,17 +267,20 @@ hint = next(c for c in font_box.childItems() if c.property("delay") == 600)
 assert "MIT" in hint.property("text") and "GPL" in hint.property("text")
 item(panel, "osdSource-fc").clicked.emit()
 app.processEvents()
-assert card.property("title") == "Вигляд OSD польотника"
 assert font_box.parentItem().property("visible") and outline_box.parentItem().property("visible")
-assert not size.parentItem().property("visible"), "tiles are only the fallback here"
+assert not size.property("visible"), "tiles are only the fallback here"
 item(panel, "osdSource-station").clicked.emit()
 app.processEvents()
-assert card.property("title") == "Вигляд плиток станції"
 assert font_box.parentItem().property("visible"), "the tiles are drawn in the chosen font too"
-assert not outline_box.parentItem().property("visible") and size.parentItem().property("visible")
+assert not outline_box.parentItem().property("visible") and size.property("visible")
 item(panel, "osdSource-both").clicked.emit()
 app.processEvents()
-assert card.property("title") == "Вигляд" and size.parentItem().property("visible")
+assert card.property("title") == "Вигляд" and size.property("visible")
+before = station.osdScale
+item(panel, "osdScalePlus").clicked.emit()
+app.processEvents()
+assert station.osdScale > before and item(panel, "osdScaleValue").property("text").endswith(" %")
+item(panel, "osdScaleMinus").clicked.emit()
 index = [f["value"] for f in station.osdFcFonts].index("ardu-clarity")
 font_box.activated.emit(index)
 app.processEvents()
