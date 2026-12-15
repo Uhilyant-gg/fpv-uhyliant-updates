@@ -39,6 +39,10 @@ from json_store import read_json, write_json_atomic
 POLL_MS = 50
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
+# A knob takes the zoom only once the pilot turns it (owner, 2.1.25: «при заході в політ камера зумиться автоматично на
+# 1.5»): its resting value at the flight's start (a channel idle at 1500 on a knob learnt 1462…2012 is ≈1,5×) is not a
+# zoom. It must move this much of its travel from where it rested first.
+KNOB_WAKE = 0.05
 # «Призначити» listens until a switch moves or the pilot presses «Скасувати» (owner 2026-12-15 on the drone: 10 s were
 # too short when someone else holds the radio; maximum automation).
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
@@ -261,6 +265,7 @@ class ControllerActions(QObject):
         self._live = None  # (channels, when) of our radio script as the last poll saw them (a plain source)
         self._learning = None
         self._last = {}
+        self._resting = {}  # a knob's value when first read, until it is turned (KNOB_WAKE)
         self._zoom_noted = None
         self._pending = {}
         self._values = []
@@ -555,7 +560,7 @@ class ControllerActions(QObject):
     def setActive(self, active):
         """In flight the switches are watched; elsewhere only while the panel is open or assigning."""
         self._active = bool(active)
-        self._last, self._pending = {}, {}
+        self._last, self._pending, self._resting = {}, {}, {}
         self._set_target_pos(None)
         self._sync_timer()
 
@@ -680,7 +685,14 @@ class ControllerActions(QObject):
     def _act(self, key, entry, value):
         if key in AXES:
             now = fraction(value, entry["low"], entry["high"])
-            if key not in self._last or abs(now - self._last[key]) >= 0.01:
+            if key not in self._last:
+                self._last[key] = self._resting[key] = now  # where it rests at the start: not a zoom yet
+                return
+            if key in self._resting:
+                if abs(now - self._resting[key]) < KNOB_WAKE:
+                    return
+                del self._resting[key]
+            if abs(now - self._last[key]) >= 0.01:
                 self._last[key] = now
                 if key == "zoom":
                     self._note_zoom(entry, value, now)

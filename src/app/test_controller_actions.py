@@ -143,7 +143,10 @@ def test_switch_positions_and_the_zoom_knob_in_flight(tmp_path):
     actions.poll()
     flip(actions, source, 2, (0.0, 0.0))
     assert events == [("preset", 1)], events
-    assert values == [("zoom", 0.5)], values
+    assert values == [], "the knob resting where it is at the flight's start is not a zoom"
+    source.channels[3] = 0.5
+    actions.poll()
+    assert values == [("zoom", 0.75)], values
     actions.clear("preset")
     assert actions.textFor("preset") == "не призначено"
 
@@ -161,11 +164,40 @@ def test_the_knob_zoom_is_in_the_flight_record(tmp_path, monkeypatch):
     actions.learn("zoom")
     flip(actions, source, 3, (-1.0, -1.0, 1.0, 1.0, 1.0))
     actions.setActive(True)
-    for v in (-0.86, -0.85, -0.84, -1.0):  # 0,07 (≈1,5×), two steps of jitter, then the bottom (1×)
+    for v in (-0.86, -0.85, -0.84, -0.7, -1.0):  # rests at 0,07 (≈1,5×), jitter, turned to 0,15, then the bottom (1×)
         source.channels[3] = v
         actions.poll()
-    assert [t for _k, t, _d in noted] == ["Пульт, канал 4: зум 1,5×", "Пульт, канал 4: зум 1,0×"], noted
+    assert [t for _k, t, _d in noted] == ["Пульт, канал 4: зум 2,1×", "Пульт, канал 4: зум 1,0×"], noted
     assert noted[0][0] == "remote-zoom" and noted[0][2]["channel"] == 4
+
+
+def test_a_flight_starts_at_1x_with_the_zoom_knob_resting(tmp_path):
+    """Owner 2.1.25: «при заході в політ камера зумиться автоматично на 1.5». His knob (channel 16, learnt 1462…2012)
+    rests at 1500 = ≈1,5×: entering the flight it zoomed the video by itself. Now only turning the knob zooms."""
+    source, clock = Source(), Clock()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
+    values = []
+    actions.actionValue.connect(lambda key, v: values.append((key, round(v, 2))))
+    source.channels = [0.0, 0.0, 0.0, 1500.0, 1500.0]
+    actions._config = {
+        "zoom": {"channel": 3, "low": 1462.0, "high": 2012.0},
+        "zoneZoom": {"channel": 4, "low": 988.0, "high": 2012.0},
+    }
+    for flight in range(2):  # every flight start, not only the first
+        actions.setActive(True)
+        for _ in range(5):
+            source.channels[3], source.channels[4] = 1500.0, 1500.0
+            actions.poll()
+            source.channels[3], source.channels[4] = 1505.0, 1495.0  # the idle channel's jitter
+            actions.poll()
+        assert values == [], f"flight {flight + 1}: a resting knob zoomed the video: {values}"
+        actions.setActive(False)
+    actions.setActive(True)
+    source.channels[3] = 1500.0
+    actions.poll()
+    source.channels[3] = 1737.0  # the pilot turns it to the middle
+    actions.poll()
+    assert values == [("zoom", 0.5)], values
 
 
 def test_channels_for_the_panel_in_1000_2000():
