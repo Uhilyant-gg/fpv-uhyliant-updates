@@ -315,3 +315,23 @@ def test_the_dish_tells_its_rf_silence_and_gps_ignore():
     assert s["rfInhibited"] and s["gpsInhibited"] and s["outageText"] == "передавач вимкнено («тиша в ефірі»)"
     s = sd.status(sd.decode(dish_status("z")))
     assert s["rfInhibited"] is False and s["gpsInhibited"] is False
+
+
+def test_every_command_asks_first_and_the_dangerous_ones_come_last():
+    """Owner 2026-12-15: a short «what happens and for how long» before EVERY command; the dangerous four last."""
+    drone = FakeDevice({1004: (2004, dish_status("drone-dish")), 2010: (2010, msg(1, config()))})
+    router = FakeDevice({1004: (3004, msg(1, b"\x12\x02v3"))})
+    rt = runtime(ground=FakeDevice({1004: (2004, dish_status("pc-dish"))}), router=router, drone_dish=drone)
+    c = rt.control
+    for key in ("reboot", "rf", "gps", "skyMap", "deferral", "snow", "speed", "ping", "routerReboot"):
+        q = c.question(key, True if key in ("rf", "gps", "deferral") else ("on" if key == "snow" else None))
+        assert q.get("title") and q.get("text") and q.get("button"), key
+    assert c.question("speed")["risky"] is False and "30 с" in c.question("speed")["text"]
+    order = [a["key"] for a in c.actions]
+    danger = [k for k in order if k in ("reboot", "routerReboot", "rf", "gps")]
+    assert (
+        order[-len(danger) :] == danger
+        and danger == ["reboot", "routerReboot", "rf", "gps"]
+        or "routerReboot" not in danger
+    )
+    assert all(a["danger"] == (a["key"] in ("reboot", "routerReboot", "rf", "gps")) for a in c.actions)

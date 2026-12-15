@@ -345,7 +345,7 @@ def test_power_and_self_test_of_firmware_2026_11():
     power = sd.power(sd.history(recorded(HISTORY_2026_11, sd.DISH_GET_HISTORY), HISTORY_NOW))
     assert (power["avgW"], power["maxW"], power["minutes"]) == (39, 79, 15) and len(power["series"]) == 90
     diag = sd.diagnostics(recorded(DIAGNOSTICS_2026_11, sd.DISH_GET_DIAGNOSTICS))
-    assert diag == {"selfTest": "failed", "selfTestText": "помилка: загальна"}
+    assert diag == {"selfTest": "failed", "selfTestText": "помилка: причину не вказано"}
     assert sd.diagnostics(sd.decode(vint(7, 1)))["selfTest"] == "passed"
 
 
