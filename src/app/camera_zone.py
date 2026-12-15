@@ -37,14 +37,6 @@ from the target and keep a margin). When the camera cannot show it (the USB pict
 The camera answers GET /api/v1/zone (any of enabled swap size zoom place wx wy x y vx vy) with its state, through
 our agent's encoder bridge.
 
-The camera's own tracker (owner 2026-12-15, Uhiles 2.1.25+, agent «uh_zone_fast» with a 3rd number): at a capture the
-station sends only WHERE the pilot clicked and how old the frame he saw is (lock, age); the camera finds that ground in
-the frame it kept from then and follows it on its own full-sensor frames, whatever the link does. Its answers (state,
-place; camera_agent.cameraTarget) drive the box, «шукаю…» and «ціль за кадром»; out of the frame 2 s it releases the
-target itself (the same rules as here). The station's own tracker keeps running beside it: it takes over when the camera
-cannot (refused a plain ground, the USB picture took its port, no answers for CAM_STALE_S). While the capture is on,
-the camera is «armed» every ARM_S: it keeps its newest frames for a click to come.
-
 NOT verified on the real SSC30KQ (test day: the detail at 4–8×, CPU and MMA with the USB picture too).
 """
 
@@ -58,7 +50,6 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import json_store
-from camera_agent import ZONE_ARM, ZONE_LOCK
 from zone_autozoom import AutoZoom
 
 PATH = "/api/v1/zone"
@@ -78,11 +69,6 @@ RESEND_S = 1.0  # an unchanged target is sent again this often while it moves (t
 MOVE_MIN = 12  # units: a smaller change of the target is not sent
 VEL_MAX = 40000  # units a second (as the camera's limit)
 LEAD_S = 0.12  # the station sees the ground this much later than the camera's sensor (video delay): sent ahead
-ARM_S = 1.0  # the camera's tracker is armed this often while the capture is on (it keeps its frames 3 s)
-CAM_STALE_S = 1.0  # no answer of the camera's tracker this long: the station's own tracker leads again
-CAM_WAIT_S = (
-    0.6  # a lock the camera did not take up in this time (plain ground, busy port): the station's tracker leads
-)
 
 # Why the camera does not show the zone (uh_zone.c) → what the pilot reads in the zone's ⚙ (no second window).
 PROBLEMS = {
@@ -182,12 +168,6 @@ class CameraZone(QObject):
         self._pending_zoom: int | None = None  # a zoom (×10) asked while another setting was on its way
         self._zone_wanted = True  # target_look.zone: the camera's window opens at a capture (else only the mark)
         self._mark = 0.0  # the held target's mark, a part of the picture's width (target_look.sideFraction)
-        self._capture_on = True  # «Захват цілі» (target_look.enabled): the camera's tracker is kept armed
-        self._cam = False  # the camera's own tracker was asked to hold this target
-        self._cam_held = False  # … and said it holds it (since the lock)
-        self._cam_state = 0
-        self._cam_at = -1e9  # its last answer (or the lock)
-        self._cam_point: tuple[float, float, float] | None = None
         self._got.connect(self._take)
         self._send_timer = QTimer(self)
         self._send_timer.setSingleShot(True)
@@ -206,14 +186,6 @@ class CameraZone(QObject):
         self._notice_timer.timeout.connect(lambda: self._say(""))
         if tracker is not None:
             tracker.changed.connect(self._tracked)
-        target_signal = getattr(agent, "cameraTarget", None)
-        if target_signal is not None:
-            target_signal.connect(self._camera_said)
-        self._arm_timer = QTimer(self)
-        self._arm_timer.setInterval(int(ARM_S * 1000))
-        self._arm_timer.timeout.connect(self._arm)
-        if poll_ms > 0:
-            self._arm_timer.start()
 
     # --- what QML shows -----------------------------------------------------------------------
     def _s(self, key, default=None):
@@ -327,16 +299,9 @@ class CameraZone(QObject):
     @Property(str, notify=changed)
     def info(self):
         """A short line for the popup: the zoom really shown, the detail limit, the camera's cost."""
-        parts = []
-        trk = self._s("trk") or {}
-        if self._cam_live():
-            cpu = trk.get("cpu") if isinstance(trk, dict) else None
-            text = "ціль веде камера"
-            if isinstance(cpu, (int, float)) and cpu > 0:
-                text += f" (процесор {cpu:.0f} %)"
-            parts.append(text)
         if not self.active:
-            return " · ".join(parts)
+            return ""
+        parts = []
         now = int(self._s("zoomNow") or 0)
         native = int(self._s("native") or 0)
         if now:
@@ -435,119 +400,7 @@ class CameraZone(QObject):
             self._last_point = (*self._target, self._clock())
             self._update_shown()
             self._schedule()  # the camera opens the window at once
-        self._lock_on_camera(x, y)
         self.changed.emit()
-
-    # --- the camera's own tracker -------------------------------------------------------------------
-    def _tracker_host(self) -> str | None:
-        """The camera's address when its agent passes the camera's own tracker."""
-        target = self._target_camera()
-        if target is None:
-            return None
-        check = getattr(self._agent, "camera_tracker_at", None)
-        return target[1] if check is not None and check(target[1]) else None
-
-    def _age_ms(self) -> int:
-        """How old the frame the pilot clicked is when the lock reaches the camera: the video's way down (LEAD_S) and
-        half the agent's answer time up."""
-        rtt = getattr(self._agent, "rtt_ms", lambda: None)()
-        try:
-            half = max(0.0, float(rtt)) / 2 if rtt is not None else 0.0
-        except (TypeError, ValueError):
-            half = 0.0
-        return int(LEAD_S * 1000 + half)
-
-    def _lock_on_camera(self, x, y):
-        """The camera captures the ground at (x, y) on the frame the pilot saw and follows it itself."""
-        self._cam = False
-        self._cam_held = False
-        self._cam_state = 0
-        self._cam_point = None
-        host = self._tracker_host()
-        if host is None:
-            return
-        if self._agent.zone_target(host, int(x * UNIT), int(y * UNIT), flags=ZONE_LOCK, age_ms=self._age_ms()):
-            self._cam = True
-            self._cam_at = self._clock()
-
-    def _cam_live(self) -> bool:
-        """The camera's tracker leads now: it holds the target and keeps answering."""
-        return self._cam and self._cam_held and self._clock() - self._cam_at < CAM_STALE_S
-
-    @Slot(bool)
-    def setCaptureOn(self, on):
-        """«Захват цілі» on / off (target_look.enabled): the camera keeps its newest frames only while a click may come."""
-        self._capture_on = bool(on)
-        if self._capture_on:
-            self._arm()
-
-    def _arm(self):
-        """Every ARM_S: the camera's tracker armed while the capture is on; a camera gone silent gives the lead back."""
-        if self._cam and self._cam_held and not self._cam_live():
-            self._camera_gone()
-        elif self._cam and not self._cam_held and self._clock() - self._cam_at >= CAM_WAIT_S:
-            self._cam = False  # never taken up: the station's tracker goes on alone
-        if not self._capture_on or self._cam_live():
-            return
-        host = self._tracker_host()
-        if host is not None:
-            self._agent.zone_target(host, 0, 0, flags=ZONE_ARM)  # no place: «arm=1» alone
-
-    def _camera_gone(self):
-        """The camera's tracker stopped answering (the link) or went blind: the station's own tracker leads again."""
-        self._cam = False
-        self._cam_held = False
-        tr = self._tracker
-        if tr is not None and self._has_target and self._target is not None and getattr(tr, "lost", False):
-            tr.aim(*self._target)  # its own lost the target meanwhile: it starts where the camera last held it
-        self.changed.emit()
-
-    def _camera_said(self, report):
-        """A line of the camera's tracker (GUI thread): the held target's place and state."""
-        if not self._cam or not self._has_target or not isinstance(report, dict):
-            return
-        now = self._clock()
-        state = int(report.get("state") or 0)
-        if state == 0:
-            if self._cam_held:
-                if self._cam_state == 3:
-                    self.clearTarget()  # out of the frame 2 s: the camera let it go (as the station does)
-                else:
-                    self._camera_gone()
-            elif now - self._cam_at >= CAM_WAIT_S:
-                self._cam = False  # refused (plain ground, its port busy): the station's tracker goes on alone
-            return
-        self._cam_held = True
-        self._cam_at = now
-        self._cam_state = state
-        x, y = _clamp(float(report.get("x", 0.0)), 0.0, 1.0), _clamp(float(report.get("y", 0.0)), 0.0, 1.0)
-        if state == 1 and self._cam_point is not None:
-            lx, ly, lt = self._cam_point
-            dt = now - lt
-            if 0.015 < dt < 0.5:
-                vx, vy = (x - lx) / dt, (y - ly) / dt
-                self._vel = (0.5 * vx + 0.5 * self._vel[0], 0.5 * vy + 0.5 * self._vel[1])
-        elif state != 1:
-            self._vel = (0.0, 0.0)
-        self._cam_point = (x, y, now)
-        was = (self._lost_since is not None, self._out)
-        if state == 1:
-            self._lost_since = None
-            self._out = False
-            self._lost_timer.stop()
-        elif self._lost_since is None or self._out != (state == 3):
-            self._lost_since = now
-            self._out = state == 3
-            if self._out:
-                self._lost_timer.start(int(OUT_S * 1000) + 1)
-            else:
-                self._lost_timer.stop()  # lost inside the frame: searched for as long as it takes
-        if was != (self._lost_since is not None, self._out):
-            self.changed.emit()
-        self._target = (x, y)
-        self._last_point = (x, y, now)
-        self._auto_step()
-        self._update_shown()
 
     def _on_target(self, x, y) -> bool:
         """(x, y) lies on the held target as the pilot sees it: on its mark (never closer than RELEASE_RADIUS). A
@@ -614,22 +467,15 @@ class CameraZone(QObject):
         if self._tracker is not None:
             self._tracker.clearShown()
         self._tell_tracking()
-        released = self._cam
-        self._cam = self._cam_held = False
-        self._cam_state = 0
-        self._forget_on_camera(released)
+        self._forget_on_camera()
         self.changed.emit()
 
-    def _forget_on_camera(self, tracker=False):
+    def _forget_on_camera(self):
         target = self._target_camera()
-        if target is None:
+        if target is None or self._mode == "off":
             return
         camera, host = target
         fast = getattr(self._agent, "zone_target", None)
-        if self._mode == "off":
-            if tracker and fast is not None:
-                fast(host, 0, 0, off=True)  # the camera's tracker held it without a window: it lets it go too
-            return
         if fast is not None:
             fast(host, 0, 0, off=True)  # at once, in order after the targets sent that way; the bridge says it too
         self._sending = True
@@ -653,10 +499,6 @@ class CameraZone(QObject):
 
     def _check_lost(self):
         tr = self._tracker
-        if self._cam_live():
-            if self._has_target and self._out and self._clock() - self._lost_since >= OUT_S:
-                self.clearTarget()
-            return
         if tr is None or not self._has_target or self._lost_since is None:
             return
         if not tr.lost:
@@ -785,8 +627,6 @@ class CameraZone(QObject):
         tr = self._tracker
         if tr is None or not self.wants_tracking():
             return
-        if self._cam_live():
-            return  # the camera's own tracker leads (this one runs beside it, ready to take over)
         x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)
         now = self._clock()
         if tr.following and self._last_point is not None:
@@ -822,8 +662,8 @@ class CameraZone(QObject):
         self._schedule()
 
     def _schedule(self):
-        if not self._sends() or self._cam_live():
-            return  # the camera's own tracker places its window itself
+        if not self._sends():
+            return
         if self._send_fast():
             return
         if self._sending or self._send_timer.isActive():
@@ -911,7 +751,6 @@ class CameraZone(QObject):
             self._target = None
             self._sent = None
             self._has_target = False  # another camera: the old target means nothing there
-            self._cam = self._cam_held = False
             self._fixed = None
             self._set_mode()
             self.changed.emit()

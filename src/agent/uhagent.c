@@ -224,12 +224,6 @@ static char zone_host[64] = "";
 static int zone_port = 5771, zone_set = 0, zone_sock = -1;
 static struct sockaddr_in zone_to;
 static uint32_t zone_seq = 0, zone_fwd = 0, zone_old = 0;
-/* The camera's own tracker (owner 2026-12-15, Uhiles uh_zone + uh_track): uh_zone answers each tracked frame with a
- * line «trk s=<state> x=<0..10000> y=<0..10000> q=<match %> n=<its count>» to this agent's zone socket; the agent passes
- * it at once to the pilot's station (the address its type 6 came from) as type 0x86, tagged like the FC data. */
-static struct sockaddr_storage trk_to;
-static socklen_t trk_tolen = 0;
-static uint32_t trk_seq = 0, trk_fwd = 0;
 /* Our own firmware: the IR-cut filter's two GPIO pins (config ircut=P1,P2, from the station). None given: the camera's
  * own (`uhircut`, firmware v0.2.8: U-Boot uh_ircut or the board's pins), asked at the first «night on/off».
  * -1 = still unknown: «night on/off» answers 404. Night mode is manual only (owner, 2026-12-09). IR LEDs: only when
@@ -950,7 +944,7 @@ static void read_metrics(void) {
     /* «uh_zone_fast <forwarded> <dropped as old>»: this agent takes type 6 (the station then sends the zone's target
      * every frame; without the line it uses the encoder bridge). */
     if (zone_sock >= 0)
-        used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_zone_fast %u %u %u\n", zone_fwd, zone_old, trk_fwd);
+        used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_zone_fast %u %u\n", zone_fwd, zone_old);
     /* «uh_roam <level> <video re-pointed> <hellos sent> <re-points refused>»: this agent calls the station when it is
      * quiet and moves the video to it (value 12 of the status request); old stations skip the line. */
     used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_roam %d %u %u %u\n", ROAM_LEVEL, roam_follows,
@@ -2644,46 +2638,18 @@ static void follow_request(const struct sockaddr_storage *from, int vport, int64
 }
 
 /* Type 6, the zone's target: values x y (0..10000 of the main picture) vx vy (int16, units a second) flags (bit 0:
- * forget the target; bit 1: the camera captures the object at x, y itself on the frame the pilot saw `age` ms ago —
- * value 6; bit 2: a capture may come, keep the newest frames), a sequence of its own. Sent to uh_zone at once, never
- * waited for (MSG_DONTWAIT, loopback). Its answers (the camera's tracker) go back to where this came from. */
-static void zone_forward(uint32_t seq, const uint8_t *v, int count, struct sockaddr_storage *from, socklen_t fromlen) {
+ * forget the target), a sequence of its own. Sent to uh_zone at once, never waited for (MSG_DONTWAIT, loopback). */
+static void zone_forward(uint32_t seq, const uint8_t *v, int count) {
     if (zone_sock < 0 || count < 5) { rejected++; return; }
     if (seq <= zone_seq) { zone_old++; return; }
     zone_seq = seq;
-    memcpy(&trk_to, from, sizeof trk_to);
-    trk_tolen = fromlen;
     unsigned x = (unsigned)(v[0] | v[1] << 8), y = (unsigned)(v[2] | v[3] << 8);
     int vx = (int16_t)(v[4] | v[5] << 8), vy = (int16_t)(v[6] | v[7] << 8), flags = v[8] | v[9] << 8;
-    unsigned age = count >= 6 ? (unsigned)(v[10] | v[11] << 8) : 0;
-    if (x > 10000) x = 10000;
-    if (y > 10000) y = 10000;
-    char q[96];
-    int n;
-    if (flags & 1) n = snprintf(q, sizeof q, "off=1");
-    else if (flags & 2) n = snprintf(q, sizeof q, "lock=1&x=%u&y=%u&age=%u", x, y, age);
-    else if ((flags & 4) && x == 0 && y == 0 && vx == 0 && vy == 0) n = snprintf(q, sizeof q, "arm=1");
-    else n = snprintf(q, sizeof q, "x=%u&y=%u&vx=%d&vy=%d%s", x, y, vx, vy, (flags & 4) ? "&arm=1" : "");
+    char q[80];
+    int n = (flags & 1) ? snprintf(q, sizeof q, "off=1")
+                        : snprintf(q, sizeof q, "x=%u&y=%u&vx=%d&vy=%d", x > 10000 ? 10000 : x, y > 10000 ? 10000 : y,
+                                   vx, vy);
     if (sendto(zone_sock, q, (size_t)n, MSG_DONTWAIT, (struct sockaddr *)&zone_to, sizeof zone_to) == n) zone_fwd++;
-}
-
-/* uh_zone's tracker line → the pilot's station: "UH" version 0x86 seq(u32) len(u16) the line, tagged with the pilot's
- * key (only the pilot steers the target; its station shows the camera's box). */
-static void trk_pass(int sock) {
-    uint8_t line[96], r[10 + sizeof line + MAC_LEN], tag[32];
-    struct sockaddr_in src;
-    socklen_t sl = sizeof src;
-    int n = (int)recvfrom(zone_sock, line, sizeof line, MSG_DONTWAIT, (struct sockaddr *)&src, &sl);
-    if (n <= 0 || !trk_tolen) return;
-    if (src.sin_addr.s_addr != zone_to.sin_addr.s_addr || src.sin_port != zone_to.sin_port) return;
-    r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x86;
-    trk_seq++;
-    memcpy(r + 4, &trk_seq, 4);
-    r[8] = (uint8_t)n; r[9] = 0;
-    memcpy(r + 10, line, (size_t)n);
-    hmac_sha256k(slots[pilot].key, r, 10 + (size_t)n, tag);
-    memcpy(r + 10 + n, tag, MAC_LEN);
-    if (sendto(sock, r, 10 + (size_t)n + MAC_LEN, MSG_DONTWAIT, (struct sockaddr *)&trk_to, trk_tolen) > 0) trk_fwd++;
 }
 
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
@@ -2805,7 +2771,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
     struct slot *sl = &slots[me];
     int is_pilot = me == pilot;
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
-    if (b[3] == 6) { if (is_pilot) zone_forward(seq, b + 9, count, from, fromlen); return; }
+    if (b[3] == 6) { if (is_pilot) zone_forward(seq, b + 9, count); return; }
     int64_t now = now_ms();
     /* Only newer than anything seen with this key (channels and status share the count): no replay. */
     if (seq <= sl->last_seq) {
@@ -3618,10 +3584,6 @@ int main(int argc, char **argv) {
             FD_SET(fec_sock, &rd);
             if (fec_sock > top) top = fec_sock;
         }
-        if (zone_sock >= 0) {  /* the camera's tracker answers on the zone's socket */
-            FD_SET(zone_sock, &rd);
-            if (zone_sock > top) top = zone_sock;
-        }
         if (select(top + 1, &rd, NULL, NULL, &tv) > 0) {
             if (FD_ISSET(sock, &rd)) {
                 uint8_t b[9 + 2 * 255 + MAC_LEN];
@@ -3631,7 +3593,6 @@ int main(int argc, char **argv) {
                 if (n > 0) handle(sock, b, n, &from, fl);
             }
             if (fec_sock >= 0 && fec_pct > 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
-            if (zone_sock >= 0 && FD_ISSET(zone_sock, &rd)) trk_pass(sock);
         }
         now = now_ms();
         if (now >= keys_next) { keys_take(now); keys_next = now + 1000; }
