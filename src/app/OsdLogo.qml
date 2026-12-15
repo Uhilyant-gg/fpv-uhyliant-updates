@@ -73,6 +73,7 @@ Item {
   id: mouse
   anchors.fill: parent
   enabled: logo.editing && !logo.follow
+  visible: enabled  // in flight no hand cursor over the logo
   hoverEnabled: true
   cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
   property real offsetX: 0

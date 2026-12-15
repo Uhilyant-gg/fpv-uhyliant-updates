@@ -64,6 +64,17 @@ Item {
  property var compassHome: ({})
  // Where the wind blows FROM (osdCompass.wind): {fromDeg, speedMs, source: fc|forecast, text}; {} = not known.
  property var compassWind: ({})
+ // The tape's heading (osdCompass.headingSource / heading, osd_compass.compass_heading): «fc» = the controller's own
+ // (followed at its full rate), «starlink» = the drone's dish less its mount angle (compassHeading), «» = none.
+ property string compassHeadingSource: "fc"
+ property real compassHeading: -1
+ readonly property bool fcHeadingFresh: telemetry.connected === true && (telemetry.freshness || {}).heading !== false
+  && telemetry.heading !== null && telemetry.heading !== undefined && telemetry.heading !== "" && isFinite(Number(telemetry.heading))
+ // The drone's heading every heading-relative element uses (the compass tape, the arrow home); NaN = none.
+ readonly property real droneHeading: compassHeadingSource === "fc" ? (fcHeadingFresh ? Number(telemetry.heading) : NaN)
+  : (compassHeadingSource === "starlink" && telemetry.connected === true && compassHeading >= 0 ? compassHeading : NaN)
+ // The OSD «КУРС» / «Напрямок» value: the same heading («» = none: a controller without a compass or GPS is not shown).
+ readonly property var headingValue: isFinite(droneHeading) ? droneHeading : (compassHeadingSource === "fc" ? telemetry.heading : "")
  // What the pilot shows on the compass (OSD settings, marks.compassMarks.<kind>, each on unless false): cardinal
  // (ПН/СХ/ПД/ЗХ), degrees (30, 60, …), wind, home, landing, marks (the map's points), targets.
  function compassShows(kind) { var c = (root.marks || {}).compassMarks || {}; return c[kind] !== false }
@@ -341,10 +352,10 @@ Item {
   // Direction to home relative to the drone's current heading; only from fresh values.
   if (telemetry.connected !== true) return ""
   var freshness = telemetry.freshness || {}
-  if (freshness.homeBearing === false || freshness.heading === false) return ""
+  if (freshness.homeBearing === false) return ""
   var rawBearing = root.homeFromStation ? root.compassHome.bearing : telemetry.homeBearing
-  var bearing = Number(rawBearing), heading = Number(telemetry.heading)
-  if (rawBearing === null || rawBearing === undefined || telemetry.heading === null || telemetry.heading === undefined) return ""
+  var bearing = Number(rawBearing), heading = root.droneHeading
+  if (rawBearing === null || rawBearing === undefined) return ""
   if (!isFinite(bearing) || !isFinite(heading)) return ""
   var relative = ((bearing - heading) % 360 + 360) % 360
   return " " + "↑↗→↘↓↙←↖".charAt(Math.round(relative / 45) % 8)
@@ -438,7 +449,7 @@ Item {
    return "GPS " + (fix === "3D" || fix === "2D" ? fix : "БЕЗ ФІКСУ") + root.osdOptional("satellites", telemetry.satellites, "СУПУТН ", "", 0)
   case "altitude": return "ВИС " + root.osdValue("altitude", telemetry.altitude, "М", 0)
   case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "КМ/ГОД", 0)
-  case "heading": return "КУРС " + root.osdValue("heading", telemetry.heading, "", 0)
+  case "heading": return "КУРС " + root.osdValue("heading", root.headingValue, "", 0)
   case "homeDistance": return "ДОДОМУ " + root.osdValue("homeDistance", root.homeDistanceValue, "М", 0)
   case "timeLeft": return root.timeLeft.available === true ? root.timeLeft.osdText : (root.timeLeftCounting() ? "ЛЕТІТИ ..." : "ЛЕТІТИ -")
   case "video": return video.streamId ? (video.state === "playing" ? "ВІДЕО ОК" : "ВІДЕО ЧЕКАЮ") : "ВІДЕО НЕМАЄ"
@@ -505,7 +516,7 @@ Item {
   {name:"gps", data:root.has("gpsFix", telemetry.gpsFix), group:"top-right", defaultX:5, defaultY:29, text:"GPS: " + root.gpsFixDisplay() + root.optionalTelemetryText("satellites", telemetry.satellites, " супутн.", 0)},
   {name:"altitude", data:root.has("altitude", telemetry.altitude), group:"bottom-left", defaultX:5, defaultY:35, text:"Висота: " + root.telemetryText("altitude", telemetry.altitude, " м", 0)},
   {name:"speed", data:root.has("groundSpeed", telemetry.groundSpeed), group:"bottom-left", defaultX:5, defaultY:41, text:"Швидкість: " + root.telemetryText("groundSpeed", root.speedKmh(telemetry.groundSpeed), " км/год", 0)},
-  {name:"heading", data:root.has("heading", telemetry.heading), group:"bottom-left", defaultX:5, defaultY:47, text:"Напрямок: " + root.telemetryText("heading", telemetry.heading, "°", 0)},
+  {name:"heading", data:root.has("heading", root.headingValue), group:"bottom-left", defaultX:5, defaultY:47, text:"Напрямок: " + root.telemetryText("heading", root.headingValue, "°", 0)},
   {name:"video", data:true, group:"top-right", defaultX:5, defaultY:53, text:"Відео: " + (video.streamId ? (video.state === "playing" ? "активне" : "перевіряється") : "немає")},
   {name:"starlink", data:root.starlinkAvailable || (root.editing && root.elementEnabled("starlink")), group:"top-right", defaultX:5, defaultY:65, text:root.starlinkLine()},
   {name:"starlinkQuality", data:root.starlinkAvailable && (root.starlinkStatus.obstructedPct !== undefined || root.starlinkStatus.dropPct !== undefined), group:"top-right", defaultX:5, defaultY:71, text:root.starlinkQualityLine()},
@@ -648,6 +659,8 @@ Item {
     id: mouse
     anchors.fill: parent
     enabled: root.editing
+    // Hidden in flight: a disabled MouseArea still sets its cursor (owner 2026-12-15: «мишка міняє скін»).
+    visible: root.editing
     hoverEnabled: true
     cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
     property real offsetX: 0
@@ -1009,16 +1022,15 @@ Item {
   property real movingY: 0
   readonly property real span: 100  // degrees across the tape
   readonly property real ppd: width / span
-  readonly property bool hasHeading: telemetry.connected === true && (telemetry.freshness || {}).heading !== false
-    && telemetry.heading !== null && telemetry.heading !== undefined && telemetry.heading !== "" && isFinite(Number(telemetry.heading))
-  readonly property string reason: !hasHeading ? (telemetry.connected === true ? "немає напрямку з польотника" : "немає даних з польотника") : root.compassReason
+  readonly property bool hasHeading: isFinite(root.droneHeading)
+  readonly property string reason: !hasHeading ? (telemetry.connected === true ? "немає напрямку" : "немає даних з польотника") : root.compassReason
   // Grey only without a heading: no position hides the marks, the tape itself is still right.
   readonly property bool grey: !hasHeading
   readonly property color ink: grey ? "#a9b4bf" : root.textColor
   // The heading followed by the shortest way round, eased over one telemetry step.
   property real shown: 0
   property bool started: false
-  readonly property real target: Number(telemetry.heading)
+  readonly property real target: root.droneHeading
   onTargetChanged: {
    if (!hasHeading || !isFinite(target)) return
    if (!started) { started = true; shownAnim.enabled = false; shown = target; shownAnim.enabled = true; return }
@@ -1165,7 +1177,7 @@ Item {
    width: Math.min(implicitWidth, Math.max(0, (compass.width - compassBox.width) / 2 - 4 * compass.k))
    elide: Text.ElideRight
    y: (compass.boxHeight - height) / 2
-   color: !compass.hasHeading ? root.warning : (root.compassNote === "позиція: Starlink" ? root.textColor : "#a9b4bf")
+   color: !compass.hasHeading ? root.warning : (root.compassNote.indexOf("Starlink") >= 0 ? root.textColor : "#a9b4bf")
    style: Text.Outline; styleColor: "#cc000000"
    font.pixelSize: 10 * compass.k; font.bold: true
   }
@@ -1232,6 +1244,7 @@ Item {
    id: compassMouse
    anchors.fill: parent
    enabled: root.editing
+   visible: root.editing  // in flight the compass leaves the cursor alone
    hoverEnabled: true
    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
    property real offsetX: 0

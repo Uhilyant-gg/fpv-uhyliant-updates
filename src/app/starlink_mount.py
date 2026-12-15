@@ -108,6 +108,49 @@ def preferred_source(status: dict, learned: str | None) -> str | None:
     return None
 
 
+FLAT_TILT_DEG = 10.0  # a dish this close to flat points nearly straight up: its azimuth then says nothing
+STEEP_ELEVATION_DEG = 80.0
+
+
+def boresight_usable(status: dict) -> bool:
+    """The azimuth the dish points at is a real direction: it gives one and is not lying (nearly) flat."""
+    if status.get(SOURCE_FIELDS['boresight']) is None:
+        return False
+    for field, limit, flat_below in (('tiltDeg', FLAT_TILT_DEG, True), ('elevationDeg', STEEP_ELEVATION_DEG, False)):
+        try:
+            value = float(status.get(field))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and (value < limit if flat_below else value >= limit):
+            return False
+    return True
+
+
+def heading_source(status: dict, saved: dict) -> str | None:
+    """Which dish reading the drone's heading comes from (owner, 2026-12-15: «азимут компасу не відповідає
+    азимуту старлінка»).
+
+    A typed angle was measured against the azimuth the Starlink app shows (where the dish points), so it turns
+    that reading while the dish gives a real one; an angle found in flight turns the reading it was found with.
+    """
+    if saved.get('manual') is not None and boresight_usable(status):
+        return 'boresight'
+    source = preferred_source(status, saved.get('autoSource'))
+    if source == 'boresight' and not boresight_usable(status):
+        return None
+    return source
+
+
+def drone_heading_from_dish(status: dict, saved: dict) -> float | None:
+    """The drone's nose from the dish: its heading less the mount angle (both clockwise from north), [0, 360);
+    None while the angle or a usable reading is missing."""
+    angle = saved.get('manual') if saved.get('manual') is not None else saved.get('auto')
+    source = heading_source(status, saved)
+    if angle is None or source is None:
+        return None
+    return (dish_headings(status)[source] - angle) % 360
+
+
 def gps_course(tel: dict) -> float | None:
     """The direction of travel from GPS speed alone (never the flight controller's heading); None when slow."""
     try:

@@ -333,7 +333,9 @@ class MspRuntime(QObject):
             flags = struct.unpack_from('<I', payload, 6)[0]
             # sensors: ACC, BARO, MAG, GPS (bit 3), … — the same order in Betaflight and INAV.
             sensors = struct.unpack_from('<H', payload, 4)[0]
-            self._set({'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08)})
+            self._set(
+                {'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)}
+            )
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})

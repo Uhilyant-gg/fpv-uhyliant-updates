@@ -26,6 +26,9 @@ NORMALIZED_FIELDS = (
     # Whether the flight controller has a GPS at all (its own sensor list), None unknown: gps_source.py tells a drone
     # without GPS from one waiting for a fix.
     "gpsPresent",
+    # Whether it has a compass (magnetometer), None unknown: without one and without GPS its heading is only the
+    # gyro turned from where it was switched on (osd_compass.compass_heading).
+    "magPresent",
     "satellites",
     "hdop",
     "altitude",

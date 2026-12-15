@@ -44,15 +44,16 @@ Item {
  readonly property bool hasHome: telemetryHome || (trackKnown && flightTrack.hasHome)
  readonly property var home: telemetryHome ? QtPositioning.coordinate(Number(telemetry.homeLatitude), Number(telemetry.homeLongitude))
                            : (hasHome ? QtPositioning.coordinate(flightTrack.homeLatitude, flightTrack.homeLongitude) : QtPositioning.coordinate())
- // Without the flight controller's heading: the dish's azimuth less its angle to the nose, once known.
- readonly property real dishHeading: (typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.droneHeading !== undefined) ? starlinkDish.droneHeading : -1
- readonly property bool fcHeading: fcHasDrone && isFinite(Number(telemetry.heading)) && telemetry.heading !== null
- // The flight controller's heading only once it matches the GPS direction of travel (a drone without a
- // compass may report a wrong one); else the dish's; the flight controller's unchecked one is the last resort.
- readonly property int fcTrusted: trackKnown && flightTrack.fcHeadingTrusted !== undefined ? flightTrack.fcHeadingTrusted : -1
- readonly property real heading: fcHeading && fcTrusted === 1 ? Number(telemetry.heading)
-                                : (dishHeading >= 0 ? dishHeading
-                                : (fcHeading ? Number(telemetry.heading) : (lastKnown ? flightTrack.heading : 0)))
+ // One heading for everything that turns with the drone (osdCompass.headingSource, osd_compass.compass_heading; owner
+ // 2026-12-15): the controller's with a compass or proven by GPS travel, else the drone's dish less its mount angle,
+ // else the controller's with a GPS fix, else none (a ring instead of an arrow). «fc» follows the controller's own value.
+ readonly property bool compassKnown: typeof osdCompass !== "undefined" && osdCompass !== null
+ readonly property string headingSource: compassKnown ? osdCompass.headingSource : ""
+ readonly property bool fcHeadingFresh: isFinite(Number(telemetry.heading)) && telemetry.heading !== null && telemetry.heading !== undefined
+ readonly property bool hasHeading: lastKnown || (headingSource === "fc" && fcHeadingFresh) || (headingSource === "starlink" && osdCompass.heading >= 0)
+ readonly property real heading: lastKnown ? flightTrack.heading
+                                : (headingSource === "fc" && fcHeadingFresh ? Number(telemetry.heading)
+                                : (headingSource === "starlink" && osdCompass.heading >= 0 ? osdCompass.heading : 0))
  // The trail always reaches the arrow: the station's points (one line, added to point by point: rebuilding
  // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
  property int drawnCount: 0
@@ -325,7 +326,7 @@ Item {
    anchorPoint.y: arrow.pivotY
    sourceItem: Canvas {
     id: arrow
-    property bool round: root.fromStarlink && root.dishHeading < 0
+    property bool round: !root.hasHeading
     property bool lost: root.lastKnown
     readonly property real pivotY: round ? 15 : 21
     onRoundChanged: requestPaint()
@@ -337,7 +338,7 @@ Item {
      var ctx = getContext("2d")
      ctx.reset()
      ctx.beginPath()
-     // From Starlink there is no heading: a ring instead of an arrow.
+     // No real heading: a ring instead of an arrow.
      if (round) ctx.arc(15, 15, 10, 0, Math.PI * 2)
      else { ctx.moveTo(15, 2); ctx.lineTo(27, 27); ctx.lineTo(15, 21); ctx.lineTo(3, 27); ctx.closePath() }
      ctx.fillStyle = lost ? "#9aa4ae" : "#ffb84d"; ctx.fill()
