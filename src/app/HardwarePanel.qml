@@ -5,8 +5,8 @@ import QtQuick.Layouts
 // The hardware only (owner, 2026-12-02; the network and the link are in «Зв’язок»): the camera, the
 // drone, the station, one line each, what does not work first in its group, in plain words.
 // Values come from live data only; what is not known is said so, never guessed.
-// Redesign (owner 2026-12-10, «так» to all 7 points): the main thing in one line on top; three folded groups (Камера /
-// Дрон / ПК), a group with a problem unfolds by itself; technical lines under «Подробиці» unless they fail; the station's
+// Redesign (owner 2026-12-10, «так» to all 7 points): the main thing in one line on top; three groups (Камера /
+// Дрон / ПК), problems first in each; NOTHING folds (owner 2026-12-12: every line shown, no ▾, no «Подробиці»); the station's
 // own fixes («✓ виправлено: …», hardware_autofix); «Готовність до зльоту» from arm_block (one truth); sparklines with an
 // early warning by trend (hardware_trends); a plain-words hint on every line.
 // State only, no action buttons (owner, 2026-12-05 «менше кнопок»): checking, preparing, restarting the camera
@@ -34,7 +34,7 @@ Item {
  readonly property var link: (connectionsRuntime.statuses[deviceId] || {})[kind] || ({})
  readonly property var facts: connectionsRuntime.cameraFacts[deviceId] || ({})
 
- // «Пульт» unfolded: the radio's channels are read only while it is open (as in the «Пульт» window).
+ // «Пульт»'s channels and switches: read only while this window is shown (as in the «Пульт» window).
  readonly property bool hasActions: typeof controllerActions !== "undefined" && controllerActions !== null
  property bool controllerWatched: false
  function watchController(on) {
@@ -42,6 +42,8 @@ Item {
   controllerWatched = on
   controllerActions.setWatching(on)
  }
+ onVisibleChanged: watchController(visible)
+ Component.onCompleted: watchController(visible)
  Component.onDestruction: watchController(false)
  function controllerInfo() {
   if (!hasActions) return ["немає даних"]
@@ -163,27 +165,21 @@ Item {
  readonly property var topLine: check.top(root.armReason, root.trendWarning)
  function levelColor(lv) { return lv === "problem" || lv === "bad" ? red : (lv === "attention" || lv === "warn" ? amber : (lv === "ready" || lv === "ok" ? green : grey)) }
  function tintOf(lv) { return lv === "problem" ? theme.badTint : (lv === "attention" ? theme.warnTint : (lv === "ready" ? theme.okTint : theme.unknownTint)) }
- // An early warning by trend makes a fine group amber (and unfolds it): «батарея сідає», «камера гріється».
+ // An early warning by trend makes a fine group amber: «батарея сідає», «камера гріється».
  function withTrend(sum, warning) {
   if (sum.problem || !warning || check.setup) return sum
   return {level: "warn", brief: warning.split(":")[0], problem: true}
  }
  function tick(lv) { return lv === "ok" ? "✓" : (lv === "bad" ? "✗" : (lv === "warn" ? "!" : "—")) }
 
- // One group (owner 2026-12-10, point 2): one line of state + a coloured dot; a group with a problem unfolds by itself,
- // a click unfolds any. Its technical lines stay under «Подробиці» unless they fail (point 3).
+ // One group (owner 2026-12-10, point 2): a header with a coloured dot and one line of state, its lines always shown
+ // under it (owner 2026-12-12: nothing folds).
  component Group: ColumnLayout {
   id: group
   property string name: ""
   property var summary: ({level: "ok", brief: "", problem: false})
   property string hint: ""
-  property bool hasDetails: false
-  // undefined = by itself (open only with a problem); a click decides until the problem state changes.
-  property var userOpen: undefined
   readonly property bool problem: summary.problem === true
-  onProblemChanged: userOpen = undefined
-  readonly property bool open: userOpen === undefined || userOpen === null ? problem : userOpen === true
-  property alias details: grid.details
   default property alias lines: grid.data
   Layout.fillWidth: true
   spacing: 4
@@ -193,7 +189,7 @@ Item {
    Layout.topMargin: 4
    implicitHeight: Math.max(theme.target - 8, headRow.implicitHeight + 12)
    radius: 6
-   color: headHover.hovered ? theme.hover : theme.surface2
+   color: theme.surface2
    RowLayout {
     id: headRow
     anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
@@ -201,37 +197,26 @@ Item {
     Rectangle { width: 12; height: 12; radius: 6; color: root.levelColor(group.summary.level) }
     Text { text: group.name; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.preferredWidth: 90 }
     Text { objectName: "hardwareGroupBrief_" + group.name; text: group.summary.brief || ""; color: group.problem ? root.levelColor(group.summary.level) : root.sub; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
-    Text { text: group.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 14 }
    }
    HoverHandler { id: headHover }
    ToolTip { visible: headHover.hovered && group.hint !== ""; text: group.hint; delay: 700; timeout: 10000 }
-   TapHandler { onTapped: group.userOpen = !group.open }
   }
+  // One line per row: every Line_ of a group has its own `order` (two on one row were drawn over each other:
+  // «Керування пультом» and «Starlink», owner 2026-12-12).
   GridLayout {
    id: grid
-   property bool details: false
-   visible: group.open
    Layout.fillWidth: true; Layout.leftMargin: 8
    columns: 1; rowSpacing: 6
   }
-  Text {
-   objectName: "hardwareDetails_" + group.name
-   visible: group.open && group.hasDetails
-   text: grid.details ? "Подробиці ▾" : "Подробиці ▸"
-   color: theme.accent; font.pixelSize: 12
-   Layout.leftMargin: 8
-   TapHandler { onTapped: grid.details = !grid.details }
-   HoverHandler { id: detailsHover }
-   ToolTip { visible: detailsHover.hovered; text: "Технічні рядки: прошивка, агент, підготовка, порт польотника. Якщо з ними щось не так, станція сама піднімає їх угору."; delay: 700; timeout: 10000 }
-  }
  }
- // A line: problems first in their group; a technical line shows only under «Подробиці» or when it fails.
+ // A line: problems first in their group; its explanation in the hover hint, and under it while it is amber/red.
  component Line_: CompactLine {
   property int order: 0
-  property bool technical: false
   property bool show: true
-  visible: show && (!technical || root.bad(dot) || (parent !== null && parent.details === true))
-  Layout.row: (root.bad(dot) ? 0 : (technical ? 200 : 100)) + order
+  visible: show
+  folds: false
+  detailShown: root.bad(dot)
+  Layout.row: (root.bad(dot) ? 0 : 100) + order
   titleWidth: 120
  }
 
@@ -306,11 +291,11 @@ Item {
    HoverHandler { id: fixHover }
    ToolTip { visible: fixHover.hovered; text: "Станція сама перезапускає агента камери, повторює підготовку й перечитує, який польотник знайшла камера. Ніколи — коли дрон заармлено, і ніколи не перезавантажує камеру."; delay: 700; timeout: 10000 }
   }
-  // «Готовність до зльоту» (point 5): the same facts as «ARM заборонено» (arm_block.checklist): one line, a click unfolds.
+  // «Готовність до зльоту» (point 5): the same facts as «ARM заборонено» (arm_block.checklist): one line of ticks, and
+  // under it what is not fine (nothing folds, owner 2026-12-12).
   ColumnLayout {
    id: ready
    objectName: "hardwareReadiness"
-   property bool open: false
    // The ticks in one text (also what a test reads): «✓ Відео  ✗ Батарея …».
    readonly property string ticks: root.readiness.map(function(i) { return root.tick(i.level) + " " + i.label }).join("  ")
    visible: root.readiness.length > 0
@@ -329,10 +314,10 @@ Item {
      }
     }
     Item { Layout.fillWidth: true }
-    Text { text: ready.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
    }
    Repeater {
-    model: ready.open ? root.readiness : []
+    objectName: "hardwareReadinessList"
+    model: root.readiness.filter(function(i) { return i.level !== "ok" })
     RowLayout {
      required property var modelData
      objectName: "hardwareReadinessItem_" + modelData.key
@@ -345,13 +330,11 @@ Item {
    }
    HoverHandler { id: readyHover }
    ToolTip { visible: readyHover.hovered; text: "Короткий список перед зльотом. Червоне тут — те саме, через що станція забороняє ARM; жовте лише попереджає."; delay: 700; timeout: 10000 }
-   TapHandler { onTapped: ready.open = !ready.open }
   }
 
   Group {
    name: "Камера"
    summary: root.withTrend(check.group(check.cameraLines), root.trends !== null ? root.trends.tempWarning : "")
-   hasDetails: true
    hint: "Камера на дроні: відео, температура, звук і наші програми на ній."
    Line_ {
     id: camLine
@@ -432,7 +415,6 @@ Item {
    Line_ {
     id: softwareLine
     order: 23
-    technical: true
     objectName: "hardwareCameraSoftware"
     readonly property string firmware: [root.facts.firmware, root.facts.variant === "uhyliant" ? "" : root.facts.variant, root.facts.version].filter(function(p) { return p }).join(" ")
     title: "ПЗ камери"
@@ -447,7 +429,6 @@ Item {
    Line_ {
     id: agentLine
     order: 24
-    technical: true
     objectName: "hardwareCameraAgent"
     readonly property string state: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
     show: state !== ""
@@ -461,7 +442,6 @@ Item {
    Line_ {
     objectName: "hardwareCameraPrepare"
     order: 25
-    technical: true
     readonly property bool known: typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
     readonly property var p: known ? (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId)) : ({})
     readonly property string busyText: known ? (cameraPrepare.states, cameraPrepare.stateText(root.deviceId)) : ""
@@ -483,12 +463,10 @@ Item {
   Group {
    name: "Дрон"
    summary: root.withTrend(check.group(check.droneLines), root.trends !== null ? root.trends.cellWarning : "")
-   hasDetails: true
    hint: "Польотник дрона: його дані, батарея й GPS."
    Line_ {
     id: fcLinkLine
-    order: 0
-    technical: true
+    order: 10
     objectName: "hardwareFcLink"
     title: "Порт польотника"
     hint: "Через який порт камери станція чує польотник. Камера шукає його сама під час увімкнення."
@@ -506,20 +484,9 @@ Item {
      }
     ]
    }
-   // The controls over IP (owner 2026-12-10): no switch, they come on by themselves — here their state or why not.
-   Line_ {
-    order: 4
-    objectName: "hardwareIpControl"
-    readonly property var st: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.state : ({})
-    show: typeof cameraAgent !== "undefined" && cameraAgent !== null && !check.setup
-    title: "Керування пультом"
-    hint: "Канали пульта через станцію й камеру в польотник. Вмикається само, коли пульт (наш скрипт), камера й польотник на місці, а дрон точно на землі."
-    value: st.text || "—"
-    dot: root.levelColor(st.level === "unknown" ? "" : (st.level || ""))
-   }
    Line_ {
     id: fcLine
-    order: 1
+    order: 0
     objectName: "hardwareFlightController"
     title: "Польотник"
     hint: "Чи приходять дані від польотника (батарея, GPS, висота). Без них камера летить, але без телеметрії."
@@ -529,7 +496,7 @@ Item {
    }
    Line_ {
     id: powerLine
-    order: 2
+    order: 1
     objectName: "hardwarePower"
     show: root.fcLive
     title: "Живлення"
@@ -553,7 +520,7 @@ Item {
    }
    Line_ {
     id: gpsLine
-    order: 3
+    order: 2
     objectName: "hardwareGps"
     show: root.fcLive
     title: "GPS дрона"
@@ -571,7 +538,7 @@ Item {
    }
    // The dish's health and power (owner 2026-12-11, proposal 10): its self-test, watts, heat, a speed limit.
    Line_ {
-    order: 4
+    order: 3
     objectName: "hardwareStarlinkHealth"
     readonly property var dish: typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.details || ({})) : ({})
     readonly property var st: dish.side === "ground" ? ((starlinkDish.ground || {}).status || ({})) : (dish.side === "drone" ? (starlinkDish.status || ({})) : ({}))
@@ -592,19 +559,18 @@ Item {
   Group {
    name: "ПК"
    summary: check.group(check.pcLines)
-   hint: "Цей комп’ютер: пульт, запис польоту і чи не засне Windows."
+   hint: "Цей комп’ютер: пульт і керування дроном через станцію, запис польоту і чи не засне Windows."
    Line_ {
     id: controllerLine
     order: 0
     objectName: "hardwareController"
     title: "Пульт"
     hint: "Пульт, підключений до цього ПК: як станція його бачить і які перемикачі призначено."
-    // «Тести 2.0.50» test 1 (owner chose «А»): the ▸ and «Налаштувати» did the same; now «Налаштувати» opens the
-    // window and the ▸ (or a click on the line) unfolds how the radio is connected, its channels and switches.
-    foldable: true
-    onExpandedChanged: root.watchController(expanded)
-    value: controllerRuntime.summary || "немає даних"
-    dot: root.dotOf(check.controller)
+    // «Налаштувати» opens the window; how the radio is connected, its channels and switches are shown under the
+    // line (owner 2026-12-12: nothing folds). No radio = amber: the station only watches (check.radio).
+    value: check.radioMissing ? "⚠ Пульт не підключено: станція не керує дроном, лише дивиться" : (controllerRuntime.summary || "немає даних")
+    detail: check.radioMissing ? controllerRuntime.summary : ""
+    dot: root.dotOf(check.radio)
     // The ▸ alone was not noticed (owner, «Тести 2.0.49» test 2): a visible button, only in this line.
     beforeArrow: Button {
      objectName: "hardwareControllerSetup"
@@ -614,14 +580,26 @@ Item {
     }
     below: Text {
      objectName: "hardwareControllerInfo"
-     visible: controllerLine.expanded
+     visible: !check.radioMissing
      text: root.controllerInfo().join("\n")
      color: root.sub; font.pixelSize: 12; lineHeight: 1.2; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
+   // The controls over IP (owner 2026-12-10): no switch, they come on by themselves — here their state or why not.
+   // Beside «Пульт» in «ПК» (owner 2026-12-12): it is about this PC's radio.
+   Line_ {
+    order: 1
+    objectName: "hardwareIpControl"
+    readonly property var st: typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.state : ({})
+    show: typeof cameraAgent !== "undefined" && cameraAgent !== null && !check.setup
+    title: "Керування пультом"
+    hint: "Канали пульта через станцію й камеру в польотник. Вмикається само, коли пульт (наш скрипт), камера й польотник на місці, а дрон точно на землі."
+    value: st.text || "—"
+    dot: root.levelColor(st.level === "unknown" ? "" : (st.level || ""))
+   }
    Line_ {
     id: recLine
-    order: 1
+    order: 2
     objectName: "hardwareRecording"
     title: "Запис на ПК"
     hint: "Чи пишеться відео польоту на цей ПК і скільки місця лишилось."
@@ -629,7 +607,7 @@ Item {
     dot: root.dotOf(check.recording)
    }
    Line_ {
-    order: 2
+    order: 3
     objectName: "hardwarePc"
     show: typeof pcPower !== "undefined" && pcPower !== null
     title: "ПК"

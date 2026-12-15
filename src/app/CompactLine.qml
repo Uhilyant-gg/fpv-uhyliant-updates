@@ -26,6 +26,10 @@ ColumnLayout {
  property alias below: under.data
  // A plain-words hint on hover (owner 2026-12-10, «Обладнання» point 7): what this line means.
  property string hint: ""
+ // No folding (owner 2026-12-12, «Обладнання»: nothing folds): the explanation is in the hover hint and shows under
+ // the line by itself only while `detailShown` (the panel: while the line is amber/red).
+ property bool folds: true
+ property bool detailShown: false
  Layout.fillWidth: true
  spacing: 2
  RowLayout {
@@ -36,12 +40,12 @@ ColumnLayout {
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
   Row { id: lead; spacing: 4; visible: children.length > 0; Layout.alignment: Qt.AlignVCenter }
-  Text { text: line.opens ? "▸" : (line.detail === "" && !line.foldable ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
+  Text { text: line.opens ? "▸" : (!line.folds || (line.detail === "" && !line.foldable) ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }
- Text { objectName: "compactLineDetail"; visible: line.expanded && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
+ Text { objectName: "compactLineDetail"; visible: (line.folds ? line.expanded : line.detailShown) && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
  HoverHandler { id: hintHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
- ToolTip { objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.hint; delay: 700; timeout: 10000 }
- TapHandler { enabled: line.opens || line.foldable || line.detail !== ""; onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
+ ToolTip { objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.folds || line.detail === "" || line.detailShown ? line.hint : line.hint + "\n\n" + line.detail; delay: 700; timeout: 10000 }
+ TapHandler { enabled: line.opens || (line.folds && (line.foldable || line.detail !== "")); onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
 }

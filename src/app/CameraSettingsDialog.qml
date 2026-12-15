@@ -67,17 +67,22 @@ Popup {
  function linkLine(kind) {
   var link = links[kind] || {}
   var name = ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind]
+  // Plain words only (owner 2026-12-12: a raw «2a0d:…» meant nothing): the address is in the hover hint (linkTip).
   if (kind === "static") {
    // station_reach: the router's port, the camera's test packet, or why it cannot work on this network.
-   if (link.ok) return name + ": " + link.address + " ✓" + (link.detail ? " · " + link.detail : "")
+   if (link.ok) return name + ": працює ✓" + (link.detail ? " · " + link.detail : "")
    if (link.blocked) return name + ": ✗ " + (link.text || link.reason)
    if (link.state === "unconfigured" && !link.text) return name + ": станція визначить адресу ПК, коли виберете"
-   return name + ": " + (link.address ? link.address + " · " : "") + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
+   return name + ": " + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
   }
-  if (link.ok) return name + ": " + link.address + " ✓"
-  if (link.state === "checking") return name + ": " + (link.address || "—") + " · перевіряю…"
+  if (link.ok) return name + ": працює ✓"
+  if (link.state === "checking") return name + ": перевіряю…"
   if (kind === "starlink" && !link.address) return name + ": немає (" + (link.reason || "у камери немає IPv6") + ")"
-  return name + ": " + (link.address ? link.address + " " : "") + "✗ " + (link.reason || "не відповідає")
+  return name + ": ✗ " + (link.reason || "не відповідає")
+ }
+ function linkTip(kind) {
+  var a = (links[kind] || {}).address || ""
+  return a ? (kind === "static" ? "Біла адреса ПК і порт: " : "Адреса камери: ") + a : ""
  }
  property color fg: theme.text
  property color sub: theme.textDim
@@ -293,6 +298,7 @@ Popup {
      objectName: "cameraLink-" + modelData
      readonly property var link: root.links[modelData] || ({})
      text: root.linkLine(modelData)
+     HoverHint { text: root.linkTip(modelData); delay: 600 }
      color: link.ok || (modelData === "static" && link.level === "ok") ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
      font.pixelSize: 13
      wrapMode: Text.WordWrap
@@ -302,6 +308,7 @@ Popup {
    Text {
     objectName: "cameraVideoNow"
     text: "Відео зараз іде: " + (root.links.video || "—")
+    HoverHint { text: root.links.videoWhere ? "Камера шле відео на " + root.links.videoWhere : ""; delay: 600 }
     color: root.fg
     font.pixelSize: 13
     wrapMode: Text.WordWrap

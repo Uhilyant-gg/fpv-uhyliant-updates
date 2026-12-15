@@ -190,7 +190,17 @@ QtObject {
    value: value(pcLink, delayMs > 0 ? "≈ " + delayMs + " мс до екрана" : "працює")}
  ]
 
- function row(k, v) { return {k: k, v: String(v)} }
+ function row(k, v, tip) { return {k: k, v: String(v), tip: tip || ""} }
+ // «IPv6 камери» / «IPv6 ПК» in plain words (owner 2026-12-12); the addresses only in the hover hint.
+ function ipv6Rows() {
+  if (!ipv6.text) return []
+  if (ipv6.state === "unknown" || ipv6.pc === undefined) return [row("IPv6", ipv6.text)]
+  var cam = ipv6.cameraKnown === false ? "ще не перевірено"
+    : (ipv6.camera ? "є" + (ipv6.pc ? " · прямий шлях " + (ipv6.direct ? "працює" : "закритий (роутер або оператор)") : "") : "немає")
+  var pc = ipv6.pc ? (ipv6.internet ? "є" : "є, але інтернету через нього немає") : "немає"
+  return [row("IPv6 камери", cam, ipv6.camera ? "Адреса камери: " + ipv6.camera : ""),
+          row("IPv6 ПК", pc, ipv6.pc ? "Адреса цього ПК: " + ipv6.pc : "")]
+ }
  function numbersFor(key) {
   var out = []
   if (key === "drone") {
@@ -222,7 +232,7 @@ QtObject {
    if (relayText !== "") out.push(row("Ретранслятор", relayText.replace("через ", "")))
    // The group's hub (the group server) works or does not answer.
    if (groupKnown && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
-   if (ipv6.text) out.push(row("IPv6", ipv6.text))
+   out = out.concat(ipv6Rows())
   } else if (key === "internet" || (key === "pc" && lan)) {
    if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))
    for (var i = 0; i < dns.length; i++)

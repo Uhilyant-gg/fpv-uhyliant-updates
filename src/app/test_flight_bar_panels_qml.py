@@ -41,7 +41,7 @@ Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVari
 Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str})
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
            {'toggle': ((), None, lambda self: None)})
-Ctl = make('Ctl', {'health': str, 'summary': str})
+Ctl = make('Ctl', {'health': str, 'summary': str, 'absent': bool})
 Audio = make('Audio', {'state': str, 'text': str, 'available': bool, 'playing': bool, 'muted': bool, 'volume': int,
                        'level': float}, {'toggleMute': ((), None, lambda self: None)})
 watching = []
@@ -98,12 +98,14 @@ props = dict(
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
                                    cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
                                    types=types,
-                                   ipv6={'c1': {'state': 'attention', 'text': 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)'}}),
+                                   ipv6={'c1': {'state': 'attention', 'text': 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)',
+                                                 'pc': '2a0d:3341:aa::1', 'internet': True, 'camera': '2a0d:3341:bb::ee0d',
+                                                 'cameraKnown': True, 'direct': False}}),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
-    controllerRuntime=Ctl(health='ready', summary='Пульт готовий'),
+    controllerRuntime=Ctl(health='ready', summary='Пульт готовий', absent=False),
     controllerActions=Actions(via='script', channels=[1500] * 16,
                               actions=[{'name': 'Запис', 'assigned': True, 'channel': 7},
                                        {'name': 'Зум основного відео', 'assigned': False, 'channel': -1}]),
@@ -509,17 +511,14 @@ setup_btn = child(hw, 'hardwareControllerSetup')
 assert setup_btn.property('text') == 'Налаштувати'
 setup_btn.clicked.emit()
 assert opened == [1]
-# «Тести 2.0.50» test 1 (owner chose «А»): the ▸ unfolds how the radio is connected, its channels and switches.
+# Nothing folds (owner 2026-12-12): how the radio is connected, its channels and switches show under the line; the
+# channels are read while the window is shown.
 info = child(hw, 'hardwareControllerInfo')
-assert not line.property('opens') and line.property('foldable') and not info.property('visible')
-line.setProperty('expanded', True)
-app.processEvents()
-assert info.property('visible') and watching == [True], watching
+assert not line.property('opens') and not line.property('foldable') and info.property('visible')
+assert watching == [True], watching
 assert info.property('text').split('\n') == ['Підключення: наш скрипт uhpult (USB Serial), станція бачить усі канали',
                                              'Каналів: 16', 'Перемикачі: Запис — канал 8'], info.property('text')
-line.setProperty('expanded', False)
-app.processEvents()
-assert not info.property('visible') and watching == [True, False] and opened == [1], 'folds; never opens the window'
+assert opened == [1], 'never opens the window'
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
@@ -539,7 +538,10 @@ assert 'ZeroTier' not in nums, 'no ZeroTier (removed 2026-12-08)'
 # «Захист від втрат» (owner, 2026-12-05): only shows what the station decided and what was rebuilt.
 assert nums['Захист від втрат'] == 'Авто · запас 12 % бітрейту · відновлено 37 пак.', nums
 # «IPv6» (owner, 2026-12-05): only shows; asked when the window opens.
-assert nums['IPv6'] == 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)' and ipv6_asked and ipv6_asked[0] == 'c1'
+# Plain words, the addresses only on hover (owner 2026-12-12).
+assert nums['IPv6 камери'] == 'є · прямий шлях закритий (роутер або оператор)' and nums['IPv6 ПК'] == 'є', nums
+assert not any('2a0d' in v for v in nums.values()), nums
+assert ipv6_asked and ipv6_asked[0] == 'c1'
 # No lines with buttons for what the station does by itself (owner, 2026-12-05).
 for gone in ('connectionVideoDelay', 'connectionDnsPing', 'connectionDnsPingRun', 'connectionFix', 'connectionReportFix', 'connectionNetworkFix'):
     assert cp.findChild(QObject, gone) is None, gone
@@ -578,7 +580,7 @@ def tree_texts(item):
     for c in item.childItems():
         out += tree_texts(c)
     return out
-assert '2001:db8::10 (з камери)' in tree_texts(sl), 'the dish address is a row in the facts'
+assert not [t for t in tree_texts(sl) if '2001:db8' in str(t)], 'no raw address in Starlink: it is in «Зв’язок» → «IPv6 камери» (2026-12-12)'
 assert child(sl, 'starlinkDishState').property('text') == 'на зв’язку · затримка до мережі Starlink 42 мс · втрати 0,5%'
 assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: антена перегріта, швидкість знижена'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
@@ -616,11 +618,15 @@ def header_stays(panel, scroll_name, close_name):
     assert flick.property('contentY') > 10, scroll_name
     close = child(panel, close_name)
     top = close.mapToItem(panel, QPointF(0, 0)).y()
-    assert 0 <= top and top + close.property('height') <= panel.property('height'), (close_name, top)
+    assert 0 <= top and top + close.property('height') <= panel.property('height'), (close_name, top, panel.property('height'), close.property('height'), bottom)
     assert close.property('visible'), close_name
 for panel, scroll_name, close_name in ((hw, 'hardwareScroll', 'closeHardware'), (cp, 'connectionScroll', 'closeConnection'),
                                        (sl, 'starlinkScroll', 'closeStarlink')):
     header_stays(panel, scroll_name, close_name)
+# «Обладнання» hidden: the radio's channels are no longer read for it.
+hw.setProperty('visible', False)
+app.processEvents()
+assert watching[-1] is False, watching
 print('ok')
 """
 
