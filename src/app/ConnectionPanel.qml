@@ -14,6 +14,7 @@ Item {
  signal measureDelay()
  signal openUdpGuide()
  signal openPreflight()
+ signal openHardware()
  readonly property var advice: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.advice || []) : []
  property var history: ({})
  property string linkLabel: ""
@@ -21,6 +22,8 @@ Item {
  property string lastCause: ""
  property var outageList: []  // this flight's outages: {time, seconds, side, cause}
  property bool starlink: false
+ // In flight (the drone is armed) the «Перед польотом» link is gone: it is for the ground only (owner 2026-12-15).
+ readonly property bool inFlight: typeof telemetryRuntime !== "undefined" && telemetryRuntime !== null && (telemetryRuntime.fields || ({})).armed === true
  // How the main video comes: "udp", "tcp" (the spare way when UDP does not get through) or "" (owner, 2026-12-04).
  property string transport: ""
  // The link unfolded under the chain ("" = none).
@@ -246,13 +249,23 @@ Item {
      }
      Button {
       objectName: "connectionPreflight"
-      visible: !check.setup
+      visible: !check.setup && !root.inFlight
       text: "Перед польотом: що перевірити ›"
       flat: true; font.pixelSize: 14
       // Never wider than the card: on Windows fonts the line is wider than in the narrow window (2.1.26 release run).
       Layout.fillWidth: true; Layout.minimumWidth: 0
       contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
       onClicked: root.openPreflight()
+     }
+     // Another area's problem: one small link line, never the verdict or its colour.
+     Button {
+      objectName: "connectionOtherArea"
+      visible: !!check.otherArea.text
+      text: (check.otherArea.text || "") + " → Обладнання ›"
+      flat: true; font.pixelSize: 14
+      Layout.fillWidth: true; Layout.minimumWidth: 0
+      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
+      onClicked: root.openHardware()
      }
      Button {
       objectName: "connectionAdviceAuto"

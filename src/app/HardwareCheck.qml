@@ -45,9 +45,11 @@ QtObject {
  readonly property var cameraHealth: {
   if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
+  if ((t === undefined || t === null) && health.cpuOverloaded) return line("warn", "камера перевантажена · можливі посмикування відео", "камера перевантажена", "Знизьте пресет відео або дайте камері охолонути.")
   if (t === undefined || t === null) return health.videoService ? line("ok") : line(setup ? "off" : "unknown", "стан камери ще не перевірено")
   if (t >= 90) return line("bad", "камера: перегрів " + deg(t))
   if (t >= 80) return line("warn", "камера гаряча " + deg(t), "", "Дайте камері охолонути: тінь, обдув, не тримайте дрон на сонці.")
+  if (health.cpuOverloaded) return line("warn", "камера перевантажена · можливі посмикування відео", "камера перевантажена", "Знизьте пресет відео або дайте камері охолонути.")
   return line("ok")
  }
  readonly property var usb: {
