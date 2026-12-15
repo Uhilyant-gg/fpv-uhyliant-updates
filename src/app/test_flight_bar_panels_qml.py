@@ -437,7 +437,7 @@ def _items(it):
     return out
 _advice = [i for i in _items(child(cp, 'connectionHeadline')) if i.objectName() == 'connectionAdviceLine']
 keep.append(_advice)
-assert len(_advice) == 1 and _advice[0].property('text').startswith('Порада: Втрачається 2,5%')
+assert len(_advice) == 1 and _advice[0].property('text').startswith('Знизьте пресет')
 assert child(cp, 'connectionAdviceAuto').property('visible'), 'the advice says «Авто»: the button is right there'
 # R2 idea 7: the lock beside the camera, open over Starlink.
 bar.setProperty('linkKind', 'cloud'); bar.setProperty('linkKindLabel', 'Через WireGuard')

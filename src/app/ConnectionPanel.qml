@@ -130,6 +130,7 @@ Item {
   var w = (videoPresets.label, videoPresets.busy, videoPresets.wantFor(0)) || ({})
   return w.fps ? Number(w.fps) : -1
  }
+ function shortAdvice(t) { var p = String(t).split(" → "); var r = p.length > 1 ? p.slice(1).join(" → ") : p[0]; return r.charAt(0).toUpperCase() + r.slice(1) }
  function levelTone(level) { return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.textDim)) }
  function levelTint(level) { return level === "bad" ? theme.badTint : (level === "warn" ? theme.warnTint : (level === "ok" ? theme.okTint : theme.unknownTint)) }
  function lowerFirst(t) {
@@ -195,7 +196,7 @@ Item {
   border.color: level === "" ? theme.line : root.levelTone(level)
   Text { objectName: "tileTitle"; text: tile.title; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
          anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8 }
-  Text { objectName: "tileValue"; text: tile.value; color: tile.level === "" ? theme.text : root.levelTone(tile.level); font.pixelSize: 26; font.bold: true; font.family: theme.mono
+  Text { objectName: "tileValue"; text: tile.value; color: tile.level === "" ? theme.text : root.levelTone(tile.level); font.pixelSize: 26; font.bold: true
          elide: Text.ElideRight; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8 }
  }
 
@@ -208,6 +209,7 @@ Item {
   Button {
    id: closeBtn; objectName: "closeConnection"; flat: true; text: "Закрити"; onClicked: root.closeRequested()
    contentItem: Text { text: closeBtn.text; color: theme.text; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   background: Rectangle { radius: 7; color: theme.surface2; border.color: theme.lineStrong }
   }
  }
  ScrollView {
@@ -242,22 +244,19 @@ Item {
       Text { objectName: "connectionVerdict"; text: root.verdictText; color: theme.text; font.pixelSize: 18; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
      Text { objectName: "connectionVerdictLine"; visible: text !== ""; text: root.verdictLine; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Text {
-      objectName: "connectionActions"
-      visible: check.actions.length > 0
-      text: "Станція: " + check.actions.join(" · ")
-      color: theme.textDim; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
-     }
      // The advice the station already makes (link_advice); the first line here, the rest under «Для діагностики».
      Repeater {
       model: root.advice.slice(0, 1).filter(function() { return !check.setup })
-      Text { objectName: "connectionAdviceLine"; text: "Порада: " + modelData; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
      Button {
       objectName: "connectionAdviceAuto"
       visible: root.adviceAuto
       text: "Увімкнути «Авто»"
       font.pixelSize: 14
+      Layout.preferredHeight: 34
+      contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+      background: Rectangle { radius: 7; color: theme.accent }
       onClicked: videoPresets.chooseFor(0, "1")
      }
      // What the station fixed by itself (link_autofix), the last three, newest first.
@@ -319,7 +318,7 @@ Item {
     Tile {
      objectName: "tileLoss"; title: "Втрати"
      value: root.lossNow >= 0 ? root.num(root.lossNow, 1) + " %" : "—"
-     level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 3 ? "warn" : "ok"))
+     level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 1.5 ? "warn" : "ok"))
     }
     Tile {
      objectName: "tileOutages"; title: "Обриви за політ"
@@ -412,20 +411,23 @@ Item {
       Button {
        objectName: "connectionUdpGuide"
        visible: root.openKey === "channel" && root.transport === "tcp"
-       height: 30; font.pixelSize: 14; flat: true; palette.buttonText: theme.text; text: "Як увімкнути UDP ›"
+       height: 30; font.pixelSize: 14; flat: true; contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+       text: "Як увімкнути UDP ›"
        onClicked: root.openUdpGuide()
       }
       Button {
        objectName: "connectionOpenStarlink"
        visible: root.openKey === "channel" && typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.available
-       height: 30; font.pixelSize: 14; flat: true; palette.buttonText: theme.text; text: "Антена Starlink ›"
+       height: 30; font.pixelSize: 14; flat: true; contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+       text: "Антена Starlink ›"
        onClicked: root.openStarlink()
        HoverHint { text: "Відкрити панель Starlink: усі дані антени й мапа неба." }
       }
       Button {
        objectName: "connectionMeasureDelay"
        visible: root.openKey === "pc"
-       height: 30; font.pixelSize: 14; flat: true; palette.buttonText: theme.text; text: "Виміряти точно ›"
+       height: 30; font.pixelSize: 14; flat: true; contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+       text: "Виміряти точно ›"
        onClicked: root.measureDelay()
        HoverHint { text: "Від об’єктива до екрана, разом з монітором: станція блимає квадратом, ви наводите на нього камеру, пів хвилини. Без цього станція показує оцінку." }
       }
@@ -441,7 +443,7 @@ Item {
     RowLayout {
      Layout.fillWidth: true
      Text { text: "Останні 5 хвилин"; color: theme.textDim; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
-     Text { objectName: "latencyNow"; text: root.delayNow >= 0 ? "зараз " + root.delayNow + " мс" : "зараз —"; color: root.delayNow < 0 ? theme.textDim : root.levelTone(root.delayNow > 300 ? "bad" : (root.delayNow > 150 ? "warn" : "ok")); font.pixelSize: 16; font.bold: true; font.family: theme.mono }
+     Text { objectName: "latencyNow"; text: root.delayNow >= 0 ? "зараз " + root.delayNow + " мс" : "зараз —"; color: root.delayNow < 0 ? theme.textDim : root.levelTone(root.delayNow > 300 ? "bad" : (root.delayNow > 150 ? "warn" : "ok")); font.pixelSize: 16; font.bold: true }
     }
     Rectangle {
      Layout.fillWidth: true
@@ -531,6 +533,12 @@ Item {
     visible: root.diagOpen
     Layout.fillWidth: true
     spacing: 10
+    Text {
+     objectName: "connectionActions"
+     visible: check.actions.length > 0
+     text: "Станція: " + check.actions.join(" · ")
+     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
     Text {
      objectName: "diagJitter"
      text: "Нерівність доставки: " + (root.hasStream ? Math.round(check.doctor.jitterMs || 0) + " мс" : "—")
