@@ -153,10 +153,10 @@ Item {
    Layout.fillWidth: true
    Layout.fillHeight: true
    clip: true
-   contentWidth: availableWidth
+   contentWidth: width - theme.scrollGutter
 
    ColumnLayout {
-    width: scroll.availableWidth - theme.scrollGutter
+    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
     spacing: 12
 
     // 1. The verdict (owner 2026-12-15): one line; when something is wrong — what to do.

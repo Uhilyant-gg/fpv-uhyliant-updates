@@ -23,8 +23,25 @@ Popup {
     // scrolls inside the panel.
     property real fitHeight: 0
     readonly property real maxHeight: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
-    height: fitHeight > 0 ? Math.min(maxHeight, Math.max(160, fitHeight)) : maxHeight
-    onAboutToShow: w.sideSheetOpened(sheet)
+    // The height follows fitHeight through the event loop, never in the same layout pass, and does not shrink by less than
+    // a line: the station hung on 2.1.26 (2026-12-15) when a sheet's height, its scroll bar and a wrapped text fed each
+    // other in a loop inside one layout pass (the GUI thread spun for minutes). A loop now costs at most one step.
+    property real heldHeight: 0
+    onFitHeightChanged: fitTimer.restart()
+    Timer {
+        id: fitTimer
+        interval: 60
+        onTriggered: {
+            var want = sheet.fitHeight;
+            if (want > sheet.heldHeight + 0.5 || want < sheet.heldHeight - 28)
+                sheet.heldHeight = want;
+        }
+    }
+    height: fitHeight > 0 ? Math.min(maxHeight, Math.max(160, heldHeight)) : maxHeight
+    onAboutToShow: {
+        heldHeight = fitHeight;
+        w.sideSheetOpened(sheet);
+    }
     onClosed: w.sideSheetClosed(sheet)
     background: Rectangle {
         color: fill

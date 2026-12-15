@@ -183,12 +183,12 @@ Item {
   objectName: "starlinkScroll"
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.top: header.bottom; anchors.topMargin: 12
-  contentWidth: availableWidth
+  contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
   id: content
   // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
-  width: scroll.availableWidth - theme.scrollGutter
+  width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
   spacing: 10
 
   // 1. «Дрон / ПК» (only with two dishes): which dish the commands go to.
