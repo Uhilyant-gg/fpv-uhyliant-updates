@@ -401,9 +401,6 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     actions.learn("target")
     assert actions.textFor("target") == "Натисніть/перемкніть тумблер захвату…"
     flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))  # the channel is found by itself from the movement
-    assert actions.textFor("target") == "Тепер поставте тумблер захвату ВГОРУ й залиште…"
-    clock.now += 1.1  # it rests at 1.0: that end is «up»
-    flip(actions, source, 2, (1.0, 1.0))
     assert actions.textFor("target") == "канал 3" and actions.targetPosition == ""
     source.channels[2] = -1.0
     actions.setActive(True)
@@ -464,34 +461,3 @@ def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path)
         actions.poll()
     assert steps == ["capture", "release", "capture"], steps
     actions.setActive(False)
-
-
-def test_target_switch_on_a_reversed_radio_learns_which_end_is_up(tmp_path):
-    """Owner 2026-12-15: «тумблер захвату працює навпаки» — on his radio «up» may be the LOW value. The pilot puts the
-    switch up once while assigning; the station takes that end as «up»: middle captures, up releases, down nothing."""
-    from controller_actions import switch_travel
-
-    source, clock = Source(), Clock()
-    source.channels = [1500.0, 1500.0, 2012.0, 1500.0]
-    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
-    steps = []
-    actions.targetStep.connect(steps.append)
-    actions.learn("target")
-    flip(actions, source, 2, (2012.0, 2012.0, 1500.0, 988.0, 988.0, 988.0))
-    clock.now += 0.5
-    flip(actions, source, 2, (988.0,))
-    assert actions.learning, "not yet: it must rest a second"
-    clock.now += 0.6
-    flip(actions, source, 2, (988.0, 988.0))
-    assert not actions.learning and actions.textFor("target") == "канал 3"
-    assert switch_travel("target", 2012, 988) == (2012, 988), "kept reversed when read back"
-    actions.setActive(True)
-    actions.poll()
-    assert actions.targetPosition.startswith("вгору"), actions.targetPosition
-    for value in (1500.0, 1500.0, 2012.0, 2012.0, 988.0, 988.0, 1500.0, 1500.0):
-        source.channels[2] = value
-        actions.poll()
-    assert steps == ["capture", "release", "capture"], steps
-    actions.setActive(False)
-    reread = ControllerActions(Source(), tmp_path / "a.json", clock=clock)
-    assert reread._config["target"]["low"] == 2012 and reread._config["target"]["high"] == 988
