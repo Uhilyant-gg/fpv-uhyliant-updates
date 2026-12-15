@@ -140,7 +140,7 @@ assert item('cameraVideoNow').property('text') == 'Відео зараз іде:
 import re
 raw = [t for t in shown if re.search(r'\d+\.\d+\.\d+\.\d+|[0-9a-f]{1,4}:[0-9a-f]{1,4}:', t)]
 # The addresses live only in the hover hints (owner 2026-12-12), never in the lines themselves.
-assert raw == ['Адреса камери: 192.168.1.10', 'Адреса камери: 10.47.1.0', 'Біла адреса ПК і порт: 100.71.4.9:5600',
+assert raw == ['Адреса камери: 192.168.1.10', 'Біла адреса ПК і порт: 100.71.4.9:5600', 'Адреса камери: 10.47.1.0',
                'Камера шле відео на 192.168.1.5:5600'], raw
 assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
 assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
