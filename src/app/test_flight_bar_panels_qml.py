@@ -136,8 +136,11 @@ props = dict(
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
-Watch = make('Watch', {'graph': 'QVariantMap', 'worsening': bool, 'trendText': str})
-props['linkWatch'] = Watch(graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
+Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'worsening': bool, 'trendText': str})
+import math as _m
+_long_delay = [None if 120 <= i < 130 else round(90 + 40 * _m.sin(i / 17) + (180 if 200 <= i < 215 else 0)) for i in range(300)]
+props['linkWatch'] = Watch(longGraph={'delay': _long_delay, 'lost': [120 <= i < 130 for i in range(300)], 'at': ['12:00:00'] * 300, 'bands': [150.0, 300.0]},
+                           graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
                                   'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad']},
                                   'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
                                             'bands': [150.0, 300.0], 'normal': 145.0, 'spike': True},
@@ -371,16 +374,17 @@ assert child(cp, 'connectionSummary').property('text') == 'Обривів: 2 · 
 _o = {'time': '17:49:03', 'seconds': 1, 'side': 'камера', 'cause': ''}
 cp2 = load('ConnectionPanel.qml', outages=4, outageList=[_o, _o])
 # Owner 2026-12-10: one line («щоб не займало багато місця»), the list unfolds on a click.
-assert child(cp2, 'connectionSummary').property('text') == 'Обривів: 2 · останній 17:49, 1 с, бік: камера  ▸'
-assert not child(cp2, 'connectionOutages').property('visible')
-cp2.setProperty('outagesOpen', True); app.processEvents()
+# Owner 2026-12-15: the outages are always listed (time · seconds · short cause · side), no fold.
+assert child(cp2, 'connectionSummary').property('text') == 'Обриви'
 assert child(cp2, 'connectionOutages').property('visible')
 assert not child(cp2, 'connectionOutagesMore').property('visible')
+assert child(cp2, 'tileOutages').findChild(QObject, 'tileValue').property('text') == '2'
 cp3 = load('ConnectionPanel.qml', outages=3, outageList=[_o] * 11)
-assert child(cp3, 'connectionSummary').property('text').startswith('Обривів: 11 · останній 17:49')
+assert child(cp3, 'tileOutages').findChild(QObject, 'tileValue').property('text') == '11'
 assert child(cp3, 'connectionOutagesMore').property('text') == 'і ще 3 раніше'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
-cp.setProperty('moreCharts', True); app.processEvents()
+assert not child(cp, 'connectionCharts').property('visible'), '«Для діагностики» is folded'
+cp.setProperty('diagOpen', True); app.processEvents()
 assert child(cp, 'chartStarlink').property('visible')
 # Owner 2026-12-09: a red bar over a green chain — the panel says why (the preflight link test's cause).
 assert not child(cp, 'connectionPreflight').property('visible')
@@ -421,20 +425,20 @@ def unfold(panel, key):
     keep.append(out)
     return dict(out)
 # «Зв’язок» as a chain (owner, 2026-12-05, option «В»): the channel is named by the station, each link coloured.
-assert chain_link(cp, 'camera').property('level') == 'ok' and chain_link(cp, 'camera').property('value') == '30 к/с'
+assert chain_link(cp, 'camera').property('level') == 'ok' and chain_link(cp, 'camera').property('reason') == '30 к/с' and chain_link(cp, 'camera').property('value') == 'відео є'
 # R2 ideas 1 and 8: the delay in two parts (under «ПК») and the advice.
 assert unfold(cp, 'pc')['Затримка відео'] == '≈ 129 мс: канал 29 · цей ПК 100'
 assert child(cp, 'connectionMeasureDelay').property('visible'), '«Виміряти точно» stays inside «ПК»'
 cp.setProperty('openKey', '')
-assert child(cp, 'connectionAdvice').property('visible')
 def _items(it):
     out = [it]
     for c in it.childItems():
         out += _items(c)
     return out
-_advice = [i for i in _items(child(cp, 'connectionAdvice')) if i.objectName() == 'connectionAdviceLine']
+_advice = [i for i in _items(child(cp, 'connectionHeadline')) if i.objectName() == 'connectionAdviceLine']
 keep.append(_advice)
-assert len(_advice) == 1 and _advice[0].property('text').startswith('Втрачається 2,5%')
+assert len(_advice) == 1 and _advice[0].property('text').startswith('Знизьте пресет')
+assert child(cp, 'connectionAdviceAuto').property('visible'), 'the advice says «Авто»: the button is right there'
 # R2 idea 7: the lock beside the camera, open over Starlink.
 bar.setProperty('linkKind', 'cloud'); bar.setProperty('linkKindLabel', 'Через WireGuard')
 app.processEvents()
@@ -535,7 +539,7 @@ props['cameraFeatures']._v['softwareText'] = ''
 props['cameraFeatures'].changed.emit(); app.processEvents()
 
 # «Зв’язок»: a local flight — no «Інтернет» link; the channel's numbers unfold under it.
-assert chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp, 'channel').property('level') == 'ok'
+assert chain_link(cp, 'channel').property('reason') == '3 мс' and chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp, 'channel').property('level') == 'ok'
 assert chain_link(cp, 'internet', missing=True) is None, 'a local flight does not need the internet'
 nums = unfold(cp, 'channel')
 assert nums['Втрати'] == '2,5 %' and nums['Нерівність'] == '4 мс' and nums['Бітрейт'] == '3,2 Мбіт/с', nums
@@ -559,9 +563,9 @@ props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime'].changed.emit()
 app.processEvents()
 # Over the internet: the dish's alert is on the channel, the PC without internet is the red link.
-assert chain_link(cp, 'channel').property('value') == 'Starlink: антена перегріта, швидкість знижена'
+assert chain_link(cp, 'channel').property('reason') == 'Starlink: антена перегріта, швидкість знижена'
 assert chain_link(cp, 'channel').property('level') == 'warn'
-assert chain_link(cp, 'internet').property('level') == 'bad' and chain_link(cp, 'internet').property('value') == 'Інтернет ПК: немає'
+assert chain_link(cp, 'internet').property('level') == 'bad' and chain_link(cp, 'internet').property('reason') == 'Інтернет ПК: немає' and chain_link(cp, 'internet').property('value') == 'немає'
 assert unfold(cp, 'internet')['Інтернет ПК'] == 'немає · перевірте роутер або провайдера'
 props['connectionsRuntime']._v['selected'] = {'c1': 'static'}
 props['connectionsRuntime']._v['statuses'] = {'c1': {'static': {'state': 'available', 'latencyMs': None, 'label': 'камера надсилає'}}}
@@ -662,6 +666,42 @@ if _os.environ.get('STARLINK_SHOT'):
     sl.setProperty('width', 608); sl.setProperty('height', 1260); _win.resize(640, 1292)
     for _ in range(30): app.processEvents()
     _win.grabWindow().save(_os.environ['STARLINK_SHOT'])
+# Owner (2026-12-15): «Зв’язок» is rebuilt: the verdict, four numbers, the strip, one chart, the outages. Nothing leaves its
+# card at the side window's width and at half the screen; the strip's boxes are equal and one line of words each.
+_cp = load('ConnectionPanel.qml', history=hist, outages=2, linkLabel='Starlink IPv6', starlink=True, outageList=[
+    {'time': '17:49:03', 'seconds': 1, 'side': 'камера', 'cause': 'камера не відповідала · ще деталі'},
+    {'time': '17:52:40', 'seconds': 12, 'side': 'тарілка', 'cause': ''}])
+_cp.setProperty('parent', _win.contentItem()); _cp.setProperty('x', 16); _cp.setProperty('y', 16)
+sl.setProperty('visible', False)
+assert child(_cp, 'connectionTitle').property('text') == 'Зв’язок · Starlink IPv6'
+_verdict = child(_cp, 'connectionVerdict').property('text')
+assert _verdict == 'Проблема: інтернет ПК: немає' and child(_cp, 'connectionHeadline').property('level') == 'bad', _verdict
+assert child(_cp, 'connectionVerdictLine').property('text') != ''
+_vals = {n: child(_cp, n).findChild(QObject, 'tileValue').property('text') for n in ('tileDelay', 'tileFps', 'tileLoss', 'tileOutages')}
+assert _vals['tileDelay'] == '129 мс' and _vals['tileOutages'] == '2' and _vals['tileLoss'].endswith('%'), _vals
+_boxes = [chain_link(_cp, k) for k in ('camera', 'channel', 'internet', 'pc')]
+assert [b.property('value') for b in _boxes][1] != '' and all(len(b.property('value')) <= 16 for b in _boxes), [b.property('value') for b in _boxes]
+assert child(_cp, 'latencyChart').property('visible') and child(_cp, 'latencyNow').property('text') == 'зараз 129 мс'
+_rows = [i for i in _items(child(_cp, 'connectionOutages')) if i.objectName() == 'connectionOutageRow']
+keep.append(_rows)
+assert len(_rows) == 2
+for _w in (576, 406):
+    _cp.setProperty('width', _w); _cp.setProperty('height', 1300)
+    _cp.setProperty('openKey', 'channel')
+    for _ in range(10): app.processEvents()
+    for _name in ('connectionHeadline', 'connectionTiles', 'connectionChain', 'connectionNumbers', 'connectionGraph', 'connectionOutages'):
+        _card = child(_cp, _name)
+        assert inside_card(_card) == [], (_w, _name, inside_card(_card))
+    _hs = {b.parentItem().property('height') for b in _boxes}
+    _ws = {round(b.property('width')) for b in _boxes[1:]}
+    assert len({round(b.property('width')) for b in _boxes}) <= 2, [b.property('width') for b in _boxes]
+    assert all(child(_cp, n).property('height') == 92 for n in ('tileDelay', 'tileFps', 'tileLoss', 'tileOutages'))
+if _os.environ.get('CONNECTION_SHOT'):
+    _cp.setProperty('width', 576); _cp.setProperty('height', 1180); _win.resize(640, 1230)
+    _cp.setProperty('openKey', 'channel'); _cp.setProperty('diagOpen', False)
+    for _ in range(30): app.processEvents()
+    _win.grabWindow().save(_os.environ['CONNECTION_SHOT'])
+_cp.setProperty('openKey', ''); _cp.setProperty('visible', False); sl.setProperty('visible', True); app.processEvents()
 _sky.setProperty('open', False); app.processEvents()
 assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)

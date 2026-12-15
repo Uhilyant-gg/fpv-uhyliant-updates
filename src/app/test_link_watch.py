@@ -94,6 +94,14 @@ def test_graph_model_changes_at_most_once_a_second():
     graph = watch.graph
     assert len(graph["loss"]["values"]) == lw.KEEP == 60
     assert graph["delay"]["now"] == 90 and graph["delay"]["level"] == "ok" and graph["kbps"]["now"] == 2000
+    # The window's «Останні 5 хвилин»: the delay and the lost seconds, up to 300 of them.
+    assert len(watch.longGraph["delay"]) == 71 and watch.longGraph["delay"][-1] == 90
+    for _ in range(300):
+        clock.t += 1.0
+        watch.sample()
+    long = watch.longGraph
+    assert len(long["delay"]) == len(long["lost"]) == len(long["at"]) == lw.LONG_KEEP == 300
+    assert long["bands"] == [150.0, 300.0]
 
 
 def test_watch_raises_and_holds_the_warning_then_drops_it():
