@@ -34,7 +34,7 @@ def make(tmp_path):
 
 
 def test_position_and_moved_channel():
-    assert [position(v, -1, 1) for v in (-1, -0.1, 0.1, 1)] == [0, 1, 1, 2]
+    assert [position(v, -1, 1) for v in (-1, -0.1, 0.1, 1)] == [2, 1, 1, 0], "EdgeTX: a switch up is the low end"
     assert pick_moved_channel([0, 0, -1, 0], [0.02, 0, 1, 0.01]) == 2
     assert pick_moved_channel([0, 0], [0.002, 0.001]) is None, "noise is not a flip"
     assert pick_moved_channel([-1, -1], [1, 0.8]) is None, "a stick moved too: not clear"
@@ -380,15 +380,15 @@ def test_live_position_in_words(tmp_path):
     from controller_actions import live_text
 
     entry = {"channel": 0, "low": 1000.0, "high": 2000.0}
-    assert live_text("rec", entry, 2000) == "вгору · пише"
-    assert live_text("rec", entry, 1000) == "вниз · не пише"
+    assert live_text("rec", entry, 1000) == "вгору · пише"
+    assert live_text("rec", entry, 2000) == "вниз · не пише"
     assert live_text("preset", entry, 1500) == "посередині · пресет 1"
-    assert live_text("swap", entry, 1000) == "вниз"
+    assert live_text("swap", entry, 2000) == "вниз"
     assert live_text("zoom", entry, 1500) == "4,5×"
     assert live_text("zoneZoom", entry, 2000) == "6,0×"
     actions, source, clock, swaps = make(tmp_path)
     actions.learn("rec")
-    flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
+    flip(actions, source, 2, (1.0, 1.0, -1.0, -1.0, -1.0))  # down → up (EdgeTX: up = −100 %)
     actions.setWatching(True)
     actions.poll()
     assert actions.live == {"rec": "вгору · пише"}
@@ -439,7 +439,7 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     assert actions.textFor("target") == "Натисніть/перемкніть тумблер захвату…"
     flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))  # the channel is found by itself from the movement
     assert actions.textFor("target") == "канал 3" and actions.targetPosition == ""
-    source.channels[2] = -1.0
+    source.channels[2] = 1.0
     actions.setActive(True)
     actions.poll()
     assert actions.targetPosition == "вниз · нейтрально" and steps == [], "starting a flight never captures"
@@ -447,12 +447,12 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
         source.channels[2] = value
         actions.poll()
     assert steps == ["capture"] and actions.targetPosition == "посередині · захват"
-    for _ in range(2):  # down: neutral, the target stays
-        source.channels[2] = -1.0
+    for _ in range(2):  # down (+100 %): neutral, the target stays
+        source.channels[2] = 1.0
         actions.poll()
     assert steps == ["capture"]
-    for _ in range(2):  # up: released
-        source.channels[2] = 1.0
+    for _ in range(2):  # up (−100 % on EdgeTX): released
+        source.channels[2] = -1.0
         actions.poll()
     assert steps == ["capture", "release"] and actions.targetPosition == "вгору · захват вимкнено"
     for _ in range(2):  # a new target: up -> middle
@@ -487,13 +487,13 @@ def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path)
         '{"actions": {"target": {"channel": 2, "low": 988, "high": 1500}}}', encoding="utf-8"
     )
     source, clock = Source(), Clock()
-    source.channels = [1500.0, 1500.0, 988.0, 1500.0]
+    source.channels = [1500.0, 1500.0, 2012.0, 1500.0]
     actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
     steps = []
     actions.targetStep.connect(steps.append)
     actions.setActive(True)
     actions.poll()
-    for value in (1500.0, 1500.0, 2012.0, 2012.0, 1500.0, 1500.0):
+    for value in (1500.0, 1500.0, 988.0, 988.0, 1500.0, 1500.0):  # 988 = up on EdgeTX
         source.channels[2] = value
         actions.poll()
     assert steps == ["capture", "release", "capture"], steps
@@ -501,22 +501,21 @@ def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path)
 
 
 def test_target_switch_with_real_values_middle_captures_up_releases_down_nothing(tmp_path):
-    """Owner 2026-12-15: «тумблер захвату працює навпаки» on a normal radio (up = high). The cause was the travel learnt
-    from down → middle only (1000…1500): the middle read as «up». With real values: assigned by flipping down → middle,
-    then middle captures, up (2000) releases, down (1000) does nothing."""
+    """EdgeTX/OpenTX: a switch UP is −100 % = 1000 µs, down 2000 (the drone, 2.1.26: the owner's K9 up read 988 and
+    showed «вниз»). Assigned by flipping down → middle only: middle captures, up (1000) releases, down (2000) nothing."""
     source, clock = Source(), Clock()
-    source.channels = [1500.0, 1500.0, 1000.0, 1500.0]
+    source.channels = [1500.0, 1500.0, 2000.0, 1500.0]
     actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
     steps = []
     actions.targetStep.connect(steps.append)
     actions.learn("target")
-    flip(actions, source, 2, (1000.0, 1000.0, 1500.0, 1500.0, 1500.0))  # only down → middle while assigning
+    flip(actions, source, 2, (2000.0, 2000.0, 1500.0, 1500.0, 1500.0))  # only down → middle while assigning
     assert actions.textFor("target") == "канал 3"
-    source.channels[2] = 1000.0
+    source.channels[2] = 2000.0
     actions.setActive(True)
     actions.poll()
     assert actions.targetPosition.startswith("вниз") and steps == []
-    for value, want in ((1500.0, ["capture"]), (1000.0, []), (2000.0, ["release"]), (1500.0, ["capture"])):
+    for value, want in ((1500.0, ["capture"]), (2000.0, []), (1000.0, ["release"]), (1500.0, ["capture"])):
         steps.clear()
         for _ in range(2):
             source.channels[2] = value
@@ -534,7 +533,7 @@ def test_update_rate_and_switch_positions(tmp_path):
         actions.poll()
     assert actions.updateHz == 50
     actions.learn("rec")
-    for value in (1000, 1000, 2000, 2000, 2000, 2000):
+    for value in (2000, 2000, 1000, 1000, 1000, 1000):  # down → up (EdgeTX: up = low)
         source.channels = [value] + list(source.channels[1:])
         clock.now += 0.02
         actions.poll()
