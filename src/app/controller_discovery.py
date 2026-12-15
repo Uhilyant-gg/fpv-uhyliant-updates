@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from typing import Any, Callable, Iterable, Mapping
+from number_utils import finite_number as _finite_number
 
 TRANSPORT_USB_HID = "usb-hid"
 DEFAULT_MAX_AGE_SECONDS = 1.0
@@ -29,15 +30,6 @@ _MAX_NAME_LENGTH = 64
 
 class ControllerSourceUnavailable(RuntimeError):
     """The local controller input API cannot be used on this host."""
-
-
-def _finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
-        return math.isfinite(float(value))
-    except (OverflowError, ValueError):
-        return False
 
 
 def _clean_name(value: Any) -> str:
