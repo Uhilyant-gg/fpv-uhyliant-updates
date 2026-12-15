@@ -251,7 +251,7 @@ Item {
     titleName: "connectionVerdict"
     textName: "connectionVerdictLine"
     Repeater {
-     model: root.advice.slice(0, 1).filter(function() { return !check.setup && root.headLevel !== "ok" })
+     model: root.advice.slice(0, 1).filter(function() { return !check.setup })
      Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
     Text {
@@ -263,9 +263,9 @@ Item {
     Flow {
      Layout.fillWidth: true
      spacing: 6
-     visible: !check.setup && root.headLevel !== "ok" && root.headLevel !== "off"
+     visible: !check.setup && (root.adviceAuto || (root.headLevel !== "ok" && root.headLevel !== "off"))
      WindowButton { objectName: "connectionAdviceAuto"; visible: root.adviceAuto; primary: true; text: "Увімкнути «Авто»"; onClicked: videoPresets.chooseFor(0, "1") }
-     WindowButton { objectName: "connectionPreflightLink"; text: "Перед польотом: що перевірити ›"; onClicked: root.openPreflight() }
+     WindowButton { objectName: "connectionPreflightLink"; visible: root.headLevel !== "ok" && root.headLevel !== "off"; text: "Перед польотом: що перевірити ›"; onClicked: root.openPreflight() }
     }
    }
    // Why the bar is red: what the silent check at «Почати політ» found.
@@ -348,6 +348,7 @@ Item {
       objectName: "chainLink_" + modelData.key
       readonly property string level: modelData.level
       readonly property string reason: modelData.value
+      readonly property color dot: check.color(modelData.level, theme)
       readonly property bool open: root.openKey === modelData.key
       leadLevel: modelData.level === "unknown" ? "off" : modelData.level
       name: root.segmentName(modelData.key)

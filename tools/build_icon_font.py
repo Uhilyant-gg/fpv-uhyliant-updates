@@ -6,7 +6,7 @@ same glyphs so the windows look the same offline. Run once after adding a name t
     python tools/build_icon_font.py <tabler-icons.ttf> <tabler-icons.css>
 
 (both from https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.59.0/dist/). Writes
-src/app/fonts/tabler/tabler-icons-station.ttf and src/app/Icon.qml (the icon item with the name → character map;
+src/app/fonts/tabler/tabler-icons-subset.ttf and src/app/Icon.qml (the icon item with the name → character map;
 QML only, so the release picks it up with the other *.qml files).
 """
 
@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT_FONT = ROOT / "src" / "app" / "fonts" / "tabler" / "tabler-icons-station.ttf"
+OUT_FONT = ROOT / "src" / "app" / "fonts" / "tabler" / "tabler-icons-subset.ttf"
 OUT_QML = ROOT / "src" / "app" / "Icon.qml"
 VERSION = "3.59.0"
 
@@ -44,7 +44,7 @@ Text {
     readonly property var glyphs: ({
 @GLYPHS@
     })
-    FontLoader { id: tabler; source: "fonts/tabler/tabler-icons-station.ttf" }
+    FontLoader { id: tabler; source: "fonts/tabler/tabler-icons-subset.ttf" }
     text: glyphs[name] || ""
     font.family: tabler.status === FontLoader.Ready ? tabler.name : "tabler-icons"
     font.pixelSize: size

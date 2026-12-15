@@ -24,8 +24,9 @@ GridLayout {
             readonly property string valueText: String(modelData.value === undefined || modelData.value === null || modelData.value === "" ? "—" : modelData.value)
             readonly property string label: modelData.label || ""
             readonly property string level: modelData.level || ""
-            Layout.fillWidth: true
-            Layout.preferredWidth: 10 // equal columns (minmax(0, 1fr)): every tile asks the same, the grid shares the width
+            // Equal columns (the mockup's minmax(0, 1fr)): every tile exactly a share of the width, whatever its text.
+            Layout.preferredWidth: Math.max(0, (grid.width - (grid.cols - 1) * grid.columnSpacing) / grid.cols)
+            Layout.minimumWidth: 0
             implicitHeight: tileCol.implicitHeight + 10
             radius: 8
             color: theme.winTile

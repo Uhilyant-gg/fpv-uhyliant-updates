@@ -105,7 +105,7 @@ Text {
         "zoom-in": "\ueb56",
         "zoom-out": "\ueb57"
     })
-    FontLoader { id: tabler; source: "fonts/tabler/tabler-icons-station.ttf" }
+    FontLoader { id: tabler; source: "fonts/tabler/tabler-icons-subset.ttf" }
     text: glyphs[name] || ""
     font.family: tabler.status === FontLoader.Ready ? tabler.name : "tabler-icons"
     font.pixelSize: size
