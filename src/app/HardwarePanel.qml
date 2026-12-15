@@ -178,16 +178,34 @@ Item {
  // → folded diagnostics. A tile is one word or number; a click opens its line (the old row, with its buttons) under its group.
  signal openStarlink()
  signal openConnection()
+ signal openRecording()  // «Запис» opens the recording settings
+ signal openPresets()  // «Відео» opens the video presets
  property string sel: ""
  property string selGroup: ""
  property bool diagOpen: false
+ // A tile with a window of its own opens it; the others show their line under the group (owner 2026-12-15: «Пульт» did nothing).
+ // Returns true when a window was opened.
+ function openOwnWindow(key) {
+  if (key === "radio" || key === "ipc") openController()
+  else if (key === "starlink") openStarlink()
+  else if (key === "rec") openRecording()
+  else if (key === "video") openPresets()
+  else return false
+  return true
+ }
  function pick(group, key) {
+  if (openOwnWindow(key)) return
   if (sel === key) { sel = ""; selGroup = "" } else { sel = key; selGroup = group }
  }
  function cap(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1) }
  function warnBrief() {
   var f = check.first("warn"), n = check.count("warn")
-  return f ? f.brief + (n > 1 ? " (+" + (n - 1) + ")" : "") : ""
+  return f ? (f.verdict || f.brief) + (n > 1 ? " (+" + (n - 1) + ")" : "") : ""
+ }
+ // What to do about the first amber line; never a bare «це лише попередження» (owner 2026-12-15).
+ function warnTodo() {
+  var f = check.first("warn")
+  return f && f.todo ? f.todo : "Нічого робити не треба: політ не заборонено."
  }
  readonly property bool armHeld: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
  // ONE plain sentence and one short line under it. Red = ARM is blocked (arm_block), yellow = a warning only.
@@ -200,7 +218,7 @@ Item {
                  : "Пульт підключено до польотника напряму: станція не може заборонити — не армте.")}
   }
   if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
-  if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: "Це лише попередження: політ не заборонено."}
+  if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
   if (root.trendWarning) return {level: "attention", text: "Летіти можна · " + root.trendWarning.split(":")[0], hint: root.trendWarning}
   if (check.level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…", hint: "Ще не все перевірено."}
   return {level: "ready", text: "Летіти можна · усе працює", hint: "Станція перевіряє обладнання сама, постійно."}
@@ -303,6 +321,9 @@ Item {
   else if (id === "radio") openController()
  }
 
+ // The sheet is as tall as its content (the sheet adds its own margins).
+ readonly property real fitHeight: hwHeader.height + 8 + hwColumn.implicitHeight
+
  // A tile: its name and one word; a click opens its line under the group.
  component Tile: Rectangle {
   id: tile
@@ -311,7 +332,7 @@ Item {
   readonly property bool chosen: root.sel === rec.key
   readonly property string valueText: rec.value
   objectName: "hardwareTile_" + rec.key
-  Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 76
+  Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 50
   radius: 8
   color: root.tintOf2(rec.level)
   border.width: chosen ? 3 : 1
@@ -319,7 +340,7 @@ Item {
   Column {
    anchors.centerIn: parent
    width: parent.width - 12
-   spacing: 4
+   spacing: 1
    Text { width: parent.width; text: rec.name; color: root.sub; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
    Text {
     width: parent.width; text: rec.value; font.pixelSize: 16; font.bold: true; horizontalAlignment: Text.AlignHCenter
@@ -449,36 +470,11 @@ Item {
    ToolTip { visible: topHover.hovered; text: "Головне про обладнання: чи можна летіти, а якщо ні — чому і що зробити."; delay: 700; timeout: 10000 }
   }
 
-  // 3. Four big numbers.
-  GridLayout {
+  // 3. The numbers in ONE low row.
+  StatRow {
    objectName: "hardwareNumbers"
    Layout.fillWidth: true
-   columns: 4; columnSpacing: 8
-   uniformCellWidths: true
-   Repeater {
-    model: root.numbers
-    Rectangle {
-     required property var modelData
-     objectName: "hardwareBig_" + modelData.key
-     readonly property string valueText: modelData.value
-     Layout.fillWidth: true; Layout.preferredWidth: 1
-     implicitHeight: 84
-     radius: 10
-     color: root.tintOf2(modelData.level)
-     border.color: root.levelColor(modelData.level)
-     Column {
-      anchors.centerIn: parent
-      width: parent.width - 12
-      spacing: 4
-      Text { width: parent.width; text: modelData.name; color: root.sub; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
-      Text {
-       width: parent.width; text: modelData.value; font.pixelSize: 22; font.bold: true; horizontalAlignment: Text.AlignHCenter
-       fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
-       color: modelData.level === "bad" || modelData.level === "warn" ? root.levelColor(modelData.level) : root.fg
-      }
-     }
-    }
-   }
+   items: root.numbers.map(function (n) { return {obj: "hardwareBig_" + n.key, label: n.name, value: n.value, level: n.level} })
   }
 
   // 4. Three groups of four tiles (+ the camera's other streams, a small group of their own).

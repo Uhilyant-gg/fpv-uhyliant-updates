@@ -65,15 +65,30 @@ Item {
 
  function last(name) { var v = root.history[name] || []; return v.length ? v[v.length - 1] : null }
  function num(v, digits) { return v === null || v === undefined || v < 0 ? "—" : Number(v).toFixed(digits || 0).replace(".", ",") }
+ // The top of a chart: the highest value ×1.3 rounded UP to a nice step (1 / 2 / 2,5 / 5 / 10 × 10ⁿ), so a flat 42 ms line
+ // is not squeezed to the bottom of a 200 ms scale (owner 2026-12-15).
+ function niceMax(highest) {
+  var v = Math.max(1, Number(highest) || 0) * 1.3
+  var mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10))
+  var steps = [1, 2, 2.5, 5, 10]
+  for (var i = 0; i < steps.length; i++) if (steps[i] * mag >= v - 1e-9) return steps[i] * mag
+  return 10 * mag
+ }
+ function highestOf(list) {
+  var m = 0
+  for (var i = 0; i < list.length; i++) { var v = list[i]; if (v !== null && v !== undefined && v > m) m = v }
+  return m
+ }
+ // The sheet is as tall as its content (the sheet adds its own margins).
+ readonly property real fitHeight: header.height + 10 + content.implicitHeight
 
 
- // One chart: lines of the last 60 s, scaled to their own highest value.
+ // One chart: lines of the last 60 s, scaled to their own highest value (niceMax).
  component Chart: ColumnLayout {
   id: chart
   property string title: ""
   property string current: ""
   property var series: []   // [{values, color}]
-  property real floor: 1
   Layout.fillWidth: true
   spacing: 2
   RowLayout {
@@ -92,8 +107,9 @@ Item {
     var ctx = getContext("2d")
     ctx.reset()
     ctx.fillStyle = theme.surface2; ctx.fillRect(0, 0, width, height)
-    var top = chart.floor
-    for (var s = 0; s < data.length; s++) for (var i = 0; i < (data[s].values || []).length; i++) { var v = data[s].values[i]; if (v !== null && v >= 0) top = Math.max(top, v) }
+    var hi = 0
+    for (var s = 0; s < data.length; s++) for (var i = 0; i < (data[s].values || []).length; i++) { var v = data[s].values[i]; if (v !== null && v >= 0) hi = Math.max(hi, v) }
+    var top = root.niceMax(hi)
     var step = width / 59
     for (s = 0; s < data.length; s++) {
      var vals = data[s].values || [], start = 60 - vals.length
@@ -123,13 +139,7 @@ Item {
  readonly property bool videoLost: check.lost
  readonly property int delayNow: check.delayMs > 0 ? check.delayMs : -1
  readonly property real lossNow: hasStream && !videoLost ? Number(check.doctor.lossPct || 0) : -1
- readonly property int fpsNow: lm && !videoLost ? Number(lm.fps || 0) : -1
- readonly property var presetsKnown: typeof videoPresets !== "undefined" && videoPresets !== null
- readonly property int fpsTarget: {
-  if (!presetsKnown) return -1
-  var w = (videoPresets.label, videoPresets.busy, videoPresets.wantFor(0)) || ({})
-  return w.fps ? Number(w.fps) : -1
- }
+ readonly property bool presetsKnown: typeof videoPresets !== "undefined" && videoPresets !== null
  function shortAdvice(t) { var p = String(t).split(" → "); var r = p.length > 1 ? p.slice(1).join(" → ") : p[0]; return r.charAt(0).toUpperCase() + r.slice(1) }
  function levelTone(level) { return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.textDim)) }
  function levelTint(level) { return level === "bad" ? theme.badTint : (level === "warn" ? theme.warnTint : (level === "ok" ? theme.okTint : theme.unknownTint)) }
@@ -183,23 +193,6 @@ Item {
  property bool diagOpen: false
  readonly property var outageRows: root.outageList.slice().reverse()
 
- component Tile: Rectangle {
-  id: tile
-  property string title: ""
-  property string value: "—"
-  property string level: ""
-  Layout.fillWidth: true
-  Layout.preferredWidth: 1
-  Layout.preferredHeight: 92
-  radius: 8
-  color: root.levelTint(level)
-  border.color: level === "" ? theme.line : root.levelTone(level)
-  Text { objectName: "tileTitle"; text: tile.title; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8 }
-  Text { objectName: "tileValue"; text: tile.value; color: tile.level === "" ? theme.text : root.levelTone(tile.level); font.pixelSize: 26; font.bold: true
-         elide: Text.ElideRight; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8 }
- }
-
  // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
  RowLayout {
   id: header
@@ -220,8 +213,9 @@ Item {
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
   ColumnLayout {
+   id: content
    width: scroll.availableWidth - theme.scrollGutter
-   spacing: 12
+   spacing: 10
    // 2. The verdict: one sentence, one short line, the button for the advice that has an action.
    Rectangle {
     objectName: "connectionHeadline"
@@ -300,76 +294,55 @@ Item {
      }
     }
    }
-   // 3. Four big numbers, coloured by the chain's own thresholds.
-   RowLayout {
+   // 3. The numbers in ONE low row (each number lives in one window only: fps is in «Обладнання → Камера → Відео»).
+   StatRow {
     objectName: "connectionTiles"
     Layout.fillWidth: true
-    spacing: 8
-    Tile {
-     objectName: "tileDelay"; title: "Затримка до екрана"
-     value: root.delayNow >= 0 ? root.delayNow + " мс" : "—"
-     level: root.delayNow < 0 ? "" : (root.delayNow > 300 ? "bad" : (root.delayNow > 150 ? "warn" : "ok"))
-    }
-    Tile {
-     objectName: "tileFps"; title: "Кадри"
-     value: root.fpsNow >= 0 ? root.fpsNow + (root.fpsTarget > 0 ? " / " + root.fpsTarget : "") : "—"
-     level: root.fpsNow < 0 ? (root.videoLost ? "bad" : "") : (root.fpsNow === 0 ? "bad" : (root.fpsTarget > 0 && root.fpsNow < root.fpsTarget * 0.7 ? "warn" : "ok"))
-    }
-    Tile {
-     objectName: "tileLoss"; title: "Втрати"
-     value: root.lossNow >= 0 ? root.num(root.lossNow, 1) + " %" : "—"
-     level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 1.5 ? "warn" : "ok"))
-    }
-    Tile {
-     objectName: "tileOutages"; title: "Обриви за політ"
-     value: String(root.outageCount)
-     level: !root.known ? "" : (root.outageCount === 0 ? "ok" : (root.outageCount >= 3 ? "bad" : "warn"))
-    }
+    items: [
+     {obj: "tileDelay", label: "Затримка", value: root.delayNow >= 0 ? root.delayNow + " мс" : "—",
+      level: root.delayNow < 0 ? "" : (root.delayNow > 300 ? "bad" : (root.delayNow > 150 ? "warn" : "ok"))},
+     {obj: "tileLoss", label: "Втрати", value: root.lossNow >= 0 ? root.num(root.lossNow, 1) + " %" : "—",
+      level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 1.5 ? "warn" : "ok"))},
+     {obj: "tileOutages", label: "Обриви", value: String(root.outageCount),
+      level: !root.known ? "" : (root.outageCount === 0 ? "ok" : (root.outageCount >= 3 ? "bad" : "warn"))}]
    }
-   // 4. Where the signal goes: equal boxes, one word each; a click opens the numbers of that link.
-   Text { text: "Де йде сигнал"; color: theme.textDim; font.pixelSize: 14; font.bold: true }
-   RowLayout {
+   // 4. Where the signal goes: one line of small chips «● Дрон відео є → ● LAN 5 мс → ● ПК працює»; a click opens the numbers.
+   Text { text: "Де йде сигнал"; color: theme.textDim; font.pixelSize: 13; font.bold: true; Layout.bottomMargin: -4 }
+   Flow {
     objectName: "connectionChain"
     Layout.fillWidth: true
-    spacing: 2
+    spacing: 4
     Repeater {
      model: root.chain
-     RowLayout {
-      objectName: "chainLink_" + modelData.key
-      readonly property string level: modelData.level
-      readonly property string value: root.boxWord(modelData)
-      readonly property string reason: modelData.value
-      readonly property color dot: check.color(modelData.level, theme)
-      Layout.fillWidth: true
-      Layout.preferredWidth: 1
-      Layout.alignment: Qt.AlignTop
-      spacing: 2
-      Text { visible: index > 0; text: "→"; color: theme.textFaint; font.pixelSize: 16; Layout.alignment: Qt.AlignVCenter }
+     Row {
+      spacing: 4
       Rectangle {
-       Layout.fillWidth: true
-       Layout.preferredHeight: 82
-       radius: 8
+       objectName: "chainLink_" + modelData.key
+       readonly property string level: modelData.level
+       readonly property string value: root.boxWord(modelData)
+       readonly property string reason: modelData.value
+       readonly property color dot: check.color(modelData.level, theme)
        readonly property bool open: root.openKey === modelData.key
+       height: 32
+       readonly property real maxWidth: content.width - (index < root.chain.length - 1 ? 24 : 0)
+       width: Math.min(chainRow.implicitWidth + 18, maxWidth)
+       radius: 8
        color: root.levelTint(modelData.level)
        border.width: open ? 2 : 1
        border.color: open ? theme.accent : check.color(modelData.level, theme)
-       Rectangle { id: boxDot; width: 10; height: 10; radius: 5; color: check.color(modelData.level, theme); anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8 }
-       Text {
-        text: root.boxName(modelData.key)
-        color: theme.textDim; font.pixelSize: 14
-        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-        anchors.left: boxDot.right; anchors.leftMargin: 5; anchors.right: parent.right; anchors.rightMargin: 4; anchors.top: parent.top; anchors.topMargin: 5
-       }
-       Text {
-        text: root.boxWord(modelData)
-        color: modelData.level === "off" || modelData.level === "unknown" ? theme.textDim : theme.text
-        font.pixelSize: 14; font.bold: true
-        wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
-        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8
+       Row {
+        id: chainRow
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left; anchors.leftMargin: 9
+        spacing: 6
+        Rectangle { width: 10; height: 10; radius: 5; color: check.color(modelData.level, theme); anchors.verticalCenter: parent.verticalCenter }
+        Text { id: chainName; text: root.boxName(modelData.key); color: theme.textDim; font.pixelSize: 14 }
+        Text { text: parent.parent.value; elide: Text.ElideRight; width: Math.min(implicitWidth, Math.max(30, parent.parent.maxWidth - 18 - 22 - chainName.width)); color: modelData.level === "off" || modelData.level === "unknown" ? theme.textDim : theme.text; font.pixelSize: 14; font.bold: true }
        }
        TapHandler { onTapped: root.openKey = root.openKey === modelData.key ? "" : modelData.key }
        HoverHint { text: (modelData.level === "ok" || modelData.level === "off" || !modelData.reason ? "" : check.cap(modelData.reason) + ". ") + check.hintFor(modelData.key) }
       }
+      Text { visible: index < root.chain.length - 1; text: "→"; color: theme.textFaint; font.pixelSize: 16; height: 32; verticalAlignment: Text.AlignVCenter }
      }
     }
    }
@@ -447,7 +420,7 @@ Item {
     }
     Rectangle {
      Layout.fillWidth: true
-     Layout.preferredHeight: 130
+     Layout.preferredHeight: 100
      radius: 6; color: theme.surface2; border.color: theme.line
      Canvas {
       id: longCanvas
@@ -461,8 +434,8 @@ Item {
        var ctx = getContext("2d")
        ctx.reset()
        var n = 300, vals = delays || [], marks = lostMarks || []
-       var top = 200
-       for (var i = 0; i < vals.length; i++) if (vals[i] !== null && vals[i] !== undefined) top = Math.max(top, vals[i])
+       var top = root.niceMax(root.highestOf(vals))
+       var i
        var step = width / (n - 1), start = n - vals.length
        function y(v) { return height - 4 - (height - 22) * Math.min(v, top) / top }
        // The amber / red zones, faint.
@@ -483,7 +456,7 @@ Item {
        }
       }
      }
-     Text { objectName: "latencyMax"; text: Math.round(Math.max.apply(null, [200].concat(root.longDelay.filter(function(v) { return v !== null && v !== undefined })))) + " мс"; color: theme.textDim; font.pixelSize: 12; anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 4 }
+     Text { objectName: "latencyMax"; text: root.niceMax(root.highestOf(root.longDelay)) + " мс"; color: theme.textDim; font.pixelSize: 12; anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 4 }
      Text { text: "5 хв тому"; color: theme.textDim; font.pixelSize: 12; anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 4 }
      Text { text: "зараз"; color: theme.textDim; font.pixelSize: 12; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 4 }
     }
@@ -539,6 +512,16 @@ Item {
      text: "Станція: " + check.actions.join(" · ")
      color: theme.textDim; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
+    Repeater {
+     model: check.diagRows()
+     RowLayout {
+      objectName: "diagNetRow"
+      Layout.fillWidth: true
+      spacing: 8
+      Text { visible: modelData.k !== ""; text: modelData.k; color: theme.textDim; font.pixelSize: 14; Layout.preferredWidth: 150; wrapMode: Text.Wrap }
+      Text { text: modelData.v; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
+    }
     Text {
      objectName: "diagJitter"
      text: "Нерівність доставки: " + (root.hasStream ? Math.round(check.doctor.jitterMs || 0) + " мс" : "—")
@@ -558,7 +541,6 @@ Item {
      visible: root.hasHistory
      title: "Пінг: до дрона (зелений) і до сервера групи (синій), мс"
      current: "дрон " + root.num(root.last("drone")) + " · сервер " + root.num(root.last("server"))
-     floor: 150
      series: [{values: root.history.drone || [], color: theme.ok}, {values: root.history.server || [], color: theme.accent}]
     }
     Chart {
@@ -566,7 +548,6 @@ Item {
      visible: root.hasHistory
      title: "Кадри/с: основний потік (зелений), інші (синій, жовтий)"
      current: root.num(root.last("fps")) + " к/с"
-     floor: 30
      series: [{values: root.history.fps || [], color: theme.ok}, {values: root.history.fps2 || [], color: theme.accent}, {values: root.history.fps3 || [], color: theme.warn}]
     }
     Chart {
@@ -574,7 +555,6 @@ Item {
      visible: root.hasHistory
      title: "Нерівність доставки, мс"
      current: root.num(root.last("jitter")) + " мс"
-     floor: 30
      series: [{values: root.history.jitter || [], color: theme.warn}]
     }
     Chart {
@@ -582,7 +562,6 @@ Item {
      visible: root.hasHistory && root.starlink
      title: "Starlink: затримка антени, мс (синій) і втрати, % ×10 (червоний)"
      current: root.num(root.last("dishMs")) + " мс · " + root.num(root.last("dishDrop"), 1) + "%"
-     floor: 60
      series: [{values: root.history.dishMs || [], color: theme.accent}, {values: (root.history.dishDrop || []).map(function(v) { return v === null ? null : v * 10 }), color: theme.bad}]
     }
    }

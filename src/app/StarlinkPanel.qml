@@ -144,8 +144,8 @@ Item {
  readonly property var bigNumbers: [
   {key: "Quality", label: "Якість", value: qual.pct === undefined ? "—" : qual.pct + "%", level: qual.pct === undefined ? "unknown" : lvl(qual.pct >= 90, qual.pct >= 70)},
   {key: "Latency", label: "Затримка антени", value: dishUp && st.latencyMs !== undefined ? st.latencyMs + " мс" : "—", level: !dishUp || st.latencyMs === undefined ? "unknown" : lvl(st.latencyMs < 80, st.latencyMs < 150)},
-  {key: "Speed", label: "Швидкість ↓ / ↑", value: dishUp && st.downMbps !== undefined ? num(st.downMbps, 0) + " / " + num(st.upMbps, 0) : "—", unit: "Мбіт/с", level: !dishUp || st.downMbps === undefined ? "unknown" : (slow ? "attention" : "ready")},
-  {key: "Outages", label: "Обриви за 5 хв", value: dishUp ? String(outages5.length) : "—", level: !dishUp ? "unknown" : lvl(outages5.length === 0, outages5.length <= 2)}
+  {key: "Speed", label: "Швидкість ↓/↑", value: dishUp && st.downMbps !== undefined ? num(st.downMbps, 0) + " / " + num(st.upMbps, 0) : "—", unit: "Мбіт/с", level: !dishUp || st.downMbps === undefined ? "unknown" : (slow ? "attention" : "ready")},
+  {key: "Outages", label: "Обриви", value: dishUp ? String(outages5.length) : "—", level: !dishUp ? "unknown" : lvl(outages5.length === 0, outages5.length <= 2)}
  ]
  // The antenna tiles: one word or number each; a click shows the details under them.
  readonly property real obstructed: st.obstructedPct === undefined ? -1 : st.obstructedPct
@@ -159,6 +159,8 @@ Item {
   {key: "test", label: "Самоперевірка", value: det.selfTest === "failed" ? "помилка" : (det.selfTest === "passed" ? "пройдена" : "—"), level: det.selfTest === "failed" ? (pathStep === 3 ? "attention" : "problem") : (det.selfTest === "passed" ? "ready" : "unknown"),
    detail: det.selfTest === "failed" ? "Антена каже: " + (det.selfTestText || "помилка") + (pathStep === 3 ? ". Але інтернет працює." : ".") : (det.selfTestText ? "Самоперевірка " + det.selfTestText + "." : "Антена ще не повідомила.")}
  ]
+ // The sheet is as tall as its content (the sheet adds its own margins).
+ readonly property real fitHeight: header.height + 12 + content.implicitHeight
  function tileDetail() { for (var i = 0; i < tiles.length; i++) if (tiles[i].key === tileOpen) return tiles[i].detail; return "" }
  function shortCause(t) { return String(t).replace(/\s*\([^)]*\)/g, "") }
 
@@ -184,6 +186,7 @@ Item {
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
  ColumnLayout {
+  id: content
   // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
   width: scroll.availableWidth - theme.scrollGutter
   spacing: 10
@@ -214,36 +217,14 @@ Item {
    }
   }
 
-  // 3. Four big numbers, each coloured by its level.
-  GridLayout {
+  // 3. The numbers in ONE low row, each coloured by its level.
+  StatRow {
    objectName: "starlinkBigNumbers"
    Layout.fillWidth: true
-   columns: 2
-   columnSpacing: 8; rowSpacing: 8
-   Repeater {
-    model: root.bigNumbers
-    Rectangle {
-     required property var modelData
-     objectName: "starlinkBig" + modelData.key
-     Layout.fillWidth: true; Layout.preferredWidth: 1
-     implicitHeight: bigCol.implicitHeight + 16
-     radius: theme.radius
-     color: theme.surface2
-     border.color: theme.stateColor(modelData.level)
-     ColumnLayout {
-      id: bigCol
-      anchors.fill: parent; anchors.margins: 8
-      spacing: 0
-      Text { text: modelData.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-      Text {
-       objectName: modelData.key === "Quality" ? "starlinkQualityPct" : ("starlinkBigValue" + modelData.key)
-       text: modelData.value; color: theme.stateColor(modelData.level); font.pixelSize: 26; font.bold: true; font.features: {"tnum": 1}
-       elide: Text.ElideRight; Layout.fillWidth: true
-      }
-      Text { text: modelData.unit || " "; color: theme.textDim; font.pixelSize: 14 }
-     }
-    }
-   }
+   items: root.bigNumbers.map(function (n) {
+    return {obj: "starlinkBig" + n.key, valueObj: n.key === "Quality" ? "starlinkQualityPct" : ("starlinkBigValue" + n.key),
+            label: n.label, value: n.value, unit: n.unit || "", level: n.level}
+   })
   }
 
   // 4. «Антена»: four equal tiles, a click shows the details.
@@ -258,27 +239,28 @@ Item {
     id: antennaColumn
     anchors.fill: parent
     anchors.margins: 10
-    spacing: 8
+    spacing: 6
     Text { text: "Антена"; color: theme.text; font.pixelSize: 16; font.bold: true }
-    GridLayout {
+    Flow {
      Layout.fillWidth: true
-     columns: 2
-     columnSpacing: 8; rowSpacing: 8
+     spacing: 6
      Repeater {
       model: root.tiles
       Rectangle {
        required property var modelData
        objectName: "starlinkTile-" + modelData.key
-       Layout.fillWidth: true; Layout.preferredWidth: 1
-       implicitHeight: 62
+       height: 32
+       width: Math.min(tileRow.implicitWidth + 18, parent.width)
        radius: 8
        color: root.tileOpen === modelData.key ? theme.surface : theme.stateTint(modelData.level)
        border.color: root.tileOpen === modelData.key ? theme.accent : theme.stateColor(modelData.level)
-       Column {
-        anchors.fill: parent; anchors.margins: 8
-        spacing: 2
-        Text { text: modelData.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; width: parent.width }
-        Text { text: modelData.value; color: modelData.level === "unknown" ? theme.text : theme.stateColor(modelData.level); font.pixelSize: 18; font.bold: true; elide: Text.ElideRight; width: parent.width }
+       Row {
+        id: tileRow
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.left: parent.left; anchors.leftMargin: 9
+        spacing: 6
+        Text { id: tileName; text: modelData.label; color: theme.textDim; font.pixelSize: 14 }
+        Text { text: modelData.value; color: modelData.level === "unknown" ? theme.text : theme.stateColor(modelData.level); font.pixelSize: 15; font.bold: true }
        }
        TapHandler { onTapped: root.tileOpen = root.tileOpen === modelData.key ? "" : modelData.key }
        HoverHandler { cursorShape: Qt.PointingHandCursor }

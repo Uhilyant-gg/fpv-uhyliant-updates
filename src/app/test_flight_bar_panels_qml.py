@@ -175,6 +175,15 @@ def child(item, name):
             found = row if row.objectName() == name else row.findChild(QObject, name)
             if found is not None:
                 break
+    if found is None:
+        # Chips made by a Repeater inside a Flow are in the item tree only.
+        stack = [item]
+        while stack and found is None:
+            it = stack.pop()
+            if it.objectName() == name:
+                found = it
+            stack.extend(it.childItems())
+        keep.append(found)
     assert found is not None, name
     return found
 
@@ -381,9 +390,9 @@ cp2 = load('ConnectionPanel.qml', outages=4, outageList=[_o, _o])
 assert child(cp2, 'connectionSummary').property('text') == 'Обриви'
 assert child(cp2, 'connectionOutages').property('visible')
 assert not child(cp2, 'connectionOutagesMore').property('visible')
-assert child(cp2, 'tileOutages').findChild(QObject, 'tileValue').property('text') == '2'
+assert child(cp2, 'tileOutages').property('valueText') == '2'
 cp3 = load('ConnectionPanel.qml', outages=3, outageList=[_o] * 11)
-assert child(cp3, 'tileOutages').findChild(QObject, 'tileValue').property('text') == '11'
+assert child(cp3, 'tileOutages').property('valueText') == '11'
 assert child(cp3, 'connectionOutagesMore').property('text') == 'і ще 3 раніше'
 assert child(cp, 'chartPing').property('current') == 'дрон 58 · сервер 41'
 assert not child(cp, 'connectionCharts').property('visible'), '«Для діагностики» is folded'
@@ -515,7 +524,8 @@ for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
 assert not child(hw, 'hardwareCamera').property('visible'), 'a row shows when its tile is chosen'
 def choose(panel, group, key):
     from PySide6.QtCore import QMetaObject, Q_ARG
-    QMetaObject.invokeMethod(panel, 'pick', Q_ARG('QVariant', group), Q_ARG('QVariant', key))
+    # Shows the line under the group; a click on such a tile opens its window (test_hardware_tile_windows_qml.py).
+    panel.setProperty('sel', key); panel.setProperty('selGroup', group)
     app.processEvents()
 choose(hw, 'Камера', 'video')
 assert child(hw, 'hardwareCamera').property('visible')
@@ -564,9 +574,14 @@ assert ipv6_asked and ipv6_asked[0] == 'c1'
 # No lines with buttons for what the station does by itself (owner, 2026-12-05).
 for gone in ('connectionVideoDelay', 'connectionDnsPing', 'connectionDnsPingRun', 'connectionFix', 'connectionReportFix', 'connectionNetworkFix'):
     assert cp.findChild(QObject, gone) is None, gone
-# The DNS ping (every 30 s by itself) is in «ПК» for a local flight.
+# The DNS ping (every 30 s by itself) moved under «▸ Для діагностики» (owner 2026-12-15), not in «ПК».
 nums = unfold(cp, 'pc')
-assert 'Мережа ПК' in nums and 'DNS' in nums, nums
+assert 'Мережа ПК' in nums and 'DNS' not in nums, nums
+cp.setProperty('diagOpen', True); app.processEvents()
+_diag = [i for i in _items(child(cp, 'connectionCharts')) if i.objectName() == 'diagNetRow']
+keep.append(_diag)
+assert _diag and any(r.childItems()[0].property('text') == 'DNS' for r in _diag), 'DNS in the diagnostics'
+cp.setProperty('diagOpen', False)
 assert child(cp, 'connectionActions').property('text') == 'Станція: захист від втрат 12 %'
 cp.setProperty('openKey', '')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
@@ -594,7 +609,7 @@ assert child(sl, 'starlinkAdvice').property('text').startswith('Летіти м�
 assert sl.property('statusLevel') == 'attention'
 _tiles = {t['key']: t for t in sl.property('tiles').toVariant()}
 assert [t for t in _tiles] == ['temp', 'sky', 'power', 'test'] and _tiles['temp']['value'] == 'гаряча' and _tiles['sky']['value'] == 'закрито 3,1%', _tiles
-assert [b['label'] for b in sl.property('bigNumbers').toVariant()] == ['Якість', 'Затримка антени', 'Швидкість ↓ / ↑', 'Обриви за 5 хв']
+assert [b['label'] for b in sl.property('bigNumbers').toVariant()] == ['Якість', 'Затримка антени', 'Швидкість ↓/↑', 'Обриви']
 sl.setProperty('tileOpen', 'temp'); app.processEvents()
 assert child(sl, 'starlinkTileDetail').property('text') == 'антена перегріта, швидкість знижена.'
 sl.setProperty('tileOpen', '')
@@ -667,6 +682,8 @@ for _w in (608, 438):
     _p = _reset.mapToItem(_sky, _P(0, 0))
     assert _p.y() > child(sl, 'starlinkSkyCanvas').mapToItem(_sky, _P(0, 0)).y() + 100 and _p.y() + _reset.property('height') <= _sky.property('height'), 'under the map, inside the card'
     child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', True); app.processEvents()
+    for _ in range(10): app.processEvents()
+    _win.grabWindow()  # a Flow lays out on the next frame
     for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus', 'starlinkBigNumbers', 'starlinkAntenna', 'starlinkFacts', 'starlinkHeader'):
         assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
 child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', False)
@@ -703,7 +720,7 @@ assert child(_cp, 'connectionTitle').property('text') == 'Зв’язок · Sta
 _verdict = child(_cp, 'connectionVerdict').property('text')
 assert _verdict == 'Проблема: інтернет ПК: немає' and child(_cp, 'connectionHeadline').property('level') == 'bad', _verdict
 assert child(_cp, 'connectionVerdictLine').property('text') != ''
-_vals = {n: child(_cp, n).findChild(QObject, 'tileValue').property('text') for n in ('tileDelay', 'tileFps', 'tileLoss', 'tileOutages')}
+_vals = {n: child(_cp, n).property('valueText') for n in ('tileDelay', 'tileLoss', 'tileOutages')}
 assert _vals['tileDelay'] == '129 мс' and _vals['tileOutages'] == '2' and _vals['tileLoss'].endswith('%'), _vals
 _boxes = [chain_link(_cp, k) for k in ('camera', 'channel', 'internet', 'pc')]
 assert [b.property('value') for b in _boxes][1] != '' and all(len(b.property('value')) <= 16 for b in _boxes), [b.property('value') for b in _boxes]
@@ -715,13 +732,15 @@ for _w in (576, 406):
     _cp.setProperty('width', _w); _cp.setProperty('height', 1300)
     _cp.setProperty('openKey', 'channel')
     for _ in range(10): app.processEvents()
+    _win.grabWindow()
     for _name in ('connectionHeadline', 'connectionTiles', 'connectionChain', 'connectionNumbers', 'connectionGraph', 'connectionOutages'):
         _card = child(_cp, _name)
         assert inside_card(_card) == [], (_w, _name, inside_card(_card))
     _hs = {b.parentItem().property('height') for b in _boxes}
     _ws = {round(b.property('width')) for b in _boxes[1:]}
-    assert len({round(b.property('width')) for b in _boxes}) <= 2, [b.property('width') for b in _boxes]
-    assert all(child(_cp, n).property('height') == 92 for n in ('tileDelay', 'tileFps', 'tileLoss', 'tileOutages'))
+    assert all(b.property('height') == 32 for b in _boxes), 'chips are one low line'
+    assert all(child(_cp, n).property('height') == 32 for n in ('tileDelay', 'tileLoss', 'tileOutages')), 'one low row of numbers, not tall cards'
+    assert _cp.findChild(QObject, 'tileFps') is None, 'fps lives in «Обладнання»'
 if _os.environ.get('CONNECTION_SHOT'):
     _cp.setProperty('width', 576); _cp.setProperty('height', 1180); _win.resize(640, 1230)
     _cp.setProperty('openKey', 'channel'); _cp.setProperty('diagOpen', False)
