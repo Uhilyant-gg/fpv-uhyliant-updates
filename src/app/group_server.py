@@ -37,6 +37,7 @@ FIRST_WAIT = 30
 MAX_WAIT = 900
 PARALLEL_CHECKS = 2
 FLIGHT_HOLD = 45
+KEY_JOURNAL = 200  # the hub-key changes the server remembers (audit B1)
 CAMERA_KEYS = (
     'id',
     'name',
@@ -49,7 +50,7 @@ CAMERA_KEYS = (
     'links',
     'archived',
     'updatedAt',
-)
+)  # addedBy / addedNode / changedBy are the server's own
 
 
 # The station's WireGuard hub (wireguard_hub.WireGuardHub.remove), set by main: a member's «Втрачено» takes the
@@ -684,8 +685,24 @@ class GroupServerState:
                 out.append(item)
             return out
 
+    # Where a camera is and how the stations reach it (audit 2026-12-15, B2): only the station that added it, or the
+    # owner's, may change these. Anyone else rewriting them could point every station of the group at a rogue SSH
+    # that then gets the group's camera passwords (TOFU by address).
+    ADDRESS_KEYS = ('host', 'port', 'connection', 'streams')
+    ADDRESS_IDENTITY = ('mac', 'macs')  # the station's LAN search re-points a camera to whoever shows this MAC
+
+    def _adder(self, record):
+        """The node that added a camera; older records named it by call sign only (taken from the member list)."""
+        node = record.get('addedNode') or ''
+        if node:
+            return node
+        callsign = record.get('addedBy') or ''
+        members = self.data['members']
+        return next((n for n, m in members.items() if callsign and m.get('callsign') == callsign), '')
+
     def put_camera(self, node, record):
-        """A member adds or changes a camera of the group; the newer change wins."""
+        """A member adds or changes a camera of the group; the later change (server time) wins. Its address, streams and
+        LAN identity change only by the station that added it or the owner's (audit B2)."""
         with self.lock:
             member = self.member(node)
             if member is None or not isinstance(record, dict):
@@ -695,12 +712,31 @@ class GroupServerState:
                 return 400, {'error': 'camera'}
             cameras = self.data.setdefault('cameras', {})
             old = cameras.get(cid)
-            if old is not None and int(record.get('updatedAt') or 0) < int(old.get('updatedAt') or 0):
-                return 200, {'camera': old, 'kept': 'newer'}
             stored = {k: record[k] for k in CAMERA_KEYS if k in record}
             stored['id'] = cid
-            stored['addedBy'] = old['addedBy'] if old else member.get('callsign', '')
-            stored['updatedAt'] = int(record.get('updatedAt') or self.clock())
+            if old is not None:
+                adder = self._adder(old)
+                if node != adder and member.get('role') != 'owner':
+                    for key in self.ADDRESS_KEYS:
+                        if key in old:
+                            stored[key] = old[key]
+                        else:
+                            stored.pop(key, None)
+                    identity = dict(stored.get('identity') or {}) if isinstance(stored.get('identity'), dict) else {}
+                    before = old.get('identity') if isinstance(old.get('identity'), dict) else {}
+                    for key in self.ADDRESS_IDENTITY:
+                        if key in before:
+                            identity[key] = before[key]
+                        else:
+                            identity.pop(key, None)
+                    stored['identity'] = identity
+                stored['addedBy'] = old.get('addedBy', '')
+                stored['addedNode'] = adder
+            else:
+                stored['addedBy'] = member.get('callsign', '')
+                stored['addedNode'] = node
+            # The server's own clock: a station's clock (or a forged «updatedAt») never decides which change wins.
+            stored['updatedAt'] = max(int(self.clock()), int((old or {}).get('updatedAt') or 0))
             stored['changedBy'] = member.get('callsign', '')
             cameras[cid] = stored
             self.save()
@@ -746,18 +782,55 @@ class GroupServerState:
             ]
             return 200, {'keys': keys}
 
+    # --- a camera's key on the group's hub (audit 2026-12-15, B1; owner: any member may, never while it flies) ------
+    def _flown_by_other(self, node, camera_id):
+        """The call sign of another station that holds this camera's flight lock now, else ''."""
+        flight = self.data.setdefault('flights', {}).get(camera_id)
+        if flight and flight.get('until', 0) > self.clock() and flight.get('node') != node:
+            return flight.get('callsign', '') or '?'
+        return ''
+
+    def _key_journal(self, node, camera_id, action, result):
+        """Every change of a camera's hub key, kept on the server (the last KEY_JOURNAL)."""
+        member = self.member(node) or {}
+        journal = self.data.setdefault('cameraKeyLog', [])
+        journal.append(
+            {
+                'at': int(self.clock()),
+                'camera': camera_id,
+                'action': action,
+                'node': node,
+                'callsign': member.get('callsign', ''),
+                'result': result,
+            }
+        )
+        del journal[: max(0, len(journal) - KEY_JOURNAL)]
+        try:
+            self.save()
+        except OSError:
+            pass
+
     def remove_camera_wireguard(self, node, camera_id):
         """«Втрачено» from a member's station: a lost camera with our firmware leaves the group's WireGuard hub (this
-        PC) at once. The hub is set by the station (WIREGUARD_REMOVE)."""
+        PC) at once. The hub is set by the station (WIREGUARD_REMOVE). Refused while another station flies it."""
         if self.member(node) is None:
             return 403, {'error': 'member'}
         camera_id = clean(camera_id, 64)
         if not camera_id or WIREGUARD_REMOVE is None:
             return 400, {'error': 'camera'}
+        with self.lock:
+            flying = self._flown_by_other(node, camera_id)
+            if flying:
+                self._key_journal(node, camera_id, 'remove', 'busy')
+                return 409, {'error': 'busy', 'flyingBy': flying}
         try:
             WIREGUARD_REMOVE(camera_id)
         except (OSError, ValueError):
+            with self.lock:
+                self._key_journal(node, camera_id, 'remove', 'failed')
             return 500, {'error': 'hub'}
+        with self.lock:
+            self._key_journal(node, camera_id, 'remove', 'ok')
         return 200, {'ok': True}
 
     def wireguard_station(self, node, key):
@@ -774,7 +847,8 @@ class GroupServerState:
         return (200, answer) if answer else (503, {'error': 'hub', 'hub': str(getattr(WIREGUARD_HUB, 'state', ''))})
 
     def wireguard_camera(self, node, camera_id, key):
-        """A member's camera with our firmware: its key onto the hub, its address and the hub's details back."""
+        """A member's camera with our firmware: its key onto the hub, its address and the hub's details back. A key that
+        replaces another one is refused while another station flies that camera (audit B1)."""
         if self.member(node) is None:
             return 403, {'error': 'member'}
         camera_id = clean(camera_id, 64)
@@ -782,11 +856,31 @@ class GroupServerState:
             return 400, {'error': 'camera'}
         if WIREGUARD_HUB is None:
             return 503, {'error': 'hub'}
+        key = clean(key, 64)
+        with self.lock:
+            flying = self._flown_by_other(node, camera_id)
+            known = self._hub_key_of(camera_id)
+            if flying and known != key:
+                self._key_journal(node, camera_id, 'key', 'busy')
+                return 409, {'error': 'busy', 'flyingBy': flying}
         try:
-            answer = WIREGUARD_HUB.camera_join(camera_id, clean(key, 64))
+            answer = WIREGUARD_HUB.camera_join(camera_id, key)
         except (OSError, ValueError):
             answer = None
+        if known != key:
+            with self.lock:
+                self._key_journal(node, camera_id, 'key' if known else 'add', 'ok' if answer else 'failed')
         return (200, answer) if answer else (503, {'error': 'hub'})
+
+    @staticmethod
+    def _hub_key_of(camera_id):
+        """The camera's key on the hub now ('' when it has none)."""
+        hub = WIREGUARD_HUB
+        book = getattr(hub, 'peer_key', None)
+        try:
+            return str(book(camera_id) or '') if book is not None else ''
+        except (OSError, ValueError):
+            return ''
 
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']

@@ -1033,6 +1033,11 @@ class WireGuardHub(QObject):
             return None
         return dict(self.info(), address=self._book.address_of(camera_id))
 
+    def peer_key(self, camera_id) -> str:
+        """The camera's public key on this hub now ('' when it has none): the group's server refuses to replace it
+        while another station flies that camera (audit 2026-12-15, B1)."""
+        return str((self._book.items().get(str(camera_id or "")) or {}).get("key", ""))
+
     # --- a WireGuard group on this PC (owner, 2026-12-07): its lobby and its member stations ---
     def _load_lobby(self) -> str:
         data = read_json(self._lobby_path, {})

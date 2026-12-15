@@ -18,6 +18,7 @@ import camera_journal
 import connection_profiles as cp
 import link_auto
 import push_video as pv
+from rtp_relay import plain_ip
 import udp_probes
 
 PUSH_FRESH_S = 3.0
@@ -929,6 +930,14 @@ class ConnectionsRuntime(QObject):
                 relay.stop()
             forward = pv.free_loopback_port()
             relay = self._relay_factory(port, forward, codec=addresses.get("pushCodec", "h265")) if forward else None
+            if relay is not None and hasattr(relay, "senders"):
+                # The camera's own addresses are always its video's (audit B3): its LAN address and its tunnel's.
+                own = (
+                    str(device.get("host", "")).strip(),
+                    self._host(device_id, "cloud"),
+                    self._host(device_id, "starlink"),
+                )
+                relay.senders.expected = {plain_ip(a) for a in own if a}
             if relay is not None and relay.start():
                 self._relays[device_id] = relay
                 player_port = forward
