@@ -16,7 +16,32 @@ env:
   MIN_VERSION: ${{ inputs.min_version }}
   SOURCE_SHA: ${{ github.sha }}
 jobs:
+  verified-source:
+    # The release needs the verification of THIS commit (verify.yml on the push to main: Linux checks, e2e, Windows tests).
+    # It waits for a running one; a missing or failed one stops the release before the long Windows build.
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+    steps:
+      - name: verify.yml for this commit is green
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 100); do
+            runs=$(gh run list --workflow verify.yml --commit "$SOURCE_SHA" --json status,conclusion,event --limit 20)
+            if echo "$runs" | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin) if x['event'] in ('push','workflow_dispatch','schedule')]; sys.exit(0 if any(x['conclusion']=='success' for x in r) else 1)"; then
+              echo "verify.yml is green for $SOURCE_SHA"; exit 0
+            fi
+            if echo "$runs" | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin) if x['event'] in ('push','workflow_dispatch','schedule')]; sys.exit(0 if any(x['status']!='completed' for x in r) else 1)"; then
+              echo "verify.yml still running for $SOURCE_SHA, waiting ($i)"; sleep 30; continue
+            fi
+            echo "no green verify.yml run for $SOURCE_SHA - fix main (or re-run verify) before releasing" >&2; exit 1
+          done
+          echo "verify.yml did not finish in time" >&2; exit 1
   source-checks:
+    needs: [verified-source]
+    timeout-minutes: 45
     # Every test, beside the build instead of before it (≈4 min of a release); nothing is published unless both pass.
     permissions: {contents: read}
     runs-on: windows-latest
@@ -50,6 +75,8 @@ jobs:
           python src/app/main.py --mavlink-self-test
           if ($LASTEXITCODE -ne 0) { throw 'MAVLink backend self-test failed' }
   windows:
+    needs: [verified-source]
+    timeout-minutes: 60
     permissions: {contents: read}
     runs-on: windows-latest
     steps:
@@ -215,8 +242,9 @@ jobs:
           retention-days: 7
   sign-publish:
     if: ${{ inputs.publish }}
-    needs: [source-checks, windows]
+    needs: [verified-source, source-checks, windows]
     permissions: {contents: write}
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -225,7 +253,8 @@ jobs:
         with: {python-version: '3.11'}
       - uses: actions/download-artifact@v4
         with: {name: "windows-build-${{ inputs.version }}-${{ github.sha }}", path: build}
-      - run: python -m pip install -r src/requirements.txt
+      # Only the signing key's job: exact, hashed dependencies (tools/requirements-sign.txt), nothing resolved from ranges.
+      - run: python -m pip install --require-hashes --no-deps -r tools/requirements-sign.txt
       - name: Verify downloaded build artifact
         shell: bash
         run: |
@@ -269,7 +298,7 @@ jobs:
           exit 1
       - name: Publish the package to the public releases repository
         # Only finished, signed files live there; the source stays in this (soon private) repository.
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2 (pinned: it holds the releases-repo token)
         with:
           repository: Uhilyant-gg/fpv-uhyliant-releases
           token: ${{ secrets.RELEASES_REPO_TOKEN }}

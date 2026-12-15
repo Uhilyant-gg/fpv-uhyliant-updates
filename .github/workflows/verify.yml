@@ -9,11 +9,18 @@ on:
       - 'stable/packages/**'
       - 'development/packages/**'
   pull_request:
+  schedule:
+    - cron: '17 3 * * *'   # nightly: the full Windows suite (a Windows-only failure must not first show in a release)
 permissions:
   contents: read
+# A new push to the same PR cancels the older run; main's runs are kept (the release waits for the one of its commit).
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -93,6 +100,7 @@ jobs:
     # first setup → Uhiles over the network (the station's key, its signed mark), «Підготовка камери», the agent,
     # the flight controller, controls over IP, power off/on, «Оновити», «Втрачено», factory reset.
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -205,6 +213,7 @@ jobs:
           cat "$RUNNER_TEMP/chaos.json" || true
   windows-pairing-secret-store:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -222,3 +231,24 @@ jobs:
       - name: QML windows end cleanly on Windows (a crash at the process's exit shows only here and in a release)
         working-directory: src/app
         run: python -m pytest -v -p no:cacheprovider test_control_handover_qml.py test_dvr_compose_qml.py test_flight_popups_close_qml.py test_home_connection_qml.py test_remember_screen_qml.py test_window_clicks_stay_qml.py test_windows_never_overlap_qml.py
+  windows-full-suite:
+    # The whole application + tools test suite on Windows (QML/Qt/path differences show only here: 2.1.26's first release
+    # run failed on one). Not on pull requests (they stay fast); on main's pushes, nightly and by hand - the release waits for it.
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: src/requirements*.txt
+      - name: Install dependencies
+        run: pip install -r src/requirements-dev.txt
+      - name: Application tests
+        working-directory: src/app
+        run: python -m pytest -q -p no:cacheprovider .
+      - name: Tool tests
+        working-directory: tools
+        run: python -m pytest -q -p no:cacheprovider .

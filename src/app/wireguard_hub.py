@@ -25,6 +25,7 @@ server goes over the same tunnel (10.47.0.1).
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
 import json
@@ -413,11 +414,20 @@ def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, g
 
 # --- the hub itself -----------------------------------------------------------------------------------------------
 ELEVATED_SCRIPT = r"""
-param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$Version)
+param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$ApplySha, [string]$Version)
 $ErrorActionPreference = 'Stop'
 if ($UserSid -notmatch '^S-1-5-21-[0-9-]+$') { exit 14 }
 if ($Msi) {
-  $p = Start-Process msiexec -ArgumentList @('/i', "`"$Msi`"", '/qn', '/norestart', 'DO_NOT_LAUNCH=1') -Wait -PassThru
+  # Copied where only administrators can write and its WireGuard signature checked THERE: the file in the user's temp
+  # could have been swapped after the station's own check.
+  $safe = Join-Path $env:ProgramFiles 'FPV-Uhyliant WireGuard'
+  New-Item -ItemType Directory -Force -Path $safe | Out-Null
+  $local = Join-Path $safe 'wireguard-installer.msi'
+  Copy-Item -LiteralPath $Msi -Destination $local -Force
+  $sig = Get-AuthenticodeSignature -LiteralPath $local
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'WireGuard') { Remove-Item -LiteralPath $local -Force; exit 16 }
+  $p = Start-Process msiexec -ArgumentList @('/i', "`"$local`"", '/qn', '/norestart', 'DO_NOT_LAUNCH=1') -Wait -PassThru
+  Remove-Item -LiteralPath $local -Force -ErrorAction SilentlyContinue
   if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit 10 }
 }
 $wg = Join-Path $env:ProgramFiles 'WireGuard\wg.exe'
@@ -435,7 +445,10 @@ if (-not (Test-Path -LiteralPath $key)) { & $wg genkey | Set-Content -NoNewline 
 # The task's script lives where only administrators can change it.
 $prog = Join-Path $env:ProgramFiles 'FPV-Uhyliant WireGuard'
 New-Item -ItemType Directory -Force -Path $prog | Out-Null
-Copy-Item -LiteralPath $Apply -Destination (Join-Path $prog 'apply.ps1') -Force
+# The task's script is taken as bytes ONCE, checked against the hash the station sent in the elevated command itself.
+$bytes = [IO.File]::ReadAllBytes($Apply)
+if ((Get-FileHash -InputStream (New-Object IO.MemoryStream (,$bytes)) -Algorithm SHA256).Hash -ne $ApplySha) { exit 15 }
+[IO.File]::WriteAllBytes((Join-Path $prog 'apply.ps1'), $bytes)
 Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -Direction Inbound -Protocol UDP -LocalPort 51847 -Action Allow -Profile Any | Out-Null
 # A WireGuard group: its server answers the member stations (and the lobby) over the tunnel only.
@@ -580,6 +593,8 @@ SETUP_RESULTS = {
     11: ("failed", "WireGuard не знайдено після встановлення. Спробуйте ще раз."),
     12: ("failed", "WireGuard встановлено, але хаб не запустився. Спробуйте ще раз або перезапустіть ПК."),
     14: ("failed", "Не вдалося визначити користувача Windows."),
+    15: ("failed", "Файл налаштування змінено під час запуску — нічого не встановлено. Спробуйте ще раз."),
+    16: ("failed", "Інсталятор WireGuard не має підпису WireGuard — його не запущено."),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
 
@@ -657,8 +672,7 @@ class WindowsHub:
         script, apply = folder / "setup.ps1", folder / "apply.ps1"
         script.write_text(ELEVATED_SCRIPT, encoding="utf-8-sig")
         apply.write_text(APPLY_SCRIPT, encoding="utf-8-sig")
-        args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)]
-        args += ["-Msi", str(msi or ""), "-UserSid", sid, "-Apply", str(apply), "-Version", SCRIPT_VERSION]
+        args = elevated_arguments(script, apply, msi, sid)
         outer = (
             "$a = $env:FPV_WG_ARGS | ConvertFrom-Json; "
             "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
@@ -685,6 +699,30 @@ class WindowsHub:
             except OSError:
                 pass
         return code if code < 2**31 else code - 2**32
+
+
+def _sha256_hex(path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest().upper()
+
+
+def _ps_quote(value) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def elevated_arguments(script, apply, msi, sid) -> list[str]:
+    """The administrator's PowerShell is started with a command that itself holds the SHA-256 of both scripts (it is
+    not a file a same-user process can swap): it reads setup.ps1 once, checks it, and runs exactly those bytes; the
+    script then does the same with apply.ps1 (-ApplySha)."""
+    bootstrap = (
+        f"$b = [IO.File]::ReadAllBytes({_ps_quote(script)}); "
+        f"if ((Get-FileHash -InputStream (New-Object IO.MemoryStream (,$b)) -Algorithm SHA256).Hash -ne {_ps_quote(_sha256_hex(script))}) "
+        "{ exit 15 }; "
+        "$t = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF); "
+        f"& ([scriptblock]::Create($t)) -Msi {_ps_quote(msi or '')} -UserSid {_ps_quote(sid)} -Apply {_ps_quote(apply)} "
+        f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION)}"
+    )
+    encoded = base64.b64encode(bootstrap.encode("utf-16-le")).decode("ascii")
+    return ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded]
 
 
 def current_user_sid(run=subprocess.run) -> str:

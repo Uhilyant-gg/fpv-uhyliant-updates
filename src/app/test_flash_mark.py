@@ -2,6 +2,7 @@
 reflash and the adapter path noting the flash."""
 
 import hashlib
+from pathlib import Path
 import json
 
 import pytest
@@ -364,6 +365,9 @@ class Acquisition:
 
     def fetch_own(self, platform):
         return str(self.path)
+
+    def fetch_own_bytes(self, platform):
+        return Path(self.path).read_bytes()
 
 
 class Key:
