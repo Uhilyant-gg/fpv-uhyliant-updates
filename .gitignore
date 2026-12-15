@@ -26,3 +26,6 @@ src/app/agent/
 
 # The virtual camera's agent build (tools/build_agent.py --x86)
 build/uhagent-x86_64
+
+# Made by the release workflow, never committed (the public releases repo keeps them)
+/releases/

@@ -13,7 +13,7 @@
 | Що зроблено і що далі | [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) |
 | Як має поводитися інтерфейс | [`PRODUCT_UX.md`](PRODUCT_UX.md) |
 | Діагностика мережі, публікація оновлень | [`docs/`](docs/) |
-| Нотатки до старих версій, архів | [`docs/release-notes/`](docs/release-notes/), [`docs/archive/`](docs/archive/) |
+| Історія випусків, нотатки, архів | [`docs/notes/`](docs/notes/), [`docs/archive/`](docs/archive/) |
 
 ## Перевірки
 
