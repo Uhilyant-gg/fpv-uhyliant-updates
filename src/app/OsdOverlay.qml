@@ -659,6 +659,8 @@ Item {
     id: mouse
     anchors.fill: parent
     enabled: root.editing
+    // Hidden in flight: a disabled MouseArea still sets its cursor (owner 2026-12-15: «мишка міняє скін»).
+    visible: root.editing
     hoverEnabled: true
     cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
     property real offsetX: 0
@@ -1242,6 +1244,7 @@ Item {
    id: compassMouse
    anchors.fill: parent
    enabled: root.editing
+   visible: root.editing  // in flight the compass leaves the cursor alone
    hoverEnabled: true
    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
    property real offsetX: 0

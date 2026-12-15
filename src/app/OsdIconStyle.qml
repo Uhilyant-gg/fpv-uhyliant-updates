@@ -323,6 +323,7 @@ Item {
    id: drag
    anchors.fill: parent; anchors.margins: -4
    enabled: osd.editing
+   visible: osd.editing  // in flight no hand cursor over the OSD
    hoverEnabled: true
    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
    property real ox: 0

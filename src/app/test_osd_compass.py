@@ -258,7 +258,12 @@ class HeadingSourceTests(unittest.TestCase):
         self.assertEqual(compass_heading(dict(LIVE, magPresent=False), 200.0), (200.0, "starlink"))
         self.assertEqual(compass_heading(dict(LIVE, magPresent=False), -1.0), (None, ""))
         self.assertEqual(compass_heading(dict(LIVE, magPresent=False), None), (None, ""))
-        self.assertEqual(compass_heading(dict(LIVE, connected=False), 200.0), (None, ""))
+        self.assertEqual(compass_heading(dict(LIVE, connected=False), 200.0), (200.0, "starlink"))  # the map's arrow
+        # GPS without a compass, not yet proven by flight: the dish first (the controller's is the gyro until it flies).
+        self.assertEqual(compass_heading(dict(LIVE, gpsFix=3), 200.0), (200.0, "starlink"))
+        self.assertEqual(compass_heading(dict(LIVE, gpsFix=3), -1.0), (120.0, "fc"))
+        self.assertEqual(compass_heading(dict(LIVE, gpsFix=3), 200.0, trusted=1), (120.0, "fc"))
+        self.assertEqual(compass_heading(dict(LIVE, gpsFix=3, magPresent=True), 200.0, trusted=0), (200.0, "starlink"))
 
     def test_marks_hide_without_a_real_heading_and_show_with_the_dishs(self):
         tel = dict(LIVE, magPresent=False, homeDistance=100.0, homeBearing=90.0)

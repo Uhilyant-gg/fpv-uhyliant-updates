@@ -48,7 +48,22 @@ class Dish(QObject):
         return self._p
 
 dish = Dish()
+
+class Compass(QObject):  # osd_compass.OsdCompassRuntime: the one heading the compass and the map's arrow share
+    changed = Signal()
+    def __init__(self):
+        super().__init__()
+        self.source, self.value = "fc", -1.0  # a drone with a compass: the controller's heading
+    @Property(str, notify=changed)
+    def headingSource(self):
+        return self.source
+    @Property(float, notify=changed)
+    def heading(self):
+        return self.value
+
+compass = Compass()
 engine = QQmlEngine()
+engine.rootContext().setContextProperty("osdCompass", compass)
 engine.rootContext().setContextProperty("telemetryRuntime", tel)
 engine.rootContext().setContextProperty("starlinkDish", dish)
 import tempfile, pathlib
@@ -230,6 +245,22 @@ assert child("flightMapFromStarlink").isVisible()
 tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90)
 pump(0.2)
 assert not item.property("fromStarlink"), "the flight controller's GPS comes first"
+# The arrow turns by the shared heading: none → a ring; the dish's less the mount angle; the controller's own value.
+compass.source = ""
+compass.changed.emit()
+pump(0.1)
+assert not item.property("hasHeading") and child("flightMapDrone") is not None
+compass.source, compass.value = "starlink", 45.0
+compass.changed.emit()
+pump(0.1)
+assert item.property("hasHeading") and abs(item.property("heading") - 45.0) < 1e-6
+compass.source = "fc"
+compass.changed.emit()
+pump(0.1)
+assert abs(item.property("heading") - 90.0) < 1e-6, "the controller's own value, not the dish's"
+compass.source, compass.value = "fc", -1.0
+compass.changed.emit()
+pump(0.1)
 # The map's look (the ⚙ of the «Мапа» tile): the base, layers ticked over it, the dimming under the drone.
 assert child("flightMapLayer_imagery") is not None and child("flightMapLayer_roads") is None
 assert not child("flightMapDim").isVisible()

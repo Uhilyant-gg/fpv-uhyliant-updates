@@ -84,14 +84,14 @@ NO_HEADING = "немає напрямку"
 STARLINK_HEADING_NOTE = "курс: Starlink"
 
 
-def fc_heading(tel: dict, trusted: int = -1) -> float | None:
+def fc_heading(tel: dict, trusted: int = -1, gps_ok: bool = True) -> float | None:
     """The flight controller's heading when it shows where the nose points; else None.
 
     Without a compass (magnetometer) and without GPS a Betaflight drone's «heading» is only the gyro turned from
     where it was switched on: it starts at 0 and drifts (owner 2026-12-15: «азимут компасу не відповідає азимуту
-    старлінка»). So it counts only with a compass, or with a GPS fix (the controller then steers its heading by the
-    direction of travel), and never once the station saw it disagree with the GPS direction of travel (trusted = 0,
-    starlink_mount.HeadingCheck; 1 = agrees, -1 = not known yet).
+    старлінка»). So it counts only with a compass, once the station saw it agree with the GPS direction of travel
+    (trusted = 1, starlink_mount.HeadingCheck), or (gps_ok) with a GPS fix — the controller then steers its heading by
+    the direction of travel; never once it disagreed (trusted = 0; -1 = not known yet).
     """
     tel = tel or {}
     if tel.get("connected") is not True or (tel.get("freshness") or {}).get("heading") is False:
@@ -100,22 +100,28 @@ def fc_heading(tel: dict, trusted: int = -1) -> float | None:
     if heading is None or trusted == 0:
         return None
     fix = _num(tel.get("gpsFix"))
-    if trusted == 1 or tel.get("magPresent") is True or (fix is not None and fix >= 2):
+    if trusted == 1 or tel.get("magPresent") is True or (gps_ok and fix is not None and fix >= 2):
         return heading % 360.0
     return None
 
 
 def compass_heading(tel: dict, dish_heading=None, trusted: int = -1) -> tuple[float | None, str]:
-    """(heading, source): the controller's heading when it is real («fc»), else the drone's Starlink dish heading
-    less its mount angle (starlink_mount.drone_heading_from_dish, «starlink»; -1 or None = not known), else
-    (None, «»): the tape then says «немає напрямку» instead of showing a wrong scale."""
-    heading = fc_heading(tel, trusted)
+    """(heading, source) for everything that turns with the drone (the compass tape, the map's arrow, the arrow home):
+
+    1. the controller's heading with a compass or proven by the GPS direction of travel («fc»);
+    2. the drone's Starlink dish heading less its mount angle (starlink_mount.drone_heading_from_dish, «starlink»;
+       -1 or None = not known) — before an unproven controller heading with only GPS, which is the gyro until the
+       drone flies;
+    3. the controller's heading with a GPS fix («fc»);
+    4. (None, «»): «немає напрямку» instead of a wrong scale."""
+    heading = fc_heading(tel, trusted, gps_ok=False)
     if heading is not None:
         return heading, "fc"
     dish = _num(dish_heading)
-    if (tel or {}).get("connected") is True and dish is not None and dish >= 0:
+    if dish is not None and dish >= 0:  # the dish speaks for itself, also while the controller is silent
         return dish % 360.0, "starlink"
-    return None, ""
+    heading = fc_heading(tel, trusted)
+    return (heading, "fc") if heading is not None else (None, "")
 
 
 def _pair(value):
