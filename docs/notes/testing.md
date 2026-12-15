@@ -68,6 +68,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   own GUI stall ≥1 s around it (1-s samples now carry guiLagMs = the recorder's max, else a late 1-s sample) and not much
   longer than the stall = «станція на ПК підвисла на N с»; camera-logs tries every known address of the camera (control
   host, WireGuard, record, last seen; README lists them); «Зв’язок» «Обривів за політ» = the link doctor's list length.
+- Camera tracker (#633 / fw #52), drone-only checks: `trk.cpu` in /api/v1/zone ≤10 % at 30 fps (window off and on) and
+  the encoder's fps unchanged; port1 crop lag in mode «m» (alternating whole / window: no wrong frames in the window,
+  `trk.fps` ≈ half the stream's); a capture lands on what the pilot clicked with 100–300 ms video delay (age); box
+  follows with the link cut for 1–3 s; out of the frame 2 s → released; USB picture swapped → station's tracker takes over.
 - Not yet verified on real hardware: «Перенесення даних» (save to a flash drive, restore on another PC, restart),
   firewall, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
