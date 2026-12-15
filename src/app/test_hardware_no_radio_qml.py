@@ -1,6 +1,6 @@
 """«Обладнання» without a radio on this PC. Owner 2026-12-11: «пульт відсутній, а "дрон" жовте» — the «Дрон» group
-stays «усе працює». Owner 2026-12-12: the «Пульт» line and the «ПК» group are AMBER («станція не керує дроном, лише
-дивиться»), «✓ Готово до польоту» stays green; «Керування пультом» moved to «ПК» beside «Пульт»; no two lines overlap."""
+stays «усе працює». Owner 2026-12-15 (rebuilt window): «Летіти можна · пульт не підключено» in yellow, the radio in «Що зробити перед зльотом»
+with «Налаштувати», the «Пульт» tile and the «ПК» group amber; no two cards overlap."""
 
 import os
 import subprocess
@@ -25,39 +25,56 @@ props['extraWindows']._v.update(windows=[], sources=[]); props['extraWindows'].c
 tele = {'connected': True, 'batteryVoltage': 48.9, 'cellVoltage': 4.08, 'cellCount': 12, 'gpsFix': 3, 'satellites': 12}
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}, telemetry=tele)
 app.processEvents()
+def items(root):
+    stack, out = [root], []
+    while stack:
+        it = stack.pop()
+        out.append(it)
+        stack += list(it.childItems())
+    return out
 def find(name):
-    found = [o for o in hw.findChildren(QObject) if o.objectName() == name]
+    found = [o for o in hw.findChildren(QObject) if o.objectName() == name] or [o for o in items(hw) if o.objectName() == name]
     assert found, name
     return found[0]
-line = find('hardwareIpControl')
-assert line.property('value') == 'пульт не підключено', line.property('value')
-assert QColor(line.property('dot')).name() == QColor(hw.property('grey')).name()
+def choose(group, key):
+    from PySide6.QtCore import QMetaObject, Q_ARG
+    QMetaObject.invokeMethod(hw, 'pick', Q_ARG('QVariant', group), Q_ARG('QVariant', key))
+    app.processEvents()
 amber = QColor(hw.property('amber')).name()
-radio = find('hardwareController')
-assert radio.property('value') == '⚠ Пульт не підключено: станція не керує дроном, лише дивиться', radio.property('value')
-assert QColor(radio.property('dot')).name() == amber
-assert radio.property('detailShown') and radio.property('detail').startswith('Пульт не знайдено'), 'how to connect stays'
-assert find('hardwareControllerSetup').property('visible'), '«Налаштувати» stays'
+# The verdict names it plainly, yellow, and flying is allowed.
+assert find('hardwareTopText').property('text') == 'Летіти можна · пульт не підключено', find('hardwareTopText').property('text')
+assert QColor(find('hardwareTopText').property('color')).name() == amber
 assert find('hardwareGroupBrief_ПК').property('text') == 'пульт не підключено'
 assert find('hardwareGroupBrief_Дрон').property('text') == 'усе працює'
-assert find('hardwareTopText').property('text').startswith('⚠ пульт не підключено'), find('hardwareTopText').property('text')
-# «Керування пультом» is in «ПК», right under «Пульт».
-pc_group = find('hardwareGroupHead_ПК').parent()
-drone_group = find('hardwareGroupHead_Дрон').parent()
-def inside(item, group):
-    p = item.parent()
-    while p is not None and p != group:
-        p = p.parent()
-    return p == group
-assert inside(line, pc_group) and inside(radio, pc_group) and not inside(line, drone_group)
-# The radio comes: grey «Пульт» lines go, «ПК» fine.
+assert find('hardwareTile_radio').property('valueText') == 'немає'
+# «Що зробити перед зльотом» has the radio with «Налаштувати».
+assert find('hardwareTodo').property('visible') and find('hardwareTodoAction_radio').property('text') == 'Налаштувати'
+opened = []
+hw.openController.connect(lambda: opened.append(1))
+find('hardwareTodoAction_radio').clicked.emit()
+assert opened == [1]
+# Its tile opens the old line with «Налаштувати» and how to connect.
+choose('ПК', 'radio')
+line = find('hardwareController')
+assert line.property('visible')
+assert line.property('value') == '⚠ Пульт не підключено: станція не керує дроном, лише дивиться', line.property('value')
+assert QColor(line.property('dot')).name() == amber
+assert line.property('detailShown') and line.property('detail').startswith('Пульт не знайдено'), 'how to connect stays'
+assert find('hardwareControllerSetup').property('visible'), '«Налаштувати» stays'
+choose('ПК', 'ipc')
+ip = find('hardwareIpControl')
+assert ip.property('value') == 'пульт не підключено', ip.property('value')
+assert QColor(ip.property('dot')).name() == QColor(hw.property('grey')).name()
+# The radio comes: the verdict and «ПК» are fine, the to-do row goes.
 props['controllerRuntime']._v.update(health='ready', summary='Пульт підключено через наш скрипт: станція бачить усі канали.', absent=False)
 props['controllerRuntime'].changed.emit(); app.processEvents()
 assert find('hardwareGroupBrief_ПК').property('text') == 'усе працює'
-assert QColor(radio.property('dot')).name() != amber
+assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює'
+assert not find('hardwareTodo').property('visible')
+assert find('hardwareTile_radio').property('valueText') == 'є'
 props['controllerRuntime']._v.update(health='unknown', summary='Пульт не знайдено. Підключіть його кабелем USB.', absent=True)
 props['controllerRuntime'].changed.emit(); app.processEvents()
-# Starlink on the drone too (2026-12-12: its line was drawn over «Керування пультом»): no two lines overlap.
+# Starlink on the drone too: its tile and line sit in «Дрон», nothing overlaps.
 put('starlinkDish', Dish(details={'side': 'drone', 'sideText': 'Starlink', 'selfTest': 'passed', 'power': {'nowW': 38, 'maxW': 75}},
                          status={'alerts': [], 'alertsShort': []}, ground={}))
 hw.deleteLater(); app.processEvents()
@@ -68,19 +85,22 @@ win = QQuickWindow(); win.resize(620, 1000); win.setColor('#14181d')
 hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 620); hw.setProperty('height', 1000)
 win.show()
 for _ in range(40): app.processEvents()
-lines = [o for o in hw.findChildren(QObject) if o.property('titleWidth') == 120 and o.property('visible')]
+assert find('hardwareTile_starlink').property('valueText') == 'ок'
+choose('Дрон', 'starlink')
 assert find('hardwareStarlinkHealth').property('visible')
+shown = [o for o in hw.findChildren(QObject) if o.property('titleWidth') == 120 and o.property('visible')]
+assert len(shown) == 1, [o.objectName() for o in shown]
+# Two cards never overlap.
+cards = [find(n) for n in ('hardwareTop', 'hardwareNumbers', 'hardwareGroup_Дрон', 'hardwareGroup_Камера', 'hardwareGroup_ПК', 'hardwareTodo', 'hardwareDiag')]
 boxes = []
-for o in lines:
+for o in cards:
+    if not o.property('visible'): continue
     p = o.mapToScene(QPointF(0, 0))
-    boxes.append((o.objectName(), p.y(), p.y() + o.property('height'), p.x()))
+    boxes.append((o.objectName(), p.y(), p.y() + o.property('height')))
 for i, a in enumerate(boxes):
     for b in boxes[i + 1:]:
         assert a[2] <= b[1] + 0.5 or b[2] <= a[1] + 0.5, ('overlap', a, b)
-assert len(boxes) >= 10, boxes
-y = {n: top for n, top, _, _ in boxes}
-assert y['hardwareController'] < y['hardwareIpControl'] < y['hardwareRecording'], 'amber «Пульт» first, then its control'
-assert y['hardwareGps'] < y['hardwareStarlinkHealth'] < y['hardwareFcLink'], y
+assert len(boxes) == 7, boxes
 shot = os.environ.get('UH_SHOT')
 if shot:
     win.grabWindow().save(shot)
