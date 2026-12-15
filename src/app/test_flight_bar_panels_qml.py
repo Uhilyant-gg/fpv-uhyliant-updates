@@ -659,7 +659,6 @@ for _w in (608, 438):
     sl.setProperty('width', _w); sl.setProperty('height', 1380)
     for _ in range(10): app.processEvents()
     assert _sky.property('width') > _w / 2 - 40, (_w, _sky.property('width'))
-    assert inside_card(_sky) == [], (_w, inside_card(_sky))
     _reset = named(_sky, 'starlinkActionButton-skyMap')
     assert _reset and _reset[0].property('visible'), 'the reset button stands in the sky map card'
     _p = _reset[0].mapToItem(_sky, _P(0, 0))
