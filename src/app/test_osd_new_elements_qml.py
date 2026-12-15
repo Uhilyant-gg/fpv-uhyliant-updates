@@ -86,16 +86,49 @@ for shape in ("cross", "dot", "circle", "brackets", "fpm", "ticks"):
     overlay.setProperty("marks", {"reticle": {"shape": shape}})
     wait(60); window.grabWindow()
 
-# No heading: grey with the reason; no GPS: grey, the marks hidden by the runtime's reason.
+# Owner 2026-12-15: the heading in its box above the scale, the marks under it, nothing over the box, no band.
+box, tape, note = find("osd-compass-box"), find("osd-compass-tape"), find("osd-compass-note")
+assert box.y() + box.height() <= tape.y() and point.y() >= tape.y() + tape.height()
+assert not note.isVisible(), "no words with GPS and a heading"
+
+# The wind: an arrow over the scale where it blows from, its speed at the box's left; hidden when not known.
+overlay.setProperty("compassWind", {"fromDeg": 100, "speedMs": 6.2, "source": "forecast", "text": "вітер 6 м/с · прогноз"})
+wait(50)
+arrow, words = find("osd-compass-wind"), find("osd-compass-wind-text")
+assert arrow.isVisible() and words.isVisible() and words.property("text") == "вітер 6 м/с · прогноз"
+assert abs(arrow.x() + arrow.width() / 2 - (compass.width() / 2 + 10 * ppd)) < 1.5
+assert words.x() + words.width() <= box.x() and words.y() + words.height() <= tape.y() + 1, (words.y(), words.height())
+# The pilot's choice in the OSD settings (marks.compassMarks.<kind>): each kind hidden on its own.
+overlay.setProperty("marks", {"compassMarks": {"wind": False, "marks": False}})
+wait(50)
+assert not arrow.isVisible() and find("osd-compass-mark-1") is None and find("osd-compass-mark-home") is not None
+overlay.setProperty("marks", {})
+overlay.setProperty("compassWind", {})
+wait(50)
+assert not arrow.isVisible()
+
+# No heading: grey, «—» in the box and a few words beside it (never under the compass).
 overlay.setProperty("telemetry", {"connected": True})
 wait(50)
 assert compass.property("grey") is True
-assert find("osd-compass-heading").property("text") == "немає напрямку з польотника"
+assert find("osd-compass-heading").property("text") == "—"
+assert note.isVisible() and note.property("text") == "немає напрямку"
+assert note.x() >= box.x() + box.width() and note.y() + note.height() <= tape.y()
+# Without GPS, the position from the drone's Starlink: a plain note, the tape white; «ДОДОМУ» from the station.
 overlay.setProperty("telemetry", tel)
-overlay.setProperty("compassMarks", [])
-overlay.setProperty("compassReason", "немає GPS — мітки мапи не показані")
+overlay.setProperty("compassNote", "позиція: Starlink")
+overlay.setProperty("compassHome", {"distance": 431.6, "bearing": 250})
+overlay.setProperty("enabledElements", {"homeDistance": True})
 wait(50)
-assert compass.property("grey") is True and find("osd-compass-reason").isVisible()
+assert compass.property("grey") is False and note.isVisible() and note.property("text") == "позиція: Starlink"
+assert overlay.property("homeDistanceValue") == 432
+# Neither GPS nor Starlink: the marks gone, the tape still white (its heading is right), a short note.
+overlay.setProperty("compassMarks", [])
+overlay.setProperty("compassHome", {})
+overlay.setProperty("compassReason", "немає позиції")
+overlay.setProperty("compassNote", "немає позиції")
+wait(50)
+assert compass.property("grey") is False and note.property("text") == "немає позиції"
 assert not errors, errors
 print("ok")
 """

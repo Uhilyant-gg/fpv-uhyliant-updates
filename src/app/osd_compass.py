@@ -3,7 +3,11 @@
 QML draws the tape (OsdOverlay, «compass») from the heading it already has, 60 times a second; this module
 gives it the marks — each one's bearing from the drone (degrees from north, clockwise) and distance — 4 times a
 second, from the drone's GPS position (telemetry_fields) and the map's points (map_marks.MapMarksRuntime).
-Without a heading or a GPS position the tape greys and says why (reason).
+Without a heading the tape greys and says why (reason).
+
+Without a GPS fix the drone's own Starlink dish gives the position (gps_source.fallback; never the dish next to the
+PC): the marks, home and the OSD «ДОДОМУ» then come from it and the tape says «позиція: Starlink» (note). A GPS fix
+always wins. The take-off point without GPS is flight_track's first Starlink point (home_fallback).
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal
 
 EARTH_RADIUS_M = 6_371_008.8
 REFRESH_MS = 250
-MAX_POINTS = 12  # the nearest map points; more would crowd the tape
+MAX_MARKS = 5  # home, the landing spot and the nearest map points: more would crowd the tape (owner 2026-12-15)
 
 
 def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -72,20 +76,50 @@ def _position(tel: dict):
     return lat, lon
 
 
-def compass_marks(tel: dict, points) -> tuple[list[dict], str]:
+NO_POSITION = "немає позиції"
+STARLINK_NOTE = "позиція: Starlink"
+
+
+def _pair(value):
+    """(lat, lon) from a tuple or a {lat, lon} map; None when it is not a real point."""
+    if isinstance(value, dict):
+        value = (value.get("lat"), value.get("lon"))
+    try:
+        lat, lon = (_num(v) for v in value)
+    except (TypeError, ValueError):
+        return None
+    if lat is None or lon is None or (lat == 0 and lon == 0) or not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        return None
+    return lat, lon
+
+
+def drone_position(tel: dict, spare=None):
+    """((lat, lon), source): the controller's GPS fix first («gps»), else the drone's Starlink dish («starlink»),
+    else (None, «»)."""
+    here = _position(tel or {})
+    if here is not None:
+        return here, "gps"
+    here = _pair(spare)
+    return (here, "starlink") if here is not None else (None, "")
+
+
+def compass_marks(tel: dict, points, spare=None, spare_home=None) -> tuple[list[dict], str]:
     """(marks, reason): home and the map's points as {name, kind: home|point, bearing, distance, distanceText};
-    reason = why the tape is grey («» = it is not)."""
+    reason = why the marks are missing («» = they are shown). spare = the drone's position without a GPS fix (its
+    Starlink dish), spare_home = the take-off point without GPS; both (lat, lon) or None."""
     tel = tel or {}
     if tel.get("connected") is not True:
         return [], "немає даних з польотника"
     fresh = tel.get("freshness") or {}
     if fresh.get("heading") is False or _num(tel.get("heading")) is None:
         return [], "немає напрямку з польотника"
-    here = _position(tel)
+    here, source = drone_position(tel, spare)
     marks = []
     if here is not None:
         home = (_num(tel.get("homeLatitude")), _num(tel.get("homeLongitude")))
-        if None not in home and home != (0.0, 0.0):
+        if None in home or home == (0.0, 0.0):
+            home = _pair(spare_home) if source == "starlink" else None
+        if home is not None:
             marks.append(_mark("Дім", "home", bearing_deg(*here, *home), distance_m(*here, *home)))
         for point in points or []:
             lat, lon = _num(point.get("lat")), _num(point.get("lon"))
@@ -107,10 +141,49 @@ def compass_marks(tel: dict, points) -> tuple[list[dict], str]:
         ):
             marks.insert(0, _mark("Дім", "home", bearing % 360.0, dist))
     if here is None:
-        return marks, "немає GPS — мітки мапи не показані"
+        return marks, NO_POSITION
     home = [m for m in marks if m["kind"] == "home"]
-    near = sorted((m for m in marks if m["kind"] == "point"), key=lambda m: m["distance"])[:MAX_POINTS]
-    return home + near, ""
+    near = sorted((m for m in marks if m["kind"] == "point"), key=lambda m: m["distance"])
+    return home + near[: MAX_MARKS - len(home)], ""
+
+
+def landing_mark(prediction) -> dict | None:
+    """The landing zone's predicted spot (landing_zone.prediction: bearing and distance from the drone) as a mark, while
+    the pilot has it on and it is known; None otherwise."""
+    p = prediction or {}
+    if p.get("enabled") is not True or p.get("available") is not True:
+        return None
+    bearing, distance = _num(p.get("bearing")), _num(p.get("distance"))
+    if bearing is None or distance is None:
+        return None
+    return _mark("Посадка", "landing", bearing % 360.0, distance)
+
+
+def compass_wind(tel: dict, forecast=None) -> dict:
+    """{fromDeg, speedMs, source: fc|forecast, text} — where the wind blows FROM: the controller's own estimate
+    (ArduPilot WIND) first, else the station's forecast for the drone's position (wind.WindRuntime, Open-Meteo);
+    {} when neither."""
+    tel = tel or {}
+    fresh = tel.get("freshness") or {}
+    if tel.get("connected") is True and fresh.get("windFromDeg") is not False and fresh.get("windSpeed") is not False:
+        direction, speed = _num(tel.get("windFromDeg")), _num(tel.get("windSpeed"))
+        if direction is not None and speed is not None:
+            return _wind(direction, speed, "fc")
+    f = forecast or {}
+    direction, speed = _num(f.get("fromDeg")), _num(f.get("speedMs"))
+    if direction is not None and speed is not None:
+        return _wind(direction, speed, "forecast")
+    return {}
+
+
+def _wind(direction, speed, source):
+    text = f"вітер {max(0.0, speed):.0f} м/с" + (" · прогноз" if source == "forecast" else "")
+    return {
+        "fromDeg": round(direction % 360.0, 1),
+        "speedMs": round(max(0.0, speed), 1),
+        "source": source,
+        "text": text,
+    }
 
 
 def _mark(name, kind, bearing, distance):
@@ -132,8 +205,16 @@ class OsdCompassRuntime(QObject):
         super().__init__(parent)
         self._telemetry = telemetry
         self._map_marks = map_marks
+        # () -> (lat, lon) or None: the drone's position without a GPS fix (gps_source.fallback: its Starlink dish).
+        self.fallback = lambda: None
+        # () -> (lat, lon) or None: the take-off point without GPS (flight_track's first Starlink point).
+        self.home_fallback = lambda: None
+        self.wind_forecast = lambda: {}  # () -> wind.WindRuntime.wind {fromDeg, speedMs, …} or {}
+        self.landing = lambda: {}  # () -> landing_zone.LandingZoneRuntime.prediction
+        self._wind: dict = {}
         self._marks: list[dict] = []
         self._reason = "немає даних з польотника"
+        self._source = ""
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
@@ -147,10 +228,49 @@ class OsdCompassRuntime(QObject):
     def reason(self):
         return self._reason
 
+    @Property("QVariantMap", notify=changed)
+    def wind(self):
+        """Where the wind blows FROM on the tape: {fromDeg, speedMs, source: fc|forecast, text}; {} when not known."""
+        return dict(self._wind)
+
+    @Property(str, notify=changed)
+    def source(self):
+        """Where the drone's position comes from: «gps», «starlink» or «» (none)."""
+        return self._source
+
+    @Property(str, notify=changed)
+    def note(self):
+        """The tape's small note: «позиція: Starlink» (not a warning), «немає позиції», or «»."""
+        if self._source == "starlink":
+            return STARLINK_NOTE
+        return NO_POSITION if self._reason == NO_POSITION else ""
+
+    @Property("QVariantMap", notify=changed)
+    def home(self):
+        """Home from the drone as {distance, bearing} (the OSD «ДОДОМУ» without the controller's GPS); else {}."""
+        for mark in self._marks:
+            if mark["kind"] == "home":
+                return {"distance": mark["distance"], "bearing": mark["bearing"]}
+        return {}
+
+    @staticmethod
+    def _spare(getter):
+        try:
+            return getter()
+        except Exception:
+            return None
+
     def refresh(self):
         telemetry = dict(getattr(self._telemetry, "telemetry", {}) or {})
         points = list(getattr(self._map_marks, "marks", []) or []) if self._map_marks is not None else []
-        marks, reason = compass_marks(telemetry, points)
-        if marks != self._marks or reason != self._reason:
-            self._marks, self._reason = marks, reason
+        spare = self._spare(self.fallback)
+        marks, reason = compass_marks(telemetry, points, spare, self._spare(self.home_fallback))
+        landing = landing_mark(self._spare(self.landing)) if telemetry.get("connected") is True else None
+        if landing is not None:
+            home = [m for m in marks if m["kind"] == "home"]
+            marks = home + [landing] + [m for m in marks if m["kind"] != "home"][: MAX_MARKS - len(home) - 1]
+        source = drone_position(telemetry, spare)[1] if telemetry.get("connected") is True else ""
+        wind = compass_wind(telemetry, self._spare(self.wind_forecast)) if telemetry.get("connected") is True else {}
+        if marks != self._marks or reason != self._reason or source != self._source or wind != self._wind:
+            self._marks, self._reason, self._source, self._wind = marks, reason, source, wind
             self.changed.emit()

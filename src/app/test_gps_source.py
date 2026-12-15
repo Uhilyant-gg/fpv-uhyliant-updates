@@ -99,6 +99,21 @@ def test_a_dish_without_coordinates_says_maybe(tmp_path):
     assert "можливо" in src.text and "перестав" not in src.text
 
 
+def test_a_dish_that_refused_to_allow_its_location_tells_how(tmp_path):
+    tel = dict(LIVE, gpsPresent=False)
+    src = GpsSource(
+        telemetry=lambda: tel,
+        devices=Devices(),
+        starlink_position=dict,
+        starlink_seen=lambda: True,
+        starlink_help=lambda: "антена Starlink не дає координат: у додатку …",
+        path=tmp_path / "gps-ignore.json",
+        timer=False,
+    )
+    src.tick()
+    assert src.text == "немає модуля GPS; антена Starlink не дає координат: у додатку …"
+
+
 def test_preflight_and_the_checklist_stay_quiet():
     t = dict(LIVE, gpsFix=0)
     assert any(p["label"] == "GPS" for p in preflight_check.problems({}, t, {}))

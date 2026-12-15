@@ -64,6 +64,17 @@ class Tests(unittest.TestCase):
         self.assertEqual((snapshot['latitude'], snapshot['longitude']), (49.99, 30.0))
         self.assertEqual((snapshot['homeLatitude'], snapshot['homeLongitude']), (50.0, 30.0))
 
+    def test_ardupilot_wind_estimate_for_the_compass(self):
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        wind = SimpleNamespace(get_type=lambda: 'WIND', direction=-90.0, speed=6.4, speed_z=0.0)
+        with (
+            patch.object(worker, '_account', return_value=True),
+            patch('mavlink_runtime.time.monotonic', return_value=10),
+        ):
+            worker._handle(wind)
+            snapshot = worker._snapshot()
+        self.assertEqual((snapshot['windFromDeg'], snapshot['windSpeed']), (270.0, 6.4))
+
     def test_battery_message_without_voltage_does_not_refresh_old_voltage(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         with patch('mavlink_runtime.time.monotonic', return_value=10):

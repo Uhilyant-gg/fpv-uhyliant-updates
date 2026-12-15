@@ -26,6 +26,17 @@ LOCATION_EVERY_S = 30  # while the dish gives its position
 # While it does not (owner 2026-12-10: a drone without GPS needs it): asked again every minute; at once on start.
 LOCATION_RETRY_S = 60
 POSITION_HOLD_S = 3 * LOCATION_EVERY_S  # a position kept through failed asks this long after the last answer
+# Without a GPS fix the dish's position IS the drone's (map, compass, «ДОДОМУ»): asked at every status poll (3 s;
+# the dish's own fix is ±0.3 m and new every second), a dish that gives none every 10 s, a failed ask held 10 s only.
+LOCATION_FAST_S = 2
+LOCATION_FAST_RETRY_S = 10
+FAST_HOLD_S = 10
+# The dish gives its position only with «location on the local network» allowed (DishConfig location_request_mode
+# LOCAL). Off: the station allows it once by itself (dish_set_config); a dish that refuses gets the app's way told.
+LOCATION_HELP = (
+    "антена Starlink не дає координат: у додатку Starlink → Налаштування → Додатково дозвольте "
+    "«Розташування в локальній мережі»"
+)
 KEEP = object()  # a location ask that failed (no answer): keep the last position for a while
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
@@ -118,6 +129,11 @@ class StarlinkRuntime(QObject):
         self._position_at = -1e9  # when the dish last gave its position
         self._location_at = -1e9
         self._location_busy = False
+        # () -> True while the drone has no GPS fix: the dish's position is the drone's (startup: gps_source).
+        self.fast_location = lambda: False
+        self._location_access = ""  # «» / «enabling» / «enabled» / «refused»: the station allowing the dish's location
+        self._location_tried: set = set()  # the drones whose dish was asked to allow it (once each)
+        self._location_asked_at = -1e9
         self._dish_seen = False  # a dish answered since the flight screen opened
         self._no_dish_at = -1e9  # when the last poll found no dish (while none was seen)
         # The dish next to the PC (proposal 5), its history, both dishes' events / power / self-test, the router.
@@ -176,6 +192,21 @@ class StarlinkRuntime(QObject):
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
         return plain(self._position)
+
+    @Property(str, notify=changed)
+    def locationAccess(self):
+        """The station allowing the drone dish's location by itself: «» / «enabling» / «enabled» / «refused»."""
+        return self._location_access
+
+    @Property(str, notify=changed)
+    def locationHelp(self):
+        """How to let the dish give its position, when it gives none and the station could not allow it; else «»."""
+        if self._position or not self._available:
+            return ""
+        local = ((self._data.get("config") or {}) if isinstance(self._data.get("config"), dict) else {}).get(
+            "locationLocal"
+        )
+        return LOCATION_HELP if local is False and self._location_access != "enabling" else ""
 
     @Property("QVariantMap", notify=changed)
     def mount(self):
@@ -690,8 +721,18 @@ class StarlinkRuntime(QObject):
 
         self._run(work)
 
+    def _fast(self) -> bool:
+        try:
+            return bool(self.fast_location())
+        except Exception:
+            return False
+
     def _ask_location(self, host):
-        wait = LOCATION_EVERY_S if self._position else LOCATION_RETRY_S
+        fast = self._fast()
+        if self._position:
+            wait = LOCATION_FAST_S if fast else LOCATION_EVERY_S
+        else:
+            wait = LOCATION_FAST_RETRY_S if fast else LOCATION_RETRY_S
         if self._location_busy or self._clock() - self._location_at < wait:
             return
         self._location_busy, self._location_at = True, self._clock()
@@ -702,6 +743,36 @@ class StarlinkRuntime(QObject):
             except Exception:
                 found = KEEP  # the dish did not answer this time: not «it gives no position»
             self._located.emit(found)
+
+        self._run(work)
+
+    def _allow_location(self, host, status):
+        """The drone's dish says «location on the local network: off» → allowed once by the station itself (owner:
+        maximum automation; it is the drone's position without GPS). Checked by the dish's next status."""
+        local = (status.get("config") or {}).get("locationLocal") if isinstance(status.get("config"), dict) else None
+        if local is True:
+            if self._location_access in ("enabling", "refused"):
+                self._location_access = "enabled"
+            return
+        device_id = self._device_id()
+        if local is not False or not device_id or self._same_dish():
+            return  # one dish for the PC and the drone: it is not only the drone's, its settings stay the pilot's
+        if device_id in self._location_tried:
+            if self._location_access == "enabling" and self._clock() - self._location_asked_at > 2 * POLL_MS / 1000:
+                self._location_access = "refused"
+            return
+        self._location_tried.add(device_id)
+        self._location_access, self._location_asked_at = "enabling", self._clock()
+        self._location_at = -1e9  # ask the position again right after
+
+        def work():
+            try:
+                self._with_session(
+                    host,
+                    lambda s: sd.exchange(s.open_tcp, sd.set_config_request(location_local=True), sd.SET_CONFIG_ANSWER),
+                )
+            except Exception:
+                pass  # refused or no answer: the next status tells (still off → «refused»)
 
         self._run(work)
 
@@ -741,7 +812,8 @@ class StarlinkRuntime(QObject):
         if found is KEEP:
             # One failed ask keeps the last position ≤ POSITION_HOLD_S (it flickered the GPS line green ↔ amber);
             # a dish that says it gives none clears it at once.
-            if not self._position or self._clock() - self._position_at <= POSITION_HOLD_S:
+            hold = FAST_HOLD_S if self._fast() else POSITION_HOLD_S
+            if not self._position or self._clock() - self._position_at <= hold:
                 return
             found = None
         elif found:
@@ -763,6 +835,7 @@ class StarlinkRuntime(QObject):
             self._count_traffic()
             host = self._host()
             if host:
+                self._allow_location(host, result)
                 self._ask_location(host)
                 self._ask_sky_map(host)
                 self._ask_history(host)
