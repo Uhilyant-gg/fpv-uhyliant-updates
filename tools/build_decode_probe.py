@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent / "src" / "app"
-SOURCE = APP / "demo" / "demo-main.mp4"
+SOURCE = Path(__file__).resolve().parent / "assets" / "demo" / "demo-main.mp4"
 TARGET = APP / "probe" / "decode-probe.h265"
 
 

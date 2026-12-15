@@ -19,4 +19,4 @@ That the source code can be viewed publicly grants no rights to it. A licence to
 use it can only be obtained from the copyright holder.
 
 Third-party components keep their own licences (see their notices, e.g.
-third_party/ffmpeg/LICENSE.txt and src/app/demo/LICENSE.txt).
+third_party/ffmpeg/LICENSE.txt and tools/assets/demo/LICENSE.txt).

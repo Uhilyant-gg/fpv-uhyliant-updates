@@ -1,6 +1,6 @@
 # FPV Uhyliant development guide
 
-Read this file, `PROJECT_STATE.md`, `PRODUCT_UX.md`, and `DELIVERY_ROADMAP.md` from current `main` before development. `main` is the single source of truth.
+Read this file and, for the task at hand, `PRODUCT_UX.md` or `DELIVERY_ROADMAP.md` from current `main` before development (current state: `CLAUDE.md` and `docs/notes/`). `main` is the single source of truth.
 
 ## Invariants
 Windows ground station: Python + PySide6 + Qt Quick/QML. FPV remains video-first. Unknown telemetry stays unavailable. Cameras, vehicles/flight controllers and operator RC controllers are distinct physical identities composed in the FPV workspace. Camera presets, video profiles and firmware remain separate. Generic ONVIF is not verified OpenIPC. Recovery/fullflash is not a generic install path. Secrets/private signing keys are not repository data. Cloud metadata is not fresh local hardware evidence. AI output is advisory rather than operational authority.
