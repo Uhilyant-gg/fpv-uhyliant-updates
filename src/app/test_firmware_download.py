@@ -67,3 +67,11 @@ def test_another_file_or_host_is_refused(tmp_path, pinned):
     assert not list(tmp_path.glob("*.tgz")) and not list(tmp_path.glob("*.part"))
     with pytest.raises(ValueError, match="ще немає"):
         fd.FirmwareDownload(tmp_path).fetch_own("gk7205v300")
+
+
+def test_offline_without_a_cached_file_says_it_plainly(tmp_path, pinned):
+    def no_internet(request, timeout):
+        raise OSError("getaddrinfo failed")
+
+    with pytest.raises(ValueError, match="Немає файлу прошивки .* підключіться до інтернету"):
+        fd.FirmwareDownload(tmp_path, opener=no_internet).fetch_own("ssc30kq")

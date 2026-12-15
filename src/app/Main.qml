@@ -998,7 +998,6 @@ ApplicationWindow {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
-            onOpenPreflight: w.openInstructions("preflight")
             onOpenHotkeys: hotkeysPopup.open()
             onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")

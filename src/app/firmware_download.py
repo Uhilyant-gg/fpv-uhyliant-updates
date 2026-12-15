@@ -105,8 +105,13 @@ class FirmwareDownload:
         request = urllib.request.Request(
             pin["url"], headers={"Accept": "application/octet-stream", "User-Agent": "FPV-Uhyliant/firmware"}
         )
-        with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
-            data = _read_response(response, size)
+        try:
+            with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+                data = _read_response(response, size)
+        except (
+            OSError
+        ) as error:  # no internet and no file in the cache: said plainly, never a dead end (owner 2026-12-15)
+            raise ValueError(f"Немає файлу прошивки {pin['version']} — підключіться до інтернету") from error
         fd, tmp = tempfile.mkstemp(prefix="uhiles-", suffix=".part", dir=self.cache)
         os.close(fd)
         try:

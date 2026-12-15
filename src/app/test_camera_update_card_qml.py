@@ -88,22 +88,29 @@ def single_shot(delay, callback):
         prep._note_update('c1', {'family': 'uhyliant', 'from': '0.2.0-a1261e7', 'to': '0.2.1-b', 'label': 'Uhiles v0.2.1'})
         prep.changed.emit()
         app.processEvents()
-        update = one(window, 'cameraUpdate')
         state = one(window, 'cameraPrepareState')
         assert not state.property('visible'), 'no text under the name, the button says it'
-        assert update.property('text') == '↑ 0.2.1', update.property('text')
-        assert update.property('fullText') == 'Оновити до 0.2.1', 'full words stay as the tooltip'
-        assert update.property('height') <= 32, update.property('height')
-        assert update.property('visible'), '«Оновити» on the card'
-        assert not one(window, 'cameraFly').property('enabled'), 'flight waits for the update'
+        # Owner 2026-12-15: ONE main button. An older camera: «↑ Оновити до X» in the place of «▶ Політ»; no flight.
+        fly = one(window, 'cameraFly')
+        assert not find_all(window.contentItem(), 'cameraUpdate', []), 'no second small «↑» button'
+        assert not find_all(window.contentItem(), 'cameraPreflight', []), 'no ☑ on the card'
+        assert fly.property('mode') == 'update', fly.property('mode')
+        assert fly.property('text') == '↑  Оновити до 0.2.1', fly.property('text')
+        assert fly.property('height') <= 32 and fly.property('enabled'), 'the update button is live'
+        home = fly
+        while home.metaObject().indexOfSignal('connectDevice(QString)') < 0:
+            home = home.parentItem()
+        flights = []
+        home.connectDevice.connect(flights.append)
         shot = os.environ.get('UH_SCREENSHOT')
         if shot:
             window.resize(1100, 420)
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
-        update.clicked.emit()
+        fly.clicked.emit()
         app.processEvents()
+        assert flights == [], 'flight is not possible with an outdated camera'
         assert add.property('updating') and add.property('phase') == 'confirm', add.property('phase')
         assert add.property('question') == 'Оновити прошивку камери до Uhiles v0.2.1?'
         assert window.findChild(QObject, 'cameraAddDialog') is not None
@@ -114,20 +121,47 @@ def single_shot(delay, callback):
         app.processEvents()
         assert one(window, 'cameraUpdating').property('visible'), 'spinner while updating'
         assert not one(window, 'cameraPrepareState').property('visible'), 'no step text on the card'
-        shot = os.environ.get('UH_SCREENSHOT_UPDATING')
+        assert one(window, 'cameraFly').property('mode') == 'busy' and not one(window, 'cameraFly').property('enabled')
+        add.show()
+        assert add.property('shown')
+        add._phase = 'failed'; add._action = 'retry'; add._reason = 'Немає файлу прошивки 0.2.1 — підключіться до інтернету'; add.changed.emit()
+        app.processEvents()
+        assert not one(window, 'cameraUpdating').property('visible')
+        assert one(window, 'cameraPrepareState').property('visible'), 'a failure keeps its reason'
+        fly = one(window, 'cameraFly')
+        assert fly.property('text') == 'Спробувати ще раз' and fly.property('enabled'), fly.property('text')
+        assert fly.property('mode') == 'update', 'flight stays blocked after a failed update'
+        add.close()
+        app.processEvents()
+        # The update went through: the same button is «▶ Політ» again. The station sees no flight controller here:
+        # «Політ» shows that in a small window first; «Скасувати» stays, «Летіти» goes on.
+        add._phase = ''; add._updating = False; add._action = ''; add.changed.emit()
+        prep._updates.pop('c1', None); prep._states.pop('c1', None); prep._flash.pop('c1', None)
+        prep.changed.emit()
+        app.processEvents()
+        fly = one(window, 'cameraFly')
+        assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', (fly.property('mode'), fly.property('text'))
+        assert fly.property('enabled'), 'flight is possible again'
+        shot = os.environ.get('UH_SCREENSHOT_FLY')
         if shot:
             window.resize(1100, 420)
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
-        add.show()
-        assert add.property('shown')
-        add._phase = 'failed'; add.changed.emit()
+        gate = window.findChild(QObject, 'preflightGate')
+        assert not gate.property('visible')
+        fly.clicked.emit()
         app.processEvents()
-        assert not one(window, 'cameraUpdating').property('visible')
-        assert one(window, 'cameraPrepareState').property('visible'), 'a failure keeps its reason'
-        add.close()
+        assert flights == [] and gate.property('visible'), 'unready items are shown before the flight'
+        assert find_all(window.contentItem(), 'preflightGap', []) or window.findChildren(QObject, 'preflightGap')
+        window.findChild(QObject, 'preflightCancel').clicked.emit()
         app.processEvents()
+        assert flights == [] and not gate.property('visible'), 'Скасувати: no flight'
+        fly.clicked.emit()
+        app.processEvents()
+        window.findChild(QObject, 'preflightGo').clicked.emit()
+        app.processEvents()
+        assert flights == ['c1'], flights
         (root / 'home-connection-tested').write_text('ok')
         app.quit()
     return original_single_shot(delay, verify)

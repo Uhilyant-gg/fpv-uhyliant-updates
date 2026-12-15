@@ -80,8 +80,7 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         fly = one(window, 'cameraFly')
-        update = one(window, 'cameraUpdate')
-        assert not update.property('visible'), 'no «Оновити» while nothing newer is known'
+        assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
         no_fc = one(window, 'cameraNoFc')
         assert no_fc.property('visible') and no_fc.property('text').startswith('⚠ Польотник не видно'), 'a warning, not a block'
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
