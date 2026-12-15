@@ -3138,7 +3138,9 @@ class CameraAgent(QObject):
             return None
         video = dict(st.get("video") or {"presets": False})
         video.update(st.get("fps") or {})  # the frames really delivered (realFps…), when the agent reads them
-        heat = (st.get("heat") or {}).get("level")  # the camera eases the video for its heat (uh_heat); old agents: none
+        heat = (st.get("heat") or {}).get(
+            "level"
+        )  # the camera eases the video for its heat (uh_heat); old agents: none
         if heat is not None:
             video["heatLevel"] = heat
         if video.get("presets") and self._table is not None:
