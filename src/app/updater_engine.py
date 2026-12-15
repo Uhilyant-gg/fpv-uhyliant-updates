@@ -254,7 +254,7 @@ class W(QThread):
             try:
                 with urllib.request.urlopen(pkg['url'], timeout=DOWNLOAD_TIMEOUT) as r, part.open('wb') as f:
                     total = int(r.headers.get('Content-Length') or 0)
-                    # The signed manifest's size (when it has one) is the limit; else a hard ceiling: no endless stream.
+                    # Limit: the size signed in the manifest when present, else a hard ceiling (no endless stream).
                     limit = int(pkg.get('size') or MAX_PACKAGE_BYTES)
                     if total > limit:
                         raise RuntimeError('Пакет більший, ніж має бути: завантаження зупинено')
