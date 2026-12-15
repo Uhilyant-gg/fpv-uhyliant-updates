@@ -458,14 +458,41 @@ Item {
       Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 100
       spacing: 8
       Text { text: "Задати вручну:"; color: theme.text; font.pixelSize: 14; height: mountSpin.height; verticalAlignment: Text.AlignVCenter }
+      // «−  45°  +» in the station's colours (the angle only; typing a number still works).
       SpinBox {
        id: mountSpin
        objectName: "starlinkMountAngle"
        from: 0; to: 359; editable: true; wrap: true
        value: skyBody.mount.angle >= 0 ? skyBody.mount.angle : 0
        onValueModified: starlinkDish.setMountAngle(value)
+       font.pixelSize: 14; font.bold: true
+       implicitWidth: 170; implicitHeight: theme.target
+       textFromValue: function (v) { return v + "°" }
+       valueFromText: function (t) { var n = parseInt(t); return isNaN(n) ? 0 : n }
+       validator: RegularExpressionValidator { regularExpression: /^[0-9]{1,3}°?$/ }
+       background: Rectangle { color: theme.surface; border.color: theme.line; radius: 6 }
+       contentItem: TextField {
+        text: mountSpin.displayText
+        font: mountSpin.font
+        color: theme.text
+        selectionColor: theme.accent
+        horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
+        readOnly: !mountSpin.editable
+        validator: mountSpin.validator
+        inputMethodHints: Qt.ImhDigitsOnly
+        background: null
+       }
+       down.indicator: Rectangle {
+        x: 0; width: 44; height: parent.height; radius: 6
+        color: mountSpin.down.pressed ? theme.surface : theme.surface2; border.color: theme.line
+        Text { anchors.centerIn: parent; text: "−"; color: theme.text; font.pixelSize: 20; font.bold: true }
+       }
+       up.indicator: Rectangle {
+        x: parent.width - width; width: 44; height: parent.height; radius: 6
+        color: mountSpin.up.pressed ? theme.surface : theme.surface2; border.color: theme.line
+        Text { anchors.centerIn: parent; text: "+"; color: theme.text; font.pixelSize: 20; font.bold: true }
+       }
       }
-      Text { text: "°"; color: theme.text; font.pixelSize: 14; height: mountSpin.height; verticalAlignment: Text.AlignVCenter }
       Button {
        objectName: "starlinkMountAuto"
        visible: skyBody.mount.source === "manual"
