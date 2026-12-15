@@ -48,19 +48,24 @@ ApplicationWindow {
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
  palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
  palette.highlight: theme.accent; palette.highlightedText: theme.onAccent
- StarlinkControls { x: 12; y: 12; width: 610 }
+ StarlinkControls { mode: "target"; x: 12; y: 12; width: 610 }
+ StarlinkControls { id: main; x: 12; y: 90; width: 610 }
+ StarlinkControls { id: sky; mode: "sky"; x: 12; y: 700; width: 610 }
 }
 '''
 component = QQmlComponent(engine)
 component.setData(HOST, QUrl.fromLocalFile(os.path.join(os.path.dirname(sys.argv[1]), "starlink-controls-host.qml")))
 window = component.create()
 assert window is not None, [e.toString() for e in component.errors()]
-item = window.findChild(QObject, "starlinkControls")
+item = window.findChild(QObject, "starlinkControls-main")
 for _ in range(5): app.processEvents()
 
 
 def find(name, root=None):
-    root = root or window.contentItem()  # the window's root: the overlay with the question too
+    # The commands block first (the target switch and the sky button are the same component with other modes), then
+    # the whole window: the overlay with the question too.
+    if root is None:
+        return find(name, item) or find(name, window.contentItem())
     for node in root.childItems():
         if node.objectName() == name:
             return node
@@ -76,6 +81,16 @@ def visible(name):
 
 
 assert item.isVisible()
+# Folded at the bottom: nothing dangerous shows until «Керування антеною» is opened; the reset button is by the map.
+assert not visible("starlinkAction-reboot"), "folded"
+sky_node = find("starlinkAction-skyMap", find("starlinkControls-sky"))
+assert sky_node is not None and sky_node.isVisible(), "«Скинути мапу неба» by the map"
+assert not find("starlinkAction-skyMap", item).isVisible(), "not among the commands"
+item.setProperty("open", True)
+for _ in range(5): app.processEvents()
+assert visible("starlinkAction-reboot")
+assert visible("starlinkAction-deferral") and visible("starlinkAction-rf") and visible("starlinkAction-gps")
+assert find("starlinkTargetCaption").property("text") == "Команди йдуть на: антена на дроні"
 assert visible("starlinkTarget-drone") and visible("starlinkTarget-ground"), "two dishes: the pilot picks"
 assert find("starlinkTarget-drone").property("checked") is True
 assert find("starlinkActionNote-deferral").property("text").startswith("Антена не дає це змінити"), "learnt by itself"
@@ -87,6 +102,7 @@ confirm = item.findChild(QObject, "starlinkConfirm")
 assert confirm.property("visible") and confirm.property("title") == "Перезавантажити антену на дроні?"
 assert visible("starlinkConfirmArmed") and find("starlinkConfirmArmed").property("text") == "ДРОН У ПОВІТРІ!"
 assert "1–2 хв без зв’язку" in find("starlinkConfirmText").property("text")
+assert confirm.property("width") <= 460, "a compact card, not a window across the screen"
 if os.environ.get("STARLINK_SHOT"):
     window.grabWindow().save(os.environ["STARLINK_SHOT"])
 find("starlinkConfirmCancel").clicked.emit()

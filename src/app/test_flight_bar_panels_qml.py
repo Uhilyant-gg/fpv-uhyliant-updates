@@ -570,7 +570,7 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 sl = load('StarlinkPanel.qml')
 app.processEvents()
-assert child(sl, 'starlinkState').property('text') == 'Антена: на зв’язку', 'only the dish'
+assert child(sl, 'starlinkState').property('text') == 'Антена на зв’язку · антена перегріта, швидкість знижена', 'one sentence: the state and the reason'
 assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
 # Owner (2026-12-04): no «Деталі» / «Перевірити зараз»; the address is a row in the facts.
 assert sl.findChild(QObject, 'starlinkCheckNow') is None and sl.findChild(QObject, 'starlinkDetailsToggle') is None
@@ -581,8 +581,6 @@ def tree_texts(item):
         out += tree_texts(c)
     return out
 assert not [t for t in tree_texts(sl) if '2001:db8' in str(t)], 'no raw address in Starlink: it is in «Зв’язок» → «IPv6 камери» (2026-12-12)'
-assert child(sl, 'starlinkDishState').property('text') == 'на зв’язку · затримка до мережі Starlink 42 мс · втрати 0,5%'
-assert child(sl, 'starlinkDishAlerts').property('text') == 'Увага: антена перегріта, швидкість знижена'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
 # Owner (2026-12-12): the link quality is a line like the power chart, red where the sky was blocked.

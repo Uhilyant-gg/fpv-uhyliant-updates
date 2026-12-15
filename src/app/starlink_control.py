@@ -31,6 +31,8 @@ SIDE_WHOSE = {"drone": "антени на дроні", "ground": "антени �
 ROUTER_NAME = {"drone": "роутер Starlink на дроні", "ground": "роутер Starlink біля ПК", "same": "роутер Starlink"}
 SNOW_TEXT = {"auto": "авто", "on": "завжди", "off": "вимкнено"}
 SNOW_FROM_TEXT = {v: k for k, v in SNOW_TEXT.items()}
+# The commands that may cut the link: shown last, in red, in this order.
+DANGER_ORDER = ("reboot", "routerReboot", "rf", "gps")
 LOCKED_TEXT = "Антена не дає це змінити без входу в акаунт Starlink: лише в застосунку Starlink."
 
 
@@ -257,7 +259,9 @@ class StarlinkControl(QObject):
                         "router": True,
                     }
                 )
+        rows.sort(key=lambda r: DANGER_ORDER.index(r["key"]) + 1 if r["key"] in DANGER_ORDER else 0)
         for row in rows:
+            row["danger"] = row["key"] in DANGER_ORDER
             row["busy"] = bool(self._busy.get((side, row["key"])))
             result = self._results.get((side, row["key"]))
             row["result"] = result["text"] if result else ""
@@ -331,6 +335,41 @@ class StarlinkControl(QObject):
                 "text": "Зв’язок не зникне. Мапа почнеться з нуля й заповниться знову за кілька годин.",
                 "risky": False,
                 "button": "Скинути",
+            }
+        if key == "deferral":
+            return {
+                "title": "Відкладати оновлення антени на 3 дні?" if value else "Більше не відкладати оновлення?",
+                "text": (
+                    "Антена не ставитиме оновлення 3 дні."
+                    if value
+                    else "Антена ставитиме оновлення за своїм розкладом (може перезапуститися)."
+                )
+                + " Зв’язок зараз не зникне.",
+                "risky": False,
+                "button": "Так",
+            }
+        if key == "snow":
+            what = SNOW_TEXT.get(str(value), "")
+            return {
+                "title": f"Танення снігу: «{what}»?",
+                "text": "«Завжди» гріє антену й бере більше живлення; «авто» гріє лише коли треба."
+                " Зв’язок не зникне, діє одразу.",
+                "risky": False,
+                "button": "Так",
+            }
+        if key == "speed":
+            return {
+                "title": "Почати тест швидкості?",
+                "text": "Триває ≈30 с і займає весь канал: відео й керування на цей час можуть гальмувати.",
+                "risky": False,
+                "button": "Почати",
+            }
+        if key == "ping":
+            return {
+                "title": "Пінг в інтернет з роутера?",
+                "text": "Кілька секунд, канал майже не навантажується. Зв’язок не зникне.",
+                "risky": False,
+                "button": "Пінг",
             }
         return {}
 
