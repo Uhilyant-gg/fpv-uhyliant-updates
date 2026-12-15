@@ -294,6 +294,8 @@ class MavlinkWorker(QThread):
                 communicationErrors=int(getattr(msg, "errors_comm", 0)),
                 # MAV_SYS_STATUS_SENSOR_GPS (0x20) among the sensors the controller has.
                 gpsPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x20),
+                # MAV_SYS_STATUS_SENSOR_3D_MAG (0x04): a compass.
+                magPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x04),
             )
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []

@@ -4,11 +4,13 @@ import unittest
 
 from osd_compass import (
     bearing_deg,
+    compass_heading,
     compass_marks,
     compass_wind,
     distance_m,
     distance_text,
     drone_position,
+    fc_heading,
     landing_mark,
     relative_deg,
 )
@@ -72,8 +74,8 @@ class MarksTests(unittest.TestCase):
 
     def test_grey_reasons(self):
         self.assertEqual(compass_marks({}, [])[1], "немає даних з польотника")
-        self.assertEqual(compass_marks(self.tel(heading=None), [])[1], "немає напрямку з польотника")
-        self.assertEqual(compass_marks(self.tel(freshness={"heading": False}), [])[1], "немає напрямку з польотника")
+        self.assertEqual(compass_marks(self.tel(heading=None), [])[1], "немає напрямку")
+        self.assertEqual(compass_marks(self.tel(freshness={"heading": False}), [])[1], "немає напрямку")
         points = [{"name": "1", "lat": 50.5, "lon": 30.5}]
         for no_gps in (self.tel(gpsFix=1), self.tel(latitude=None), self.tel(latitude=0.0, longitude=0.0)):
             marks, reason = compass_marks(no_gps, points)
@@ -134,7 +136,7 @@ class RuntimeTests(unittest.TestCase):
         lat, lon = KYIV
 
         class Router:
-            telemetry = {"connected": True, "heading": 0, "gpsFix": 0, "freshness": {}}
+            telemetry = {"connected": True, "heading": 0, "gpsFix": 0, "magPresent": True, "freshness": {}}
 
         rt = OsdCompassRuntime(Router())
         rt._timer.stop()
@@ -146,9 +148,33 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual((rt.source, rt.note), ("starlink", "позиція: Starlink"))
         self.assertAlmostEqual(rt.home["distance"], 111.2, delta=0.5)
         self.assertAlmostEqual(rt.home["bearing"], 180.0, delta=0.01)
+        self.assertEqual((rt.headingSource, rt.heading), ("fc", 0.0))
         rt.fallback = lambda: 1 / 0  # a broken source is no position, not a crash
         rt.refresh()
         self.assertEqual(rt.source, "")
+
+    def test_heading_from_the_dish_without_a_compass(self):
+        from PySide6.QtCore import QCoreApplication
+
+        QCoreApplication.instance() or QCoreApplication([])
+        from osd_compass import OsdCompassRuntime
+
+        class Router:
+            telemetry = {"connected": True, "heading": 7, "gpsFix": 0, "magPresent": False, "freshness": {}}
+
+        rt = OsdCompassRuntime(Router())
+        rt._timer.stop()
+        rt.fallback = lambda: KYIV
+        rt.refresh()
+        self.assertEqual((rt.headingSource, rt.heading, rt.reason), ("", -1.0, "немає напрямку"))
+        rt.dish_heading = lambda: 45.0
+        rt.refresh()
+        self.assertEqual((rt.headingSource, rt.heading), ("starlink", 45.0))
+        self.assertEqual(rt.note, "курс: Starlink · позиція: Starlink")
+        rt.dish_heading = lambda: 45.0
+        rt.fc_trusted = lambda: 1  # the controller's heading proved right against GPS travel: it wins
+        rt.refresh()
+        self.assertEqual((rt.headingSource, rt.heading), ("fc", 7.0))
 
 
 class WindAndLandingTests(unittest.TestCase):
@@ -205,3 +231,38 @@ class WindAndLandingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+LIVE = {"connected": True, "heading": 120.0, "freshness": {}}
+
+
+class HeadingSourceTests(unittest.TestCase):
+    """Owner 2026-12-15: «азимут компасу не відповідає азимуту старлінка» — a Betaflight drone without a compass or GPS
+    reports a gyro «heading» that starts at 0 and drifts; the tape then takes the dish's."""
+
+    def test_controller_heading_counts_with_a_compass_or_a_gps_fix(self):
+        self.assertEqual(fc_heading(dict(LIVE, magPresent=True)), 120.0)
+        self.assertEqual(fc_heading(dict(LIVE, magPresent=False, gpsFix=3)), 120.0)
+        self.assertEqual(fc_heading(dict(LIVE, magPresent=None), trusted=1), 120.0)
+        self.assertEqual(fc_heading(dict(LIVE, heading=-30.0, magPresent=True)), 330.0)
+
+    def test_gyro_only_heading_does_not_count(self):
+        self.assertIsNone(fc_heading(dict(LIVE, magPresent=False, gpsFix=0)))
+        self.assertIsNone(fc_heading(dict(LIVE)))  # no sensor list, no GPS: not known to be real
+        self.assertIsNone(fc_heading(dict(LIVE, magPresent=True), trusted=0))  # disagrees with the GPS travel
+        self.assertIsNone(fc_heading(dict(LIVE, magPresent=True, freshness={"heading": False})))
+        self.assertIsNone(fc_heading(dict(LIVE, magPresent=True, connected=False)))
+
+    def test_compass_heading_prefers_a_real_controller_heading_then_the_dish(self):
+        self.assertEqual(compass_heading(dict(LIVE, magPresent=True), 200.0), (120.0, "fc"))
+        self.assertEqual(compass_heading(dict(LIVE, magPresent=False), 200.0), (200.0, "starlink"))
+        self.assertEqual(compass_heading(dict(LIVE, magPresent=False), -1.0), (None, ""))
+        self.assertEqual(compass_heading(dict(LIVE, magPresent=False), None), (None, ""))
+        self.assertEqual(compass_heading(dict(LIVE, connected=False), 200.0), (None, ""))
+
+    def test_marks_hide_without_a_real_heading_and_show_with_the_dishs(self):
+        tel = dict(LIVE, magPresent=False, homeDistance=100.0, homeBearing=90.0)
+        self.assertEqual(compass_marks(tel, [], heading_known=False), ([], "немає напрямку"))
+        marks, reason = compass_marks(tel, [], spare=KYIV, heading_known=True)
+        self.assertEqual(reason, "")
+        self.assertEqual([m["kind"] for m in marks], ["home"])

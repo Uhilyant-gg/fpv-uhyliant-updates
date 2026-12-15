@@ -385,6 +385,9 @@ def build(rt):
     osd_compass = OsdCompassRuntime(telemetry, map_marks)
     osd_compass.wind_forecast = lambda: wind_runtime.wind  # the controller's own wind (ArduPilot WIND) comes first
     osd_compass.landing = lambda: landing_zone_runtime.prediction
+    # The tape's heading without a compass or GPS on the drone: its Starlink dish less the mount angle.
+    osd_compass.dish_heading = lambda: starlink_dish.droneHeading
+    osd_compass.fc_trusted = lambda: flight_track.fcHeadingTrusted
     from map_tiles import MapTilesRuntime, default_look_path
 
     map_tiles = MapTilesRuntime(

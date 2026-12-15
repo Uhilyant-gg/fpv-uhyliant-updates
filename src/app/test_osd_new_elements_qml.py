@@ -129,6 +129,19 @@ overlay.setProperty("compassReason", "немає позиції")
 overlay.setProperty("compassNote", "немає позиції")
 wait(50)
 assert compass.property("grey") is False and note.property("text") == "немає позиції"
+# Owner 2026-12-15: no compass on the drone — the heading from its Starlink dish less the mount angle, said so.
+overlay.setProperty("compassHeadingSource", "starlink")
+overlay.setProperty("compassHeading", 45)
+overlay.setProperty("compassNote", "курс: Starlink · позиція: Starlink")
+wait(300)
+assert compass.property("grey") is False and find("osd-compass-heading").property("text") == "45°"
+assert note.property("text") == "курс: Starlink · позиція: Starlink"
+# Neither a real controller heading nor the dish's: «немає напрямку», not the gyro's drifting number.
+overlay.setProperty("compassHeadingSource", "")
+overlay.setProperty("compassHeading", -1)
+wait(50)
+assert compass.property("grey") is True and find("osd-compass-heading").property("text") == "—"
+assert note.property("text") == "немає напрямку"
 assert not errors, errors
 print("ok")
 """

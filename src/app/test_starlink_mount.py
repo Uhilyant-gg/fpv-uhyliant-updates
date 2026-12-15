@@ -78,3 +78,34 @@ def test_flight_controller_heading_is_trusted_only_when_it_matches_the_gps_direc
     for _ in range(sm.HeadingCheck.WINDOW):
         check.observe({**east, 'heading': 0})  # no compass: stuck at north while flying east
     assert check.trusted is False
+
+
+DISH = {'dishYawDeg': 50.0, 'dishYawAltDeg': 310.0, 'attitudeConverged': True, 'azimuthDeg': 80.0, 'tiltDeg': 30.0}
+
+
+def test_typed_angle_turns_the_azimuth_the_starlink_app_shows():
+    # Owner 2026-12-15: the dish turned 35° clockwise from the nose, the app says 80° → the nose points at 45°.
+    saved = {'manual': 35, 'auto': None, 'autoSource': None}
+    assert sm.heading_source(DISH, saved) == 'boresight'
+    assert sm.drone_heading_from_dish(DISH, saved) == 45.0
+    # Across north: 10° − 35° = 335°.
+    assert sm.drone_heading_from_dish(dict(DISH, azimuthDeg=10.0), saved) == 335.0
+
+
+def test_flat_dish_azimuth_is_not_used():
+    saved = {'manual': 35, 'auto': None, 'autoSource': None}
+    flat = dict(DISH, tiltDeg=3.0)
+    assert not sm.boresight_usable(flat)
+    assert sm.heading_source(flat, saved) == 'yaw'  # its attitude instead
+    assert sm.drone_heading_from_dish(flat, saved) == 15.0
+    assert not sm.boresight_usable(dict(DISH, elevationDeg=85.0))
+    only_azimuth = {'azimuthDeg': 80.0, 'tiltDeg': 2.0}
+    assert sm.heading_source(only_azimuth, saved) is None
+    assert sm.drone_heading_from_dish(only_azimuth, saved) is None
+
+
+def test_learned_angle_turns_the_reading_it_was_learned_with():
+    saved = {'manual': None, 'auto': 20, 'autoSource': 'yawAlt'}
+    assert sm.heading_source(DISH, saved) == 'yawAlt'
+    assert sm.drone_heading_from_dish(DISH, saved) == 290.0
+    assert sm.drone_heading_from_dish(DISH, {'manual': None, 'auto': None, 'autoSource': None}) is None

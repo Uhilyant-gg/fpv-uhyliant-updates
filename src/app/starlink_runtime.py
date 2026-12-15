@@ -227,21 +227,18 @@ class StarlinkRuntime(QObject):
     @Property(float, notify=changed)
     def droneHeading(self):
         """The drone's heading from the dish (its heading less the mount angle); -1 when not known."""
-        angle = self.mount['angle']
-        if not self._available or angle < 0:
+        if not self._available:
             return -1.0
-        saved = self._mount_store.get(self._device_id())
-        source = sm.preferred_source(self._data, saved['autoSource'])
-        if source is None:
-            return -1.0
-        return float((sm.dish_headings(self._data)[source] - angle) % 360)
+        heading = sm.drone_heading_from_dish(self._data, self._mount_store.get(self._device_id()))
+        return -1.0 if heading is None else float(heading)
 
     @Property(float, notify=changed)
     def dishHeading(self):
-        """The dish's own heading (the reading the station trusts), degrees; -1 when not known."""
+        """The dish's own heading (the reading the drone's heading is taken from), degrees; -1 when not known.
+        «Азимут» in the Starlink window: the compass shows this less the mount angle."""
         if not self._available:
             return -1.0
-        source = sm.preferred_source(self._data, self._mount_store.get(self._device_id())['autoSource'])
+        source = sm.heading_source(self._data, self._mount_store.get(self._device_id()))
         return -1.0 if source is None else float(sm.dish_headings(self._data)[source])
 
     @Slot(int)

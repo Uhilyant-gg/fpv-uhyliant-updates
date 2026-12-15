@@ -3,7 +3,9 @@
 QML draws the tape (OsdOverlay, «compass») from the heading it already has, 60 times a second; this module
 gives it the marks — each one's bearing from the drone (degrees from north, clockwise) and distance — 4 times a
 second, from the drone's GPS position (telemetry_fields) and the map's points (map_marks.MapMarksRuntime).
-Without a heading the tape greys and says why (reason).
+Without a heading the tape greys and says why (reason). The heading is the controller's only when it is real (a
+compass or GPS); else the drone's Starlink dish heading less its mount angle («курс: Starlink»); else none
+(compass_heading).
 
 Without a GPS fix the drone's own Starlink dish gives the position (gps_source.fallback; never the dish next to the
 PC): the marks, home and the OSD «ДОДОМУ» then come from it and the tape says «позиція: Starlink» (note). A GPS fix
@@ -78,6 +80,42 @@ def _position(tel: dict):
 
 NO_POSITION = "немає позиції"
 STARLINK_NOTE = "позиція: Starlink"
+NO_HEADING = "немає напрямку"
+STARLINK_HEADING_NOTE = "курс: Starlink"
+
+
+def fc_heading(tel: dict, trusted: int = -1) -> float | None:
+    """The flight controller's heading when it shows where the nose points; else None.
+
+    Without a compass (magnetometer) and without GPS a Betaflight drone's «heading» is only the gyro turned from
+    where it was switched on: it starts at 0 and drifts (owner 2026-12-15: «азимут компасу не відповідає азимуту
+    старлінка»). So it counts only with a compass, or with a GPS fix (the controller then steers its heading by the
+    direction of travel), and never once the station saw it disagree with the GPS direction of travel (trusted = 0,
+    starlink_mount.HeadingCheck; 1 = agrees, -1 = not known yet).
+    """
+    tel = tel or {}
+    if tel.get("connected") is not True or (tel.get("freshness") or {}).get("heading") is False:
+        return None
+    heading = _num(tel.get("heading"))
+    if heading is None or trusted == 0:
+        return None
+    fix = _num(tel.get("gpsFix"))
+    if trusted == 1 or tel.get("magPresent") is True or (fix is not None and fix >= 2):
+        return heading % 360.0
+    return None
+
+
+def compass_heading(tel: dict, dish_heading=None, trusted: int = -1) -> tuple[float | None, str]:
+    """(heading, source): the controller's heading when it is real («fc»), else the drone's Starlink dish heading
+    less its mount angle (starlink_mount.drone_heading_from_dish, «starlink»; -1 or None = not known), else
+    (None, «»): the tape then says «немає напрямку» instead of showing a wrong scale."""
+    heading = fc_heading(tel, trusted)
+    if heading is not None:
+        return heading, "fc"
+    dish = _num(dish_heading)
+    if (tel or {}).get("connected") is True and dish is not None and dish >= 0:
+        return dish % 360.0, "starlink"
+    return None, ""
 
 
 def _pair(value):
@@ -103,16 +141,19 @@ def drone_position(tel: dict, spare=None):
     return (here, "starlink") if here is not None else (None, "")
 
 
-def compass_marks(tel: dict, points, spare=None, spare_home=None) -> tuple[list[dict], str]:
+def compass_marks(tel: dict, points, spare=None, spare_home=None, heading_known=None) -> tuple[list[dict], str]:
     """(marks, reason): home and the map's points as {name, kind: home|point, bearing, distance, distanceText};
     reason = why the marks are missing («» = they are shown). spare = the drone's position without a GPS fix (its
-    Starlink dish), spare_home = the take-off point without GPS; both (lat, lon) or None."""
+    Starlink dish), spare_home = the take-off point without GPS; both (lat, lon) or None. heading_known = whether the
+    tape has a real heading (compass_heading); None = the controller's own heading decides."""
     tel = tel or {}
     if tel.get("connected") is not True:
         return [], "немає даних з польотника"
     fresh = tel.get("freshness") or {}
-    if fresh.get("heading") is False or _num(tel.get("heading")) is None:
-        return [], "немає напрямку з польотника"
+    if heading_known is None:
+        heading_known = fresh.get("heading") is not False and _num(tel.get("heading")) is not None
+    if not heading_known:
+        return [], NO_HEADING
     here, source = drone_position(tel, spare)
     marks = []
     if here is not None:
@@ -211,6 +252,12 @@ class OsdCompassRuntime(QObject):
         self.home_fallback = lambda: None
         self.wind_forecast = lambda: {}  # () -> wind.WindRuntime.wind {fromDeg, speedMs, …} or {}
         self.landing = lambda: {}  # () -> landing_zone.LandingZoneRuntime.prediction
+        # () -> the drone's heading from its Starlink dish less the mount angle (StarlinkRuntime.droneHeading), -1 none.
+        self.dish_heading = lambda: -1.0
+        # () -> 1/0/-1: the controller's heading agrees with the GPS direction of travel (FlightTrack.fcHeadingTrusted).
+        self.fc_trusted = lambda: -1
+        self._heading: float | None = None
+        self._heading_source = ""
         self._wind: dict = {}
         self._marks: list[dict] = []
         self._reason = "немає даних з польотника"
@@ -238,12 +285,29 @@ class OsdCompassRuntime(QObject):
         """Where the drone's position comes from: «gps», «starlink» or «» (none)."""
         return self._source
 
+    @Property(float, notify=changed)
+    def heading(self):
+        """The tape's heading (compass_heading), degrees clockwise from north; -1 when there is none."""
+        return -1.0 if self._heading is None else round(self._heading, 1)
+
+    @Property(str, notify=changed)
+    def headingSource(self):
+        """Where the tape's heading comes from: «fc» (the controller: QML follows its own fast value), «starlink» (the
+        drone's dish less its mount angle) or «» (none: «немає напрямку»)."""
+        return self._heading_source
+
     @Property(str, notify=changed)
     def note(self):
-        """The tape's small note: «позиція: Starlink» (not a warning), «немає позиції», or «»."""
+        """The tape's small note: «курс: Starlink», «позиція: Starlink» (both joined; not a warning), «немає позиції»,
+        or «»."""
+        parts = []
+        if self._heading_source == "starlink":
+            parts.append(STARLINK_HEADING_NOTE)
         if self._source == "starlink":
-            return STARLINK_NOTE
-        return NO_POSITION if self._reason == NO_POSITION else ""
+            parts.append(STARLINK_NOTE)
+        elif self._reason == NO_POSITION:
+            parts.append(NO_POSITION)
+        return " · ".join(parts)
 
     @Property("QVariantMap", notify=changed)
     def home(self):
@@ -264,13 +328,28 @@ class OsdCompassRuntime(QObject):
         telemetry = dict(getattr(self._telemetry, "telemetry", {}) or {})
         points = list(getattr(self._map_marks, "marks", []) or []) if self._map_marks is not None else []
         spare = self._spare(self.fallback)
-        marks, reason = compass_marks(telemetry, points, spare, self._spare(self.home_fallback))
+        trusted = self._spare(self.fc_trusted)
+        heading, heading_source = compass_heading(
+            telemetry, self._spare(self.dish_heading), trusted if trusted in (0, 1) else -1
+        )
+        marks, reason = compass_marks(
+            telemetry, points, spare, self._spare(self.home_fallback), heading_known=heading is not None
+        )
         landing = landing_mark(self._spare(self.landing)) if telemetry.get("connected") is True else None
         if landing is not None:
             home = [m for m in marks if m["kind"] == "home"]
             marks = home + [landing] + [m for m in marks if m["kind"] != "home"][: MAX_MARKS - len(home) - 1]
         source = drone_position(telemetry, spare)[1] if telemetry.get("connected") is True else ""
         wind = compass_wind(telemetry, self._spare(self.wind_forecast)) if telemetry.get("connected") is True else {}
-        if marks != self._marks or reason != self._reason or source != self._source or wind != self._wind:
+        shown = None if heading is None else round(heading, 1)
+        if (marks, reason, source, wind, shown, heading_source) != (
+            self._marks,
+            self._reason,
+            self._source,
+            self._wind,
+            None if self._heading is None else round(self._heading, 1),
+            self._heading_source,
+        ):
             self._marks, self._reason, self._source, self._wind = marks, reason, source, wind
+            self._heading, self._heading_source = heading, heading_source
             self.changed.emit()
