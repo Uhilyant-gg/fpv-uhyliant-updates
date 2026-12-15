@@ -524,7 +524,8 @@ for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
 assert not child(hw, 'hardwareCamera').property('visible'), 'a row shows when its tile is chosen'
 def choose(panel, group, key):
     from PySide6.QtCore import QMetaObject, Q_ARG
-    QMetaObject.invokeMethod(panel, 'pick', Q_ARG('QVariant', group), Q_ARG('QVariant', key))
+    # Shows the line under the group; a click on such a tile opens its window (test_hardware_tile_windows_qml.py).
+    panel.setProperty('sel', key); panel.setProperty('selGroup', group)
     app.processEvents()
 choose(hw, 'Камера', 'video')
 assert child(hw, 'hardwareCamera').property('visible')
