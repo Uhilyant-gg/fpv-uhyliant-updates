@@ -398,3 +398,18 @@ def test_older_records_keep_one_lower_case_email(tmp_path):
     assert state.data['members']['n1']['email'] == 'sokil@x.com'
     assert state.data['requests']['r1']['email'] == 'orel@x.com'
     assert state.data['pilots'] == {'sokil@x.com': {'callsign': 'Сокіл', 'email': 'sokil@x.com'}}
+
+
+def test_the_group_keeps_its_stations_ssh_keys_and_a_removed_one_loses_its_place(tmp_path, monkeypatch):
+    """Audit 2026-12-15, №5: who may log in to the group's cameras is the group's member list, revoked from one place."""
+    state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: 100)
+    owner_key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwner uhyliant-station'
+    member_key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMember uhyliant-station'
+    assert state.ssh_keys(state.node_id, owner_key) == (200, {'keys': [owner_key]})
+    rid = ask(state, 5, callsign='Орел', email='o@x', password='orel-pass-1')[1]['requestId']
+    assert state.decide(rid, True)
+    assert state.ssh_keys(node(5), member_key) == (200, {'keys': [owner_key, member_key]})
+    assert state.ssh_keys(node(5), "ssh-ed25519 AAAA' ; rm -rf /")[1]['keys'] == [owner_key, member_key], 'junk refused'
+    assert state.ssh_keys('9999999999', member_key)[0] == 403, 'only a station of the group'
+    assert state.remove(node(5))
+    assert state.ssh_keys(state.node_id)[1]['keys'] == [owner_key], 'a removed station is out of the list at once'

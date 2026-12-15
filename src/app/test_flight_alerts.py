@@ -99,6 +99,16 @@ class NewAlertsTests(unittest.TestCase):
         self.assertEqual(warm[0]["level"], "warning")
         self.assertEqual(warm[0]["text"], "Камера гаряча: 83 °C · стежте, від 90 °C вона пригальмовує")
         self.assertEqual(evaluate_alerts({}, {}, None, {"cameraTempC": 79}), [])
+        # The camera's agent eased the video for the heat (audit №9): the OSD says what it did, one alert only.
+        eased = evaluate_alerts({}, {}, None, {"cameraTempC": 91, "cameraHeatLevel": 1})
+        self.assertEqual(codes(eased), ["camera-hot"])
+        self.assertEqual(eased[0]["level"], "warning")
+        self.assertEqual(
+            eased[0]["text"], "Камера перегріта: 91 °C · відео полегшено (бітрейт −25 %, ≤30 к/с), дайте їй охолонути"
+        )
+        hot = evaluate_alerts({}, {}, None, {"cameraTempC": 101, "cameraHeatLevel": 2})
+        self.assertEqual(hot[0]["level"], "critical")
+        self.assertIn("бітрейт −50 %", hot[0]["text"])
         hidden = evaluate_alerts({"connected": True}, {"showCameraHot": 0}, None, station)
         self.assertEqual(hidden, [])
 

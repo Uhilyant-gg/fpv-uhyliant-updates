@@ -723,6 +723,29 @@ class GroupServerState:
                 flights.pop(camera_id, None)
             return 200, {'ok': True}
 
+    # --- who may log in to the group's cameras (audit 2026-12-15, №5) -------------------
+    def ssh_keys(self, node, key=''):
+        """Every station of the group publishes its SSH public key here; the list of the CURRENT members' keys goes back.
+        The stations put exactly this list on the group's cameras with our firmware (camera_prepare, on the ground), so
+        a station taken out of the group (remove) loses its login to every camera the next time each is prepared:
+        revoked from one place, the group's member list."""
+        import station_ssh_key
+
+        key = str(key or '').strip()
+        with self.lock:
+            member = self.member(node)
+            if member is None:
+                return 403, {'error': 'member'}
+            if key and station_ssh_key.PUBLIC_LINE.fullmatch(key) and member.get('sshKey') != key:
+                member['sshKey'] = key
+                self.save()
+            keys = [
+                m['sshKey']
+                for m in self.members()
+                if isinstance(m.get('sshKey'), str) and station_ssh_key.PUBLIC_LINE.fullmatch(m['sshKey'])
+            ]
+            return 200, {'keys': keys}
+
     def remove_camera_wireguard(self, node, camera_id):
         """«Втрачено» from a member's station: a lost camera with our firmware leaves the group's WireGuard hub (this
         PC) at once. The hub is set by the station (WIREGUARD_REMOVE)."""
@@ -860,6 +883,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.set_station_name(member, body.get('stationName')))
             if self.path == '/v1/me/password':
                 return self._answer(*state.change_password(member, body.get('old'), body.get('new')))
+            if self.path == '/v1/ssh-keys':
+                return self._answer(*state.ssh_keys(member, body.get('key')))
             if self.path == '/v1/camera-password/rotate':
                 return self._answer(*state.camera_password(member, rotate=True))
             self._answer(404, {'error': 'path'})

@@ -344,3 +344,35 @@ def test_a_member_station_sends_its_new_name_to_the_group(tmp_path, monkeypatch)
     account.saveStationName('Ноут-2')
     group.syncNow()
     assert posted[-1] == {'stationName': 'Ноут-2'}
+
+
+def test_a_member_station_publishes_its_ssh_key_and_takes_the_groups_list(tmp_path, monkeypatch):
+    """Audit 2026-12-15, №5: the station's own SSH key goes to the group's server at every sync; the list of the
+    current members' keys comes back for the group's cameras (camera_prepare)."""
+    import group_runtime
+
+    own = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwn uhyliant-station'
+    other = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOther uhyliant-station'
+    posted = []
+
+    def http(method, url, body=None, timeout=5):
+        if url.endswith('/v1/ssh-keys'):
+            posted.append(body)
+            return 200, {'keys': [other, own]}
+        return 200, {}
+
+    monkeypatch.setattr(group_runtime, 'http_json', http)
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', 'Ноут', CODE.lower()) == ''
+    account.update_server(status='approved')
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group.ssh_key = type('Key', (), {'public_line': lambda self: own})()
+    group._sync = type(
+        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c: None, 'sent': lambda self, r: None}
+    )()
+    group._in_group = lambda: True
+    group._main_network = lambda: 'net-1'
+    assert group.station_keys() is None, 'nothing heard from the group yet: no camera is touched'
+    group.syncNow()
+    assert posted == [{'key': own}]
+    assert group.station_keys() == [other, own]

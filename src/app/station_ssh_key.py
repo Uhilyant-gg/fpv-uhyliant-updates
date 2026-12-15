@@ -107,3 +107,47 @@ def env_keys(lines) -> str:
     if not value or len(value) > ENV_MAX:
         raise ValueError("uh_keys empty or too long")
     return value
+
+
+# Who may log in to a camera with our firmware (audit 2026-12-15, №5): the group's stations, the list kept on the group's
+# server (group_server.ssh_keys). Written whole on the ground (camera_prepare) as Uhiles' own list of station keys, then
+# its authorized_keys rebuilt by `uhkeys apply` (the image's developer keys stay as the image has them).
+CAMERA_KEYS = "/etc/uhyliant/station_keys"
+READ_CAMERA_KEYS = f"cat {CAMERA_KEYS} 2>/dev/null"
+
+
+def key_blob(line) -> str:
+    """The key itself (its base64), the comment left out: two lines with the same key are the same login."""
+    parts = str(line or "").split()
+    return parts[1] if len(parts) >= 2 else ""
+
+
+def wanted_keys(group_keys, own) -> list[str]:
+    """The camera's list: this station's own key always first (the login this very session uses is never taken away),
+    then the group's, each key once, only well-formed lines. [] without the own key (nothing is written then)."""
+    if not PUBLIC_LINE.fullmatch(str(own or "")):
+        return []
+    out, seen = [], set()
+    for line in [own, *list(group_keys or [])]:
+        line = str(line or "").strip()
+        if PUBLIC_LINE.fullmatch(line) and key_blob(line) not in seen:
+            seen.add(key_blob(line))
+            out.append(line)
+    return out
+
+
+def same_keys(current_text, wanted) -> bool:
+    current = {key_blob(line) for line in str(current_text or "").splitlines() if key_blob(line)}
+    return current == {key_blob(line) for line in wanted}
+
+
+def camera_keys_command(wanted) -> str:
+    """Write the list whole (a new file moved over the old one) and rebuild the camera's authorized_keys."""
+    lines = [line for line in wanted if PUBLIC_LINE.fullmatch(line)]
+    if not lines or len(lines) != len(wanted):
+        raise ValueError("bad keys")
+    quoted = " ".join(f"'{line}'" for line in lines)
+    return (
+        f"mkdir -p /etc/uhyliant && printf '%s\\n' {quoted} >{CAMERA_KEYS}.new && chmod 600 {CAMERA_KEYS}.new"
+        f" && mv {CAMERA_KEYS}.new {CAMERA_KEYS} && /usr/bin/uhkeys apply"
+    )

@@ -369,3 +369,32 @@ def test_a_uhiles_camera_is_logged_into_with_the_station_key_only_even_while_its
     assert ("root", "12345") in prep2._identity_logins("c1", "192.168.1.10", factory=True)
     prep2._updates["c1"] = {"family": "uhyliant", "label": "Uhiles 0.2.16"}
     assert prep2._identity_logins("c1", "192.168.1.10", factory=True) == [("root", "KEY")]
+
+
+def test_a_group_camera_gets_exactly_the_groups_station_keys():
+    """Audit 2026-12-15, №5: who may log in to a group camera with our firmware is the group's member list (the group's
+    server), this station's own key always kept; outside a group, or before the list came, nothing is touched."""
+    import station_ssh_key
+
+    own = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwn uhyliant-station"
+    other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOther uhyliant-station"
+
+    class Key:
+        def public_line(self):
+            return own
+
+    passwords = Passwords()
+    passwords.ssh_key = Key()
+    camera = Camera()
+    prep, _ = make(camera, passwords=passwords, group_active=lambda d="": True, station_keys=lambda: [other])
+    prep.check()
+    assert station_ssh_key.READ_CAMERA_KEYS in camera.ran
+    assert station_ssh_key.camera_keys_command([own, other]) in camera.ran
+
+    for active, keys in ((False, [other]), (True, None)):
+        camera = Camera()
+        prep, _ = make(
+            camera, passwords=passwords, group_active=lambda d="", a=active: a, station_keys=lambda k=keys: k
+        )
+        prep.check()
+        assert not any("station_keys" in c for c in camera.ran), (active, keys)

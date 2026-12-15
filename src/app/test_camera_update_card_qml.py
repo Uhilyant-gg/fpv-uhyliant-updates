@@ -90,7 +90,8 @@ def single_shot(delay, callback):
         app.processEvents()
         update = one(window, 'cameraUpdate')
         state = one(window, 'cameraPrepareState')
-        assert state.property('visible') and state.property('text') == 'Є нова прошивка Uhiles v0.2.1 · Оновити', state.property('text')
+        assert not state.property('visible'), 'no text under the name, the button says it'
+        assert update.property('text') == 'Оновити до 0.2.1', update.property('text')
         assert update.property('visible'), '«Оновити» on the card'
         assert not one(window, 'cameraFly').property('enabled'), 'flight waits for the update'
         shot = os.environ.get('UH_SCREENSHOT')
