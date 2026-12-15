@@ -24,6 +24,16 @@ def _hang_watchdog(request):
         faulthandler.cancel_dump_traceback_later()
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_automatic_gc_in_worker_threads():
+    # Automatic collection runs in whichever thread allocates next; a Qt object freed there (a timer of a past test in a
+    # reference cycle) crashes the next event loop. With it off, cycles are freed only by the gc.collect() below, once
+    # per file on the main thread (a segfault in CI that moved with the allocation pattern, 2026-12-16).
+    gc.disable()
+    yield
+    gc.enable()
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _free_qt_objects_on_the_main_thread():
     # Qt objects a test file left in reference cycles are freed here, on the main thread. Otherwise Python collects them

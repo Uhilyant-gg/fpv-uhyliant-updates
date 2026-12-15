@@ -372,7 +372,6 @@ def test_new_alerts_and_notes_and_a_speed_limit():
     assert s["speedLimited"] == "обмеження тарифу"
 
 
-@__import__("pytest").mark.skip(reason="CI bisect")
 def test_chart_series_is_fifteen_minutes_in_five_second_points():
     hist = {
         "current": 1000,
