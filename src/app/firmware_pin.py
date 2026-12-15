@@ -17,6 +17,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.25 (2026-12-15): the first Uhiles with the station's number; the station agent of d93e7c0 (camera «Авто»
+    # steps down without the station's data, 3-position target switch), audit pack 2 (heat easing, «Втрачено» wipes keys,
+    # SSH only from LAN and the tunnel, hardened agent) (fw#49, #50, #51).
     # v0.2.23 (2026-12-15): the image carries the station's own agent byte for byte (AGENT_COMMIT 8438899, CI checks it),
     # uhwbwatch restarts Waybeam when it lives but its encoder gives 0 frames for 8 s, the camera's black box keeps its
     # numbers (temperature, load, frames, bitrate) on flash across a watchdog reset, time from power to the first frame
@@ -69,12 +72,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.23",
-        "version": "0.2.23-2fdb0b0",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.23/"
+        "build": "v2.1.25",
+        "version": "2.1.25",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.25/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "f3b756db86cca86c8917bcd350ad6444891cb3a2f00d3b081c86c4fcd2da3716",
-        "size": 7019787,
+        "sha256": "1e5663cd662d3056721663768a8a8c0858bac1dcd170d30e2b30f2f0b5d598a0",
+        "size": 7064362,
+        "agent_md5": "bc11425bd7c3edc2a3dd0d5cbd27c9cf",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
