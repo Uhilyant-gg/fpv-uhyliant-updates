@@ -120,7 +120,7 @@ Item {
     Timer {
      id: searchAgain
      objectName: "devicesSearchAgainTimer"
-     interval: 20000
+     interval: 10000
      repeat: true
      running: root.visible && !devicesModel.scanning
      onTriggered: devicesModel.discoverOpenIPC()

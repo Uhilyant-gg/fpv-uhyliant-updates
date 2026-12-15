@@ -174,6 +174,7 @@ def make_shutdown(rt):
         rt.credentials.clear()
         rt.camera_audio.shutdown()
         rt.dvr_runtime.shutdown()
+        rt.timeline.flush()
         rt.broadcast.shutdown()
         rt.station_reach.shutdown()  # the router's ports the station opened are given back
         rt.wireguard_hub.shutdown()  # and the group hub's port too (UPnP / PCP / NAT-PMP)

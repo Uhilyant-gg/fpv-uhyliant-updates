@@ -63,9 +63,9 @@
 
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
-- Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»; incl. the DVR toast F9).
+- Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
 - DEFERRED by the owner («повернемося пізніше»): camera firmware ideas (faster boot, thermal protection, camera black box,
   lower latency, A/B, signed firmware, key wipe, IP failsafe on camera); Herelink as an IP bridge; Raspberry Pi as a device — `misc.md`, `camera-firmware.md`.
 - Not decided/started: cloud accounts, paid distribution + firmware licences, group server self-check/action log/backup — `groups-accounts.md`.
 - Not built / unverified on hardware: almost everything marked «NOT verified» in the notes; the list is in `testing.md` («Not yet verified»).
-- Local checks: Python 3.15 breaks 4 firmware_rediscovery tests (CI uses 3.11); test_route_discovery one test is flaky under load.
+- Local checks: CI uses Python 3.11; `test_route_discovery` has one flaky test under load (probe timeouts).
