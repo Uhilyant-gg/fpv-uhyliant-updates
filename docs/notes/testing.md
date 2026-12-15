@@ -72,6 +72,33 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   firewall, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
   media server, YouTube/Facebook and SRT, and the probable landing area against real flight data.
+- DRONE CHECK 2.1.24 / Uhiles 0.2.23 (Claude, 2026-12-15 13:15–13:35; no props, radio not plugged; PC and drone on the
+  same Starlink router's Wi‑Fi, 192.168.1.x; the station's link = «Через WireGuard», hub on this PC). Results on the
+  bench page https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh (rows 39–49).
+  - Camera: os-release 0.2.23-2fdb0b0. Running agent = the station's `uhagent-armv7` byte for byte (md5 cdc8556b…),
+    BUT it lives on the flash overlay (/overlay/root/usr/bin/uhagent, written 11:11 right after the update boot): the
+    image's own /rom/usr/bin/uhagent is the same SOURCE (AGENT_COMMIT) built by buildroot = 54 292 bytes, md5 8456f8d6…,
+    so the station's md5 compare (camera_agent.py `md5sum {AGENT}`) still copies its 152 796-byte build onto flash after
+    every update. The «image carries the station's agent byte for byte» goal of 0.2.23 is NOT met (works, costs one flash
+    write + ~1 s per update). Fix belongs to the firmware build (put the station's built binary in the image) or the
+    station (accept the image's build of the same commit).
+  - /tmp/uhboot firstframe=33 (uptime s; boot after the update, not a power cycle). uh_lat parts (from /tmp/uhfps
+    «ir 4 10», 720 rows, «Мінімум» 10 fps ≈100 kbit/s): frame 100 ms, intra-refresh wave ≈0.6 s, ≈10 kbit a frame;
+    the station does not show them yet. /tmp/uhtape: a line every 10 s, 30 lines. uhwbwatch: restarts=0,
+    frozen_restarts=0 for 23 min (flight 10.6 min at 10 fps, ≈7 min home screen, then a flight started from the station
+    at 30 fps · 4.3 Mbit/s). No camera reboot (uptime 711→1363 s over 11 min).
+  - Camera load average 12–15 all the time = SigmaStar kernel threads in D state (vpe/vif/venc), CPU 30–60 %; not a
+    fault, but «load» in uhtape is not a CPU measure.
+  - Video 3 min (preset «Мінімум», set by hand): 10 fps, loss 0 %, ping median 4 ms / p95 7 / max 10, jitter ≈6 ms;
+    whole flight 10 min 38 s: 0 s without video, 0 hidden/frozen frames. The one «Камера перевантажена» (13:18) was my
+    own grep over /usr/bin on the camera (CPU 100 %), not the camera.
+  - Starlink window with the real dish: sentence «Антена на зв’язку · 100 % · 26 Вт» + «самоперевірка не пройшла, але
+    інтернет працює», quality chart, outages list (12 entries), power chart, sky map + «Скинути», «− N° +» steps 1°
+    and «Визначати автоматично» returns to auto. «Обладнання»: yellow (Starlink self-test + radio as «+1»), «ПК: пульт не
+    підключено» amber. «Вийти» → «Підсумок польоту» shown (10 хв 38 с, 0 с, 10/8 к/с, 18 мс, «Були збої» = 0.5 s dish).
+  - FC (failsafe.py, read only, 15 s): not armed, flags RXLOSS THROTTLE ARMSWITCH, ARM channel max still 1675 (stuck
+    from the last radio session; the FC itself blocks arming).
+  - Live remote test NOT done: no wired ISP at the owner's place for now (owner 2026-12-15 «поки немає дротового інтернету»).
 - Audit package 2 (2026-12-15), only on the drone: heat easing thresholds (warm the camera on the ground, see the OSD
   line and the bitrate drop, then cool); SSH still reachable over the cable and the tunnel after DHCP/tunnel changes
   (uhssh restarts the listener), NOT over a Wi-Fi dongle; «Втрачено» on a camera that answers wipes its WireGuard key
