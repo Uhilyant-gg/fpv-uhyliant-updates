@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // The mouse-wheel zoom of one video (owner, 2026-12-03; smooth, wheel only: 2026-12-07): the window under the
 // mouse zooms, towards the point under the cursor. The station enlarges the video it has already received (no
@@ -156,6 +157,7 @@ Item {
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
   target: null
   onWheel: function(event) {
+   if (root.covered(point.position.x, point.position.y)) return  // a window over the video: its wheel, not ours
    var steps = event.angleDelta.y !== 0 ? event.angleDelta.y / 120 : event.pixelDelta.y / 60
    if (steps === 0) return
    root.zoomAt(steps, point.position.x, point.position.y)
@@ -169,7 +171,35 @@ Item {
   // a LEFT click captures the object under the cursor (owner 2026-12-11; a drag pans a zoomed picture, no click)
   acceptedButtons: Qt.LeftButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-  onTapped: function(eventPoint) { root.pickAt(eventPoint.position.x, eventPoint.position.y) }
+  onTapped: function(eventPoint) {
+   // Not a click inside a window drawn over the video (owner 2.1.25: «проходять кліки і викликають зону»).
+   if (!root.covered(eventPoint.position.x, eventPoint.position.y))
+    root.pickAt(eventPoint.position.x, eventPoint.position.y)
+  }
+ }
+ // THE one place that knows a point of this item is under a window (owner 2.1.25): every popup, side sheet and menu
+ // (they all live in the Popup overlay: automatic, a new window cannot forget it) and the panels of the flight
+ // screen that are no popups (`blockers`, set by Main). The click and the wheel there stay with that window.
+ property var blockers: []
+ function covered(px, py) {
+  var ov = Overlay.overlay
+  if (ov) {
+   var kids = ov.children
+   for (var i = 0; i < kids.length; i++) {
+    var k = kids[i]
+    if (!k.visible || k.opacity <= 0 || k.width <= 0 || k.height <= 0) continue
+    var q = root.mapToItem(k, px, py)
+    if (q.x >= 0 && q.y >= 0 && q.x < k.width && q.y < k.height) return true
+   }
+  }
+  var bl = root.blockers || []
+  for (var j = 0; j < bl.length; j++) {
+   var b = bl[j]
+   if (!b || !b.visible || b.opacity <= 0 || b.width <= 0 || b.height <= 0) continue
+   var r = root.mapToItem(b, px, py)
+   if (r.x >= 0 && r.y >= 0 && r.x < b.width && r.y < b.height) return true
+  }
+  return false
  }
  // A capture at an item point as a left click there does it: the picture point under it (zoom and pan counted).
  function pickAt(px, py) {
@@ -200,8 +230,13 @@ Item {
   target: null
   cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
   property point last: Qt.point(0, 0)
-  onActiveChanged: last = Qt.point(0, 0)
+  property bool blocked: false
+  onActiveChanged: {
+   last = Qt.point(0, 0)
+   if (active) blocked = root.covered(centroid.pressPosition.x, centroid.pressPosition.y)
+  }
   onTranslationChanged: {
+   if (blocked) return  // the drag began on a window over the video
    root.panBy(translation.x - last.x, translation.y - last.y)
    last = Qt.point(translation.x, translation.y)
   }
