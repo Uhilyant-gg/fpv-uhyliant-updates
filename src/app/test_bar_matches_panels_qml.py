@@ -37,8 +37,16 @@ cp = load('ConnectionPanel.qml')
 app.processEvents()
 block = child(bar, 'flightBarHardware')
 link = child(bar, 'flightBarLink')
-def dot(name):
-    return child(hw, name).property('dot').name()
+hwcheck = [o for o in hw.findChildren(QObject) if o.property('reasons') is not None and o.property('pc') is not None][0]
+def lvl(name):
+    # the level of one of HardwareCheck's lines (the rows of the window are groups of them)
+    value = hwcheck.property(name)
+    value = value.toVariant() if hasattr(value, 'toVariant') else value
+    return value['level']
+def row_text(name):
+    hw.setProperty('cameraOpen', True)
+    app.processEvents()
+    return child(hw, name).property('text')
 def chain_link(key):
     from PySide6.QtQuick import QQuickItem
     stack = [cp.findChild(QQuickItem, 'connectionChain')]
@@ -54,20 +62,20 @@ red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'gre
 # Everything the panel shows is fine: the bar says so.
 assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
 assert child(hw, 'hardwareTopText').property('text') == 'Летіти можна · усе працює'
-assert dot('hardwareCamera') == green
+assert child(hw, 'hardwareCamera').property('level') == 'ok' and lvl('camera') == 'ok'
 # Who decodes the video (owner, 2026-12-06): the video card or the processor, on the camera's line.
 hw.setProperty('decoder', 'gpu')
 app.processEvents()
-assert 'відеокарта' in child(hw, 'hardwareCamera').property('value'), child(hw, 'hardwareCamera').property('value')
+assert 'відеокарта' in row_text('hardwareCameraVideo'), row_text('hardwareCameraVideo')
 hw.setProperty('decoder', 'cpu')
 app.processEvents()
-assert 'процесор' in child(hw, 'hardwareCamera').property('value')
+assert 'процесор' in row_text('hardwareCameraVideo')
 
 # A red line in the panel = red «Обладнання» with the reason (owner's screenshot: «усе працює» over a red line).
 bar.setProperty('video', {})
 hw.setProperty('video', {})
 app.processEvents()
-assert dot('hardwareCamera') == red
+assert child(hw, 'hardwareCamera').property('level') == 'bad' and lvl('camera') == 'bad'
 assert block.property('level') == 'problem' and block.property('value') == 'камера: немає відео', block.property('value')
 
 # Battery and GPS count too (CLAUDE.md: «the dot ignores battery/GPS»).
@@ -75,18 +83,18 @@ bar.setProperty('video', video); hw.setProperty('video', video)
 low = dict(tele, cellVoltage=3.42, cellCount=4, gpsFix=1)
 bar.setProperty('telemetry', low); hw.setProperty('telemetry', low)
 app.processEvents()
-assert dot('hardwarePower') == amber and dot('hardwareGps') == amber
+assert lvl('power') == 'warn' and lvl('gps') == 'warn'
 assert block.property('level') == 'attention' and block.property('value') == 'батарея: 3,42 В/банку (+1)', block.property('value')
 empty = dict(low, cellVoltage=3.2)
 bar.setProperty('telemetry', empty); hw.setProperty('telemetry', empty)
 app.processEvents()
-assert dot('hardwarePower') == red and block.property('value') == 'батарея: 3,20 В/банку', block.property('value')
+assert lvl('power') == 'bad' and block.property('value') == 'батарея: 3,20 В/банку', block.property('value')
 bar.setProperty('telemetry', tele); hw.setProperty('telemetry', tele)
 app.processEvents()
 
 # A grey «ще не перевірено» is not «усе працює».
 emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {}}, healthText='ще не перевірено')
-assert dot('hardwareCameraHealth') == grey
+assert lvl('cameraHealth') == 'unknown'
 assert block.property('level') == 'unknown' and block.property('value') == 'ще перевіряю', block.property('value')
 assert 'Ще не все перевірено' in child(hw, 'hardwareSummary').property('text')
 emit('cameraFeatures', features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}})
@@ -117,7 +125,7 @@ assert link.property('level') == 'ready'
 emit('setupScreen', active=True)
 bar.setProperty('video', {}); hw.setProperty('video', {}); bar.setProperty('telemetry', {}); hw.setProperty('telemetry', {})
 app.processEvents()
-assert dot('hardwareCamera') == grey and dot('hardwareFlightController') == grey
+assert lvl('camera') == 'off' and lvl('fc') == 'off'
 assert child(hw, 'hardwareCamera').property('value') == 'дрона немає · налаштування екрана'
 assert block.property('level') == 'unknown' and block.property('value') == 'дрона немає', block.property('value')
 assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')

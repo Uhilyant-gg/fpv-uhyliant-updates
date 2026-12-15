@@ -661,6 +661,7 @@ def device_info(info: dict) -> dict:
 
     ident = _text(info, 1)
     return {
+        "dishId": (ident[:4] + "…" + ident[-4:]) if len(ident) > 9 else ident,
         "hardware": _text(info, 2),
         "software": _text(info, 3),
         "country": _text(info, 4),
@@ -936,6 +937,41 @@ def power(hist: dict, step: int = 10) -> dict:
         "minutes": round(len(watts) / 60),
         "series": series,
     }
+
+
+def chart_series(hist: dict, seconds: int = 900, step: int = 5) -> dict:
+    """The four charts of the Starlink window (15 min, one point per ``step`` s, oldest first, None = no reading):
+    quality %, latency ms, speed down Mbit/s, power W, and ``lost`` (the dish was cut off: nearly every ping lost)."""
+    current = hist.get("current", 0)
+    drop = last_seconds(hist.get("drop", []), current, seconds)
+    n = len(drop)
+    if not n:
+        return {}
+
+    def ring(name):
+        values = last_seconds(hist.get(name, []), current, seconds)
+        return [None] * (n - len(values)) + list(values) if len(values) < n else list(values[-n:])
+
+    blocked, latency = ring("obstructed"), ring("latency")
+    down, watts = ring("down"), ring("powerW")
+
+    def good(chunk, floor=0.0):
+        return [v for v in chunk if v is not None and v == v and v >= floor]
+
+    out = {"quality": [], "latency": [], "down": [], "power": [], "lost": [], "step": step, "span": n}
+    for start in range(0, n, step):
+        end = start + step
+        d, b = drop[start:end], blocked[start:end]
+        q = [0.0 if bl else max(0.0, 100.0 * (1.0 - min(1.0, x))) for x, bl in zip(d, b)]
+        out["quality"].append(round(sum(q) / len(q)))
+        ms = good(latency[start:end], 0.5)
+        out["latency"].append(round(sum(ms) / len(ms)) if ms else None)
+        dn = good(down[start:end])
+        out["down"].append(round(sum(dn) / len(dn) / 1e6, 1) if dn else None)
+        w = good(watts[start:end])
+        out["power"].append(round(sum(w) / len(w), 1) if w else None)
+        out["lost"].append(sum(d) / len(d) >= 0.9)
+    return out
 
 
 def last_seconds(ring: list, current: int, seconds: int) -> list:

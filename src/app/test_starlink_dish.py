@@ -63,6 +63,7 @@ def test_status_for_the_pilot():
         "stateShort": "на зв’язку",
         "outageCause": -1,
         "outageText": "",
+        "dishId": "",
         "hardware": "",
         "country": "",
         "bootcount": 0,
@@ -369,3 +370,23 @@ def test_new_alerts_and_notes_and_a_speed_limit():
     s = sd.status(sd.decode(msg(1005, vint(20, 1) + vint(9, 1)) + vint(1044, 2)))
     assert s["alerts"] == ["вода в антені"] and s["notes"] == ["гріється (танення снігу)"]
     assert s["speedLimited"] == "обмеження тарифу"
+
+
+def test_chart_series_is_fifteen_minutes_in_five_second_points():
+    hist = {
+        "current": 1000,
+        "drop": [0.0] * 900,
+        "obstructed": [False] * 900,
+        "latency": [30.0] * 900,
+        "down": [4e7] * 900,
+        "powerW": [30.0] * 900,
+    }
+    for k in range(1000 - 10, 1000):  # the last 10 s: cut off
+        hist["drop"][k % 900] = 1.0
+        hist["latency"][k % 900] = 0.0
+        hist["down"][k % 900] = 0.0
+    c = sd.chart_series(hist)
+    assert len(c["quality"]) == len(c["latency"]) == len(c["lost"]) == 180
+    assert c["quality"][0] == 100 and c["quality"][-1] == 0 and c["lost"][-1] and not c["lost"][0]
+    assert c["latency"][0] == 30 and c["latency"][-1] is None and c["down"][0] == 40.0 and c["power"][0] == 30.0
+    assert sd.chart_series({"current": 0, "drop": []}) == {}

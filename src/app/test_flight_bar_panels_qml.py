@@ -509,54 +509,45 @@ assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
     return [t for t in texts if isinstance(t, str) and t]
+# The camera row unfolds its numbers (the rebuilt window, 2026-12-15): H.265 · size · fps · speed.
+hw.setProperty('cameraOpen', True); app.processEvents()
+assert child(hw, 'hardwareCameraVideo').property('text') == 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с', child(hw, 'hardwareCameraVideo').property('text')
 texts = value_texts(hw)
-assert 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с' in texts, texts
-assert any(t.endswith('повний кадр кожні 1 с · у камері задано: 1920×1080, 60 к/с, 4,1 Мбіт/с, повний кадр кожні 1 с') for t in texts), texts
-assert 'Кам 1' in texts and 'Пульт готовий' in texts and any('OpenIPC fpv' in t for t in texts), texts
-assert 'дані надходять' in texts and '16,4 В' in texts, texts
+assert 'Камера' in texts, texts
+assert child(hw, 'hardwareFlightController').property('text') == 'дані надходять', child(hw, 'hardwareFlightController').property('text')
+assert child(hw, 'hardwarePower').property('text') == '16,4 В', child(hw, 'hardwarePower').property('text')
 # Owner (2026-12-02): the network and the link moved to «Зв’язок»; «Обладнання» is the hardware only.
 for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareStarlinkDish', 'hardwareNetworkDetails', 'hardwareStarlink'):
     assert hw.findChild(QObject, gone) is None, gone
 # Owner (2026-12-02): groups, one line each, no «Перевірити зараз», «Шукати знову» or «Сховати справне».
 for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
-assert not child(hw, 'hardwareCamera').property('visible'), 'a row shows when its tile is chosen'
-def choose(panel, group, key):
-    from PySide6.QtCore import QMetaObject, Q_ARG
-    # Shows the line under the group; a click on such a tile opens its window (test_hardware_tile_windows_qml.py).
-    panel.setProperty('sel', key); panel.setProperty('selGroup', group)
-    app.processEvents()
-choose(hw, 'Камера', 'video')
-assert child(hw, 'hardwareCamera').property('visible')
+hw.setProperty('cameraOpen', False); app.processEvents()
+assert child(hw, 'hardwareCamera').property('visible') and hw.property('cameraOpen') is False, 'a row unfolds its numbers on a click'
+child(hw, 'hardwareCamera').toggled.emit(); app.processEvents()
+assert hw.property('cameraOpen') is True
 assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
-# «Пульт» left the flight bar: a line in «Обладнання»; «Налаштувати» opens the sticks and switches.
+# «Пульт» left the flight bar: «Налаштувати пульт» in the diagnostics (and the flight controller's row) opens the sticks and switches.
 assert bar.findChild(QObject, 'flightBarController') is None, '«Пульт» is not on the bar'
 opened = []
 hw.openController.connect(lambda: opened.append(1))
-line = child(hw, 'hardwareController')
-choose(hw, 'ПК', 'radio')
 setup_btn = child(hw, 'hardwareControllerSetup')
-assert setup_btn.property('text') == 'Налаштувати'
+assert setup_btn.property('text') == 'Налаштувати пульт'
 setup_btn.clicked.emit()
 assert opened == [1]
-# Nothing folds (owner 2026-12-12): how the radio is connected, its channels and switches show under the line; the
-# channels are read while the window is shown.
-info = child(hw, 'hardwareControllerInfo')
-assert not line.property('opens') and not line.property('foldable') and info.property('visible')
-assert watching == [True], watching
-assert info.property('text').split('\n') == ['Підключення: наш скрипт uhpult (USB Serial), станція бачить усі канали',
-                                             'Каналів: 16', 'Перемикачі: Запис — канал 8'], info.property('text')
-assert opened == [1], 'never opens the window'
+child(hw, 'hardwareFcRow').activated.emit()
+assert opened == [1, 1]
+assert child(hw, 'hardwareController').property('text') == 'Пульт готовий', child(hw, 'hardwareController').property('text')
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
-assert sw.property('value') == 'OpenIPC fpv 2.6.11.25', sw.property('value')
+assert sw.property('text') == 'OpenIPC fpv 2.6.11.25', sw.property('text')
 # Our firmware (2026-12-07: «версію ще не прочитано» there): its own version from /etc/os-release.
 props['cameraFeatures']._v['softwareText'] = 'Uhiles 0.2.1 · перевірена'
 props['cameraFeatures'].changed.emit(); app.processEvents()
-assert sw.property('value') == 'Uhiles 0.2.1 · перевірена', sw.property('value')
+sw = child(hw, 'hardwareCameraSoftware')  # the model changed: the rows are made anew
+assert sw.property('text') == 'Uhiles 0.2.1 · перевірена', sw.property('text')
 props['cameraFeatures']._v['softwareText'] = ''
 props['cameraFeatures'].changed.emit(); app.processEvents()
-
 # «Зв’язок»: a local flight — no «Інтернет» link; the channel's numbers unfold under it.
 assert chain_link(cp, 'channel').property('reason') == '3 мс' and chain_link(cp, 'channel').property('value') == '3 мс' and chain_link(cp, 'channel').property('level') == 'ok'
 assert chain_link(cp, 'internet', missing=True) is None, 'a local flight does not need the internet'
@@ -603,51 +594,52 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 sl = load('StarlinkPanel.qml')
 app.processEvents()
-assert child(sl, 'starlinkState').property('text') == 'На зв’язку · антена перегріта, швидкість знижена', 'one sentence: the state and the reason'
-assert child(sl, 'starlinkAdvice').property('text').startswith('Летіти можна. Дайте антені охолонути')
-assert sl.property('statusLevel') == 'attention'
-_tiles = {t['key']: t for t in sl.property('tiles').toVariant()}
-assert [t for t in _tiles] == ['temp', 'sky', 'power', 'test'] and _tiles['temp']['value'] == 'гаряча' and _tiles['sky']['value'] == 'закрито 3,1%', _tiles
-assert [b['label'] for b in sl.property('bigNumbers').toVariant()] == ['Якість', 'Затримка антени', 'Швидкість ↓/↑', 'Обриви']
-sl.setProperty('tileOpen', 'temp'); app.processEvents()
-assert child(sl, 'starlinkTileDetail').property('text') == 'антена перегріта, швидкість знижена.'
-sl.setProperty('tileOpen', '')
-assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
-# Owner (2026-12-04): no «Деталі» / «Перевірити зараз»; the address is a row in the facts.
-assert sl.findChild(QObject, 'starlinkCheckNow') is None and sl.findChild(QObject, 'starlinkDetailsToggle') is None
 from PySide6.QtQuick import QQuickItem
+def named(root, name):
+    out, stack = [], [root]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == name:
+            out.append(it)
+        stack.extend(it.childItems())
+    return out
 def tree_texts(item):
     out = [item.property('text')]
     for c in item.childItems():
         out += tree_texts(c)
     return out
+# Owner (2026-12-15, approved design 3-starlink-full.html): the verdict, eight numbers, four charts, the cards.
+assert child(sl, 'starlinkState').property('text') == 'Антена на зв’язку · летіти можна', 'the verdict title'
+assert child(sl, 'starlinkAdvice').property('text').startswith('Антена перегріта, швидкість знижена · небо чисте'), child(sl, 'starlinkAdvice').property('text')
+assert sl.property('statusText') == 'На зв’язку · антена перегріта, швидкість знижена', 'the state and the reason, as before'
+assert sl.property('adviceText').startswith('Летіти можна. Дайте антені охолонути')
+assert sl.property('statusLevel') == 'attention'
+_tiles = sl.property('tiles').toVariant()
+assert [t['label'] for t in _tiles] == ['Якість', 'Затримка антени', 'Втрати', 'Обриви', 'Вниз', 'Вгору', 'Температура', 'Живлення'], _tiles
+assert _tiles[6]['value'] == 'гаряча', 'the dish says only hot / not hot, never degrees'
+assert child(sl, 'starlinkHeader') is not None and child(sl, 'starlinkTitle').property('text') == 'Starlink'
+assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and control are not in the Starlink menu'
 assert not [t for t in tree_texts(sl) if '2001:db8' in str(t)], 'no raw address in Starlink: it is in «Зв’язок» → «IPv6 камери» (2026-12-12)'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
-# Owner (2026-12-12): the link quality is a line like the power chart, red where the sky was blocked.
+for _chart in ('starlinkChartQuality', 'starlinkChartLatency', 'starlinkChartDown', 'starlinkChartPower'):
+    assert child(sl, _chart).property('capacity') == 180, _chart
+# The quality line falls back to the 5-minute series until the dish's 15-minute history comes.
 props['starlinkDish']._v['quality'] = {'pct': 96, 'series': [{'q': 100}, {'q': 40, 'blocked': True}, {'q': 80}, {'q': 100}], 'downMbps': 3.37, 'upMbps': 0.22, 'mb': 134.6}
 props['starlinkDish'].changed.emit(); app.processEvents()
-qchart = child(sl, 'starlinkQualityChart')
-assert [round(v) for v in qchart.property('series').toVariant()] == [100, 40, 80, 100] and qchart.property('maxValue') == 100
-_texts = tree_texts(child(sl, 'starlinkBigNumbers'))
-assert '96%' in _texts and '42 мс' in _texts and '85 / 12' in _texts and 'Мбіт/с' in _texts, _texts
-# Owner (2026-12-12): the dish's outage list shows the 4 newest, the rest under «▸ Ще N».
-props['starlinkDish']._v['events'] = [{'time': f'13:0{i}', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
+assert [round(v) for v in child(sl, 'starlinkChartQuality').property('values').toVariant()] == [100, 40, 80, 100]
+assert child(sl, 'starlinkQualityPct').property('text') == '96' and child(sl, 'starlinkBigValueLatency').property('text') == '42'
+assert child(sl, 'starlinkBigValueDown').property('text') == '85' and child(sl, 'starlinkBigValueUp').property('text') == '12'
+# The dish's outage list: a row each (the 8 newest), the last one in «Стан».
+props['starlinkDish']._v['events'] = [{'time': f'13:0{i}:00', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
 props['starlinkDish'].changed.emit(); app.processEvents()
-def event_rows():
-    return [t for t in tree_texts(child(sl, 'starlinkEvents')) if isinstance(t, str) and t.startswith('обрив')]
-more = child(sl, 'starlinkEventsMore')
-assert event_rows() == ['обрив 0', 'обрив 1', 'обрив 2', 'обрив 3'] and more.property('text') == '▸ Ще 3'
-more.parentItem().setProperty('unfolded', True); app.processEvents()
-assert len(event_rows()) == 7 and more.property('text') == '▾ Згорнути'
-assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі', 'a short reason, no long brackets'
-# Owner (2026-12-15): the sky map is folded by default and nothing in it leaves its card, at the side window's width and at
-# half the screen (two windows open).
+assert len(named(child(sl, 'starlinkEvents'), 'starlinkEventRow')) == 7
+assert sl.property('stateRows').toVariant()[-1] == {'k': 'Останній обрив', 'v': '13:00 · 0,5 с'}, sl.property('stateRows').toVariant()[-1]
+# The sky map is always shown (no fold); its numbers and the angle are rows.
+assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('text') == 'не визначено · 0 з 40'
 from PySide6.QtCore import QPointF as _P
-_sky = child(sl, 'starlinkSkyMap')
-assert child(sl, 'starlinkSkyToggle').property('text') == '▸ Мапа неба' and not child(sl, 'starlinkSkyBody').property('visible')
-_sky.setProperty('open', True)
 from PySide6.QtQuick import QQuickWindow
+_sky = child(sl, 'starlinkSkyMap')
 _win = QQuickWindow(); _win.resize(660, 1420); _win.setColor('#101923')
 sl.setProperty('parent', _win.contentItem()); sl.setProperty('x', 16); sl.setProperty('y', 16)
 _win.show()
@@ -666,27 +658,17 @@ def inside_card(card):
 for _w in (608, 438):
     sl.setProperty('width', _w); sl.setProperty('height', 1380)
     for _ in range(10): app.processEvents()
-    assert _sky.property('width') > _w - 80, (_w, _sky.property('width'))
+    assert _sky.property('width') > _w / 2 - 40, (_w, _sky.property('width'))
     assert inside_card(_sky) == [], (_w, inside_card(_sky))
-    assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('visible')
-    def _find_item(root, name):
-        for it in root.childItems():
-            if it.objectName() == name:
-                return it
-            f = _find_item(it, name)
-            if f is not None:
-                return f
-    _reset = _find_item(_sky, 'starlinkActionButton-skyMap')
-    assert _reset is not None and _reset.property('visible'), 'the reset button stands in the sky map card'
-    _p = _reset.mapToItem(_sky, _P(0, 0))
-    assert _p.y() > child(sl, 'starlinkSkyCanvas').mapToItem(_sky, _P(0, 0)).y() + 100 and _p.y() + _reset.property('height') <= _sky.property('height'), 'under the map, inside the card'
-    child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', True); app.processEvents()
+    _reset = named(_sky, 'starlinkActionButton-skyMap')
+    assert _reset and _reset[0].property('visible'), 'the reset button stands in the sky map card'
+    _p = _reset[0].mapToItem(_sky, _P(0, 0))
+    assert _p.y() + _reset[0].property('height') <= _sky.property('height'), 'inside the card'
     for _ in range(10): app.processEvents()
     _win.grabWindow()  # a Flow lays out on the next frame
-    for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus', 'starlinkBigNumbers', 'starlinkAntenna', 'starlinkFacts', 'starlinkHeader'):
+    for _card in ('starlinkSkyMap', 'starlinkStatus', 'starlinkBigNumbers', 'starlinkEvents', 'starlinkFacts'):
         assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
-child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', False)
-# After «Скинути мапу неба» the old map is gone at once: an empty disc and «заповнює заново»; the card stays (with its
+# After «Скинути мапу» the old map is gone at once: an empty disc and «заповнює заново»; the card stays (with its
 # button) although the dish has no map yet; a dish that still sends the old map is told honestly.
 _d = _dishes[0]
 assert not child(sl, 'starlinkSkyResetText').property('visible')
@@ -695,14 +677,13 @@ _d.changed.emit()
 for _ in range(5): app.processEvents()
 assert _sky.property('visible') is True, 'the card stays while the map is empty after a reset'
 assert child(sl, 'starlinkSkyResetText').property('visible') and 'заповнює мапу заново' in child(sl, 'starlinkSkyResetText').property('text')
-assert _find_item(_sky, 'starlinkActionButton-skyMap') is not None, 'the reset button is still there'
+assert named(_sky, 'starlinkActionButton-skyMap'), 'the reset button is still there'
 _d._v['skyReset'] = {'state': 'stale', 'text': 'Антена ще віддає стару мапу: скидання не підтвердилось.'}
 _d.changed.emit(); app.processEvents()
 assert 'ще віддає стару мапу' in child(sl, 'starlinkSkyResetText').property('text')
 _d._v['skyReset'] = {}; _d._v['skyMap'] = {'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}
 _d.changed.emit(); app.processEvents()
 assert not child(sl, 'starlinkSkyResetText').property('visible')
-assert child(sl, 'starlinkQualityChart').property('chartHeight') >= 90 and child(sl, 'starlinkQualityChart').property('showScale') is True
 import os as _os
 if _os.environ.get('STARLINK_SHOT'):
     sl.setProperty('width', 608); sl.setProperty('height', 1260); _win.resize(640, 1292)
@@ -744,11 +725,12 @@ if _os.environ.get('CONNECTION_SHOT'):
     _win.grabWindow().save(_os.environ['CONNECTION_SHOT'])
 _cp.setProperty('openKey', ''); _cp.setProperty('visible', False); sl.setProperty('visible', True); app.processEvents()
 _sky.setProperty('open', False); app.processEvents()
-assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
-assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
+_hw_rows = [r['v'] for r in hw.property('diagRows').toVariant() + hw.property('cameraRows').toVariant()]
+assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in _hw_rows, _hw_rows
+assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in _hw_rows, _hw_rows
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'no port by hand at all (owner 2026-12-10)'
-assert 'P2 Pro: камера кодує, потік на бічній панелі' in value_texts(hw)
-assert 'звук грає' in value_texts(hw), 'the camera microphone (Uhiles 0.2.8+, owner 2026-12-09): the «Звук» line'
+assert [v for v in _hw_rows if v.endswith('P2 Pro: камера кодує, потік на бічній панелі')], _hw_rows
+assert 'звук грає' in _hw_rows, 'the camera microphone (Uhiles 0.2.8+, owner 2026-12-09): the «Звук» line'
 
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True
@@ -781,10 +763,6 @@ def header_stays(panel, scroll_name, close_name):
 for panel, scroll_name, close_name in ((hw, 'hardwareScroll', 'closeHardware'), (cp, 'connectionScroll', 'closeConnection'),
                                        (sl, 'starlinkScroll', 'closeStarlink')):
     header_stays(panel, scroll_name, close_name)
-# «Обладнання» hidden: the radio's channels are no longer read for it.
-hw.setProperty('visible', False)
-app.processEvents()
-assert watching[-1] is False, watching
 print('ok')
 """
 
@@ -857,4 +835,6 @@ def test_starlink_window_has_the_same_width_as_connection_and_hardware():
         text = (root / name).read_text(encoding="utf-8")
         assert re.search(r"^SideSheet \{", text, re.M), name
         assert not re.search(r"^\s*(width|height|x|y)\s*:", text, re.M), (name, "own size")
-    assert "anchors.margins: 16" in (root / "StarlinkPopup.qml").read_text(encoding="utf-8")
+    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 640" in (
+        root / "StarlinkPopup.qml"
+    ).read_text(encoding="utf-8")

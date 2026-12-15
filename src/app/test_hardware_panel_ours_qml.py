@@ -25,23 +25,30 @@ put('connectionsRuntime', Connections(
     cameraFacts={'c1': {'firmware': 'Uhiles', 'variant': 'uhyliant', 'version': '0.2.0-a1261e7'}}))
 put('cameraFeatures', Features(
     features={'health': {'videoService': True, 'tempC': 58}}, healthText='відеосервіс працює · чип 58 °C · процесор 45 %',
-    usbText='', audioText='', audioSupported=False, micEnabled=False, micRate=8000, micVolume=-1, message=''))
+    usbText='', softwareText='', softwareUpdate=False))
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
+hw.setProperty('cameraOpen', True); hw.setProperty('diagOpen', True); app.processEvents()
+def find(name):
+    stack = [hw]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == name:
+            keep.append(it)
+            return it
+        stack += list(it.childItems())
+prepare = 'вхід ключем ✓ · агент ✓ · сторож ✓ · WireGuard — · відео ✓'
+assert find('hardwareCameraPrepare').property('text') == prepare, find('hardwareCameraPrepare').property('text')
 texts = [o.property('text') for o in hw.findChildren(QObject)]
-texts = [t for t in texts if isinstance(t, str) and t]
-prepare = 'вхід ключем ✓ · агент ✓ · сторож ✓ · забування ✓ · WireGuard — (лише локальна мережа) · відео ✓'
-assert prepare in texts, texts
-assert not any('пароль ✗' in t or 'ZeroTier' in t for t in texts), texts
-assert 'Uhiles 0.2.0-a1261e7' in texts, texts
-assert 'працює · відповідь 12 мс' in texts, texts
+assert not any(isinstance(t, str) and ('пароль ✗' in t or 'ZeroTier' in t) for t in texts), texts
+assert find('hardwareCameraSoftware').property('text') == 'Uhiles 0.2.0-a1261e7 · агент працює', find('hardwareCameraSoftware').property('text')
 import os
 shot = os.environ.get('UH_SHOT')
 if shot:
     from PySide6.QtQuick import QQuickWindow
-    win = QQuickWindow(); win.resize(760, 900); win.setColor('#14181d')
-    hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 760); hw.setProperty('height', 900)
+    win = QQuickWindow(); win.resize(360, 900); win.setColor('#14181d')
+    hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 336); hw.setProperty('height', 900)
     win.show()
     for _ in range(40): app.processEvents()
     win.grabWindow().save(shot)

@@ -4,8 +4,11 @@ import QtQuick.Controls
 SideSheet {
     id: hardwarePopup
     objectName: "hardwarePopup"
-    fitHeight: hardwareContent.item ? hardwareContent.item.fitHeight + 34 : 0
+    designed: true
+    sheetWidth: 360
+    fitHeight: hardwareContent.item ? hardwareContent.item.fitHeight + 26 : 0
     onAboutToShow: hardwareContent.active = true
+    onClosed: hardwareContent.active = false
     contentItem: Loader {
         id: hardwareContent
         objectName: "hardwareContent"
@@ -14,7 +17,6 @@ SideSheet {
         sourceComponent: Component {
             HardwarePanel {
                 anchors.fill: parent
-                anchors.margins: 16
                 video: videoRuntime.diagnostics
                 decoder: player.decoder
                 telemetry: telemetryRuntime.fields

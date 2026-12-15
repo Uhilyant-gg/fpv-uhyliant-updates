@@ -19,8 +19,10 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 line = [o for o in hw.findChildren(QObject) if o.objectName() == 'hardwarePc'][0]
-assert line.property('title') == 'ПК', line.property('title')
-assert line.property('value') == os.environ['PC_TEXT'], line.property('value')
+assert line.property('name') == 'ПК', line.property('name')
+want = ('не засне' if os.environ['PC_LEVEL'] == 'ok' else 'може заснути') + ' · запис вимк.'
+assert line.property('value') == want, line.property('value')
+assert line.property('dots') is not None
 check = [o for o in hw.findChildren(QObject) if o.property('reasons') is not None and o.property('pc') is not None][0]
 pc = check.property('pc').toVariant() if hasattr(check.property('pc'), 'toVariant') else check.property('pc')
 assert pc['level'] == os.environ['PC_EXPECT'], pc

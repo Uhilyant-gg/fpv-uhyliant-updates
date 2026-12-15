@@ -25,6 +25,23 @@ TEMP_HOT_C = 90.0  # HardwareCheck: from 90 °C the camera may slow down or rest
 TEMP_MIN_RISE = 0.5  # °C a minute: slower is no trend
 CELL_LOW_V = 3.3  # HardwareCheck: below 3.3 V a cell is red
 CELL_MIN_FALL = 0.02  # V a minute
+HISTORY_S = 900  # the charts of the window: the last 15 minutes
+HISTORY_STEP_S = 5  # a chart point = this many seconds (180 points)
+
+
+def bucketed(samples, step=HISTORY_STEP_S, total=None, digits=2):
+    """Once-a-second samples (None = not known) folded into points of `step` seconds, the newest last (it may be
+    partial); `total` = how many samples were ever taken, so a point always covers the same seconds (no shimmer)."""
+    samples = list(samples)
+    n = len(samples)
+    total = n if total is None else total
+    out, a = [], 0
+    while a < n:
+        b = min(n, a + step - (total - n + a) % step)
+        part = [v for v in samples[a:b] if v is not None]
+        out.append(round(sum(part) / len(part), digits) if part else None)
+        a = b
+    return out
 
 
 def _number(value):
@@ -147,12 +164,22 @@ class HardwareTrends(QObject):
     """1 sample a second of the camera's temperature and the cell voltage; ``changed`` at most once a second."""
 
     changed = Signal()
+    historyChanged = Signal()
 
     def __init__(self, camera_temp=lambda: None, telemetry=lambda: {}, clock=time.monotonic, timer=True):
         super().__init__()
         self._camera_temp, self._telemetry, self._clock = camera_temp, telemetry, clock
         self.temp, self.cell = Trend(), Trend()
         self._warnings = {"temp": "", "cell": ""}
+        # The charts: every second's reading (None = unknown) of the last 15 minutes; folded into 5-s points in Python,
+        # never hundreds of numbers pushed to QML each second (historyChanged: when a point is complete).
+        self._hist = {
+            "temp": deque(maxlen=HISTORY_S),
+            "cell": deque(maxlen=HISTORY_S),
+            "volts": deque(maxlen=HISTORY_S),
+        }
+        self._hist_total = 0
+        self._hist_cache = None
         self._timer = QTimer(self)
         self._timer.setInterval(SAMPLE_MS)
         self._timer.timeout.connect(self.sample)
@@ -174,7 +201,21 @@ class HardwareTrends(QObject):
         else:
             self.cell.add(now, cell)
         self._warnings = {"temp": temp_warning(self.temp), "cell": cell_warning(self.cell)}
+        self._hist["temp"].append(temp)
+        self._hist["cell"].append(cell)
+        self._hist["volts"].append(self._pack_volts())
+        self._hist_total += 1
+        self._hist_cache = None
         self.changed.emit()
+        if self._hist_total % HISTORY_STEP_S == 0:
+            self.historyChanged.emit()
+
+    def _pack_volts(self):
+        t = dict(self._telemetry() or {})
+        if t.get("connected") is not True or t.get("health") == "stale":
+            return None
+        volts = _number(t.get("batteryVoltage"))
+        return volts if volts is not None and volts > 0 else None
 
     @Property("QVariantList", notify=changed)
     def tempPoints(self):
@@ -196,3 +237,40 @@ class HardwareTrends(QObject):
     def warning(self):
         """The first early warning (the battery first: it decides the flight)."""
         return self._warnings["cell"] or self._warnings["temp"]
+
+    @Property("QVariantMap", notify=historyChanged)
+    def history(self):
+        """{temp: [°C|None], cell: [V|None], step, span} of the last 15 minutes, a point per 5 s (the chart's data)."""
+        if self._hist_cache is None:
+            self._hist_cache = {
+                "temp": bucketed(self._hist["temp"], HISTORY_STEP_S, self._hist_total, 1),
+                "cell": bucketed(self._hist["cell"], HISTORY_STEP_S, self._hist_total, 3),
+                "step": HISTORY_STEP_S,
+                "span": HISTORY_S,
+            }
+        return self._hist_cache
+
+    def _arrow(self, trend, min_rate):
+        fit = trend.slope()
+        if fit is None:
+            return ""
+        per_min = fit[1]
+        if abs(per_min) < min_rate:
+            return ""
+        return "↑" if per_min > 0 else "↓"
+
+    @Property(str, notify=changed)
+    def tempArrow(self):
+        """«↑» while the chip heats up steadily, «↓» while it cools, '' otherwise."""
+        return self._arrow(self.temp, TEMP_MIN_RISE)
+
+    @Property(str, notify=changed)
+    def cellArrow(self):
+        """«↓» while the cell voltage falls steadily (the battery empties), «↑» while it rises, '' otherwise."""
+        return self._arrow(self.cell, CELL_MIN_FALL)
+
+    @Property(float, notify=changed)
+    def cellNow(self):
+        """The cell voltage now (V), 0 when unknown."""
+        points = self.cell.points
+        return float(points[-1]) if points else 0.0

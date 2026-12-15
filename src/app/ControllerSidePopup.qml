@@ -4,6 +4,9 @@ import QtQuick.Controls
 SideSheet {
     id: controllerSidePopup
     objectName: "controllerSidePopup"
+    designed: true
+    sheetWidth: 360
+    fitHeight: controllerSideContent.item ? controllerSideContent.item.fitHeight + 26 : 0
     onAboutToShow: controllerSideContent.active = true
     onClosed: controllerSideContent.active = false
     contentItem: Loader {
@@ -14,7 +17,6 @@ SideSheet {
         sourceComponent: Component {
             ControllerPanel {
                 anchors.fill: parent
-                anchors.margins: 16
                 onCloseRequested: controllerSidePopup.close()
                 onInstructionsRequested: {
                     controllerSidePopup.close();

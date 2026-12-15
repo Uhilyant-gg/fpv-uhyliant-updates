@@ -2,17 +2,17 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The Starlink window's buttons (owner 2026-12-11: M11 reboot, M12 router reboot, M15, M18, M20–M24). Which dish
-// gets a command is always written; EVERY command asks first and says what happens and for how long, plus
-// «ДРОН У ПОВІТРІ!» while the drone is or may be armed (starlink_control.py). Never blocked in flight (owner 2026-12-15).
-// mode «main»: the folded «Керування антеною» block (dangerous ones red, last); «target»: the big «Дрон / ПК» switch
-// (only with two dishes); «sky»: just «Скинути мапу неба», placed by the map.
+// The Starlink window's buttons (owner 2026-12-11: M11 reboot, M12 router reboot, M15, M18, M20–M24), as the approved
+// design's card «Керування антеною» (docs/design/windows-concept/3-starlink-full.html): which dish gets a command is
+// always written; EVERY command asks first and says what happens and for how long, plus «ДРОН У ПОВІТРІ!» while the
+// drone is or may be armed (starlink_control.py). Never blocked in flight (owner 2026-12-15).
+// mode «main»: the card (the target «Дрон / ПК» when there are two dishes, the buttons, the answers); «sky»: just the
+// button «Скинути мапу», placed by the sky map.
 Rectangle {
  id: root
  Theme { id: theme }
  objectName: "starlinkControls-" + mode
  property string mode: "main"
- property bool open: false
  readonly property var ctl: typeof starlinkDish !== "undefined" && starlinkDish && starlinkDish.control ? starlinkDish.control : null
  readonly property var targets: ctl ? (ctl.targets || []) : []
  readonly property var t: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? (telemetryRuntime.fields || ({})) : ({})
@@ -20,14 +20,24 @@ Rectangle {
  readonly property bool armedKnown: fresh && t.armed === true
  // As «Вийти» asks (Main.qml mayBeArmed): known armed, or the flight controller was seen and its data are gone.
  readonly property bool mayBeArmed: fresh ? t.armed !== false : (typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true)
- visible: mode === "target" ? targets.length > 1 : targets.length > 0
- Layout.fillWidth: true
+ visible: targets.length > 0
+ Layout.fillWidth: mode === "main"
+ Layout.fillHeight: mode === "main"
+ Layout.preferredWidth: mode === "main" ? 10 : -1
  readonly property bool framed: mode === "main"
- implicitHeight: column.implicitHeight + (framed ? 20 : 0)
- radius: theme.radius
- color: framed ? theme.surface2 : "transparent"
- border.color: framed ? theme.line : "transparent"
- function shows(key) { return mode === "sky" ? key === "skyMap" : (mode === "main" && open && key !== "skyMap") }
+ implicitWidth: mode === "sky" ? skyRow.implicitWidth : 10
+ implicitHeight: mode === "sky" ? skyRow.implicitHeight : column.implicitHeight + 16
+ radius: 10
+ color: "transparent"
+ border.width: framed ? 1 : 0
+ border.color: theme.winBorder
+ // Short words for the buttons and their answers.
+ readonly property var shortTitle: ({reboot: "Перезавантажити", rf: "Тиша в ефірі", gps: "Ігнорувати GPS", deferral: "Відкладати оновлення",
+                                     snow: "Танення снігу", speed: "Тест швидкості (≈30 с)", ping: "Пінг з роутера", routerReboot: "Перезавантажити роутер"})
+ function label(a) { return root.shortTitle[a.key] || a.title }
+ // «Сон вимк.»: a switch is a button that says its state; a click only asks, the dish's answer moves it.
+ function buttonText(a) { return a.kind === "toggle" ? root.label(a) + (a.value === true ? " увімк." : " вимк.") : root.label(a) }
+ readonly property string droneState: armedKnown ? "у повітрі · обережно" : (mayBeArmed ? "може бути в повітрі" : "на землі · можна")
 
  function ask(key, value) {
   var q = ctl.question(key, value)
@@ -36,134 +46,139 @@ Rectangle {
   confirm.open()
  }
 
- ColumnLayout {
-  id: column
-  anchors.fill: parent
-  anchors.margins: root.framed ? 10 : 0
-  spacing: 6
-  // The big «Дрон / ПК» switch: which dish the commands go to (never a guess).
-  ColumnLayout {
-   visible: root.mode === "target"
-   Layout.fillWidth: true
-   spacing: 4
-   RowLayout {
-    Layout.fillWidth: true
-    spacing: 8
-    Repeater {
-     model: root.mode === "target" ? root.targets : []
-     Button {
-      required property var modelData
-      objectName: "starlinkTarget-" + modelData.side
-      text: modelData.side === "drone" ? "Дрон" : "ПК"
-      font.pixelSize: 16; font.bold: true
-      checkable: true
-      checked: root.ctl && root.ctl.target === modelData.side
-      highlighted: checked
-      Layout.fillWidth: true
-      Layout.preferredHeight: 44
-      onClicked: root.ctl.setTarget(modelData.side)
-     }
-    }
-   }
-   Text {
-    objectName: "starlinkTargetCaption"
-    text: "Команди йдуть на: " + (root.ctl ? root.ctl.targetText : "")
-    color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
-   }
-  }
-  // The block is folded: the dangerous buttons are not under the thumb by accident.
-  Text {
-   visible: root.mode === "main"
-   objectName: "starlinkControlsToggle"
-   text: (root.open ? "▾ " : "▸ ") + "Керування антеною"
-   color: root.open ? theme.text : theme.accent; font.pixelSize: 15; font.bold: true
-   TapHandler { onTapped: root.open = !root.open }
-   HoverHandler { cursorShape: Qt.PointingHandCursor }
-  }
-  Text {
-   objectName: "starlinkControlTarget"
-   visible: root.mode === "main" && root.open
-   text: "Команди йдуть на: " + (root.ctl ? root.ctl.targetText : "")
-   color: theme.textDim; font.pixelSize: 13
-  }
+ // «Скинути мапу» stands by the map itself.
+ Row {
+  id: skyRow
+  visible: root.mode === "sky"
   Repeater {
-   model: root.ctl ? root.ctl.actions : []
-   ColumnLayout {
-    id: row
+   model: root.mode === "sky" && root.ctl ? root.ctl.actions.filter(function (a) { return a.key === "skyMap" }) : []
+   Item {
+    id: skyItem
     required property var modelData
     objectName: "starlinkAction-" + modelData.key
-    visible: root.shows(modelData.key)
-    Layout.fillWidth: true
-    spacing: 6
-    // The dangerous ones come last, under their own red heading.
-    Text {
-     visible: row.modelData.key === "reboot"
-     text: "Небезпечні дії: зв’язок може зникнути"
-     color: theme.bad; font.pixelSize: 13; font.bold: true
-     Layout.topMargin: 10
+    implicitWidth: skyButton.implicitWidth; implicitHeight: skyButton.implicitHeight
+    WindowButton {
+     id: skyButton
+     objectName: "starlinkActionButton-" + skyItem.modelData.key
+     text: "Скинути мапу"
+     hint: skyItem.modelData.hint || ""
+     enabled: !skyItem.modelData.busy && !skyItem.modelData.locked
+     onClicked: root.ask(skyItem.modelData.key, null)
     }
-    RowLayout {
-     Layout.fillWidth: true
-     spacing: 10
-     ColumnLayout {
-      Layout.fillWidth: true
-      Layout.preferredWidth: 100  // the words wrap; the button keeps its room
-      spacing: 1
-      Text {
-       text: row.modelData.title + (row.modelData.state ? ": " + row.modelData.state : "")
-       color: row.modelData.locked ? theme.textDim : (row.modelData.danger ? theme.bad : theme.text); font.pixelSize: 13; font.bold: true
-       wrapMode: Text.Wrap; Layout.fillWidth: true
-      }
-      Text {
-       objectName: "starlinkActionNote-" + row.modelData.key
-       readonly property string note: row.modelData.busy ? (row.modelData.key === "speed" ? "Іде тест… (≈30 с)" : "Надсилаю…")
-                                      : (row.modelData.result || row.modelData.reason || row.modelData.hint)
-       visible: note !== ""
-       text: note
-       color: row.modelData.busy ? theme.textDim : (row.modelData.result ? (row.modelData.ok ? theme.ok : theme.bad) : theme.textDim)
-       font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
-      }
-     }
-     Button {
-      id: actionButton
+   }
+  }
+ }
+
+ ColumnLayout {
+  id: column
+  visible: root.mode === "main"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  anchors.leftMargin: 10; anchors.rightMargin: 10; anchors.topMargin: 8
+  spacing: 4
+  RowLayout {
+   Layout.fillWidth: true
+   spacing: 6
+   Icon { name: "settings"; size: 15; color: theme.winText2 }
+   Text { text: "Керування антеною"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
+  }
+  KeyValueGrid {
+   rows: [{k: "Команди йдуть на", v: root.ctl ? root.ctl.targetText : "", obj: "starlinkTargetCaption"},
+          {k: "Дрон", v: root.droneState, obj: "starlinkControlTarget", level: root.armedKnown ? "bad" : (root.mayBeArmed ? "warn" : "")}]
+  }
+  // The big «Дрон / ПК» switch (only with two dishes): which dish the commands go to (never a guess).
+  Flow {
+   visible: root.targets.length > 1
+   Layout.fillWidth: true
+   spacing: 6
+   Repeater {
+    model: root.targets.length > 1 ? root.targets : []
+    WindowButton {
+     required property var modelData
+     objectName: "starlinkTarget-" + modelData.side
+     readonly property bool checked: root.ctl && root.ctl.target === modelData.side
+     text: modelData.side === "drone" ? "Дрон" : "ПК"
+     primary: checked
+     onClicked: root.ctl.setTarget(modelData.side)
+    }
+   }
+  }
+  Flow {
+   Layout.fillWidth: true
+   Layout.topMargin: 2
+   spacing: 6
+   Repeater {
+    model: root.mode === "main" && root.ctl ? root.ctl.actions.filter(function (a) { return a.key !== "skyMap" }) : []
+    Row {
+     id: row
+     required property var modelData
+     objectName: "starlinkAction-" + modelData.key
+     spacing: 4
+     readonly property bool free: !modelData.busy && !modelData.locked
+     WindowButton {
       objectName: "starlinkActionButton-" + row.modelData.key
       visible: row.modelData.kind === "button"
-      enabled: !row.modelData.busy && !row.modelData.locked
-      text: row.modelData.button || ""
-      Layout.preferredHeight: theme.target
+      enabled: row.free
+      text: root.label(row.modelData)
+      danger: row.modelData.danger === true
+      hint: row.modelData.hint || ""
       onClicked: root.ask(row.modelData.key, null)
-      contentItem: Text { text: actionButton.text; font: actionButton.font; color: row.modelData.danger ? "white" : theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; opacity: actionButton.enabled ? 1 : 0.5 }
-      background: Rectangle {
-       radius: 7
-       color: row.modelData.danger ? theme.bad : actionButton.palette.button
-       border.color: row.modelData.danger ? theme.bad : theme.line
-       opacity: actionButton.enabled ? 1 : 0.5
-      }
      }
-     Switch {
+     WindowButton {
       objectName: "starlinkActionSwitch-" + row.modelData.key
       visible: row.modelData.kind === "toggle"
-      enabled: !row.modelData.busy && !row.modelData.locked
-      checked: row.modelData.value === true
-      // The switch shows what the dish says: a click only asks; the dish's answer moves it.
-      onToggled: { var want = checked; checked = Qt.binding(function () { return row.modelData.value === true }); root.ask(row.modelData.key, want) }
+      enabled: row.free
+      text: root.buttonText(row.modelData)
+      danger: row.modelData.danger === true
+      hint: row.modelData.hint || ""
+      readonly property bool on: row.modelData.value === true
+      onClicked: root.ask(row.modelData.key, !on)
      }
-     Row {
+     Text {
       visible: row.modelData.kind === "choice"
-      spacing: 4
-      Repeater {
-       model: row.modelData.kind === "choice" ? row.modelData.choices : []
-       Button {
-        required property var modelData
-        text: modelData.text
-        enabled: !row.modelData.busy && !row.modelData.locked
-        highlighted: row.modelData.value === modelData.value
-        onClicked: if (row.modelData.value !== modelData.value) root.ask(row.modelData.key, modelData.value)
-       }
+      text: root.label(row.modelData) + ":"
+      color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+      height: 22; verticalAlignment: Text.AlignVCenter
+     }
+     Repeater {
+      model: row.modelData.kind === "choice" ? row.modelData.choices : []
+      WindowButton {
+       required property var modelData
+       objectName: "starlinkActionChoice-" + row.modelData.key + "-" + modelData.value
+       enabled: row.free
+       text: modelData.text
+       primary: row.modelData.value === modelData.value
+       onClicked: if (row.modelData.value !== modelData.value) root.ask(row.modelData.key, modelData.value)
       }
      }
     }
    }
+  }
+  // What a command answered, or why the dish does not take it.
+  Repeater {
+   model: root.mode === "main" && root.ctl ? root.ctl.actions.filter(function (a) { return a.key !== "skyMap" }) : []
+   RowLayout {
+    id: noteRow
+    required property var modelData
+    readonly property string note: modelData.busy ? (modelData.key === "speed" ? "Іде тест… (≈30 с)" : "Надсилаю…") : (modelData.result || modelData.reason || "")
+    visible: note !== ""
+    Layout.fillWidth: true
+    spacing: 4
+    Text { text: root.label(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+    Text {
+     objectName: "starlinkActionNote-" + noteRow.modelData.key
+     text: noteRow.note
+     color: noteRow.modelData.busy ? theme.winText2 : (noteRow.modelData.result ? (noteRow.modelData.ok ? theme.winOkText : theme.winBadText) : theme.winText2)
+     font.family: theme.font; font.pixelSize: 11
+     wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
+  Text {
+   objectName: "starlinkControlsAir"
+   text: "У повітрі команди — лише після підтвердження"
+   color: root.mayBeArmed ? theme.winWarnText : theme.winText2
+   font.family: theme.font; font.pixelSize: 11
+   wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }
 

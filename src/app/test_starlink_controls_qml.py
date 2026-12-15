@@ -48,9 +48,8 @@ ApplicationWindow {
  palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
  palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
  palette.highlight: theme.accent; palette.highlightedText: theme.onAccent
- StarlinkControls { mode: "target"; x: 12; y: 12; width: 610 }
- StarlinkControls { id: main; x: 12; y: 90; width: 610 }
- StarlinkControls { id: sky; mode: "sky"; x: 12; y: 700; width: 610 }
+ StarlinkControls { id: main; x: 12; y: 12; width: 610 }
+ StarlinkControls { id: sky; mode: "sky"; x: 12; y: 700 }
 }
 '''
 component = QQmlComponent(engine)
@@ -81,16 +80,15 @@ def visible(name):
 
 
 assert item.isVisible()
-# Folded at the bottom: nothing dangerous shows until «Керування антеною» is opened; the reset button is by the map.
-assert not visible("starlinkAction-reboot"), "folded"
+# The card shows its buttons at once (approved design 2026-12-15); the reset button is by the map, not among them.
+assert visible("starlinkAction-reboot"), "the card is not folded any more"
 sky_node = find("starlinkAction-skyMap", find("starlinkControls-sky"))
 assert sky_node is not None and sky_node.isVisible(), "«Скинути мапу неба» by the map"
-assert not find("starlinkAction-skyMap", item).isVisible(), "not among the commands"
-item.setProperty("open", True)
-for _ in range(5): app.processEvents()
+assert find("starlinkAction-skyMap", item) is None, "not among the commands"
 assert visible("starlinkAction-reboot")
 assert visible("starlinkAction-deferral") and visible("starlinkAction-rf") and visible("starlinkAction-gps")
-assert find("starlinkTargetCaption").property("text") == "Команди йдуть на: антена на дроні"
+assert find("starlinkTargetCaption").property("text") == "антена на дроні"
+assert find("starlinkControlTarget").property("text") == "у повітрі · обережно", "armed: the card says so"
 assert visible("starlinkTarget-drone") and visible("starlinkTarget-ground"), "two dishes: the pilot picks"
 assert find("starlinkTarget-drone").property("checked") is True
 assert find("starlinkActionNote-deferral").property("text").startswith("Антена не дає це змінити"), "learnt by itself"

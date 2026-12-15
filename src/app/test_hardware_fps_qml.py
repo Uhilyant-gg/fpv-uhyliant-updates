@@ -20,15 +20,27 @@ check = load('HardwareCheck.qml', video={'streamId': 's1', 'state': 'playing'}, 
 cam = check.property('camera')
 cam = cam.toVariant() if hasattr(cam, 'toVariant') else cam
 assert cam['level'] == 'warn' and cam['reason'] == note and cam['brief'] == 'камера: 5 к/с замість 30', cam
-line = hw.findChild(QObject, 'hardwareCamera')
-assert line is not None and line.property('value') == note, line.property('value')
-assert line.property('detail').startswith('H.265 · 1280×720'), line.property('detail')
+def find(name):
+    stack = [hw]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == name:
+            keep.append(it)
+            return it
+        stack += list(it.childItems())
+line = find('hardwareCamera')
+# The row says it in a few words (the figures stay in the unfolded «Відео»); the whole reason is the unfolded line.
+assert line is not None and line.property('value') == '2.6.11.25 · камера: 5 к/с замість 30', line.property('value')
+assert line.property('level') == 'warn'
+hw.setProperty('cameraOpen', True); app.processEvents()
+video_row = find('hardwareCameraVideo')
+assert video_row.property('text').startswith(note + ' · H.265 · 1280×720'), video_row.property('text')
 import os
 shot = os.environ.get('UH_SHOT')
 if shot:
     from PySide6.QtQuick import QQuickWindow
-    win = QQuickWindow(); win.resize(760, 700); win.setColor('#14181d')
-    hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 760); hw.setProperty('height', 700)
+    win = QQuickWindow(); win.resize(360, 900); win.setColor('#14181d')
+    hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 336); hw.setProperty('height', 900)
     win.show()
     for _ in range(40): app.processEvents()
     win.grabWindow().save(shot)
@@ -36,7 +48,7 @@ vpf._v.update(fpsNote='', fpsBrief=''); vpf.changed.emit(); app.processEvents()
 cam = check.property('camera')
 cam = cam.toVariant() if hasattr(cam, 'toVariant') else cam
 assert cam['level'] == 'ok', cam
-assert line.property('value').startswith('H.265'), line.property('value')
+assert line.property('value') == '2.6.11.25 · 30 к/с', line.property('value')
 print('ok')
 """
 
