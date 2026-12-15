@@ -459,6 +459,11 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     t.check("USB повернули: зону знову показує камера", zone.mode == "camera", ask())
     t.admin.cmd("usb вимк")
     zone.clearTarget()
+    # The camera's window goes RELEASE_HOLD_S after a release, not at once (the drone, 2.1.25: rebuilt 8 times in 20 s by
+    # the capture switch, the camera froze): here the off timer's moment, then what it does.
+    t.check("ціль прибрано: вікно камери ще стоїть мить (не перебудовується)", zone._off_timer.isActive(), ask())
+    time.sleep(max(0, zone._off_timer.remainingTime()) / 1000)
+    zone._close_window()
     st = ask()
     t.check("ціль прибрано (Esc / правий клік на вікні): вікно закрилось", st.get("active") is False, st)
     zone.setEnabled(False)
@@ -558,6 +563,7 @@ def zone_follow(t, host, devices, connections, agent, fast, seconds=3.0, fps=30)
     time.sleep(0.3)
     QCoreApplication.processEvents()
     zone.clearTarget()
+    zone._close_window()  # the off timer at once: the measurement is over
     log = [a for a in (t.admin.state().get("zoneLog") or []) if started <= a[0] <= started + seconds + 0.3]
     got = sorted((a[0], bridge.sent[a[2]]) for a in log if a[2] in bridge.sent)  # (arrived, its frame's time)
     lags = sorted(arrived - frame for arrived, frame in got)
