@@ -51,7 +51,7 @@ Popup {
  // possible here), "checking". Only shown: the station never switches the video to another way by itself.
  function linkMark(kind) {
   var link = links[kind] || {}
-  if (link.ok || (kind === "static" && link.level === "ok")) return "ok"
+  if (link.ok) return "ok"
   if (link.state === "checking") return "checking"
   if (link.state === "unsupported" || link.blocked === true || (kind === "starlink" && !link.address)) return "off"
   if (link.state === "unconfigured") return canChoose(kind) ? "unknown" : "off"
@@ -293,7 +293,7 @@ Popup {
      objectName: "cameraLink-" + modelData
      readonly property var link: root.links[modelData] || ({})
      text: root.linkLine(modelData)
-     color: link.ok || (modelData === "static" && link.level === "ok") ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
+     color: link.ok ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
      font.pixelSize: 13
      wrapMode: Text.WordWrap
      Layout.fillWidth: true
