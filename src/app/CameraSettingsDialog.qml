@@ -38,6 +38,22 @@ Popup {
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
+ readonly property var numbers: ours && agentKnown ? (cameraAgent.report, cameraAgent.numbersFor(deviceId, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ({})
+ readonly property bool numbersKnown: numbers.tempC !== null && numbers.tempC !== undefined || numbers.cpu !== null && numbers.cpu !== undefined || !!numbers.uptimeText
+ readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
+ readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
+ // The network the video goes through now: the chosen one that answers.
+ readonly property string videoKind: links.chosen && (links[links.chosen] || {}).ok ? links.chosen : ""
+ readonly property string verdictText: {
+  var parts = ["На зв’язку"]
+  if (videoKind) parts.push("відео через " + kindName(videoKind))
+  else if (links.chosen) parts.push("вибрана мережа не працює")
+  if (numbers.fps) parts.push(numbers.fps + " к/с")
+  return parts.join(" · ")
+ }
+ readonly property color verdictColor: !videoKind ? theme.warn : ((numbers.heatLevel || 0) >= 2 ? theme.caution : ((numbers.heatLevel || 0) === 1 ? theme.warn : theme.ok))
+ readonly property bool anyOk: { for (var k in links) if (links[k] && links[k].ok) return true; return false }
+ function kindName(kind) { return ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind] || kind }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
@@ -63,25 +79,36 @@ Popup {
   if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }
- function linkLine(kind) {
+ // The short word of a network's row; the reason and the advice are in the hint (linkTip).
+ function linkWord(kind) {
   var link = links[kind] || {}
-  var name = ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind]
-  // Plain words only (owner 2026-12-12: a raw «2a0d:…» meant nothing): the address is in the hover hint (linkTip).
-  if (kind === "static") {
-   // station_reach: the router's port, the camera's test packet, or why it cannot work on this network.
-   if (link.ok) return name + ": працює ✓" + (link.detail ? " · " + link.detail : "")
-   if (link.blocked) return name + ": ✗ " + (link.text || link.reason)
-   if (link.state === "unconfigured" && !link.text) return name + ": станція визначить адресу ПК, коли виберете"
-   return name + ": " + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
-  }
-  if (link.ok) return name + ": працює ✓"
-  if (link.state === "checking") return name + ": перевіряю…"
-  if (kind === "starlink" && !link.address) return name + ": немає (" + (link.reason || "у камери немає IPv6") + ")"
-  return name + ": ✗ " + (link.reason || "не відповідає")
+  var chosen = links.chosen === kind
+  if (link.ok) return chosen ? "відео йде тут" : "працює"
+  if (link.state === "checking") return "перевіряю…"
+  if (kind === "starlink" && !link.address) return "немає"
+  if (link.blocked) return link.short || "не підходить"
+  if (link.state === "unconfigured") return kind === "static" ? "станція визначить сама" : (canChoose(kind) ? "можна ввімкнути" : "не налаштовано")
+  return chosen ? "вибрано, не працює" : "не працює"
+ }
+ // Green = works; amber = the chosen one does not work; grey = not working but not needed; red only when none works.
+ function linkTone(kind) {
+  var link = links[kind] || {}
+  if (link.ok) return theme.ok
+  if (link.state === "checking") return theme.unknown
+  if (!anyOk && link.state !== "unconfigured" && link.state !== "unsupported" && !link.blocked && !(kind === "starlink" && !link.address)) return theme.bad
+  if (links.chosen === kind && anyOk) return theme.warn
+  return theme.unknown
  }
  function linkTip(kind) {
-  var a = (links[kind] || {}).address || ""
-  return a ? (kind === "static" ? "Біла адреса ПК і порт: " : "Адреса камери: ") + a : ""
+  var link = links[kind] || {}
+  var lines = []
+  var why = link.text || link.reason
+  if (why) lines.push(link.ok ? "" : (kind === "starlink" && !link.address ? "" : "Зараз не працює: ") + why)
+  if (kind === "static" && link.detail) lines.push(link.detail)
+  if (!why) lines.push(kind === "static" ? "Камера шле відео на білу адресу цього ПК; порт на роутері станція відкриває сама." : "Відео піде цим шляхом. Станція сама не перемикає тип.")
+  var a = link.address || ""
+  if (a) lines.push((kind === "static" ? "Біла адреса ПК і порт: " : "Адреса камери: ") + a)
+  return lines.filter(function(x) { return x !== "" }).join("\n")
  }
  property color fg: theme.text
  property color sub: theme.textDim
@@ -100,7 +127,7 @@ Popup {
  function show(device, focusKind) {
   deviceId = device.id
   camera = device
-  nameField.text = device.name
+  nameField.text = device.name || ""
   error = ""
   confirmReboot = false
   confirmDelete = false
@@ -158,35 +185,81 @@ Popup {
    Layout.fillWidth: true
   }
 
-  // One line: on link, chip temperature, CPU, uptime, bitrate + frames (the agent's status; «—» when unknown).
+  // Verdict (2.1.26): «На зв’язку · відео через <мережа> · 10 к/с», coloured by level; the numbers are the row below.
   Text {
    objectName: "cameraHealth"
-   visible: root.ours && root.online && text !== ""
-   text: root.healthText
-   color: root.fg
-   font.pixelSize: 13
+   visible: root.ours && root.online
+   text: root.verdictText
+   color: root.verdictColor
+   font.pixelSize: 16
    font.bold: true
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
+   HoverHint { text: root.links.videoWhere ? "Камера шле відео на " + root.links.videoWhere : ""; delay: 600 }
   }
   readonly property var facts: connectionsRuntime.cameraFacts[root.deviceId] || ({})
+  // Chip °C (amber when the camera eases the video for heat), CPU %, free flash, uptime; «—» when unknown.
+  RowLayout {
+   objectName: "cameraNumbers"
+   visible: root.ours && root.online
+   Layout.fillWidth: true
+   spacing: 8
+   Repeater {
+    model: [
+     {key: "temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? Math.round(root.numbers.tempC) + " °C" : "—", level: root.numbers.heatLevel || 0},
+     {key: "cpu", label: "Процесор", value: root.numbers.cpu !== null && root.numbers.cpu !== undefined ? root.numbers.cpu + " %" : "—", level: 0},
+     {key: "flash", label: "Флеш вільно", value: settingsColumn.facts.freeMb ? String(settingsColumn.facts.freeMb).replace(".", ",") + " МБ" : "—", level: 0},
+     {key: "uptime", label: "Працює", value: root.numbers.uptimeText || "—", level: 0}
+    ]
+    Rectangle {
+     id: tile
+     required property var modelData
+     objectName: "cameraNumber-" + modelData.key
+     Layout.fillWidth: true
+     Layout.preferredWidth: 1
+     implicitHeight: 52
+     radius: 8
+     color: modelData.level >= 2 ? theme.badTint : (modelData.level === 1 ? theme.warnTint : theme.surface2)
+     border.width: 1
+     border.color: modelData.level >= 2 ? theme.caution : (modelData.level === 1 ? theme.warn : theme.line)
+     ColumnLayout {
+      anchors.centerIn: parent
+      spacing: 0
+      Text { text: tile.modelData.label; color: root.sub; font.pixelSize: 12; Layout.alignment: Qt.AlignHCenter }
+      Text {
+       text: tile.modelData.value
+       color: tile.modelData.level >= 2 ? theme.caution : (tile.modelData.level === 1 ? theme.warn : root.fg)
+       font.pixelSize: 16; font.bold: true
+       Layout.alignment: Qt.AlignHCenter
+      }
+     }
+     HoverHint { text: tile.modelData.level > 0 ? "Чип гарячий: камера сама знижує бітрейт, відео не зупиняється." : ""; delay: 400 }
+    }
+   }
+  }
   Text {
-   objectName: "cameraFactsSummary"
-   visible: root.online && text !== ""
-   text: parent.facts.summary ? "Камера: " + parent.facts.summary : ""
+   objectName: "cameraNumbersReason"
+   visible: root.ours && root.online && !root.numbersKnown && text !== ""
+   text: root.numbers.reason || ""
    color: root.sub
-   font.pixelSize: 12
+   font.pixelSize: 13
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
-  // The camera's ID is given when it is added and never changes; the name is the pilot's choice.
+  // Name and the ID in one row: the ID is given when the camera is added and never changes.
   RowLayout {
-   visible: root.online
    Layout.fillWidth: true
-   spacing: 8
-   Text { text: "ID камери"; color: root.sub; font.pixelSize: 12 }
-   Text { objectName: "cameraCode"; text: root.camera.code || ""; color: root.fg; font.bold: true; font.pixelSize: 15; font.family: "Consolas"; font.letterSpacing: 1 }
-   Text { text: "не змінюється"; color: theme.textFaint; font.pixelSize: 11; Layout.fillWidth: true }
+   spacing: 10
+   Text { text: "Назва"; color: root.sub; font.pixelSize: 14 }
+   TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; font.pixelSize: 14; placeholderText: "Без назви" }
+   Text {
+    objectName: "cameraCode"
+    visible: (root.camera.code || "") !== ""
+    text: "ID " + (root.camera.code || "") + " · не змінюється"
+    color: root.sub
+    font.pixelSize: 13
+    HoverHint { text: "ID дається, коли камеру додають, і не змінюється. На головному екрані без назви показується ID." }
+   }
   }
   // A camera named first by another station keeps its ID (one drone = one ID); its short code may match another here.
   Text {
@@ -194,12 +267,37 @@ Popup {
    visible: root.online && text !== ""
    text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
    color: theme.caution
-   font.pixelSize: 11
+   font.pixelSize: 12
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
-  Text { text: "Назва (необов’язково)"; color: root.sub; font.pixelSize: 12 }
-  TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; placeholderText: "Без назви — на головному екрані буде ID " + (root.camera.code || "") }
+  // The firmware: «Uhiles 2.1.25» and, when a newer one is pinned, the card's compact «↑ 2.1.26» (HomePanel, #638).
+  RowLayout {
+   objectName: "cameraFirmwareRow"
+   visible: root.ours && root.online && settingsColumn.facts.firmware
+   Layout.fillWidth: true
+   spacing: 10
+   Text { text: "Прошивка"; color: root.sub; font.pixelSize: 14 }
+   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.pixelSize: 14; font.bold: true }
+   Button {
+    id: updateButton
+    objectName: "cameraUpdate"
+    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
+    readonly property bool pinned: block.state === "update"
+    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
+    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
+    visible: pinned && !updating
+    enabled: root.flyingBy === ""
+    text: version ? "↑ " + version : "↑"
+    Layout.preferredHeight: 30
+    onClicked: { var id = root.deviceId; root.close(); cameraAdd.update(id) }
+    background: Rectangle { radius: 8; color: updateButton.hovered ? theme.accentHover : theme.accent }
+    leftPadding: 9; rightPadding: 9; topPadding: 0; bottomPadding: 0
+    contentItem: Text { text: updateButton.text; color: theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    HoverHint { text: "Оновити до " + updateButton.version + ". Станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." }
+   }
+   Item { Layout.fillWidth: true }
+  }
   Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
@@ -249,69 +347,46 @@ Popup {
    visible: root.ours
    Layout.fillWidth: true
    spacing: 6
-   Text { text: "Тип підключення"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
-   RowLayout {
-    Layout.fillWidth: true
-    spacing: 6
-    Repeater {
-     model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
-     Button {
-      id: kindButton
-      required property var modelData
-      objectName: "cameraLinkChoice-" + modelData.key
-      readonly property bool chosen: root.links.chosen === modelData.key
-      readonly property string mark: root.linkMark(modelData.key)
-      readonly property color markColor: mark === "ok" ? theme.ok : (mark === "bad" ? theme.bad : theme.unknown)
-      text: modelData.label + (mark === "ok" ? " ✓" : (mark === "bad" ? " ✗" : (mark === "checking" ? " …" : "")))
-      highlighted: chosen
-      enabled: chosen || root.canChoose(modelData.key)
-      onClicked: root.choose(modelData.key)
-      Layout.fillWidth: true
-      implicitHeight: 40
-      // The chosen way: filled with the accent and a thick frame; the state's colour on the mark and the frame.
-      background: Rectangle {
-       radius: 8
-       color: kindButton.chosen ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, kindButton.hovered ? 0.42 : 0.32)
-            : (kindButton.mark === "ok" ? theme.okTint : (kindButton.mark === "bad" ? theme.badTint : (kindButton.hovered && kindButton.enabled ? theme.hover : theme.surface2)))
-       border.width: kindButton.chosen ? 2 : 1
-       border.color: kindButton.chosen ? theme.accent : (kindButton.mark === "off" || kindButton.mark === "unknown" ? theme.line : kindButton.markColor)
-      }
-      contentItem: Text {
-       text: kindButton.text
-       color: kindButton.mark === "off" && !kindButton.chosen ? theme.textFaint : (kindButton.mark === "ok" || kindButton.mark === "bad" ? kindButton.markColor : root.fg)
-       font.pixelSize: 13
-       font.bold: kindButton.chosen
-       horizontalAlignment: Text.AlignHCenter
-       verticalAlignment: Text.AlignVCenter
-       elide: Text.ElideRight
-      }
-      HoverHint { text: (root.links[modelData.key] || {}).reason ? "Зараз не працює: " + root.links[modelData.key].reason : (modelData.key === "static" ? "Камера шле відео на білу адресу цього ПК; порт на роутері станція відкриває сама. Станція сама не перемикає тип." : "Відео піде цим шляхом. Станція сама не перемикає тип.") }
-     }
-    }
-   }
-   Text { text: "Зв’язок"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
+   Text { text: "Мережі камери"; color: root.sub; font.pixelSize: 13; Layout.topMargin: 4 }
+   // The networks ONCE: a row per network, the active one says «відео йде тут»; a click chooses it. A network that does
+   // not work while another one does is grey (the reason is in the hint); red only when none works.
    Repeater {
-    model: ["local", "starlink", "static", "cloud"]
-    Text {
-     required property string modelData
-     objectName: "cameraLink-" + modelData
-     readonly property var link: root.links[modelData] || ({})
-     text: root.linkLine(modelData)
-     HoverHint { text: root.linkTip(modelData); delay: 600 }
-     color: link.ok ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
-     font.pixelSize: 13
-     wrapMode: Text.WordWrap
+    model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
+    Button {
+     id: kindButton
+     required property var modelData
+     objectName: "cameraLinkChoice-" + modelData.key
+     readonly property bool chosen: root.links.chosen === modelData.key
+     readonly property string mark: root.linkMark(modelData.key)
+     readonly property bool choosable: chosen || root.canChoose(modelData.key)
+     readonly property string word: root.linkWord(modelData.key)
+     readonly property color tone: root.linkTone(modelData.key)
+     flat: true
+     highlighted: chosen
      Layout.fillWidth: true
+     implicitHeight: 38
+     onClicked: if (choosable) root.choose(modelData.key)
+     background: Rectangle {
+      radius: 8
+      color: kindButton.chosen ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, kindButton.hovered ? 0.34 : 0.24) : (kindButton.hovered && kindButton.choosable ? theme.hover : theme.surface2)
+      border.width: kindButton.chosen ? 2 : 1
+      border.color: kindButton.chosen ? theme.accent : theme.line
+     }
+     contentItem: RowLayout {
+      spacing: 8
+      Text { text: "●"; color: kindButton.tone; font.pixelSize: 14; Layout.leftMargin: 4 }
+      Text {
+       objectName: "cameraLink-" + kindButton.modelData.key
+       text: kindButton.modelData.label + " — " + kindButton.word
+       color: kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.textFaint : (kindButton.chosen ? root.fg : kindButton.tone === theme.ok ? root.fg : root.sub)
+       font.pixelSize: 14
+       font.bold: kindButton.chosen
+       elide: Text.ElideRight
+       Layout.fillWidth: true
+      }
+     }
+     HoverHint { text: root.linkTip(modelData.key) }
     }
-   }
-   Text {
-    objectName: "cameraVideoNow"
-    text: "Відео зараз іде: " + (root.links.video || "—")
-    HoverHint { text: root.links.videoWhere ? "Камера шле відео на " + root.links.videoWhere : ""; delay: 600 }
-    color: root.fg
-    font.pixelSize: 13
-    wrapMode: Text.WordWrap
-    Layout.fillWidth: true
    }
    Text {
     objectName: "cameraFcLine"
@@ -335,13 +410,9 @@ Popup {
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
-  // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): the restart (never in flight) and «В архів» (owner 2026-12-10).
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
-  Text { text: "Обслуговування"; color: root.fg; font.pixelSize: 15; font.bold: true }
-  Text {
-   text: root.flyingBy !== "" ? "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі." : "Станція сама перевіряє, готує й налаштовує камеру й шукає польотник."
-   color: root.flyingBy !== "" ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-  }
+  // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
+  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    visible: !root.confirmReboot
    Layout.fillWidth: true

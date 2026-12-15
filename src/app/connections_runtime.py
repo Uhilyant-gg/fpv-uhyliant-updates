@@ -223,6 +223,8 @@ class ConnectionsRuntime(QObject):
             if facts:
                 result[device_id] = {
                     "summary": ci.summary(facts),
+                    "firmware": ci.firmware_name(facts),
+                    "freeMb": round(facts["freeKb"] / 1024, 1) if facts.get("freeKb") else 0,
                     "starlinkFromCamera": addresses.get("starlinkSource") == "camera",
                     "video": dict(facts.get("video") or {}),
                 }
