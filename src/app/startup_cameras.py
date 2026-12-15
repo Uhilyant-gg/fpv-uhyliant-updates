@@ -562,7 +562,6 @@ def build(rt):
         # «Показувати зону (збільшення) при захваті» and the mark's size (a click on the mark releases the target)
         camera_zone.setZoneWanted(target_look.zone)
         camera_zone.setMarkSize(target_look.sideFraction)
-        camera_zone.setCaptureOn(target_look.enabled)  # the camera's own tracker kept armed while a click may come
 
     target_look.changed.connect(_look_to_zone)
     _look_to_zone()

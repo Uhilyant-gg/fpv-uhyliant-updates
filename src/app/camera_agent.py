@@ -356,57 +356,16 @@ ZONE_UNIT = 10000  # uh_zone's coordinates: the main picture's width / height
 ZONE_VEL_MAX = 32767  # units a second (int16 on the wire; uh_zone itself takes up to 40000)
 
 
-ZONE_LOCK = 2  # type 6 flags: the camera captures the object at x, y itself (its own tracker, owner 2026-12-15)
-ZONE_ARM = 4  # … a capture may come: the camera keeps its newest frames (the click is taken on the frame the pilot saw)
-ZONE_AGE_MAX = 2000  # ms
-
-
-def build_zone_target(
-    seq: int, x: int, y: int, vx: int, vy: int, key: bytes, off: bool = False, flags: int = 0, age_ms: int = 0
-) -> bytes:
+def build_zone_target(seq: int, x: int, y: int, vx: int, vy: int, key: bytes, off: bool = False) -> bytes:
     """«Зона»'s target for the agent (type 6, owner 2026-12-10): x, y in 0..10000 of the main picture, vx, vy in units
     a second, sent with every tracked frame. Its sequence is its own (zone_seq), never the controls' one: a target that
-    overtakes a control frame on the way must not make that frame «old» on the agent. `flags` ZONE_LOCK (with `age_ms`:
-    how old the frame the pilot clicked is) / ZONE_ARM: the camera's own tracker (a 6th value, older agents take 5)."""
+    overtakes a control frame on the way must not make that frame «old» on the agent."""
     x = max(0, min(ZONE_UNIT, int(x)))
     y = max(0, min(ZONE_UNIT, int(y)))
     vx = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vx)))
     vy = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vy)))
-    bits = int(bool(off)) | (int(flags) & (ZONE_LOCK | ZONE_ARM))
-    if bits & (ZONE_LOCK | ZONE_ARM):
-        age = max(0, min(ZONE_AGE_MAX, int(age_ms)))
-        body = (
-            b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2h2H", seq & 0xFFFFFFFF, 6, x, y, vx, vy, bits, age)
-        )
-    else:
-        body = b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2hH", seq & 0xFFFFFFFF, 5, x, y, vx, vy, bits)
+    body = b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2hH", seq & 0xFFFFFFFF, 5, x, y, vx, vy, int(off))
     return body + mac(key, body)
-
-
-CAMERA_TARGET_KIND = 0x86
-_TRK_LINE = re.compile(r"^trk s=(\d) x=(\d+) y=(\d+) q=(-?\d+) n=(\d+)$")
-
-
-def parse_camera_target(data: bytes, key: bytes) -> dict | None:
-    """The camera's own tracker, one line a tracked frame through the agent (type 0x86): {"state": 0 none / 1 holds /
-    2 searches / 3 out of the frame, "x", "y" (fractions of the picture), "score" (0..1), "n"}, else None."""
-    if len(data) < FC_DATA_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != CAMERA_TARGET_KIND:
-        return None
-    _seq, length = struct.unpack_from("<IH", data, 4)
-    if len(data) != FC_DATA_HEAD + length + MAC_LEN:
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
-        return None
-    m = _TRK_LINE.match(data[FC_DATA_HEAD : FC_DATA_HEAD + length].decode("ascii", "replace").strip())
-    if not m:
-        return None
-    return {
-        "state": int(m.group(1)),
-        "x": min(int(m.group(2)), ZONE_UNIT) / ZONE_UNIT,
-        "y": min(int(m.group(3)), ZONE_UNIT) / ZONE_UNIT,
-        "score": max(-1.0, min(1.0, int(m.group(4)) / 100.0)),
-        "n": int(m.group(5)),
-    }
 
 
 def build_presets_table(seq: int, text: str, key: bytes) -> bytes:
@@ -525,7 +484,7 @@ _CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
 _FPS_LINE = re.compile(r"^uh_fps (-?\d+) (-?\d+) (-?\d+) (\d+) (\d+)$", re.M)
 FPS_REASONS = {1: "sensor-fixing", 2: "sensor-stuck", 3: "encoder"}
 # «uh_zone_fast <forwarded> <dropped as old>» (agents from 2026-12-10): the agent takes «Зона»'s target as type 6.
-_ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)( \d+)?$", re.M)
+_ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)$", re.M)
 
 
 # «uh_boot <uptime s at the first delivered frame, -1 not yet> <uptime s now>» and «uh_lat <frame interval ms×10>
@@ -719,9 +678,6 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "heat": _heat_line(metrics),
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
-        # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
-        # (type 6 lock/arm, type 0x86 back)
-        "cameraTracker": bool((m := _ZONE_LINE.search(metrics)) and m.group(3)),
         "slots": parse_slots(metrics),
         "fc": {
             "configured": bool(fc_flags & 1),
@@ -1137,7 +1093,6 @@ class ControlLoop:
 
 class CameraAgent(QObject):
     changed = Signal()
-    cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
     # The station opened again while its agent steered a drone that is ARMED (owner 2026-12-11, «А»): the flight screen
     # of that camera is opened by itself (QML: connectDevice). Its id.
     resumeFlight = Signal(str)
@@ -2524,10 +2479,6 @@ class CameraAgent(QObject):
             if piece is not None:
                 self._fc_take(*piece)
                 continue
-            target = parse_camera_target(data, self._key)
-            if target is not None:
-                self.cameraTarget.emit(target)
-                continue
             answer = parse_encoder_answer(data, self._key)
             if answer is not None:
                 self._enc_answer(answer)
@@ -2754,22 +2705,14 @@ class CameraAgent(QObject):
         """The agent at this address takes «Зона»'s target as type 6 (every frame, no answer, no queue)."""
         return self.runs_ours_at(host) and bool(self._status.get("zoneFast"))
 
-    def camera_tracker_at(self, host) -> bool:
-        """The agent at this address passes the camera's own tracker (lock / arm, its answers as type 0x86)."""
-        return self.zone_fast_at(host) and bool(self._status.get("cameraTracker"))
-
-    def rtt_ms(self):
-        """The agent's last answer time (ms), None while unknown."""
-        return self._rtt_ms
-
-    def zone_target(self, host, x, y, vx=0, vy=0, off=False, flags=0, age_ms=0) -> bool:
+    def zone_target(self, host, x, y, vx=0, vy=0, off=False) -> bool:
         """«Зона»'s target to the camera at once (GUI thread; one datagram, never waits). False = not sent: the caller
-        uses the encoder bridge then. flags ZONE_LOCK / ZONE_ARM: the camera's own tracker (camera_tracker_at)."""
+        uses the encoder bridge then."""
         if not self.zone_fast_at(host) or self._sock is None or not self._key or self._reader:
             return False
         self._zone_seq += 1
         try:
-            frame = build_zone_target(self._zone_seq, x, y, vx, vy, self._key, off, flags, age_ms)
+            frame = build_zone_target(self._zone_seq, x, y, vx, vy, self._key, off)
             self._sock.sendto(frame, (self._host, UDP_PORT))
         except (OSError, ValueError, struct.error):
             return False
