@@ -433,3 +433,31 @@ def test_target_switch_never_takes_the_fc_arm_channel(tmp_path):
     actions.learn("target")
     flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))
     assert actions.textFor("target") == "не призначено" and "ARM" in actions.message
+
+
+def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path):
+    """The drone, 2.1.25: «Призначити» saw only down → middle (988 → 1500 µs) and kept 988…1500, so the middle read as
+    «up» (release) and a capture never came. A switch takes its whole travel round the radio's centre; an old saved
+    file heals at load."""
+    from controller_actions import switch_travel
+
+    assert switch_travel("target", 988, 1500) == (988, 2012)
+    assert switch_travel("target", 1500, 2012) == (988, 2012)
+    assert switch_travel("target", -1.0, 0.0) == (-1.0, 1.0)
+    assert switch_travel("target", 0, 32767.5) == (0, 65535)
+    assert switch_travel("zoom", 1462, 2012) == (1462, 2012), "a knob keeps what it was shown"
+    (tmp_path / "a.json").write_text(
+        '{"actions": {"target": {"channel": 2, "low": 988, "high": 1500}}}', encoding="utf-8"
+    )
+    source, clock = Source(), Clock()
+    source.channels = [1500.0, 1500.0, 988.0, 1500.0]
+    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
+    steps = []
+    actions.targetStep.connect(steps.append)
+    actions.setActive(True)
+    actions.poll()
+    for value in (1500.0, 1500.0, 2012.0, 2012.0, 1500.0, 1500.0):
+        source.channels[2] = value
+        actions.poll()
+    assert steps == ["capture", "release", "capture"], steps
+    actions.setActive(False)
