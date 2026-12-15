@@ -80,6 +80,14 @@ VEL_MAX = 40000  # units a second (as the camera's limit)
 LEAD_S = 0.12  # the station sees the ground this much later than the camera's sensor (video delay): sent ahead
 ARM_S = 1.0  # the camera's tracker is armed this often while the capture is on (it keeps its frames 3 s)
 CAM_STALE_S = 1.0  # no answer of the camera's tracker this long: the station's own tracker leads again
+# The camera's window is made of hardware (VPE port 1 + an RGN overlay) and taken down at every release. The owner's
+# drone, 2.1.25 (2026-12-15): the capture switch flicked middle ↔ up made it 8 times in 20 s (plus «Авто» zooms) and the
+# camera froze whole (its hardware watchdog restarted it, 46 s without video). So the window lives at least WINDOW_MIN_S
+# after it opened and RELEASE_HOLD_S after a release (a new capture before that only moves it: a switch flicked up and
+# back never rebuilds it) and opens again no sooner than REOPEN_S after it closed: at most one rebuild in 5 s.
+WINDOW_MIN_S = 3.0
+RELEASE_HOLD_S = 1.0
+REOPEN_S = 2.0
 CAM_WAIT_S = (
     0.6  # a lock the camera did not take up in this time (plain ground, busy port): the station's tracker leads
 )
@@ -188,7 +196,13 @@ class CameraZone(QObject):
         self._cam_state = 0
         self._cam_at = -1e9  # its last answer (or the lock)
         self._cam_point: tuple[float, float, float] | None = None
+        self._win_open_at: float | None = None  # the camera's window opened (the first target after none)
+        self._win_closed_at = -1e9  # … and was last taken down (off=1)
+        self._off_tracker = False  # a release waits for WINDOW_MIN_S: the camera's tracker lets go too
         self._got.connect(self._take)
+        self._off_timer = QTimer(self)
+        self._off_timer.setSingleShot(True)
+        self._off_timer.timeout.connect(self._close_window)
         self._send_timer = QTimer(self)
         self._send_timer.setSingleShot(True)
         self._send_timer.timeout.connect(self._send_target)
@@ -409,6 +423,7 @@ class CameraZone(QObject):
                 return
             self._sent = (ux, uy, 0, 0)  # the target went with the switch: not sent again
             self._sent_at = self._clock()
+            self._window_opened()
             switched = True
         self._capture(x, y, switched)
 
@@ -425,6 +440,8 @@ class CameraZone(QObject):
         self._vel = (0.0, 0.0)
         if not switched:
             self._sent = None
+        if self._off_timer.isActive():
+            self._off_timer.stop()  # released a moment ago: the window still stands and only moves to the new target
         was = self._tracking
         self._has_target = True
         self._tell_tracking()
@@ -617,14 +634,40 @@ class CameraZone(QObject):
         released = self._cam
         self._cam = self._cam_held = False
         self._cam_state = 0
-        self._forget_on_camera(released)
+        self._off_tracker = self._off_tracker or released
+        opened = self._win_open_at
+        wait = 0.0 if opened is None else max(RELEASE_HOLD_S, WINDOW_MIN_S - (self._clock() - opened))
+        if wait > 0 and self._mode != "off":
+            self._off_timer.start(int(wait * 1000) + 1)  # closed when it stood WINDOW_MIN_S (a capture before: moved)
+        else:
+            self._close_window()
         self.changed.emit()
+
+    def _close_window(self):
+        self._off_timer.stop()
+        tracker, self._off_tracker = self._off_tracker, False
+        if self._has_target:
+            return  # captured again meanwhile
+        self._forget_on_camera(tracker)
+
+    def _window_opened(self):
+        if self._win_open_at is None:
+            self._win_open_at = self._clock()
+
+    def _reopen_wait(self) -> float:
+        """Seconds until the camera's window may be made again (0 = now, or it still stands)."""
+        if self._win_open_at is not None:
+            return 0.0
+        return max(0.0, REOPEN_S - (self._clock() - self._win_closed_at))
 
     def _forget_on_camera(self, tracker=False):
         target = self._target_camera()
         if target is None:
             return
         camera, host = target
+        if self._win_open_at is not None:
+            self._win_open_at = None
+            self._win_closed_at = self._clock()
         fast = getattr(self._agent, "zone_target", None)
         if self._mode == "off":
             if tracker and fast is not None:
@@ -824,6 +867,11 @@ class CameraZone(QObject):
     def _schedule(self):
         if not self._sends() or self._cam_live():
             return  # the camera's own tracker places its window itself
+        hold = self._reopen_wait()
+        if hold > 0:
+            if not self._send_timer.isActive():
+                self._send_timer.start(int(hold * 1000) + 1)  # the window was taken down a moment ago
+            return
         if self._send_fast():
             return
         if self._sending or self._send_timer.isActive():
@@ -858,6 +906,7 @@ class CameraZone(QObject):
             return False
         self._sent = (query["x"], query["y"], query["vx"], query["vy"])
         self._sent_at = self._clock()
+        self._window_opened()
         return True
 
     def _query_for_target(self) -> dict | None:
@@ -876,6 +925,9 @@ class CameraZone(QObject):
     def _send_target(self):
         if self._sending or not self._sends():
             return
+        if self._reopen_wait() > 0:
+            self._schedule()
+            return
         query = self._query_for_target()
         if query is None:
             return
@@ -886,6 +938,7 @@ class CameraZone(QObject):
         self._sending = True
         self._sent = (query["x"], query["y"], query["vx"], query["vy"])
         self._sent_at = self._clock()
+        self._window_opened()
         path = PATH + "?" + urllib.parse.urlencode(query)
         self._run(camera, lambda: self._agent.encoder_json(host, path), "", True)
 
@@ -962,6 +1015,12 @@ class CameraZone(QObject):
             self.changed.emit()
             return
         camera, host = target
+        if "x" in query:
+            self._window_opened()  # the zone switched on with its target in one request
+        elif query.get("enabled") == 0 or query.get("off") == 1:
+            self._off_timer.stop()
+            if self._win_open_at is not None:
+                self._win_open_at, self._win_closed_at = None, self._clock()
         self._busy = True
         self._message = ""
         self._before = self._state
