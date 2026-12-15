@@ -588,6 +588,105 @@ def test_an_older_agent_keeps_the_bridge(qapp):
     assert len(targets(agent)) == 2 and "vx=" in targets(agent)[-1]
 
 
+class Lines(QObject):
+    line = Signal(object)
+
+
+class TrackerAgent(FastAgent):
+    """An agent that passes the camera's own tracker (lock / arm out, its lines back as cameraTarget)."""
+
+    def __init__(self, **over):
+        super().__init__(**over)
+        self.sent = []
+        self._lines = Lines()
+        self.cameraTarget = self._lines.line
+
+    def camera_tracker_at(self, host):
+        return True
+
+    def rtt_ms(self):
+        return 40
+
+    def zone_target(self, host, x, y, vx=0, vy=0, off=False, flags=0, age_ms=0):
+        self.sent.append(("off",) if off else (x, y, flags, age_ms))
+        return FastAgent.zone_target(self, host, x, y, vx, vy, off)
+
+
+def camera_line(state, x, y):
+    return {"state": state, "x": x, "y": y, "score": 0.9, "n": 1}
+
+
+def test_the_camera_tracks_the_target_itself(qapp):
+    """Owner 2026-12-15: the click only says where; the camera follows the target on its own frames, the station shows
+    its box and state; the station's own tracker does not move it meanwhile."""
+    tracker = Tracker()
+    agent = TrackerAgent()
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.6)
+    lock = [s for s in agent.sent if len(s) == 4 and s[2] == camera_zone.ZONE_LOCK]
+    assert lock == [(4000, 6000, camera_zone.ZONE_LOCK, int(camera_zone.LEAD_S * 1000) + 20)], agent.sent
+    clock.t += 0.05
+    agent.cameraTarget.emit(camera_line(1, 0.45, 0.6))
+    assert zone._cam_live() and tracker.shown == (0.325, 0.475, 0.25, 0.25), "the box on the camera's place"
+    n = len(agent.datagrams)
+    tracker.move(0.9, 0.1)  # the station's own tracker drifted off: it does not lead now
+    assert tracker.shown == (0.325, 0.475, 0.25, 0.25) and len(agent.datagrams) == n, "no target sent over it"
+    assert "ціль веде камера" in zone.info
+    clock.t += 0.05
+    agent.cameraTarget.emit(camera_line(2, 0.45, 0.6))
+    assert zone.searching and not zone.outside, "«шукаю…»: lost inside the frame"
+    clock.t += 30
+    agent.cameraTarget.emit(camera_line(2, 0.45, 0.6))
+    zone._check_lost()
+    assert zone.hasTarget, "searched for as long as it takes"
+    agent.cameraTarget.emit(camera_line(3, 0.99, 0.6))
+    assert zone.outside, "«ціль за кадром»"
+    clock.t += 0.5
+    agent.cameraTarget.emit(camera_line(1, 0.97, 0.6))
+    assert not zone.searching, "back in the frame: taken up again"
+    agent.cameraTarget.emit(camera_line(3, 0.99, 0.6))
+    clock.t += 2.1
+    agent.cameraTarget.emit(camera_line(0, 0.0, 0.0))
+    assert not zone.hasTarget and agent.sent[-1] == ("off",), "out 2 s: released here as on the camera"
+
+
+def test_the_station_takes_over_when_the_camera_cannot(qapp):
+    tracker = Tracker()
+    agent = TrackerAgent()
+    zone, _, clock = make(agent, tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.6)
+    clock.t += 1
+    agent.cameraTarget.emit(camera_line(0, 0.0, 0.0))  # refused (plain ground for it)
+    assert not zone._cam
+    tracker.move(0.42, 0.6)
+    assert round(tracker.shown[0] + tracker.shown[2] / 2, 3) == 0.42, "the station's tracker leads"
+    # held by the camera, then its answers stop (the link): the station's tracker leads again
+    zone.aim(0.2, 0.3)
+    clock.t += 0.05
+    agent.cameraTarget.emit(camera_line(1, 0.21, 0.3))
+    tracker.lost = True
+    clock.t += camera_zone.CAM_STALE_S + 0.1
+    zone._arm()
+    assert not zone._cam and tracker.aimed[-1] == (0.21, 0.3), "its own starts where the camera last held it"
+    tracker.lost = False
+    tracker.move(0.25, 0.3)
+    assert round(tracker.shown[0] + tracker.shown[2] / 2, 3) == 0.25
+
+
+def test_the_camera_is_armed_only_while_the_capture_is_on(qapp):
+    agent = TrackerAgent()
+    zone, _, _ = make(agent)
+    zone.refresh()
+    zone._arm()
+    assert agent.sent[-1][2] == camera_zone.ZONE_ARM
+    n = len(agent.sent)
+    zone.setCaptureOn(False)
+    zone._arm()
+    assert len(agent.sent) == n
+
+
 def test_corner_marks_lie_on_what_the_camera_window_shows():
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)
