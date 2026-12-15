@@ -25,7 +25,11 @@ SideSheet {
                 onCloseRequested: connectionPopup.close()
                 onOpenUdpGuide: {
                     connectionPopup.close();
-                    w.openInstructions("udp");
+                    w.openInstructions("udp", 2);
+                }
+                onOpenPreflight: {
+                    connectionPopup.close();
+                    w.openInstructions("preflight");
                 }
                 onMeasureDelay: {
                     connectionPopup.close();

@@ -23,6 +23,7 @@ Item {
  signal openService()
  signal openWhatsNew()
  signal openInstructions()
+ signal openPreflight()
  signal openHotkeys()
  signal openFlightScreenSettings()
  signal openAccount()
@@ -860,6 +861,15 @@ Item {
            Accessible.name: "Налаштування камери"
            ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Налаштування камери"
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: theme.textDim } }
+          }
+          Button {
+           objectName: "cameraPreflight"
+           flat: true
+           Layout.preferredWidth: 30; Layout.preferredHeight: 32
+           onClicked: root.openPreflight()
+           Accessible.name: "Перед польотом"
+           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Перед польотом: що перевірити"
+           contentItem: Item { Text { anchors.centerIn: parent; text: "☑"; color: theme.textDim; font.pixelSize: 18 } }
           }
           PrimaryButton {
            objectName: "cameraFly"
