@@ -135,7 +135,10 @@ Item {
   objectName: "starlinkHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   Text { text: "Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-  Button { objectName: "closeStarlink"; flat: true; text: "Закрити"; Layout.preferredHeight: theme.target; onClicked: root.closeRequested() }
+  Button {
+   id: closeBtn; objectName: "closeStarlink"; flat: true; text: "Закрити"; onClicked: root.closeRequested()
+   contentItem: Text { text: closeBtn.text; color: theme.text; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  }
  }
  ScrollView {
   id: scroll
@@ -173,13 +176,13 @@ Item {
    objectName: "starlinkMinuteOutage"
    visible: root.minuteOutage !== ""
    text: root.minuteOutage
-   color: theme.warn; font.pixelSize: 13; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   Text {
    objectName: "starlinkSelfTestNote"
    visible: root.det.selfTest === "failed" && root.pathStep === 3
    text: "Антена каже, що самоперевірка не пройшла, але інтернет працює"
-   color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
 
@@ -214,6 +217,9 @@ Item {
      readonly property var points: parent.parent.q.series || []
      series: points.map(function (p) { return p.q || 0 })
      maxValue: 100
+     chartHeight: 90
+     showScale: true
+     markers: points.map(function (p) { return !!p.blocked || (p.q || 0) < 70 })
      colourAt: function (i) { var p = points[i] || ({}); return p.blocked ? theme.bad : (p.q >= 90 ? theme.ok : (p.q >= 70 ? theme.warn : theme.bad)) }
      fromLabel: "5 хв тому"
     }
@@ -221,7 +227,7 @@ Item {
      objectName: "starlinkTraffic"
      readonly property var q: parent.parent.q
      text: "Трафік антени: ↓ " + String(q.downMbps || 0).replace(".", ",") + " ↑ " + String(q.upMbps || 0).replace(".", ",") + " Мбіт/с · за 5 хв " + String(q.mb || 0).replace(".", ",") + " МБ" + (q.flightMb !== undefined ? " · за політ " + String(q.flightMb).replace(".", ",") + " МБ" : "")
-     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
    }
   }
@@ -244,8 +250,8 @@ Item {
     Text {
      objectName: "starlinkLastOutage"
      visible: starlinkDish.lastOutageCause !== ""
-     text: "Останній обрив: " + starlinkDish.lastOutageCause
-     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     text: "Останній обрив: " + starlinkDish.lastOutageCause.replace(/\s*\([^)]*\)/g, "")
+     color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     // The 4 newest only; the rest fold under «▸ Ще N» (owner, 2026-12-12).
     readonly property var all: (starlinkDish.events || []).slice(0, 12)
@@ -255,20 +261,20 @@ Item {
      RowLayout {
       required property var modelData
       Layout.fillWidth: true
-      spacing: 8
-      Text { text: modelData.time; color: theme.textDim; font.pixelSize: 12; font.features: {"tnum": 1} }
+      spacing: 10
+      Text { text: modelData.time; color: theme.text; font.pixelSize: 14; font.features: {"tnum": 1}; Layout.preferredWidth: 64 }
       Text {
-       text: (root.ground.read === true && !root.ground.same ? modelData.side + ": " : "") + modelData.text
-       color: modelData.kind === "outage" ? theme.warn : theme.text; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
+       text: (root.ground.read === true && !root.ground.same ? modelData.side + ": " : "") + String(modelData.text).replace(/\s*\([^)]*\)/g, "")
+       color: modelData.kind === "outage" ? theme.warn : theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true
       }
-      Text { text: modelData.ongoing ? "триває" : String(modelData.seconds).replace(".", ",") + " с"; color: theme.textDim; font.pixelSize: 12; font.features: {"tnum": 1} }
+      Text { text: modelData.ongoing ? "триває" : String(modelData.seconds).replace(".", ",") + " с"; color: theme.text; font.pixelSize: 14; font.features: {"tnum": 1}; Layout.preferredWidth: 60; horizontalAlignment: Text.AlignRight }
      }
     }
     Text {
      objectName: "starlinkEventsMore"
      visible: eventsColumn.all.length > 4
      text: eventsColumn.unfolded ? "▾ Згорнути" : "▸ Ще " + (eventsColumn.all.length - 4)
-     color: theme.accent; font.pixelSize: 12
+     color: theme.accent; font.pixelSize: 14
      Layout.topMargin: 4
      TapHandler { onTapped: eventsColumn.unfolded = !eventsColumn.unfolded }
      HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -304,31 +310,48 @@ Item {
     Text {
      readonly property var p: parent.parent.p
      text: "за " + (p.minutes || 0) + " хв: у середньому " + (p.avgW || 0) + " Вт, найбільше " + (p.maxW || 0) + " Вт"
-     color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
   }
 
   // The sky map from the dish itself: where it hears the satellites and where something blocks them.
+  // Folded by default (owner 2026-12-15); everything inside stays within the card at any window width.
   Rectangle {
+   id: skyMap
    objectName: "starlinkSkyMap"
    readonly property var sky: starlinkDish.skyMap || ({})
+   property bool open: false
    visible: starlinkDish.available && (sky.rows || 0) > 0
    Layout.fillWidth: true
-   implicitHeight: skyRow.implicitHeight + 20
+   implicitHeight: skyCol.implicitHeight + 20
    radius: theme.radius
    color: theme.surface2
    border.color: theme.line
-   RowLayout {
-    id: skyRow
+   ColumnLayout {
+    id: skyCol
     anchors.fill: parent
     anchors.margins: 10
-    spacing: 14
-    Canvas {
-     id: skyCanvas
-     objectName: "starlinkSkyCanvas"
-     property var sky: parent.parent.sky
-     Layout.preferredWidth: 200; Layout.preferredHeight: 180
+    spacing: 8
+    Text {
+     objectName: "starlinkSkyToggle"
+     text: skyMap.open ? "▾ Мапа неба" : "▸ Мапа неба"
+     color: theme.accent; font.pixelSize: 15; font.bold: true
+     TapHandler { onTapped: skyMap.open = !skyMap.open }
+     HoverHandler { cursorShape: Qt.PointingHandCursor }
+    }
+    ColumnLayout {
+     id: skyBody
+     objectName: "starlinkSkyBody"
+     visible: skyMap.open
+     Layout.fillWidth: true
+     spacing: 8
+     readonly property var mount: starlinkDish.mount || ({})
+     Canvas {
+      id: skyCanvas
+      objectName: "starlinkSkyCanvas"
+      property var sky: skyMap.sky
+      Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 200; Layout.preferredHeight: 230
      onSkyChanged: requestPaint()
      // The dish's map is turned by the mount angle (clockwise, as the angle is measured), so the drone's nose is up and its sides are
      // where the drone silhouette shows them (owner, 2026-12-02).
@@ -388,7 +411,7 @@ Item {
       ctx.fillStyle = "#ffb84d"; ctx.strokeStyle = "#0b1420"; ctx.lineWidth = 1.5
       ctx.beginPath(); ctx.moveTo(mx, my - 7); ctx.lineTo(mx + 7, my); ctx.lineTo(mx, my + 7); ctx.lineTo(mx - 7, my); ctx.closePath(); ctx.fill(); ctx.stroke()
       var label = sky.frame === 1 ? "Пн" : "антена " + angle + "°"
-      ctx.font = "bold 11px sans-serif"; ctx.textAlign = Math.sin(rad) >= 0 ? "left" : "right"
+      ctx.font = "bold 13px sans-serif"; ctx.textAlign = Math.sin(rad) >= 0 ? "left" : "right"
       var lx = mx + (Math.sin(rad) >= 0 ? 10 : -10), ly = my + (Math.cos(rad) >= 0 ? -6 : 14)
       ctx.lineWidth = 3; ctx.strokeStyle = "#0b1420"; ctx.strokeText(label, lx, ly)
       ctx.fillStyle = "#ffb84d"; ctx.fillText(label, lx, ly)
@@ -400,59 +423,58 @@ Item {
       for (var i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(cx + rotors[i][0], cy + rotors[i][1], a * 0.45, 0, Math.PI * 2); ctx.fill(); ctx.stroke() }
       ctx.fillStyle = "#ffb84d"
       ctx.beginPath(); ctx.moveTo(cx, cy - a * 1.1); ctx.lineTo(cx + a * 0.35, cy - a * 0.35); ctx.lineTo(cx - a * 0.35, cy - a * 0.35); ctx.closePath(); ctx.fill()
-      ctx.fillStyle = "#c2cfdd"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"
+      ctx.fillStyle = "#c2cfdd"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"
       ctx.fillText("ніс", cx, cy - r - 4); ctx.fillText("хвіст", cx, cy + r + 13)
       ctx.textAlign = "left"; ctx.fillText("право", cx + r + 3, cy + 4)
       ctx.textAlign = "right"; ctx.fillText("ліво", cx - r - 3, cy + 4)
      }
     }
-    ColumnLayout {
-     Layout.fillWidth: true
-     spacing: 6
-     Text { text: "Мапа неба від антени"; color: theme.text; font.pixelSize: 15; font.bold: true }
      Text {
       text: "Центр — небо над дроном, край — горизонт. Антена заповнює мапу сама."
-      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+      color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
-     Repeater {
-      model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
-      RowLayout {
-       required property var modelData
-       spacing: 6
-       Rectangle { width: 14; height: 14; radius: 3; color: modelData[0]; border.color: theme.line }
-       Text { text: modelData[1]; color: theme.textDim; font.pixelSize: 12 }
+     ColumnLayout {
+      Layout.fillWidth: true
+      spacing: 4
+      Repeater {
+       model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
+       Row {
+        required property var modelData
+        spacing: 6
+        Rectangle { width: 14; height: 14; radius: 3; color: modelData[0]; border.color: theme.line; anchors.verticalCenter: parent.verticalCenter }
+        Text { text: modelData[1]; color: theme.text; font.pixelSize: 14 }
+       }
       }
      }
      // The dish's angle to the drone's nose: found by the station in level flight; a typed one wins.
-     readonly property var mount: starlinkDish.mount || ({})
      Text {
       objectName: "starlinkMountText"
-      Layout.topMargin: 6
-      text: parent.mount.angle === undefined || parent.mount.angle < 0
-            ? "Кут антени до носа ще не визначено: станція визначить сама за ~2 хв рівного польоту (зараз " + (parent.mount.samples || 0) + " з " + (parent.mount.needed || 40) + ")"
-            : "Антена повернута на " + parent.mount.angle + "° від носа · " + (parent.mount.source === "manual" ? "введено вручну" : "визначено автоматично")
-      color: theme.text; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+      text: skyBody.mount.angle === undefined || skyBody.mount.angle < 0
+            ? "Кут антени до носа ще не визначено: станція визначить сама за ~2 хв рівного польоту (зараз " + (skyBody.mount.samples || 0) + " з " + (skyBody.mount.needed || 40) + ")"
+            : "Антена повернута на " + skyBody.mount.angle + "° від носа · " + (skyBody.mount.source === "manual" ? "введено вручну" : "визначено автоматично")
+      color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
-     RowLayout {
-      spacing: 6
-      Text { text: "Задати вручну:"; color: theme.textDim; font.pixelSize: 12 }
+     Flow {
+      Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 100
+      spacing: 8
+      Text { text: "Задати вручну:"; color: theme.text; font.pixelSize: 14; height: mountSpin.height; verticalAlignment: Text.AlignVCenter }
       SpinBox {
        id: mountSpin
        objectName: "starlinkMountAngle"
        from: 0; to: 359; editable: true; wrap: true
-       value: parent.parent.mount.angle >= 0 ? parent.parent.mount.angle : 0
+       value: skyBody.mount.angle >= 0 ? skyBody.mount.angle : 0
        onValueModified: starlinkDish.setMountAngle(value)
       }
-      Text { text: "°"; color: theme.textDim }
+      Text { text: "°"; color: theme.text; font.pixelSize: 14; height: mountSpin.height; verticalAlignment: Text.AlignVCenter }
       Button {
        objectName: "starlinkMountAuto"
-       visible: parent.parent.mount.source === "manual"
+       visible: skyBody.mount.source === "manual"
        flat: true; text: "Визначати автоматично"
        onClicked: starlinkDish.clearMountAngle()
       }
      }
      // «Скинути мапу неба» stands by the map itself (owner 2026-12-15), not among the commands.
-     StarlinkControls { mode: "sky"; Layout.fillWidth: true; Layout.topMargin: 6 }
+     StarlinkControls { mode: "sky"; Layout.fillWidth: true }
     }
    }
   }
@@ -471,7 +493,7 @@ Item {
     anchors.fill: parent
     anchors.margins: 10
     spacing: 4
-    Text { text: "Антена біля ПК"; color: theme.textDim; font.pixelSize: 12 }
+    Text { text: "Антена біля ПК"; color: theme.textDim; font.pixelSize: 14 }
     Text {
      objectName: "starlinkGroundState"
      readonly property var g: root.ground.status || ({})
@@ -508,7 +530,7 @@ Item {
        border.color: index < root.pathStep || (index === 3 && root.pathStep === 3) ? theme.ok : (index === root.pathStep ? theme.warn : theme.line)
        Text { anchors.centerIn: parent; text: index < root.pathStep || (index === 3 && root.pathStep === 3) ? "✓" : (index === root.pathStep ? "…" : String(index + 1)); color: theme.text; font.pixelSize: 11; font.bold: true }
       }
-      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 12; font.bold: index === root.pathStep }
+      Text { anchors.verticalCenter: parent.verticalCenter; text: modelData; color: index === root.pathStep ? theme.text : theme.textDim; font.pixelSize: 14; font.bold: index === root.pathStep }
       Text { anchors.verticalCenter: parent.verticalCenter; visible: index < 3; text: "→"; color: theme.textFaint; font.pixelSize: 14 }
      }
     }
@@ -537,9 +559,9 @@ Item {
       required property var modelData
       Layout.fillWidth: true
       spacing: 8
-      Text { text: modelData.name; color: theme.text; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-      Text { text: modelData.ip; color: theme.textDim; font.pixelSize: 12; font.features: {"tnum": 1} }
-      Text { text: modelData.via + (modelData.signalDbm !== null && modelData.signalDbm !== undefined ? " · " + modelData.signalDbm + " дБм" : ""); color: theme.textDim; font.pixelSize: 12 }
+      Text { text: modelData.name; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      Text { text: modelData.ip; color: theme.textDim; font.pixelSize: 14; font.features: {"tnum": 1} }
+      Text { text: modelData.via + (modelData.signalDbm !== null && modelData.signalDbm !== undefined ? " · " + modelData.signalDbm + " дБм" : ""); color: theme.textDim; font.pixelSize: 14 }
      }
     }
    }
@@ -574,7 +596,7 @@ Item {
       required property var modelData
       Layout.fillWidth: true
       spacing: 2
-      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 12; font.bold: true; Layout.topMargin: 4 }
+      Text { text: modelData.group; color: theme.textDim; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
       GridLayout {
        Layout.fillWidth: true
        columns: 2
@@ -585,8 +607,8 @@ Item {
          required property var modelData
          Layout.fillWidth: true
          Layout.preferredWidth: 1
-         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-         Text { text: modelData[1]; color: theme.text; font.pixelSize: 13; font.bold: true; font.features: {"tnum": 1} }
+         Text { text: modelData[0]; color: theme.textDim; font.pixelSize: 14; Layout.fillWidth: true; elide: Text.ElideRight }
+         Text { text: modelData[1]; color: theme.text; font.pixelSize: 14; font.bold: true; font.features: {"tnum": 1} }
         }
        }
       }

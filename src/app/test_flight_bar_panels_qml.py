@@ -599,7 +599,45 @@ more = child(sl, 'starlinkEventsMore')
 assert event_rows() == ['обрив 0', 'обрив 1', 'обрив 2', 'обрив 3'] and more.property('text') == '▸ Ще 3'
 more.parentItem().setProperty('unfolded', True); app.processEvents()
 assert len(event_rows()) == 7 and more.property('text') == '▾ Згорнути'
-assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі (дерева, будівлі, корпус дрона)'
+assert child(sl, 'starlinkLastOutage').property('text') == 'Останній обрив: перешкода в небі', 'a short reason, no long brackets'
+# Owner (2026-12-15): the sky map is folded by default and nothing in it leaves its card, at the side window's width and at
+# half the screen (two windows open).
+from PySide6.QtCore import QPointF as _P
+_sky = child(sl, 'starlinkSkyMap')
+assert child(sl, 'starlinkSkyToggle').property('text') == '▸ Мапа неба' and not child(sl, 'starlinkSkyBody').property('visible')
+_sky.setProperty('open', True)
+from PySide6.QtQuick import QQuickWindow
+_win = QQuickWindow(); _win.resize(660, 1420); _win.setColor('#101923')
+sl.setProperty('parent', _win.contentItem()); sl.setProperty('x', 16); sl.setProperty('y', 16)
+_win.show()
+def inside_card(card):
+    bad = []
+    stack = list(card.childItems())
+    while stack:
+        it = stack.pop()
+        stack += it.childItems()
+        if not it.property('visible') or it.property('width') <= 0:
+            continue
+        p = it.mapToItem(card, _P(0, 0))
+        if p.x() < -0.5 or p.x() + it.property('width') > card.property('width') + 0.5:
+            bad.append((it.objectName() or it.metaObject().className(), round(p.x()), round(it.property('width')), round(card.property('width'))))
+    return bad
+for _w in (608, 438):
+    sl.setProperty('width', _w); sl.setProperty('height', 1380)
+    for _ in range(10): app.processEvents()
+    assert _sky.property('width') > _w - 80, (_w, _sky.property('width'))
+    assert inside_card(_sky) == [], (_w, inside_card(_sky))
+    assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('visible')
+    assert child(sl, 'starlinkControls-sky') is not None
+    for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus'):
+        assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
+assert child(sl, 'starlinkQualityChart').property('chartHeight') >= 90 and child(sl, 'starlinkQualityChart').property('showScale') is True
+import os as _os
+if _os.environ.get('STARLINK_SHOT'):
+    sl.setProperty('width', 608); sl.setProperty('height', 1260); _win.resize(640, 1292)
+    for _ in range(30): app.processEvents()
+    _win.grabWindow().save(_os.environ['STARLINK_SHOT'])
+_sky.setProperty('open', False); app.processEvents()
 assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in value_texts(hw)
 assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in value_texts(hw)
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'no port by hand at all (owner 2026-12-10)'
@@ -702,3 +740,15 @@ def test_the_bitrate_shows_its_own_hint():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+def test_starlink_window_has_the_same_width_as_connection_and_hardware():
+    # Owner 2026-12-15: «Зв’язок», «Starlink» and «Обладнання» are one size: SideSheet's own width, no override.
+    import re
+
+    root = Path(__file__).resolve().parent
+    for name in ("StarlinkPopup.qml", "ConnectionSheet.qml", "HardwareSheet.qml"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert re.search(r"^SideSheet \{", text, re.M), name
+        assert not re.search(r"^\s*(width|height|x|y)\s*:", text, re.M), (name, "own size")
+    assert "anchors.margins: 16" in (root / "StarlinkPopup.qml").read_text(encoding="utf-8")
