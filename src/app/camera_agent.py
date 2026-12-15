@@ -71,6 +71,7 @@ import camera_pace
 import camera_metrics
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import camera_temp
+import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
 from json_store import read_json
@@ -96,6 +97,8 @@ PATH_HOLD_S = 10.0  # after a move for speed, no other move for speed this long 
 VERSION = 5
 MAC_LEN = 16
 SEND_MS = 20
+CLOSE_STOP_S = 3.0  # the station's quit waits this long for the agent's STOP on the camera
+READ_FALLBACK_MS = 100  # the answers' safety-net read while the socket's notifier wakes the reads
 COPY_MS = 5  # the copy of each control frame goes this much later (a short break takes only one of them)
 CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
 STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
@@ -1125,16 +1128,20 @@ class ControlLoop:
         self._stop = None
 
     def _run(self, stop):
+        # Code audit 2.1.26 (D1): stop.wait(5 ms) took 15.9 ms on Windows (its 15.6-ms tick), the frames went ~15 / 31 ms
+        # apart. fine_timer.sleep_until sleeps with time.sleep (~1 ms precise); each frame is due from the loop's own
+        # start (due += every), so a late wake never shifts the ones after it.
         due = time.monotonic()
         while not stop.is_set():
             tick, copy = self._tick(), self._copy()
             if tick is None or copy is None:
                 return  # the agent is gone
             try:
+                sent_at = time.monotonic()
                 tick()
                 self.ticks += 1
                 del tick
-                if stop.wait(self._copy_s):
+                if fine_timer.sleep_until(sent_at + self._copy_s, stop):
                     break
                 copy()
                 del copy
@@ -1144,7 +1151,7 @@ class ControlLoop:
             now = time.monotonic()
             if due < now - self._every_s:
                 due = now  # fell far behind (the PC stood): no burst of old frames, the next one now
-            stop.wait(max(0.0, due - now))
+            fine_timer.sleep_until(due, stop)
 
 
 class CameraAgent(QObject):
@@ -2338,6 +2345,9 @@ class CameraAgent(QObject):
                 self._notifier = notifier
             except (OSError, TypeError, ValueError):
                 self._notifier = None
+        # Code audit 2.1.26 (D3): with the notifier the timer is only a safety net (a missed wake): it no longer wakes
+        # the screen's thread 50 times a second for an empty read.
+        self._read_timer.setInterval(READ_FALLBACK_MS if getattr(self, "_notifier", None) is not None else SEND_MS)
 
     def _data_here(self, *_):
         self._read_answers()
@@ -3733,8 +3743,19 @@ class CameraAgent(QObject):
         host = self._host
         if not running or not host:
             return
-        try:
-            with self._shell_for(host) as shell:
-                shell.run(STOP)
-        except Exception:  # noqa: BLE001 - the camera may be gone already
-            pass
+
+        def stop_agent():
+            try:
+                with self._shell_for(host) as shell:
+                    shell.run(STOP)
+            except Exception:  # noqa: BLE001 - the camera may be gone already
+                pass
+
+        if not self._run_async:
+            stop_agent()
+            return
+        # Code audit 2.1.26 (C3): an SSH login to a camera that is gone waited up to ~10 s and the station's quit with it.
+        # The quit waits CLOSE_STOP_S at most; an agent not stopped by then only goes to its failsafe (no frames come).
+        worker = threading.Thread(target=stop_agent, name="agent-stop", daemon=True)
+        worker.start()
+        worker.join(CLOSE_STOP_S)

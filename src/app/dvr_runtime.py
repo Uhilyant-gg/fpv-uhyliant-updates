@@ -14,6 +14,7 @@ without sound simply has a silent track).
 from __future__ import annotations
 
 import app_paths
+import gui_offload
 
 import os
 import time
@@ -211,6 +212,7 @@ class DvrRuntime(QObject):
     changed = Signal()
     recordingChanged = Signal()
     recordingsChanged = Signal()
+    _freeLooked = Signal(object)  # free bytes (or None), from the disk worker
 
     def __init__(
         self,
@@ -220,6 +222,7 @@ class DvrRuntime(QObject):
         now=datetime.now,
         default_folder=None,
         open_url=QDesktopServices.openUrl,
+        disk=None,
     ):
         super().__init__()
         self._settings = settings or app_paths.settings()
@@ -251,6 +254,14 @@ class DvrRuntime(QObject):
         self._last_sent_us = None
         self._audio_samples = 0  # sound written so far (samples from the first video frame)
         self._composing = False
+        # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
+        # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
+        self._disk = disk or gui_offload.Worker('dvr-disk').submit
+        self._free_bytes = None
+        self._free_asked = False
+        self._free_looking = False
+        self._free_again = False
+        self._freeLooked.connect(self._free_done)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -283,8 +294,13 @@ class DvrRuntime(QObject):
         except OSError:
             files = []
         today = date.today()
-        for path in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:500]:
-            stat = path.stat()
+        stats = []
+        for path in files:
+            try:
+                stats.append((path, path.stat()))
+            except OSError:
+                continue  # deleted meanwhile (code audit 2.1.26, C7): the list shows the rest
+        for path, stat in sorted(stats, key=lambda item: item[1].st_mtime, reverse=True)[:500]:
             when = datetime.fromtimestamp(stat.st_mtime)
             days = (today - when.date()).days
             day = 'Сьогодні' if days == 0 else ('Вчора' if days == 1 else when.strftime('%d.%m.%Y'))
@@ -356,10 +372,43 @@ class DvrRuntime(QObject):
         return dvr.format_duration(self._elapsed)
 
     def _free(self):
-        folder = Path(self.folder)
-        while not folder.exists() and folder.parent != folder:
-            folder = folder.parent
-        return dvr.free_bytes(folder)
+        """The kept free space (None until read): the first ask reads it in the background."""
+        if not self._free_asked:
+            self._look_free()
+        return self._free_bytes
+
+    def _look_free(self):
+        """Read the free space of the folder (the recording's while recording) in the disk worker."""
+        self._free_asked = True
+        if self._free_looking:
+            self._free_again = True  # the folder may have changed meanwhile: read again after this answer
+            return
+        self._free_looking = True
+        target = str(self._path.parent) if self._path is not None else self.folder
+
+        def job():
+            free = None
+            try:
+                folder = Path(target)
+                while not folder.exists() and folder.parent != folder:
+                    folder = folder.parent
+                free = dvr.free_bytes(folder)
+            finally:
+                self._freeLooked.emit(free)
+
+        self._disk(job)
+
+    def _free_done(self, free):
+        self._free_looking = False
+        if self._recording and free is not None and free < dvr.STOP_FREE_BYTES:
+            self._free_bytes = free
+            self._stop("disk-full")
+        elif free != self._free_bytes:
+            self._free_bytes = free
+            self.changed.emit()
+        if self._free_again:
+            self._free_again = False
+            self._look_free()
 
     @Property(str, notify=changed)
     def freeSpaceText(self):
@@ -441,6 +490,7 @@ class DvrRuntime(QObject):
         self._settings.setValue(FOLDER_KEY, self._folder)
         self._settings.sync()
         self._set_status("Нові записи зберігатимуться в цю папку.", "info")
+        self._look_free()
         self.refreshRecordings()
         return True
 
@@ -450,6 +500,7 @@ class DvrRuntime(QObject):
         self._settings.remove(FOLDER_KEY)
         self._settings.sync()
         self._set_status("Повернуто типову папку для записів.", "info")
+        self._look_free()
 
     @Slot(result=bool)
     def openFolder(self):
@@ -507,6 +558,7 @@ class DvrRuntime(QObject):
         self._status = ""
         self._status_level = ""
         self._timer.start()
+        self._look_free()
         self.changed.emit()
         self.recordingChanged.emit()
         return True
@@ -619,10 +671,7 @@ class DvrRuntime(QObject):
         self._elapsed = max(0.0, self._clock() - self._started)
         self._ticks += 1
         if self._ticks % DISK_CHECK_EVERY_TICKS == 0 and self._path is not None:
-            free = dvr.free_bytes(self._path.parent)
-            if free is not None and free < dvr.STOP_FREE_BYTES:
-                self._stop("disk-full")
-                return
+            self._look_free()  # a full disk stops the recording when the answer comes (_free_done)
         self.changed.emit()
 
     def _finished(self, failed):

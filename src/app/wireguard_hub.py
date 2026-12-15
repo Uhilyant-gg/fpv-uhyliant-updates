@@ -1110,11 +1110,18 @@ class WireGuardHub(QObject):
         self._apply_later()
         return address
 
-    def remove_station(self, node) -> bool:
+    def remove_station(self, node, apply=True) -> bool:
+        """A member station off the hub; ``apply=False``: only from the book (the caller applies once, apply_peers)."""
         gone = self._book.remove(STATION_PREFIX + str(node))
-        if gone:
+        if gone and apply:
             self._apply_later()
         return gone
+
+    def apply_peers(self) -> bool:
+        """The hub's peers as the book has them now (a worker thread: waits for the SYSTEM task, up to ~60 s)."""
+        if self._backend is None or not self._backend.installed() or self._member():
+            return False
+        return self._apply()[0]
 
     def station_of(self, address) -> str:
         """The member station (its node) at this tunnel address, or ""."""
@@ -1238,7 +1245,8 @@ class WireGuardHub(QObject):
         self.changed.emit()
 
     def leave_group_tunnel(self):
-        """This PC no longer a client of another PC's hub (a WireGuard group left): the hub is this PC's own again."""
+        """This PC no longer a client of another PC's hub (a WireGuard group left): the hub is this PC's own again.
+        Blocking (the SYSTEM task, up to ~60 s): a worker thread only, never the screen's (code audit 2.1.26, C1)."""
         self._joined = {}
         self._save_joined()
         if self._backend is not None and self._backend.installed():
