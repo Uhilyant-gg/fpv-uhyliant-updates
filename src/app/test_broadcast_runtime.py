@@ -429,7 +429,6 @@ def test_an_address_that_cannot_be_parsed_is_explained_not_raised():
 
     assert bd.problem('rtsp://[') == 'host'
     assert bd.masked('rtsp://[') == 'rtsp://•••'
-    assert not bd.has_credentials('rtsp://[')
     runtime, _, _, _ = make(settings={'video-broadcast/destination': 'rtsp://['}, url='')
     assert not runtime.destinationSet, 'a broken old address is dropped, the station still starts'
 

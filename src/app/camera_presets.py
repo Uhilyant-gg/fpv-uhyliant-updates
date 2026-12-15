@@ -112,11 +112,3 @@ class CameraPresets(QObject):
         }
         self._set_result(True, "План застосування пресета камери готовий; апаратний виконавець не підключений", p, plan)
         return deepcopy(plan)
-
-    @Slot(str, result=bool)
-    def belongsToFirmware(self, key):
-        return False
-
-    @Slot(str, result=bool)
-    def affectsVideoProfile(self, key):
-        return False
