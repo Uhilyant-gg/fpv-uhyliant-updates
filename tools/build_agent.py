@@ -23,6 +23,13 @@ TARGETS = {
 }
 
 
+# Hardened (audit 2026-12-15, №6: the agent parses packets from the network as root): the stack protector and a static
+# PIE (its address differs every start). FORTIFY needs glibc's checked functions, which musl has not: it is on in the
+# image's own build (Uhiles uhagent.mk, glibc) and in the junk-packet test (test_agent_junk.py). -static-pie is a link
+# flag: clang calls it «unused during compilation» when compiling, hence the -Wno.
+HARDEN = ["-fstack-protector-strong", "-fPIE", "-static-pie", "-Wno-unused-command-line-argument"]
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     out, target = TARGETS["x86" if "--x86" in argv else "arm"]
@@ -38,6 +45,7 @@ def main(argv=None) -> int:
         "-s",
         "-Wall",
         "-Werror",
+        *HARDEN,
         "-o",
         str(out),
         str(SOURCE),

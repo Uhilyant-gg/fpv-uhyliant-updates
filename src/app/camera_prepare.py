@@ -48,6 +48,7 @@ import camera_refind
 import camera_setup
 import firmware_pin
 import own_firmware
+import station_ssh_key
 import flash_mark
 import wireguard_hub
 
@@ -115,6 +116,7 @@ class CameraPreparation(QObject):
         is_virtual=lambda host: False,
         wireguard=None,
         neighbours=camera_identity.neighbour_macs,
+        station_keys=lambda: None,
     ):
         super().__init__()
         self._neighbours = neighbours
@@ -130,6 +132,9 @@ class CameraPreparation(QObject):
         # Our firmware flies over the internet through the group's WireGuard hub (wireguard_hub): the camera's key
         # is added there and the hub's addresses written onto the camera; told again when they change.
         self._wireguard = wireguard
+        # The SSH keys of the group's stations (group_runtime.station_keys; None = no group / not heard yet): written
+        # on every group camera with our firmware, so a station taken out of the group loses its login (audit №5).
+        self._station_keys = station_keys
         self._wg_next = {}  # device id -> not before (the hub's addresses not written yet)
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
@@ -620,7 +625,8 @@ class CameraPreparation(QObject):
             self.progress.emit(device_id, "video")
             encoder, _ = session.run("pidof waybeam >/dev/null")
             wireguard = self._wireguard_step(session, device_id)
-            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard)
+            keys = self._keys_step(session, device_id)
+            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard, keys=keys)
 
         answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, apply)
         state = answer.get("state")
@@ -671,6 +677,29 @@ class CameraPreparation(QObject):
             code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
         return out if code == 0 else {"state": "failed"}
 
+    def _keys_step(self, session, device_id) -> str:
+        """Who may log in to this camera: exactly the group's stations (this one always). Never on a camera outside the
+        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed»."""
+        try:
+            group_keys = self._station_keys()
+        except Exception:  # noqa: BLE001 - no list = nothing touched
+            group_keys = None
+        if group_keys is None or not self._group_active(device_id):
+            return "no-group"
+        ssh_key = getattr(self._passwords, "ssh_key", None)
+        try:
+            own = ssh_key.public_line() if ssh_key is not None else ""
+        except Exception:  # noqa: BLE001
+            own = ""
+        wanted = station_ssh_key.wanted_keys(group_keys, own)
+        if not wanted:
+            return "failed"
+        _, current = session.run(station_ssh_key.READ_CAMERA_KEYS)
+        if station_ssh_key.same_keys(current, wanted):
+            return "same"
+        code, _ = session.run(station_ssh_key.camera_keys_command(wanted))
+        return "ok" if code == 0 else "failed"
+
     def _wg_sync(self, device_id, host):
         answer = {"state": "failed"}
         try:
@@ -678,7 +707,11 @@ class CameraPreparation(QObject):
                 host,
                 self._logins(device_id, host),
                 self._shell,
-                lambda session: {"state": "done", "wireguard": self._wireguard_step(session, device_id)},
+                lambda session: {
+                    "state": "done",
+                    "wireguard": self._wireguard_step(session, device_id),
+                    "keys": self._keys_step(session, device_id),
+                },
             )
         except Exception:  # noqa: BLE001 - tried again in 5 minutes
             pass

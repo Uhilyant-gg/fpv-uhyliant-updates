@@ -254,3 +254,99 @@ def test_lost_after_the_flight_keeps_the_last_position_of_that_flight(devices):
     devices.setActive("")
     assert runtime.markLost(did)
     assert item(devices, did)["archiveInfo"]["position"]["mgrs"].startswith("36U")
+
+
+class Session:
+    def __init__(self, answer=(0, "wiped\n")):
+        self.answer, self.commands = answer, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def run(self, command):
+        self.commands.append(command)
+        return self.answer
+
+
+def test_lost_camera_with_our_firmware_has_its_wireguard_key_wiped_while_it_answers(devices):
+    """Audit 2026-12-15, №4: whoever finds the camera cannot pass for it before the hub. The wipe comes before the hub
+    forgets the camera (the login may go through that very tunnel); a camera out of reach is said so, the hub still
+    forgets it."""
+    import camera_lost
+
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    devices.mark_prepared(did, {"ours": True})
+    order, session = [], Session()
+
+    class OrderedHub(Hub):
+        def remove(self, device_id):
+            order.append("hub")
+            return super().remove(device_id)
+
+    def shell(host):
+        order.append(("wipe", host))
+        return session
+
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        Group(),
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        wireguard=OrderedHub(),
+        shell=shell,
+        host_for=lambda d: "10.47.1.5",
+    )
+    assert runtime.markLost(did)
+    assert order == [("wipe", "10.47.1.5"), "hub"]
+    assert session.commands == [camera_lost.WIPE_COMMAND] and "wg.key" in session.commands[0]
+    info = item(devices, did)["archiveInfo"]
+    assert info["access"] == "closed" and info["wipe"] == "wiped"
+    assert "ключ WireGuard на камері стерто" in access_text(info)
+
+    gone = devices.addDevice("Квадрик 2", "OpenIPC", "192.168.1.11", 80, "Network", "")
+    devices.mark_prepared(gone, {"ours": True})
+
+    def unreachable(host):
+        raise OSError("timed out")
+
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        Group(),
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        wireguard=Hub(),
+        shell=unreachable,
+        host_for=lambda d: "10.47.1.6",
+    )
+    assert runtime.markLost(gone)
+    info = item(devices, gone)["archiveInfo"]
+    assert info["access"] == "closed" and info["wipe"] == "unreachable"
+    assert "не стерто" in access_text(info)
+
+
+def test_a_camera_not_ours_is_never_logged_into_at_lost(devices):
+    did = devices.addDevice("Чужа", "OpenIPC", "192.168.1.12", 80, "Network", "")
+    called = []
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        Group(),
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        wireguard=Hub(),
+        shell=lambda host: called.append(host),
+        host_for=lambda d: "192.168.1.12",
+    )
+    assert runtime.markLost(did)
+    assert called == [] and "wipe" not in item(devices, did)["archiveInfo"]

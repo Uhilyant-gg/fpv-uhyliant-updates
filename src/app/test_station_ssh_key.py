@@ -112,3 +112,26 @@ def _host_key_text():
         .private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption())
         .decode()
     )
+
+
+def test_the_cameras_list_of_station_keys():
+    """Audit 2026-12-15, №5: the group's keys on the camera, this station's own always first, each key once."""
+    import station_ssh_key as sk
+
+    own = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwn uhyliant-station"
+    other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOther uhyliant-station"
+    assert sk.wanted_keys(
+        [other, own, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwn another-comment", "x'; reboot"], own
+    ) == [
+        own,
+        other,
+    ]
+    assert sk.wanted_keys([other], "") == [], "no own key: nothing written (never a camera this station cannot reach)"
+    assert sk.same_keys(f"{other}\n{own}\n", [own, other])
+    assert not sk.same_keys(f"{own}\n", [own, other])
+    command = sk.camera_keys_command([own, other])
+    assert command.endswith("/usr/bin/uhkeys apply") and f"'{own}' '{other}'" in command
+    import pytest
+
+    with pytest.raises(ValueError):
+        sk.camera_keys_command([own, "x'; reboot"])

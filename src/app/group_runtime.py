@@ -603,6 +603,7 @@ class GroupRuntime(QObject):
         self._sync_busy = True
         hub = self.wireguard_hub
         name = self._account.stationName
+        own_key = self._own_ssh_key()
 
         def work():
             result = {
@@ -640,6 +641,10 @@ class GroupRuntime(QObject):
                 code, body = http_json('GET', self._server_url('/v1/camera-password'))
                 if code == 200 and isinstance(body, dict):
                     result['cameraPassword'] = body.get('gens')
+                # Who may log in to the group's cameras (audit №5): this station's key in, the members' keys back.
+                code, body = http_json('POST', self._server_url('/v1/ssh-keys'), {'key': own_key or ''})
+                if code == 200 and isinstance(body, dict):
+                    result['sshKeys'] = body.get('keys')
                 if release:
                     http_json('POST', self._server_url('/v1/flight'), {'cameraId': release, 'active': False})
                 if active:
@@ -708,6 +713,9 @@ class GroupRuntime(QObject):
         code, body = self._state.camera_password(node)
         if code == 200:
             result['cameraPassword'] = body.get('gens')
+        code, body = self._state.ssh_keys(node, self._own_ssh_key())
+        if code == 200:
+            result['sshKeys'] = body.get('keys')
         if release:
             self._state.flight(node, release, False)
         if active:
@@ -728,6 +736,8 @@ class GroupRuntime(QObject):
         passwords = getattr(self, 'camera_passwords', None)
         if result.get('cameraPassword') and passwords is not None:
             passwords.set_group(self._main_network(), result['cameraPassword'])
+        if isinstance(result.get('sshKeys'), list):
+            self._ssh_keys = (self._main_network(), [str(k) for k in result['sshKeys']])
         for record in result.get('sent') or []:
             self._sync.sent(record)
         files = dict(self._files)
@@ -761,6 +771,23 @@ class GroupRuntime(QObject):
             self._restart_pending = False
             self.restartRequested.emit()
         self.changed.emit()
+
+    def _own_ssh_key(self) -> str:
+        key = getattr(self, 'ssh_key', None)
+        try:
+            return key.public_line() if key is not None else ''
+        except Exception:  # noqa: BLE001 - no key store: nothing to publish
+            return ''
+
+    def station_keys(self):
+        """The SSH keys of the group's current stations (audit 2026-12-15, №5), for the group's cameras with our
+        firmware; None when this station is in no group or has not heard the list from the group's server yet (then
+        nothing on a camera is touched)."""
+        known = getattr(self, '_ssh_keys', None)
+        main = self._main_network()
+        if not known or not main or known[0] != main or not self._in_group_any():
+            return None
+        return list(known[1])
 
     def rotate_camera_password(self):
         """«Втрачено» in a group: a new group password at once (the lost camera knows the old one); the other stations

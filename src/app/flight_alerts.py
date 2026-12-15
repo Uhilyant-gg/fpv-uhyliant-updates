@@ -146,8 +146,8 @@ def evaluate_alerts(
 
     session: what this flight has seen (gpsSeen: a 3D fix was there; gpsQuiet: gps_source says the GPS is no
     problem — no GPS on this drone, the pilot said so, or Starlink gives the position; disarmedRecently: the motors
-    were switched off after being armed, within the last seconds). station: cameraTempC. Alerts switched off by the
-    operator are left out.
+    were switched off after being armed, within the last seconds). station: cameraTempC, cameraHeatLevel (the camera's
+    agent eased the video for the heat: 1 or 2). Alerts switched off by the operator are left out.
     """
     limits = validate_thresholds(thresholds)
     alerts = _station_alerts(station or {}) + _telemetry_alerts(telemetry, limits, session or {})
@@ -159,6 +159,21 @@ def evaluate_alerts(
 def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
     alerts: list[dict[str, str]] = []
     temp = _number(station.get("cameraTempC"))
+    heat = _number(station.get("cameraHeatLevel")) or 0
+    if heat >= 1:
+        # The agent eased the video itself (audit №9): what it did, in words. Never stopped: the picture stays.
+        eased = "бітрейт −50 %" if heat >= 2 else "бітрейт −25 %"
+        alerts.append(
+            {
+                "code": "camera-hot",
+                "level": "critical" if heat >= 2 else "warning",
+                "text": (
+                    f"Камера перегріта{f': {temp:.0f} °C' if temp is not None else ''}"
+                    f" · відео полегшено ({eased}, ≤30 к/с), дайте їй охолонути"
+                ),
+            }
+        )
+        return alerts
     if temp is not None and temp >= CAMERA_WARM_C:
         hot = temp >= CAMERA_HOT_C
         alerts.append(
