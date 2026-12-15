@@ -14,6 +14,8 @@ ColumnLayout {
  property color dot: theme.textDim
  property bool expanded: false
  property int titleWidth: 110
+ property int titlePx: 13  // «Обладнання» asks for 14
+ property int detailPx: 12
  // A line that opens its own window (owner, 2026-12-05: «Пульт» in «Обладнання»): ▸ at the end, a click opens.
  property bool opens: false
  // A line whose ▸ unfolds what is put in `below` (owner, «Тести 2.0.50» test 1: «Пульт»'s ▸ shows more,
@@ -36,14 +38,14 @@ ColumnLayout {
   Layout.fillWidth: true
   spacing: 8
   Rectangle { width: 10; height: 10; radius: 5; color: line.dot }
-  Text { text: line.title; color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
+  Text { text: line.title; color: theme.textDim; font.pixelSize: line.titlePx; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
   Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
   Row { id: lead; spacing: 4; visible: children.length > 0; Layout.alignment: Qt.AlignVCenter }
   Text { text: line.opens ? "▸" : (!line.folds || (line.detail === "" && !line.foldable) ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }
- Text { objectName: "compactLineDetail"; visible: (line.folds ? line.expanded : line.detailShown) && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
+ Text { objectName: "compactLineDetail"; visible: (line.folds ? line.expanded : line.detailShown) && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: line.detailPx; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
  HoverHandler { id: hintHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
  ToolTip { objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.folds || line.detail === "" || line.detailShown ? line.hint : line.hint + "\n\n" + line.detail; delay: 700; timeout: 10000 }

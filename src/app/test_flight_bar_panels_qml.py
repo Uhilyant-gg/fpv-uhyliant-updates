@@ -488,12 +488,12 @@ hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satelli
 app.processEvents()
 # «ARM заборонено» names its whole reason at the top of «Обладнання» (owner 2026-12-09).
 # Redesign (owner 2026-12-10): the main thing in one line on top, with what to do about it.
-assert child(hw, 'hardwareArmBlock').property('visible')
-assert child(hw, 'hardwareTopText').property('text') == 'ARM заборонено: Зв’язок: відео зникало 6 с · перевіряю ще раз → подробиці — у «Зв’язок»', child(hw, 'hardwareTopText').property('text')
+# Rebuilt 2026-12-15: «Летіти не можна · <причина>» (red) and what to do under it.
+assert child(hw, 'hardwareTopText').property('text') == 'Летіти не можна · Зв’язок: відео зникало 6 с · перевіряю ще раз', child(hw, 'hardwareTopText').property('text')
+assert child(hw, 'hardwareSummary').property('text').startswith('Подробиці — у «Зв’язок».')
 props['armBlock']._v['reason'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
-assert not child(hw, 'hardwareArmBlock').property('visible')
-assert not child(hw, 'hardwareTopText').property('text').startswith('ARM')
+assert not child(hw, 'hardwareTopText').property('text').startswith('Летіти не можна')
 assert hw.findChild(QObject, 'hardwareCameraUpdate') is None, 'the camera update lives on its home card and in the preflight check'
 def value_texts(item):
     texts = [o.property('text') for o in item.findChildren(QObject)]
@@ -509,13 +509,20 @@ for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareSt
 # Owner (2026-12-02): groups, one line each, no «Перевірити зараз», «Шукати знову» or «Сховати справне».
 for gone in ('hardwareShowOk', 'hardwareCheckNow', 'fcLinkSearch'):
     assert hw.findChild(QObject, gone) is None, gone
-assert child(hw, 'hardwareCamera').property('visible'), 'everything shows, problems first in their group'
+assert not child(hw, 'hardwareCamera').property('visible'), 'a row shows when its tile is chosen'
+def choose(panel, group, key):
+    from PySide6.QtCore import QMetaObject, Q_ARG
+    QMetaObject.invokeMethod(panel, 'pick', Q_ARG('QVariant', group), Q_ARG('QVariant', key))
+    app.processEvents()
+choose(hw, 'Камера', 'video')
+assert child(hw, 'hardwareCamera').property('visible')
 assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
 # «Пульт» left the flight bar: a line in «Обладнання»; «Налаштувати» opens the sticks and switches.
 assert bar.findChild(QObject, 'flightBarController') is None, '«Пульт» is not on the bar'
 opened = []
 hw.openController.connect(lambda: opened.append(1))
 line = child(hw, 'hardwareController')
+choose(hw, 'ПК', 'radio')
 setup_btn = child(hw, 'hardwareControllerSetup')
 assert setup_btn.property('text') == 'Налаштувати'
 setup_btn.clicked.emit()

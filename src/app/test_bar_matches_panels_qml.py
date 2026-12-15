@@ -53,7 +53,7 @@ red, amber, green, grey = (bar.property(n).name() for n in ('red', 'amber', 'gre
 
 # Everything the panel shows is fine: the bar says so.
 assert block.property('level') == 'ready' and block.property('value') == 'усе працює', block.property('value')
-assert child(hw, 'hardwareTopText').property('text') == '✓ Готово до польоту'
+assert child(hw, 'hardwareTopText').property('text') == 'Летіти можна · усе працює'
 assert dot('hardwareCamera') == green
 # Who decodes the video (owner, 2026-12-06): the video card or the processor, on the camera's line.
 hw.setProperty('decoder', 'gpu')
