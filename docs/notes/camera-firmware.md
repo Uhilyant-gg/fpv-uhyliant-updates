@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- ONE VERSION NUMBER (owner 2026-12-15: «версії прошивки камери і прошивки станції мають збігатися»): from 2.1.25 the
+  station X.Y.Z ships Uhiles X.Y.Z. Release flow (coordinator): merge the station PRs → in fpv-uhyliant-firmware run
+  `python tools/sync_agent.py` (the station's main) and merge → tag that firmware commit `vX.Y.Z` (the image's
+  UHYLIANT_VERSION comes from the tag; untagged builds are `0.0.0-dev-<hash>`) → pin it in firmware_pin.py
+  (version X.Y.Z, build/url vX.Y.Z, sha256, size, agent_md5 from the release's manifest.json) in the last station PR with
+  the version bump → release. The release pipeline refuses another number or another agent (tools/check_release_pin.py).
+- THE IMAGE CARRIES THE STATION'S AGENT BYTE FOR BYTE (drone check 2.1.24 found the image's agent was buildroot's own
+  build, so the station wrote its build onto the flash overlay after every update): the agent is built only by the
+  station's tools/build_agent.py with the zig pinned in tools/agent-requirements.txt (same bytes on Windows and Linux,
+  checked 2026-12-15); the firmware repo keeps that binary (sync_agent.py) and its CI rebuilds it from the station at
+  AGENT_COMMIT and compares. camera_agent.py: when /rom has the station's agent, an overlay copy is removed (AGENT_LOOK /
+  DROP_OVERLAY_AGENT), so nothing is written to flash.
 - Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; released in 2.0.48): the
   station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
   sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,

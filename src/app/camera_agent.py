@@ -128,6 +128,20 @@ FC_FRESH_S = 3.0  # fc_ready: the agent answered this recently, saying it reads 
 MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
+# Uhiles carries the station's own agent in its read-only image (/rom); an older station put its build on the flash
+# overlay (jffs2), which hides the image's one. The drone, 2.1.24: the image's agent was another build of the same source,
+# so every update wrote 150 KB to flash again. Uhiles 2.1.25+ carries the station's binary byte for byte: an overlay
+# copy is then removed, so the image's own agent is used and nothing is written.
+ROM_AGENT = "/rom" + AGENT
+OVERLAY_AGENT = "/overlay/root" + AGENT
+AGENT_LOOK = (
+    f"for f in {AGENT} {ROM_AGENT}; do m=$(md5sum $f 2>/dev/null | cut -d' ' -f1); echo ${{m:--}}; done; "
+    f"[ -e {OVERLAY_AGENT} ] && echo overlay || echo -"
+)
+# The overlay copy goes, the kernel forgets the cached name, and /usr/bin/uhagent is read again (the image's one).
+DROP_OVERLAY_AGENT = (
+    f"rm -f {OVERLAY_AGENT}; sync; echo 2 > /proc/sys/vm/drop_caches; md5sum {AGENT} 2>/dev/null | cut -d' ' -f1"
+)
 CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
@@ -710,6 +724,17 @@ def encoder_key(host, path) -> tuple:
 SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
 SSH_IDR_GAP_S = 1.0
 SSH_IDR_TRIES = 6
+
+
+def agent_step(look, want) -> str:
+    """What the station does with the camera's agent program, from AGENT_LOOK's answer (md5 of /usr/bin/uhagent, of
+    the image's /rom copy, «overlay» when the flash holds a copy): «keep» it, «drop» the overlay copy (the image's own
+    is the station's), or «put» the station's build."""
+    lines = (str(look or "").split() + ["-", "-", "-"])[:3]
+    have, rom, overlay = lines
+    if rom == want and overlay == "overlay":
+        return "drop"
+    return "keep" if have == want else "put"
 
 
 def config_text(
@@ -1961,10 +1986,17 @@ class CameraAgent(QObject):
                         if str(pids or "").strip():
                             self._done.emit("start", ("running", control))
                             return
-                    code, out = shell.run(f"md5sum {AGENT} 2>/dev/null | cut -d' ' -f1")
-                    if binary is not None and str(out).strip() != hashlib.md5(binary).hexdigest():
-                        shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
-                        shell.put(AGENT, binary, 0o755)
+                    if binary is not None:
+                        want = hashlib.md5(binary).hexdigest()
+                        _code, out = shell.run(AGENT_LOOK)
+                        step = agent_step(out, want)
+                        if step != "keep":
+                            shell.run(f"{KILL_AGENTS}; true")  # the scanner runs on: put = a new file moved in
+                        if step == "drop":
+                            _code, out = shell.run(DROP_OVERLAY_AGENT)
+                            step = "keep" if str(out).strip() == want else "put"
+                        if step == "put":
+                            shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
                     shell.put(SESSION, session.encode(), 0o600)
                     code, out = shell.run(start_command(link))

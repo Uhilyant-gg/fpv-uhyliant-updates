@@ -1,0 +1,3 @@
+# The camera agent's compiler (tools/build_agent.py), pinned: the same zig gives the same bytes on Windows and Linux,
+# so the Uhiles image (fpv-uhyliant-firmware) carries exactly the station's agent. Change = a new agent md5 everywhere.
+ziglang==0.17.1
