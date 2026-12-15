@@ -13,6 +13,7 @@ checked). They are separate data files the station reads; none of them is part o
 | `inav/clarity.mcm` | INAV analogue font «clarity» (MAX7456, 512 glyphs) | [iNavFlight/inav-configurator](https://github.com/iNavFlight/inav-configurator) `resources/osd/analogue` @ 923c4c4 | GPL-3.0, `GPL-3.0.txt` | none |
 | `ardupilot/clarity.mcm` | ArduPilot analogue font «clarity» (MAX7456) | [ArduPilot/ardupilot](https://github.com/ArduPilot/ardupilot) `libraries/AP_OSD/fonts` @ 4f5b0a9 | GPL-3.0, `GPL-3.0.txt` | none |
 | `fira/FiraSansCondensed-SemiBold.ttf` | Fira Sans Condensed SemiBold: the figures of the station's icon OSD styles («Кутки», «HUD», «Кільця»; OsdIconStyle.qml), Latin + Cyrillic | [google/fonts](https://github.com/google/fonts) `ofl/firasanscondensed` (main, 2026-12-11; SHA-256 5a9586bc…6c01cd) | SIL Open Font License 1.1, `fira/OFL.txt` (Copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A.) | none |
+| `tabler/tabler-icons-station.ttf` | The window icons (96 glyphs of Tabler Icons, subset by `tools/build_icon_font.py`; IconGlyphs.js maps the names) for the approved window design (docs/design/windows-concept) | [tabler/tabler-icons](https://github.com/tabler/tabler-icons) `@tabler/icons-webfont` 3.59.0 | MIT, `tabler/LICENSE` (Copyright (c) 2020-2026 Paweł Kuna) | subset only |
 
 The GPL-3.0 fonts are shipped unchanged; their source is the files themselves (and the projects above).
 

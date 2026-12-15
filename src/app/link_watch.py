@@ -23,6 +23,10 @@ import flight_recorder
 SAMPLE_S = 1.0  # one sample a second: the graph model changes ≤1×/s (≤10 Hz is the limit)
 KEEP = 60
 LONG_KEEP = 300  # the window's «Останні 5 хвилин»: the delay and the lost seconds, once a second
+# The windows' charts (approved design 2026-12-15): the last 15 minutes in 5-second points (180 points), so QML gets a
+# short list once a second, never 900 raw samples.
+HISTORY_S = 900
+HISTORY_STEP_S = 5
 # The chain's thresholds (ConnectionCheck.qml): loss ≥3 % amber, ≥10 % red; delay to the screen >150 ms amber, >300 red.
 # «ping» = the network's round trip to the camera alone (owner 2026-12-11: «на верхній панелі тільки пінг мережі»):
 # >100 ms amber, >200 red (≈ the delay's 150/300 to the screen less this PC's share).
@@ -112,6 +116,24 @@ def worse_at(values, times) -> str:
     return seen
 
 
+def bucketed(samples: dict, step: int, total: int | None = None) -> dict:
+    """Once-a-second samples folded into points of `step` seconds, the newest point last (it may be partial). `total`:
+    how many samples were ever taken, so a point always covers the same seconds and the chart does not shimmer."""
+    lost = samples.get("lost", [])
+    n = len(lost)
+    total = n if total is None else total
+    out = {"lost": [], "delay": [], "loss": [], "step": step, "span": HISTORY_S}
+    a = 0
+    while a < n:
+        b = min(n, a + step - (total - n + a) % step)
+        out["lost"].append(any(lost[a:b]))
+        for name in ("delay", "loss"):
+            part = [v for v in samples.get(name, [])[a:b] if v is not None]
+            out[name].append(round(sum(part) / len(part), 2) if part else None)
+        a = b
+    return out
+
+
 class LinkWatch(QObject):
     changed = Signal()
 
@@ -148,6 +170,9 @@ class LinkWatch(QObject):
     def _clear(self):
         self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at")}
         self._long = {k: [] for k in ("delay", "lost", "at")}
+        self._hist = {k: [] for k in ("delay", "loss", "lost")}
+        self._hist_total = 0
+        self._hist_cache = None
 
     # --- QML ---------------------------------------------------------------------------------------------------
     @Property("QVariantMap", notify=changed)
@@ -182,6 +207,14 @@ class LinkWatch(QObject):
             "at": list(long["at"]),
             "bands": list(BANDS["delay"]),
         }
+
+    @Property("QVariantMap", notify=changed)
+    def history(self):
+        """{delay: [ms|None], loss: [%|None], lost: [bool], step, span} for the last 15 minutes, a point per 5 s (the
+        delay and the loss averaged, a point is «lost» when the link was lost any second of it)."""
+        if self._hist_cache is None:
+            self._hist_cache = bucketed(self._hist, HISTORY_STEP_S, self._hist_total)
+        return self._hist_cache
 
     @Property(bool, notify=changed)
     def worsening(self):
@@ -237,6 +270,11 @@ class LinkWatch(QObject):
             if name in self._long:
                 self._long[name].append(value)
                 del self._long[name][:-LONG_KEEP]
+            if name in self._hist:
+                self._hist[name].append(value)
+                del self._hist[name][:-HISTORY_S]
+        self._hist_total += 1
+        self._hist_cache = None
         self._update_trend(now, lost)
         self.changed.emit()
         return True

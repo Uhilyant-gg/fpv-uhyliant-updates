@@ -7,7 +7,12 @@ import QtQuick.Controls
 // order (w.sideSheets) and closes the oldest when a third opens or when two do not fit.
 Popup {
     id: sheet
-    property color fill: theme.glassDense
+    // The approved window design (owner 2026-12-15, docs/design/windows-concept): its own width (the mockup's 360 px for
+    // «Зв’язок», «Обладнання», «Пульт»; 640 for «Starlink»), the window colour, 12 px inside. The panel inside then sits
+    // at anchors.margins 0 (the sheet's padding is the margin).
+    property bool designed: false
+    property int sheetWidth: theme.sideSheet
+    property color fill: designed ? Qt.rgba(theme.winBg.r, theme.winBg.g, theme.winBg.b, 0.97) : theme.glassDense
     readonly property int slot: { var o = w.sideSheets || []; var i = o.indexOf(sheet); return i < 0 ? 0 : o.length - 1 - i }
     readonly property int shown: Math.max(1, (w.sideSheets || []).length)
     modal: false
@@ -16,8 +21,15 @@ Popup {
     // window still take their clicks (two side by side, toggled from the bar). A popup's own Esc would take the key
     // from the flight screen's Esc and do nothing (not focused): never set here.
     closePolicy: Popup.NoAutoClose
-    width: Math.min(theme.sideSheet, shown > 1 ? Math.floor((w.width - 32) / 2) : w.width - 40)
-    x: w.width - 12 - (slot + 1) * width - slot * 8
+    width: Math.min(sheetWidth, shown > 1 ? Math.floor((w.width - 32) / 2) : w.width - 40)
+    // The sheets to the right of this one (opened after it) push it left by their own widths.
+    readonly property real rightOf: {
+        var o = w.sideSheets || [], i = o.indexOf(sheet), sum = 0;
+        for (var k = i + 1; k > 0 && k < o.length; k++)
+            sum += o[k].width + 8;
+        return sum;
+    }
+    x: w.width - 12 - width - rightOf
     y: (flightBar.visible ? flightBar.height : 0) + 8
     // fitHeight > 0: the sheet is as tall as its content, no empty space at the bottom (owner 2026-12-15); a taller content
     // scrolls inside the panel.
@@ -43,9 +55,10 @@ Popup {
         w.sideSheetOpened(sheet);
     }
     onClosed: w.sideSheetClosed(sheet)
+    padding: 12
     background: Rectangle {
         color: fill
-        border.color: theme.lineStrong
-        radius: 14
+        border.color: designed ? theme.winBorder : theme.lineStrong
+        radius: designed ? 12 : 14
     }
 }

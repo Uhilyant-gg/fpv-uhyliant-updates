@@ -4,7 +4,9 @@ import QtQuick.Controls
 SideSheet {
     id: connectionPopup
     objectName: "connectionPopup"
-    fitHeight: connectionContent.item ? connectionContent.item.fitHeight + 34 : 0
+    designed: true
+    sheetWidth: 360
+    fitHeight: connectionContent.item ? connectionContent.item.fitHeight + 26 : 0
     onAboutToShow: connectionContent.active = true
     onClosed: connectionContent.active = false
     contentItem: Loader {
@@ -14,7 +16,6 @@ SideSheet {
         sourceComponent: Component {
             ConnectionPanel {
                 anchors.fill: parent
-                anchors.margins: 16
                 transport: player.transport
                 history: flightBar.history
                 outages: typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.outages.length : flightBar.outages
