@@ -44,10 +44,9 @@ Item {
    ["↓ Від супутника", st.downMbps === undefined ? "—" : num(st.downMbps, 1) + " Мбіт/с"],
    ["↑ До супутника", st.upMbps === undefined ? "—" : num(st.upMbps, 1) + " Мбіт/с"],
    ["Втрати", st.dropPct === undefined ? "—" : num(st.dropPct, 1) + "%"],
-   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"],
-   // Owner, 2026-12-04: the address is a plain row here (no «Деталі», no «Перевірити зараз»: the station
-   // asks the dish by itself every 3 s).
-   ["Адреса антени", (root.address || "не вказана") + (root.address && root.facts.starlinkFromCamera ? " (з камери)" : "")]]},
+   // The camera's IPv6 address left this window (owner 2026-12-12: «краще це в Зв’язок перенести»): «Зв’язок» says
+   // «IPv6 камери: є · прямий шлях працює», the address only in its hover hint.
+   ["Небо закрите", st.obstructedPct === undefined ? "—" : num(st.obstructedPct, 1) + "%"]]},
   {group: "GPS антени", items: [
    ["GPS", st.gpsValid === undefined || st.gpsValid === null ? "—" : (st.gpsValid ? "є" : "немає")],
    ["Супутники GPS", st.gpsSats === undefined || st.gpsSats === null ? "—" : String(st.gpsSats)],

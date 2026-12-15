@@ -121,6 +121,11 @@ QtObject {
   if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"), fit(why ? "пульт: " + why : "", "пульт: потребує уваги"))
   return line("off")  // no radio on this PC: the drone flies from its own radio
  }
+ // No radio on this PC (owner 2026-12-12): amber in «ПК» only — the station watches, does not control. The drone flies
+ // from its own receiver, so «Готово до польоту», the flight bar and the «Дрон» group stay as they are (not in `all`).
+ readonly property bool radioMissing: !setup && controller.level === "off" && typeof controllerRuntime !== "undefined"
+   && controllerRuntime !== null && controllerRuntime.absent === true
+ readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено") : controller
  readonly property var recording: {
   if (typeof dvrRuntime === "undefined" || dvrRuntime === null) return line("off")
   if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису")
@@ -169,9 +174,9 @@ QtObject {
  // «Обладнання»'s three groups (owner 2026-12-10, point 2): Камера / Дрон / ПК, each its worst line.
  readonly property var cameraLines: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare])
  readonly property var droneLines: [fcLinkState, fc, power, gps]
- readonly property var pcLines: [controller, recording, pc]
+ readonly property var pcLines: [radio, recording, pc]
  function rank(level) { return level === "bad" ? 3 : (level === "warn" ? 2 : (level === "unknown" ? 1 : 0)) }
- // {level, brief, problem}: problem = red or amber (such a group unfolds by itself).
+ // {level, brief, problem}: problem = red or amber (the group's line is coloured).
  function group(lines) {
   var worst = null, n = 0
   for (var i = 0; i < lines.length; i++) {

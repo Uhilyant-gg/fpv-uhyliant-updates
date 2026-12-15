@@ -261,7 +261,8 @@ def make_station(args):
             "control": {k: link.get(k) for k in ("answering", "state", "ageMs", "lossPct")},
             "agentState": agent.state_line(),
             "agentMessage": agent.message,
-            "videoTarget": connections.linksFor(DEVICE_ID).get("video", ""),
+            # The text no longer carries the address (owner 2026-12-12): «… → цей ПК ✓» + where the camera really sends.
+            "videoTarget": " ".join(str(connections.linksFor(DEVICE_ID).get(k, "")) for k in ("video", "videoWhere")),
         }
         tmp = Path(args.status).with_suffix(".tmp")
         tmp.write_text(json.dumps(out, ensure_ascii=False, default=str), encoding="utf-8")

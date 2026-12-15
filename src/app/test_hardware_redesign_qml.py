@@ -1,5 +1,5 @@
-"""«Обладнання» redesign (owner 2026-12-10, all 7 points): the main thing on top, three folded groups that unfold by
-themselves on a problem, technical lines under «Подробиці» lifted when they fail, «Готовність до зльоту», the
+"""«Обладнання» redesign (owner 2026-12-10, all 7 points; 2026-12-12: nothing folds): the main thing on top, three
+groups always open with every line shown, problems lifted to the top of their group, «Готовність до зльоту», the
 station's fixes, sparklines with the trend warning and a hint on every line."""
 
 import os
@@ -45,28 +45,21 @@ def group_of(name):
 
 # 1. The main thing on top in one line.
 assert find('hardwareTopText').property('text') == '✓ Готово до польоту', find('hardwareTopText').property('text')
-# 2. Three groups, all folded while fine, each one line of state.
+# 2. Three groups, always open (owner 2026-12-12: no ▾, no «Подробиці»), each one line of state.
 for g in ('Камера', 'Дрон', 'ПК'):
-    assert not group_of(g).property('open'), g
+    assert group_of(g).property('open') is None, 'no folding left: ' + g
     assert find('hardwareGroupBrief_' + g).property('text') == 'усе працює', g
-assert not find('hardwareCamera').property('visible') or not group_of('Камера').property('open')
-# A click unfolds any group, a second folds it.
-group_of('ПК').setProperty('userOpen', True); app.processEvents()
-assert group_of('ПК').property('open') and find('hardwareRecording').property('visible')
-group_of('ПК').setProperty('userOpen', False); app.processEvents()
-# 3. Technical lines hidden under «Подробиці» while fine.
-group_of('Камера').setProperty('userOpen', True); app.processEvents()
-assert find('hardwareCamera').property('visible')
-assert not find('hardwareCameraSoftware').property('visible') and not find('hardwareCameraAgent').property('visible')
-group_of('Камера').setProperty('details', True); app.processEvents()
-assert find('hardwareCameraSoftware').property('visible') and find('hardwareCameraAgent').property('visible')
-group_of('Камера').setProperty('details', False); group_of('Камера').setProperty('userOpen', None); app.processEvents()
-# A failing technical line: its group unfolds by itself and the line is lifted out of «Подробиці».
+assert not [o for o in hw.findChildren(QObject) if o.objectName().startswith('hardwareDetails_')], '«Подробиці» gone'
+# 3. Every line shown, technical ones too, and no line folds (no ▸/▾ at its end).
+for name in ('hardwareCamera', 'hardwareCameraSoftware', 'hardwareCameraAgent', 'hardwareRecording', 'hardwareFcLink'):
+    assert find(name).property('visible'), name
+arrows = [o.property('text') for o in hw.findChildren(QObject) if o.property('text') in ('▸', '▾')]
+assert arrows == [], arrows
+# A failing technical line goes to the top of its group with its explanation under it.
 emit('cameraAgent', agentText='не відповідає')
-assert group_of('Камера').property('open'), 'a group with a problem unfolds by itself'
-assert find('hardwareCameraAgent').property('visible') and not find('hardwareCameraSoftware').property('visible')
+agent_line = find('hardwareCameraAgent')
+assert agent_line.property('visible') and agent_line.property('detailShown')
 assert find('hardwareGroupBrief_Камера').property('text') == 'агент камери не відповідає'
-assert not group_of('Дрон').property('open') and not group_of('ПК').property('open'), 'only the group with the problem'
 assert find('hardwareTopText').property('text') == '⚠ агент камери не відповідає'
 # 4. The station's fix, said in plain words.
 emit('hardwareAutoFix', working='запускаю агента камери знову')
@@ -74,11 +67,10 @@ assert find('hardwareAutoFix').property('visible') and find('hardwareAutoFix').p
 emit('cameraAgent', agentText='працює · відповідь 9 мс')
 emit('hardwareAutoFix', working='', note='✓ виправлено: агент камери знову відповідає')
 assert find('hardwareAutoFix').property('text') == '✓ виправлено: агент камери знову відповідає'
-assert not group_of('Камера').property('open'), 'folds again once fine'
-# 5. «Готовність до зльоту»: one line of ticks, unfolds on a click; red = the same as «ARM заборонено».
+# 5. «Готовність до зльоту»: one line of ticks; what is not fine shows under it; red = the same as «ARM заборонено».
 ready = find('hardwareReadiness')
-assert ready.property('visible') and not ready.property('open')
-ready.setProperty('open', True); app.processEvents()
+assert ready.property('visible') and ready.property('open') is None
+assert find('hardwareReadinessList').property('count') == 0, 'all fine: only the ticks'
 assert ready.property('ticks') == '✓ Відео  ✓ Зв’язок  ✓ Польотник  ✓ Батарея  ✓ GPS  ✓ Камера', ready.property('ticks')
 bad = [dict(i) for i in OK]
 bad[3].update(level='bad', text='3,40 В/банку — замало для польоту')
@@ -87,13 +79,14 @@ top = find('hardwareTopText').property('text')
 assert top == 'ARM заборонено: Батарея: 3,40 В/банку — замало для польоту → замініть акумулятор', top
 assert find('hardwareArmBlock').property('visible')
 assert '✗ Батарея' in ready.property('ticks') and '✓ Відео' in ready.property('ticks')
+assert find('hardwareReadinessList').property('count') == 1, 'only the battery, under the ticks'
 emit('armBlock', reason='', checklist=OK)
 # 6. Sparklines and the early warning by trend.
 assert find('hardwareTempSpark').property('points') is not None
 emit('hardwareTrends', tempWarning='камера гріється: за ~3 хв буде перегріта (90 °C)', warning='камера гріється: за ~3 хв буде перегріта (90 °C)')
 assert find('hardwareTopText').property('text') == '⚠ камера гріється: за ~3 хв буде перегріта (90 °C)'
 assert find('hardwareTempTrend').property('text').startswith('камера гріється')
-assert group_of('Камера').property('open') and find('hardwareGroupBrief_Камера').property('text') == 'камера гріється'
+assert find('hardwareGroupBrief_Камера').property('text') == 'камера гріється'
 # 7. A plain-words hint on every line.
 lines = [o for o in hw.findChildren(QObject) if o.property('titleWidth') == 120]
 assert len(lines) >= 12 and all(o.property('hint') for o in lines), [o.objectName() for o in lines if not o.property('hint')]
@@ -104,7 +97,6 @@ if shot:
     from PySide6.QtQuick import QQuickWindow
     emit('hardwareTrends', cellWarning='батарея сідає: за ~4 хв буде 3,3 В на банку', warning='батарея сідає: за ~4 хв буде 3,3 В на банку',
          cellPoints=[3.98, 3.97, 3.97, 3.95, 3.94, 3.93, 3.91, 3.90, 3.88, 3.87, 3.85], tempPoints=[52, 53, 55, 55, 56, 58, 59, 60, 61, 61, 62])
-    group_of('Дрон').setProperty('userOpen', True)
     win = QQuickWindow(); win.resize(620, 900); win.setColor('#121a23')
     hw.setProperty('parent', win.contentItem()); hw.setProperty('width', 620); hw.setProperty('height', 900)
     win.show()

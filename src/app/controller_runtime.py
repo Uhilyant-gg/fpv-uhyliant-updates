@@ -196,6 +196,11 @@ class ControllerRuntime(QObject):
             return human_summary("controller-calibration-in-progress")
         return human_summary(self._state.get("reasonCode", ""))
 
+    @Property(bool, notify=changed)
+    def absent(self):
+        """No radio seen on this PC (owner 2026-12-12: «Обладнання» → «Пульт» amber: the station only watches)."""
+        return self._wizard is None and self._state.get("reasonCode", "") == "controller-not-observed"
+
     @Property(str, notify=changed)
     def controllerName(self):
         controller = self._state.get("controller") or {}

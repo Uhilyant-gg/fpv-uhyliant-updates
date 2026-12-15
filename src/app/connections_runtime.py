@@ -626,6 +626,7 @@ class ConnectionsRuntime(QObject):
             }
         out["static"] = self._static_link(device_id, statuses.get("static") or {})
         out["video"] = self._video_text(device_id)
+        out["videoWhere"] = self._video_where(device_id)
         return out
 
     def _static_link(self, device_id, status) -> dict:
@@ -655,7 +656,8 @@ class ConnectionsRuntime(QObject):
         }
 
     def _video_text(self, device_id) -> str:
-        """«Відео зараз іде: <type> → <where>» for our firmware (the camera pushes to the chosen type only)."""
+        """«Відео зараз іде: <type> → цей ПК» for our firmware (the camera pushes to the chosen type only); the address
+        itself only in the hover hint (``videoWhere``, owner 2026-12-12: no raw IPs in the pilot's text)."""
         kind = self._selected.get(device_id, "")
         if not kind:
             return "Тип підключення не вибрано: відео не йде"
@@ -663,9 +665,17 @@ class ConnectionsRuntime(QObject):
         label = self.labelFor(device_id, kind)
         if not address:
             return f"{label}: станція ще не знає, куди слати відео"
-        where = f"[{address}]:{port}" if ":" in str(address) else f"{address}:{port}"
         arrives = " ✓" if self._video_arrives(device_id) else " · відео поки не надходить"
-        return f"{label} → {where}{arrives}"
+        return f"{label} → цей ПК{arrives}"
+
+    def _video_where(self, device_id) -> str:
+        """Where the camera sends the video («ip:port», «[v6]:port»), for the hover hint; "" when not known."""
+        if not self._selected.get(device_id, ""):
+            return ""
+        address, port = self._video_target(device_id)
+        if not address:
+            return ""
+        return f"[{address}]:{port}" if ":" in str(address) else f"{address}:{port}"
 
     def _wg(self, device_id) -> bool:
         """Our firmware: its «cloud» way is WireGuard (the group's hub)."""
