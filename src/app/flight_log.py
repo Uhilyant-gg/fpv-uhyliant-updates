@@ -34,7 +34,7 @@ from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
-SHORT_FLIGHT_S = 20  # shorter visits to the flight screen get no summary popup
+SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = "flight.json"
 _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
@@ -662,18 +662,25 @@ class BlackBoxRuntime(QObject):
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             summary = {}
-        if summary.get("durationS", 0) < SHORT_FLIGHT_S and not any(x.get("armed") for x in log.samples):
-            # A short look at the flight screen without arming is not a flight: nothing for the journal.
+        short = (
+            bool(summary)
+            and summary.get("durationS", 0) < SHORT_FLIGHT_S
+            and not any(x.get("armed") for x in log.samples)
+        )
+        if short:
+            # A short look at the flight screen without arming is not a flight: nothing for the journal. The summary
+            # window still opens (owner 2026-12-12: «він має бути завжди»), it only has no files to show.
             shutil.rmtree(log.folder, ignore_errors=True)
-            summary = {}
-        if summary and recorded:
+            summary["folder"] = ""
+            summary["short"] = True
+        elif summary and recorded:
             summary["recorder"] = recorded
         self._summary = summary
         self._read_flights_later()
         self.changed.emit()
-        if summary and summary.get("durationS", 0) >= SHORT_FLIGHT_S:
-            self.finished.emit()
-        if summary and recorded:
+        if summary:
+            self.finished.emit()  # after EVERY exit from the flight screen, whatever its length
+        if summary and recorded and not short:
             self._after(log.folder, dict(log.header))
 
     def _after(self, folder: Path, header: dict):

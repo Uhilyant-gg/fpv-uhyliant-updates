@@ -99,15 +99,18 @@ def test_a_short_visit_without_arming_leaves_nothing_in_the_journal(tmp_path):
     finished = []
     rt.finished.connect(lambda: finished.append(1))
     fly(rt, clock, 5)
-    assert finished == [] and list((tmp_path / "box").iterdir()) == [] and rt.flights == []
+    assert list((tmp_path / "box").iterdir()) == [] and rt.flights == []
+    # …but its summary window still opens (owner 2026-12-12: after EVERY exit from the flight screen).
+    assert finished == [1] and rt.lastSummary["short"] is True and rt.lastSummary["folder"] == ""
+    assert rt.lastVerdict["level"] == "ok" and not rt.lastHasChart and not rt.openLastFlight()
 
 
-def test_a_short_armed_flight_is_kept_without_a_popup(tmp_path):
+def test_a_short_armed_flight_is_kept_and_shows_its_summary(tmp_path):
     rt, clock, _ = make(tmp_path, [{"fps": 30, "lost": False, "armed": True}])
     finished = []
     rt.finished.connect(lambda: finished.append(1))
     fly(rt, clock, 5)
-    assert finished == [] and len(list((tmp_path / "box").iterdir())) == 1
+    assert finished == [1] and len(list((tmp_path / "box").iterdir())) == 1 and "short" not in rt.lastSummary
 
 
 def test_own_folder_setting_and_oldest_flights_removed(tmp_path):
