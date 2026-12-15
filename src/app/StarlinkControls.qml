@@ -132,9 +132,18 @@ Rectangle {
   // A question: only its buttons answer it (owner 2.1.14).
   closePolicy: Popup.NoAutoClose
   title: q.title || ""
-  ColumnLayout {
-   width: 420
-   spacing: 12
+  // A compact card in the middle (owner 2026-12-15: the window ran across the whole screen, the buttons far apart).
+  width: Math.min(460, Overlay.overlay ? Overlay.overlay.width - 40 : 460)
+  padding: 20
+  background: Rectangle { color: theme.glass; border.color: confirm.q.risky ? theme.bad : theme.accent; radius: 12 }
+  header: Text {
+   text: confirm.title
+   color: theme.text; font.pixelSize: 17; font.bold: true
+   wrapMode: Text.Wrap
+   leftPadding: 20; rightPadding: 20; topPadding: 20
+  }
+  contentItem: ColumnLayout {
+   spacing: 14
    Text {
     objectName: "starlinkConfirmArmed"
     visible: root.mayBeArmed && confirm.q.risky === true
@@ -147,21 +156,23 @@ Rectangle {
     color: theme.text; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    RowLayout {
+    Layout.fillWidth: true
     spacing: 10
-    Button {
-     objectName: "starlinkConfirmGo"
-     text: confirm.q.button || "Так"
-     Layout.preferredHeight: theme.target
-     onClicked: { confirm.close(); root.ctl.run(confirm.key, confirm.value) }
-     contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-     background: Rectangle { radius: 7; color: confirm.q.risky ? theme.bad : theme.accent }
-    }
     Item { Layout.fillWidth: true }
     Button {
      objectName: "starlinkConfirmCancel"
      text: "Скасувати"
      Layout.preferredHeight: theme.target
      onClicked: confirm.close()
+    }
+    Button {
+     objectName: "starlinkConfirmGo"
+     text: confirm.q.button || "Так"
+     Layout.preferredHeight: theme.target
+     Layout.minimumWidth: 90
+     onClicked: { confirm.close(); root.ctl.run(confirm.key, confirm.value) }
+     contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     background: Rectangle { radius: 7; color: confirm.q.risky ? theme.bad : theme.accent }
     }
    }
   }
