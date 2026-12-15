@@ -4,8 +4,8 @@
 Every few seconds the station asks each dish for its state (latency, loss, obstruction, alerts). The drone's dish
 can only be reached while the link works, so the cause of a dropout is told right after the link is back, from the
 dishes' own outage lists and event logs ("перешкода в небі", "великі втрати на прийомі", …). Every outage a dish
-reports during a flight goes to «Підсумок польоту» and the flight recorder (outageSeen). Only reading requests are
-ever sent to a dish or a router.
+reports during a flight goes to «Підсумок польоту» and the flight recorder (outageSeen). By itself the station only
+reads; the Starlink window's buttons (``control``, starlink_control) send commands when the pilot presses them.
 """
 
 from __future__ import annotations
@@ -149,8 +149,16 @@ class StarlinkRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
+        # The Starlink window's buttons (owner 2026-12-11, M11…M24): commands only when the pilot presses them.
+        from starlink_control import StarlinkControl
+
+        self._control = StarlinkControl(self)
 
     # --- properties ------------------------------------------------------------
+    @Property(QObject, constant=True)
+    def control(self):
+        return self._control
+
     @Property(bool, notify=changed)
     def available(self):
         return self._available
@@ -442,6 +450,7 @@ class StarlinkRuntime(QObject):
             self._diag_at = {"drone": -1e9, "ground": -1e9}
             self._clients_at = -1e9
             self._poll_extras()
+            self._control.look()
 
     def warning(self) -> str:
         """A problem the dish reports while the video still plays (for the link doctor)."""

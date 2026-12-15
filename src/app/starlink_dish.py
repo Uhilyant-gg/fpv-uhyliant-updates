@@ -6,7 +6,9 @@ to the camera (a forwarded TCP channel), the one next to the PC straight from th
 mode too). It speaks gRPC-Web over plain HTTP. No extra libraries: the few protobuf messages needed are encoded and
 decoded here. Field numbers follow the dish's own protos (its gRPC reflection, api_version 45, firmware 2026.11).
 
-Only reading requests are ever sent from here.
+Reading requests are sent by the station by itself. The few commands (reboot, «тиша в ефірі», settings, speed test,
+ping, …) are encoded here too but are sent only when the pilot presses their button in the Starlink window
+(starlink_control).
 """
 
 from __future__ import annotations
@@ -30,6 +32,16 @@ GET_LOCATION, GET_LOCATION_ANSWERS = 1017, (1017, 2017)
 GET_DEVICE_INFO, DEVICE_INFO_ANSWER = 1008, 1004
 GET_DIAGNOSTICS, DISH_GET_DIAGNOSTICS = 6000, 6001
 WIFI_GET_CLIENTS = 3002
+# Commands (Request oneof → Response oneof), sent only by a button the pilot pressed (starlink_control).
+REBOOT, REBOOT_ANSWER = 1001, 1001
+SET_CONFIG, SET_CONFIG_ANSWER = 2010, 2010
+CLEAR_OBSTRUCTION_MAP, CLEAR_OBSTRUCTION_MAP_ANSWER = 2017, 2015
+INHIBIT_GPS, INHIBIT_GPS_ANSWER = 2014, 2013
+INHIBIT_RF, INHIBIT_RF_ANSWER = 2026, 2026
+START_SPEEDTEST, START_SPEEDTEST_ANSWER = 1027, 1027
+GET_SPEEDTEST_STATUS, SPEEDTEST_STATUS_ANSWER = 1028, 1028
+PING_HOST, PING_HOST_ANSWER = 1016, 1016
+SNOW_MELT_MODES = {"auto": 0, "on": 1, "off": 2}  # DishConfig.SnowMeltMode
 # The sky map: which parts of the sky the dish sees clearly and which are blocked.
 GET_OBSTRUCTION_MAP = DISH_GET_OBSTRUCTION_MAP = 2008
 
@@ -165,6 +177,22 @@ def _varint(value: int) -> bytes:
 def request(field: int) -> bytes:
     """A Request with one empty sub-request (get_status, get_history, …)."""
     return _varint(field << 3 | 2) + _varint(0)
+
+
+def _field(number: int, value) -> bytes:
+    """One protobuf field as protobuf itself writes it: a default value (0, False, "") is left out."""
+    if isinstance(value, (bool, int)):
+        value = int(value)
+        return _varint(number << 3) + _varint(value & 0xFFFFFFFFFFFFFFFF) if value else b""
+    if isinstance(value, str):
+        value = value.encode("utf-8")
+    return _varint(number << 3 | 2) + _varint(len(value)) + value if value else b""
+
+
+def request_with(field: int, *parts: bytes) -> bytes:
+    """A Request whose sub-request carries fields (``parts``, each from ``_field``)."""
+    body = b"".join(parts)
+    return _varint(field << 3 | 2) + _varint(len(body)) + body
 
 
 def decode(data: bytes) -> dict[int, list]:
@@ -312,6 +340,173 @@ def call(open_channel, field: int, answer: int, timeout=4.0, host=DISH_HOST, por
         channel.close()
     response = decode(unframe(http_body(bytes(raw))))
     return _message(response, answer)
+
+
+class DishRefused(Exception):
+    """The dish (or router) answered the command with a gRPC error."""
+
+    def __init__(self, code: int, message: str = ""):
+        super().__init__(f"grpc status {code}: {message}")
+        self.code, self.message = code, message
+
+
+# gRPC status codes → what the pilot reads.
+REFUSAL_TEXT = {
+    7: "антена не дозволяє цю команду без входу в акаунт Starlink",
+    16: "антена не дозволяє цю команду без входу в акаунт Starlink",
+    12: "ця антена такої команди не знає (інша прошивка)",
+    9: "антена зараз не може це зробити",
+    3: "антена не прийняла значення",
+    14: "антена зараз не відповідає",
+    4: "антена не відповіла вчасно",
+}
+
+
+def refusal_text(code: int) -> str:
+    return REFUSAL_TEXT.get(code, f"антена відмовила (код {code})")
+
+
+def _grpc_status_in(text: bytes):
+    for line in text.replace(b"\r\n", b"\n").split(b"\n"):
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"grpc-status":
+            try:
+                code = int(value.strip())
+            except ValueError:
+                return None
+            message = b""
+            for other in text.replace(b"\r\n", b"\n").split(b"\n"):
+                key, _, val = other.partition(b":")
+                if key.strip().lower() == b"grpc-message":
+                    message = val.strip()
+            return code, message.decode("utf-8", "replace")
+    return None
+
+
+def reply(raw: bytes) -> dict:
+    """The decoded Response of a gRPC-Web reply; DishRefused when the dish answered with an error (in the HTTP
+    headers of a trailers-only reply, in the trailer frame, or in the Response's own status)."""
+    head, _, _ = raw.partition(b"\r\n\r\n")
+    found = _grpc_status_in(head.split(b"\r\n", 1)[1] if b"\r\n" in head else b"")
+    if found and found[0] != 0:
+        raise DishRefused(*found)
+    body = http_body(raw)
+    payload, i = None, 0
+    while i + 5 <= len(body):
+        flag, length = body[i], struct.unpack(">I", body[i + 1 : i + 5])[0]
+        chunk = body[i + 5 : i + 5 + length]
+        if flag & 0x80:
+            found = _grpc_status_in(chunk)
+            if found and found[0] != 0:
+                raise DishRefused(*found)
+        elif payload is None:
+            payload = chunk
+        i += 5 + length
+    if payload is None:
+        raise ValueError("no data frame")
+    response = decode(payload)
+    status_ = _message(response, 2)
+    if status_ and _int(status_, 1, 0):
+        raise DishRefused(_int(status_, 1, 0), _text(status_, 2))
+    return response
+
+
+def exchange(open_channel, message: bytes, answer: int, timeout=6.0, host=DISH_HOST, port=GRPC_WEB_PORT) -> dict:
+    """Send one Request (already encoded) through a channel opened to the dish or router; the answer's message.
+
+    A reboot may close the connection before it answers: that is an empty reply, given back as {} only for it
+    (the caller knows which command it sent)."""
+    channel = open_channel(host, port)
+    try:
+        channel.settimeout(timeout)
+        channel.sendall(http_request(message, host, port))
+        raw = bytearray()
+        while True:
+            chunk = channel.recv(65536)
+            if not chunk:
+                break
+            raw += chunk
+    finally:
+        channel.close()
+    if not raw:
+        raise ConnectionError("no reply")
+    return _message(reply(bytes(raw)), answer)
+
+
+def reboot_request() -> bytes:
+    return request(REBOOT)
+
+
+def set_config_request(**values) -> bytes:
+    """dish_set_config with only the given settings (each with its «apply» flag): snow_melt ("auto"|"on"|"off"),
+    update_deferral (bool)."""
+    parts = []
+    if "snow_melt" in values:
+        parts += [_field(1, SNOW_MELT_MODES[values["snow_melt"]]), _field(1001, True)]
+    if "update_deferral" in values:
+        parts += [_field(7, bool(values["update_deferral"])), _field(7001, True)]
+    config_ = b"".join(parts)
+    return request_with(SET_CONFIG, _varint(1 << 3 | 2) + _varint(len(config_)) + config_)
+
+
+def clear_obstruction_map_request() -> bytes:
+    return request(CLEAR_OBSTRUCTION_MAP)
+
+
+def inhibit_gps_request(on: bool) -> bytes:
+    return request_with(INHIBIT_GPS, _field(1, bool(on)))
+
+
+def inhibit_rf_request(on: bool) -> bytes:
+    return request_with(INHIBIT_RF, _field(1, bool(on)))
+
+
+def start_speedtest_request(seconds: int = 0) -> bytes:
+    return request_with(START_SPEEDTEST, _field(1, int(seconds)))
+
+
+def speedtest_status_request() -> bytes:
+    return request(GET_SPEEDTEST_STATUS)
+
+
+def ping_host_request(address: str, size: int = 0) -> bytes:
+    return request_with(PING_HOST, _field(3, address), _field(4, int(size)))
+
+
+SPEEDTEST_ERROR_TEXT = {
+    1: "невідома помилка",
+    2: "немає дозволу",
+    3: "сервер тесту не відповів",
+    4: "без результату",
+    5: "антена не в мережі",
+}
+
+
+def speedtest(answer: dict) -> dict:
+    """GetSpeedtestStatusResponse → {running, id, downMbps, upMbps, error}."""
+    status_ = _message(answer, 1)
+    out = {"running": bool(_int(status_, 1, 0)), "id": _int(status_, 2, 0)}
+    errors = []
+    for key, number in (("upMbps", 1000), ("downMbps", 1001)):
+        direction = _message(status_, number)
+        values = [v for v in _floats(direction, 1) if v == v and v >= 0]
+        out[key] = round(max(values), 1) if values else None
+        err = _int(direction, 2, 0)
+        if err and SPEEDTEST_ERROR_TEXT.get(err, "") not in errors:
+            errors.append(SPEEDTEST_ERROR_TEXT.get(err, f"помилка {err}"))
+    out["error"] = ", ".join(errors)
+    return out
+
+
+def ping_result(answer: dict) -> dict:
+    """PingHostResponse → {latencyMs, dropPct} (None when the dish gave none)."""
+    result = _message(answer, 1)
+    latency, drop = _float(result, 2), _float(result, 1)
+    return {
+        "latencyMs": None if latency is None else round(latency, 1),
+        # A router leaves the loss out when it is 0 (protobuf's default).
+        "dropPct": None if latency is None else round(100 * (drop or 0.0), 1),
+    }
 
 
 def location(response_fields: dict) -> dict | None:
@@ -515,6 +710,9 @@ def status(message: dict) -> dict:
         # The dish's own GPS (None: the dish did not report it).
         "gpsValid": None if gps is None else bool(_int(gps, 1, 0)),
         "gpsSats": None if gps is None else _int(gps, 2, 0),
+        # «Не брати GPS» (M23) and «Тиша в ефірі» (M24) as the dish itself says them.
+        "gpsInhibited": None if gps is None else bool(_int(gps, 4, 0)),
+        "rfInhibited": message.get(1014) is not None and _int(_message(message, 1014), 1, 0) == 14,
         # Where the dish looks (degrees; None when not reported; newer firmware moved them to alignment).
         "azimuthDeg": _present_float(message, 1011) if message.get(1011) else _present_float(alignment, 4),
         "elevationDeg": _present_float(message, 1012) if message.get(1012) else _present_float(alignment, 5),

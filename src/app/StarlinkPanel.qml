@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // Starlink: the dish on the drone and the one next to the PC (owner 2026-12-11, p5) — state, the way back to the
 // network, sky and speed, alerts, the outages both dishes reported (M2), power (M6), self-test (M7), the dish's
-// settings (M8), model and firmware (M9), the Starlink router's clients (M10). Reading only: nothing is changed here.
+// settings (M8), model and firmware (M9), the Starlink router's clients (M10). Commands only through the buttons of
+// StarlinkControls (M11, M12, M15, M18, M20–M24), each pressed by the pilot.
 Item {
  Theme { id: theme }
  id: root
@@ -282,6 +283,8 @@ Item {
     }
    }
   }
+
+  StarlinkControls { Layout.fillWidth: true }
 
   // M2: the outages and troubles both dishes reported, with their time (newest first).
   Rectangle {

@@ -36,6 +36,20 @@
   Bench autotest 2.1.20 (https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh): 26 так / 1 ні (fixed) / 11 wait (radio 17–20,
   35–38; daylight 12, 21) — owner: the rest at the next release. FC channel 5 (ARM) stuck at 1675 from the last radio session.
   NEXT: live test — drone on Starlink, PC on wired ISP (UPnP on), then PC → backup Starlink without props. NEXT 2.1.22.
+- STARLINK BUTTONS (owner's «так» on the Starlink menu, 2026-12-11; NOT released; live trials on the owner's dish
+  2026-12-12, firmware 2026.11): starlink_control.StarlinkControl (starlinkDish.control) + StarlinkControls.qml in the
+  Starlink window: «Перезавантажити антену» (M11), «Тиша в ефірі» (M24, inhibit_rf), «Ігнорувати GPS» (M23), «Скинути
+  мапу неба» (M20), «Відкладати оновлення на 3 дні» (M15), «Танення снігу» (M18), and through the Starlink ROUTER next
+  to that dish (192.168.1.1:9001; the dish answers ping/speed test «Unimplemented»): «Тест швидкості» (M21, ≈30 с),
+  «Пінг» (M22: 1.1.1.1 + 8.8.8.8; the TCP/UDP port test has no answer in the protos — not built), «Перезавантажити
+  роутер» (M12; hidden for a Mini). Which dish: written, or picked when there are two; risky ones ask first («1–2 хв
+  без зв’язку, дрон піде у failsafe», «цей ПК теж залишиться без інтернету», «ДРОН У ПОВІТРІ!» while armed / maybe
+  armed; «тиша» on the drone's dish: cannot be undone from the station). TRIED on the real dish: ping + speed test
+  (router) OK, clear sky map OK, inhibit_gps(false) / inhibit_rf(false) accepted (no change), dish_set_config
+  PERMISSION_DENIED without a Starlink login (the station learns it by sending the CURRENT value when the window
+  opens, then greys M15/M18 with the reason). NOT tried (cut the link; the owner's OK through the coordinator first):
+  dish reboot, router reboot, «тиша» ON, «ігнорувати GPS» ON. Recorder events starlink-command(-done). Tests:
+  test_starlink_control.py (fake dish + router, real TCP gRPC-Web, requests byte for byte as the protos say).
 - PREVIOUS STATE (2026-12-11, late): RELEASED 2.1.19 (run 48858593893; PR #590). Checked by Claude on the owner's drone over
   Starlink (one router) with 2.1.18: video at once after a camera power-on, 5 min home screen without a reboot, 5× start/exit,
   3 min 29–31 fps 0 % loss. 2.1.19 fixes: camera_agent reads answers via QSocketNotifier (the 20-ms timer phase was added to
