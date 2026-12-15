@@ -461,3 +461,29 @@ def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path)
         actions.poll()
     assert steps == ["capture", "release", "capture"], steps
     actions.setActive(False)
+
+
+def test_target_switch_with_real_values_middle_captures_up_releases_down_nothing(tmp_path):
+    """Owner 2026-12-15: «тумблер захвату працює навпаки» on a normal radio (up = high). The cause was the travel learnt
+    from down → middle only (1000…1500): the middle read as «up». With real values: assigned by flipping down → middle,
+    then middle captures, up (2000) releases, down (1000) does nothing."""
+    source, clock = Source(), Clock()
+    source.channels = [1500.0, 1500.0, 1000.0, 1500.0]
+    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
+    steps = []
+    actions.targetStep.connect(steps.append)
+    actions.learn("target")
+    flip(actions, source, 2, (1000.0, 1000.0, 1500.0, 1500.0, 1500.0))  # only down → middle while assigning
+    assert actions.textFor("target") == "канал 3"
+    source.channels[2] = 1000.0
+    actions.setActive(True)
+    actions.poll()
+    assert actions.targetPosition.startswith("вниз") and steps == []
+    for value, want in ((1500.0, ["capture"]), (1000.0, []), (2000.0, ["release"]), (1500.0, ["capture"])):
+        steps.clear()
+        for _ in range(2):
+            source.channels[2] = value
+            actions.poll()
+        assert steps == want, (value, steps)
+    assert actions.targetPosition.startswith("посередині")
+    actions.setActive(False)
