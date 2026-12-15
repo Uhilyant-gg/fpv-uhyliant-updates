@@ -102,42 +102,78 @@ Item {
    detail: typeof controllerRuntime !== "undefined" && controllerRuntime && controllerRuntime.summary ? controllerRuntime.summary : "Немає даних"}
  ]
 
- // The one-sentence state and the last minute's outage (owner 2026-12-15).
+
+ // The verdict, the four big numbers and the antenna tiles (owner 2026-12-15): top to bottom, one idea each.
  property real nowS: Date.now() / 1000
  Timer { interval: 5000; running: root.visible; repeat: true; onTriggered: root.nowS = Date.now() / 1000 }
+ property string tileOpen: ""
  readonly property var qual: starlinkDish.quality || ({})
  readonly property var dishPower: det.power || ({})
  readonly property bool dishUp: starlinkDish.available || ground.available
  readonly property var dishAlerts: dishUp ? (st.alerts || []) : []
- readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (dishAlerts.length > 0 || st.currentlyObstructed || (qual.pct !== undefined && qual.pct < 70) ? (qual.pct !== undefined && qual.pct < 40 ? "problem" : "attention") : "ready"))
+ function hot(a) { return a.indexOf("перегрі") >= 0 || a.indexOf("гаряч") >= 0 }
+ readonly property var heatAlerts: dishAlerts.filter(function (a) { return root.hot(a) })
+ readonly property bool shutOff: dishAlerts.some(function (a) { return a.indexOf("вимкнулась") >= 0 })
+ readonly property bool water: dishAlerts.some(function (a) { return a.indexOf("вода") >= 0 })
+ readonly property bool lowQuality: qual.pct !== undefined && qual.pct < 70
+ readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality ? "attention" : "ready")))
+ // «На зв’язку · антена гаряча, швидкість знижена»: the state, then why.
  readonly property string statusText: {
   if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
-  var parts = [pathStep === 3 ? "Антена на зв’язку" : "Антена: " + (st.stateText || "стан невідомий")]
-  if (qual.pct !== undefined) parts.push(qual.pct + "%")
-  if (dishPower.nowW) parts.push(dishPower.nowW + " Вт")
-  if (st.currentlyObstructed) parts.push("зараз перешкода в небі")
-  if (dishAlerts.length > 0) parts.push(dishAlerts.join(", "))
-  return parts.join(" · ")
+  var head = pathStep === 3 ? "На зв’язку" : (st.stateText ? st.stateText.charAt(0).toUpperCase() + st.stateText.slice(1) : "Стан невідомий")
+  var why = dishAlerts.slice()
+  if (st.currentlyObstructed) why.push("зараз перешкода в небі")
+  if (lowQuality && why.length === 0) why.push("якість зв’язку низька")
+  return why.length > 0 ? head + " · " + why.join(", ") : head
  }
- // The newest outage of the last minute, if any (the full list is below).
- readonly property string minuteOutage: {
-  var ev = starlinkDish.events || []
-  for (var i = 0; i < ev.length; i++) {
-   var e = ev[i]
-   if (e.kind === "outage" && e.at !== undefined && nowS - e.at < 60)
-    return "Обрив за останню хвилину: " + (e.ongoing ? "триває" : String(e.seconds).replace(".", ",") + " с") + " · " + e.text
-  }
-  return ""
+ // One short line: what to do.
+ readonly property string adviceText: {
+  if (!dishUp) return "Перевірте живлення і кабель антени; станція підключається сама."
+  if (pathStep !== 3) return "Антена шукає зв’язок. Зачекайте: станція підключиться сама."
+  if (shutOff) return "Літати не варто: антена вимкнулась від перегріву. Дайте їй охолонути."
+  if (water) return "Літати не варто: у приладі вода. Огляньте антену на землі."
+  if (heatAlerts.length > 0) return "Летіти можна. Дайте антені охолонути: тінь, обдув, менше навантаження."
+  if (st.currentlyObstructed) return "Небо закрите: змініть напрям польоту або наберіть висоту."
+  if (lowQuality) return "Зв’язок слабкий: тримайтеся ближче або піднімайтеся вище."
+  return "Усе гаразд, летіти можна."
  }
+ function lvl(ok, warn) { return ok ? "ready" : (warn ? "attention" : "problem") }
+ // Latency, speed, outages: only from what the dish says; unknown stays «—».
+ readonly property var outages5: (starlinkDish.events || []).filter(function (e) { return e.kind === "outage" && (e.ongoing || (e.at !== undefined && root.nowS - e.at <= 300)) })
+ readonly property bool slow: dishAlerts.some(function (a) { return a.indexOf("швидкість знижена") >= 0 })
+ readonly property var bigNumbers: [
+  {key: "Quality", label: "Якість", value: qual.pct === undefined ? "—" : qual.pct + "%", level: qual.pct === undefined ? "unknown" : lvl(qual.pct >= 90, qual.pct >= 70)},
+  {key: "Latency", label: "Затримка антени", value: dishUp && st.latencyMs !== undefined ? st.latencyMs + " мс" : "—", level: !dishUp || st.latencyMs === undefined ? "unknown" : lvl(st.latencyMs < 80, st.latencyMs < 150)},
+  {key: "Speed", label: "Швидкість ↓ / ↑", value: dishUp && st.downMbps !== undefined ? num(st.downMbps, 0) + " / " + num(st.upMbps, 0) : "—", unit: "Мбіт/с", level: !dishUp || st.downMbps === undefined ? "unknown" : (slow ? "attention" : "ready")},
+  {key: "Outages", label: "Обриви за 5 хв", value: dishUp ? String(outages5.length) : "—", level: !dishUp ? "unknown" : lvl(outages5.length === 0, outages5.length <= 2)}
+ ]
+ // The antenna tiles: one word or number each; a click shows the details under them.
+ readonly property real obstructed: st.obstructedPct === undefined ? -1 : st.obstructedPct
+ readonly property var tiles: [
+  {key: "temp", label: "Температура", value: !dishUp ? "—" : (shutOff ? "перегрів" : (heatAlerts.length > 0 ? "гаряча" : "норма")), level: !dishUp ? "unknown" : (shutOff ? "problem" : (heatAlerts.length > 0 ? "attention" : "ready")),
+   detail: !dishUp ? "Антена не відповідає." : (heatAlerts.length > 0 ? heatAlerts.join(", ") + "." : "Антена не повідомляє про перегрів.")},
+  {key: "sky", label: "Небо", value: obstructed < 0 ? "—" : "закрито " + num(obstructed, 1) + "%", level: obstructed < 0 ? "unknown" : (obstructed >= 15 ? "problem" : (obstructed >= 5 || st.currentlyObstructed ? "attention" : "ready")),
+   detail: obstructed < 0 ? "Антена ще не сказала." : (st.currentlyObstructed ? "Зараз щось закриває небо. " : "") + "За останній час закрито " + num(obstructed, 1) + "% неба. Мапа неба нижче."},
+  {key: "power", label: "Живлення", value: dishUp && dishPower.nowW ? dishPower.nowW + " Вт" : "—", level: "unknown",
+   detail: dishPower.series && dishPower.series.length > 1 ? "За " + (dishPower.minutes || 0) + " хв: у середньому " + (dishPower.avgW || 0) + " Вт, найбільше " + (dishPower.maxW || 0) + " Вт." : "Антена ще не дала історії живлення."},
+  {key: "test", label: "Самоперевірка", value: det.selfTest === "failed" ? "помилка" : (det.selfTest === "passed" ? "пройдена" : "—"), level: det.selfTest === "failed" ? (pathStep === 3 ? "attention" : "problem") : (det.selfTest === "passed" ? "ready" : "unknown"),
+   detail: det.selfTest === "failed" ? "Антена каже: " + (det.selfTestText || "помилка") + (pathStep === 3 ? ". Але інтернет працює." : ".") : (det.selfTestText ? "Самоперевірка " + det.selfTestText + "." : "Антена ще не повідомила.")}
+ ]
+ function tileDetail() { for (var i = 0; i < tiles.length; i++) if (tiles[i].key === tileOpen) return tiles[i].detail; return "" }
+ function shortCause(t) { return String(t).replace(/\s*\([^)]*\)/g, "") }
+
  // The title and «Закрити» stand still; only the content under them scrolls (owner 2.1.14).
  RowLayout {
   id: header
   objectName: "starlinkHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-  Text { text: "Starlink"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+  spacing: 8
+  Text { text: "Starlink · антена дрона/ПК"; color: theme.text; font.pixelSize: theme.title; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
   Button {
-   id: closeBtn; objectName: "closeStarlink"; flat: true; text: "Закрити"; onClicked: root.closeRequested()
-   contentItem: Text { text: closeBtn.text; color: theme.text; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   id: closeBtn; objectName: "closeStarlink"; text: "Закрити"; onClicked: root.closeRequested()
+   Layout.preferredHeight: theme.target
+   contentItem: Text { text: closeBtn.text; color: theme.text; font.pixelSize: 16; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   background: Rectangle { radius: 7; color: closeBtn.down ? theme.surface : theme.surface2; border.color: theme.lineStrong }
   }
  }
  ScrollView {
@@ -150,44 +186,115 @@ Item {
  ColumnLayout {
   // Room for the scroll bar on the right (owner, 2026-12-04: the values stood at the window's edge).
   width: scroll.availableWidth - theme.scrollGutter
-  spacing: 8
+  spacing: 10
 
-  // Two dishes (drone and next to the PC): a big switch says which one the commands go to (owner 2026-12-15).
+  // 1. «Дрон / ПК» (only with two dishes): which dish the commands go to.
   StarlinkControls { mode: "target"; Layout.fillWidth: true }
 
-  // One sentence: the state first; a yellow / red line with the reason when something is wrong.
+  // 2. The verdict: one sentence (the state and why) coloured by level, and what to do.
   Rectangle {
    objectName: "starlinkStatus"
    Layout.fillWidth: true
-   implicitHeight: statusRow.implicitHeight + 20
+   implicitHeight: statusColumn.implicitHeight + 20
    radius: theme.radius
-   color: root.statusLevel === "problem" ? theme.badTint : (root.statusLevel === "attention" ? theme.warnTint : theme.okTint)
+   color: theme.stateTint(root.statusLevel)
    border.color: theme.stateColor(root.statusLevel)
-   RowLayout {
-    id: statusRow
+   ColumnLayout {
+    id: statusColumn
     anchors.fill: parent
     anchors.margins: 10
-    spacing: 10
-    Text { text: theme.stateIcon(root.statusLevel); color: theme.stateColor(root.statusLevel); font.pixelSize: 20; font.bold: true }
-    Text { objectName: "starlinkState"; text: root.statusText; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    spacing: 4
+    RowLayout {
+     Layout.fillWidth: true
+     spacing: 10
+     Text { text: theme.stateIcon(root.statusLevel); color: theme.stateColor(root.statusLevel); font.pixelSize: 22; font.bold: true }
+     Text { objectName: "starlinkState"; text: root.statusText; color: theme.stateColor(root.statusLevel); font.pixelSize: 17; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    }
+    Text { objectName: "starlinkAdvice"; text: root.adviceText; color: theme.text; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true }
    }
   }
-  Text {
-   objectName: "starlinkMinuteOutage"
-   visible: root.minuteOutage !== ""
-   text: root.minuteOutage
-   color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-  Text {
-   objectName: "starlinkSelfTestNote"
-   visible: root.det.selfTest === "failed" && root.pathStep === 3
-   text: "Антена каже, що самоперевірка не пройшла, але інтернет працює"
-   color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+
+  // 3. Four big numbers, each coloured by its level.
+  GridLayout {
+   objectName: "starlinkBigNumbers"
+   Layout.fillWidth: true
+   columns: 2
+   columnSpacing: 8; rowSpacing: 8
+   Repeater {
+    model: root.bigNumbers
+    Rectangle {
+     required property var modelData
+     objectName: "starlinkBig" + modelData.key
+     Layout.fillWidth: true; Layout.preferredWidth: 1
+     implicitHeight: bigCol.implicitHeight + 16
+     radius: theme.radius
+     color: theme.surface2
+     border.color: theme.stateColor(modelData.level)
+     ColumnLayout {
+      id: bigCol
+      anchors.fill: parent; anchors.margins: 8
+      spacing: 0
+      Text { text: modelData.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      Text {
+       objectName: modelData.key === "Quality" ? "starlinkQualityPct" : ("starlinkBigValue" + modelData.key)
+       text: modelData.value; color: theme.stateColor(modelData.level); font.pixelSize: 26; font.bold: true; font.features: {"tnum": 1}
+       elide: Text.ElideRight; Layout.fillWidth: true
+      }
+      Text { text: modelData.unit || " "; color: theme.textDim; font.pixelSize: 14 }
+     }
+    }
+   }
   }
 
+  // 4. «Антена»: four equal tiles, a click shows the details.
+  Rectangle {
+   objectName: "starlinkAntenna"
+   Layout.fillWidth: true
+   implicitHeight: antennaColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: antennaColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    spacing: 8
+    Text { text: "Антена"; color: theme.text; font.pixelSize: 16; font.bold: true }
+    GridLayout {
+     Layout.fillWidth: true
+     columns: 2
+     columnSpacing: 8; rowSpacing: 8
+     Repeater {
+      model: root.tiles
+      Rectangle {
+       required property var modelData
+       objectName: "starlinkTile-" + modelData.key
+       Layout.fillWidth: true; Layout.preferredWidth: 1
+       implicitHeight: 62
+       radius: 8
+       color: root.tileOpen === modelData.key ? theme.surface : theme.stateTint(modelData.level)
+       border.color: root.tileOpen === modelData.key ? theme.accent : theme.stateColor(modelData.level)
+       Column {
+        anchors.fill: parent; anchors.margins: 8
+        spacing: 2
+        Text { text: modelData.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; width: parent.width }
+        Text { text: modelData.value; color: modelData.level === "unknown" ? theme.text : theme.stateColor(modelData.level); font.pixelSize: 18; font.bold: true; elide: Text.ElideRight; width: parent.width }
+       }
+       TapHandler { onTapped: root.tileOpen = root.tileOpen === modelData.key ? "" : modelData.key }
+       HoverHandler { cursorShape: Qt.PointingHandCursor }
+      }
+     }
+    }
+    Text {
+     objectName: "starlinkTileDetail"
+     visible: root.tileOpen !== ""
+     text: root.tileDetail()
+     color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+  }
 
-  // Quality over the last 5 minutes (owner, 2026-12-03): a line like the power chart (owner, 2026-12-12), one point
-  // per 5 s, the segment green / amber / red by its level, red where the sky was blocked.
+  // 5. One chart: the link quality of the last 5 minutes, 0 / 50 / 100 % and red where the link fell or the sky was blocked.
   Rectangle {
    objectName: "starlinkQuality"
    readonly property var q: starlinkDish.quality || ({})
@@ -202,37 +309,23 @@ Item {
     anchors.fill: parent
     anchors.margins: 10
     spacing: 6
-    RowLayout {
-     Text { text: "Якість зв’язку"; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
-     Text {
-      objectName: "starlinkQualityPct"
-      text: (parent.parent.parent.q.pct !== undefined ? parent.parent.parent.q.pct : "—") + "%"
-      color: parent.parent.parent.q.pct >= 90 ? theme.ok : (parent.parent.parent.q.pct >= 70 ? theme.warn : theme.bad)
-      font.pixelSize: 20; font.bold: true
-     }
-    }
+    Text { text: "Останні 5 хвилин"; color: theme.text; font.pixelSize: 16; font.bold: true }
     StarlinkLineChart {
      objectName: "starlinkQualityChart"
      Layout.fillWidth: true
      readonly property var points: parent.parent.q.series || []
      series: points.map(function (p) { return p.q || 0 })
      maxValue: 100
-     chartHeight: 90
+     chartHeight: 100
      showScale: true
      markers: points.map(function (p) { return !!p.blocked || (p.q || 0) < 70 })
      colourAt: function (i) { var p = points[i] || ({}); return p.blocked ? theme.bad : (p.q >= 90 ? theme.ok : (p.q >= 70 ? theme.warn : theme.bad)) }
-     fromLabel: "5 хв тому"
-    }
-    Text {
-     objectName: "starlinkTraffic"
-     readonly property var q: parent.parent.q
-     text: "Трафік антени: ↓ " + String(q.downMbps || 0).replace(".", ",") + " ↑ " + String(q.upMbps || 0).replace(".", ",") + " Мбіт/с · за 5 хв " + String(q.mb || 0).replace(".", ",") + " МБ" + (q.flightMb !== undefined ? " · за політ " + String(q.flightMb).replace(".", ",") + " МБ" : "")
-     color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     fromLabel: "5 хв тому · червоне — зв’язок падав"
     }
    }
   }
 
-  // M2: the outages and troubles both dishes reported, with their time (newest first).
+  // 6. «Обриви»: time · how long · why; the 4 newest, the rest under «▸ Ще N».
   Rectangle {
    objectName: "starlinkEvents"
    visible: (starlinkDish.events || []).length > 0 || starlinkDish.lastOutageCause !== ""
@@ -245,15 +338,14 @@ Item {
     id: eventsColumn
     anchors.fill: parent
     anchors.margins: 10
-    spacing: 2
-    Text { text: "Обриви й втрати (антена записує сама)"; color: theme.text; font.pixelSize: 15; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    spacing: 3
+    Text { text: "Обриви"; color: theme.text; font.pixelSize: 16; font.bold: true }
     Text {
      objectName: "starlinkLastOutage"
      visible: starlinkDish.lastOutageCause !== ""
-     text: "Останній обрив: " + starlinkDish.lastOutageCause.replace(/\s*\([^)]*\)/g, "")
+     text: "Останній обрив: " + root.shortCause(starlinkDish.lastOutageCause)
      color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
-    // The 4 newest only; the rest fold under «▸ Ще N» (owner, 2026-12-12).
     readonly property var all: (starlinkDish.events || []).slice(0, 12)
     property bool unfolded: false
     Repeater {
@@ -262,12 +354,12 @@ Item {
       required property var modelData
       Layout.fillWidth: true
       spacing: 10
-      Text { text: modelData.time; color: theme.text; font.pixelSize: 14; font.features: {"tnum": 1}; Layout.preferredWidth: 64 }
+      Text { text: modelData.time; color: theme.text; font.pixelSize: 14; font.features: {"tnum": 1}; Layout.preferredWidth: 52 }
+      Text { text: modelData.ongoing ? "триває" : String(modelData.seconds).replace(".", ",") + " с"; color: theme.text; font.pixelSize: 14; font.bold: true; font.features: {"tnum": 1}; Layout.preferredWidth: 64 }
       Text {
-       text: (root.ground.read === true && !root.ground.same ? modelData.side + ": " : "") + String(modelData.text).replace(/\s*\([^)]*\)/g, "")
+       text: (root.ground.read === true && !root.ground.same ? modelData.side + ": " : "") + root.shortCause(modelData.text)
        color: modelData.kind === "outage" ? theme.warn : theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true
       }
-      Text { text: modelData.ongoing ? "триває" : String(modelData.seconds).replace(".", ",") + " с"; color: theme.text; font.pixelSize: 14; font.features: {"tnum": 1}; Layout.preferredWidth: 60; horizontalAlignment: Text.AlignRight }
      }
     }
     Text {
@@ -282,38 +374,7 @@ Item {
    }
   }
 
-  // M6: what the dish draws (W), its last 15 minutes — what a drone's battery has to give.
-  Rectangle {
-   objectName: "starlinkPower"
-   readonly property var p: (root.det.power || ({}))
-   visible: (p.series || []).length > 1
-   Layout.fillWidth: true
-   implicitHeight: powerColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: powerColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    spacing: 6
-    RowLayout {
-     Text { text: "Живлення антени"; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
-     Text { objectName: "starlinkPowerNow"; text: (parent.parent.parent.p.nowW || 0) + " Вт"; color: theme.text; font.pixelSize: 20; font.bold: true }
-    }
-    StarlinkLineChart {
-     objectName: "starlinkPowerChart"
-     Layout.fillWidth: true
-     series: parent.parent.p.series || []
-     fromLabel: parent.parent.p.minutes ? parent.parent.p.minutes + " хв тому" : ""
-    }
-    Text {
-     readonly property var p: parent.parent.p
-     text: "за " + (p.minutes || 0) + " хв: у середньому " + (p.avgW || 0) + " Вт, найбільше " + (p.maxW || 0) + " Вт"
-     color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
-    }
-   }
-  }
+  // 7. Folded: the sky map, the commands, the diagnostics.
 
   // The sky map from the dish itself: where it hears the satellites and where something blocks them.
   // Folded by default (owner 2026-12-15); everything inside stays within the card at any window width.
@@ -506,6 +567,36 @@ Item {
    }
   }
 
+  // Commands: folded, dangerous ones red and asked first (owner 2026-12-15).
+  StarlinkControls { Layout.fillWidth: true }
+
+  // Everything else the dish reports, the PC's own dish and the router's devices (owner 2026-12-15: folded).
+  Rectangle {
+   objectName: "starlinkFacts"
+   visible: starlinkDish.available || ground.available
+   Layout.fillWidth: true
+   implicitHeight: factsColumn.implicitHeight + 20
+   radius: theme.radius
+   color: theme.surface2
+   border.color: theme.line
+   ColumnLayout {
+    id: factsColumn
+    anchors.fill: parent
+    anchors.margins: 10
+    anchors.leftMargin: 14; anchors.rightMargin: 18
+    spacing: 6
+    property bool open: false
+    Text {
+     objectName: "starlinkFactsToggle"
+     text: factsColumn.open ? "▾ Для діагностики" : "▸ Для діагностики"
+     color: theme.accent; font.pixelSize: 15; font.bold: true
+     TapHandler { onTapped: factsColumn.open = !factsColumn.open }
+     HoverHandler { cursorShape: Qt.PointingHandCursor }
+    }
+    ColumnLayout {
+     visible: factsColumn.open
+     Layout.fillWidth: true
+     spacing: 8
   // The dish next to the PC (owner 2026-12-11, p5): an outage there is the PC's end, not the drone's.
   Rectangle {
    objectName: "starlinkGroundSection"
@@ -529,7 +620,6 @@ Item {
     }
    }
   }
-
   // The dish's way back: shown step by step, as the dish reports it.
   Rectangle {
    objectName: "starlinkPath"
@@ -563,8 +653,6 @@ Item {
     }
    }
   }
-
-
   // M10: who is connected to the Starlink router next to the PC.
   Rectangle {
    objectName: "starlinkClients"
@@ -593,30 +681,6 @@ Item {
     }
    }
   }
-
-  // Everything else the dish reports (owner, 2026-12-02: as much as other Starlink programs show).
-  Rectangle {
-   objectName: "starlinkFacts"
-   visible: starlinkDish.available || ground.available
-   Layout.fillWidth: true
-   implicitHeight: factsColumn.implicitHeight + 20
-   radius: theme.radius
-   color: theme.surface2
-   border.color: theme.line
-   ColumnLayout {
-    id: factsColumn
-    anchors.fill: parent
-    anchors.margins: 10
-    anchors.leftMargin: 14; anchors.rightMargin: 18
-    spacing: 4
-    Text {
-     objectName: "starlinkFactsToggle"
-     text: factsColumn.open ? "▾ Усі дані антени" : "▸ Усі дані антени"
-     color: theme.accent; font.pixelSize: 14; font.bold: true
-     TapHandler { onTapped: factsColumn.open = !factsColumn.open }
-     HoverHandler { cursorShape: Qt.PointingHandCursor }
-    }
-    property bool open: false
     Repeater {
      model: factsColumn.open ? root.facts2 : []
      ColumnLayout {
@@ -641,11 +705,9 @@ Item {
       }
      }
     }
+    }
    }
   }
-
-  // Commands: folded at the bottom, dangerous ones red and asked first (owner 2026-12-15).
-  StarlinkControls { Layout.fillWidth: true }
 
  }
 }
