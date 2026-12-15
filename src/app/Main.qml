@@ -998,6 +998,7 @@ ApplicationWindow {
             id: homePanel
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
+            onOpenPreflight: w.openInstructions("preflight")
             onOpenHotkeys: hotkeysPopup.open()
             onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
@@ -1790,8 +1791,11 @@ ApplicationWindow {
     // Vehicle presets and OSD live in the one Settings section.
     // «Інструкції», with one of them opened (from «Пульт»: the radio one).
     property string instructionsGuide: ""
-    function openInstructions(key) {
+    property int instructionsStep: 0
+    // openInstructions("radio", 5): opens that instruction and jumps to its step (the verdict that sent you there).
+    function openInstructions(key, step) {
         instructionsGuide = key;
+        instructionsStep = step || 0;
         instructionsPopup.open();
     }
     function openVehicleSettings(key) {

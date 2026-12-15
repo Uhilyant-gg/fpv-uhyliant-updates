@@ -13,6 +13,7 @@ Item {
  signal openStarlink()
  signal measureDelay()
  signal openUdpGuide()
+ signal openPreflight()
  readonly property var advice: typeof linkDoctor !== "undefined" && linkDoctor ? (linkDoctor.advice || []) : []
  property var history: ({})
  property string linkLabel: ""
@@ -248,6 +249,14 @@ Item {
      Repeater {
       model: root.advice.slice(0, 1).filter(function() { return !check.setup })
       Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
+     Button {
+      objectName: "connectionPreflight"
+      visible: !check.setup
+      text: "Перед польотом: що перевірити ›"
+      flat: true; font.pixelSize: 14
+      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter }
+      onClicked: root.openPreflight()
      }
      Button {
       objectName: "connectionAdviceAuto"

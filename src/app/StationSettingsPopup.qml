@@ -58,7 +58,7 @@ CenterPopup {
                     ControllerPanel {
                         onInstructionsRequested: {
                             stationSettingsPopup.close();
-                            w.openInstructions("radio");
+                            w.openInstructions("radio", 4);
                         }
                     }
                 }
