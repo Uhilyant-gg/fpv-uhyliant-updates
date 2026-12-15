@@ -19,7 +19,11 @@ Popup {
     width: Math.min(theme.sideSheet, shown > 1 ? Math.floor((w.width - 32) / 2) : w.width - 40)
     x: w.width - 12 - (slot + 1) * width - slot * 8
     y: (flightBar.visible ? flightBar.height : 0) + 8
-    height: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
+    // fitHeight > 0: the sheet is as tall as its content, no empty space at the bottom (owner 2026-12-15); a taller content
+    // scrolls inside the panel.
+    property real fitHeight: 0
+    readonly property real maxHeight: Math.min(900, w.height - (flightBar.visible ? flightBar.height : 0) - 20)
+    height: fitHeight > 0 ? Math.min(maxHeight, Math.max(160, fitHeight)) : maxHeight
     onAboutToShow: w.sideSheetOpened(sheet)
     onClosed: w.sideSheetClosed(sheet)
     background: Rectangle {

@@ -234,17 +234,24 @@ QtObject {
    if (groupKnown && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
    out = out.concat(ipv6Rows())
   } else if (key === "internet" || (key === "pc" && lan)) {
+   // The DNS servers and «Усі мережі ПК» are under «▸ Для діагностики» (diagRows), not here (owner 2026-12-15).
    if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))
-   for (var i = 0; i < dns.length; i++)
-    out.push(row("DNS " + dns[i].name, known(dns[i].ms) ? dns[i].ms + " мс" + (dns[i].answered < dns[i].tries ? " (відповів " + dns[i].answered + " з " + dns[i].tries + ")" : "") : "не відповідає"))
-   if (!dns.length) out.push(row("DNS", "перевіряю…"))
   }
   if (key === "pc") {
    out.unshift(row("Мережа ПК", pc.text || "перевіряю…"))
-   if (pc.detail) out.splice(1, 0, row("", pc.detail))
    if (split.total !== undefined) out.push(row("Затримка відео", (split.measured ? "" : "≈ ") + split.total + " мс: канал " + split.channel + " · цей ПК " + split.pc))
    if (delayKnown && videoDelay.resultMs > 0) out.push(row("Виміряно точно", videoDelay.resultMs + " мс о " + videoDelay.resultAt))
   }
+  return out
+ }
+
+ // What only a technician needs, for «▸ Для діагностики» of the «Зв’язок» window: every DNS server and all the PC's networks.
+ function diagRows() {
+  var out = []
+  for (var i = 0; i < dns.length; i++)
+   out.push(row("DNS " + dns[i].name, known(dns[i].ms) ? dns[i].ms + " мс" + (dns[i].answered < dns[i].tries ? " (відповів " + dns[i].answered + " з " + dns[i].tries + ")" : "") : "не відповідає"))
+  if (!dns.length) out.push(row("DNS", "перевіряю…"))
+  if (pc.detail) out.push(row("", pc.detail))
   return out
  }
 

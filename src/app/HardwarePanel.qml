@@ -303,6 +303,9 @@ Item {
   else if (id === "radio") openController()
  }
 
+ // The sheet is as tall as its content (the sheet adds its own margins).
+ readonly property real fitHeight: hwHeader.height + 8 + hwColumn.implicitHeight
+
  // A tile: its name and one word; a click opens its line under the group.
  component Tile: Rectangle {
   id: tile
@@ -311,7 +314,7 @@ Item {
   readonly property bool chosen: root.sel === rec.key
   readonly property string valueText: rec.value
   objectName: "hardwareTile_" + rec.key
-  Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 76
+  Layout.fillWidth: true; Layout.preferredWidth: 1; Layout.preferredHeight: 50
   radius: 8
   color: root.tintOf2(rec.level)
   border.width: chosen ? 3 : 1
@@ -319,7 +322,7 @@ Item {
   Column {
    anchors.centerIn: parent
    width: parent.width - 12
-   spacing: 4
+   spacing: 1
    Text { width: parent.width; text: rec.name; color: root.sub; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
    Text {
     width: parent.width; text: rec.value; font.pixelSize: 16; font.bold: true; horizontalAlignment: Text.AlignHCenter
@@ -449,36 +452,11 @@ Item {
    ToolTip { visible: topHover.hovered; text: "Головне про обладнання: чи можна летіти, а якщо ні — чому і що зробити."; delay: 700; timeout: 10000 }
   }
 
-  // 3. Four big numbers.
-  GridLayout {
+  // 3. The numbers in ONE low row.
+  StatRow {
    objectName: "hardwareNumbers"
    Layout.fillWidth: true
-   columns: 4; columnSpacing: 8
-   uniformCellWidths: true
-   Repeater {
-    model: root.numbers
-    Rectangle {
-     required property var modelData
-     objectName: "hardwareBig_" + modelData.key
-     readonly property string valueText: modelData.value
-     Layout.fillWidth: true; Layout.preferredWidth: 1
-     implicitHeight: 84
-     radius: 10
-     color: root.tintOf2(modelData.level)
-     border.color: root.levelColor(modelData.level)
-     Column {
-      anchors.centerIn: parent
-      width: parent.width - 12
-      spacing: 4
-      Text { width: parent.width; text: modelData.name; color: root.sub; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
-      Text {
-       width: parent.width; text: modelData.value; font.pixelSize: 22; font.bold: true; horizontalAlignment: Text.AlignHCenter
-       fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
-       color: modelData.level === "bad" || modelData.level === "warn" ? root.levelColor(modelData.level) : root.fg
-      }
-     }
-    }
-   }
+   items: root.numbers.map(function (n) { return {obj: "hardwareBig_" + n.key, label: n.name, value: n.value, level: n.level} })
   }
 
   // 4. Three groups of four tiles (+ the camera's other streams, a small group of their own).

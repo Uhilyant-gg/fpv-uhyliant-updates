@@ -53,6 +53,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StarlinkPanel.qml",
                 "StarlinkControls.qml",
                 "StarlinkLineChart.qml",
+                "StatRow.qml",
                 "HomePanel.qml",
                 "InviteCodeRow.qml",
                 "HoverHint.qml",

@@ -4,6 +4,7 @@ import QtQuick.Controls
 SideSheet {
     id: connectionPopup
     objectName: "connectionPopup"
+    fitHeight: connectionContent.item ? connectionContent.item.fitHeight + 34 : 0
     onAboutToShow: connectionContent.active = true
     onClosed: connectionContent.active = false
     contentItem: Loader {

@@ -4,6 +4,7 @@ import QtQuick.Controls
 SideSheet {
     id: hardwarePopup
     objectName: "hardwarePopup"
+    fitHeight: hardwareContent.item ? hardwareContent.item.fitHeight + 34 : 0
     onAboutToShow: hardwareContent.active = true
     contentItem: Loader {
         id: hardwareContent
