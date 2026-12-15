@@ -39,7 +39,8 @@ from json_store import read_json, write_json_atomic
 POLL_MS = 50
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
-LEARN_SECONDS = 10.0
+# «Призначити» listens until a switch moves or the pilot presses «Скасувати» (owner 2026-12-15 on the drone: 10 s were
+# too short when someone else holds the radio; maximum automation).
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
 
 ACTIONS = (
@@ -179,6 +180,23 @@ def position(value: float, low: float, high: float) -> int:
     return max(0, min(2, round((value - low) / (high - low) * 2)))
 
 
+def switch_travel(key: str, low: float, high: float) -> tuple[float, float]:
+    """A switch's whole travel, symmetric round the radio's centre (µs 1500, −1…1 → 0, WinMM 0…65535 → 32767.5).
+    The drone, 2.1.25: «Призначити» ended at the first clear move (down → middle), the target switch was learnt as
+    988…1500, so its middle read as «up» (release) and a capture never came. A knob keeps the travel it was shown."""
+    low, high = float(low), float(high)
+    if key in AXES:
+        return low, high
+    if all(900 <= v <= 2100 for v in (low, high)):
+        centre = 1500.0
+    elif all(-1.0 <= v <= 1.0 for v in (low, high)):
+        centre = 0.0
+    else:
+        centre = 32767.5
+    half = max(centre - low, high - centre)
+    return centre - half, centre + half
+
+
 def fraction(value: float, low: float, high: float) -> float:
     """0…1 along a knob's learned travel."""
     if high <= low:
@@ -270,7 +288,8 @@ class ControllerActions(QObject):
         for key, entry in found.items():
             try:
                 if key in KEYS and isinstance(entry.get("channel"), int):
-                    out[key] = {"channel": entry["channel"], "low": float(entry["low"]), "high": float(entry["high"])}
+                    low, high = switch_travel(key, entry["low"], entry["high"])
+                    out[key] = {"channel": entry["channel"], "low": low, "high": high}
             except (KeyError, TypeError, ValueError, AttributeError):
                 continue
         return out
@@ -695,13 +714,6 @@ class ControllerActions(QObject):
     def _learn(self, channels):
         learn = self._learning
         key = learn["key"]
-        if self._clock() - learn["started"] > LEARN_SECONDS:
-            self._learning = None
-            what = "Крутилку" if key in AXES else "Тумблер"
-            self._message = f"{what} не помічено. Натисніть «Призначити» і перемкніть його ще раз."
-            self._sync_timer()
-            self.changed.emit()
-            return
         if channels is None:
             return
         values = [float(v) for v in channels]
@@ -729,16 +741,12 @@ class ControllerActions(QObject):
                 "(разом з дією ви б армили дрон чи міняли режим): оберіть інший."
             )
         elif other:
-            self._offer = {
-                "key": key,
-                "channel": channel,
-                "low": learn["lows"][channel],
-                "high": learn["highs"][channel],
-                "other": other,
-            }
+            low, high = switch_travel(key, learn["lows"][channel], learn["highs"][channel])
+            self._offer = {"key": key, "channel": channel, "low": low, "high": high, "other": other}
             self._message = f"Канал {channel + 1} уже керує «{NAMES[other]}»."
         else:
-            self._config[key] = {"channel": channel, "low": learn["lows"][channel], "high": learn["highs"][channel]}
+            low, high = switch_travel(key, learn["lows"][channel], learn["highs"][channel])
+            self._config[key] = {"channel": channel, "low": low, "high": high}
             self._save()
             self._last.pop(key, None)
             name = next(a["name"] for a in ACTIONS if a["key"] == key)

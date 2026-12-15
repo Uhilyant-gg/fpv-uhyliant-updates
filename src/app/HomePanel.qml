@@ -849,8 +849,8 @@ Item {
            readonly property color tone: failedUpdate ? theme.bad : theme.accent
            background: Rectangle { radius: 8; color: updateButton.hovered ? (failedUpdate ? Qt.lighter(updateButton.tone, 1.1) : theme.accentHover) : updateButton.tone }
            leftPadding: failedUpdate ? 12 : 9; rightPadding: failedUpdate ? 12 : 9; topPadding: 0; bottomPadding: 0
-           contentItem: Text { text: updateButton.text; color: failedUpdate ? "#101418" : theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           HoverHint { text: failedUpdate ? "" : updateButton.pinned ? updateButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
+           contentItem: Text { text: updateButton.text; color: updateButton.failedUpdate ? "#101418" : theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+           HoverHint { text: updateButton.failedUpdate ? "" : updateButton.pinned ? updateButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
           }
           Button {
            objectName: "cameraSettings"
