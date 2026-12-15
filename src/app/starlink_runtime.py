@@ -755,8 +755,8 @@ class StarlinkRuntime(QObject):
                 self._location_access = "enabled"
             return
         device_id = self._device_id()
-        if local is not False or not device_id:
-            return
+        if local is not False or not device_id or self._same_dish():
+            return  # one dish for the PC and the drone: it is not only the drone's, its settings stay the pilot's
         if device_id in self._location_tried:
             if self._location_access == "enabling" and self._clock() - self._location_asked_at > 2 * POLL_MS / 1000:
                 self._location_access = "refused"
