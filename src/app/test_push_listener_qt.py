@@ -30,6 +30,7 @@ store.save({"c1": {"static": "93.170.12.5", "pushPort": port}})
 rt = ConnectionsRuntime(Devices(), store, run_async=False, sdp_folder=tmp)
 assert rt.statuses["c1"]["static"]["label"] == "чекає камеру"
 assert port in rt._sockets, "listening on the camera's port"
+rt._selected["c1"] = "static"  # only the chosen type packets prove the station address
 
 def send():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
