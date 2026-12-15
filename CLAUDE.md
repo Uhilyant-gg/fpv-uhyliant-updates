@@ -50,13 +50,12 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-15): RELEASED 2.1.25 (run 49555479731; Uhiles v2.1.25 pinned = fw 82597a5, agent d93e7c0, md5
-  bc11425b; PRs #620–#632, #634, fw #49–#51). First release with camera version = station version. 2.1.25 = «Оновити до …»
-  card, new «Зв’язок»/«Starlink»/«Обладнання»/«Налаштування OSD» windows, compass (wind, marks, Starlink position), camera
-  «Авто» steps down without station data, target lock by a 3-position switch, audit pack 2 (heat, «Втрачено» wipes keys,
-  SSH only LAN/tunnel, hardened agent). Camera tracker (#633) was REVERTED (#635) for 2.1.25 — re-land it with fw #52 in
-  2.1.26 (re-sync the agent before the tag). Coordinator makes «Тести 2.1.25». NEXT: live test — drone on Starlink, PC on
-  wired ISP (owner powers the drone).
+- CURRENT STATE (2026-12-15): RELEASED 2.1.26 (run 49596451799; first run 49590995770 failed on a Windows-only QML width test, fixed in #651; Uhiles v2.1.26 pinned = fw 8b38d14, agent 8685800, md5
+  6042136b; PRs #637–#651, fw #52/#55). 2.1.26 = camera target tracker re-landed (camera keeps the target, capture hits
+  what was on screen), capture switch fixes, agent restarts after update, compact «Зв’язок»/Starlink/«Обладнання»/radio/
+  camera windows, heading from the Starlink dish, flight starts at ×1, clicks over video, sky map reset, live
+  instructions + «Перед польотом». Coordinator makes «Тести 2.1.26». NEXT: live test — drone on Starlink, PC on wired
+  ISP (owner powers the drone).
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
