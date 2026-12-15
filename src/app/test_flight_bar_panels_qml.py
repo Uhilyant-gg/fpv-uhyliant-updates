@@ -57,9 +57,12 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
+_dishes = []
+_dish_init = Dish.__init__
+Dish.__init__ = lambda self, **v: (_dish_init(self, **v), _dishes.append(self))[0]
 NOW0 = {'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048, 'codec': 'h265', 'known': True}
 VP = make('VP', {'busy': bool, 'label': str},
           {'stepBitrateFor': ((int, int), bool, lambda self, c, d: steps.append((c, d)) or True),
@@ -125,7 +128,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}),
+                     position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -667,6 +670,22 @@ for _w in (608, 438):
     for _card in ('starlinkQuality', 'starlinkEvents', 'starlinkSkyMap', 'starlinkStatus', 'starlinkBigNumbers', 'starlinkAntenna', 'starlinkFacts', 'starlinkHeader'):
         assert inside_card(child(sl, _card)) == [], (_w, _card, inside_card(child(sl, _card)))
 child(sl, 'starlinkFactsToggle').parentItem().setProperty('open', False)
+# After «Скинути мапу неба» the old map is gone at once: an empty disc and «заповнює заново»; the card stays (with its
+# button) although the dish has no map yet; a dish that still sends the old map is told honestly.
+_d = _dishes[0]
+assert not child(sl, 'starlinkSkyResetText').property('visible')
+_d._v['skyMap'] = {}; _d._v['skyReset'] = {'state': 'waiting', 'text': 'Мапу неба скинуто. Антена заповнює мапу заново…'}
+_d.changed.emit()
+for _ in range(5): app.processEvents()
+assert _sky.property('visible') is True, 'the card stays while the map is empty after a reset'
+assert child(sl, 'starlinkSkyResetText').property('visible') and 'заповнює мапу заново' in child(sl, 'starlinkSkyResetText').property('text')
+assert _find_item(_sky, 'starlinkActionButton-skyMap') is not None, 'the reset button is still there'
+_d._v['skyReset'] = {'state': 'stale', 'text': 'Антена ще віддає стару мапу: скидання не підтвердилось.'}
+_d.changed.emit(); app.processEvents()
+assert 'ще віддає стару мапу' in child(sl, 'starlinkSkyResetText').property('text')
+_d._v['skyReset'] = {}; _d._v['skyMap'] = {'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}
+_d.changed.emit(); app.processEvents()
+assert not child(sl, 'starlinkSkyResetText').property('visible')
 assert child(sl, 'starlinkQualityChart').property('chartHeight') >= 90 and child(sl, 'starlinkQualityChart').property('showScale') is True
 import os as _os
 if _os.environ.get('STARLINK_SHOT'):

@@ -421,7 +421,7 @@ class StarlinkControl(QObject):
                 text = "Антена ігнорує свій GPS" if on else "Антена знову бере GPS"
             elif key == "skyMap":
                 self._send(side, sd.clear_obstruction_map_request(), sd.CLEAR_OBSTRUCTION_MAP_ANSWER)
-                text = "Мапу неба скинуто"
+                text = "Антена прийняла скидання мапи неба"
             elif key == "deferral":
                 self._send(side, sd.set_config_request(update_deferral=bool(value)), sd.SET_CONFIG_ANSWER)
                 text = "Збережено"
@@ -491,6 +491,8 @@ class StarlinkControl(QObject):
             if found.get("lockedKey"):
                 self._locked[found["lockedKey"]] = True
             flight_recorder.event("starlink-command-done", found["text"], side=side, command=key, ok=found["ok"])
+            if found["ok"] and key == "skyMap" and side in ("drone", "same"):
+                self._rt.skyMapReset()  # the cached map goes at once; the window shows what the dish sends next
             if found["ok"]:
                 self._rt.poll()  # the dish's new state (GPS, «тиша», settings) at once
         self.changed.emit()

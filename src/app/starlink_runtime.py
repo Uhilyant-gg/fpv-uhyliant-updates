@@ -39,6 +39,12 @@ LOCATION_HELP = (
 )
 KEEP = object()  # a location ask that failed (no answer): keep the last position for a while
 SKY_MAP_EVERY_S = 30  # the sky map changes slowly (the dish fills it as satellites pass)
+# After «Скинути мапу неба»: the dish refills the map gradually, so it is read often for a while and only data that is
+# clearly not the old map is drawn (a dish that still sends the old one is told honestly).
+SKY_REFILL_EVERY_S = 5
+SKY_REFILL_FOR_S = 40
+SKY_STALE_SHARE = 0.8  # a read with this share of the old map's seen cells is still the old map
+SKY_STALE_MIN_CELLS = 20  # an old map with fewer seen cells cannot be told from a fresh one
 HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of it
 # No dish answered since the flight screen opened (a drone without Starlink, the usual case): asked again only this
 # often. The owner's camera (2026-12-09) was logged in to every 6 s the whole flight: each 3-s poll waited 5 s for
@@ -125,6 +131,10 @@ class StarlinkRuntime(QObject):
         self._sky_map: dict = {}
         self._sky_at = -1e9
         self._sky_busy = False
+        self._sky_reset: dict = {}  # {state: waiting | done | stale | failed, text} after «Скинути мапу неба»
+        self._sky_reset_at = None
+        self._sky_before = 0  # seen cells of the map that was dropped
+        self._sky_fresh = False  # a read that is not the old map has come since the reset
         self._position: dict = {}
         self._position_at = -1e9  # when the dish last gave its position
         self._location_at = -1e9
@@ -264,6 +274,11 @@ class StarlinkRuntime(QObject):
     def skyMap(self):
         """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
         return plain(self._sky_map)
+
+    @Property("QVariantMap", notify=changed)
+    def skyReset(self):
+        """After «Скинути мапу неба»: {state, text} (waiting for the dish to refill it / still the old map); else empty."""
+        return plain(self._sky_reset)
 
     @Property("QVariantMap", notify=changed)
     def safety(self):
@@ -784,8 +799,46 @@ class StarlinkRuntime(QObject):
         if host and self._available:
             self._ask_sky_map(host)
 
+    @staticmethod
+    def _seen_cells(sky):
+        return sum(1 for v in (sky or {}).get("snr", ()) if v >= 0)
+
+    def skyMapReset(self):
+        """The dish accepted «reset the sky map»: drop the cached map at once, then read it again (a few times)."""
+        self._sky_before = self._seen_cells(self._sky_map)
+        self._sky_map = {}
+        self._sky_reset_at, self._sky_fresh = self._clock(), False
+        self._sky_reset = {"state": "waiting", "text": "Мапу неба скинуто. Антена заповнює мапу заново…"}
+        self._sky_at = -1e9
+        self.changed.emit()
+        host = self._host()
+        if host and self._available:
+            self._ask_sky_map(host)
+
+    def _refilling(self):
+        return self._sky_reset_at is not None and self._clock() - self._sky_reset_at < SKY_REFILL_FOR_S
+
+    def _end_sky_refill(self):
+        """The reads after a reset are over: say what they showed."""
+        if self._sky_reset_at is None or self._refilling():
+            return
+        self._sky_reset_at = None
+        if self._sky_fresh:
+            self._sky_reset = {}
+        elif self._sky_reset.get("state") == "waiting":
+            stale = self._sky_reset.get("seenOld")
+            self._sky_reset = {
+                "state": "stale" if stale else "failed",
+                "text": "Антена ще віддає стару мапу: скидання не підтвердилось. Спробуйте ще раз або перезавантажте антену."
+                if stale
+                else "Не вдалося перечитати мапу неба з антени після скидання. Спробуйте ще раз.",
+            }
+        self.changed.emit()
+
     def _ask_sky_map(self, host):
-        if self._sky_busy or self._clock() - self._sky_at < SKY_MAP_EVERY_S:
+        self._end_sky_refill()
+        every = SKY_REFILL_EVERY_S if self._refilling() else SKY_MAP_EVERY_S
+        if self._sky_busy or self._clock() - self._sky_at < every:
             return
         self._sky_busy, self._sky_at = True, self._clock()
 
@@ -803,7 +856,17 @@ class StarlinkRuntime(QObject):
 
     def _apply_sky(self, found):
         self._sky_busy = False
-        if found is not None and found != self._sky_map:
+        if found is None:
+            return
+        if self._refilling() and not self._sky_fresh:
+            if (
+                self._sky_before >= SKY_STALE_MIN_CELLS
+                and self._seen_cells(found) >= SKY_STALE_SHARE * self._sky_before
+            ):
+                self._sky_reset = {**self._sky_reset, "seenOld": True}  # still the old map: not drawn
+                return
+            self._sky_fresh = True
+        if found != self._sky_map:
             self._sky_map = dict(found)
             self.changed.emit()
 
