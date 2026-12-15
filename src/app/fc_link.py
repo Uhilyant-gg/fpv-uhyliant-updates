@@ -32,6 +32,8 @@ import re
 import socket
 import threading
 import time
+
+import gui_offload
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -53,6 +55,7 @@ BAUDS = (115200, 57600, 230400, 460800, 921600, 420000, 38400, 19200, 9600)
 # first (PROBE_LOG): a camera that hangs on a step is not sent that step again.
 AUTO_BAUDS = (115200, 57600, 230400, 420000, 921600, 460800, 38400, 19200, 9600)
 NEVER_PORTS = ("/dev/ttyS0",)  # the camera's console, whatever the kernel command line says
+WRITES_MAX = 64  # SSH writes waiting for a stuck channel before new ones are dropped
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
@@ -710,6 +713,11 @@ class FcLinkRuntime(QObject):
         self._mavlink, self._msp, self._crsf, self._router = mavlink, msp, crsf, router
         self._may_probe = may_probe
         self._run_async = run_async
+        # Code audit 2.1.26: paramiko's sendall waits without a limit when the SSH window is full or a rekey runs (24 s);
+        # the MSP questions (a screen timer) and the configurator's bytes go through one writer thread instead.
+        self._writer = gui_offload.Worker("fc-ssh-write")
+        self._writes_lock = threading.Lock()
+        self._writes_waiting = 0
         self._clock = clock
         self._store = self._load()
         self._active = False
@@ -1327,11 +1335,33 @@ class FcLinkRuntime(QObject):
         channel = self._channel
         if channel is None:
             return False
-        try:
-            channel.sendall(bytes(data))
-            return True
-        except Exception:
-            return False
+        return self._send(channel, bytes(data))
+
+    def _send(self, channel, data) -> bool:
+        """Bytes to the SSH reader's channel, never waited for on the screen's thread; False when dropped (the channel
+        stuck with WRITES_MAX waiting: a dead link, the reader is closed by its own silence check)."""
+        if not self._run_async:
+            try:
+                channel.sendall(data)
+                return True
+            except Exception:  # noqa: BLE001
+                return False
+        with self._writes_lock:
+            if self._writes_waiting >= WRITES_MAX:
+                return False
+            self._writes_waiting += 1
+
+        def job():
+            try:
+                channel.sendall(data)
+            except Exception:  # noqa: BLE001 - a closed channel: the reader ends by itself
+                pass
+            finally:
+                with self._writes_lock:
+                    self._writes_waiting -= 1
+
+        self._writer.submit(job)
+        return True
 
     def setExternal(self, on: bool):
         """A configurator on the PC talks to the flight controller: the station's own questions stop,
@@ -1401,10 +1431,7 @@ class FcLinkRuntime(QObject):
             return
         channel = self._channel
         if channel is not None:
-            try:
-                channel.sendall(build_request(command))
-            except Exception:
-                pass
+            self._send(channel, build_request(command))
 
     def _stream_ended(self, generation):
         if generation != self._generation:

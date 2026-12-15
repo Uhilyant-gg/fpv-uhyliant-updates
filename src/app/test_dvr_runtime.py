@@ -85,6 +85,7 @@ def make(tmp_path):
             now=lambda: datetime(2026, 11, 27, 12, 0, 0),
             default_folder=str(tmp_path / "Videos" / "FPV Uhyliant"),
             open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
+            disk=kwargs.pop("disk", lambda job: job()),  # the disk worker's jobs run at once here
             **kwargs,
         )
         runtime.opened = opened
@@ -343,6 +344,7 @@ def test_free_space_is_shown_for_a_missing_folder(make, monkeypatch):
     assert runtime.freeSpaceText == "вільно 120 ГБ"
     assert not runtime.lowSpace
     monkeypatch.setattr(dvr, "free_bytes", lambda path: 3 * 1024**3)
+    runtime._look_free()  # read again (the recording's ticks, a new folder, a start)
     assert runtime.lowSpace, "less than about half an hour of recording left"
 
 

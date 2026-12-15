@@ -295,17 +295,21 @@ class GroupServerState:
         """The owner deleted the group: its member stations come off the hub, and its lobby when it is the active
         group's (the hub has one lobby); this PC's own cameras stay."""
         with self.lock:
-            hub = WIREGUARD_HUB
-            if hub is not None:
-                for node in list(self.data['members']):
-                    if self.data['members'][node].get('role') != 'owner':
-                        hub.remove_station(node)
-                if lobby:
-                    hub.set_lobby('')
+            stations = [n for n, m in self.data['members'].items() if m.get('role') != 'owner']
             self.keys.pop('wgSecret', None)
             for key in ('created', 'network'):
                 self.data.pop(key, None)
             self.save()
+        # The hub is told once, outside the lock (code audit 2.1.26, C1): its SYSTEM task waits up to ~60 s, and the
+        # group's server must not stand meanwhile. Blocking: a worker thread only.
+        hub = WIREGUARD_HUB
+        if hub is None:
+            return
+        gone = [hub.remove_station(node, apply=False) for node in stations]
+        if lobby:
+            hub.set_lobby('')
+        elif any(gone):
+            hub.apply_peers()
 
     def new_code(self):
         with self.lock:

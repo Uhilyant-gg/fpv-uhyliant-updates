@@ -927,3 +927,57 @@ def test_the_relay_never_plays_a_second_sender():
         relay.stop()
         for s in (player, camera, rogue):
             s.close()
+
+
+def test_a_packet_that_breaks_the_parser_never_ends_the_video():
+    # Code audit 2.1.26 (C4): only TimeoutError / OSError were caught; any other error ended the relay's thread for good.
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(2)
+    relay = RtpRelay(listen, forward)
+    real_take, broken = relay._take, []
+
+    def take(data, *a):
+        if data is not None and data[:4] == b"BAD!":
+            broken.append(1)
+            raise IndexError("a parser bug")
+        return real_take(data, *a)
+
+    relay._take = take
+    assert relay.start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        camera.sendto(b"BAD!" + bytes(20), ("127.0.0.1", listen))
+        deadline = time.monotonic() + 2
+        while not broken and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert broken and relay.alive() and relay.errors == 1
+        camera.sendto(packet(1), ("127.0.0.1", listen))
+        assert parse_rtp(player.recv(2048))[0] == 1, "the next packet still plays"
+    finally:
+        relay.stop()
+        player.close()
+        camera.close()
+    assert not relay.alive()
+
+
+def test_the_pacer_sleeps_precisely_instead_of_a_tick_rounded_wait():
+    # Code audit 2.1.26 (D2): the pacer's condition timeout rounded up to Windows' 15.6-ms tick.
+    from rtp_relay import _PacedSender
+
+    sent, now, naps = [], [10.0], []
+
+    def sleep(s):
+        naps.append(s)
+        now[0] += s
+
+    pacer = _PacedSender(sent.append, lambda: now[0], sleep=sleep)
+    try:
+        pacer.schedule(10.012, b"1")
+        deadline = time.monotonic() + 2
+        while not sent and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert sent == [b"1"] and naps and naps[0] == pytest.approx(0.012)
+    finally:
+        pacer.stop()

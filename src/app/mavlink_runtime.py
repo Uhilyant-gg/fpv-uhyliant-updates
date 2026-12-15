@@ -439,6 +439,7 @@ class MavlinkRuntime(QObject):
         self._target_system = int(settings.value("mavlink/system", 0))
         self._target_component = int(settings.value("mavlink/component", 0))
         self._worker = None
+        self._stopping = set()  # workers told to stop, kept until they finished
         self._error = ""
         self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
         self._generation = 0
@@ -541,8 +542,10 @@ class MavlinkRuntime(QObject):
         worker = self._worker
         self._worker = None
         if worker is not None:
+            # Code audit 2.1.26 (C6): never waited on the screen's thread (1.5 s before); the stopping thread is kept
+            # until it says it finished (_on_finished), so a QThread still running is never freed under itself.
+            self._stopping.add(worker)
             worker.stop()
-            worker.wait(1500)
         self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
         self.changed.emit()
 
@@ -567,8 +570,12 @@ class MavlinkRuntime(QObject):
         if generation == self._generation and worker is self._worker:
             self._worker = None
             self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
+        self._stopping.discard(worker)
         worker.deleteLater()
         self.changed.emit()
 
     def shutdown(self):
         self.stop()
+        # The station quits: its event loop is over (no finished signal comes), so the threads are waited here, bounded.
+        for worker in list(self._stopping):
+            worker.wait(1500)

@@ -21,6 +21,18 @@ def _windows(platform=None):
     return (platform or sys.platform) == "win32"
 
 
+def _quiet(platform=None) -> dict:
+    """No console window flashing at every start, and netsh's text in its own code page (Windows: the OEM one, cp866
+    on a Ukrainian PC; ``text=True`` read it as cp1251) with any byte it cannot read replaced (code audit 2.1.26, C5)."""
+    if not _windows(platform):
+        return {"text": True, "errors": "replace"}
+    return {
+        "encoding": "oem",
+        "errors": "replace",
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+    }
+
+
 def rule_state(program, run=subprocess.run, name=RULE):
     """None: no rule; True: the rule allows this program; False: it names another one (an older install).
 
@@ -29,8 +41,8 @@ def rule_state(program, run=subprocess.run, name=RULE):
         result = run(
             ["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}", "verbose"],
             capture_output=True,
-            text=True,
             timeout=15,
+            **_quiet(),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -63,8 +75,8 @@ def add_rule_elevated(program, run=subprocess.run, update=False, name=RULE, remo
         run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", outer],
             capture_output=True,
-            text=True,
             timeout=180,
+            **_quiet(),
             env={**os.environ, "FPV_FW_ARGS": json.dumps(quoted)},
         )
     except (OSError, subprocess.SubprocessError):
