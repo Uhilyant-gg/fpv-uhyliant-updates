@@ -76,4 +76,3 @@ def test_arrows_follow_a_steady_climb_and_fall():
         clock[0] = float(second)
         trends.sample()  # now flat
     assert trends.tempArrow == "" and trends.cellArrow == ""
-
