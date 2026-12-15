@@ -19,7 +19,10 @@ CenterPopup {
                 anchors.fill: parent
                 anchors.margins: 16
                 transport: player.transport
+                video: videoRuntime.diagnostics
+                telemetry: telemetryRuntime.fields
                 openKey: w.instructionsGuide
+                openStep: w.instructionsStep
                 onCloseRequested: instructionsPopup.close()
             }
         }

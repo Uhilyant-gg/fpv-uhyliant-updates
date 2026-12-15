@@ -65,6 +65,21 @@ find("instructionsAllowUdp").clicked.emit()
 app.processEvents()
 assert asked == [1] and find("instructionsUdpStep3").property("done")
 assert not find("instructionsAllowUdp").property("visible")
+# «Перед польотом»: nothing is verified in this test, so nothing is ticked and the pilot's manual items stay.
+find("instructionsGuide_preflight").clicked.emit()
+app.processEvents()
+assert find("instructionsBody_preflight").property("visible")
+assert find("preflightCamera").property("done") is False and find("preflightPc").property("done") is False
+assert "0 з 10" in str(panel.property("preflightDone")) or panel.property("preflightDone") == 0
+# The first live step that is not done is the current one (the radio guide: the script is on the card → step 4).
+# w.openInstructions(key, step): jumps to the step and opens its «?».
+panel.setProperty("openStep", 0)
+panel.metaObject()
+from PySide6.QtCore import QMetaObject, Q_ARG
+QMetaObject.invokeMethod(panel, "openGuide", Q_ARG("QVariant", "wiring"), Q_ARG("QVariant", 4))
+app.processEvents()
+assert panel.property("openKey") == "wiring" and panel.property("openStep") == 4
+assert find("instructionsBody_wiring").property("visible") and not find("instructionsBody_preflight").property("visible")
 print("ok")
 """
 
