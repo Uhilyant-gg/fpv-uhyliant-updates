@@ -130,8 +130,8 @@ QtObject {
   if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"), fit(why ? "пульт: " + why : "", "пульт: потребує уваги"))
   return line("off")  // no radio on this PC: the drone flies from its own radio
  }
- // No radio on this PC (owner 2026-12-12): amber in «ПК» only — the station watches, does not control. The drone flies
- // from its own receiver, so «Готово до польоту», the flight bar and the «Дрон» group stay as they are (not in `all`).
+ // No radio on this PC: amber everywhere (owner 2026-12-15 «жовті», it replaces the 2026-12-12 rule): in «ПК», in the
+ // flight bar's «Обладнання» and in «Готово до польоту»; the station only watches, it does not control the drone.
  readonly property bool radioMissing: !setup && controller.level === "off" && typeof controllerRuntime !== "undefined"
    && controllerRuntime !== null && controllerRuntime.absent === true
  readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено") : controller
@@ -162,7 +162,7 @@ QtObject {
  }
 
  // In the panel's order: the camera, the drone, the station.
- readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, starlink, controller, recording, pc])
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, starlink, radio, recording, pc])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.
