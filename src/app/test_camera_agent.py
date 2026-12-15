@@ -25,10 +25,8 @@ KEY = bytes(range(16))
 
 
 @pytest.fixture(scope="module")
-def agent_binary(tmp_path_factory):
-    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
-    if not cc or os.name == "nt":  # the agent is a Linux program
-        pytest.skip("no C compiler")
+def agent_binary(tmp_path_factory, agent_cc):
+    cc = agent_cc  # conftest: the agent is a Linux program, a skip is named loudly
     out = tmp_path_factory.mktemp("agent") / "uhagent"
     subprocess.run([cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
     return out
@@ -101,6 +99,40 @@ def status(sock, addr, seq):
     return ca.parse_status(sock.recv(2048), KEY)
 
 
+def wait_until(check, timeout=3.0, every=0.02):
+    """Audit 2.1.26 E3: poll ``check`` until it is true or ``timeout`` runs out (its last result), instead of a fixed
+    sleep that is too short on a loaded CI runner and too long everywhere else."""
+    end = time.monotonic() + timeout
+    while True:
+        got = check()
+        if got or time.monotonic() >= end:
+            return got
+        time.sleep(every)
+
+
+class Numbers:
+    """Rising sequence numbers for a test's status requests (polling asks many times)."""
+
+    def __init__(self, start):
+        self.n = start - 1
+
+    def __call__(self):
+        self.n += 1
+        return self.n
+
+
+def state_becomes(sock, addr, seq, want, timeout=3.0):
+    """Poll the agent's state until it is ``want``; the last state seen."""
+    seen = {}
+
+    def look():
+        seen["state"] = status(sock, addr, seq())["state"]
+        return seen["state"] == want
+
+    wait_until(look, timeout, every=0.05)
+    return seen.get("state")
+
+
 def test_msp_channels_then_stop_failsafe(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary)
     try:
@@ -109,12 +141,12 @@ def test_msp_channels_then_stop_failsafe(tmp_path, agent_binary):
         for seq in range(2, 12):
             sock.sendto(ca.build_frame(seq, [1500, 1600, 1000, 1400, 2000, 1000], KEY), addr)
             time.sleep(0.02)
-        st = status(sock, addr, 12)
-        assert st["state"] == "active" and st["frames"] == 10 and st["ageMs"] < 200
-        frames = msp_frames(out.read_bytes())
-        assert frames and frames[-1] == [1500, 1600, 1000, 1400, 2000, 1000]
-        time.sleep(0.8)
-        assert status(sock, addr, 13)["state"] == "failsafe"
+        seq = Numbers(12)
+        st = wait_until(lambda: (lambda st: st if st["frames"] == 10 else None)(status(sock, addr, seq())))
+        assert st and st["state"] == "active" and st["ageMs"] < 200
+        want = [1500, 1600, 1000, 1400, 2000, 1000]
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == want)
+        assert state_becomes(sock, addr, seq, "failsafe") == "failsafe"
         size = len(out.read_bytes())
         time.sleep(0.3)
         assert len(out.read_bytes()) == size, "«Без сигналу»: nothing is sent, the FC's own failsafe"
@@ -164,11 +196,11 @@ def test_wrong_key_and_old_frames_are_refused(tmp_path, agent_binary):
         sock.sendto(ca.build_frame(5, [1500] * 4, bytes(16)), addr)
         sock.sendto(ca.build_frame(5, [1500] * 4, KEY), addr)
         sock.sendto(ca.build_frame(4, [1900] * 4, KEY), addr)  # older: refused
-        time.sleep(0.1)
-        st = status(sock, addr, 6)
-        assert st["frames"] == 1 and st["rejected"] == 2
-        assert msp_frames(out.read_bytes())[-1] == [1500] * 4
-        sock.sendto(ca.build_frame(7, [1500] * 4, bytes(16), kind=2), addr)
+        seq = Numbers(6)
+        st = wait_until(lambda: (lambda st: st if st["rejected"] >= 2 else None)(status(sock, addr, seq())))
+        assert st and st["frames"] == 1 and st["rejected"] == 2
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1500] * 4)
+        sock.sendto(ca.build_frame(seq(), [1500] * 4, bytes(16), kind=2), addr)
         with pytest.raises(socket.timeout):
             sock.recv(64)  # no status without the key
     finally:
@@ -196,6 +228,28 @@ def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path,
         with pytest.raises(socket.timeout):
             sock.recv(64)
         assert ca.parse_status(b"UH" + bytes([ca.VERSION, 0x82]) + bytes(59 + ca.MAC_LEN), KEY) is None  # untagged
+    finally:
+        proc.kill()
+
+
+def test_a_status_request_that_overtook_a_channel_frame_never_drops_it(tmp_path, agent_binary):
+    """Audit 2.1.26 A10: the station numbers channels, status requests and path probes from one counter. A probe that
+    overtook a channel frame on the way made the agent drop that frame (one count for all). Channels count apart now;
+    each kind still refuses its own old numbers and copies."""
+    proc, sock, addr, out = start(tmp_path, agent_binary)
+    try:
+        sock.sendto(ca.build_frame(5, [1500] * 4, KEY), addr)
+        assert status(sock, addr, 7)["frames"] == 1  # numbered after the next frame, arrives first
+        sock.sendto(ca.build_frame(6, [1600] * 4, KEY), addr)  # the overtaken frame: taken
+        sock.sendto(ca.build_frame(6, [1600] * 4, KEY), addr)  # its copy: dropped quietly
+        sock.sendto(ca.build_frame(5, [1900] * 4, KEY), addr)  # an old channel frame: refused
+        seq = Numbers(8)
+        st = wait_until(lambda: (lambda st: st if st["frames"] == 2 else None)(status(sock, addr, seq())))
+        assert st and st["rejected"] == 1 and st["copies"] == 1
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1600] * 4)
+        sock.sendto(ca.build_frame(7, [], KEY, kind=2), addr)  # an old status request: no answer
+        with pytest.raises(socket.timeout):
+            sock.recv(64)
     finally:
         proc.kill()
 
@@ -259,9 +313,8 @@ def test_values_failsafe(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="values", values=[1500, 1500, 988, 1500, 2000])
     try:
         sock.sendto(ca.build_frame(1, [1700] * 5, KEY), addr)
-        time.sleep(0.9)
-        assert status(sock, addr, 2)["state"] == "failsafe"
-        assert msp_frames(out.read_bytes())[-1] == [1500, 1500, 988, 1500, 2000]
+        assert state_becomes(sock, addr, Numbers(2), "failsafe") == "failsafe"
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1500, 1500, 988, 1500, 2000])
     finally:
         proc.kill()
 
@@ -276,16 +329,17 @@ def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_bina
         return ca.parse_status(sock.recv(2048), KEY)
 
     try:
-        assert ask(1, 300)["holdLive"], "this agent takes the hold time live"
-        sock.sendto(ca.build_frame(2, [1600] * 4, KEY), addr)
-        time.sleep(0.65)
-        assert ask(3, 300)["state"] == "hold"
-        time.sleep(0.3)
-        assert ask(4, 300)["state"] == "failsafe", "0.5 s + the new 0.3 s, not the config's 3 s"
-        sock.sendto(ca.build_frame(5, [1600] * 4, KEY), addr)
-        ask(6, 20000)  # more than allowed: the agent keeps 10 s at most
+        seq = Numbers(1)
+        assert ask(seq(), 300)["holdLive"], "this agent takes the hold time live"
+        sent = time.monotonic()
+        sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
+        assert wait_until(lambda: ask(seq(), 300)["state"] == "hold", 2.0), "silent 0.5 s: holding"
+        assert wait_until(lambda: ask(seq(), 300)["state"] == "failsafe", 3.0)
+        assert time.monotonic() - sent < 2.5, "0.5 s + the new 0.3 s, not the config's 3 s"
+        sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
+        ask(seq(), 20000)  # more than allowed: the agent keeps 10 s at most
         time.sleep(1.5)
-        assert ask(7, 20000)["state"] == "hold"
+        assert ask(seq(), 20000)["state"] == "hold", "10 s kept: still holding after 1.5 s"
     finally:
         proc.kill()
 
@@ -305,11 +359,10 @@ def test_hold_then_nothing(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold")
     try:
         sock.sendto(ca.build_frame(1, [1600] * 4, KEY), addr)
-        time.sleep(0.8)
-        assert status(sock, addr, 2)["state"] == "hold"
+        seq = Numbers(2)
+        assert state_becomes(sock, addr, seq, "hold") == "hold"
         assert msp_frames(out.read_bytes())[-1] == [1600] * 4
-        time.sleep(1.0)
-        assert status(sock, addr, 3)["state"] == "failsafe"
+        assert state_becomes(sock, addr, seq, "failsafe") == "failsafe"
         size = len(out.read_bytes())
         time.sleep(0.2)
         assert len(out.read_bytes()) == size
@@ -3673,6 +3726,10 @@ def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_p
     shell.run = lambda c: (shell.ran.append(c) or (0, "now=600\n")) if c == ca.READ_SESSION else plain(c)
     agent._next_try = 0.0
     agent._ensure()
+    assert not agent._session and not shell.files, "A5: the drone may fly, the pilot station's own start comes first"
+    agent._reader_left = ("cam", time.monotonic() - ca.READER_YIELD_S - 1)  # the pilot station never came back
+    agent._next_try = 0.0
+    agent._ensure()
     assert agent._session and agent.foreign_for("cam") == "" and agent.stuckText == ""
     assert "owner_name=" in shell.files[ca.SESSION][0].decode() and shell.files[ca.SESSION][1] == 0o600
 
@@ -3840,3 +3897,62 @@ def test_the_ping_is_the_network_s_not_the_read_timer_s(tmp_path):
     assert agent._rtt_ms is not None, "the answer is read without the timer"
     assert agent._rtt_ms <= 5
     agent._stop_sending()
+
+
+ARM5 = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}]
+
+
+def test_the_controls_never_switch_on_with_the_arm_switch_up(tmp_path):
+    """Audit 2.1.26 A6: switching the controls on sends the radio's ARM as it is; Betaflight usually refuses to arm
+    then, other firmwares may not. The station waits: «опустіть тумблер ARM»."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
+    agent._ensure()
+    agent._status = {"switchable": True}
+    telemetry.telemetry = {"armed": False, "fcSwitches": ARM5}
+    actions.channels = [1500, 1500, 1000, 1500, 2000]
+    assert "тумблер ARM" in agent.auto_reason()
+    agent._auto()
+    assert not agent.enabled
+    agent._held_off = True
+    agent.setEnabled(True)
+    assert not agent.enabled and "тумблер ARM" in agent.message
+    actions.channels = [1500, 1500, 1000, 1500, 1000]
+    assert agent.auto_reason() == ""
+    agent.setEnabled(True)
+    assert agent.enabled
+    telemetry.telemetry = {"armed": False}  # the controller's switches not known: nothing to compare, as before
+    actions.channels = [1500, 1500, 1000, 1500, 2000]
+    assert "ARM" not in agent.auto_reason()
+
+
+def test_a_resume_after_the_wall_clock_went_back_still_gives_new_numbers(tmp_path):
+    """Audit 2.1.26 A9: the station crashed in flight and Windows set its clock back (time sync) before it started
+    again: numbers from the wall clock alone fall below the agent's last and every frame is refused (failsafe until
+    landing). The monotonic clock (from the PC's boot) counts too: the larger elapsed time is taken."""
+    vault, clock, mono = Vault(), [1000.0], [500.0]
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    agent._mono = lambda: mono[0]
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert agent.enabled and json.loads(vault.data[ca.VAULT_KEY])["mono"] == 500.0
+    clock[0] += 600
+    mono[0] += 600
+    with agent._ctl_lock:
+        agent._seq = 550_000  # ten minutes of flight
+    telemetry.telemetry = {"armed": True}
+    agent.close()
+    clock[0] -= 3600  # the wall clock set back an hour
+    mono[0] += 20
+    again, shell2, sock2, telemetry2, actions2 = make(
+        tmp_path, armed=True, auto=True, vault=vault, wall=lambda: clock[0]
+    )
+    again._mono = lambda: mono[0]
+    again._ensure()
+    assert again.enabled and again._seq > 550_000, "above the old session's numbers: the agent takes them"
+    record = dict(json.loads(vault.data[ca.VAULT_KEY]), mono=10_000.0)  # another boot: its monotonic clock restarted
+    vault.data[ca.VAULT_KEY] = json.dumps(record).encode()
+    third, *_ = make(tmp_path, armed=True, auto=True, vault=vault, wall=lambda: clock[0] + 7200)
+    third._mono = lambda: 50.0
+    third._ensure()
+    assert third.enabled and third._seq >= 4_201_000, "a later boot: the wall clock alone (5200 - 1000 s), as before"

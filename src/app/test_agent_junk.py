@@ -6,7 +6,6 @@ random, truncated, oversized and well-formed-but-unsigned packets of every type.
 
 import os
 import random
-import shutil
 import socket
 import subprocess
 import time
@@ -24,10 +23,8 @@ SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "
 
 
 @pytest.fixture(scope="module")
-def junk_agent(tmp_path_factory):
-    cc = shutil.which("gcc") or shutil.which("cc")
-    if not cc or os.name == "nt":  # the agent is a Linux program
-        pytest.skip("no C compiler")
+def junk_agent(tmp_path_factory, agent_cc):
+    cc = agent_cc  # conftest: the agent is a Linux program, a skip is named loudly
     out = tmp_path_factory.mktemp("junk") / "uhagent"
     # -O1: FORTIFY needs an optimised build; the sanitizers keep their reports readable at -O1.
     subprocess.run(
