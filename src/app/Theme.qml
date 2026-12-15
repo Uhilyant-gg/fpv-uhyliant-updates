@@ -54,6 +54,45 @@ QtObject {
  readonly property color overlayWarn: "#f2c037"
  readonly property color overlayBad: "#ff5d5d"
 
+ // The approved window design (owner 2026-12-15, docs/design/windows-concept/_theme.css): every side window and
+ // settings window is built from the shared pieces (WindowHeader, VerdictCard, MetricTiles, UnifiedChart, ListRow,
+ // KeyValueGrid, EventsList, FoldSection, ChipSwitcher) in these colours; sizes are the mockup's CSS pixels.
+ readonly property color winBg: dark ? "#1b2027" : "#ffffff"           // --surface-2: the window
+ readonly property color winTile: dark ? "#252b34" : "#eef1f5"         // --bg-neutral: tiles, unfolded details
+ readonly property color winText: dark ? "#e8ecf1" : "#111a24"         // --text-primary
+ readonly property color winText2: dark ? "#9aa4b2" : "#4b5a6a"        // --text-secondary
+ readonly property color winMuted: dark ? "#6b7482" : "#7a8796"        // --text-muted
+ readonly property color winBorder: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.10)
+ readonly property color winBorderStrong: dark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.22)
+ readonly property color winOkBg: dark ? Qt.rgba(46 / 255, 180 / 255, 110 / 255, 0.16) : "#e3f4ea"
+ readonly property color winOkText: dark ? "#5fd39a" : "#137a43"
+ readonly property color winOkFill: "#2eb46e"
+ readonly property color winWarnBg: dark ? Qt.rgba(240 / 255, 180 / 255, 40 / 255, 0.18) : "#fbf0d4"
+ readonly property color winWarnText: dark ? "#f2c14e" : "#8a5a00"
+ readonly property color winWarnFill: "#f0b428"
+ readonly property color winBadBg: dark ? Qt.rgba(230 / 255, 70 / 255, 70 / 255, 0.18) : "#fbe2e2"
+ readonly property color winBadText: dark ? "#ff7a7a" : "#c22727"
+ readonly property color winBadFill: "#e64646"
+ readonly property color winAccentBg: dark ? Qt.rgba(60 / 255, 140 / 255, 240 / 255, 0.18) : "#e1edfc"
+ readonly property color winAccentText: dark ? "#7db4ff" : "#0b63c9"
+ readonly property color winAccentBorder: Qt.rgba(60 / 255, 140 / 255, 240 / 255, 0.5)
+ readonly property color winAccentFill: "#3c8cf0"
+ // ok / warn / bad / off (also ready / attention / problem / unknown) → the design's colours.
+ function winLevel(level) {
+  if (level === "ok" || level === "ready" || level === "good") return "ok"
+  if (level === "warn" || level === "attention" || level === "warning" || level === "caution") return "warn"
+  if (level === "bad" || level === "problem" || level === "error" || level === "danger") return "bad"
+  return "off"
+ }
+ function winFill(level) { var l = winLevel(level); return l === "ok" ? winOkFill : (l === "warn" ? winWarnFill : (l === "bad" ? winBadFill : winMuted)) }
+ function winTextOf(level) { var l = winLevel(level); return l === "ok" ? winOkText : (l === "warn" ? winWarnText : (l === "bad" ? winBadText : winText2)) }
+ function winBgOf(level) { var l = winLevel(level); return l === "ok" ? winOkBg : (l === "warn" ? winWarnBg : (l === "bad" ? winBadBg : winTile)) }
+ // Numbers in the windows: «4,3», never «4.3» (the mockup).
+ function winNum(value, digits) {
+  if (value === null || value === undefined || value === "" || isNaN(Number(value))) return "—"
+  return Number(value).toFixed(digits || 0).replace(".", ",")
+ }
+
  // Type
  readonly property string font: "Segoe UI"
  readonly property string mono: "Consolas"

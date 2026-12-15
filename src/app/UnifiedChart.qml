@@ -1,0 +1,168 @@
+import QtQuick
+import QtQuick.Layouts
+
+// The one chart of every window (approved design 2026-12-15, docs/design/windows-concept/_chart.js): the title and the
+// value now, the scale at the left (top / bottom), a dashed amber line at the threshold, red bands where the link was
+// lost, amber points worse than the threshold, a filled green line, a dot on the last point, and under it
+// «15 хв тому · мін … · сер … · макс … · зараз».
+// values: oldest first, null = no reading (a gap); lost: the same length, true = no link that moment (a red band).
+// The history comes from the runtimes (Python, off the GUI thread); this only paints when it changes.
+Rectangle {
+    id: chart
+    property string title: ""
+    property string unit: ""
+    property var values: []
+    property var lost: []
+    property real threshold: NaN
+    property bool inverted: false     // worse BELOW the threshold (battery, quality, speed)
+    property var low: null            // the bottom of the scale (null: the lowest value)
+    property var high: null           // the top (null: the highest value or the threshold, +15 %)
+    property int decimals: 0
+    property int capacity: 0          // points in the whole span (0: just the values); fewer values start at the right
+    property string spanText: "15 хв тому"
+    property int plotHeight: 60
+    readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
+    readonly property bool hasData: numbers.length > 0
+    readonly property real minValue: hasData ? Math.min.apply(null, numbers) : 0
+    readonly property real maxValue: hasData ? Math.max.apply(null, numbers) : 0
+    readonly property real meanValue: hasData ? numbers.reduce(function(a, b) { return a + b }, 0) / numbers.length : 0
+    readonly property var lastValue: hasData ? numbers[numbers.length - 1] : null
+    readonly property real scaleLow: {
+        var lo = low !== null && low !== undefined ? Number(low) : minValue
+        if (inverted && low !== null && low !== undefined && !isNaN(threshold) && threshold < lo) lo = threshold * 0.9
+        return lo
+    }
+    readonly property real scaleHigh: {
+        if (high !== null && high !== undefined) return Number(high)
+        var top = Math.max(maxValue, isNaN(threshold) ? maxValue : threshold) * 1.15
+        return top > scaleLow ? top : scaleLow + 1
+    }
+    readonly property string nowText: lastValue === null ? "—" : theme.winNum(lastValue, decimals)
+    Theme { id: theme }
+    Layout.fillWidth: true
+    implicitHeight: col.implicitHeight + 16
+    radius: 10
+    color: "transparent"
+    border.width: 1
+    border.color: theme.winBorder
+    ColumnLayout {
+        id: col
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.leftMargin: 10; anchors.rightMargin: 10; anchors.topMargin: 8
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+            Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+            Text { objectName: "chartNow"; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+            Text { text: (chart.unit !== "" ? chart.unit + " " : "") + "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+        }
+        Canvas {
+            id: canvas
+            objectName: "chartCanvas"
+            Layout.fillWidth: true
+            Layout.preferredHeight: chart.plotHeight
+            Layout.topMargin: 2
+            renderStrategy: Canvas.Cooperative
+            property var series: chart.values
+            property var marks: chart.lost
+            onSeriesChanged: requestPaint()
+            onMarksChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            Connections { target: chart; function onScaleHighChanged() { canvas.requestPaint() } function onThresholdChanged() { canvas.requestPaint() } }
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                var W = width, H = height, vals = series || [], lost = marks || []
+                var n = Math.max(chart.capacity, vals.length, 2), start = n - vals.length
+                var lo = chart.scaleLow, hi = chart.scaleHigh
+                function x(i) { return 26 + (start + i) * (W - 30) / (n - 1) }
+                function y(v) { return H - 4 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (H - 10) }
+                function bad(v) { return isNaN(chart.threshold) ? false : (chart.inverted ? v < chart.threshold : v > chart.threshold) }
+                // Red bands: the moments without the link.
+                ctx.fillStyle = theme.winBadBg
+                var i = 0
+                var off = n - lost.length
+                while (i < lost.length) {
+                    if (!lost[i]) { i++; continue }
+                    var j = i
+                    while (j + 1 < lost.length && lost[j + 1]) j++
+                    var bx0 = 26 + (off + i) * (W - 30) / (n - 1), bx1 = 26 + (off + j + 1) * (W - 30) / (n - 1)
+                    ctx.fillRect(bx0, 2, Math.max(2, bx1 - bx0), H - 6)
+                    i = j + 1
+                }
+                // The scale.
+                ctx.fillStyle = theme.winMuted
+                ctx.font = "10px '" + theme.font + "'"
+                ctx.fillText(theme.winNum(hi, chart.decimals), 0, 10)
+                ctx.fillText(theme.winNum(lo, chart.decimals), 0, H - 3)
+                // The threshold, dashed.
+                if (!isNaN(chart.threshold) && chart.threshold >= lo && chart.threshold <= hi) {
+                    ctx.save()
+                    ctx.strokeStyle = theme.winWarnText
+                    ctx.lineWidth = 1
+                    ctx.setLineDash([4, 3])
+                    ctx.beginPath()
+                    var ty = Math.round(y(chart.threshold)) + 0.5
+                    ctx.moveTo(26, ty); ctx.lineTo(W, ty)
+                    ctx.stroke()
+                    ctx.restore()
+                }
+                // The line in runs between gaps: the area under it, then the line.
+                var runs = [], run = []
+                for (i = 0; i < vals.length; i++) {
+                    var v = vals[i]
+                    if (v === null || v === undefined || isNaN(v)) { if (run.length) runs.push(run); run = []; continue }
+                    run.push([x(i), y(v), v])
+                }
+                if (run.length) runs.push(run)
+                for (var r = 0; r < runs.length; r++) {
+                    var pts = runs[r]
+                    ctx.beginPath()
+                    ctx.moveTo(pts[0][0], H - 4)
+                    for (i = 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1])
+                    ctx.lineTo(pts[pts.length - 1][0], H - 4)
+                    ctx.closePath()
+                    ctx.globalAlpha = 0.12
+                    ctx.fillStyle = theme.winOkFill
+                    ctx.fill()
+                    ctx.globalAlpha = 1
+                    ctx.beginPath()
+                    ctx.moveTo(pts[0][0], pts[0][1])
+                    for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1])
+                    if (pts.length === 1) ctx.lineTo(pts[0][0] + 1, pts[0][1])
+                    ctx.strokeStyle = theme.winOkFill
+                    ctx.lineWidth = 1.5
+                    ctx.stroke()
+                }
+                // Worse than the threshold: amber points.
+                ctx.fillStyle = theme.winWarnFill
+                for (r = 0; r < runs.length; r++)
+                    for (i = 0; i < runs[r].length; i++)
+                        if (bad(runs[r][i][2])) { ctx.beginPath(); ctx.arc(runs[r][i][0], runs[r][i][1], 2.5, 0, 2 * Math.PI); ctx.fill() }
+                // The last point.
+                if (runs.length) {
+                    var last = runs[runs.length - 1][runs[runs.length - 1].length - 1]
+                    ctx.fillStyle = theme.winOkFill
+                    ctx.beginPath(); ctx.arc(last[0], last[1], 3, 0, 2 * Math.PI); ctx.fill()
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            spacing: 6
+            Text { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+            Text {
+                objectName: "chartStats"
+                text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
+                                      + " · макс " + theme.winNum(chart.maxValue, chart.decimals) : "ще немає даних"
+                color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            Text { text: "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+        }
+    }
+}

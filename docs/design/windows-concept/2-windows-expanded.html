@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><title>Вікна станції — розгорнутий вигляд (затверджено 2026-12-15)</title>
+<link rel="stylesheet" href="_theme.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+</head><body>
+<style>
+.w{background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.hd{display:flex;align-items:center;gap:8px}.hd i{font-size:18px;color:var(--text-secondary)}.hd b{font-weight:500;font-size:15px;flex:1}.hd .u{font-size:11px;color:var(--text-secondary)}
+.v{border-radius:10px;padding:8px 11px}.v .t{font-weight:500;font-size:14px}.v .s{font-size:12px;margin-top:2px}
+.ok{background:var(--bg-success);color:var(--text-success)}.wa{background:var(--bg-warning);color:var(--text-warning)}
+.m{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.m div{background:var(--bg-neutral);border-radius:8px;padding:5px 7px}.m small{display:block;font-size:11px;color:var(--text-secondary)}.m span{font-weight:500;font-size:14px}.m em{font-style:normal;font-size:11px;margin-left:3px;color:var(--text-secondary)}.m em.up{color:var(--text-danger)}
+.r{display:flex;align-items:center;gap:7px;padding:5px 1px;border-top:0.5px solid var(--border)}.r i{font-size:15px;color:var(--text-secondary)}.r .n{flex:1}.r .x{color:var(--text-secondary);font-size:11px;text-align:right}
+.d{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}.g{background:var(--fill-success)}.y{background:var(--fill-warning)}.n0{background:var(--text-muted)}
+.seg{display:flex;flex-wrap:wrap;gap:4px}.seg span{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:4px 8px;border-radius:999px;border:0.5px solid var(--border-strong);color:var(--text-secondary)}.seg .on{background:var(--bg-accent);color:var(--text-accent);border-color:var(--border-accent)}.seg .off{opacity:.55}
+.ch{border:0.5px solid var(--border);border-radius:10px;padding:8px 10px}.ch .top{display:flex;align-items:baseline;gap:6px}.ch .top b{font-weight:500;flex:1}.ch .top .now{font-weight:500;font-size:14px}.ch .top small{color:var(--text-secondary);font-size:11px}.ch .ft{display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);margin-top:4px}
+.ex{background:var(--bg-neutral);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:11px}.kv span:nth-child(odd){color:var(--text-secondary)}.kv span:nth-child(even){text-align:right}
+.sec{font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;margin-top:2px}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns button{font-size:11px;padding:4px 10px}
+.ev{display:flex;gap:6px;font-size:11px;color:var(--text-secondary)}.ev b{font-weight:500;color:var(--text-primary);min-width:36px}
+</style>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;padding:0.5rem 0">
+<div class="w">
+<div class="hd"><i class="ti ti-antenna-bars-5"></i><b>Зв'язок</b><span class="u">політ 12:40</span><i class="ti ti-x"></i></div>
+<div class="v ok"><div class="t">Летіти можна</div><div class="s">Відео йде через WireGuard · затримка 42 мс</div></div>
+<div class="seg"><span class="on"><span class="d g"></span>Авто</span><span><span class="d g"></span>WireGuard</span><span><span class="d g"></span>LAN</span><span class="off"><span class="d n0"></span>Адреса станції</span><span class="off"><span class="d n0"></span>IPv6</span></div>
+<div class="m"><div><small>Затримка</small><span>42</span><em>мс</em></div><div><small>Втрати</small><span>0,0</span><em>%</em></div><div><small>Обриви</small><span>1</span><em>за політ</em></div><div><small>Швидкість</small><span>4,3</span><em>Мбіт/с</em></div><div><small>Тремтіння</small><span>3</span><em>мс</em></div><div><small>Запас</small><span>×3</span><em>добре</em></div></div>
+<div class="ch" data-c="lat"></div>
+<div class="sec"><i class="ti ti-chevron-down"></i>Шлях сигналу</div>
+<div class="r"><span class="d g"></span><span class="n">Камера → Starlink</span><span class="x">2 мс</span></div>
+<div class="r"><span class="d g"></span><span class="n">Starlink → сервер</span><span class="x">26 мс</span><i class="ti ti-chevron-down"></i></div>
+<div class="ex"><div class="kv"><span>Сервер</span><span>uh-meet · Франкфурт</span><span>Ретранслятор TURN</span><span>не потрібен</span><span>Тунель</span><span>WireGuard · 10.47.0.1</span><span>Остання зміна мережі</span><span>12:05 · без зупинки</span></div></div>
+<div class="r"><span class="d g"></span><span class="n">Сервер → ПК</span><span class="x">14 мс</span></div>
+<div class="sec"><i class="ti ti-chevron-down"></i>Події за політ</div>
+<div class="ev"><b>12:31</b>обрив 46 с · відео не надходило</div>
+<div class="ev"><b>12:05</b>Авто: LAN → WireGuard без зупинки</div>
+<div class="ev"><b>11:58</b>з'єднання встановлено · LAN</div>
+<div class="sec"><i class="ti ti-chevron-down"></i>Для діагностики</div>
+<div class="ex"><div class="kv"><span>Мережа ПК</span><span>Wi-Fi 192.168.1.152 · 1201 Мбіт/с</span><span>Інші мережі ПК</span><span>uhhub 10.47.0.1</span><span>DNS Cloudflare / Google</span><span>46 / 61 мс</span><span>Порт відео UDP</span><span>відкритий · брандмауер ок</span><span>Кадрів отримано / втрачено</span><span>21 640 / 3</span><span>FEC відновив</span><span>41 пакет</span></div></div>
+<div class="btns"><button>Виміряти точно</button><button>Скопіювати звіт</button></div>
+</div>
+<div class="w">
+<div class="hd"><i class="ti ti-drone"></i><b>Обладнання</b><span class="u">CDA2F2</span><i class="ti ti-x"></i></div>
+<div class="v wa"><div class="t">Камера гаряча — 79 °C</div><div class="s">Знизьте пресет або дайте охолонути</div></div>
+<div class="m"><div><small>Батарея</small><span>48,2</span><em>В</em></div><div><small>На елемент</small><span>4,02</span><em class="up">↓</em></div><div><small>Залишок</small><span>~9</span><em>хв</em></div><div><small>Камера</small><span>79</span><em class="up">↑ °C</em></div><div><small>Процесор</small><span>96</span><em class="up">%</em></div><div><small>Запис</small><span>672</span><em>ГБ</em></div></div>
+<div class="ch" data-c="temp"></div>
+<div class="r"><i class="ti ti-cpu"></i><span class="n">Камера</span><span class="x">2.1.26 · 30 к/с · ціль</span><span class="d y"></span><i class="ti ti-chevron-down"></i></div>
+<div class="ex"><div class="kv"><span>Прошивка / агент</span><span>Uhiles 2.1.26 · агент працює</span><span>Відео</span><span>1280×720 · 30 к/с · 4,3 Мбіт/с</span><span>Пресет</span><span>Авто · знижено через нагрів</span><span>Процесор</span><span>відео 64 % · захват цілі 32 %</span><span>Пам'ять / флеш</span><span>вільно 18 МБ / 8,5 МБ</span><span>Працює</span><span>37 хв · перезапусків 0</span><span>Звук</span><span>вимкнено</span></div><div class="btns" style="margin-top:6px"><button>Пресет</button><button>⚙ Камера</button></div></div>
+<div class="r"><i class="ti ti-plane"></i><span class="n">Польотник</span><span class="x">Betaflight · ANGLE</span><span class="d g"></span><i class="ti ti-chevron-right"></i></div>
+<div class="r"><i class="ti ti-satellite"></i><span class="n">Starlink</span><span class="x">100 % · 38 °C</span><span class="d g"></span><i class="ti ti-chevron-right"></i></div>
+<div class="r"><i class="ti ti-broadcast"></i><span class="n">Трансляція</span><span class="x">18 хв · 3 глядачі</span><span class="d g"></span><i class="ti ti-chevron-down"></i></div>
+<div class="ex"><div class="kv"><span>Куди</span><span>YouTube · приватна</span><span>Якість</span><span>720p · 2,5 Мбіт/с</span><span>Затримка для глядачів</span><span>~6 с</span><span>Пропущено кадрів</span><span>0</span></div><div class="btns" style="margin-top:6px"><button>Зупинити</button><button>Посилання</button></div></div>
+<div class="r"><i class="ti ti-device-desktop"></i><span class="n">ПК</span><span class="x">не засне · запис вимк.</span><span class="d g"></span><i class="ti ti-chevron-right"></i></div>
+<div class="sec"><i class="ti ti-chevron-right"></i>Для діагностики</div>
+</div>
+</div>
+<script src="_chart.js"></script>
+<script>
+drawCharts({lat:{t:'Затримка',u:'мс',d:(function(){var x=wave(30,42,4,1);x[11]=120;x[12]=95;return x})(),th:80,gap:[18,20],lo:0},
+temp:{t:'Температура камери',u:'°C',d:wave(30,0,0,0).map(function(v,i){return 58+i*0.75}),th:75,lo:40}});
+</script>
+</body></html>

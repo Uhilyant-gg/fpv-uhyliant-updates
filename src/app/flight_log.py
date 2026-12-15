@@ -370,6 +370,7 @@ class BlackBoxRuntime(QObject):
         self._open_url = open_url
         self._folder = str(self._settings.value(FOLDER_KEY, "") or "").strip()
         self._log: FlightLog | None = None
+        self._started_ms = 0.0
         self._summary: dict = {}
         self._flights: list[dict] = []
         self._error = ""
@@ -397,6 +398,11 @@ class BlackBoxRuntime(QObject):
     @Property(bool, notify=changed)
     def active(self):
         return self._log is not None
+
+    @Property(float, notify=changed)
+    def startedMs(self):
+        """When this flight began (ms since the epoch, 0 = no flight): the windows' «політ 12:40» counts from it."""
+        return self._started_ms if self._log is not None else 0.0
 
     @Property(str, notify=changed)
     def folder(self):
@@ -603,6 +609,7 @@ class BlackBoxRuntime(QObject):
     def _begin(self):
         header = dict(self._header() or {})
         started = self._now()
+        self._started_ms = started.timestamp() * 1000.0
         header["started"] = started.strftime("%Y-%m-%d %H:%M:%S")
         name = started.strftime("%Y-%m-%d_%H-%M-%S")
         camera = safe_name(header.get("camera", ""))

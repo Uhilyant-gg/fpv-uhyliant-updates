@@ -16,6 +16,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
 import connection_profiles as cp
+import link_auto
 import push_video as pv
 import udp_probes
 
@@ -198,6 +199,14 @@ class ConnectionsRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.refresh)
+        # «Авто» (link_auto): per camera, ON unless the pilot clicked a chip; the video path is picked by itself.
+        self._auto_store = link_auto.AutoStore.beside(store)
+        self._auto_state: dict[str, link_auto.AutoState] = {}
+        self._switches: dict[str, link_auto.Switch] = {}
+        self._path_events: list[dict] = []
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
+        self._auto_timer.timeout.connect(self.auto_tick)
         for name in ("changed", "streamsChanged"):
             signal = getattr(devices, name, None)
             if signal is not None:
@@ -295,16 +304,21 @@ class ConnectionsRuntime(QObject):
     def start(self):
         self.refresh()
         self._timer.start()
+        self._auto_timer.start()
 
     @Slot()
     def stop(self):
         self._timer.stop()
+        self._auto_timer.stop()
         self._close_listeners()
         self._stop_relays()
 
     @Slot()
     def pauseListening(self):
         """Before a flight: free the video ports for the player and close camera sessions."""
+        if not self._listening_paused and self._path_events:
+            self._path_events = []  # «Зв’язок» shows this flight's path events only
+            self.changed.emit()
         self._listening_paused = True
         self._close_listeners()
         if self._camera_inspect_close is not None:
@@ -476,10 +490,37 @@ class ConnectionsRuntime(QObject):
 
     @Slot(str, str, result=bool)
     def select(self, device_id, kind):
+        """The pilot clicked a chip: that kind, and «Авто» goes off for this camera (setAuto turns it back on)."""
         if kind not in cp.TYPES or device_id not in self._statuses:
             return False
+        self._auto_store.set(device_id, False)
+        return self._switch_to(device_id, kind, "manual", "manual")
+
+    def _switch_to(self, device_id, kind, by, reason):
+        """Point the camera's video at ``kind``. The station's end never closes: the relay (or the pre-flight
+        listener) holds the camera's one push port on every address (IPv4 and IPv6), so the old path's packets keep
+        coming until the camera re-points its single destination (live, no Waybeam restart, a full frame asked at
+        once); the switch is watched (auto_tick) until a packet comes the new way."""
+        old = self._selected.get(device_id, "")
         self._selected[device_id] = kind
         self._keep_choice(device_id, kind)
+        self._switches.pop(device_id, None)
+        if old and old != kind:
+            try:
+                address, port = self._video_target(device_id)
+                target = cs_target(address, port) if address and port else ""
+            except Exception:  # noqa: BLE001 - not known yet: the watch ends by its timeout
+                target = ""
+            self._switches[device_id] = link_auto.Switch(
+                old,
+                kind,
+                by,
+                reason,
+                self._clock(),
+                target,
+                self._addresses.get(device_id, {}).get("pushConfigured", ""),
+                self._packet_age(device_id),
+            )
         self.changed.emit()
         if kind == "static" and self._by_station(self._addresses.get(device_id, {})):
             # Our firmware keeps «Адреса станції» fresh only while it is chosen (_pushed): looked at again now.
@@ -496,6 +537,170 @@ class ConnectionsRuntime(QObject):
             self._probe(device_id, kind, force=True)
             self._auto_setup(device_id)
         return True
+
+    # --- «Авто»: the station picks the video path by itself (link_auto) -------------------------------------------
+    @Slot(str, result=bool)
+    def autoFor(self, device_id):
+        return self._auto_store.on(device_id)
+
+    @Slot(str, bool)
+    def setAuto(self, device_id, on):
+        if self._auto_store.set(device_id, bool(on)):
+            self._auto_state.pop(device_id, None)  # a fresh look: no hysteresis carried from before
+            self.changed.emit()
+
+    @Slot(str, result=str)
+    def switchingFor(self, device_id):
+        """The kind the video is being moved to now ("" when no change is in progress)."""
+        switch = self._switches.get(device_id)
+        return switch.new if switch is not None else ""
+
+    @Property("QVariantList", notify=changed)
+    def pathEvents(self):
+        """This flight's path changes, newest LAST: [{time: "HH:MM", text}]."""
+        return [dict(e) for e in self._path_events]
+
+    @Slot(str, result="QVariantMap")
+    def availableKinds(self, device_id):
+        """{local|cloud|static|starlink: {available, reason}}: whether each way can carry the video now and, when not,
+        why in one short sentence. From what the station already knows (statuses, WireGuard, «Адреса станції»'s
+        check): nothing is probed here."""
+        statuses = self._statuses.get(device_id, {})
+        state = self._auto_state.get(device_id)
+        now = self._clock()
+        out = {}
+        for kind in ("local", "cloud", "static", "starlink"):
+            entry = statuses.get(kind) or {}
+            available = entry.get("state") == "available"
+            reason = "" if available else self._why_not(device_id, kind, entry)
+            resting = state.resting(kind, now) if state is not None else 0.0
+            if available and resting:
+                reason = f"Відео цим шляхом не пішло: Авто спробує знову за {max(1, round(resting))} с"
+            out[kind] = {"available": available, "reason": reason}
+        return out
+
+    def _why_not(self, device_id, kind, entry) -> str:
+        state = entry.get("state", "")
+        if state == "checking" or not state:
+            return "Перевіряю…"
+        if kind == "local":
+            return "Камера не в цій мережі"
+        if kind == "cloud":
+            if self._wireguard is None:
+                return "WireGuard групи не налаштовано"
+            hub = getattr(self._wireguard, "state", "")
+            if hub == "joining":
+                return "Підключаюся до WireGuard групи"
+            if hub != "ready":
+                return "WireGuard групи не налаштовано"
+            if state == "unconfigured":
+                return "Камеру ще не підготовлено для WireGuard"
+            return "Камера не відповідає через WireGuard"
+        if kind == "starlink":
+            label = str(entry.get("label") or "")
+            if "ПК" in label:
+                return "На ПК немає IPv6"
+            if state == "unconfigured":
+                return "У камери немає IPv6"
+            return "Камера не відповідає по IPv6"
+        # «Адреса станції»
+        verdict = self._reach.verdict(device_id) if self._reach is not None else {}
+        if verdict.get("blocked"):
+            return str(verdict.get("short") or "ПК не має білої адреси")
+        if state == "unconfigured":
+            bind = self._bind_status if self._bind_status.get("deviceId") == device_id else {}
+            return "Визначаю адресу ПК…" if bind.get("busy") else "ПК не має білої адреси"
+        return "Адресу станції ще не перевірено ззовні"
+
+    def _packet_age(self, device_id):
+        """Seconds since the camera's newest video packet on this PC (the listener or the flight's relay); None when
+        none came yet. Reads only what is in memory."""
+        ages = []
+        port = self.pushPortFor(device_id)
+        seen = self._push_seen.get(port) if port else None
+        if seen is not None:
+            ages.append(max(0.0, self._clock() - seen))
+        relay = self._relays.get(device_id)
+        age_of = getattr(relay, "last_packet_age", None)
+        if age_of is not None:
+            try:
+                age = age_of()
+            except Exception:  # noqa: BLE001
+                age = None
+            if age is not None:
+                ages.append(max(0.0, age))
+        return min(ages) if ages else None
+
+    def _path_event(self, text):
+        self._path_events = (self._path_events + [{"time": self._wall(), "text": text}])[-link_auto.EVENTS_KEEP :]
+        import flight_recorder
+
+        flight_recorder.event("path-switch", text)
+        self.changed.emit()
+
+    @Slot()
+    def auto_tick(self):
+        """Every AUTO_TICK_MS: watch the switches in progress and let «Авто» pick. Only memory is read (no IO)."""
+        now = self._clock()
+        for device_id in list(self._statuses):
+            self._watch_switch(device_id, now)
+            if not self._auto_store.on(device_id) or device_id in self._switches or device_id in self._setup_busy:
+                continue
+            owner = self.video_owner
+            if callable(owner) and not owner(device_id):
+                continue  # another station of the group flies this camera: its video is never moved from here
+            state = self._auto_state.setdefault(device_id, link_auto.AutoState())
+            current = self._selected.get(device_id, "")
+            state.follow(current)
+            age = self._packet_age(device_id)
+            if age is not None and age <= PUSH_FRESH_S:
+                state.had_video = True
+            # Its video came on this kind and stopped, while somebody on this PC listens for it.
+            lost = state.had_video and self.push_port_held(device_id) and (age is None or age > link_auto.VIDEO_LOST_S)
+            choice = state.decide(now, current, self._statuses[device_id], lost)
+            if choice is None:
+                continue
+            kind, reason = choice
+            # Nothing chosen before («first»): the way is only taken, there is no switch to watch.
+            self._switch_to(device_id, kind, "auto", reason)
+
+    def _watch_switch(self, device_id, now):
+        switch = self._switches.get(device_id)
+        if switch is None:
+            return
+        age = self._packet_age(device_id)
+        configured = self._addresses.get(device_id, {}).get("pushConfigured", "")
+        setup = self._setup.get(device_id, {})
+        written_at = (
+            setup.get("at")
+            if setup.get("state") in ("configured", "already")
+            and setup.get("target") == switch.target
+            and setup.get("at", -1e9) >= switch.started - 0.05
+            else None
+        )
+        if switch.done(now, age, configured, written_at):
+            del self._switches[device_id]
+            state = self._auto_state.get(device_id)
+            if state is not None:
+                state.follow(switch.new)
+                state.had_video = True
+            self._path_event(switch.done_text(now))
+            return
+        switch.sample(age)
+        if not switch.expired(now):
+            return
+        del self._switches[device_id]
+        state = self._auto_state.setdefault(device_id, link_auto.AutoState())
+        state.rest(switch.new, now)
+        back = (
+            switch.by == "auto"
+            and switch.reason == "better"
+            and self._auto_store.on(device_id)
+            and self._statuses.get(device_id, {}).get(switch.old, {}).get("state") == "available"
+        )
+        self._path_event(switch.failed_text(back))
+        if back:
+            self._switch_to(device_id, switch.old, "auto", "back")
 
     def _keep_choice(self, device_id, kind):
         """The pilot's chosen connection, written next to the camera's addresses (None: forgotten)."""
@@ -848,6 +1053,9 @@ class ConnectionsRuntime(QObject):
     def forget(self, device_id):
         """A camera deleted from the archive: its addresses, push port and chosen connection go."""
         self._selected.pop(device_id, None)
+        self._switches.pop(device_id, None)
+        self._auto_state.pop(device_id, None)
+        self._auto_store.forget(device_id)
         if self._addresses.pop(device_id, None) is not None:
             self._store.save(self._addresses)
             self._sync_listeners()
