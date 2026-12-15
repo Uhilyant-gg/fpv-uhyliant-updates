@@ -50,17 +50,14 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-12): RELEASED 2.1.21 (run 48899595662; «Тести 2.1.21» https://claude.ai/artifact/VzmiYYCa18Apm5ZQ5ZsFCb;
-  Uhiles v0.2.22 pinned; PRs #592–#599, fw #46/#47). 2.1.20 = WireGuard tunnel no longer restarted at station start (#592).
-  2.1.21 = Starlink: real dish state (fw 2026.11 dropped field 1006), dish outage log in «Підсумок польоту», PC-side dish,
-  FEC up on dish loss, read-only menu (#594); camera search every 2 s, «Авто» ignores ≤1.5 s handovers (#595); uhguard 15 min
-  + agent requests = station present (#596, fw #46); Cloudflare TURN relay (#597, fw #47; OFF without the owner's TURN key —
-  the owner does NOT want to give a card for now); tunnel back 2–3 s after a network change on the bench
-  (tools/virtual_camera/net_move.py, CI) (#599). OWNER'S LINKS: main = wired ISP, WHITE IPv4, no IPv6; backup = a second
-  Starlink (IPv6); drone on its own Starlink; never mobile internet. Hotspot test 2026-12-11: no direct path (both CGNAT).
-  Bench autotest 2.1.20 (https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh): 26 так / 1 ні (fixed) / 11 wait (radio 17–20,
-  35–38; daylight 12, 21) — owner: the rest at the next release. FC channel 5 (ARM) stuck at 1675 from the last radio session.
-  NEXT: live test — drone on Starlink, PC on wired ISP (UPnP on), then PC → backup Starlink without props. NEXT 2.1.22.
+- CURRENT STATE (2026-12-15): RELEASED 2.1.24 (run 49523852567; «Тести 2.1.24» https://claude.ai/artifact/V2TbrX8hwDn2PssEHb465e;
+  Uhiles v0.2.23 pinned; PRs #609–#618, fw #48). 2.1.22 = Starlink controls, «Обладнання» unfolded, flight summary always;
+  2.1.23 = Starlink window UX, Starlink warning on «Обладнання», network order in camera ⚙; 2.1.24 = Starlink window same
+  size as «Зв’язок»/«Обладнання», readable, «− 45° +», reset under the sky map (#616/#618), yellow «Обладнання» without radio
+  (#615), fw 0.2.23 = audit pack 1 (agent = station's, video-hang watchdog, black-box tape, time to first frame; #614, fw #48).
+  IN WORK: firmware audit pack 2 (thermal, «Втрачено» wipes keys, SSH only LAN/tunnel, agent hardening) → 2.1.25.
+  Audit: docs/notes/firmware-audit-2026-12-15.md. NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
+  Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
