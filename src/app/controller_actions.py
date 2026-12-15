@@ -13,7 +13,11 @@ Actions (Main.qml does them):
   rec     up = recording, down = stopped;
   zoom    a knob: the main video's zoom, 1…8×;
   zone    up = the zone shown at a capture (the camera's zoom window round the target), down = only the mark;
-  zoneZoom a knob: the zone's zoom, ×2…×6.
+  zoneZoom a knob: the zone's zoom, ×2…×6;
+  target  «Захват цілі», ONE three-position switch (owner 2026-12-15, hands stay on the sticks): down = no target
+          (a held one is released), middle = the object under the centre reticle is captured and held (only its
+          mark), up = the same + the zoom window. Capture is an EDGE (down → middle/up); middle ↔ up only shows
+          or hides the window, the target stays; a new target = flick down and back (target_steps).
 
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
 them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
@@ -68,6 +72,13 @@ ACTIONS = (
     {"key": "zoom", "name": "Зум основного відео", "kind": "axis", "hint": "крутилка або слайдер: 1…8×"},
     # owner 2026-12-10: optional channels for the camera's zone
     {"key": "zone", "name": "Зона", "kind": "switch", "hint": "вгору — зона увімкнена, вниз — вимкнена"},
+    {
+        "key": "target",
+        "name": "Захват цілі",
+        "kind": "switch",
+        "hint": "трипозиційний: вниз — без цілі, середина — захопити ціль під прицілом і тримати, "
+        "верх — те саме + вікно збільшення; нова ціль — вниз і знову вгору",
+    },
     {"key": "zoneZoom", "name": "Зум зони", "kind": "axis", "hint": "крутилка або слайдер: ×2…×6"},
 )
 KEYS = tuple(a["key"] for a in ACTIONS)
@@ -82,7 +93,21 @@ EFFECTS = {
     "preset": {0: "«Авто»", 1: "пресет 1", 2: "пресет 2"},
     "rec": {0: "не пише", 2: "пише"},
     "zone": {0: "вимкнена", 2: "увімкнена"},
+    "target": {0: "без цілі", 1: "ціль", 2: "ціль + зона"},
 }
+
+
+def target_steps(prev: int, now: int) -> list[str]:
+    """What the «Захват цілі» switch does when it goes prev → now (0 down, 1 middle, 2 up): "release", "zone" (the zoom
+    window wanted), "nozone", "capture" (zone/nozone first). Capture only on ENTERING middle/up from down (an edge, not a level)."""
+    if now == prev:
+        return []
+    if now == 0:
+        return ["release"]
+    steps = ["zone" if now == 2 else "nozone"]  # the window first: a capture then opens it in one request
+    if prev == 0:
+        steps.append("capture")
+    return steps
 
 
 def live_text(key: str, entry: dict, value: float) -> str:
@@ -199,6 +224,8 @@ class ControllerActions(QObject):
     swapRequested = Signal()
     actionRequested = Signal(str, int)  # a switch's action and its new position 0/1/2
     actionValue = Signal(str, float)  # a knob's action and its 0…1 value
+    targetPosChanged = Signal()
+    targetStep = Signal(str)  # «Захват цілі»: "release" / "capture" / "zone" / "nozone" (target_steps), in order
 
     def __init__(self, source, path: Path, clock=None, poll_ms=POLL_MS, sticks=None):
         super().__init__()
@@ -227,6 +254,7 @@ class ControllerActions(QObject):
         self._unit, self._via = "raw", ""
         self._message = ""
         self._fc = None  # channel → the controller's own use of it (fc_switches); None = its setup not known
+        self._target_pos = None  # the capture switch's position now (0/1/2), None = not assigned / not read
         self._offer = None  # «Призначити» found a switch another action has: {key, channel, low, high, other}
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -288,6 +316,8 @@ class ControllerActions(QObject):
     # -- QML: the panel -------------------------------------------------------------
     def _text(self, key):
         if self._learning is not None and self._learning["key"] == key:
+            if key == "target":
+                return "Натисніть/перемкніть тумблер захвату…"
             return "Покрутіть крутилку до упору туди й назад…" if key in AXES else "Перемкніть тумблер…"
         entry = self._config.get(key)
         return f"канал {entry['channel'] + 1}" if entry else "не призначено"
@@ -411,6 +441,18 @@ class ControllerActions(QObject):
             self._message = ""
             self.changed.emit()
 
+    @Property(str, notify=targetPosChanged)
+    def targetPosition(self):
+        """The radio's capture switch now for the «Захват цілі» tile: «вгору · ціль + зона» ("" = no such switch)."""
+        if self._target_pos is None or "target" not in self._config:
+            return ""
+        return WORDS[self._target_pos] + " · " + EFFECTS["target"][self._target_pos]
+
+    def _set_target_pos(self, pos):
+        if pos != self._target_pos:
+            self._target_pos = pos
+            self.targetPosChanged.emit()
+
     # -- live positions + the status line ---------------------------------------------------
     @Property("QVariantMap", notify=channelsChanged)
     def live(self):
@@ -497,6 +539,7 @@ class ControllerActions(QObject):
         """In flight the switches are watched; elsewhere only while the panel is open or assigning."""
         self._active = bool(active)
         self._last, self._pending = {}, {}
+        self._set_target_pos(None)
         self._sync_timer()
 
     @Slot(bool)
@@ -568,6 +611,8 @@ class ControllerActions(QObject):
             return
         self._save()
         self._last.pop(key, None)
+        if key == "target":
+            self._set_target_pos(None)
         name = next(a["name"] for a in ACTIONS if a["key"] == key)
         self._message = "Перемикання потоків пультом вимкнено" if key == "swap" else f"«{name}» пультом вимкнено"
         self.changed.emit()
@@ -627,6 +672,8 @@ class ControllerActions(QObject):
         now = position(value, entry["low"], entry["high"])
         if key not in self._last:
             self._last[key] = now
+            if key == "target":
+                self._set_target_pos(now)
             return
         if now == self._last[key]:
             self._pending.pop(key, None)
@@ -636,8 +683,13 @@ class ControllerActions(QObject):
         if count < STABLE_SAMPLES:
             self._pending[key] = (now, count)
             return
+        previous = self._last[key]
         self._last[key] = now
         self._pending.pop(key, None)
+        if key == "target":
+            self._set_target_pos(now)
+            for step in target_steps(previous, now):
+                self.targetStep.emit(step)
         if key == "swap":
             self.swapRequested.emit()
         self.actionRequested.emit(key, now)

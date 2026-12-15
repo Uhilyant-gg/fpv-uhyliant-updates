@@ -455,11 +455,33 @@ ApplicationWindow {
         function onActionRequested(key, pos) {
             w.controllerAction(key, pos);
         }
+        function onTargetStep(step) {
+            w.targetStep(step);
+        }
         function onActionValue(key, v) {
             if (key === "zoom")
                 mainZoom.setFactor(1 + v * (mainZoom.maxFactor - 1));
             else if (key === "zoneZoom" && !w.readOnly && typeof cameraZone !== "undefined" && cameraZone)
                 cameraZone.setZoomFraction(v);
+        }
+    }
+    // «Захват цілі» on ONE three-position switch (owner 2026-12-15): down releases, entering middle/up from down captures
+    // what is under the centre reticle like a left click there (nothing is changed on a station that only looks, with the
+    // capture switched off, or with the OSD being arranged); middle/up show or hide the zoom window, the target stays.
+    function targetStep(step) {
+        if (w.readOnly || typeof cameraZone === "undefined" || !cameraZone)
+            return;
+        var look = typeof targetLook !== "undefined" ? targetLook : null;
+        if (step === "release") {
+            cameraZone.clearTarget();
+        } else if (step === "zone" || step === "nozone") {
+            if (look)
+                look.setZone(step === "zone");
+        } else if (step === "capture") {
+            if (look && !look.enabled)
+                return;
+            cameraZone.clearTarget();  // a click on the held target would release it: the switch always takes a fresh one
+            mainZoom.pickCentre();  // a click at the centre of the screen: zoom/pan counted, same rules as the mouse
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.

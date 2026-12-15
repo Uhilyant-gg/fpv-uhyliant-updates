@@ -219,6 +219,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   ледь помітна: лише тонкі кутики розміром як ящик 1×1 м з 40 м, не заважає дивитись.»; «Захват тримає ціль і в темному
   приміщенні з лампою, і коли дрон смикається: рамка більше не з’їжджає на освітлену стіну.»; «У вікні зони прибрано
   кнопку «Поміняти місцями».»
+- TARGET LOCK FROM THE RADIO (owner 2026-12-15, ONE channel, 3-position switch; NOT released, NOT verified on hardware):
+  controller_actions action «target» («Пульт» → «Захват цілі», the channel found by itself from the movement): down =
+  release, middle = capture what is under the screen centre (VideoZoom.pickCentre = a click there, zoom/pan counted,
+  same pickEnabled rules) and hold it, mark only; up = the same + the zoom window (targetLook.setZone). Capture is an
+  EDGE down → middle/up (target_steps); middle ↔ up only shows/hides the window; new target = down and back. A flight
+  starting with the switch up captures nothing. Tile «Захват цілі»: tiny position word + hint (targetPosition).
+  Changelog line: «Захват цілі з пульта: один трипозиційний тумблер — вниз без цілі, посередині захоплює те, що під
+  прицілом, вгору — ще й вікно збільшення; канал станція знаходить сама.»
 - «ЗАХВАТ ЦІЛІ» TILE + ⚙ (owner 2026-12-11 «додай кнопку для вмикання функції, налаштування форми захвату та розміру»;
   NOT released, goes with 2.1.16; NOT verified on hardware): target_look.TargetLook («targetLook», ACCOUNT_DATA/
   target-look.json, station-wide): enabled (tile «Захват цілі» under «Зона», key T; off = Main/PrimaryVideoWindow
