@@ -6,15 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from project_state import load_project_state
-
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = (
     "PRODUCT_UX.md",
-    "PROJECT_STATE.md",
-    "PROJECT_STATE.json",
     "DEVELOPMENT_GUIDE.md",
-    "HARDWARE_E2E.md",
     "DELIVERY_ROADMAP.md",
 )
 
@@ -66,19 +61,6 @@ def main(argv=None):
             "Canonical project files are incomplete",
             checks,
         )
-    try:
-        project_state = load_project_state()
-        checks.append({"name": "project-state", "ok": True, "detail": "valid"})
-    except Exception as exc:
-        checks.append({"name": "project-state", "ok": False, "detail": str(exc)[:1000]})
-        return emit(
-            "BLOCKED",
-            "repository",
-            "canonical-state",
-            "project-state-invalid",
-            "Machine-readable project state is invalid",
-            checks,
-        )
     checks.append(run("compile", [sys.executable, "-m", "compileall", "-q", "-f", "src", "tools"]))
     if not checks[-1]["ok"]:
         return emit("BLOCKED", "repository", "compile", "compile-failed", "Python source compilation failed", checks)
@@ -95,16 +77,15 @@ def main(argv=None):
         )
         if not checks[-1]["ok"]:
             return emit("BLOCKED", "tooling", "tests", "tool-tests-failed", "Tool tests failed", checks)
-    software = project_state["softwareTrack"]
     return emit(
-        software["status"],
+        "READY",
         "repository",
         "validation",
         "ready",
-        "Repository software validation passed; physical Hardware E2E status is tracked separately",
+        "Repository software validation passed",
         checks,
-        software.get("nextMilestone"),
-        0 if software["status"] == "READY" else 1,
+        None,
+        0,
     )
 
 

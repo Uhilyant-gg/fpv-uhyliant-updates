@@ -12,8 +12,6 @@
 | Як влаштована програма і правила безпеки | [`DEVELOPMENT_GUIDE.md`](DEVELOPMENT_GUIDE.md) |
 | Що зроблено і що далі | [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) |
 | Як має поводитися інтерфейс | [`PRODUCT_UX.md`](PRODUCT_UX.md) |
-| Стан проєкту (машиночитний) | [`PROJECT_STATE.json`](PROJECT_STATE.json), [`PROJECT_STATE.md`](PROJECT_STATE.md) |
-| Перевірка на реальній камері OpenIPC | [`HARDWARE_E2E.md`](HARDWARE_E2E.md) |
 | Діагностика мережі, публікація оновлень | [`docs/`](docs/) |
 | Нотатки до старих версій, архів | [`docs/release-notes/`](docs/release-notes/), [`docs/archive/`](docs/archive/) |
 

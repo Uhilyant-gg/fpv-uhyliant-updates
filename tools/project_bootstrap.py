@@ -15,8 +15,6 @@ from typing import Iterable
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL_FILES = (
     "PRODUCT_UX.md",
-    "PROJECT_STATE.md",
-    "PROJECT_STATE.json",
     "DELIVERY_ROADMAP.md",
     "DEVELOPMENT_GUIDE.md",
 )

@@ -33,8 +33,6 @@ class ProjectBootstrapTests(unittest.TestCase):
             (root / "src" / "launcher.py").write_text("", encoding="utf-8")
             for name in (
                 "PRODUCT_UX.md",
-                "PROJECT_STATE.md",
-                "PROJECT_STATE.json",
                 "DELIVERY_ROADMAP.md",
                 "DEVELOPMENT_GUIDE.md",
             ):
