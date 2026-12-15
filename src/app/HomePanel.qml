@@ -889,13 +889,13 @@ Item {
            background: Rectangle {
             radius: theme.radius
             color: !mainButton.enabled ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
-             : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? theme.accentHover : theme.accent)))
+             : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? Qt.lighter(theme.ok, 1.1) : theme.ok)))
             border.color: mainButton.enabled ? "transparent" : theme.line
            }
            contentItem: Text {
             text: mainButton.text
             font: mainButton.font
-            color: !mainButton.enabled ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : theme.onAccent)
+            color: !mainButton.enabled ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
            }
            HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.mode === "update" ? (mainButton.failedUpdate ? "" : mainButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів).") : "Політ. " + root.flyHint(cameraCell.cameraId)) }
