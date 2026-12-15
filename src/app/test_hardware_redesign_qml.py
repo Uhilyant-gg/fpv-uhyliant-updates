@@ -49,7 +49,9 @@ def tile(key):
     return find('hardwareTile_' + key)
 def choose(group, key):
     from PySide6.QtCore import QMetaObject, Q_ARG
-    QMetaObject.invokeMethod(hw, 'pick', Q_ARG('QVariant', group), Q_ARG('QVariant', key))
+    # The line under the group (a tile with a window of its own opens that window on a click: test_hardware_tile_windows_qml.py).
+    same = hw.property('sel') == key
+    hw.setProperty('sel', '' if same else key); hw.setProperty('selGroup', '' if same else group)
     app.processEvents()
 def visible_lines():
     return sorted(o.objectName() for o in hw.findChildren(QObject) if o.metaObject().className().startswith('CompactLine') and o.property('visible'))

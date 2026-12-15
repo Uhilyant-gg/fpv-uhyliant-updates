@@ -178,10 +178,23 @@ Item {
  // → folded diagnostics. A tile is one word or number; a click opens its line (the old row, with its buttons) under its group.
  signal openStarlink()
  signal openConnection()
+ signal openRecording()  // «Запис» opens the recording settings
+ signal openPresets()  // «Відео» opens the video presets
  property string sel: ""
  property string selGroup: ""
  property bool diagOpen: false
+ // A tile with a window of its own opens it; the others show their line under the group (owner 2026-12-15: «Пульт» did nothing).
+ // Returns true when a window was opened.
+ function openOwnWindow(key) {
+  if (key === "radio" || key === "ipc") openController()
+  else if (key === "starlink") openStarlink()
+  else if (key === "rec") openRecording()
+  else if (key === "video") openPresets()
+  else return false
+  return true
+ }
  function pick(group, key) {
+  if (openOwnWindow(key)) return
   if (sel === key) { sel = ""; selGroup = "" } else { sel = key; selGroup = group }
  }
  function cap(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1) }
