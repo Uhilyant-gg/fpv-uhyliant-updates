@@ -899,8 +899,16 @@ class ConnectionsRuntime(QObject):
             waiting = SETUP_LABELS.get(setup) or BIND_LABELS.get(bind) or "чекає камеру"
             if not fresh and verdict.get("level") == "warn":
                 waiting = verdict.get("short") or waiting
+            # Video that arrives on the push port by ANOTHER type (IPv6, WireGuard, LAN) proves nothing for «Адреса
+            # станції» (owner 2026-12-15: green on a blocked address): only the chosen type's packets count, else the
+            # outside check's own «ok».
+            if fresh and self._selected.get(device_id) != "static":
+                fresh = False
+            proved = verdict.get("level") == "ok" and not verdict.get("blocked")
             if fresh:
                 statuses["static"] = cp.status_entry("available", None, "камера надсилає")
+            elif proved:
+                statuses["static"] = cp.status_entry("available", None, "порт відкрито, перевірено ззовні")
             elif verdict.get("blocked"):
                 statuses["static"] = cp.status_entry("unsupported", None, verdict.get("short"))
             else:

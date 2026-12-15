@@ -250,7 +250,7 @@ Popup {
     Layout.fillWidth: true
     spacing: 6
     Repeater {
-     model: [{key: "local", label: "Локальна мережа"}, {key: "cloud", label: "WireGuard"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}]
+     model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
      Button {
       id: kindButton
       required property var modelData
@@ -287,7 +287,7 @@ Popup {
    }
    Text { text: "Зв’язок"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
    Repeater {
-    model: ["local", "cloud", "starlink", "static"]
+    model: ["local", "starlink", "static", "cloud"]
     Text {
      required property string modelData
      objectName: "cameraLink-" + modelData
