@@ -50,7 +50,7 @@ Popup {
  // possible here), "checking". Only shown: the station never switches the video to another way by itself.
  function linkMark(kind) {
   var link = links[kind] || {}
-  if (link.ok || (kind === "static" && link.level === "ok")) return "ok"
+  if (link.ok) return "ok"
   if (link.state === "checking") return "checking"
   if (link.state === "unsupported" || link.blocked === true || (kind === "starlink" && !link.address)) return "off"
   if (link.state === "unconfigured") return canChoose(kind) ? "unknown" : "off"
@@ -254,7 +254,7 @@ Popup {
     Layout.fillWidth: true
     spacing: 6
     Repeater {
-     model: [{key: "local", label: "Локальна мережа"}, {key: "cloud", label: "WireGuard"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}]
+     model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
      Button {
       id: kindButton
       required property var modelData
@@ -291,14 +291,14 @@ Popup {
    }
    Text { text: "Зв’язок"; color: root.sub; font.pixelSize: 12; Layout.topMargin: 4 }
    Repeater {
-    model: ["local", "cloud", "starlink", "static"]
+    model: ["local", "starlink", "static", "cloud"]
     Text {
      required property string modelData
      objectName: "cameraLink-" + modelData
      readonly property var link: root.links[modelData] || ({})
      text: root.linkLine(modelData)
      HoverHint { text: root.linkTip(modelData); delay: 600 }
-     color: link.ok || (modelData === "static" && link.level === "ok") ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
+     color: link.ok ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
      font.pixelSize: 13
      wrapMode: Text.WordWrap
      Layout.fillWidth: true

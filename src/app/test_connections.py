@@ -269,6 +269,46 @@ def test_static_ip_waits_for_the_camera_to_send_video(push_runtime, tmp_path):
     assert not rt.canFly("c1")
 
 
+class _Verdict:
+    def __init__(self, verdict):
+        self.value = verdict
+
+    def verdict(self, device_id):
+        return self.value
+
+    def external_port(self, port):
+        return port
+
+    def bind(self, *args, **kwargs):
+        return {}
+
+
+def test_static_is_not_green_from_video_of_another_type(push_runtime):
+    """Owner 2026-12-15: video arriving over IPv6 must not light «Адреса станції» on a blocked address."""
+    rt = push_runtime
+    assert rt.setAddress("c1", "static", "93.170.12.5")
+    reach = _Verdict({"level": "bad", "blocked": True, "short": "CGNAT"})
+    rt.set_reach(reach)
+    rt.select("c1", "starlink")
+    rt._note_packet(5600)
+    rt._update_push_statuses()
+    assert rt.statuses["c1"]["static"]["state"] != "available"
+
+    # The chosen type's own packets count.
+    reach.value = {"level": "ok", "blocked": False}
+    rt.select("c1", "static")
+    rt._note_packet(5600)
+    rt._update_push_statuses()
+    assert rt.statuses["c1"]["static"]["state"] == "available"
+
+    # Not chosen, no packets, but the outside check proved the port: green.
+    rt.select("c1", "local")
+    rt.clock.now += 5
+    reach.value = {"level": "ok", "blocked": False, "outside": "ok"}
+    rt._update_push_statuses()
+    assert rt.statuses["c1"]["static"]["state"] == "available"
+
+
 def test_push_url_for_every_choice(push_runtime):
     """Uhiles only pushes its video: the player opens the pushed stream whatever way was chosen."""
     rt = push_runtime
