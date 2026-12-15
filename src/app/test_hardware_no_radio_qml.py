@@ -40,7 +40,7 @@ assert radio.property('detailShown') and radio.property('detail').startswith('П
 assert find('hardwareControllerSetup').property('visible'), '«Налаштувати» stays'
 assert find('hardwareGroupBrief_ПК').property('text') == 'пульт не підключено'
 assert find('hardwareGroupBrief_Дрон').property('text') == 'усе працює'
-assert find('hardwareTopText').property('text') == '✓ Готово до польоту', find('hardwareTopText').property('text')
+assert find('hardwareTopText').property('text').startswith('⚠ пульт не підключено'), find('hardwareTopText').property('text')
 # «Керування пультом» is in «ПК», right under «Пульт».
 pc_group = find('hardwareGroupHead_ПК').parent()
 drone_group = find('hardwareGroupHead_Дрон').parent()
