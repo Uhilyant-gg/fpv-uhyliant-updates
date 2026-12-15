@@ -11,19 +11,12 @@ problem (GPS without a fix) is only amber on «Обладнання», nothing i
 from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from number_utils import number_or_none as _number
 
 ARM_CHANNEL = 4  # channel 5 (AUX1): the usual arm switch (as camera_agent's failsafe check)
 ARM_LOW = 1000
 ARM_HIGH_FROM = 1500  # a switch above this is «on»
 EVERY_MS = 500
-
-
-def _number(value):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number else None
 
 
 def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None) -> list[dict]:

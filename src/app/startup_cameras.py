@@ -149,6 +149,8 @@ def build(rt):
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
+    # Each saved camera's SSH key, whatever address it is found at (audit 2026-12-15, B2).
+    camera_setup.HOST_PINS = camera_setup.HostPins(ACCOUNT_DATA / 'camera_host_pins.json', camera_passwords.device_for)
 
     def own_camera_password(password):
         # The owner's own camera password becomes the group's too when this station runs the group's server.
@@ -198,8 +200,10 @@ def build(rt):
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
-        test_package=lambda host, ours=False: virtual_camera_link.test_package(
-            host, DATA / 'firmware-cache', ours=ours
+        test_package=lambda host, ours=False: (
+            virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)
+            if virtual_camera_link.enabled()
+            else ''
         ),
         ssh_key=station_ssh,
     )
@@ -218,7 +222,7 @@ def build(rt):
         forget_host=forget_camera_key,
         busy=camera_reflash.busy,
         setup_check=route_discovery.setup_pending,
-        is_virtual=lambda host: virtual_camera_link.fetch_state(host) is not None,
+        is_virtual=lambda host: virtual_camera_link.enabled() and virtual_camera_link.fetch_state(host) is not None,
         wireguard=wireguard_hub,
     )
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).

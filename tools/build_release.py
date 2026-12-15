@@ -46,7 +46,12 @@ obj = {
     'mandatory': bool(a.min_version),
     'minVersion': a.min_version,
     'minimumUpdaterVersion': '1.5.0',
-    'package': {'file': pkg.name, 'url': a.base_url.rstrip('/') + '/' + pkg.name, 'sha256': sha256(pkg)},
+    'package': {
+        'file': pkg.name,
+        'url': a.base_url.rstrip('/') + '/' + pkg.name,
+        'sha256': sha256(pkg),
+        'size': pkg.stat().st_size,
+    },
     'releaseNotes': a.notes,
 }
 out = ch / 'release.unsigned.json'

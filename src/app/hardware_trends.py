@@ -13,6 +13,7 @@ import time
 from collections import deque
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
+from number_utils import number_or_none as _number
 
 SAMPLE_MS = 1000
 KEEP = 120  # points in a sparkline (2 min at 1/s)
@@ -42,14 +43,6 @@ def bucketed(samples, step=HISTORY_STEP_S, total=None, digits=2):
         out.append(round(sum(part) / len(part), digits) if part else None)
         a = b
     return out
-
-
-def _number(value):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number else None
 
 
 class Trend:

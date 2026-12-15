@@ -1,17 +1,8 @@
 """Validate observed RC input quality without synthesizing channels."""
 
 from __future__ import annotations
-import math
 from typing import Any, Mapping
-
-
-def _finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
-        return math.isfinite(float(value))
-    except (OverflowError, ValueError):
-        return False
+from number_utils import finite_number as _finite_number
 
 
 def controller_input_health(observed: Mapping[str, Any] | None) -> dict[str, Any]:

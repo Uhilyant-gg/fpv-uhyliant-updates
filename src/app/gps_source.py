@@ -21,6 +21,7 @@ from pathlib import Path
 from json_store import read_json_dict, write_json_atomic
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from number_utils import number_or_none as _num
 
 # The flight controller's data must have come this long before «no GPS» is said (its sensor list may come late).
 DECIDE_AFTER_S = 5.0
@@ -30,14 +31,6 @@ HOLD_S = 10.0
 GPS_KEYS = ("gpsFix", "satellites", "hdop", "gpsPresent", "latitude", "longitude")
 TICK_MS = 1000
 NO_GPS_TEXT = "немає модуля GPS"
-
-
-def _num(value):
-    try:
-        out = float(value)
-    except (TypeError, ValueError):
-        return None
-    return out if out == out else None
 
 
 def gps_seen(tel: dict) -> bool:

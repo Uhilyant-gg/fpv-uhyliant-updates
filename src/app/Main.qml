@@ -558,8 +558,13 @@ ApplicationWindow {
     onDvrCameraNameChanged: dvrRuntime.setCameraName(dvrCameraName)
     Connections {
         target: dvrRuntime
-        function onStatusChanged() {
-            if (dvrRuntime.status !== "") {
+        // `status` notifies the shared `changed` signal; show the toast only when the text really changes.
+        property string lastStatus: ""
+        function onChanged() {
+            var status = dvrRuntime.status;
+            if (status === lastStatus) return;
+            lastStatus = status;
+            if (status !== "") {
                 w.dvrNoticeWarn = false;
                 dvrNoticeTimer.interval = 6000;
                 dvrNotice.text = dvrRuntime.status;

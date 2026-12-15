@@ -137,6 +137,32 @@ class Tests(unittest.TestCase):
         self.assertTrue(runtime.telemetry['connected'])
         self.assertEqual(runtime.telemetry['batteryVoltage'], 12.3)
 
+    def test_the_listener_takes_telemetry_from_this_pc_only(self):
+        """Audit 2026-12-15, B11: an older setting «udpin:0.0.0.0:14550» moves to this PC only."""
+        import mavlink_runtime
+
+        class Settings:
+            def __init__(self):
+                self.values = {'mavlink/endpoint': 'udpin:0.0.0.0:14550'}
+
+            def value(self, key, default=None):
+                return self.values.get(key, default)
+
+            def setValue(self, key, value):
+                self.values[key] = value
+
+        settings = Settings()
+        with patch('mavlink_runtime.app_paths.settings', return_value=settings):
+            runtime = MavlinkRuntime(auto_start=False)
+        self.assertEqual(runtime.endpoint, 'udpin:127.0.0.1:14550')
+        self.assertEqual(settings.values['mavlink/endpoint'], 'udpin:127.0.0.1:14550')
+        self.assertEqual(mavlink_runtime.PRESETS['UDP Listen'], mavlink_runtime.DEFAULT_ENDPOINT)
+        settings.values['mavlink/endpoint'] = 'udpin:192.168.1.5:14550'
+        with patch('mavlink_runtime.app_paths.settings', return_value=settings):
+            self.assertEqual(
+                MavlinkRuntime(auto_start=False).endpoint, 'udpin:192.168.1.5:14550', 'typed by hand: kept'
+            )
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -11,11 +11,18 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import os
 import urllib.request
 from pathlib import Path
 
 ADMIN_PORT = 8099
 TIMEOUT_S = 1.5
+
+
+def enabled() -> bool:
+    """The virtual-camera test hook is for development and CI only (UH_VIRTUAL_CAMERA=1): in a shipped station nothing
+    on the network can make a camera «virtual» and so relax the firmware pin or offer its own firmware."""
+    return os.environ.get("UH_VIRTUAL_CAMERA") == "1"
 
 
 def admin_url(host: str, path: str) -> str:

@@ -9,8 +9,8 @@ Popup {
     id: popup
     property int maxWidth: 760
     property int maxHeight: 640
-    property color fill: theme.glass
-    property color edge: theme.lineStrong
+    property color fill: theme.winBg
+    property color edge: theme.winBorder
     readonly property var content: contentItem && contentItem.item !== undefined ? contentItem.item : contentItem
     property bool busy: content !== null && content !== undefined && content.closeBlocked === true
     modal: true
@@ -39,6 +39,6 @@ Popup {
     background: Rectangle {
         color: fill
         border.color: edge
-        radius: 14
+        radius: 12
     }
 }

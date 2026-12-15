@@ -51,7 +51,7 @@ Popup {
   if (numbers.fps) parts.push(numbers.fps + " к/с")
   return parts.join(" · ")
  }
- readonly property color verdictColor: !videoKind ? theme.warn : ((numbers.heatLevel || 0) >= 2 ? theme.caution : ((numbers.heatLevel || 0) === 1 ? theme.warn : theme.ok))
+ readonly property string verdictLevel: !videoKind ? "warn" : ((numbers.heatLevel || 0) >= 2 ? "bad" : ((numbers.heatLevel || 0) === 1 ? "warn" : "ok"))
  readonly property bool anyOk: { for (var k in links) if (links[k] && links[k].ok) return true; return false }
  function kindName(kind) { return ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind] || kind }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
@@ -110,19 +110,20 @@ Popup {
   if (a) lines.push((kind === "static" ? "Біла адреса ПК і порт: " : "Адреса камери: ") + a)
   return lines.filter(function(x) { return x !== "" }).join("\n")
  }
- property color fg: theme.text
- property color sub: theme.textDim
- property color red: theme.bad
+ property color fg: theme.winText
+ property color sub: theme.winText2
+ property color red: theme.winBadText
  modal: true
  // A click outside or Esc closes it (owner 2.1.14; the name is saved on close), not while «Перезавантажити / Видалити?»
  // waits: only its buttons then.
  focus: true
  closePolicy: confirmReboot || confirmDelete ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
- padding: 20
- width: Math.min(520, parent ? parent.width - 40 : 520)
+ padding: 13
+ width: Math.min(400, parent ? parent.width - 40 : 400)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
  anchors.centerIn: parent
- background: Rectangle { color: theme.glass; border.color: theme.accent; radius: 12 }
+ // The approved window design (2026-12-15): the window colour, a thin border, radius 14.
+ background: Rectangle { color: theme.winBg; border.color: theme.winBorderStrong; border.width: 1; radius: 14 }
 
  function show(device, focusKind) {
   deviceId = device.id
@@ -149,15 +150,18 @@ Popup {
   if (devicesModel.updateDevice(deviceId, nameField.text, camera.host, camera.port || 80, camera.notes || "")) camera.name = nameField.text.trim()
  }
 
- // The title and ✕ stand still; only the rest scrolls under them (owner 2.1.14).
+ // The title and × stand still; only the rest scrolls under them (owner 2.1.14).
  contentItem: Item {
   implicitHeight: settingsHeader.implicitHeight + 8 + settingsColumn.implicitHeight
- RowLayout {
+ WindowHeader {
   id: settingsHeader
   objectName: "cameraSettingsHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-  Text { text: "Налаштування камери"; color: root.fg; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
-  Button { text: "✕"; flat: true; onClicked: root.close() }
+  icon: "camera"
+  title: "Налаштування камери"
+  subtitle: root.camera.name || ""
+  closeName: "cameraSettingsClose"
+  onCloseRequested: root.close()
  }
  Flickable {
   id: settingsScroll
@@ -172,92 +176,79 @@ Popup {
   id: settingsColumn
   width: settingsScroll.width - theme.scrollGutter // fixed: a width that follows the bar loops with a height that fits the content
   spacing: 8
+  readonly property var facts: connectionsRuntime.cameraFacts[root.deviceId] || ({})
 
-
-  Text {
-   objectName: "cameraOfflineState"
+  // Not online: when and where it was seen last.
+  VerdictCard {
    visible: !root.online
-   text: root.seenText
-   color: theme.warn
-   font.pixelSize: 13
-   font.bold: true
-   wrapMode: Text.WordWrap
-   Layout.fillWidth: true
+   level: "warn"
+   title: root.seenText
+   titleName: "cameraOfflineState"
   }
 
-  // Verdict (2.1.26): «На зв’язку · відео через <мережа> · 10 к/с», coloured by level; the numbers are the row below.
-  Text {
-   objectName: "cameraHealth"
+  // Verdict (2.1.26): «На зв’язку · відео через <мережа> · 10 к/с», coloured by level; the numbers are the tiles below.
+  Item {
    visible: root.ours && root.online
-   text: root.verdictText
-   color: root.verdictColor
-   font.pixelSize: 16
-   font.bold: true
-   wrapMode: Text.WordWrap
    Layout.fillWidth: true
+   implicitHeight: healthCard.implicitHeight
+   VerdictCard {
+    id: healthCard
+    anchors.left: parent.left; anchors.right: parent.right
+    level: root.verdictLevel
+    title: root.verdictText
+    titleName: "cameraHealth"
+   }
    HoverHint { text: root.links.videoWhere ? "Камера шле відео на " + root.links.videoWhere : ""; delay: 600 }
   }
-  readonly property var facts: connectionsRuntime.cameraFacts[root.deviceId] || ({})
-  // Chip °C (amber when the camera eases the video for heat), CPU %, free flash, uptime; «—» when unknown.
-  RowLayout {
+  // Chip °C (amber unit when the camera eases the video for heat), CPU %, free flash, uptime; «—» when unknown.
+  MetricTiles {
    objectName: "cameraNumbers"
    visible: root.ours && root.online
-   Layout.fillWidth: true
-   spacing: 8
-   Repeater {
-    model: [
-     {key: "temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? Math.round(root.numbers.tempC) + " °C" : "—", level: root.numbers.heatLevel || 0},
-     {key: "cpu", label: "Процесор", value: root.numbers.cpu !== null && root.numbers.cpu !== undefined ? root.numbers.cpu + " %" : "—", level: 0},
-     {key: "flash", label: "Флеш вільно", value: settingsColumn.facts.freeMb ? String(settingsColumn.facts.freeMb).replace(".", ",") + " МБ" : "—", level: 0},
-     {key: "uptime", label: "Працює", value: root.numbers.uptimeText || "—", level: 0}
-    ]
-    Rectangle {
-     id: tile
-     required property var modelData
-     objectName: "cameraNumber-" + modelData.key
-     Layout.fillWidth: true
-     Layout.preferredWidth: 1
-     implicitHeight: 52
-     radius: 8
-     color: modelData.level >= 2 ? theme.badTint : (modelData.level === 1 ? theme.warnTint : theme.surface2)
-     border.width: 1
-     border.color: modelData.level >= 2 ? theme.caution : (modelData.level === 1 ? theme.warn : theme.line)
-     ColumnLayout {
-      anchors.centerIn: parent
-      spacing: 0
-      Text { text: tile.modelData.label; color: root.sub; font.pixelSize: 12; Layout.alignment: Qt.AlignHCenter }
-      Text {
-       text: tile.modelData.value
-       color: tile.modelData.level >= 2 ? theme.caution : (tile.modelData.level === 1 ? theme.warn : root.fg)
-       font.pixelSize: 16; font.bold: true
-       Layout.alignment: Qt.AlignHCenter
-      }
-     }
-     HoverHint { text: tile.modelData.level > 0 ? "Чип гарячий: камера сама знижує бітрейт, відео не зупиняється." : ""; delay: 400 }
-    }
-   }
+   cols: 4
+   items: [
+    {obj: "cameraNumber-temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? String(Math.round(root.numbers.tempC)) : "—", unit: "°C",
+     level: (root.numbers.heatLevel || 0) >= 2 ? "bad" : "", alert: (root.numbers.heatLevel || 0) > 0, trend: (root.numbers.heatLevel || 0) > 0 ? "↑" : "",
+     hint: (root.numbers.heatLevel || 0) > 0 ? "Чип гарячий: камера сама знижує бітрейт, відео не зупиняється." : ""},
+    {obj: "cameraNumber-cpu", label: "Процесор", value: root.numbers.cpu !== null && root.numbers.cpu !== undefined ? String(root.numbers.cpu) : "—", unit: "%"},
+    {obj: "cameraNumber-flash", label: "Флеш вільно", value: settingsColumn.facts.freeMb ? String(settingsColumn.facts.freeMb).replace(".", ",") : "—", unit: "МБ"},
+    {obj: "cameraNumber-uptime", label: "Працює", value: root.numbers.uptimeText || "—", unit: ""}
+   ]
   }
   Text {
    objectName: "cameraNumbersReason"
    visible: root.ours && root.online && !root.numbersKnown && text !== ""
    text: root.numbers.reason || ""
    color: root.sub
-   font.pixelSize: 13
+   font.family: theme.font; font.pixelSize: 11
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
   // Name and the ID in one row: the ID is given when the camera is added and never changes.
   RowLayout {
    Layout.fillWidth: true
-   spacing: 10
-   Text { text: "Назва"; color: root.sub; font.pixelSize: 14 }
-   TextField { id: nameField; objectName: "cameraNameField"; Layout.fillWidth: true; maximumLength: 80; font.pixelSize: 14; placeholderText: "Без назви" }
+   spacing: 8
+   Text { text: "Назва"; color: root.sub; font.family: theme.font; font.pixelSize: 12 }
+   TextField {
+    id: nameField
+    objectName: "cameraNameField"
+    Layout.fillWidth: true
+    maximumLength: 80
+    placeholderText: "Без назви"
+    font.family: theme.font; font.pixelSize: 12
+    color: theme.winText
+    placeholderTextColor: theme.winMuted
+    selectByMouse: true
+    verticalAlignment: TextInput.AlignVCenter
+    topPadding: 0; bottomPadding: 0; leftPadding: 9; rightPadding: 9
+    implicitHeight: 28
+    background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: nameField.activeFocus ? theme.winAccentFill : theme.winBorderStrong }
+   }
    Text {
     objectName: "cameraCode"
     visible: (root.camera.code || "") !== ""
     text: "ID " + (root.camera.code || "") + " · не змінюється"
     color: root.sub
-    font.pixelSize: 13
+    font.family: theme.font; font.pixelSize: 11
     HoverHint { text: "ID дається, коли камеру додають, і не змінюється. На головному екрані без назви показується ID." }
    }
   }
@@ -266,70 +257,69 @@ Popup {
    objectName: "cameraCodeClash"
    visible: root.online && text !== ""
    text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
-   color: theme.caution
-   font.pixelSize: 12
+   color: theme.winWarnText
+   font.family: theme.font; font.pixelSize: 11
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
   // The firmware: «Uhiles 2.1.25» and, when a newer one is pinned, the card's compact «↑ 2.1.26» (HomePanel, #638).
   RowLayout {
+   id: firmwareRow
    objectName: "cameraFirmwareRow"
    visible: root.ours && root.online && settingsColumn.facts.firmware
    Layout.fillWidth: true
-   spacing: 10
-   Text { text: "Прошивка"; color: root.sub; font.pixelSize: 14 }
-   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.pixelSize: 14; font.bold: true }
-   Button {
-    id: updateButton
+   spacing: 8
+   readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
+   readonly property bool pinned: block.state === "update"
+   readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
+   readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
+   Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 12 }
+   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+   WindowButton {
     objectName: "cameraUpdate"
-    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
-    readonly property bool pinned: block.state === "update"
-    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
-    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
-    visible: pinned && !updating
+    visible: firmwareRow.pinned && !firmwareRow.updating
     enabled: root.flyingBy === ""
-    text: version ? "↑ " + version : "↑"
-    Layout.preferredHeight: 30
+    primary: true
+    text: firmwareRow.version ? "↑ " + firmwareRow.version : "↑"
+    hint: "Оновити до " + firmwareRow.version + ". Станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)."
     onClicked: { var id = root.deviceId; root.close(); cameraAdd.update(id) }
-    background: Rectangle { radius: 8; color: updateButton.hovered ? theme.accentHover : theme.accent }
-    leftPadding: 9; rightPadding: 9; topPadding: 0; bottomPadding: 0
-    contentItem: Text { text: updateButton.text; color: theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-    HoverHint { text: "Оновити до " + updateButton.version + ". Станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." }
    }
    Item { Layout.fillWidth: true }
   }
-  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
   RowLayout {
    objectName: "cameraOfflineActions"
    visible: !root.online && !root.confirmDelete
    Layout.fillWidth: true
-   Layout.topMargin: 6
-   spacing: 8
-   Button {
+   spacing: 6
+   WindowButton {
     objectName: "cameraOfflineArchive"
     text: "В архів"
+    hint: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві."
     onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
-    HoverHint { text: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві." }
    }
-   Button {
+   WindowButton {
     objectName: "cameraDelete"
     text: "Видалити"
+    danger: true
+    hint: "Станція повністю забуде камеру: назву, пароль, пресети, адреси. Знайдена знову, вона буде новою."
     onClicked: root.confirmDelete = true
-    HoverHint { text: "Станція повністю забуде камеру: назву, пароль, пресети, адреси. Знайдена знову, вона буде новою." }
    }
    Item { Layout.fillWidth: true }
   }
-  RowLayout {
+  VerdictCard {
    objectName: "cameraDeleteRow"
    visible: !root.online && root.confirmDelete
-   Layout.fillWidth: true
-   Layout.topMargin: 6
-   spacing: 8
-   Text { text: "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"; color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Button { objectName: "cameraDeleteYes"; text: "Так, видалити"; highlighted: true; onClicked: root.forget() }
-   Button { text: "Скасувати"; flat: true; onClicked: root.confirmDelete = false }
+   level: "warn"
+   title: "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraDeleteYes"; text: "Так, видалити"; primary: true; onClicked: root.forget() }
+    WindowButton { text: "Скасувати"; onClicked: root.confirmDelete = false }
+    Item { Layout.fillWidth: true }
+   }
   }
 
   // Everything below needs the camera: shown only while it is online.
@@ -342,45 +332,49 @@ Popup {
    readonly property var facts: settingsColumn.facts
 
   // Uhiles: the type the pilot chose + what the station knows, read-only (owner «Б», 2026-12-08).
-  ColumnLayout {
+  FoldSection {
    objectName: "cameraOursLinks"
    visible: root.ours
-   Layout.fillWidth: true
-   spacing: 6
-   Text { text: "Мережі камери"; color: root.sub; font.pixelSize: 13; Layout.topMargin: 4 }
+   title: "Мережі камери"
+   heading: true
+   foldable: false
+   bodySpacing: 5
    // The networks ONCE: a row per network, the active one says «відео йде тут»; a click chooses it. A network that does
    // not work while another one does is grey (the reason is in the hint); red only when none works.
    Repeater {
     model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
-    Button {
+    Rectangle {
      id: kindButton
      required property var modelData
      objectName: "cameraLinkChoice-" + modelData.key
      readonly property bool chosen: root.links.chosen === modelData.key
+     readonly property bool highlighted: chosen
      readonly property string mark: root.linkMark(modelData.key)
      readonly property bool choosable: chosen || root.canChoose(modelData.key)
      readonly property string word: root.linkWord(modelData.key)
      readonly property color tone: root.linkTone(modelData.key)
-     flat: true
-     highlighted: chosen
+     readonly property string toneLevel: tone === theme.ok ? "ok" : (tone === theme.bad ? "bad" : (tone === theme.warn ? "warn" : "off"))
+     signal clicked()
      Layout.fillWidth: true
-     implicitHeight: 38
+     implicitHeight: 30
+     radius: 8
+     color: chosen ? theme.winAccentBg : (rowHover.hovered && choosable ? Qt.lighter(theme.winTile, 1.08) : theme.winTile)
+     border.width: 1
+     border.color: chosen ? theme.winAccentBorder : theme.winBorder
+     HoverHandler { id: rowHover; cursorShape: kindButton.choosable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+     TapHandler { onTapped: kindButton.clicked() }
      onClicked: if (choosable) root.choose(modelData.key)
-     background: Rectangle {
-      radius: 8
-      color: kindButton.chosen ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, kindButton.hovered ? 0.34 : 0.24) : (kindButton.hovered && kindButton.choosable ? theme.hover : theme.surface2)
-      border.width: kindButton.chosen ? 2 : 1
-      border.color: kindButton.chosen ? theme.accent : theme.line
-     }
-     contentItem: RowLayout {
+     RowLayout {
+      anchors.fill: parent
+      anchors.leftMargin: 10; anchors.rightMargin: 10
       spacing: 8
-      Text { text: "●"; color: kindButton.tone; font.pixelSize: 14; Layout.leftMargin: 4 }
+      Rectangle { width: 8; height: 8; radius: 4; color: theme.winFill(kindButton.toneLevel) }
       Text {
        objectName: "cameraLink-" + kindButton.modelData.key
        text: kindButton.modelData.label + " — " + kindButton.word
-       color: kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.textFaint : (kindButton.chosen ? root.fg : kindButton.tone === theme.ok ? root.fg : root.sub)
-       font.pixelSize: 14
-       font.bold: kindButton.chosen
+       color: kindButton.chosen ? theme.winAccentText : (kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
+       font.family: theme.font; font.pixelSize: 12
+       font.weight: kindButton.chosen ? Font.DemiBold : Font.Normal
        elide: Text.ElideRight
        Layout.fillWidth: true
       }
@@ -392,11 +386,11 @@ Popup {
     objectName: "cameraFcLine"
     visible: root.fcKnown
     text: "Польотник: " + (root.fcLine.text || "—")
-    color: root.fcLine.ok === true ? theme.ok : (root.fcLine.ok === false ? theme.warn : root.sub)
-    font.pixelSize: 13
+    color: root.fcLine.ok === true ? theme.winOkText : (root.fcLine.ok === false ? theme.winWarnText : root.sub)
+    font.family: theme.font; font.pixelSize: 12
     wrapMode: Text.WordWrap
     Layout.fillWidth: true
-    Layout.topMargin: 4
+    Layout.topMargin: 3
    }
    // «Не вважати за проблему» of the GPS warning (owner 2026-12-10, Б) is given back here, for this drone.
    RowLayout {
@@ -404,43 +398,47 @@ Popup {
     readonly property bool known: typeof gpsSource !== "undefined" && gpsSource !== null
     visible: known && root.deviceId !== "" && (gpsSource.ignored, gpsSource.ignoredFor(root.deviceId))
     Layout.fillWidth: true
-    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Button { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
+    spacing: 8
+    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    WindowButton { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
    }
-   Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
   // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
-  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.winBorder }
+  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    visible: !root.confirmReboot
    Layout.fillWidth: true
-   spacing: 8
-  Button {
-   objectName: "cameraReboot"
-   visible: root.guardKnown
-   enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
-   text: "⟳ Перезавантажити камеру"
-   onClicked: root.confirmReboot = true
-   HoverHint { text: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі." }
-  }
-  Button {
-   objectName: "cameraArchive"
-   text: "В архів"
-   onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
-   HoverHint { text: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві." }
-  }
+   spacing: 6
+   WindowButton {
+    objectName: "cameraReboot"
+    visible: root.guardKnown
+    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
+    text: "Перезавантажити камеру"
+    hint: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі."
+    onClicked: root.confirmReboot = true
+   }
+   WindowButton {
+    objectName: "cameraArchive"
+    text: "В архів"
+    hint: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві."
+    onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
+   }
    Item { Layout.fillWidth: true }
   }
-  RowLayout {
+  VerdictCard {
    objectName: "cameraRebootRow"
    visible: root.confirmReboot
-   Layout.fillWidth: true
-   spacing: 8
-   Text { text: "Відео зникне приблизно на хвилину. Перезавантажити?"; color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
-   Button { objectName: "cameraRebootYes"; text: "Так"; highlighted: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
-   Button { text: "Скасувати"; flat: true; onClicked: root.confirmReboot = false }
+   level: "warn"
+   title: "Відео зникне приблизно на хвилину. Перезавантажити?"
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraRebootYes"; text: "Так"; primary: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
+    WindowButton { text: "Скасувати"; onClicked: root.confirmReboot = false }
+    Item { Layout.fillWidth: true }
+   }
   }
   // What the restart said, for this camera only.
   Text {
@@ -449,7 +447,7 @@ Popup {
    visible: mine && text !== ""
    text: mine ? cameraGuard.message : ""
    color: root.sub
-   font.pixelSize: 12; wrapMode: Text.WordWrap
+   font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
 

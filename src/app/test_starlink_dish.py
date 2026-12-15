@@ -390,3 +390,25 @@ def test_chart_series_is_fifteen_minutes_in_five_second_points():
     assert c["quality"][0] == 100 and c["quality"][-1] == 0 and c["lost"][-1] and not c["lost"][0]
     assert c["latency"][0] == 30 and c["latency"][-1] is None and c["down"][0] == 40.0 and c["power"][0] == 30.0
     assert sd.chart_series({"current": 0, "drop": []}) == {}
+
+
+def test_a_dish_reply_is_read_with_a_size_limit_and_a_deadline():
+    """B9: an endless or dribbling peer cannot hold the poller."""
+    import pytest
+
+    import starlink_dish as sd
+
+    class Endless:
+        def recv(self, n):
+            return b"x" * n
+
+    with pytest.raises(ValueError):
+        sd._read_reply(Endless(), 4.0)
+
+    class Done:
+        chunks = [b"ab", b"cd", b""]
+
+        def recv(self, n):
+            return self.chunks.pop(0)
+
+    assert bytes(sd._read_reply(Done(), 4.0)) == b"abcd"

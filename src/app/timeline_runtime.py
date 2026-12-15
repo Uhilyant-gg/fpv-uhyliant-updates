@@ -1,7 +1,7 @@
 import app_paths
 from datetime import datetime
 import time
-from PySide6.QtCore import QObject, Property, Signal, Slot
+from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 
 
 EVENTS = {
@@ -88,12 +88,14 @@ class TimelineRuntime(QObject):
     SETTINGS_KEY = "timeline/events"
     MAX_HISTORY = 200
     RETENTION_SECONDS = 30 * 24 * 60 * 60
+    SAVE_DELAY_MS = 1500  # the registry is written once per burst of events, not on every one
 
     def __init__(self, settings=None, clock=time.time):
         super().__init__()
         self._settings = settings or app_paths.settings()
         self._clock = clock
         self._last_states = {}
+        self._save_timer = None
         self._history = self._read_history()
         self.recordEvent("station-started")
 
@@ -117,9 +119,23 @@ class TimelineRuntime(QObject):
         return history[-self.MAX_HISTORY :]
 
     def _save_history(self):
+        if self.SAVE_DELAY_MS <= 0:
+            self.flush()
+        else:
+            if self._save_timer is None:
+                self._save_timer = QTimer(self)
+                self._save_timer.setSingleShot(True)
+                self._save_timer.timeout.connect(self.flush)
+            if not self._save_timer.isActive():
+                self._save_timer.start(self.SAVE_DELAY_MS)
+        self.changed.emit()
+
+    def flush(self):
+        """Write the history now (also called when the station quits)."""
+        if self._save_timer is not None:
+            self._save_timer.stop()
         self._settings.setValue(self.SETTINGS_KEY, self._history)
         self._settings.sync()
-        self.changed.emit()
 
     @Property("QVariantList", notify=changed)
     def items(self):

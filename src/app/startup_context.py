@@ -87,7 +87,6 @@ def expose(rt):
         ('cameraAgent', rt.camera_agent),
         ('cameraLost', rt.camera_lost),
         ('wireguardHub', rt.wireguard_hub),
-        ('cameraPasswords', rt.camera_passwords),
         ('cameraPrepare', rt.camera_prepare),
         ('cameraReflash', rt.camera_reflash),
         ('cameraAdd', rt.camera_add),

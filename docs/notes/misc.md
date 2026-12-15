@@ -20,8 +20,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   signals), 7) one JSON store #577 (json_store: one lock per file for writes from threads; the last 9 stores moved to
   it, names/formats unchanged), 8) split #579 (14 popups out of Main.qml: 2270 → 1931 lines with #576; main() → 10
   functions) — all merged 2026-12-11, NOT released, no user-visible change. Left: Main.qml's flight page (other sessions
-  work there); Main.qml's `Connections { target: dvrRuntime; onStatusChanged }` listens for a signal DvrRuntime lacks
-  (its notice never shows — a fix changes behaviour, owner's call); test_route_discovery
+  work there); the DVR toast (`dvrRuntime` onStatusChanged) fixed 2026-12-15 (audit F9: now listens to `onChanged`); test_route_discovery
   test_each_camera_is_reported_the_moment_it_answers is flaky under load. 10) measure start-up, memory, CPU on
   the test day. Changelog line: «Програма стала приблизно на третину меншою, оновлення швидші.»
 - SCREEN STALLS NAMED (2.1.1 on the owner's drone 2026-12-09: 70 stalls ≥100 ms an hour, up to 2.4 s, clustered;

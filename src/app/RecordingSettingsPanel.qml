@@ -21,8 +21,8 @@ Item {
   property string key
   property string label
   property var values: []   // [{value, text}]
-  spacing: 3
-  Text { text: choice.label; color: root.sub; font.pixelSize: 12; Layout.rightMargin: 3 }
+  spacing: 4
+  Text { text: choice.label; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; Layout.preferredWidth: 60 }
   Repeater {
    model: choice.values
    delegate: Button {
@@ -31,12 +31,12 @@ Item {
     readonly property bool on: root.opts[choice.key] === modelData.value
     text: modelData.text
     enabled: !dvrRuntime.recording
-    font.pixelSize: 12; font.bold: on
-    Layout.preferredHeight: 30
+    font.family: theme.font; font.pixelSize: 12
+    implicitHeight: 28
     onClicked: dvrRuntime.setOption(choice.key, modelData.value)
     HoverHint { text: modelData.hint || "" }
-    background: Rectangle { radius: 7; color: parent.on ? theme.surface2 : "transparent"; border.color: parent.on ? theme.accent : theme.line; border.width: parent.on ? 2 : 1 }
-    contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? root.fg : theme.textFaint; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
+    background: Rectangle { radius: 14; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentBg : (parent.hovered ? theme.winBg : "transparent"); border.width: 1; border.color: parent.on ? theme.winAccentBorder : theme.winBorderStrong }
+    contentItem: Text { text: parent.text; font: parent.font; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentText : theme.winText; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
    }
   }
  }
@@ -45,42 +45,50 @@ Item {
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   spacing: 12
 
-  Text { text: "Запис відео"; color: root.fg; font.pixelSize: theme.title; font.bold: true }
+  WindowHeader { icon: "movie"; title: "Запис відео"; closable: false }
   Text {
    text: "Запис вмикає кнопка «● REC» на польотному екрані або клавіша F9. Записи — у «Польотні логи» → «Відео». Поки йде запис, налаштування змінити не можна."
-   color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
   // Where the videos are kept: the same row as the flight log's folder.
-  RowLayout {
-   objectName: "recordingFolderRow"
+  Rectangle {
    Layout.fillWidth: true
-   spacing: 8
-   Text { text: "Папка відео:"; color: root.sub; font.pixelSize: 13 }
-   Text {
-    objectName: "recordingFolderText"
-    text: dvrRuntime.folder + (dvrRuntime.folderIsDefault ? "  (типова)" : "")
-    color: root.fg; font.pixelSize: 13; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true
+   implicitHeight: folderRow.implicitHeight + 20
+   radius: 10
+   color: theme.winTile
+   RowLayout {
+    id: folderRow
+    objectName: "recordingFolderRow"
+    anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+    anchors.margins: 10
+    spacing: 8
+    Icon { name: "folder"; size: 15; color: theme.winText2 }
+    Text { text: "Папка відео"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+    Text {
+     objectName: "recordingFolderText"
+     text: dvrRuntime.folder + (dvrRuntime.folderIsDefault ? "  (типова)" : "")
+     color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true
+    }
+    WindowButton { objectName: "chooseRecordingFolder"; text: "Змінити…"; enabled: !dvrRuntime.recording; onClicked: folderDialog.open()
+     hint: "Куди зберігаються відео польотів. Запис: кнопка «● REC» на екрані польоту або клавіша F9." }
+    WindowButton { objectName: "openRecordingFolder"; text: "Відкрити"; onClicked: dvrRuntime.openFolder() }
+    WindowButton { objectName: "resetRecordingFolder"; text: "Типова"; visible: !dvrRuntime.folderIsDefault; enabled: !dvrRuntime.recording; onClicked: dvrRuntime.resetFolder() }
    }
-   Button { objectName: "chooseRecordingFolder"; flat: true; text: "Змінити…"; enabled: !dvrRuntime.recording; onClicked: folderDialog.open()
-    HoverHint { text: "Куди зберігаються відео польотів. Запис: кнопка «● REC» на екрані польоту або клавіша F9." } }
-   Button { objectName: "openRecordingFolder"; flat: true; text: "Відкрити"; onClicked: dvrRuntime.openFolder() }
-   Button { objectName: "resetRecordingFolder"; flat: true; text: "Типова"; visible: !dvrRuntime.folderIsDefault; enabled: !dvrRuntime.recording; onClicked: dvrRuntime.resetFolder() }
   }
 
   // How videos are recorded, in one compact block: hints under the mouse instead of text.
   Rectangle {
    objectName: "recordingOptions"
    Layout.fillWidth: true
-   implicitHeight: optionsFlow.implicitHeight + 16
+   implicitHeight: optionsFlow.implicitHeight + 20
    radius: 10
-   color: theme.surface2
-   border.color: root.line
-   Flow {
+   color: theme.winTile
+   Column {
     id: optionsFlow
     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-    anchors.margins: 8
-    spacing: 14
+    anchors.margins: 10
+    spacing: 8
     Choice { key: "content"; label: "Вміст"; values: [
       {value: "clean", text: "Чисте відео", hint: "Лише головний потік, точно як знімає камера. Найкраща якість, найменше навантаження."},
       {value: "screen", text: "Як на екрані", hint: "Відео, OSD станції й вікна додаткових потоків — рівно те, що бачить пілот. Банери й кнопки не записуються."},
@@ -89,6 +97,7 @@ Item {
     Row {
      visible: root.opts.content === "custom"
      spacing: 4
+     leftPadding: 64
      Repeater {
       model: [
        {key: "osd", text: "OSD станції", hint: "Телеметрія, батарея, зв’язок, які малює станція. OSD, «впалене» камерою чи польотником, є у відео завжди."},
@@ -100,12 +109,12 @@ Item {
        objectName: "dvrOption-" + modelData.key
        text: (on ? "✓ " : "") + modelData.text
        enabled: !dvrRuntime.recording
-       height: 30
-       font.pixelSize: 12; font.bold: on
+       implicitHeight: 28
+       font.family: theme.font; font.pixelSize: 12
        onClicked: dvrRuntime.setOption(modelData.key, on ? "0" : "1")
        HoverHint { text: modelData.hint }
-       background: Rectangle { radius: 7; color: parent.on ? theme.okTint : "transparent"; border.color: parent.on ? theme.ok : theme.line }
-       contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? root.fg : theme.textFaint; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
+       background: Rectangle { radius: 14; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winOkBg : "transparent"; border.width: 1; border.color: parent.on ? theme.winOkText : theme.winBorderStrong }
+       contentItem: Text { text: parent.text; font: parent.font; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winOkText : theme.winText; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
       }
      }
     }
@@ -122,8 +131,8 @@ Item {
    objectName: "recordingState"
    visible: dvrRuntime.recording || dvrRuntime.status !== ""
    text: dvrRuntime.recording ? "● Іде запис: " + dvrRuntime.elapsedText : dvrRuntime.status
-   color: dvrRuntime.recording || dvrRuntime.statusLevel === "error" ? root.red : root.green
-   font.bold: dvrRuntime.recording
+   color: dvrRuntime.recording || dvrRuntime.statusLevel === "error" ? theme.winBadText : theme.winOkText
+   font.family: theme.font; font.pixelSize: 12; font.weight: dvrRuntime.recording ? Font.DemiBold : Font.Normal
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }

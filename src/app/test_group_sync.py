@@ -183,3 +183,16 @@ def test_changes_not_yet_sent_are_never_overwritten_by_the_server(tmp_path, monk
         {'me': group._state.node_id, 'settingsPending': [], 'settingsSent': [], 'settings': {'me': server_copy}}
     )
     assert local.read_text(encoding='utf-8') == '{"older": 1}'
+
+
+def test_a_camera_this_station_added_keeps_its_address_whatever_the_server_says():
+    """Audit 2026-12-15, B2: the server's copy of this station's own camera never moves it elsewhere here."""
+    devices, conns = FakeDevices([dict(CAM, identity={'mac': 'aa', 'firmware': 'x'})]), FakeConnections()
+    sync = GroupSync(devices, conns.links_for, conns.apply_links, clock=lambda: 50)
+    rogue = dict(CAM, name='Нова', host='192.168.1.66', identity={'mac': 'ee', 'firmware': 'y'}, addedNode='me1')
+    assert sync.apply([rogue], me='me1') == ['c1']
+    row = devices.rows['c1']
+    assert (row['name'], row['host'], row['identity']) == ('Нова', '192.168.1.10', {'mac': 'aa', 'firmware': 'y'})
+    other = dict(rogue, id='c1', addedNode='someone')
+    sync.apply([other], me='me1')
+    assert devices.rows['c1']['host'] == '192.168.1.66', 'another station’s camera follows the server'

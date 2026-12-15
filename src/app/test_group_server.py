@@ -413,3 +413,74 @@ def test_the_group_keeps_its_stations_ssh_keys_and_a_removed_one_loses_its_place
     assert state.ssh_keys('9999999999', member_key)[0] == 403, 'only a station of the group'
     assert state.remove(node(5))
     assert state.ssh_keys(state.node_id)[1]['keys'] == [owner_key], 'a removed station is out of the list at once'
+
+
+# --- audit 2026-12-15, B1: a camera's hub key is never replaced or removed while another station flies it ----------
+def test_a_camera_key_is_not_replaced_or_removed_while_another_station_flies_it(tmp_path, monkeypatch):
+    import group_server
+    import test_wireguard_hub as twh
+
+    now = [100.0]
+    state, hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    removed = []
+    monkeypatch.setattr(group_server, 'WIREGUARD_REMOVE', removed.append)
+    rid = ask(state, 5, callsign='Орел', email='o@x', password='orel-pass-1')[1]['requestId']
+    assert state.decide(rid, True)
+    member = node(5)
+    assert state.wireguard_camera(state.node_id, 'cam-1', twh.key(20))[0] == 200
+    assert hub.peer_key('cam-1') == twh.key(20)
+    assert state.flight(state.node_id, 'cam-1', True)[0] == 200  # the owner flies it
+    code, body = state.wireguard_camera(member, 'cam-1', twh.key(21))
+    assert (code, body['flyingBy']) == (409, 'Сокіл') and hub.peer_key('cam-1') == twh.key(20), 'key kept in flight'
+    assert state.wireguard_camera(member, 'cam-1', twh.key(20))[0] == 200, 'the same key again is no change'
+    assert state.remove_camera_wireguard(member, 'cam-1')[0] == 409 and removed == []
+    assert state.wireguard_camera(state.node_id, 'cam-1', twh.key(20))[0] == 200, 'the pilot himself may'
+    now[0] += group_server.FLIGHT_HOLD + 1  # the lock ran out: no ownership check (owner, 2026-12-15)
+    assert state.wireguard_camera(member, 'cam-1', twh.key(21))[0] == 200 and hub.peer_key('cam-1') == twh.key(21)
+    assert state.remove_camera_wireguard(member, 'cam-1')[0] == 200 and removed == ['cam-1']
+    journal = [(e['action'], e['result'], e['callsign']) for e in state.data['cameraKeyLog']]
+    assert journal == [
+        ('add', 'ok', 'Сокіл'),
+        ('key', 'busy', 'Орел'),
+        ('remove', 'busy', 'Орел'),
+        ('key', 'ok', 'Орел'),
+        ('remove', 'ok', 'Орел'),
+    ]
+
+
+# --- audit 2026-12-15, B2: only the station that added a camera (or the owner's) moves it ------------------------
+def test_only_the_adder_or_the_owner_changes_where_a_camera_is(tmp_path, monkeypatch):
+    now = [1000.0]
+    state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    for n, sign in ((5, 'Орел'), (6, 'Беркут')):
+        rid = ask(state, n, callsign=sign, email=f'{n}@x', password='orel-pass-1')[1]['requestId']
+        assert state.decide(rid, True)
+    adder, other = node(5), node(6)
+    cam = {
+        'id': 'c1',
+        'name': 'Орел-кам',
+        'host': '192.168.1.10',
+        'port': 80,
+        'streams': [{'port': 5600}],
+        'identity': {'mac': 'aa', 'firmware': 'Uhiles 2.1'},
+    }
+    assert state.put_camera(adder, dict(cam, updatedAt=10**12))[1]['camera']['updatedAt'] == 1000, 'server time'
+    now[0] += 1
+    rogue = dict(cam, name='Нова назва', host='192.168.1.66', port=22, streams=[], identity={'mac': 'ee', 'x': 1})
+    stored = state.put_camera(other, dict(rogue, updatedAt=1))[1]['camera']
+    assert stored['name'] == 'Нова назва', 'the name may change, an old «updatedAt» decides nothing'
+    assert (stored['host'], stored['port'], stored['streams']) == ('192.168.1.10', 80, [{'port': 5600}])
+    assert stored['identity'] == {'mac': 'aa', 'x': 1} and stored['addedNode'] == adder
+    now[0] += 1
+    assert state.put_camera(adder, dict(cam, host='192.168.1.11'))[1]['camera']['host'] == '192.168.1.11'
+    now[0] += 1
+    assert state.put_camera(state.node_id, dict(cam, host='192.168.1.12'))[1]['camera']['host'] == '192.168.1.12'
+
+
+def test_an_older_camera_record_finds_its_adder_by_call_sign(tmp_path, monkeypatch):
+    state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: 50)
+    rid = ask(state, 5, callsign='Орел', email='o@x', password='orel-pass-1')[1]['requestId']
+    assert state.decide(rid, True)
+    state.data['cameras'] = {'c1': {'id': 'c1', 'name': 'К', 'host': '10.0.0.5', 'addedBy': 'Орел', 'updatedAt': 9}}
+    stored = state.put_camera(node(5), {'id': 'c1', 'name': 'К', 'host': '10.0.0.6'})[1]['camera']
+    assert stored['host'] == '10.0.0.6' and stored['addedNode'] == node(5)

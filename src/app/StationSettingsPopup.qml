@@ -7,7 +7,6 @@ CenterPopup {
     readonly property alias content: stationSettingsContent
     maxWidth: 1240
     maxHeight: 900
-    fill: theme.glassDense
     onClosed: stationSettingsContent.active = false
     contentItem: Loader {
         id: stationSettingsContent

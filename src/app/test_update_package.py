@@ -46,3 +46,26 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VerifyPackageTests(unittest.TestCase):
+    """E4 (audit 2.1.26): verify_package decides whether an update package is trusted."""
+
+    def test_verify_package_cases(self):
+        from update_package import verify_package
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'p.zip'
+            pkg.write_bytes(b'package bytes')
+            good = hashlib.sha256(b'package bytes').hexdigest()
+            self.assertTrue(verify_package(pkg, good))
+            self.assertTrue(verify_package(pkg, good.upper()))
+            self.assertFalse(verify_package(Path(tmp) / 'missing.zip', good))
+            self.assertFalse(verify_package(tmp, good), 'a directory is not a package')
+            with self.assertRaises(ValueError):
+                verify_package(pkg, 'abc')
+            with self.assertRaises(ValueError):
+                verify_package(pkg, None)
+            self.assertFalse(verify_package(pkg, hashlib.sha256(b'other').hexdigest()))
+            pkg.write_bytes(b'package byte')  # truncated after the digest was taken
+            self.assertFalse(verify_package(pkg, good))

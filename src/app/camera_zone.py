@@ -283,11 +283,6 @@ class CameraZone(QObject):
         return self.searching and self._out
 
     @Property(bool, notify=changed)
-    def zoneWanted(self):
-        """The pilot wants the camera's window at a capture (target_look.zone)."""
-        return self._zone_wanted
-
-    @Property(bool, notify=changed)
     def markOnly(self):
         """A target is held with the zone switched off: only its mark is on the video."""
         return self._has_target and not self._zone_wanted

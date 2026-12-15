@@ -107,3 +107,11 @@ def test_the_virtual_camera_s_image_of_ours_is_taken_only_when_ours_is_chosen(tm
         return io.BytesIO(json.dumps({"virtual": True, "testFirmware": offers["testFirmware"]}).encode())
 
     assert v.test_package("192.168.1.10", tmp_path, old_camera, ours=True) == ""
+
+
+def test_the_test_hook_is_off_unless_development_asks_for_it(monkeypatch):
+    """B7: a shipped station never treats a camera as virtual."""
+    monkeypatch.delenv("UH_VIRTUAL_CAMERA", raising=False)
+    assert v.enabled() is False
+    monkeypatch.setenv("UH_VIRTUAL_CAMERA", "1")
+    assert v.enabled() is True

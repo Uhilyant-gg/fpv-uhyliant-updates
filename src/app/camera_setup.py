@@ -5,7 +5,9 @@ from validated values (an IPv4 address or host name, a port number), never from
 free text, and only a fixed set of commands is ever sent.
 
 Host keys: on the first connection to a camera on a private address the key is
-remembered (trust on first use); afterwards a different key is refused.
+remembered (trust on first use); afterwards a different key is refused. The key is also pinned to the saved
+camera itself (HostPins, audit 2026-12-15 B2): the same camera found at another address must show the same key,
+so a camera record pointed at someone else's SSH never gets the station's passwords there.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from typing import Callable, Iterable
 
 import camera_journal
 import camera_pace
+import json_store
 import camera_outgoing
 import connection_profiles as cp
 
@@ -71,6 +74,82 @@ READ_COMMANDS = {
 }
 
 
+class HostPins:
+    """Each saved camera's SSH host key («type base64»), whatever address it is at (audit 2026-12-15, B2).
+
+    ``device_of(host)`` names the saved camera at an address ('' for an address that is no saved camera: a camera
+    being added, its key is pinned once it is saved and logged into again)."""
+
+    def __init__(self, path: Path, device_of: Callable[[str], str]):
+        self.path = Path(path)
+        self.device_of = device_of
+        self._lock = threading.Lock()
+        data = json_store.read_json(self.path, {})
+        self._pins = {str(k): str(v) for k, v in (data.get("pins") or {}).items()} if isinstance(data, dict) else {}
+
+    @staticmethod
+    def line(key) -> str:
+        return f"{key.get_name()} {key.get_base64()}"
+
+    def _device(self, host) -> str:
+        try:
+            return str(self.device_of(str(host or "")) or "")
+        except Exception:  # noqa: BLE001 - no device known = no pin, never a failed login because of it
+            return ""
+
+    def pinned(self, host) -> str:
+        device = self._device(host)
+        with self._lock:
+            return self._pins.get(device, "") if device else ""
+
+    def verdict(self, host, key) -> str:
+        """'ok' (the pinned key or no pin yet) or 'other' (this camera had another key)."""
+        pinned = self.pinned(host)
+        return "other" if pinned and pinned != self.line(key) else "ok"
+
+    def remember(self, host, key) -> None:
+        device = self._device(host)
+        if not device:
+            return
+        line = self.line(key)
+        with self._lock:
+            if self._pins.get(device) == line:
+                return
+            self._pins[device] = line
+            try:
+                json_store.write_json_atomic(self.path, {"pins": dict(self._pins)}, indent=1)
+            except OSError:
+                pass
+
+    def forget(self, host) -> None:
+        """The camera was flashed from scratch by this station: its new key is expected."""
+        device = self._device(host)
+        with self._lock:
+            if device and self._pins.pop(device, None) is not None:
+                try:
+                    json_store.write_json_atomic(self.path, {"pins": dict(self._pins)}, indent=1)
+                except OSError:
+                    pass
+
+    def prepare(self, host_keys, host, port=22) -> None:
+        """A key remembered for this ADDRESS that is not the camera's pinned key is dropped from this login's list, so
+        the policy below sees the address as new and checks the pin before any password is sent."""
+        pinned = self.pinned(host)
+        if not pinned:
+            return
+        for name in (host, f"[{host}]:{port}"):
+            keys = host_keys.lookup(name) if hasattr(host_keys, "lookup") else None
+            if keys and not any(f"{k.get_name()} {k.get_base64()}" == pinned for k in keys.values()):
+                try:
+                    del host_keys[name]
+                except (KeyError, TypeError):
+                    pass
+
+
+# The station's pins (startup_cameras sets them; None in tests and tools: address-only trust as before).
+HOST_PINS: HostPins | None = None
+
+
 def trust_on_first_use_policy():
     """Accept an unknown host key only for a camera on a private network, and only the first time.
 
@@ -78,6 +157,9 @@ def trust_on_first_use_policy():
     key itself (BadHostKeyException). Any other unknown host is refused.
     """
     import paramiko
+
+    class PinnedKeyMismatch(paramiko.SSHException):
+        pass
 
     class TrustOnFirstUse(paramiko.MissingHostKeyPolicy):
         def missing_host_key(self, client, hostname, key):
@@ -88,6 +170,9 @@ def trust_on_first_use_policy():
                 private = False
             if not private:
                 raise paramiko.SSHException("unknown host key")
+            pins = HOST_PINS
+            if pins is not None and pins.verdict(host, key) == "other":
+                raise PinnedKeyMismatch(host)  # this camera had another key: someone else answers at this address
             client.get_host_keys().add(hostname, key.get_name(), key)
 
     return TrustOnFirstUse()
@@ -215,6 +300,8 @@ class CameraShell:
             client = paramiko.SSHClient()
             if self.known_hosts.exists():
                 client.load_host_keys(str(self.known_hosts))
+            if HOST_PINS is not None:
+                HOST_PINS.prepare(client.get_host_keys(), self.host, self.port)
             client.set_missing_host_key_policy(trust_on_first_use_policy())
         try:
             # A station_ssh_key.KeyLogin in place of the password: our firmware takes keys only.
@@ -235,7 +322,7 @@ class CameraShell:
         except Exception as error:
             client.close()
             name = type(error).__name__
-            if name == "BadHostKeyException":
+            if name in ("BadHostKeyException", "PinnedKeyMismatch"):
                 camera_journal.note(self.host, self._login_text(), "чужий ключ камери", answered=True)
                 raise SetupError("unsafe") from None
             if name in ("AuthenticationException", "BadAuthenticationType"):
@@ -249,6 +336,10 @@ class CameraShell:
             _note_taken(self.host)
             self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
             client.save_host_keys(str(self.known_hosts))
+            pins = HOST_PINS
+            transport = client.get_transport() if pins is not None else None
+            if transport is not None:
+                pins.remember(self.host, transport.get_remote_server_key())
         self.client = client
         # Who logged in (its thread's name: «fc-link», «starlink-dish», «camera-photo»…): repeated logins in the flight
         # recorder name their caller (2.1.2: a login every ~10 s, its caller had to be guessed).
@@ -331,6 +422,8 @@ def forget_host(known_hosts: Path, host: str) -> bool:
     path, host = Path(known_hosts), str(host or "").strip()
     if not host:
         return False
+    if HOST_PINS is not None:
+        HOST_PINS.forget(host)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError:

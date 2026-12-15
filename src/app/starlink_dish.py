@@ -15,6 +15,7 @@ itself (starlink_runtime), since without GPS the dish's position is the drone's.
 from __future__ import annotations
 
 import math
+import time
 import struct
 
 DISH_HOST = "192.168.100.1"
@@ -325,18 +326,32 @@ def http_body(raw: bytes) -> bytes:
     return body
 
 
+MAX_REPLY_BYTES = 4 * 1024 * 1024
+
+
+def _read_reply(channel, timeout) -> bytearray:
+    """Everything the dish answers, until it closes: at most MAX_REPLY_BYTES and about ``timeout`` seconds in total
+    (a socket timeout alone restarts on every byte, so a dribbling or endless peer could hold the poller forever)."""
+    deadline = time.monotonic() + max(float(timeout), 0.5) * 2
+    raw = bytearray()
+    while True:
+        if time.monotonic() > deadline:
+            raise TimeoutError("the dish's reply took too long")
+        chunk = channel.recv(65536)
+        if not chunk:
+            return raw
+        raw += chunk
+        if len(raw) > MAX_REPLY_BYTES:
+            raise ValueError("the dish's reply is too large")
+
+
 def call(open_channel, field: int, answer: int, timeout=4.0, host=DISH_HOST, port=GRPC_WEB_PORT) -> dict:
     """Ask the dish (or a router: ``host``/``port``) through a channel opened to it; the decoded answer message."""
     channel = open_channel(host, port)
     try:
         channel.settimeout(timeout)
         channel.sendall(http_request(request(field), host, port))
-        raw = bytearray()
-        while True:
-            chunk = channel.recv(65536)
-            if not chunk:
-                break
-            raw += chunk
+        raw = _read_reply(channel, timeout)
     finally:
         channel.close()
     response = decode(unframe(http_body(bytes(raw))))
@@ -421,12 +436,7 @@ def exchange(open_channel, message: bytes, answer: int, timeout=6.0, host=DISH_H
     try:
         channel.settimeout(timeout)
         channel.sendall(http_request(message, host, port))
-        raw = bytearray()
-        while True:
-            chunk = channel.recv(65536)
-            if not chunk:
-                break
-            raw += chunk
+        raw = _read_reply(channel, timeout)
     finally:
         channel.close()
     if not raw:
@@ -533,12 +543,7 @@ def ask_location(open_channel, timeout=4.0) -> dict | None:
     try:
         channel.settimeout(timeout)
         channel.sendall(http_request(request(GET_LOCATION)))
-        raw = bytearray()
-        while True:
-            chunk = channel.recv(65536)
-            if not chunk:
-                break
-            raw += chunk
+        raw = _read_reply(channel, timeout)
     finally:
         channel.close()
     return location(decode(unframe(http_body(bytes(raw)))))

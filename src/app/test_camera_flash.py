@@ -313,6 +313,9 @@ class Acq:
         assert platform == "ssc30kq"
         return str(self.path)
 
+    def fetch_own_bytes(self, platform):
+        return self.path.read_bytes()
+
 
 def test_the_programmer_way_from_the_clip_to_a_written_chip(tmp_path):
     fake = FakeCh341a(factory_chip(8 * MIB), jedec=0xC84017)

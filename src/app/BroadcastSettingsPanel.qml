@@ -27,8 +27,8 @@ Item {
   property string key
   property string label
   property var values: []
-  spacing: 3
-  Text { text: choice.label; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 60 }
+  spacing: 4
+  Text { text: choice.label; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; Layout.preferredWidth: 60 }
   Repeater {
    model: choice.values
    delegate: Button {
@@ -37,12 +37,12 @@ Item {
     readonly property bool on: root.opts[choice.key] === modelData.value
     text: modelData.text
     enabled: !root.locked
-    font.pixelSize: 12; font.bold: on
-    Layout.preferredHeight: 32
+    font.family: theme.font; font.pixelSize: 12
+    implicitHeight: 28
     onClicked: broadcastRuntime.setOption(choice.key, modelData.value)
     HoverHint { text: modelData.hint || "" }
-    background: Rectangle { radius: 7; color: parent.on ? theme.surface2 : "transparent"; border.color: parent.on ? theme.accent : theme.line; border.width: parent.on ? 2 : 1 }
-    contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? theme.text : theme.textFaint; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
+    background: Rectangle { radius: 14; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentBg : (parent.hovered ? theme.winTile : "transparent"); border.width: 1; border.color: parent.on ? theme.winAccentBorder : theme.winBorderStrong }
+    contentItem: Text { text: parent.text; font: parent.font; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentText : theme.winText; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 8; rightPadding: 8 }
    }
   }
  }
@@ -56,37 +56,37 @@ Item {
    id: column
    width: parent.width
    spacing: 12
-   Text { text: "Трансляція відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
+   WindowHeader { icon: "broadcast"; title: "Трансляція відео"; closable: false }
    Text {
     text: "Запуск, зупинка й поточний стан — на польотному екрані, кнопка «◉ LIVE» поруч із записом. Трансляція йде через інтернет комп’ютера і не додає навантаження на канал дрона."
-    color: theme.textDim; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
     objectName: "broadcastLockedNote"
     visible: root.locked
     text: "Трансляція запущена: щоб змінити налаштування, спершу зупиніть її."
-    color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
 
    // 1. Where to.
    Rectangle {
     Layout.fillWidth: true
     implicitHeight: addressColumn.implicitHeight + 20
-    radius: 10; color: theme.surface2; border.color: theme.line
+    radius: 10; color: theme.winTile
     ColumnLayout {
      id: addressColumn
      anchors.fill: parent; anchors.margins: 10; spacing: 8
-     Text { text: "Куди передавати"; color: theme.text; font.bold: true }
+     Text { text: "Куди передавати"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
      Text {
       text: "Вставте адресу сервера або сервісу: rtsp://, rtsps://, rtmp://, rtmps:// (YouTube, Facebook, Telegram) або srt://. Логін і пароль можна вписати прямо в адресу."
-      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
      RowLayout {
       Layout.fillWidth: true; spacing: 8
       visible: broadcastRuntime.destinationSet
-      Text { text: "Зараз:"; color: theme.textDim; font.pixelSize: 13 }
-      Text { objectName: "broadcastDestinationMasked"; text: broadcastRuntime.destinationMasked; color: theme.text; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true }
-      Button { objectName: "broadcastClear"; flat: true; text: "Видалити"; enabled: !root.locked; onClicked: broadcastRuntime.clearDestination() }
+      Text { text: "Зараз:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 12 }
+      Text { objectName: "broadcastDestinationMasked"; text: broadcastRuntime.destinationMasked; color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
+      WindowButton { objectName: "broadcastClear"; text: "Видалити"; danger: true; enabled: !root.locked; onClicked: broadcastRuntime.clearDestination() }
      }
      RowLayout {
       Layout.fillWidth: true; spacing: 8
@@ -98,24 +98,32 @@ Item {
        passwordCharacter: "•"
        enabled: !root.locked
        Layout.fillWidth: true
+       Layout.preferredHeight: 28
+       font.family: theme.font; font.pixelSize: 12
+       color: theme.winText
+       placeholderTextColor: theme.winMuted
+       selectionColor: theme.winAccentFill
+       leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0
+       background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: destinationField.activeFocus ? theme.winAccentFill : theme.winBorderStrong }
        onTextChanged: root.fieldProblem = text.trim() === "" ? "" : broadcastRuntime.checkDestination(text)
        onAccepted: root.save()
       }
-      Button {
+      WindowButton {
        objectName: "broadcastSave"
        text: "Зберегти"
+       primary: true
        enabled: !root.locked && destinationField.text.trim() !== "" && root.fieldProblem === ""
-       Layout.preferredHeight: theme.target
+       Layout.preferredHeight: 28
        onClicked: root.save()
       }
      }
-     Text { objectName: "broadcastFieldProblem"; visible: root.fieldProblem !== ""; text: root.fieldProblem; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { objectName: "broadcastFieldProblem"; visible: root.fieldProblem !== ""; text: root.fieldProblem; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Text {
       objectName: "broadcastSettingsStatus"
       visible: broadcastRuntime.status !== "" && !broadcastRuntime.active
       text: broadcastRuntime.status
-      color: broadcastRuntime.statusLevel === "error" ? theme.bad : (broadcastRuntime.statusLevel === "ok" ? theme.ok : theme.textDim)
-      font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      color: broadcastRuntime.statusLevel === "error" ? theme.winBadText : (broadcastRuntime.statusLevel === "ok" ? theme.winOkText : theme.winText2)
+      font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
     }
    }
@@ -124,11 +132,11 @@ Item {
    Rectangle {
     Layout.fillWidth: true
     implicitHeight: contentColumn.implicitHeight + 20
-    radius: 10; color: theme.surface2; border.color: theme.line
+    radius: 10; color: theme.winTile
     ColumnLayout {
      id: contentColumn
      anchors.fill: parent; anchors.margins: 10; spacing: 8
-     Text { text: "Що транслювати"; color: theme.text; font.bold: true }
+     Text { text: "Що транслювати"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
      Repeater {
       model: [
        {value: "clean", text: "Чисте відео", detail: "Лише картинка камери, без OSD станції і без вікон. OSD камери чи польотника, якщо він є у відео, лишається."},
@@ -141,19 +149,23 @@ Item {
        objectName: "broadcastContent-" + modelData.value
        readonly property bool on: root.opts.content === modelData.value
        Layout.fillWidth: true
-       Layout.preferredHeight: Math.max(theme.target, contentRow.implicitHeight + 14)
+       Layout.preferredHeight: contentRow.implicitHeight + 14
        enabled: !root.locked
        onClicked: broadcastRuntime.setOption("content", modelData.value)
-       background: Rectangle { radius: 8; color: parent.on ? theme.pressed : (parent.hovered ? theme.hover : "transparent"); border.color: parent.on ? theme.accent : theme.line; border.width: parent.on ? 2 : 1 }
+       background: Rectangle { radius: 8; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentBg : (parent.hovered ? theme.winBg : "transparent"); border.width: 1; border.color: parent.on ? theme.winAccentBorder : theme.winBorder }
        contentItem: RowLayout {
         id: contentRow
         spacing: 10
-        Text { text: card.on ? "◉" : "○"; color: card.on ? theme.accent : theme.textDim; font.pixelSize: 18 }
+        Rectangle {
+         Layout.preferredWidth: 14; Layout.preferredHeight: 14; radius: 7; color: "transparent"; border.width: 1.5
+         border.color: card.on ? theme.winAccentFill : theme.winMuted
+         Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: theme.winAccentFill; visible: card.on }
+        }
         ColumnLayout {
          spacing: 1
          Layout.fillWidth: true
-         Text { text: card.modelData.text; color: theme.text; font.pixelSize: 14; font.bold: true }
-         Text { text: card.modelData.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+         Text { text: card.modelData.text; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+         Text { text: card.modelData.detail; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
         }
        }
       }
@@ -165,18 +177,18 @@ Item {
    Rectangle {
     Layout.fillWidth: true
     implicitHeight: qualityColumn.implicitHeight + 20
-    radius: 10; color: theme.surface2; border.color: theme.line
+    radius: 10; color: theme.winTile
     ColumnLayout {
      id: qualityColumn
      anchors.fill: parent; anchors.margins: 10; spacing: 8
-     Text { text: "Якість трансляції"; color: theme.text; font.bold: true }
+     Text { text: "Якість трансляції"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
      Choice { key: "size"; label: "Розмір"; values: [{value: "screen", text: "Як є", hint: "Розмір картинки без змін (до 1080p)."}, {value: "1080", text: "1080p"}, {value: "720", text: "720p", hint: "Добрий вибір для більшості сервісів."}, {value: "480", text: "480p", hint: "Для слабкого інтернету."}] }
      Choice { key: "fps"; label: "Кадри"; values: [{value: "60", text: "60", hint: "Плавніше, але більше навантаження на комп’ютер."}, {value: "30", text: "30", hint: "Звичайний вибір."}, {value: "25", text: "25", hint: "Легше для слабкого комп’ютера й каналу."}] }
      Choice { key: "quality"; label: "Бітрейт"; values: [{value: "high", text: "Висока · 4 Мбіт/с", hint: "Чіткіше, потрібен швидкий інтернет на відвантаження."}, {value: "normal", text: "Середня · 2,5 Мбіт/с", hint: "Робочий вибір для Starlink і мобільного інтернету."}, {value: "low", text: "Економна · 1,2 Мбіт/с", hint: "Для слабкого каналу."}] }
      Text {
       objectName: "broadcastNoSignalNote"
       text: "Трансляція не обривається сама: якщо сигнал з дрона пропаде, глядачі бачитимуть заставку «Немає сигналу з дрона»; якщо інтернет не встигає, станція сама знизить бітрейт і поверне його, коли канал знову тягне; поки йде трансляція, Windows не засинає."
-      color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
     }
    }
@@ -185,9 +197,9 @@ Item {
     objectName: "broadcastEncoderNote"
     visible: !broadcastRuntime.encoderAvailable
     text: "Кодувальник із комплекту станції не знайдено, тому трансляція не почнеться. Перевстановіть станцію."
-    color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text { text: "Запис відео й трансляція налаштовуються окремо й не вмикають одне одного."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { text: "Запис відео й трансляція налаштовуються окремо й не вмикають одне одного."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Item { Layout.preferredHeight: 8 }
   }
  }

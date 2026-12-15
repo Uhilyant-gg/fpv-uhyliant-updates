@@ -144,7 +144,7 @@ Rectangle {
  onLinkLostChanged: if (linkLost) outages++
  function push(list, value) { var out = (list || []).slice(Math.max(0, (list || []).length - 59)); out.push(value); return out }
  Timer {
-  interval: 1000; repeat: true; running: true
+  interval: 1000; repeat: true; running: root.visible
   onTriggered: {
    var h = root.history, d = typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? linkDoctor.details : {}
    var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
