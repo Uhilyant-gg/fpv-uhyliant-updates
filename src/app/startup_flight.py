@@ -383,6 +383,8 @@ def build(rt):
 
     flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
     osd_compass = OsdCompassRuntime(telemetry, map_marks)
+    osd_compass.wind_forecast = lambda: wind_runtime.wind  # the controller's own wind (ArduPilot WIND) comes first
+    osd_compass.landing = lambda: landing_zone_runtime.prediction
     from map_tiles import MapTilesRuntime, default_look_path
 
     map_tiles = MapTilesRuntime(

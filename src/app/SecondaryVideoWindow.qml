@@ -38,6 +38,7 @@ Window {
         compassReason: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.reason : ""
         compassNote: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.note : ""
         compassHome: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.home : ({})
+        compassWind: typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.wind : ({})
         starlinkAvailable: starlinkDish.available
         starlinkStatus: starlinkDish.status
         starlinkSafety: starlinkDish.safety

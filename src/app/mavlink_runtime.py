@@ -22,6 +22,7 @@ STALE_AFTER = {
     "attitude": 2.0,
     "radio": 5.0,
     "home": 30.0,
+    "wind": 10.0,
 }
 GROUP_FIELDS = {
     "heartbeat": ("armed", "flightMode"),
@@ -44,6 +45,8 @@ GROUP_FIELDS = {
     "attitude": ("roll", "pitch", "yaw"),
     "radio": ("rssi", "rssiSource"),
     "home": (),
+    # ArduPilot's own wind estimate (WIND, its EXTRA3 stream): where it blows FROM and how fast (the OSD compass).
+    "wind": ("windFromDeg", "windSpeed"),
 }
 
 # ArduPilot's battery parameters the station takes its warning thresholds from (flight_alerts.fc_thresholds).
@@ -344,6 +347,10 @@ class MavlinkWorker(QThread):
                 homeDistance=_distance_m(self._home, self._position),
                 homeBearing=_bearing_deg(self._position, self._home),
             )
+        elif kind == "WIND":
+            direction, speed = _num(getattr(msg, "direction", None)), _num(getattr(msg, "speed", None))
+            if direction is not None and speed is not None and math.isfinite(direction) and math.isfinite(speed):
+                self._emit("wind", windFromDeg=direction % 360.0, windSpeed=max(0.0, speed))
         elif kind == "ATTITUDE":
             self._emit(
                 "attitude", roll=math.degrees(msg.roll), pitch=math.degrees(msg.pitch), yaw=math.degrees(msg.yaw)

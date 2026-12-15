@@ -62,6 +62,19 @@ Item {
  property string compassReason: ""
  property string compassNote: ""
  property var compassHome: ({})
+ // Where the wind blows FROM (osdCompass.wind): {fromDeg, speedMs, source: fc|forecast, text}; {} = not known.
+ property var compassWind: ({})
+ // What the pilot shows on the compass (OSD settings, marks.compassMarks.<kind>, each on unless false): cardinal
+ // (ПН/СХ/ПД/ЗХ), degrees (30, 60, …), wind, home, landing, marks (the map's points), targets.
+ function compassShows(kind) { var c = (root.marks || {}).compassMarks || {}; return c[kind] !== false }
+ readonly property var compassShownMarks: {
+  var out = []
+  for (var i = 0; i < root.compassMarks.length; i++) {
+   var m = root.compassMarks[i], kind = m.kind === "point" ? "marks" : (m.kind === "target" ? "targets" : m.kind)
+   if (root.compassShows(kind)) out.push(m)
+  }
+  return out
+ }
  // «ДОДОМУ»: the controller's own value; without its GPS, the one the station counts from the drone's Starlink dish.
  readonly property bool homeFromStation: !(telemetry.homeDistance !== undefined && telemetry.homeDistance !== null && telemetry.homeDistance !== "")
    && root.compassHome.distance !== undefined
@@ -1033,7 +1046,7 @@ Item {
     // −60…420°: wherever the heading is, the window shows a whole piece.
     width: Math.ceil(480 * compass.ppd); height: parent.height
     x: Math.round((compass.width / 2 - (compass.heading + 60) * compass.ppd) * 2) / 2
-    property var key: [compass.ppd, height, String(compass.ink), compass.k]
+    property var key: [compass.ppd, height, String(compass.ink), compass.k, root.compassShows("cardinal"), root.compassShows("degrees")]
     onKeyChanged: requestPaint()
     onPaint: {
      var ctx = getContext("2d")
@@ -1046,7 +1059,9 @@ Item {
       var len = d % 30 === 0 ? 7 : (d % 10 === 0 ? 5 : 3)
       markPainter.strokeBoth(ctx, String(compass.ink), lw, function() { ctx.moveTo(x, top); ctx.lineTo(x, top + len * compass.k) }, false)
       if (d % 30 === 0) {
-       var text = names[deg] !== undefined ? names[deg] : String(deg)
+       var cardinal = names[deg] !== undefined
+       var text = cardinal && root.compassShows("cardinal") ? names[deg] : String(deg)
+       if (cardinal ? !root.compassShows("cardinal") && !root.compassShows("degrees") : !root.compassShows("degrees")) continue
        markPainter.label(ctx, text, x, height * 0.68, deg === 0 ? "#ff8f80" : String(compass.ink), (deg % 90 === 0 ? 11 : 10) * compass.k, "center")
       }
      }
@@ -1055,6 +1070,7 @@ Item {
   }
   // The heading: a bigger number in a small box, its pointer down into the scale.
   Rectangle {
+   id: compassBox
    objectName: "osd-compass-box"
    width: Math.max(40 * compass.k, headingText.implicitWidth + 12 * compass.k); height: compass.boxHeight
    x: (compass.width - width) / 2; y: 0
@@ -1074,6 +1090,7 @@ Item {
   }
   Canvas {
    objectName: "osd-compass-pointer"
+   z: 2
    width: 12 * compass.k; height: compass.pointerHeight + 1
    x: (compass.width - width) / 2; y: compass.boxHeight - 1
    property var key: [String(compass.ink), width, height]
@@ -1085,6 +1102,58 @@ Item {
     ctx.fillStyle = String(compass.ink); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 1; ctx.stroke()
    }
   }
+  // The wind: an arrow over the scale where it blows FROM (pointing down the way it blows), its speed at the box's
+  // left («вітер 6 м/с», «· прогноз» when it is the forecast, not the controller's own estimate).
+  readonly property bool windShown: hasHeading && root.compassShows("wind") && root.compassWind.fromDeg !== undefined
+  Canvas {
+   id: windArrow
+   objectName: "osd-compass-wind"
+   visible: compass.windShown
+   readonly property real r: compass.rel(root.compassWind.fromDeg)
+   readonly property real limit: compass.span / 2 - 4
+   readonly property int edge: r > limit ? 1 : (r < -limit ? -1 : 0)
+   width: 12 * compass.k; height: 9 * compass.k
+   x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd - width / 2
+   y: compass.tapeTop - height + 2 * compass.k
+   property var key: [width, edge]
+   onKeyChanged: requestPaint()
+   onPaint: {
+    var ctx = getContext("2d")
+    ctx.reset()
+    var w = width, h = height
+    ctx.beginPath()
+    if (edge !== 0) { ctx.moveTo(w / 2 + edge * w * 0.45, h / 2); ctx.lineTo(w / 2 - edge * w * 0.35, 1); ctx.lineTo(w / 2 - edge * w * 0.35, h - 1) }
+    else { ctx.moveTo(1, 1); ctx.lineTo(w / 2, h * 0.38); ctx.lineTo(w - 1, 1); ctx.lineTo(w / 2, h - 1) }
+    ctx.closePath()
+    ctx.fillStyle = "#9fd8ff"; ctx.fill(); ctx.lineWidth = 1.2; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.stroke()
+   }
+  }
+  Column {
+   objectName: "osd-compass-wind-text"
+   visible: compass.windShown
+   readonly property string text: windSpeed.text + (windKind.text ? " · " + windKind.text : "")
+   anchors.left: parent.left
+   y: Math.max(0, (compass.boxHeight - height) / 2)
+   width: Math.max(0, (compass.width - compassBox.width) / 2 - 4 * compass.k)
+   spacing: -2 * compass.k
+   Text {
+    id: windSpeed
+    width: parent.width; elide: Text.ElideRight
+    text: root.compassWind.speedMs !== undefined ? "вітер " + Math.round(Number(root.compassWind.speedMs)) + " м/с" : ""
+    color: "#9fd8ff"
+    style: Text.Outline; styleColor: "#cc000000"
+    font.pixelSize: 10 * compass.k; font.bold: true
+   }
+   Text {
+    id: windKind
+    visible: text !== ""
+    width: parent.width; elide: Text.ElideRight
+    text: root.compassWind.source === "forecast" ? "прогноз" : ""
+    color: "#9fd8ff"
+    style: Text.Outline; styleColor: "#cc000000"
+    font.pixelSize: 8 * compass.k
+   }
+  }
   // A few words at the box's right, never under it: «позиція: Starlink» (where the position comes from without GPS,
   // not a warning), «немає позиції», «немає напрямку».
   Text {
@@ -1093,6 +1162,8 @@ Item {
    visible: words !== ""
    text: words
    anchors.right: parent.right
+   width: Math.min(implicitWidth, Math.max(0, (compass.width - compassBox.width) / 2 - 4 * compass.k))
+   elide: Text.ElideRight
    y: (compass.boxHeight - height) / 2
    color: !compass.hasHeading ? root.warning : (root.compassNote === "позиція: Starlink" ? root.textColor : "#a9b4bf")
    style: Text.Outline; styleColor: "#cc000000"
@@ -1100,7 +1171,7 @@ Item {
   }
   // Home and the map's points.
   Repeater {
-   model: compass.hasHeading ? root.compassMarks : []
+   model: compass.hasHeading ? root.compassShownMarks : []
    delegate: Item {
     id: mark
     required property var modelData
@@ -1113,12 +1184,13 @@ Item {
     width: 1; height: 1
     x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd
     y: compass.marksTop
-    readonly property color tint: home ? "#5cf08f" : "#6fe7ff"
+    readonly property bool landing: modelData.kind === "landing"
+    readonly property color tint: home ? "#5cf08f" : (landing ? "#ffb14a" : "#6fe7ff")
     Canvas {
      objectName: "osd-compass-icon"
      width: 12 * compass.k; height: 12 * compass.k
      x: -width / 2; y: 0
-     property var key: [mark.home, mark.edge, String(mark.tint), width]
+     property var key: [mark.home, mark.landing, mark.edge, String(mark.tint), width]
      onKeyChanged: requestPaint()
      onPaint: {
       var ctx = getContext("2d")
@@ -1128,6 +1200,9 @@ Item {
       if (mark.edge !== 0) {  // off the tape: an arrow to the side to turn
        var e = mark.edge
        ctx.moveTo(w / 2 + e * w * 0.45, h / 2); ctx.lineTo(w / 2 - e * w * 0.35, h * 0.1); ctx.lineTo(w / 2 - e * w * 0.35, h * 0.9)
+      } else if (mark.landing) {  // a ring with a dot: where it would come down
+       ctx.moveTo(w - 1.5, h / 2); ctx.arc(w / 2, h / 2, w / 2 - 1.5, 0, Math.PI * 2)
+       ctx.moveTo(w / 2 + w * 0.15, h / 2); ctx.arc(w / 2, h / 2, w * 0.15, 0, Math.PI * 2, true)
       } else if (mark.home) {  // a little house
        ctx.moveTo(w / 2, 1); ctx.lineTo(w - 1, h * 0.48); ctx.lineTo(w * 0.8, h * 0.48); ctx.lineTo(w * 0.8, h - 1)
        ctx.lineTo(w * 0.2, h - 1); ctx.lineTo(w * 0.2, h * 0.48); ctx.lineTo(1, h * 0.48)

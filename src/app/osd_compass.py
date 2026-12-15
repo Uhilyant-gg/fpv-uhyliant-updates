@@ -18,7 +18,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal
 
 EARTH_RADIUS_M = 6_371_008.8
 REFRESH_MS = 250
-MAX_POINTS = 12  # the nearest map points; more would crowd the tape
+MAX_MARKS = 5  # home, the landing spot and the nearest map points: more would crowd the tape (owner 2026-12-15)
 
 
 def bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -143,8 +143,47 @@ def compass_marks(tel: dict, points, spare=None, spare_home=None) -> tuple[list[
     if here is None:
         return marks, NO_POSITION
     home = [m for m in marks if m["kind"] == "home"]
-    near = sorted((m for m in marks if m["kind"] == "point"), key=lambda m: m["distance"])[:MAX_POINTS]
-    return home + near, ""
+    near = sorted((m for m in marks if m["kind"] == "point"), key=lambda m: m["distance"])
+    return home + near[: MAX_MARKS - len(home)], ""
+
+
+def landing_mark(prediction) -> dict | None:
+    """The landing zone's predicted spot (landing_zone.prediction: bearing and distance from the drone) as a mark, while
+    the pilot has it on and it is known; None otherwise."""
+    p = prediction or {}
+    if p.get("enabled") is not True or p.get("available") is not True:
+        return None
+    bearing, distance = _num(p.get("bearing")), _num(p.get("distance"))
+    if bearing is None or distance is None:
+        return None
+    return _mark("Посадка", "landing", bearing % 360.0, distance)
+
+
+def compass_wind(tel: dict, forecast=None) -> dict:
+    """{fromDeg, speedMs, source: fc|forecast, text} — where the wind blows FROM: the controller's own estimate
+    (ArduPilot WIND) first, else the station's forecast for the drone's position (wind.WindRuntime, Open-Meteo);
+    {} when neither."""
+    tel = tel or {}
+    fresh = tel.get("freshness") or {}
+    if tel.get("connected") is True and fresh.get("windFromDeg") is not False and fresh.get("windSpeed") is not False:
+        direction, speed = _num(tel.get("windFromDeg")), _num(tel.get("windSpeed"))
+        if direction is not None and speed is not None:
+            return _wind(direction, speed, "fc")
+    f = forecast or {}
+    direction, speed = _num(f.get("fromDeg")), _num(f.get("speedMs"))
+    if direction is not None and speed is not None:
+        return _wind(direction, speed, "forecast")
+    return {}
+
+
+def _wind(direction, speed, source):
+    text = f"вітер {max(0.0, speed):.0f} м/с" + (" · прогноз" if source == "forecast" else "")
+    return {
+        "fromDeg": round(direction % 360.0, 1),
+        "speedMs": round(max(0.0, speed), 1),
+        "source": source,
+        "text": text,
+    }
 
 
 def _mark(name, kind, bearing, distance):
@@ -170,6 +209,9 @@ class OsdCompassRuntime(QObject):
         self.fallback = lambda: None
         # () -> (lat, lon) or None: the take-off point without GPS (flight_track's first Starlink point).
         self.home_fallback = lambda: None
+        self.wind_forecast = lambda: {}  # () -> wind.WindRuntime.wind {fromDeg, speedMs, …} or {}
+        self.landing = lambda: {}  # () -> landing_zone.LandingZoneRuntime.prediction
+        self._wind: dict = {}
         self._marks: list[dict] = []
         self._reason = "немає даних з польотника"
         self._source = ""
@@ -185,6 +227,11 @@ class OsdCompassRuntime(QObject):
     @Property(str, notify=changed)
     def reason(self):
         return self._reason
+
+    @Property("QVariantMap", notify=changed)
+    def wind(self):
+        """Where the wind blows FROM on the tape: {fromDeg, speedMs, source: fc|forecast, text}; {} when not known."""
+        return dict(self._wind)
 
     @Property(str, notify=changed)
     def source(self):
@@ -218,7 +265,12 @@ class OsdCompassRuntime(QObject):
         points = list(getattr(self._map_marks, "marks", []) or []) if self._map_marks is not None else []
         spare = self._spare(self.fallback)
         marks, reason = compass_marks(telemetry, points, spare, self._spare(self.home_fallback))
+        landing = landing_mark(self._spare(self.landing)) if telemetry.get("connected") is True else None
+        if landing is not None:
+            home = [m for m in marks if m["kind"] == "home"]
+            marks = home + [landing] + [m for m in marks if m["kind"] != "home"][: MAX_MARKS - len(home) - 1]
         source = drone_position(telemetry, spare)[1] if telemetry.get("connected") is True else ""
-        if marks != self._marks or reason != self._reason or source != self._source:
-            self._marks, self._reason, self._source = marks, reason, source
+        wind = compass_wind(telemetry, self._spare(self.wind_forecast)) if telemetry.get("connected") is True else {}
+        if marks != self._marks or reason != self._reason or source != self._source or wind != self._wind:
+            self._marks, self._reason, self._source, self._wind = marks, reason, source, wind
             self.changed.emit()

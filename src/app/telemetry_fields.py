@@ -45,6 +45,9 @@ NORMALIZED_FIELDS = (
     "roll",
     "pitch",
     "yaw",
+    # The controller's own wind estimate (ArduPilot WIND): degrees it blows FROM, m/s (the OSD compass).
+    "windFromDeg",
+    "windSpeed",
     "rssi",
     "rssiDbm",
     "linkQuality",

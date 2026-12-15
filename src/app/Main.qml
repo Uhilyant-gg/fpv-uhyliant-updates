@@ -1527,6 +1527,7 @@ ApplicationWindow {
                     compassReason: w.setupMode ? "" : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.reason : "")
                     compassNote: w.setupMode ? "" : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.note : "")
                     compassHome: w.setupMode ? ({}) : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.home : ({}))
+                    compassWind: w.setupMode ? ({}) : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.wind : ({}))
                     starlinkAvailable: starlinkDish.available
                     starlinkStatus: starlinkDish.status
                     starlinkSafety: starlinkDish.safety

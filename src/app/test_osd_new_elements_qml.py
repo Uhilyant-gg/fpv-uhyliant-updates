@@ -91,6 +91,22 @@ box, tape, note = find("osd-compass-box"), find("osd-compass-tape"), find("osd-c
 assert box.y() + box.height() <= tape.y() and point.y() >= tape.y() + tape.height()
 assert not note.isVisible(), "no words with GPS and a heading"
 
+# The wind: an arrow over the scale where it blows from, its speed at the box's left; hidden when not known.
+overlay.setProperty("compassWind", {"fromDeg": 100, "speedMs": 6.2, "source": "forecast", "text": "вітер 6 м/с · прогноз"})
+wait(50)
+arrow, words = find("osd-compass-wind"), find("osd-compass-wind-text")
+assert arrow.isVisible() and words.isVisible() and words.property("text") == "вітер 6 м/с · прогноз"
+assert abs(arrow.x() + arrow.width() / 2 - (compass.width() / 2 + 10 * ppd)) < 1.5
+assert words.x() + words.width() <= box.x() and words.y() + words.height() <= tape.y() + 1, (words.y(), words.height())
+# The pilot's choice in the OSD settings (marks.compassMarks.<kind>): each kind hidden on its own.
+overlay.setProperty("marks", {"compassMarks": {"wind": False, "marks": False}})
+wait(50)
+assert not arrow.isVisible() and find("osd-compass-mark-1") is None and find("osd-compass-mark-home") is not None
+overlay.setProperty("marks", {})
+overlay.setProperty("compassWind", {})
+wait(50)
+assert not arrow.isVisible()
+
 # No heading: grey, «—» in the box and a few words beside it (never under the compass).
 overlay.setProperty("telemetry", {"connected": True})
 wait(50)
