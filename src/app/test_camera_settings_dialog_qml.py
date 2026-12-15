@@ -61,9 +61,8 @@ renamed = []
 Devices = make('Devices', {'items': 'QVariantList'},
                {'lastSeenText': ((str,), str, lambda self, d: ''),
                 'updateDevice': ((str, str, str, int, str), bool, lambda self, d, n, h, p, t: renamed.append((d, n)) or True)})
-sharpen = []
-Station = make('Station', {'videoSharpen': bool}, {'setVideoSharpen': ((bool,), None, lambda self, v: sharpen.append(v))})
-Gain = make('Gain', {'note': str})
+Station = make('Station', {'videoSharpen': bool})
+Night = make('Night', {'busy': bool, 'mode': str, 'message': str})
 PICTURE = {'known': True, 'busy': False, 'message': '',
            'keys': ['flicker', 'shutter'] if OLD_FIRMWARE else ['brightness', 'contrast', 'saturation', 'nr3d', 'wdr', 'flicker', 'shutter'],
            'brightness': 60, 'contrast': 'auto', 'saturation': 120, 'nr3d': 0, 'wdr': 'auto', 'wdrOn': False,
@@ -85,7 +84,7 @@ objs = dict(
                                    bindStatus={}),
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text=''), cameraGuard=Guard(busy=False, reportFor='', message=''),
-    station=Station(videoSharpen=True), cameraGain=Gain(note='Зараз вимкнено: темно'),
+    station=Station(videoSharpen=True), cameraNight=Night(busy=False, mode='day', message='День'),
     wireguardHub=Hub(state='ready', canInstall=False), cameraPicture=Picture(revision=0))
 engine = QQmlEngine()
 for name, obj in objs.items():
@@ -154,18 +153,12 @@ shot = os.environ.get('UH_SHOT')
 if shot:
     for _ in range(40): app.processEvents()
     win.grabWindow().save(shot)
-# «Чіткість відео» moved here from the OSD settings (owner 2026-12-10), with its note in the dark.
-assert visible('videoSharpen') and item('videoSharpen').property('checked') is True
-assert visible('videoSharpenHint') and 'відеокарт' in item('videoSharpenHint').property('text')
+# «Чіткість відео» is always on (owner 2026-12-12, «А») and «Шторка» goes by the remote only: neither is in the ⚙.
+for gone in ('videoSharpen', 'videoSharpenHint', 'videoSharpenNote', 'cameraNightRow', 'nightDay', 'nightNight', 'nightMessage'):
+    assert not dialog.findChildren(QObject, gone) and not [o for o in walk(dialog.property('contentItem'), []) if o.objectName() == gone], gone
+assert not any('Чіткість' in t or 'Шторка' in t for t in texts), texts
 # «В архів» is in «Обслуговування», beside the restart (owner 2026-12-10).
 assert item('cameraArchive').property('parent') == item('cameraReboot').property('parent')
-from PySide6.QtQml import QQmlExpression
-look = QQmlExpression(QQmlEngine.contextForObject(item('videoSharpen')), item('videoSharpen'), "String(palette.dark) + ' ' + String(theme.accent)")
-dark, accent = look.evaluate()[0].split()
-assert dark == accent, 'on = the accent colour (Тести 2.1.3: on and off looked the same)'
-assert visible('videoSharpenNote') and item('videoSharpenNote').property('text') == 'Зараз вимкнено: темно'
-item('videoSharpen').setProperty('checked', False); item('videoSharpen').toggled.emit()
-assert sharpen == [False], sharpen
 # The title and ✕ stand still while the rest scrolls (owner 2.1.14).
 win.resize(600, 420)
 for _ in range(10): app.processEvents()

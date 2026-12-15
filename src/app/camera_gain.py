@@ -88,15 +88,6 @@ class CameraGain(QObject):
         """«Чіткість відео»'s strength for this picture, 0…1 (1 when the gain is not known)."""
         return sharpen_for(self._gain)
 
-    @Property(str, notify=changed)
-    def note(self):
-        """One line under the switch: said only while the sharpening is held back."""
-        share = sharpen_for(self._gain)
-        if share >= 1.0:
-            return ""
-        what = "вимкнено" if share <= 0 else f"послаблено до {round(share * 100)} %"
-        return f"Зараз {what}: темно, камера підсилює сигнал у {round(self._gain)} разів — підкреслювався б шум"
-
     @Slot()
     def tick(self):
         device = getattr(self._devices, "activeId", "") or ""
