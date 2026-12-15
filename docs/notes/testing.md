@@ -140,7 +140,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     (Пульт є, Керування є); Дрон yellow only for the dish's self-test.
   - Video 10 min 49 s (Авто 4.2–4.4 Mbit/s, 30 fps): 0 s without video, latency max 12 ms; camera uptime grew, uhwbwatch
     restarts=0, frozen=0. «Телеметрію втрачено» ×27 and «зникали дані польотника» in that flight = my failsafe.py reading
-    ttyS3 at the same time (all inside its 5 min), not a station fault.
+    ttyS3 at the same time, not a station fault. Owner «постійна втрата телеметрії» checked over all 2.1.25 flights
+    (seconds.jsonl fcOk): gaps only 16:11–16:14 (agent not started after the update, #639) and exactly inside my reader's
+    runs (16:27:25–16:32:42, 16:43:01–16:44:24; it and the agent share the UART); outside them 0 gaps in ≈15 min. No
+    FC/network/heat/radio link. failsafe.py now says so when it starts.
   - Heat: camera 79–80 °C at 30 fps, kbps steady; easing starts at 90 °C (not reached). «Камера гаряча: 80 °C» logged 17×
     in 11 min (temp flips 79↔80, no hysteresis in flight_alerts) — noisy summary, to tidy later.
   - NOT tested: camera stepping quality down when video does not reach the PC (no admin on the PC for a firewall/limit,

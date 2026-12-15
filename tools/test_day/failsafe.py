@@ -15,6 +15,10 @@ the FC scanner), so the camera's UART driver does no start-up (the known hang is
 2.1.3»: «~1 open in 10 hangs under the stream»). Opened from a subshell (never the session leader): the port never
 becomes the SSH session's controlling terminal. The question loop ends by itself after ``--seconds``.
 
+While it runs the STATION LOSES the FC's data: this reader and the camera's agent read the same UART, each takes
+bytes the other needed (the drone, 2.1.25: «Телеметрію втрачено» exactly inside every run, none outside). That is
+this tool, not a fault: never judge the station's telemetry during a run.
+
 Result: a JSON Lines file (one line per answer) and a summary: the station gone → RXLOSS / FAILSAFE after N s, the
 station back → flags gone after N s, ARM ever on (must be never), the ARM channel's highest value.
 """
@@ -177,7 +181,9 @@ def watch(host: str, seconds: int, port: str, out: Path, log=print) -> dict:
     session, kind, _p, state = camera.connect(host, candidates, known_hosts)
     if session is None:
         raise SystemExit(f"SSH: {state}")
-    log(f"SSH: вхід ({kind}); слухаю {port} {seconds} с")
+    log(
+        f"SSH: вхід ({kind}); слухаю {port} {seconds} с — поки слухаю, станція не бачить даних польотника (так і має бути)"
+    )
     rows, lock, stop = [], threading.Lock(), threading.Event()
     t0 = time.time()
 
