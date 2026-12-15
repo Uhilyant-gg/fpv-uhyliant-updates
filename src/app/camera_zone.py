@@ -60,6 +60,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import json_store
 from camera_agent import ZONE_ARM, ZONE_LOCK
 from zone_autozoom import AutoZoom
+from number_utils import clamp as _clamp
 
 PATH = "/api/v1/zone"
 POLL_MS = 3000
@@ -119,10 +120,6 @@ def problem_text(state: dict | None) -> str:
     if not code or code == "no-target":
         return ""
     return PROBLEMS.get(code, f"Камера не показує зону ({code})")
-
-
-def _clamp(v, lo, hi):
-    return lo if v < lo else hi if v > hi else v
 
 
 def nearest_corner(wx: int, wy: int, size_pct: int) -> str:

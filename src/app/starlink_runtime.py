@@ -165,7 +165,6 @@ class StarlinkRuntime(QObject):
         self._seen_events: set = set()
         self._flight_wall = None  # when the flight screen opened (this PC's clock)
         self._clients: list = []
-        self._clients_reason = ""
         self._clients_at = -1e9
         self._clients_busy = False
         self._menu_open = False
@@ -480,10 +479,6 @@ class StarlinkRuntime(QObject):
         """Who is connected to the Starlink router next to the PC (M10)."""
         return plain(self._clients)
 
-    @Property(str, notify=changed)
-    def clientsReason(self):
-        return self._clients_reason
-
     def loss_warning(self) -> str:
         """The dish on the video's way is losing pings now (p7): the video's spares go up before the picture suffers.
         Empty when no dish says so."""
@@ -721,9 +716,9 @@ class StarlinkRuntime(QObject):
     def _apply_clients(self, found):
         self._clients_busy = False
         if found is None:
-            self._clients, self._clients_reason = [], "Роутер Starlink біля ПК не відповідає"
+            self._clients = []
         else:
-            self._clients, self._clients_reason = list(found), ""
+            self._clients = list(found)
         self.changed.emit()
 
     # --- the dish on the drone ----------------------------------------------------------------------------------

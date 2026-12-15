@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
+from number_utils import finite_or_none as _num
 
 EARTH_RADIUS_M = 6_371_008.8
 REFRESH_MS = 250
@@ -53,16 +54,6 @@ def distance_text(metres: float) -> str:
     if m < 10_000:
         return f"{m / 1000:.1f} км".replace(".", ",")
     return f"{m / 1000:.0f} км"
-
-
-def _num(value):
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return None
-    return n if math.isfinite(n) else None
 
 
 def _position(tel: dict):
