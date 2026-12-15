@@ -108,7 +108,7 @@ assert block.property('level') == 'ready'
 # «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
 assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
 emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
-assert chain_link('pc').property('dot').name() == red and chain_link('pc').property('value') == 'затримка відео 390 мс'
+assert chain_link('pc').property('dot').name() == red and chain_link('pc').property('reason') == 'затримка відео 390 мс'
 assert link.property('level') == 'problem' and link.property('value') == 'затримка відео 390 мс', link.property('value')
 emit('linkDoctor', delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': ''})
 assert link.property('level') == 'ready'
@@ -121,8 +121,8 @@ assert dot('hardwareCamera') == grey and dot('hardwareFlightController') == grey
 assert child(hw, 'hardwareCamera').property('value') == 'дрона немає · налаштування екрана'
 assert block.property('level') == 'unknown' and block.property('value') == 'дрона немає', block.property('value')
 assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
-assert chain_link('channel').property('dot').name() == grey and chain_link('channel').property('value') == 'не підключено'
-assert chain_link('camera').property('dot').name() == grey and chain_link('pc').property('value') == 'не підключено'
+assert chain_link('channel').property('dot').name() == grey and chain_link('channel').property('reason') == 'не підключено'
+assert chain_link('camera').property('dot').name() == grey and chain_link('pc').property('reason') == 'не підключено'
 # «Виправлення» left the flight screen (owner, 2026-12-05): a fix the diagnostics know changes nothing here.
 emit('diagnosticsRuntime', snapshot={'networkHealth': {'remediation': {'title': 'Оновити стан мережі'}}})
 assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')

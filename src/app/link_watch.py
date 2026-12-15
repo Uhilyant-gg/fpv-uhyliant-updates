@@ -22,6 +22,7 @@ import flight_recorder
 
 SAMPLE_S = 1.0  # one sample a second: the graph model changes ≤1×/s (≤10 Hz is the limit)
 KEEP = 60
+LONG_KEEP = 300  # the window's «Останні 5 хвилин»: the delay and the lost seconds, once a second
 # The chain's thresholds (ConnectionCheck.qml): loss ≥3 % amber, ≥10 % red; delay to the screen >150 ms amber, >300 red.
 # «ping» = the network's round trip to the camera alone (owner 2026-12-11: «на верхній панелі тільки пінг мережі»):
 # >100 ms amber, >200 red (≈ the delay's 150/300 to the screen less this PC's share).
@@ -146,6 +147,7 @@ class LinkWatch(QObject):
 
     def _clear(self):
         self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at")}
+        self._long = {k: [] for k in ("delay", "lost", "at")}
 
     # --- QML ---------------------------------------------------------------------------------------------------
     @Property("QVariantMap", notify=changed)
@@ -169,6 +171,17 @@ class LinkWatch(QObject):
             jump = spike(s[name])
             out[name].update(normal=jump["normal"], spike=jump["spike"])
         return out
+
+    @Property("QVariantMap", notify=changed)
+    def longGraph(self):
+        """{delay: [ms|None], lost: [bool], at: [HH:MM:SS], bands} for the last 5 minutes, one sample a second."""
+        long = self._long
+        return {
+            "delay": list(long["delay"]),
+            "lost": list(long["lost"]),
+            "at": list(long["at"]),
+            "bands": list(BANDS["delay"]),
+        }
 
     @Property(bool, notify=changed)
     def worsening(self):
@@ -221,6 +234,9 @@ class LinkWatch(QObject):
             series = self._series[name]
             series.append(value)
             del series[:-KEEP]
+            if name in self._long:
+                self._long[name].append(value)
+                del self._long[name][:-LONG_KEEP]
         self._update_trend(now, lost)
         self.changed.emit()
         return True
