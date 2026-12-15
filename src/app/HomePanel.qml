@@ -841,14 +841,16 @@ Item {
            enabled: cameraCell.flyingBy === ""
            Layout.preferredHeight: 32
            readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((root.prepareBlock(cameraCell.cameraId).update || {}).label || "")); return m ? m[0] : "" }
-           text: failedUpdate ? cameraAdd.actionText : (version ? "Оновити до " + version : "Оновити")
+           // Compact «↑ 2.1.25» like the icon tiles (owner 2026-12-15); the full words are the tooltip.
+           readonly property string fullText: version ? "Оновити до " + version : "Оновити"
+           text: failedUpdate ? cameraAdd.actionText : (version ? "↑ " + version : "↑")
            font.bold: true
            onClicked: failedUpdate ? cameraAdd.act() : root.startUpdate(cameraCell.cameraId)
            readonly property color tone: failedUpdate ? theme.bad : theme.accent
            background: Rectangle { radius: 8; color: updateButton.hovered ? (failedUpdate ? Qt.lighter(updateButton.tone, 1.1) : theme.accentHover) : updateButton.tone }
-           leftPadding: 12; rightPadding: 12
+           leftPadding: failedUpdate ? 12 : 9; rightPadding: failedUpdate ? 12 : 9; topPadding: 0; bottomPadding: 0
            contentItem: Text { text: updateButton.text; color: failedUpdate ? "#101418" : theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           HoverHint { text: updateButton.pinned ? "Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
+           HoverHint { text: failedUpdate ? "" : updateButton.pinned ? updateButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
           }
           Button {
            objectName: "cameraSettings"
