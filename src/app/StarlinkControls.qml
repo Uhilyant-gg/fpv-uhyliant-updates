@@ -68,7 +68,7 @@ Rectangle {
    Text {
     objectName: "starlinkTargetCaption"
     text: "Команди йдуть на: " + (root.ctl ? root.ctl.targetText : "")
-    color: theme.textDim; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
   }
   // The block is folded: the dangerous buttons are not under the thumb by accident.
@@ -121,7 +121,7 @@ Rectangle {
        visible: note !== ""
        text: note
        color: row.modelData.busy ? theme.textDim : (row.modelData.result ? (row.modelData.ok ? theme.ok : theme.bad) : theme.textDim)
-       font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+       font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
       }
      }
      Button {
