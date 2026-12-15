@@ -31,6 +31,10 @@ SideSheet {
                     connectionPopup.close();
                     w.openInstructions("preflight");
                 }
+                onOpenHardware: {
+                    connectionPopup.close();
+                    hardwarePopup.open();
+                }
                 onMeasureDelay: {
                     connectionPopup.close();
                     delayPopup.open();

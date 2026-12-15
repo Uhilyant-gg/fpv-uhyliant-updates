@@ -116,7 +116,7 @@ QtObject {
    if (code === "checking" || code === "" || code === "ok") return line("bad", "немає відео " + lostSeconds + " с")
    return line("unknown")  // the break is further along: the camera cannot be seen from here
   }
-  if (code === "camera-health" && doctorKnown) return line("warn", linkDoctor.text, fit(linkDoctor.text, "камера перевантажена"))
+  // The camera's own load / heat is «Обладнання»'s verdict, never the link's (owner 2026-12-15): here only the chip `otherArea`.
   return playing ? line("ok") : line("warn", "чекаю відео")
  }
  readonly property var channel: {
@@ -272,6 +272,8 @@ QtObject {
  }
 
  // --- for the flight bar --------------------------------------------------------------------------------------
+ // A problem of another window's area: a small link chip under the verdict, never the verdict or its colour (owner 2026-12-15).
+ readonly property var otherArea: code === "camera-health" && !none ? {text: "Камера перевантажена", target: "hardware"} : ({})
  readonly property var all: [camera, channel, internet, pcLink]
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
@@ -314,7 +316,6 @@ QtObject {
   if (l === camera) {
    if (code === "camera-service") return lostTodo("чекаю, поки камера запустить його знову", "вимкніть і ввімкніть живлення камери")
    if (code === "camera-silent" || code === "video-only") return lostTodo("станція просить у камери відео", "перезапустіть камеру")
-   if (code === "camera-health") return "знизьте пресет або дайте камері охолонути"
    if (lost) return lostTodo("шукаю причину й перепідключаю відео", "перевірте живлення камери")
    return "станція підключає відео"
   }
