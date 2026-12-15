@@ -95,13 +95,15 @@ def test_arm_hold_also_in_the_control_thread(tmp_path):
     import arm_block as ab
 
     agent, _shell, sock, telemetry, actions = make(tmp_path)
-    actions.liveChannels = lambda: ([1500.0, 1500.0, 1000.0, 1500.0, 2000.0], 0.01)
+    actions.liveChannels = lambda: ([1500.0, 1500.0, 1000.0, 1500.0, 1000.0], 0.01)
     agent.arm_hold = ab.ArmHold(lambda: "батарея")
     agent._ensure()
     agent._status = {"switchable": True}
     agent.setEnabled(True)
+    telemetry.telemetry = {"armed": False, "fcSwitches": [{"channel": 4, "kind": "arm", "armUs": [[1700, 2100]]}]}
+    actions.liveChannels = lambda: ([1500.0, 1500.0, 1000.0, 1500.0, 2000.0], 0.01)
     agent._send_frame()
-    assert agent._sent[ab.ARM_CHANNEL] == ab.ARM_LOW, "known disarmed + a critical problem: the arm switch held low"
+    assert agent._sent[4] == ab.ARM_LOW, "known disarmed + a critical problem: the arm switch held low"
 
 
 def test_controller_poll_never_waits_for_a_slow_radio(tmp_path):

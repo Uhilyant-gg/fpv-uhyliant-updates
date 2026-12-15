@@ -3,9 +3,10 @@
 While the flight screen is open the station knows a CRITICAL problem: the battery too low to fly, the link «bad»,
 Starlink updating or rebooting (preflight_check, level "problem"), the camera held by «Підготовка» (e.g. «Оновити»
 pending) or the video lost. Then ``reason`` says it: the flight bar's «Обладнання» is red with «ARM заборонено: …», and
-with «Керування дроном через станцію» on, camera_agent keeps the arm switch (channel 5, AUX1) low in the frames it sends.
-The station never disarms a drone that is already armed (it only shows red) and never sends an arm value. A non-critical
-problem (GPS without a fix) is only amber on «Обладнання», nothing is blocked.
+with «Керування дроном через станцію» on, camera_agent keeps the arm switch off in the frames it sends. The switch is the
+one the flight controller itself arms with (fc_switches: its channel and arming range, audit 2.1.26 A3); while it is not
+known nothing is held, and «Обладнання» says so. The station never disarms a drone that is already armed (it only shows
+red) and never sends an arm value. A non-critical problem (GPS without a fix) is only amber, nothing is blocked.
 """
 
 from __future__ import annotations
@@ -13,10 +14,47 @@ from __future__ import annotations
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from number_utils import number_or_none as _number
 
-ARM_CHANNEL = 4  # channel 5 (AUX1): the usual arm switch (as camera_agent's failsafe check)
-ARM_LOW = 1000
-ARM_HIGH_FROM = 1500  # a switch above this is «on»
+ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
+
+
+def arm_switches(switches) -> list[tuple[int, list[tuple[int, int]]]]:
+    """[(channel, [(from µs, to µs), …])] of the flight controller's ARM switches (fc_switches' "arm" entries with
+    their ranges); [] when none is known."""
+    out = []
+    for item in switches or []:
+        try:
+            if item.get("kind") != "arm":
+                continue
+            ranges = [(int(lo), int(hi)) for lo, hi in item.get("armUs") or [] if int(lo) < int(hi)]
+            if ranges:
+                out.append((int(item["channel"]), ranges))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _in(value, ranges) -> bool:
+    return any(lo <= value < hi for lo, hi in ranges)
+
+
+def arm_on(channels, switches) -> bool | None:
+    """Do these channels put an ARM switch of the controller in its arming range? None: no ARM switch known (or the
+    channels do not reach it)."""
+    targets = arm_switches(switches)
+    channels = list(channels or [])
+    seen = [(ch, r) for ch, r in targets if 0 <= ch < len(channels)]
+    if not seen:
+        return None
+    return any(_in(channels[ch], r) for ch, r in seen)
+
+
+def hold_value(ranges) -> int | None:
+    """A value outside every arming range: 1000 µs as a rule, else the other end, else any gap (None: none)."""
+    for value in [ARM_LOW, 2000] + list(range(900, 2101, 25)):
+        if not _in(value, ranges):
+            return value
+    return None
 
 
 def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None) -> list[dict]:
@@ -45,6 +83,9 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(("control", "Зв’язок", "ok", "добрий"))
     fc_live = t.get("connected") is True and t.get("health") != "stale"
     items.append(("fc", "Польотник", "ok" if fc_live else "warn", "дані надходять" if fc_live else "не видно"))
+    if fc_live and not arm_switches(t.get("fcSwitches")):
+        # audit 2.1.26 A3: the switch «Заборона арму» holds is the controller's own; not known = nothing held.
+        items.append(("armguard", "Тумблер ARM", "unknown", "не знайдено в польотнику: станція не втримає ARM"))
     battery = next((p for p in problems if p.get("level") == "problem" and p.get("group") == "hardware"), None)
     cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
     if battery is not None:
@@ -155,25 +196,92 @@ class ArmBlock(QObject):
 
 
 class ArmHold:
-    """What camera_agent sends on the arm channel. While ``reason()`` says a critical problem and the drone is KNOWN
-    disarmed, the switch goes out low. Once held, it stays low until the pilot's own switch was seen low again: lifting
-    the block while the switch is up would arm the drone by itself. An armed drone (or one not known disarmed) is
-    never touched."""
+    """What camera_agent sends on the controller's ARM switch(es). While ``reason()`` says a critical problem and the
+    drone is KNOWN disarmed, the switch goes out off (outside its arming range). Once held, it stays off until the
+    pilot's own switch was seen off again: lifting the block while the switch is on would arm the drone by itself. A
+    hold also goes on while the arm state turns unknown (audit 2.1.26 A2: telemetry goes stale exactly when the link is
+    bad or the video lost; releasing then would send the real «on»). An armed drone is never touched, and a drone not
+    known disarmed is never newly held. No ARM switch known (fc_switches): nothing is held (``unknown``)."""
 
     def __init__(self, reason=lambda: ""):
         self._reason = reason
+        self._targets: list = []
         self.holding = False
 
-    def apply(self, channels, armed):
+    @property
+    def unknown(self) -> bool:
+        return not self._targets
+
+    def apply(self, channels, armed, switches=None):
         channels = list(channels)
-        if len(channels) <= ARM_CHANNEL or armed is not False:
+        if switches is not None:
+            self._targets = arm_switches(switches)  # kept while the controller's setup is not re-read
+        targets = [(ch, r) for ch, r in self._targets if 0 <= ch < len(channels)]
+        if not targets or armed is True or (armed is not False and not self.holding):
             self.holding = False
             return channels
-        up = channels[ARM_CHANNEL] > ARM_HIGH_FROM
-        blocked = bool(self._reason())
-        if blocked or (self.holding and up):
+        up = any(_in(channels[ch], r) for ch, r in targets)
+        if bool(self._reason()) or (self.holding and up):
             self.holding = True
-            channels[ARM_CHANNEL] = ARM_LOW
+            for ch, ranges in targets:
+                value = hold_value(ranges)
+                if value is not None:
+                    channels[ch] = value
         else:
             self.holding = False
         return channels
+
+
+THROTTLE = 2  # AETR: channel 3 is the throttle (Betaflight / INAV default map, ArduPilot's RCMAP_THROTTLE 3)
+MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
+
+
+def handover_why(mine, flying, switches, armed, take=False) -> str:
+    """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
+    flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
+    off), changes its mode or jumps the throttle. ``flying``: the channels the flight controller takes now (its RC
+    read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
+    керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
+    the throttle is not compared."""
+    mine = [float(v) for v in list(mine or [])]
+    flying = [float(v) for v in list(flying or [])] or None
+    maybe_flying = armed is not False
+    if not mine:
+        return "Пульт не дає каналів: увімкніть його й перевірте підключення."
+    if flying is None and maybe_flying:
+        return "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних."
+    arms = [(ch, r) for ch, r in arm_switches(switches) if ch < len(mine)]
+    for ch, ranges in arms:
+        on = _in(mine[ch], ranges)
+        if flying is not None and ch < len(flying):
+            should = _in(flying[ch], ranges)
+        elif armed is None:
+            return "Немає даних польотника: не видно, чи дрон заармлено. Зачекайте даних."
+        else:
+            should = bool(armed)
+        if on and not should:
+            return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а дрон не заармлено: вимкніть його."
+        if should and not on:
+            return (
+                f"Тумблер ARM (канал {ch + 1}) на вашому пульті вимкнено, а дрон заармлено: увімкніть ARM, інакше дрон "
+                "вимкне мотори в повітрі."
+            )
+    if flying is None:
+        return ""  # on the known ground with no read-back: the ARM check above is all there is
+    if arms or switches:
+        modes = [
+            (int(s.get("channel", -1)), str(s.get("name") or "режим"))
+            for s in switches or []
+            if isinstance(s, dict) and s.get("kind") == "mode"
+        ]
+    else:
+        # The controller's switches are not known: every AUX channel is compared (any may be ARM or a mode).
+        modes = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
+    for ch, name in modes:
+        if 0 <= ch < min(len(mine), len(flying)) and abs(mine[ch] - flying[ch]) > MATCH_US:
+            return f"Тумблер «{name}» (канал {ch + 1}) стоїть не так, як у дрона: поставте його як у пілота."
+    if maybe_flying and not take and THROTTLE < min(len(mine), len(flying)):
+        if abs(mine[THROTTLE] - flying[THROTTLE]) > MATCH_US:
+            more = "більше" if mine[THROTTLE] > flying[THROTTLE] else "менше"
+            return f"Газ на вашому пульті {more}, ніж у дрона: виставте його так само (±10 %), тоді «Прийняти»."
+    return ""

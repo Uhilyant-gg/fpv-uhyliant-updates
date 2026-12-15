@@ -30,7 +30,10 @@ def test_checklist_bad_exactly_when_arm_is_blocked():
     ):
         reason = arm_block.critical(problems, block, lost)
         items = arm_block.checklist(problems, block, lost, tele, temp)
-        assert [i["key"] for i in items] == ["video", "control", "fc", "battery", "gps", "temp"]
+        keys = [i["key"] for i in items]
+        assert [k for k in keys if k != "armguard"] == ["video", "control", "fc", "battery", "gps", "temp"]
+        live = tele.get("connected") is True and tele.get("health") != "stale"
+        assert ("armguard" in keys) == live, "no ARM switch known (A3): said once the controller answers, never red"
         bad = [i for i in items if i["level"] == "bad"]
         assert bool(bad) == bool(reason), (problems, block, lost, reason, items)
         n += 1

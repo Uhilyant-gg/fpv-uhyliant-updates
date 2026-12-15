@@ -26,7 +26,8 @@ class Agent(QObject):
     def __init__(self):
         super().__init__()
         self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
-                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": ""}
+                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": "",
+                  "handoverHint": ""}
         self.calls = []
 
     def set(self, **kw):
@@ -42,6 +43,7 @@ class Agent(QObject):
     canTakeOver = Property(bool, lambda s: s.v["canTakeOver"], notify=changed)
     message = Property(str, lambda s: s.v["message"], notify=changed)
     roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
+    handoverHint = Property(str, lambda s: s.v["handoverHint"], notify=changed)
 
     @Slot(str)
     def offerTo(self, i): self.calls.append(("offerTo", i))
@@ -109,10 +111,19 @@ pump(0.4)
 popup = find("offerPopup")
 assert popup.property("opened")
 assert find("offerText").property("text") == "Станція «ПК А» (Іван) передає вам дрон — прийняти?"
+# audit 2.1.26 A1: this radio's ARM switch is off while the drone flies armed: said in red, «Прийняти» greyed.
+hint = "Тумблер ARM (канал 5) на вашому пульті вимкнено, а дрон заармлено: увімкніть ARM, інакше дрон вимкне мотори в повітрі."
+agent.set(handoverHint=hint)
+pump(0.3)
+assert find("offerMatch").property("visible") and find("offerMatch").property("text") == hint
+assert not find("acceptOffer").property("enabled")
 shot = os.environ.get("SHOT")
 if shot:
     pump(0.3)
     w.grabWindow().save(shot)
+agent.set(handoverHint="")
+pump(0.2)
+assert not find("offerMatch").property("visible") and find("acceptOffer").property("enabled")
 find("acceptOffer").clicked.emit()
 assert agent.calls[-1] == ("acceptOffer",)
 agent.set(offerFrom="")
@@ -127,6 +138,11 @@ assert find("controlSilent").property("text") == "мовчить 12 с"
 assert find("takeOverButton").property("visible")
 find("takeOverButton").clicked.emit(); pump(0.4)
 assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
+agent.set(handoverHint="Тумблер «ANGLE» (канал 6) стоїть не так, як у дрона: поставте його як у пілота.")
+pump(0.2)
+assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")
+agent.set(handoverHint="")
+pump(0.2)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
 

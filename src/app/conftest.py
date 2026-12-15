@@ -92,3 +92,32 @@ def _forget_refused_camera_logins():
         camera_setup.forget_refusals()
     elif camera_setup is not None and hasattr(camera_setup, "_refused"):
         camera_setup._refused.clear()
+
+
+# --- the real camera agent (uhagent.c, a Linux program) -------------------------------------------------------------
+# Audit 2.1.26 E2: its RC / failsafe / handover tests were skipped on Windows without a word. Now a skip is named at the
+# end of the run, and on Linux CI a missing compiler fails instead of skipping (the tests would silently not run).
+AGENT_SKIPS = []
+AGENT_SKIP_WHY = "РЕАЛЬНИЙ АГЕНТ НЕ ЗІБРАНО (Windows або немає C-компілятора): тести uhagent.c НЕ виконано"
+
+
+@pytest.fixture(scope="session")
+def agent_cc():
+    """The C compiler the real agent is built with; skipped loudly where it cannot run (Windows)."""
+    import os
+    import shutil
+
+    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
+    if cc and os.name != "nt":
+        return cc
+    if os.environ.get("GITHUB_ACTIONS") and os.name != "nt":
+        pytest.fail("Linux CI without a C compiler: the real agent's tests must run here")
+    AGENT_SKIPS.append(1)
+    pytest.skip(AGENT_SKIP_WHY)
+
+
+def pytest_terminal_summary(terminalreporter):
+    skipped = [r for r in terminalreporter.stats.get("skipped", []) if AGENT_SKIP_WHY in str(r.longrepr)]
+    if skipped:
+        terminalreporter.write_sep("!", f"{len(skipped)} тест(ів) {AGENT_SKIP_WHY}", red=True, bold=True)
+        terminalreporter.write_line("Запустіть їх у Linux / WSL (CI робить це сам): RC, failsafe, передача керування.")

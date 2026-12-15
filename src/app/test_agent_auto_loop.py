@@ -5,21 +5,17 @@ a Starlink handover forgiven, losses and ping step down, the quick climb back, t
 together."""
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST = ROOT / "src" / "agent" / "test_auto_loop.c"
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-fno-omit-frame-pointer"]
 
 
-def test_auto_loop_on_the_camera(tmp_path):
-    cc = shutil.which("gcc") or shutil.which("cc")
-    if not cc or os.name == "nt":  # the agent is a Linux program
-        pytest.skip("no C compiler")
+def test_auto_loop_on_the_camera(tmp_path, agent_cc):
+    cc = agent_cc  # conftest: the agent is a Linux program, a skip is named loudly
     out = tmp_path / "auto_loop"
     subprocess.run([cc, "-Wall", "-Werror", "-O1", "-g", "-pthread", *SANITIZE, "-o", str(out), str(TEST)], check=True)
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")

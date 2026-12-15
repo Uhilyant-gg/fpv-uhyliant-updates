@@ -184,8 +184,13 @@ struct slot {
     uint8_t key[KEY_LEN];
     char id[SLOT_ID + 1];
     char name[SLOT_NAME + 1]; /* percent-encoded: no spaces or control characters */
-    uint32_t last_seq;
+    uint32_t last_seq;        /* everything but the channels: status, questions, offers, claims */
     uint8_t last_tag[MAC_LEN];
+    /* The channel frames' own count (audit 2.1.26 A10): the station numbers all its packets from one counter, so a
+     * status request or path probe that overtook a channel frame on the way no longer drops it. Each kind still only
+     * takes numbers above its own last: no replay. */
+    uint32_t ch_seq;
+    uint8_t ch_tag[MAC_LEN];
     int64_t heard_ms;
     /* The flight controller's data for this station (protocol v5; owner 2026-12-11: readers see the flight too): it
      * asks in its status requests, the pieces go to the address of its last such request, tagged with its own key. */
@@ -2807,16 +2812,18 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
     if (b[3] == 6) { if (is_pilot) zone_forward(seq, b + 9, count, from, fromlen); return; }
     int64_t now = now_ms();
-    /* Only newer than anything seen with this key (channels and status share the count): no replay. */
-    if (seq <= sl->last_seq) {
+    /* Only newer than anything of the same kind seen with this key (channels count apart from the rest): no replay. */
+    uint32_t *last = b[3] == 1 ? &sl->ch_seq : &sl->last_seq;
+    uint8_t *last_tag = b[3] == 1 ? sl->ch_tag : sl->last_tag;
+    if (seq <= *last) {
         /* The station's copy of the frame just taken (same number, same tag): dropped quietly, never applied. */
-        if (seq == sl->last_seq && !memcmp(b + n - MAC_LEN, sl->last_tag, MAC_LEN)) { copies++; return; }
+        if (seq == *last && !memcmp(b + n - MAC_LEN, last_tag, MAC_LEN)) { copies++; return; }
         rejected++;
         return;
     }
     if (b[3] < 1 || b[3] > 10 || b[3] == 6) { rejected++; return; }
-    sl->last_seq = seq;
-    memcpy(sl->last_tag, b + n - MAC_LEN, MAC_LEN);
+    *last = seq;
+    memcpy(last_tag, b + n - MAC_LEN, MAC_LEN);
     sl->heard_ms = now;
     if (b[3] == 7) {
         /* The pilot offers the drone to a reader (its id as text, NUL-padded) or takes the offer back (no values). */

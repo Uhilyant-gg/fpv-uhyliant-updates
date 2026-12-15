@@ -5,7 +5,6 @@ the camera's side is at their speed (else garbage, like a wire)."""
 from __future__ import annotations
 
 import os
-import shutil
 import struct
 import subprocess
 import threading
@@ -19,12 +18,10 @@ TCGETS2 = 0x802C542A  # _IOR('T', 0x2A, struct termios2): x86-64 / generic
 
 
 @pytest.fixture(scope="module")
-def binary(tmp_path_factory):
+def binary(tmp_path_factory, request):
     if os.environ.get("UHAGENT_BINARY") and os.name != "nt":  # a build made elsewhere (zig, no gcc here)
         return Path(os.environ["UHAGENT_BINARY"])
-    cc = shutil.which("gcc") or shutil.which("cc") or shutil.which("clang")
-    if not cc or os.name == "nt":
-        pytest.skip("no C compiler / not Linux")
+    cc = request.getfixturevalue("agent_cc")  # conftest: the agent is a Linux program, a skip is named loudly
     out = tmp_path_factory.mktemp("agent") / "uhagent"
     subprocess.run([cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
     return out

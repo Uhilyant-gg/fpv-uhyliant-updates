@@ -100,7 +100,7 @@ Item {
         id: offerPopup
         objectName: "offerPopup"
         maxWidth: 480
-        maxHeight: 210
+        maxHeight: 260
         readonly property string from: root.agent ? root.agent.offerFrom : ""
         onFromChanged: if (from !== "") open(); else close()
         onClosed: if (from !== "" && root.agent) root.agent.declineOffer()
@@ -116,6 +116,13 @@ Item {
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
             Text {
+                // audit 2.1.26 A1: the radio must match the drone (ARM, modes, throttle) before «Прийняти» is allowed.
+                objectName: "offerMatch"
+                visible: text !== ""
+                text: root.agent ? (root.agent.handoverHint || "") : ""
+                color: theme.bad; font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
+            Text {
                 objectName: "offerMessage"
                 visible: text !== ""
                 text: root.agent ? root.agent.message : ""
@@ -125,7 +132,7 @@ Item {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Button { objectName: "declineOffer"; text: "Ні"; onClicked: offerPopup.close() }
-                Button { objectName: "acceptOffer"; text: "Прийняти"; highlighted: true; onClicked: root.agent.acceptOffer() }
+                Button { objectName: "acceptOffer"; text: "Прийняти"; highlighted: true; enabled: !root.agent || !root.agent.handoverHint; onClicked: root.agent.acceptOffer() }
             }
         }
     }
@@ -135,7 +142,7 @@ Item {
         id: takePopup
         objectName: "takeOverPopup"
         maxWidth: 480
-        maxHeight: 200
+        maxHeight: 250
         contentItem: ColumnLayout {
             spacing: 12
             Text {
@@ -147,11 +154,17 @@ Item {
                 text: "Дрон слухатиме ваш пульт. Та станція, коли повернеться, лише бачитиме: «Керування забрала …»."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
+            Text {
+                objectName: "takeOverMatch"
+                visible: text !== ""
+                text: root.agent ? (root.agent.handoverHint || "") : ""
+                color: theme.bad; font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
+            }
             Item { Layout.fillHeight: true }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Button { text: "Ні"; onClicked: takePopup.close() }
-                Button { objectName: "confirmTakeOver"; text: "Так"; highlighted: true; onClicked: { root.agent.takeOver(); takePopup.close() } }
+                Button { objectName: "confirmTakeOver"; text: "Так"; highlighted: true; enabled: !root.agent || !root.agent.handoverHint; onClicked: { root.agent.takeOver(); takePopup.close() } }
             }
         }
     }

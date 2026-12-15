@@ -32,29 +32,109 @@ def test_the_reason_is_known_only_on_the_flight_screen():
     assert block.reason == ""
 
 
+ARM5 = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}]
+
+
 def test_hold_keeps_the_switch_low_until_the_pilot_lowers_it_and_never_touches_an_armed_drone():
     reason = {"now": "відео втрачено"}
     hold = ab.ArmHold(lambda: reason["now"])
     up = [1500, 1500, 1000, 1500, 2000]
-    assert hold.apply(up, False)[4] == ab.ARM_LOW and hold.holding
+    assert hold.apply(up, False, ARM5)[4] == ab.ARM_LOW and hold.holding
     assert hold.apply(up, True) == up, "an armed drone is never disarmed by the station"
-    assert hold.apply(up, None) == up, "not known disarmed: never touched"
     assert hold.apply(up, False)[4] == ab.ARM_LOW
     reason["now"] = ""
     assert hold.apply(up, False)[4] == ab.ARM_LOW, "the block lifted with the switch up: it would arm by itself"
     down = up[:4] + [1000]
     assert hold.apply(down, False) == down and not hold.holding
     assert hold.apply(up, False) == up, "the pilot arms again on purpose"
+    fresh = ab.ArmHold(lambda: "відео втрачено")
+    assert fresh.apply(up, None, ARM5) == up, "not known disarmed and not held: never newly touched"
+
+
+def test_a_hold_goes_on_when_the_arm_state_turns_unknown():
+    """Audit 2.1.26 A2: the telemetry goes stale exactly when the link is bad or the video lost (the block's reasons):
+    armed → None must not release a held switch, or the real «on» goes out and may arm the drone without video."""
+    reason = {"now": "Зв’язок: поганий"}
+    hold = ab.ArmHold(lambda: reason["now"])
+    up = [1500, 1500, 1000, 1500, 2000]
+    assert hold.apply(up, False, ARM5)[4] == ab.ARM_LOW
+    for _ in range(3):
+        assert hold.apply(up, None, None)[4] == ab.ARM_LOW and hold.holding, "unknown: still held"
+    reason["now"] = ""
+    assert hold.apply(up, None)[4] == ab.ARM_LOW, "the block lifted, the switch still up: held"
+    down = up[:4] + [1000]
+    assert hold.apply(down, None) == down and not hold.holding, "the pilot lowered it: released"
+    assert hold.apply(up, None) == up, "and not held again while unknown"
+
+
+def test_the_hold_takes_the_controllers_own_arm_switch():
+    """Audit 2.1.26 A3: ARM on AUX3 (channel 7): that one is held, channel 5 (a mode here) is left alone; nothing known =
+    nothing held (and «Обладнання» says so); an arming range at the bottom is held at the top."""
+    hold = ab.ArmHold(lambda: "батарея")
+    aux3 = [{"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1300, 2100]]}]
+    channels = [1500, 1500, 1000, 1500, 1800, 1500, 1900, 1000]
+    out = hold.apply(channels, False, aux3)
+    assert out[6] == ab.ARM_LOW and out[4] == 1800, "channel 5 is a mode here: never forced"
+    unknown = ab.ArmHold(lambda: "батарея")
+    assert unknown.apply(channels, False, []) == channels and unknown.unknown and not unknown.holding
+    assert unknown.apply(channels, False, None) == channels
+    low_arms = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[900, 1300]]}]
+    held = ab.ArmHold(lambda: "батарея").apply([1500] * 4 + [1000], False, low_arms)
+    assert held[4] == 2000, "this controller arms at the bottom: held at the top, never at 1000"
+    assert ab.hold_value([(900, 2125)]) is None, "always armed: no value to hold"
+    assert ab.arm_on([1000] * 7, aux3) is False and ab.arm_on([1000] * 6 + [1400], aux3) is True
+    assert ab.arm_on([1500] * 5, aux3) is None and ab.arm_on([1500] * 8, None) is None
+
+
+def test_the_readiness_list_says_when_the_arm_switch_is_not_known():
+    live = {"connected": True, "health": "ok"}
+    keys = [i["key"] for i in ab.checklist([], telemetry=live)]
+    assert "armguard" in keys, "the controller answers but no ARM switch is known: nothing can be held"
+    item = next(i for i in ab.checklist([], telemetry=live) if i["key"] == "armguard")
+    assert item["level"] == "unknown" and "не втримає" in item["text"]
+    assert "armguard" not in [i["key"] for i in ab.checklist([], telemetry={**live, "fcSwitches": ARM5})]
+    assert "armguard" not in [i["key"] for i in ab.checklist([], telemetry={})], "no controller: «Польотник» says it"
 
 
 def test_the_agent_sends_the_switch_low_while_blocked(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
+    telemetry.telemetry = {"armed": False, "fcSwitches": ARM5}
     agent.setEnabled(True)
     reason = {"now": "Батарея: замало"}
     agent.arm_hold = ab.ArmHold(lambda: reason["now"])
     actions.channels = [1500, 1500, 1000, 1500, 2000]
     agent._send()
     assert agent._sent[4] == ab.ARM_LOW and agent._sent[:4] == [1500, 1500, 1000, 1500]
+    telemetry.telemetry = {"armed": None}
+    agent._send()
+    assert agent._sent[4] == ab.ARM_LOW, "the telemetry went stale: the hold goes on (A2)"
     telemetry.telemetry = {"armed": True}
     agent._send()
     assert agent._sent[4] == 2000, "in the air the station only shows red"
+
+
+def test_handover_compares_the_new_radio_with_the_drone():
+    """Audit 2.1.26 A1: ARM off on the new radio while the drone flies armed = a disarm in the air; a mode switch or
+    the throttle elsewhere = a jump. Refused with what to set; «Забрати» after silence skips the throttle (failsafe)."""
+    switches = ARM5 + [{"channel": 5, "name": "ANGLE", "kind": "mode", "block": True}]
+    flying = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
+    same = list(flying)
+    assert ab.handover_why(same, flying, switches, True) == ""
+    arm_off = same[:4] + [1000] + same[5:]
+    assert "ARM" in ab.handover_why(arm_off, flying, switches, True) and "вимкне мотори" in ab.handover_why(
+        arm_off, flying, switches, True
+    )
+    mode = same[:5] + [1800] + same[6:]
+    assert "ANGLE" in ab.handover_why(mode, flying, switches, True)
+    throttle = same[:2] + [1000] + same[3:]
+    assert "Газ" in ab.handover_why(throttle, flying, switches, True)
+    assert ab.handover_why(throttle, flying, switches, True, take=True) == "", "take: the failsafe's throttle differs"
+    assert ab.handover_why(same[:2] + [1480] + same[3:], flying, switches, True) == "", "within 10 %"
+    assert "даних" in ab.handover_why(same, None, switches, None), "nothing known: not blind"
+    assert "даних" in ab.handover_why(same, None, switches, True)
+    ground = [1500, 1500, 1000, 1500, 1000]
+    assert ab.handover_why(ground[:4] + [2000], None, ARM5, False).startswith("Тумблер ARM"), "would arm on the ground"
+    assert ab.handover_why(ground, None, ARM5, False) == ""
+    assert ab.handover_why(ground, None, None, False) == "", "the ground, nothing to compare: as before"
+    aux = flying[:6] + [1900] + flying[7:]
+    assert "AUX" in ab.handover_why(aux, flying, None, True), "switches unknown: every AUX compared"
