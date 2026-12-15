@@ -82,15 +82,17 @@ Item {
   anchors.fill: parent
   spacing: 12
 
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "ПРОШИВКА БЕЗ МЕРЕЖІ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; enabled: !(root.known && cameraFlash.busy); onClicked: root.closeRequested() }
+  WindowHeader {
+   icon: "download"
+   title: "Прошивка без мережі"
+   closable: !(root.known && cameraFlash.busy)
+   closeName: "flashClose"
+   onCloseRequested: root.closeRequested()
   }
   Text {
    visible: root.known && cameraFlash.way === ""
    text: "Для камери SigmaStar SSC30KQ, яка ще не в мережі, має заводську прошивку або не запускається. Станція веде крок за кроком і перед записом зберігає рідну прошивку."
-   color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
   // Choosing the way: what is plugged in is marked by itself.
@@ -106,16 +108,16 @@ Item {
     objectName: "flashWay_" + modelData.way
     Layout.fillWidth: true
     implicitHeight: wayCol.implicitHeight + 24
-    radius: 10; color: theme.surface2
-    border.color: root.known && cameraFlash.suggestion === modelData.way ? theme.ok : theme.line
+    radius: 10; color: theme.winTile
+    border.color: root.known && cameraFlash.suggestion === modelData.way ? theme.winOkFill : theme.winBorder
     border.width: root.known && cameraFlash.suggestion === modelData.way ? 2 : 1
     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cameraFlash.begin(modelData.way) }
     ColumnLayout {
      id: wayCol
      anchors.fill: parent; anchors.margins: 12; spacing: 4
-     Text { text: modelData.title + " ›"; color: theme.text; font.pixelSize: 16; font.bold: true }
-     Text { text: modelData.text; color: theme.textDim; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Text { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.ok : theme.textDim; font.pixelSize: 12 }
+     Text { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
+     Text { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Text { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 11 }
     }
    }
   }
@@ -130,8 +132,8 @@ Item {
     Rectangle {
      required property var modelData
      width: stepLabel.implicitWidth + 16; height: 24; radius: 12
-     color: modelData.state === "active" ? theme.accent : (modelData.state === "done" ? theme.okTint : theme.surface2)
-     Text { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? theme.onAccent : theme.text; font.pixelSize: 12 }
+     color: modelData.state === "active" ? theme.winAccentFill : (modelData.state === "done" ? theme.winOkBg : theme.winTile)
+     Text { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? "#ffffff" : theme.winText; font.family: theme.font; font.pixelSize: 11 }
     }
    }
   }
@@ -141,12 +143,12 @@ Item {
    visible: root.known && cameraFlash.way !== ""
    Layout.fillWidth: true
    implicitHeight: stepCol.implicitHeight + 28
-   radius: 12; color: theme.surface2; border.color: theme.line
+   radius: 10; color: theme.winTile; border.color: theme.winBorder
    ColumnLayout {
     id: stepCol
     anchors.fill: parent; anchors.margins: 14; spacing: 10
-    Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.text; font.pixelSize: 18; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    Text { text: root.cur.body || ""; color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
+    Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
     // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
     // drawn by tools/build_flash_art.py).
     Image {
@@ -167,7 +169,7 @@ Item {
      checked: cameraFlash.voltageConfirmed
      onToggled: cameraFlash.confirmVoltage(checked)
     }
-    Button { objectName: "flashDriver"; visible: root.cur.key === "driver"; text: "Поставити драйвер (CH341 від WCH)"; flat: true; onClicked: cameraFlash.openDriverTool() }
+    WindowButton { objectName: "flashDriver"; visible: root.cur.key === "driver"; text: "Поставити драйвер (CH341 від WCH)"; onClicked: cameraFlash.openDriverTool() }
     ProgressBar {
      visible: cameraFlash.busy
      Layout.fillWidth: true
@@ -178,8 +180,8 @@ Item {
      objectName: "flashMessage"
      visible: text !== ""
      text: cameraFlash.message
-     color: cameraFlash.messageOk ? theme.ok : theme.bad
-     font.pixelSize: 14; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: cameraFlash.messageOk ? theme.winOkText : theme.winBadText
+     font.family: theme.font; font.pixelSize: 12; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
      objectName: "flashSearch"
@@ -187,22 +189,22 @@ Item {
      text: root.foundName !== "" ? "✓ Камеру знайдено: " + root.foundName + " · " + root.prepText()
           : (root.searching ? "Шукаю камеру в мережі… (спроба " + (root.tries + 1) + " з " + root.maxTries + ")"
           : "Камеру не знайдено. Перевірте, що вона ввімкнена й у тій самій мережі, що й комп’ютер, і натисніть «Шукати ще раз».")
-     color: root.foundName !== "" ? theme.ok : (root.searching ? theme.textDim : theme.warn)
-     font.pixelSize: 14; font.bold: root.foundName !== ""; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: root.foundName !== "" ? theme.winOkText : (root.searching ? theme.winText2 : theme.winWarnText)
+     font.family: theme.font; font.pixelSize: 12; font.bold: root.foundName !== ""; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
      visible: cameraFlash.backupPath !== ""
      text: "Рідна прошивка збережена на комп’ютері."
-     color: theme.textDim; font.pixelSize: 12
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 11
      MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cameraFlash.openBackupFolder() }
     }
     RowLayout {
      Layout.fillWidth: true
-     Button { text: "‹ Назад"; flat: true; enabled: !cameraFlash.busy; onClicked: cameraFlash.back() }
+     WindowButton { text: "‹ Назад"; enabled: !cameraFlash.busy; onClicked: cameraFlash.back() }
      Item { Layout.fillWidth: true }
-     Button {
+     WindowButton {
       objectName: "flashNext"
-      highlighted: true
+      primary: true
       enabled: !cameraFlash.busy && !root.searching
       text: root.cur.key === "done" ? (root.foundName !== "" ? "Готово" : (root.searching ? "Шукаю…" : "Шукати ще раз")) : root.actionText(root.cur.key)
       onClicked: root.cur.key === "done" ? (root.foundName !== "" ? root.closeRequested() : root.startSearch()) : cameraFlash.next()
@@ -212,9 +214,8 @@ Item {
   }
 
   // What the camera printed: for support, folded.
-  Button {
+  WindowButton {
    visible: root.known && cameraFlash.way === "uart" && cameraFlash.log !== ""
-   flat: true; font.pixelSize: 12
    text: root.logOpen ? "Журнал камери ▾" : "Журнал камери ▸"
    onClicked: root.logOpen = !root.logOpen
   }
@@ -222,7 +223,7 @@ Item {
    visible: root.logOpen && root.known && cameraFlash.way === "uart"
    Layout.fillWidth: true
    Layout.preferredHeight: 160
-   TextArea { readOnly: true; rightPadding: theme.scrollGutter; text: cameraFlash.log; font.family: theme.mono; font.pixelSize: 11; wrapMode: TextEdit.WrapAnywhere }
+   TextArea { readOnly: true; rightPadding: theme.scrollGutter; text: cameraFlash.log; color: theme.winText2; font.family: theme.mono; font.pixelSize: 11; wrapMode: TextEdit.WrapAnywhere }
   }
   Item { Layout.fillHeight: true }
  }
