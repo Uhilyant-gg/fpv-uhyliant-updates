@@ -50,13 +50,13 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-15): RELEASED 2.1.24 (run 49523852567; «Тести 2.1.24» https://claude.ai/artifact/V2TbrX8hwDn2PssEHb465e;
-  Uhiles v0.2.23 pinned; PRs #609–#618, fw #48). 2.1.22 = Starlink controls, «Обладнання» unfolded, flight summary always;
-  2.1.23 = Starlink window UX, Starlink warning on «Обладнання», network order in camera ⚙; 2.1.24 = Starlink window same
-  size as «Зв’язок»/«Обладнання», readable, «− 45° +», reset under the sky map (#616/#618), yellow «Обладнання» without radio
-  (#615), fw 0.2.23 = audit pack 1 (agent = station's, video-hang watchdog, black-box tape, time to first frame; #614, fw #48).
-  IN WORK: firmware audit pack 2 (thermal, «Втрачено» wipes keys, SSH only LAN/tunnel, agent hardening) → 2.1.25.
-  Audit: docs/notes/firmware-audit-2026-12-15.md. NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
+- CURRENT STATE (2026-12-15): RELEASED 2.1.25 (run 49555479731; Uhiles v2.1.25 pinned = fw 82597a5, agent d93e7c0, md5
+  bc11425b; PRs #620–#632, #634, fw #49–#51). First release with camera version = station version. 2.1.25 = «Оновити до …»
+  card, new «Зв’язок»/«Starlink»/«Обладнання»/«Налаштування OSD» windows, compass (wind, marks, Starlink position), camera
+  «Авто» steps down without station data, target lock by a 3-position switch, audit pack 2 (heat, «Втрачено» wipes keys,
+  SSH only LAN/tunnel, hardened agent). Camera tracker (#633) was REVERTED (#635) for 2.1.25 — re-land it with fw #52 in
+  2.1.26 (re-sync the agent before the tag). Coordinator makes «Тести 2.1.25». NEXT: live test — drone on Starlink, PC on
+  wired ISP (owner powers the drone).
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)

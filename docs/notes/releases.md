@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- PREVIOUS STATE (2026-12-15): RELEASED 2.1.24 (run 49523852567; «Тести 2.1.24» https://claude.ai/artifact/V2TbrX8hwDn2PssEHb465e;
+  Uhiles v0.2.23 pinned; PRs #609–#618, fw #48). 2.1.22 = Starlink controls, «Обладнання» unfolded, flight summary always;
+  2.1.23 = Starlink window UX, Starlink warning on «Обладнання», network order in camera ⚙; 2.1.24 = Starlink window same
+  size as «Зв’язок»/«Обладнання», readable, «− 45° +», reset under the sky map (#616/#618), yellow «Обладнання» without radio
+  (#615), fw 0.2.23 = audit pack 1 (agent = station's, video-hang watchdog, black-box tape, time to first frame; #614, fw #48).
+  IN WORK: firmware audit pack 2 (thermal, «Втрачено» wipes keys, SSH only LAN/tunnel, agent hardening) → 2.1.25.
+  Audit: docs/notes/firmware-audit-2026-12-15.md. NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
 - PREVIOUS STATE (2026-12-12): RELEASED 2.1.21 (run 48899595662; «Тести 2.1.21» https://claude.ai/artifact/VzmiYYCa18Apm5ZQ5ZsFCb;
   Uhiles v0.2.22 pinned; PRs #592–#599, fw #46/#47). 2.1.20 = WireGuard tunnel no longer restarted at station start (#592).
   2.1.21 = Starlink: real dish state (fw 2026.11 dropped field 1006), dish outage log in «Підсумок польоту», PC-side dish,
