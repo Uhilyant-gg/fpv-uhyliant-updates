@@ -25,6 +25,7 @@ on two actions is shown with a one-click fix; «Призначити» on a swit
 
 from __future__ import annotations
 
+import collections
 from pathlib import Path
 
 from stick_order import StickOrder
@@ -147,10 +148,8 @@ def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts
     """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: present and
     state = cameraAgent.state ({text, level}: the controls over IP, on by themselves — no switch)."""
     if not via:
-        return {
-            "text": "✗ Пульт не видно — підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»",
-            "level": "bad",
-        }
+        problem = "підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»"
+        return {"text": "✗ Пульт не видно — " + problem, "level": "bad", "problem": problem}
     parts = ["✓ Пульт: наш скрипт" if via == "script" else "✓ Пульт: як джойстик", channels_text(count)]
     agent = agent or {}
     problem, level = "", "ok"
@@ -165,12 +164,12 @@ def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts
             parts.append(text)
     if not problem:
         if not sticks_known:
-            problem, level = "на пульті старий скрипт — підключіть пульт як флешку, станція оновить сама", "warn"
+            problem, level = "на пульті старий скрипт — підключіть пульт як флешку, станція запише сама", "warn"
         elif conflicts:
             problem, level = "один тумблер на дві дії — виправте нижче", "warn"
     if level != "ok":
         parts[0] = parts[0].replace("✓ ", "⚠ " if level == "warn" else "✗ ")
-    return {"text": " · ".join(parts) + (" — " + problem if problem else ""), "level": level}
+    return {"text": " · ".join(parts) + (" — " + problem if problem else ""), "level": level, "problem": problem}
 
 
 def position(value: float, low: float, high: float) -> int:
@@ -258,6 +257,7 @@ class ControllerActions(QObject):
         self._watching = 0
         self._feeding = False  # the camera agent passes the channels to the drone: keep reading them
         self._fresh_at = None  # when the radio last gave channels (the clock above)
+        self._frames = collections.deque()  # when the radio's last frames came (the rate in «Пульт»)
         self._live = None  # (channels, when) of our radio script as the last poll saw them (a plain source)
         self._learning = None
         self._last = {}
@@ -480,6 +480,42 @@ class ControllerActions(QObject):
                 out[key] = live_text(key, entry, self._values[entry["channel"]])
         return out
 
+    @Property("QVariantMap", notify=channelsChanged)
+    def livePos(self):
+        """Assigned switch action → its position now, 0 (down) / 1 (middle) / 2 (up); a knob's action is left out."""
+        out = {}
+        for key, entry in self._config.items():
+            if key not in AXES and entry["channel"] < len(self._values):
+                out[key] = position(self._values[entry["channel"]], entry["low"], entry["high"])
+        return out
+
+    @Property(int, notify=channelsChanged)
+    def updateHz(self):
+        """How often the radio gives a new set of channels, per second (0 = not known)."""
+        frames = self._frames
+        if len(frames) < 2 or frames[-1] <= frames[0]:
+            return 0
+        return int(round((len(frames) - 1) / (frames[-1] - frames[0])))
+
+    def _note_frame(self, channels):
+        """Remember when the radio's frame changed (its own stamp from the reader; a plain source: each look)."""
+        if channels is None:
+            self._frames.clear()
+            return
+        stamp = None
+        latest = getattr(self._source, "latest", None)
+        if callable(latest):
+            for device in latest()[1]:
+                if device.get("via") == "script" and isinstance(device.get("frameAt"), (int, float)):
+                    stamp = float(device["frameAt"])
+        else:
+            stamp = self._clock()
+        if stamp is None or (self._frames and stamp <= self._frames[-1]):
+            return
+        self._frames.append(stamp)
+        while self._frames and stamp - self._frames[0] > 2.0:
+            self._frames.popleft()
+
     @Slot("QVariantMap", result="QVariantMap")
     def statusLine(self, agent):
         return status_line(self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts))
@@ -639,6 +675,7 @@ class ControllerActions(QObject):
     @Slot()
     def poll(self):
         channels = self._channels()
+        self._note_frame(channels)
         values = [float(v) for v in channels] if channels is not None else []
         self._fresh_at = self._clock() if channels is not None else None
         self._live = (values, self._fresh_at) if channels is not None and self._via == "script" else None

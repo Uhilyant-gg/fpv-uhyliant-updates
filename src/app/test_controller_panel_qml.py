@@ -62,10 +62,10 @@ def text(name):
 
 assert runtime.active, "panel must start polling when shown"
 assert text("controllerStatusLine").startswith("✗ Пульт не видно"), "no channels read yet"
-assert not find("controllerWizardRow").property("visible"), "no radio: no stick setup"
+assert not find("configureController").property("visible"), "no radio: no stick setup"
 actions.poll(); app.processEvents()
 line = text("controllerStatusLine")
-assert line.startswith("⚠ Пульт: як джойстик · 4 канали") and "поставте наш скрипт" in line, line
+assert line.startswith("⚠ Пульт EdgeTX Radio · видно лише 4 канали") and "поставте наш скрипт" in line, line
 assert "EdgeTX Radio" in text("controllerSummary")
 assert "Налаштуйте" in text("controllerSummary")
 assert find("controllerInstructions").property("visible"), "no script yet: the way to it is offered"
@@ -74,7 +74,7 @@ panel.instructionsRequested.connect(lambda: asked.append(1))
 find("controllerInstructions").clicked.emit()
 assert asked == [1]
 assert panel.findChild(QObject, "configureController").property("visible")
-assert text("swapChannel") == "не призначено"
+assert text("swapChannel") == "—"
 find("assignSwap").clicked.emit()
 app.processEvents()
 assert text("swapChannel") == "Перемкніть тумблер, яким міняти потоки…"
@@ -82,11 +82,11 @@ for value in (1000, 1000, 2000, 2000, 2000, 2000):
     radio.frame = [1500, 1500, value, 1500]
     actions.poll()
 app.processEvents()
-assert text("swapChannel") == "канал 3" and text("swapMessage") == "Потоки міняє канал 3"
+assert text("swapChannel") == "К3" and text("swapMessage") == "Потоки міняє канал 3"
 actions.setWatching(True); actions.poll(); app.processEvents()
 assert actions.channels == [1500, 1500, 2000, 1500], actions.channels
 assert actions.channelRoles[2] == "Поміняти потоки місцями"
-assert text("controllerActionChannel_ircut") == "не призначено"
+assert text("controllerActionChannel_ircut") == "—"
 find("controllerAssign_ircut").clicked.emit()
 app.processEvents()
 assert text("controllerActionChannel_ircut") == "Перемкніть тумблер…"
@@ -95,7 +95,7 @@ radio.frame = [1500, 1500, 1000, 1500]
 # «Керування дроном»: no switch (owner 2026-12-10); its state, the failsafe in one row.
 agent.changed.emit(); app.processEvents()  # the agent tells its state twice a second
 assert find("agentSwitch") is None and find("agentConfirm") is None and find("agentHoldReset") is None
-assert text("agentState") == "Керування пультом: пульт як джойстик: керувати дроном можна лише через наш скрипт (усі канали)", text("agentState")
+assert text("agentState") == "пульт як джойстик: керувати дроном можна лише через наш скрипт (усі канали)", text("agentState")
 assert find("agentDetails").property("visible"), "the failsafe is always in sight"
 assert find("agentFailsafe_stop").property("checked") and text("agentFailsafe_stop") == "Без сигналу (рекомендовано)"
 assert not find("agentHoldField").property("visible"), "seconds only with «Тримати»"
@@ -188,14 +188,17 @@ def text(name):
     return find(name).property("text")
 
 actions.poll(); app.processEvents()
-assert not find("controllerWizardRow").property("visible"), "no stick setup through our script"
-assert "ще не сказав" in text("controllerFcSwitches"), "FC setup unknown: the old warning stays"
+assert not find("configureController").property("visible"), "no stick setup through our script"
+assert "ще не сказав" in panel.property("fcText"), "FC setup unknown: the old warning stays"
+assert find("controllerInstructions").property("visible"), "the way to the script is always at the bottom"
+assert find("controllerBottomRow").property("visible")
+assert find("controllerChannelCount").property("value") == "16"
 # Two actions on K7 (an old file): said, with a fix.
 assert find("controllerConflict_6").property("visible")
 assert text("controllerActionPos_rec") == "вгору · пише" and text("controllerActionPos_zoom") == "1,0×"
 # «Захват цілі» on one three-position switch: its row, its live position (the radio is at 1500 = the middle).
 assert find("controllerAction_target") is not None
-assert text("controllerActionChannel_target") == "канал 10", text("controllerActionChannel_target")
+assert text("controllerActionChannel_target") == "К10", text("controllerActionChannel_target")
 assert text("controllerActionPos_target") == "посередині · захват", text("controllerActionPos_target")
 actions.learn("target"); app.processEvents()
 assert text("controllerActionChannel_target") == "Натисніть/перемкніть тумблер захвату…"
@@ -204,21 +207,45 @@ actions.cancelLearning(); app.processEvents()
 actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "arm", "block": True},
                                         {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True}]})
 actions.poll(); app.processEvents()
-assert text("controllerFcSwitches") == "Польотник: К5 = ARM · К6 = ANGLE, HORIZON — ці тумблери станція не бере."
-assert text("swapChannel") == "не призначено" and "ARM польотника" in text("swapMessage")
-assert text("controllerStatusLine").startswith("⚠ Пульт: наш скрипт · 16 каналів — керування дроном: польотник не знайдено"), text("controllerStatusLine")
+assert panel.property("fcText") == "Польотник: К5 = ARM · К6 = ANGLE, HORIZON — ці тумблери станція не бере."
+assert text("swapChannel") == "—" and "ARM польотника" in text("swapMessage")
+assert text("controllerStatusLine").startswith("⚠ Пульт · керування дроном: польотник не знайдено"), text("controllerStatusLine")
 agent._state_look(); app.processEvents()
-assert text("agentState") == "Керування пультом: польотник не знайдено на порту камери", text("agentState")
+assert text("agentState") == "польотник не знайдено на порту камери", text("agentState")
 if os.environ.get("PULT_SHOT"):
     from PySide6.QtQuick import QQuickWindow
-    shot = QQuickWindow(); shot.resize(760, 1500); shot.setColor("#121a23")
-    panel.setProperty("parent", shot.contentItem()); panel.setProperty("width", 760); panel.setProperty("height", 1500)
+    shot = QQuickWindow(); shot.resize(640, 1000); shot.setColor("#121a23")
+    panel.setProperty("parent", shot.contentItem()); panel.setProperty("width", 640); panel.setProperty("height", 1000)
     shot.show()
     for _ in range(20): app.processEvents()
     shot.grabWindow().save(os.environ["PULT_SHOT"])
+# The settings and the flight screen show the same window: one width (the side windows'), the same content.
+def content_of(inst):
+    def walk(item, out):
+        name = item.objectName()
+        if name in ("controllerContent", "controllerStatusLine", "controllerTable", "controllerBottomRow"):
+            out[name] = item
+        for child in item.childItems():
+            walk(child, out)
+        return out
+    return walk(inst, {})
+
+hub = component.create()
+hub.setProperty("inHub", True); hub.setProperty("width", 1000); hub.setProperty("height", 900)
+hub.setProperty("parent", None)
+side = component.create()
+side.setProperty("width", 608); side.setProperty("height", 900)
+app.processEvents()
+a, b = content_of(hub), content_of(side)
+assert a["controllerContent"].property("width") == b["controllerContent"].property("width") == 608
+assert a["controllerStatusLine"].property("text") == b["controllerStatusLine"].property("text")
+assert len(a["controllerTable"].childItems()) == len(b["controllerTable"].childItems())
+assert a["controllerBottomRow"].property("visible") == b["controllerBottomRow"].property("visible")
+hub.deleteLater(); side.deleteLater()
 find("controllerFixConflict_6").clicked.emit(); app.processEvents()
 assert find("controllerConflict_6") is None or not find("controllerConflict_6").property("visible")
 assert "один тумблер" not in text("controllerStatusLine")
+
 print("ok")
 """
 
