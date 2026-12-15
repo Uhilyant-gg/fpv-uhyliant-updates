@@ -249,7 +249,9 @@ Item {
       visible: !check.setup
       text: "Перед польотом: що перевірити ›"
       flat: true; font.pixelSize: 14
-      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter }
+      // Never wider than the card: on Windows fonts the line is wider than in the narrow window (2.1.26 release run).
+      Layout.fillWidth: true; Layout.minimumWidth: 0
+      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter; wrapMode: Text.Wrap }
       onClicked: root.openPreflight()
      }
      Button {
