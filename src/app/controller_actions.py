@@ -41,6 +41,7 @@ SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this of
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 # «Призначити» listens until a switch moves or the pilot presses «Скасувати» (owner 2026-12-15 on the drone: 10 s were
 # too short when someone else holds the radio; maximum automation).
+UP_HOLD_S = 1.0  # «Захват цілі»: the switch rests this long at one end after «поставте ВГОРУ» = that end is «up»
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
 
 ACTIONS = (
@@ -174,8 +175,8 @@ def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts
 
 
 def position(value: float, low: float, high: float) -> int:
-    """0, 1 or 2 along the switch's learned travel."""
-    if high <= low:
+    """0, 1 or 2 along the switch's learned travel (high < low: a reversed switch, its «up» is the low value)."""
+    if high == low:
         return 0
     return max(0, min(2, round((value - low) / (high - low) * 2)))
 
@@ -187,6 +188,9 @@ def switch_travel(key: str, low: float, high: float) -> tuple[float, float]:
     low, high = float(low), float(high)
     if key in AXES:
         return low, high
+    if low > high:  # a switch learnt reversed (its «up» is the radio's low end): the same travel, still reversed
+        a, b = switch_travel(key, high, low)
+        return b, a
     if all(900 <= v <= 2100 for v in (low, high)):
         centre = 1500.0
     elif all(-1.0 <= v <= 1.0 for v in (low, high)):
@@ -334,6 +338,8 @@ class ControllerActions(QObject):
     def _text(self, key):
         if self._learning is not None and self._learning["key"] == key:
             if key == "target":
+                if self._learning.get("channel") is not None:
+                    return "Тепер поставте тумблер захвату ВГОРУ й залиште…"
                 return "Натисніть/перемкніть тумблер захвату…"
             return "Покрутіть крутилку до упору туди й назад…" if key in AXES else "Перемкніть тумблер…"
         entry = self._config.get(key)
@@ -722,6 +728,9 @@ class ControllerActions(QObject):
         learn["lows"] = [min(a, b) for a, b in zip(learn["lows"], values)]
         learn["highs"] = [max(a, b) for a, b in zip(learn["highs"], values)]
         learn["samples"] += 1
+        if learn.get("channel") is not None:
+            self._learn_up(learn, values)
+            return
         channel = pick_moved_channel(learn["lows"], learn["highs"])
         if channel is None or learn["samples"] < 4:
             return
@@ -740,12 +749,52 @@ class ControllerActions(QObject):
                 f"Канал {channel + 1} — {fc['name']} польотника. Таким тумблером станція нічого не перемикає "
                 "(разом з дією ви б армили дрон чи міняли режим): оберіть інший."
             )
-        elif other:
+        elif key == "target":
+            # Which end is «up» on THIS radio (owner 2026-12-15: «працює навпаки» — a reversed channel): the pilot puts
+            # the switch up once and the station takes that end; no manual reverse.
+            learn["channel"], learn["rest"] = channel, None
+            self._learning = learn
+            self._sync_timer()
+        else:
             low, high = switch_travel(key, learn["lows"][channel], learn["highs"][channel])
+            self._finish(key, channel, low, high, other, fc)
+            return
+        self.changed.emit()
+        self.channelsChanged.emit()
+
+    def _learn_up(self, learn, values):
+        """The capture switch's channel is known: it has to rest UP_HOLD_S at one end; that end is «up»."""
+        channel = learn["channel"]
+        if channel >= len(values):
+            return
+        low, high = switch_travel(learn["key"], learn["lows"][channel], learn["highs"][channel])
+        value, half = values[channel], (high - low) / 2
+        at_end = half > 0 and abs(value - (low + half)) >= 0.6 * half
+        rest = learn.get("rest")
+        if not at_end or rest is None or abs(value - rest[0]) > 0.05 * half:
+            learn["rest"] = (value, self._clock()) if at_end else None
+            return
+        if self._clock() - rest[1] < UP_HOLD_S:
+            return
+        self._learning = None
+        self._sync_timer()
+        if value < low + half:
+            low, high = high, low  # this radio's «up» is its low value
+        other = next(
+            (
+                a["key"]
+                for a in ACTIONS
+                if a["key"] != "target" and self._config.get(a["key"], {}).get("channel") == channel
+            ),
+            None,
+        )
+        self._finish("target", channel, low, high, other, (self._fc or {}).get(channel))
+
+    def _finish(self, key, channel, low, high, other, fc):
+        if other:
             self._offer = {"key": key, "channel": channel, "low": low, "high": high, "other": other}
             self._message = f"Канал {channel + 1} уже керує «{NAMES[other]}»."
         else:
-            low, high = switch_travel(key, learn["lows"][channel], learn["highs"][channel])
             self._config[key] = {"channel": channel, "low": low, "high": high}
             self._save()
             self._last.pop(key, None)
