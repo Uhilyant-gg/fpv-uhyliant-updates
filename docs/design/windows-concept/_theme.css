@@ -1,0 +1,14 @@
+/* Station dark theme mapping for the approved window mockups (owner approved 2026-12-15).
+   Map these to the station QML theme tokens; colours must match. */
+:root{
+  --surface-2:#1b2027; --bg-neutral:#252b34;
+  --text-primary:#e8ecf1; --text-secondary:#9aa4b2; --text-muted:#6b7482;
+  --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.18);
+  --bg-success:rgba(46,180,110,.16); --text-success:#5fd39a; --fill-success:#2eb46e;
+  --bg-warning:rgba(240,180,40,.18); --text-warning:#f2c14e; --fill-warning:#f0b428;
+  --bg-danger:rgba(230,70,70,.18); --text-danger:#ff7a7a; --fill-danger:#e64646;
+  --bg-accent:rgba(60,140,240,.18); --text-accent:#7db4ff; --border-accent:rgba(60,140,240,.5); --fill-accent:#3c8cf0;
+}
+body{background:#11151a;color:var(--text-primary);font-family:"Segoe UI",sans-serif;margin:24px}
+button{background:transparent;color:var(--text-primary);border:0.5px solid var(--border-strong);border-radius:8px;cursor:pointer}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}

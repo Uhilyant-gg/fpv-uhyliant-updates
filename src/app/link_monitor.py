@@ -60,6 +60,7 @@ class LinkMonitor(QObject):
         self._last_retry = None
         self._history = []
         self._count = 0
+        self._frames_total = 0  # frames of this video since it was opened («Зв’язок» → «Кадрів отримано»)
         self._bucket_start = None
         self._size = ""
         self._snapshot = None  # QImage of a recent frame
@@ -96,6 +97,11 @@ class LinkMonitor(QObject):
     @Property(int, notify=changed)
     def lostSeconds(self):
         return int(self._clock() - self._lost_since) if self._lost_since is not None else 0
+
+    @Property(int, notify=changed)
+    def framesReceived(self):
+        """Frames shown since this video was opened (counted per frame, told once a second with the fps)."""
+        return self._frames_total
 
     @Property(bool, notify=changed)
     def justRestored(self):
@@ -223,6 +229,7 @@ class LinkMonitor(QObject):
         self._last_retry = None
         self._history = []
         self._count = 0
+        self._frames_total = 0
         self._bucket_start = self._clock() if active else None
         self._snapshot, self._snapshot_at, self._snapshot_url = None, None, ""
         self._photo_at, self._photo_asked = None, None
@@ -244,6 +251,7 @@ class LinkMonitor(QObject):
         self._last_frame = self._clock()
         self._seen_frame = True
         self._count += 1
+        self._frames_total += 1
         if frame is not None:
             self._keep_snapshot(frame)
         try:

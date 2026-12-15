@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="uk"><head><meta charset="utf-8"><title>Вікно Starlink — повний вигляд (затверджено 2026-12-15)</title>
+<link rel="stylesheet" href="_theme.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+</head><body>
+<style>
+.w{background:var(--surface-2);border:0.5px solid var(--border);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px;max-width:640px}
+.hd{display:flex;align-items:center;gap:8px}.hd i{font-size:18px;color:var(--text-secondary)}.hd b{font-weight:500;font-size:15px;flex:1}.hd .u{font-size:11px;color:var(--text-secondary)}
+.v{border-radius:10px;padding:8px 11px;background:var(--bg-success);color:var(--text-success)}.v .t{font-weight:500;font-size:14px}.v .s{font-size:12px;margin-top:2px}
+.m{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.m div{background:var(--bg-neutral);border-radius:8px;padding:5px 7px}.m small{display:block;font-size:11px;color:var(--text-secondary)}.m span{font-weight:500;font-size:14px}.m em{font-style:normal;font-size:11px;margin-left:3px;color:var(--text-secondary)}
+.ch{border:0.5px solid var(--border);border-radius:10px;padding:8px 10px}.ch .top{display:flex;align-items:baseline;gap:6px}.ch .top b{font-weight:500;flex:1}.ch .top .now{font-weight:500;font-size:14px}.ch .top small{color:var(--text-secondary);font-size:11px}.ch .ft{display:flex;justify-content:space-between;font-size:11px;color:var(--text-secondary);margin-top:4px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}
+.card{border:0.5px solid var(--border);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:4px}
+.ct{font-weight:500;font-size:12px;display:flex;align-items:center;gap:6px}.ct i{font-size:15px;color:var(--text-secondary)}.ct .st{margin-left:auto;font-weight:400;font-size:11px;color:var(--text-success)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:11px}.kv span:nth-child(odd){color:var(--text-secondary)}.kv span:nth-child(even){text-align:right}
+.btns{display:flex;gap:6px;flex-wrap:wrap}.btns button{font-size:11px;padding:4px 10px}
+.ev{display:flex;gap:6px;font-size:11px;color:var(--text-secondary)}.ev b{font-weight:500;color:var(--text-primary);min-width:36px}
+.lg{display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--text-secondary)}.d{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:3px}
+</style>
+<div class="w">
+<div class="hd"><i class="ti ti-satellite"></i><b>Starlink</b><span class="u">антена на дроні · Mini</span><i class="ti ti-x"></i></div>
+<div class="v"><div class="t">Антена на зв'язку · летіти можна</div><div class="s">Небо чисте · кут до носа 35° · самоперевірка пройдена</div></div>
+<div class="m"><div><small>Якість</small><span>100</span><em>%</em></div><div><small>Затримка антени</small><span>26</span><em>мс</em></div><div><small>Втрати</small><span>0,1</span><em>%</em></div><div><small>Обриви</small><span>0</span><em>за політ</em></div><div><small>Вниз</small><span>48</span><em>Мбіт/с</em></div><div><small>Вгору</small><span>9</span><em>Мбіт/с</em></div><div><small>Температура</small><span>38</span><em>°C</em></div><div><small>Живлення</small><span>32</span><em>Вт</em></div></div>
+<div class="grid2"><div class="ch" data-c="sq"></div><div class="ch" data-c="lat"></div><div class="ch" data-c="bw"></div><div class="ch" data-c="pw"></div></div>
+<div class="grid2">
+<div class="card"><div class="ct"><i class="ti ti-radar"></i>Мапа неба<span class="st">небо чисте</span></div>
+<div style="display:flex;gap:10px;align-items:center"><svg width="120" height="120" viewBox="0 0 120 120"><circle cx="60" cy="60" r="55" fill="var(--bg-neutral)" stroke="var(--border-strong)"/><circle cx="60" cy="60" r="36" fill="none" stroke="var(--border)"/><circle cx="60" cy="60" r="18" fill="none" stroke="var(--border)"/><path d="M60 60 L60 10 A50 50 0 1 1 20 30 Z" fill="var(--fill-success)" opacity=".4"/><circle cx="88" cy="92" r="3" fill="var(--fill-warning)"/><circle cx="94" cy="86" r="3" fill="var(--fill-danger)"/><line x1="60" y1="60" x2="95" y2="25" stroke="var(--fill-warning)" stroke-dasharray="3 3"/><circle cx="60" cy="60" r="4" fill="var(--fill-accent)"/><text x="54" y="9" font-size="9" fill="var(--text-muted)">ніс</text><text x="2" y="63" font-size="9" fill="var(--text-muted)">ліво</text><text x="100" y="63" font-size="9" fill="var(--text-muted)">право</text></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:4px"><div class="kv"><span>Заповнено</span><span>82 %</span><span>Закрито за останній час</span><span>2 %</span><span>Перешкода зараз</span><span>немає</span><span>Кут до носа</span><span>35° · вручну</span></div><div class="btns"><button>− 35° +</button><button>Визначати автоматично</button><button>Скинути мапу</button></div></div></div>
+<div class="lg"><span><span class="d" style="background:var(--fill-success)"></span>чисте</span><span><span class="d" style="background:var(--fill-warning)"></span>слабше</span><span><span class="d" style="background:var(--fill-danger)"></span>закрито</span><span><span class="d" style="background:var(--text-muted)"></span>ще не дивилась</span></div></div>
+<div class="card"><div class="ct"><i class="ti ti-compass"></i>Положення антени</div><div class="kv"><span>Азимут</span><span>300°</span><span>Кут над горизонтом</span><span>82°</span><span>Нахил</span><span>8°</span><span>Тангаж / крен</span><span>3° / −2°</span><span>Курс дрона</span><span>265° · з антени</span></div>
+<div class="ct" style="margin-top:4px"><i class="ti ti-map-pin"></i>Позиція<span class="st">є</span></div><div class="kv"><span>Координати</span><span>50.4501, 30.5234</span><span>Висота</span><span>182 м</span><span>Точність</span><span>±5 м</span><span>Супутники GPS</span><span>14</span><span>Впевненість</span><span>висока</span></div></div>
+<div class="card"><div class="ct"><i class="ti ti-heartbeat"></i>Стан<span class="st">усе гаразд</span></div><div class="kv"><span>Самоперевірка</span><span>пройдена</span><span>Сигнал</span><span>добрий</span><span>Перегрів</span><span>ні</span><span>Обмеження швидкості</span><span>ні</span><span>Час роботи</span><span>2 год 14 хв</span><span>Перезапусків усього</span><span>3</span><span>Останній обрив</span><span>вчора 18:20 · 4 с</span></div></div>
+<div class="card"><div class="ct"><i class="ti ti-bolt"></i>Енергія і налаштування</div><div class="kv"><span>Енергозбереження</span><span>вимкнено</span><span>Вимкнення без живлення</span><span>ні</span><span>Вимкнення без супутників</span><span>ні</span><span>Танення снігу</span><span>авто</span><span>Година оновлення ПЗ</span><span>04:00</span></div></div>
+<div class="card"><div class="ct"><i class="ti ti-route"></i>Маршрут інтернету</div><div class="kv"><span>Антена → супутник</span><span>~8 мс</span><span>Супутник → станція Starlink</span><span>~10 мс</span><span>→ інтернет</span><span>~8 мс</span><span>Публічна адреса</span><span>CGNAT · через тунель</span></div></div>
+<div class="card"><div class="ct"><i class="ti ti-settings"></i>Керування антеною</div><div class="kv"><span>Команди йдуть на</span><span>антену на дроні</span><span>Дрон</span><span>на землі · можна</span></div><div class="btns"><button>Перезавантажити</button><button>Тест швидкості (≈30 с)</button><button>Нахил для польоту</button><button>Сон вимк.</button></div><div style="font-size:11px;color:var(--text-secondary)">У повітрі перезавантаження заблоковано</div></div>
+</div>
+<div class="ct"><i class="ti ti-list"></i>Події</div>
+<div class="ev"><b>12:40</b>якість 100 % · обривів немає</div><div class="ev"><b>11:58</b>антена на зв'язку · шукала супутник 40 с</div><div class="ev"><b>11:57</b>увімкнулась</div>
+<div class="ct"><i class="ti ti-chevron-down"></i>Для діагностики</div>
+<div class="kv" style="background:var(--bg-neutral);border-radius:10px;padding:8px 10px"><span>Модель / апаратна версія</span><span>Starlink Mini · mini1_prod2</span><span>Версія ПЗ</span><span>2026.12.03.mr48211</span><span>Оновлення</span><span>немає · наступна перевірка 04:00</span><span>ID антени</span><span>ut01…a9f3</span><span>Підключено до роутера</span><span>192.168.100.1 · Ethernet</span><span>Антена біля ПК</span><span>немає</span></div>
+<div class="btns"><button>Скопіювати звіт</button></div>
+</div>
+<script src="_chart.js"></script>
+<script>
+drawCharts({sq:{t:'Якість',u:'%',d:wave(30,98,2,3).map(function(v){return Math.min(100,v)}),th:80,lo:0,hi:100,inv:1},
+lat:{t:'Затримка антени',u:'мс',d:wave(30,26,4,1),th:60,lo:0},
+bw:{t:'Швидкість вниз',u:'Мбіт/с',d:wave(30,48,8,4),th:5,lo:0,inv:1},
+pw:{t:'Живлення',u:'Вт',d:wave(30,32,3,2),th:45,lo:0}});
+</script>
+</body></html>

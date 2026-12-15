@@ -12,7 +12,7 @@ What already existed, now started by the station and named in the window:
 - This PC changed network (wireguard_hub.networkChanged → connections_runtime re-points the camera; camera_follow
   finds a camera at a new address): only said, the work was already automatic.
 
-Never: switching the connection type (the pilot chooses it), touching the router for «Втрачено». Each fix and each
+Never: switching the connection type (that is «Авто» in connections_runtime / link_auto), touching the router for «Втрачено». Each fix and each
 attempt is a recorder event (flight_recorder: «autofix-…»).
 """
 
