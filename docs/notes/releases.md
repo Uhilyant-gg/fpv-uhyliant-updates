@@ -1,0 +1,199 @@
+# Releases (newest first) and per-release state
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- PREVIOUS STATE (2026-12-11, late): RELEASED 2.1.19 (run 48858593893; PR #590). Checked by Claude on the owner's drone over
+  Starlink (one router) with 2.1.18: video at once after a camera power-on, 5 min home screen without a reboot, 5× start/exit,
+  3 min 29–31 fps 0 % loss. 2.1.19 fixes: camera_agent reads answers via QSocketNotifier (the 20-ms timer phase was added to
+  the ping: 12–21 ms shown vs 1 ms real); camera_guard remembers the last flown camera on disk (camera-guard.json) so a
+  restarted/updated station tells it «station here» at once (uhguard rebooted it 80 s after the 2.1.18 update). Owner's
+  page «Тести 2.1.19» (see the artifact list). NEXT 2.1.20. Firmware TODO from 2.1.18 still open.
+- PREVIOUS STATE (2026-12-11, 19:55): RELEASED 2.1.18 (run 48840264708; «Тести 2.1.18»
+  https://claude.ai/artifact/HoYDwyrp1G2npptGQHV92W, carries all of 2.1.17's page; PR #588). Owner: STARLINK = TOP PRIORITY
+  now. Found on the owner's drone (PC and drone on ONE Starlink router, 192.168.1.x, no CGNAT issue): (1) rtp_relay took
+  the local port the video player needed → «Не вдалося підключитися до пристрою», minutes of «чекаю повного кадру»;
+  now it never takes the player's port; (2) camera_guard wrote /tmp/uh_station only for activeId, so on the home screen
+  Uhiles' uhguard (REBOOT_S 180) rebooted the camera 3 min after «Вийти»; now the last flown camera is told too.
+  FIRMWARE TODO: uhguard 180 s vs the station's 15 min (make 15 min), and treat the station agent's requests as presence.
+  Measured after the fix: 28–30 fps, 0 % loss, ping 1.3 ms. NEXT 2.1.19.
+- PREVIOUS STATE (2026-12-11, evening): RELEASED 2.1.17 (run 48824103470; «Тести 2.1.17»
+  https://claude.ai/artifact/B8NTn7sDPTv2TgJnmUtpVp, carries every unchecked item of 2.1.16 and earlier; PRs #576–#586):
+  reader station «Лише перегляд» (#581); no radio = grey «Керування пультом» (#580); exact ping clock (Windows 15.6 ms
+  tick made LAN ping jump 1↔16 ms and the agent switch LAN/WireGuard), the flight bar shows the network ping to the camera
+  (green <100 / amber <200 / red), the screen-delay estimate only in «Зв’язок», small latency tooltip (#582); ONE tile
+  «Захват цілі» with the zone settings + «Показувати зону при захваті» + frame colour, size slider only, no «Як із заводу»,
+  capture next to the reticle fixed (#585); presets «Скинути» with a question, IR-cut «Клацнути» removed (#584); handover
+  test crash cause fixed (#578: os._exit with live QML on PySide6 6.8.3); code cleanup 6/7/8 done (#576/#577/#579/#583).
+  Owner: «Чіткість відео» stays in the camera ⚙. Still waiting for the owner's results of any «Тести» page. NEXT 2.1.18.
+  Left from cleanup: Main.qml `dvrRuntime.onStatusChanged` listens for a signal nobody sends (owner to decide).
+- PREVIOUS STATE (2026-12-11): RELEASED 2.1.16 (run 48777680799; «Тести 2.1.16» https://claude.ai/artifact/K27kr72qYd6THJUMLk44zh,
+  carries every unchecked item of 2.1.15/2.1.14; PRs #548–#574): reopened station with the drone armed → its flight
+  screen opens by itself, the drone stays in failsafe (0 control frames) until that screen shows (owner «А» + «failsafe
+  до польотного екрана»); group control handover (one pilot, «Передати», takeover after 10 s silence counted by the
+  camera; owner «А»); the camera calls the station after an outage (agent protocol still 5; the Uhiles image's own
+  /usr/bin/uhagent should be updated in the next firmware); agent resume after a station restart (#563); chaos e2e
+  (CI job virtual-camera-chaos, 11 scenarios) + recovery times in «Підсумок польоту» (shown after EVERY flight, owner «Б»);
+  OSD styles Кутки/HUD/Кільця/Класичний (only the station's OSD, never what the FC draws); Ukrainian station OSD;
+  target lock = LEFT click, fixed 1 m@40 m box, «Захват цілі» tile + ⚙; latency graph; GPS grey without module/fix;
+  corner windows flush. Owner decisions: NO station watchdog/auto-restart (PR #566 closed); the map window does NOT
+  close by an outside click/Esc (by design, «так і залиш»); StabX «тримає точку» OSD status when the ArduPilot drone
+  arrives. FIXED (NOT released): test_control_handover_qml's 0xC0000005 after «ok» = the test's own os._exit with
+  the QML engine alive after find() had PySide wrap QML's popup items; PySide6 6.8.3 (the pinned one; local 6.12 never
+  crashed) crashes in the libraries' exit teardown. #573's TerminateProcess never ran (ctypes passed the -1 pseudo-handle
+  as a 32-bit int). The test now deletes window + engine first like main.py; #574's tolerance gone; QML tests ending in
+  os._exit run on windows-latest in verify.yml. The station's own exit (main.py deletes QML first) ends 0 on 6.8.3.
+  Local repro: a Python 3.11 venv with PySide6==6.8.3. Read-only status for non-pilot stations: DONE (see «ONE PILOT IN
+  A GROUP»; NOT released, goes with 2.1.17). NEXT VERSION 2.1.17.
+- PREVIOUS STATE (2026-12-10, late evening; newest first, older lines below may say «NOT released» for work that is now
+  in 2.1.14/2.1.15): RELEASED 2.1.14 (run 48633122086; «Тести 2.1.14» https://claude.ai/artifact/MaY9bwYY94CfhaakTLq58o)
+  and 2.1.15 (run 48649212907, PRs #538–#547: camera ⚙ numbers/buttons; server + account windows with the outside port
+  check via Cloudflare TURN + UPnP/PCP/NAT-PMP; map ⚙ layers/dimming/full trail/no Esri placeholders; flight top/side
+  bars + clean screen + keys; GPS «А+Б+Starlink»; grey haze at 0 % loss fixed (decoder is_corrupt → key frame); OSD on
+  a grid; simpler OSD warnings; every window closes by an outside click/Esc; «Пульт» without the IP-control switch).
+  NEXT VERSION: 2.1.16. Open PRs: only old draft #219 (cloud accounts WIP, leave it). WAITING FOR THE OWNER: results of
+  «Тести 2.1.15» (none yet for 2.1.13/2.1.14 either); a bench run on the powered drone without props (Claude runs it
+  with PC access, the owner only powers the drone); later a Starlink check with his dish (incl. whether the dish gives
+  get_location); his Cloudflare TURN key for the outside port check (tools/meet_worker/README_UA.md: wrangler secret
+  put TURN_KEY_ID / TURN_KEY_API_TOKEN, wrangler deploy — he types the keys himself); whether the dark picture was a
+  stuck IR-cut filter (camera AE at max, the filter clicked 5×; told to press «День» in camera ⚙ and look at the lens).
+  DEFERRED by the owner («повернемося пізніше»): camera firmware ideas — faster boot, thermal protection, camera black
+  box, lower latency, A/B, signed firmware, key wipe, IP failsafe on the camera.
+- RELEASED 2026-12-10 (test channel; NOT verified on hardware): 2.1.3 (Uhiles v0.2.12), 2.1.4 (v0.2.13: «Ніч» ч/б,
+  WireGuard video fix, «Тримати» in seconds, stream ⚙ «Камера» block), 2.1.5 (v0.2.14, PR #500, firmware #38: FC auto-scan
+  S00uhfc #497, ms_uart hang fix, sensor full rate + real fps #499, zone on the camera #498, «Чіткість» in the dark #495,
+  WireGuard e2e #493). Items below marked «NOT released» from these PRs are in those releases. Check list «Тести 2.1.5»:
+  https://claude.ai/artifact/SRcG65UtwiSWLtkXpdrMMo (carries 2.1.4's). The test session «Тести 2.1.2 на дроні власника»
+  (branch claude/sad-davinci-94966d, reports ЗВІТ_ТЕСТИ_*.md) waits for the owner's «увімкнув» to update and run it.
+  SOUND DTX (owner 2026-12-10: «вимикається сам і вмикається сам, якщо є звук»; NOT verified on hardware): firmware
+  PR fpv-uhyliant-firmware#39 (OPUS_SET_DTX 4016 + Waybeam skips ≤2-byte frames, RTP time moves on, seq unbroken) →
+  image v0.2.15 (to pin): silence ≈1.6 kbit/s with headers instead of 19–43, sound back from its first 20 ms. Station
+  needed no change (pauses ≤0.4 s < PLAYING_S, no seq gap; DVR/broadcast fill silence); test_camera_audio real-DTX test,
+  virtual camera clip beeps 2 s + empty input 4 s with DTX, e2e 10c+ (silence < 3 kbit/s, back < 1 s). Changelog line
+  (with the pin): «Звук камери без мікрофона чи в тиші майже не займає канал (≈2 кбіт/с замість 19–43): прошивка
+  Uhiles 0.2.15 сама вимикає передачу тиші й одразу вмикає, щойно є звук.»
+  2.1.6 (station only): the encoder bridge is single-flight on the camera (503 «busy» to an overlap), so
+  camera_agent queues encoder requests (one in flight per camera, «busy» re-sent ≤5× 150 ms apart, a newer queued one
+  with the same path + keys replaces the older): the «Зона» tile's target + «enabled=1» at once never came on before.
+- Release history 2.0.34…2.0.47 (what each release contained, the owner's test results) is in
+  `docs/archive/RELEASE_HISTORY.md`; read it only when a question needs it. Still open from there: the map
+  arrow vs trail mismatch in the simulation (2.0.45, not reproduced; maybe ask the owner for a screen
+  recording); unchecked items of earlier check lists carry over into each new «Тести» page.
+- 2.0.65 (2026-12-08): released to the test channel on the owner's «при можливості випускай збірку» (PRs #416–#425):
+  our firmware named «Uhiles», v0.2.6 pinned (fw#14 uhwg finds the PC in seconds after its network changed, fw#15
+  IPv6 as a kernel module + Waybeam video over IPv6); our camera pushes video to the connection type the pilot chose
+  (LAN / WireGuard / IPv6, no automatic switching; e2e: type change 1.3–1.5 s, PC network change 3.3 s); uh-meet on
+  a SQLite Durable Object (owner deployed it with wrangler from his main Cloudflare account; a second account on
+  another e-mail exists, wrangler had logged into it first); FC OSD font/colour/outline/opacity; windows and settings
+  remembered across sessions; «Зона» steady while hovering; «Втрачено» in «Підсумок польоту»; preset name on the
+  stream row; «Мапа». NOT verified on hardware: all of it (IPv6 module + wireguard.ko symbols, router/Starlink IPv6
+  firewall for incoming UDP/SSH to the camera, ≤10 s on the real drone).
+- 2.0.64 (2026-12-08): released to the test channel (PRs #392–#414, run 47983026224 green; check list page «Тести
+  2.0.64»: https://claude.ai/artifact/F4omBje37ogSXN7oJAzyLG — only what the owner alone sees: OSD, zone corners,
+  flicker; Claude checks the rest on the owner's drone): firmware v0.2.4 pinned (uh-meet rendezvous; v0.2.3 intra refresh instead
+  of a full frame every second, 50 Hz anti-flicker), agent answers read without control (presets/«Авто» apply again),
+  FC data through the agent (protocol v5, no SSH `cat`), 12S voltage, FC OSD full frame + 3 modes, «Зона» tracks the
+  ground point + corner brackets, main video «На весь екран»/«Вписати/Заповнити», windows never overlap (free placement
+  kept), map points removed by right click, static-IP chip no longer blinks. Claude tests it on the owner's drone.
+- 2.0.63 (2026-12-07): released to the test channel on the owner's «працюй автономно» (PRs #379–#390; firmware v0.2.1
+  pinned: pstore last-boot log + watchdog): FC parsing off the GUI thread + per-value signals (#387), memory leak of
+  queued video frames fixed (#383), safe multi-baud FC search (#386: ttyS0 never, streaming ports only listened to,
+  every speed change logged on the camera first), FC OSD symbols/horizon/blink/HD (#389), «Обладнання» rows for our
+  firmware (#381), «Камера зникла» black box (#382), «Є нова прошивка · Оновити» (#385, flight blocked until updated,
+  update without -n). The owner told Claude to update his station, test it and fix bugs autonomously.
+- 2.0.62 (2026-12-07): released to the test channel (PRs #373–#377): reminder button «Задати пароль»; «Додавання
+  камери» asks the camera's password when none known works (option «Б»: typed one only to log in, kept as
+  camera/<id> login, then replaced by the station's/owner's; «Не знаю пароль» = reset/adapter advice); our firmware:
+  key-only SSH (no password tries, refused login not retried for 15 s), agent started from /usr/bin/uhagent
+  (status only), no LAN calls to port 80, no ZeroTier warning; Betaflight found by itself (ttyS3 115200 on the
+  owner's drone; never switches speed on a port that answered). Real camera 2026-12-07 (owner's drone, v0.2.0
+  at 192.168.0.9): web UI is 127.0.0.1 only (by design); camera hung once at 15:46 during a UART probe at 57600
+  or a Waybeam live/set outgoing switch (cause unknown); video stutter = 1 Hz key frames of ~1.7 KB with
+  qpDelta -12 (session ours-video-stutter, test of qp_delta 0 waits for the owner). NOT verified on the camera.
+- 2.0.60 (2026-12-07): RELEASED to the test channel (run 47780653494 green; check list page «Тести 2.0.60»:
+  https://claude.ai/artifact/1Q9bRCJDhuYV8yWvrHM3mn, carries every item of 2.0.59). #363: the real SSC30KQ refused our
+  v0.2.0 over the network: U-Boot's saved bootargs say `mtdparts=…,${rootmtd}(rootfs),…` and sysupgrade v1.0.91 cannot
+  size a variable inside the list («cannot turn into the split one … Nothing was written») → camera_reflash
+  spell_out_layout writes the sizes in (only when equal to /proc/cmdline, read back, put back if sysupgrade refuses);
+  the virtual camera refuses the same way and binds a real-like /proc/cmdline. #365/#366 (session group-net-choice):
+  «Мережа групи» ZeroTier or WireGuard when creating a group (the station checks reachability and marks what works),
+  switching an existing group in the server settings. NOT verified on hardware: the flash with the fix, WireGuard groups.
+- 2.0.59 (2026-12-07): RELEASED to the test channel (PR #361, run 47727816233 green; check list page «Тести 2.0.59»:
+  https://claude.ai/artifact/MewyJDJM1Mh76DWwKsvuRX, carries every item of 2.0.58 — no owner result yet). The WHOLE
+  own-firmware plan the owner asked for before this release: our image v0.2.0 pinned (#358: IR-cut via the agent #352,
+  picture-in-picture with a UVC/capture-card camera composed on the camera #355 + firmware #4, tile «USB»: on/off, swap,
+  size 15–50 %), WireGuard (#356 hub on the group PC, key made and kept by a SYSTEM task in ProgramData — told the owner,
+  recommended to keep; #360 group members fly through the hub; station↔station stays ZeroTier), wheel zoom + area
+  window (#350), ours on the LAN (#349), virtual camera «our firmware» mode (#353). Also #359: the real camera's
+  /etc/majestic.yaml is EMPTY (majestic on built-in defaults) → «Підготовка» used to set nothing; now majestic_config
+  reads 127.0.0.1/api/v1/config.json, sets via cli or /api/v1/set; chip from `fw_printenv -n soc` (ipcinfo -c says
+  «ssc33x»). Simulator removed from the station (#357, owner «Б»: virtual camera = developer CI check only). Rule
+  (owner «Прибери чергу злиття»): never update a PR branch from main unless CONFLICTING — the ruleset is not strict.
+  NOT verified on hardware: all of 2.0.59 (v0.2.0 flash, IR-cut pins, PiP CPU, WireGuard over the internet and Windows
+  forwarding, config.json without login).
+- 2.0.58 (2026-12-07): RELEASED to the test channel (PR #348, run 47716129000 green; check list page «Тести 2.0.58»:
+  https://claude.ai/artifact/YVGGXAwTtZAa81nUDXrA2W, carries the unchecked 2.0.57 items): network flash on the real
+  SSC30KQ fixed (#347: 2.6.12.05-lite refuses --kernel/--rootfs in its split layout → `sysupgrade --archive=<tgz> -n
+  --force_ver -z`, a refusal shown at once with the camera's reason); «Додати» asks EVERY time «Наша (тестова)» /
+  «Офіційна OpenIPC» (owner: never remembered; the only place to choose firmware); home screen only for a ready camera;
+  unknown password → reset on the camera's page; search skips WSL adapters by name and shows a camera at once; one
+  station per user (single_instance.py). Owner 2026-12-07: «працюй автономно поки не доробиться наша прошивка, а тоді
+  випускай нову версію з нашою прошивкою» — «доробилась» = the WHOLE own-firmware plan (WireGuard, picture-in-picture
+  with a USB/UVC camera: one stream, small picture top-right, swap/on-off/SIZE from the station, IR-cut «шторка», wheel
+  zoom = station enlarges the received video, area window = cut by the station, invisible frame, toggled on the side
+  panel), then release to the TEST channel after the virtual camera passes (real camera = test day). The own-firmware
+  session (queue in its shared note own-firmware-roadmap.md) says when all is merged with green CI.
+- 2.0.56 (2026-12-06): RELEASED to the test channel on «випускай» (PR #326, run 47684522621 green, 12.5 min with
+  the ffmpeg cache still empty on main; next releases ≈8 min: ffmpeg/pip cached, 7-Zip, LZMA threads, #324; check list
+  page «Тести 2.0.56»: https://claude.ai/artifact/NdswNtnutTBsbMWpJe5zLC, carries 2.0.55 items 2 and 6–55; owner's
+  2.0.55 result: 4 «так», «ні» = FPV-Uhyliant-Launcher.exe.old flagged as a trojan): the real SSC30KQ read as «-TEMP»
+  (status page «chip-temp»/«Network» taken as chip/firmware) → labels must stand alone and look like a chip/version,
+  else /metrics (#323); the .old launcher deleted at every start (#323); «✕» deletes a server not active without
+  moving to it (own group: networks deleted; shared network kept; no restart) + «other display» on the flight bar (#325).
+  ZeroTier: the owner thought it was off (only the tray UI was closed; the service runs from boot) — maybe say so in
+  the status line. NOT verified: the camera's add/flash on the real SSC30KQ, ✕ with several groups, two monitors.
+- 2.0.55 (2026-12-06): RELEASED to the test channel on «випускай» (PR #321, run 47678942332 green; check list page
+  «Тести 2.0.55»: https://claude.ai/artifact/LZkppmW25XDAER4pgiKypm, carries every item of 2.0.54): Windows Defender
+  quarantined the one-file launcher after 2.0.54 (false alarm) → launcher/helper now onedir with a bootloader compiled
+  from source, copied back from app\current by tool_refresh (comes back by itself), the helper starts the station
+  directly when the launcher is blocked (#318); the real camera recognised (chip from /metrics «openipc-ssc30kq», sensor
+  from isp.sensorConfig, #319); found-device description in «Пристрої» (#320). The owner may still submit the launcher
+  to Microsoft as a false positive. NOT verified: the sensor read under the camera's login on the real SSC30KQ.
+- 2.0.54 (2026-12-06): RELEASED to the test channel (owner: «автоматично продовжуй роботу аж до випуску і випусти»;
+  PR #309, run 47670637330 green after #317 (first run failed: D3D11VA open error on GitHub's Windows without a video card, now falls back to software at once); check list page «Тести 2.0.54»: https://claude.ai/artifact/C6s6zVHCYkpLyMTtQNra4j, carries every item of 2.0.53 — the
+  owner's results of 2.0.52/2.0.53 never came): «Зв’язок» chain #303, station address follows the PC #304, camera by
+  MAC #305, real UDP test + «Дозволити» #306, real Wi-Fi/cable/ZeroTier reason + ZeroTier rejoins #308, «Пристрої»
+  #298, offline ⚙ #300, archive #301, panels side by side #302, group fix #307 (own invite code refused; leaving a
+  server never leaves a network another saved server uses; the group's own station rejoins its main network every
+  30 s — the owner's whole ZeroTier config was lost on 2026-12-05 by deleting a duplicate, all servers then deleted
+  by the owner), video: even frame pacing + D3D11VA decoding with CPU fallback #310, quality bench + test-day
+  motion.py #311/#315, presets 30 fps ≤4 Mbit/s / 60 above, key frame every 1 s, «Авто» down to 10 fps #312/#314,
+  «Чіткість відео» GPU sharpen/upscale on by default (no interpolation, owner «Б») #313/#314. NOT verified on
+  hardware: all of it (D3D11VA on Intel/AMD laptops, upscale load, presets on the SSC30KQ, busybox nc, UPnP).
+- 2.0.53 (2026-12-05): RELEASED to the test channel on «випускай» (PR #295, run 47562091636 green; public
+  manifest = 2.0.53; check list page «Тести 2.0.53»: https://claude.ai/artifact/Qm7HN1ywJkkAvxWh6tBoFD,
+  carries every unchecked item of 2.0.52 and 2.0.51): #294 «Додавання камери» one window, #292 setup screen
+  without the panel and any simulation; #293 «Камера-симулятор» (developer PC only, not in the package).
+  The old hand-started virtual camera in Ubuntu-26.04 (172.20.131.76) was stopped and its state deleted
+  (owner, 2026-12-05); the simulator now lives in the WSL distro «Uhyliant-Camera».
+- 2.0.52 (2026-12-05): RELEASED to the test channel on «випускай» (PR #290, run 47552043491 green; public
+  manifest = 2.0.52; check list page «Тести 2.0.52»: https://claude.ai/artifact/7qfogRK7CsR3Gx11SaGayL):
+  #283 «Захист від втрат» in «Авто», #284 «Вказати IP», #285 station-wide video presets + archive copy fix +
+  delete forgets the camera, #286 trusted only when flashed by us/our group, #287 clean picture under loss,
+  #288 «Налаштування польотного екрана», #289 «Сценарії» with the virtual camera. Project plan (owner doc):
+  https://claude.ai/artifact/ErTtEUwqamjPJ1xw82mXV4. Next: the owner's result of «Тести 2.0.52».
+- 2.0.48 (2026-12-05): RELEASED to the test channel on «випускай» (PR #268, run 47506564298 green; public
+  manifest = 2.0.48; check list page «Тести 2.0.48»): crash reports, agent always on + OSD «Керування по IP»,
+  «Втрачено», own camera passwords, forget at power-off, «Підготовка камери». Next: the owner's result.
+- «Тести 2.0.49» remarks (owner, 2026-12-05; 3 of 24 «так»; released in 2.0.50): «Обладнання» → «Пульт» has a
+  visible «Налаштувати» before its ▸ (only this line; CompactLine.beforeArrow keeps the ▸ in one column); every
+  OSD element in the OSD settings has a hover hint (what it shows, amber/red, where the data come from);
+  «⚠ Дрон втрачено…» left the preset menu: a red «⚠ Втрачено» beside «⏏ Вийти» on the flight bar, same
+  confirmation.
+- «Тести 2.0.50» remarks (owner, 2026-12-05; 6 of 24 «так»; fixed, NOT released): «Обладнання» → «Пульт»:
+  «Налаштувати» opens ControllerPanel, the ▸ / a click on the line unfolds (CompactLine.foldable) how the radio
+  is connected (uhpult script / joystick / not seen), how many channels and the assigned switches (the channels
+  are read only while unfolded, controllerActions.setWatching); the simulation's «⚠ Втрачено» asks the same
+  «Дрон втрачено?» first, the demonstration only after «Так, втрачено», nothing archived; the group wizard's
+  «Мережа» keeps «Далі» disabled while groupServer.status is creating/joining/moving (joining is set at once
+  when a join starts). The next «Тести 2.0.51» page carries the unchecked items of «Тести 2.0.50»: 7–11, 14,
+  15, 17–24.
