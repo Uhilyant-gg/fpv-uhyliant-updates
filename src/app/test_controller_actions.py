@@ -80,13 +80,17 @@ def test_each_flip_swaps_the_streams_in_flight_only(tmp_path):
     assert len(swaps) == 2
 
 
-def test_learning_gives_up_after_a_while(tmp_path):
+def test_learning_waits_until_a_switch_moves(tmp_path):
+    """The drone, 2.1.25: 10 s were too short when someone else holds the radio. «Призначити» listens until a switch
+    moves (or «Скасувати»)."""
     actions, source, clock, swaps = make(tmp_path)
     actions.learnSwap()
     actions.poll()
-    clock.now += 11
+    clock.now += 600
     actions.poll()
-    assert not actions.learning and actions.message.startswith("Тумблер не помічено")
+    assert actions.learning and actions.message == ""
+    actions.cancelLearning()
+    assert not actions.learning
     actions.clearSwap()
     assert not actions.assigned
 

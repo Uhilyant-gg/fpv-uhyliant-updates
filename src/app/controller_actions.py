@@ -39,7 +39,8 @@ from json_store import read_json, write_json_atomic
 POLL_MS = 50
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
-LEARN_SECONDS = 10.0
+# «Призначити» listens until a switch moves or the pilot presses «Скасувати» (owner 2026-12-15 on the drone: 10 s were
+# too short when someone else holds the radio; maximum automation).
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
 
 ACTIONS = (
@@ -695,13 +696,6 @@ class ControllerActions(QObject):
     def _learn(self, channels):
         learn = self._learning
         key = learn["key"]
-        if self._clock() - learn["started"] > LEARN_SECONDS:
-            self._learning = None
-            what = "Крутилку" if key in AXES else "Тумблер"
-            self._message = f"{what} не помічено. Натисніть «Призначити» і перемкніть його ще раз."
-            self._sync_timer()
-            self.changed.emit()
-            return
         if channels is None:
             return
         values = [float(v) for v in channels]
