@@ -170,7 +170,7 @@ Popup {
   ScrollBar.vertical: ScrollBar { policy: settingsScroll.contentHeight > settingsScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
  ColumnLayout {
   id: settingsColumn
-  width: settingsScroll.width - (settingsScroll.contentHeight > settingsScroll.height ? theme.scrollGutter : 0)
+  width: settingsScroll.width - theme.scrollGutter // fixed: a width that follows the bar loops with a height that fits the content
   spacing: 8
 
 

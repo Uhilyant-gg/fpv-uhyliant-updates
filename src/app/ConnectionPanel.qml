@@ -211,11 +211,11 @@ Item {
   objectName: "connectionScroll"
   anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.top: header.bottom; anchors.topMargin: 10
-  contentWidth: availableWidth
+  contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
   ColumnLayout {
    id: content
-   width: scroll.availableWidth - theme.scrollGutter
+   width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
    spacing: 10
    // 2. The verdict: one sentence, one short line, the button for the advice that has an action.
    Rectangle {
