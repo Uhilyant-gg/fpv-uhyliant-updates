@@ -18,9 +18,9 @@ ColumnLayout {
  property string deviceId: ""
  property bool watching: false
  Theme { id: theme }
- property color fg: theme.text
- property color sub: theme.textDim
- property color red: theme.bad
+ property color fg: theme.winText
+ property color sub: theme.winText2
+ property color red: theme.winBadText
  readonly property bool pictureKnown: typeof cameraPicture !== "undefined" && cameraPicture !== null
  readonly property var picture: pictureKnown && deviceId !== "" ? (cameraPicture.revision, cameraPicture.stateFor(deviceId)) : ({})
  readonly property bool ready: picture.known === true && (picture.keys || []).length > 0
@@ -58,7 +58,7 @@ ColumnLayout {
   Layout.maximumWidth: box.labelWidth
   Text {
    objectName: "pictureLabel-" + label.key
-   text: label.text; color: box.fg; font.pixelSize: 13; elide: Text.ElideRight
+   text: label.text; color: box.fg; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideRight
    Layout.fillWidth: true
    HoverHint { text: label.hint; delay: box.hintDelay }
   }
@@ -66,8 +66,8 @@ ColumnLayout {
    objectName: "pictureState-" + label.key
    readonly property string why: box.failed(label.key)
    text: why !== "" ? "⚠" : (box.applying(label.key) ? "…" : "")
-   color: why !== "" ? box.red : theme.accent
-   font.pixelSize: 13; font.bold: true
+   color: why !== "" ? box.red : theme.winAccentText
+   font.family: theme.font; font.pixelSize: 12; font.bold: true
    horizontalAlignment: Text.AlignHCenter
    Layout.preferredWidth: 14
    HoverHint { text: parent.why !== "" ? parent.why : "Застосовую на камері…"; delay: box.hintDelay }
@@ -78,22 +78,23 @@ ColumnLayout {
  component Choice: Button {
   id: option
   property bool chosen: false
-  property color tone: theme.accent
+  property color tone: theme.winAccentFill
   property string hint: ""
-  implicitHeight: 28
+  implicitHeight: 26
   padding: 0
   Layout.fillWidth: true
   Layout.preferredWidth: 10  // equal shares of the row
   background: Rectangle {
-   radius: 6
-   color: option.chosen ? option.tone : (option.hovered ? theme.hover : theme.surface2)
-   border.color: option.chosen ? option.tone : theme.line
+   radius: 8
+   color: option.chosen ? option.tone : (option.hovered ? Qt.lighter(theme.winTile, 1.1) : theme.winTile)
+   border.width: 1
+   border.color: option.chosen ? option.tone : theme.winBorder
   }
   contentItem: Text {
    text: option.text
-   color: option.chosen ? theme.onAccent : box.fg
-   font.pixelSize: 12
-   font.bold: option.chosen
+   color: option.chosen ? "#ffffff" : box.fg
+   font.family: theme.font; font.pixelSize: 11
+   font.weight: option.chosen ? Font.DemiBold : Font.Normal
    horizontalAlignment: Text.AlignHCenter
    verticalAlignment: Text.AlignVCenter
    elide: Text.ElideRight
@@ -104,7 +105,7 @@ ColumnLayout {
  RowLayout {
   Layout.fillWidth: true
   Text {
-   text: "Камера"; color: box.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true
+   text: "Камера"; color: box.fg; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true
    HoverHint { text: "Змінюється на самій камері: видно й на екрані, і в записі, і в трансляції. Лампи — завжди 50 Гц, станція ставить сама."; delay: box.hintDelay }
   }
   Choice {
@@ -123,21 +124,21 @@ ColumnLayout {
   visible: box.ready
   text: box.problem !== "" ? "⚠ " + box.problem : "Змінюється на самій камері: і на екрані, і в записі, і в трансляції."
   color: box.problem !== "" ? box.red : box.sub
-  font.pixelSize: 12
+  font.family: theme.font; font.pixelSize: 11
   elide: Text.ElideRight
   maximumLineCount: 1
   Layout.fillWidth: true
  }
- Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
  // The picture: three levels, one group.
  Rectangle {
   visible: box.ready && (box.has("brightness") || box.has("contrast") || box.has("saturation"))
   Layout.fillWidth: true
   Layout.preferredHeight: levels.implicitHeight + 12
-  radius: 8
+  radius: 10
   color: "transparent"
-  border.color: theme.line
+  border.color: theme.winBorder
   ColumnLayout {
    id: levels
    anchors.fill: parent
@@ -178,7 +179,7 @@ ColumnLayout {
      }
      Text {
       text: levelRow.auto && !levelSlider.pressed ? "авто" : Math.round(levelSlider.pressed ? levelSlider.value : Number(levelRow.value)) + levelRow.modelData.unit
-      color: levelRow.auto && !levelSlider.pressed ? box.sub : box.fg; font.pixelSize: 12; horizontalAlignment: Text.AlignRight
+      color: levelRow.auto && !levelSlider.pressed ? box.sub : box.fg; font.family: theme.font; font.pixelSize: 11; horizontalAlignment: Text.AlignRight
       Layout.preferredWidth: 40
      }
      Choice {
@@ -235,8 +236,8 @@ ColumnLayout {
   objectName: "pictureNr3dWarning"
   visible: box.ready && box.has("nr3d") && box.picture.nr3dOn === true
   text: "⚠ Шумозаглушення увімкнене: у швидкому русі може з’являтися «мозаїка» — великі квадрати застиглої картинки, що зникають за мить. «Вимк.» прибирає її, але в сутінках буде більше зерна."
-  color: theme.warn
-  font.pixelSize: 12
+  color: theme.winWarnText
+  font.family: theme.font; font.pixelSize: 11
   wrapMode: Text.WordWrap
   Layout.fillWidth: true
  }

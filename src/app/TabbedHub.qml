@@ -11,6 +11,9 @@ Item {
  signal closeRequested()
  signal pageLoaded(string key, var item)
  property string title: ""
+ property string icon: "settings"
+ // Tab icons by key when a tab brings none (the tab list in the popup stays plain data).
+ readonly property var tabIcons: ({controller: "keyboard", recording: "movie", broadcast: "broadcast", station: "device-floppy"})
  property string subtitle: ""   // one line under the title: what this section is for
  property var tabs: []          // [{key, label, detail}]
  property var pages: ({})       // key -> Component
@@ -24,8 +27,6 @@ Item {
  onCurrentKeyChanged: if (prefs && title !== "" && currentKey !== "") prefs.rememberTab(title, currentKey)
  // A busy page keeps the window open: also against a click outside and Esc (CenterPopup.busy).
  readonly property bool closeBlocked: page.item !== null && page.item.closeBlocked === true
- property color fg: theme.text
- property color sub: theme.textDim
 
  function requestClose() {
   if (page.item && typeof page.item.closePanel === "function") page.item.closePanel()
@@ -38,66 +39,77 @@ Item {
   return false
  }
 
- RowLayout {
+ ColumnLayout {
   anchors.fill: parent
-  spacing: 14
+  spacing: 10
 
-  ColumnLayout {
-   Layout.preferredWidth: 230
-   Layout.maximumWidth: 230
-   Layout.fillHeight: true
-   spacing: 6
-   Text { text: root.title; color: root.fg; font.pixelSize: 18; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 6 }
-   Text { visible: root.subtitle !== ""; text: root.subtitle; color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 6 }
-   Repeater {
-    model: root.tabs
-    delegate: Button {
-     required property var modelData
-     objectName: "hubTab-" + modelData.key
-     Layout.fillWidth: true
-     Layout.preferredHeight: 54
-     checkable: true
-     checked: root.currentKey === modelData.key
-     onClicked: root.currentKey = modelData.key
-     background: Rectangle {
-      radius: 8
-      color: parent.checked ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2)
-      border.color: parent.checked ? theme.accent : theme.line
-     }
-     contentItem: ColumnLayout {
-      spacing: 1
-      Text { text: modelData.label; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-      Text { visible: text !== ""; text: modelData.detail || ""; color: root.sub; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
-     }
-    }
-   }
-   Item { Layout.fillHeight: true }
-   // The one «Закрити» of every section (owner, 2026-12-04): a page with its own clean-up (passwords,
-   // the camera's update session) closes through its closePanel(); a busy page keeps the window open.
-   Button {
-    objectName: "hubClose"
-    Layout.fillWidth: true
-    text: "Закрити"
-    enabled: !root.closeBlocked
-    onClicked: root.requestClose()
-    HoverHint { text: "Закрити (Esc)." }
-   }
+  // The window's top line (approved design): icon · title · what this section is for · ×.
+  WindowHeader {
+   icon: root.icon
+   title: root.title
+   subtitle: root.subtitle
+   closeName: "hubClose"
+   onCloseRequested: if (!root.closeBlocked) root.requestClose()
   }
 
-  Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: theme.line }
-
-  Loader {
-   id: page
-   objectName: "hubPage"
+  RowLayout {
    Layout.fillWidth: true
    Layout.fillHeight: true
-   sourceComponent: root.pages[root.currentKey] || null
-   onLoaded: { if (item && item.inHub !== undefined) item.inHub = true; root.pageLoaded(root.currentKey, item) }
-  }
-  Connections {
-   target: page.item
-   ignoreUnknownSignals: true
-   function onCloseRequested() { root.closeRequested() }
+   spacing: 14
+
+   ColumnLayout {
+    Layout.preferredWidth: 210
+    Layout.maximumWidth: 210
+    Layout.fillHeight: true
+    spacing: 4
+    Repeater {
+     model: root.tabs
+     delegate: Button {
+      id: tab
+      required property var modelData
+      objectName: "hubTab-" + modelData.key
+      Layout.fillWidth: true
+      implicitHeight: tabLines.implicitHeight + 14
+      checkable: true
+      checked: root.currentKey === modelData.key
+      onClicked: root.currentKey = modelData.key
+      background: Rectangle {
+       radius: 8
+       color: tab.checked ? theme.winAccentBg : (tab.hovered ? theme.winTile : "transparent")
+       border.width: 1
+       border.color: tab.checked ? theme.winAccentBorder : "transparent"
+      }
+      contentItem: RowLayout {
+       spacing: 8
+       Icon { readonly property string glyph: tab.modelData.icon || root.tabIcons[tab.modelData.key] || ""; visible: glyph !== ""; name: glyph; size: 15; color: tab.checked ? theme.winAccentText : theme.winText2 }
+       ColumnLayout {
+        id: tabLines
+        spacing: 1
+        Layout.fillWidth: true
+        Text { text: tab.modelData.label; color: tab.checked ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { visible: text !== ""; text: tab.modelData.detail || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
+       }
+      }
+     }
+    }
+    Item { Layout.fillHeight: true }
+   }
+
+   Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: theme.winBorder }
+
+   Loader {
+    id: page
+    objectName: "hubPage"
+    Layout.fillWidth: true
+    Layout.fillHeight: true
+    sourceComponent: root.pages[root.currentKey] || null
+    onLoaded: { if (item && item.inHub !== undefined) item.inHub = true; root.pageLoaded(root.currentKey, item) }
+   }
+   Connections {
+    target: page.item
+    ignoreUnknownSignals: true
+    function onCloseRequested() { root.closeRequested() }
+   }
   }
  }
 }
