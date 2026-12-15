@@ -108,3 +108,44 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (uhssh restarts the listener), NOT over a Wi-Fi dongle; «Втрачено» on a camera that answers wipes its WireGuard key
   (the tunnel drops, the archive card says «ключ WireGuard на камері стерто»); a second group station gets its login
   on a group camera after a preparation, and loses it after «Видалити зі групи»; the hardened agent (static PIE) runs.
+- DRONE CHECK 2.1.25 + RADIO (Claude, 2026-12-15 16:03–16:50; no props (owner confirmed), EdgeTX radio on USB (COM19,
+  uhpult.lua), PC and drone on the Starlink router's LAN). Bench page https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh
+  (rows 17–20, 35–38 now filled, new rows 50–63). Fixes: PR #639.
+  - Station 2.1.24 → 2.1.25 by its own «Перезапустити й оновити» (≈20 s); camera by «Оновити до 2.1.25» (passed 12 s,
+    written 19 s, restart 1 min 12 s, ready). os-release UHYLIANT_VERSION=2.1.25; /rom/usr/bin/uhagent = the station's
+    uhagent-armv7 byte for byte (md5 bc11425b…, 163 624 B) — the 2.1.24 finding is fixed in the image.
+  - BUG (fixed in #639): right after the update the image's FC scanner (`uhagent --scan-fc --hold`, S00uhfc) was started
+    from the OLD 2.1.24 copy on the jffs2 overlay and keeps it mapped; DROP_OVERLAY_AGENT removed the overlay file but
+    /usr/bin/uhagent still read as the old program (dentry pinned, link count 0), so the station «put» its build, `mv`
+    failed, again every minute (uhagent.new, 160 KB on flash each time) and NO agent started («польотник не видно»).
+    A camera restart cured it (overlay empty → image's agent). #639: then the image's agent runs from /rom this boot,
+    nothing is written, AGENT.new removed. Firmware-side option (not done): S00uhfc drops an overlay uhagent before the
+    scanner starts. One-time per camera updated from ≤2.1.24.
+  - After the restart: firstframe=15 s (was 33 s after the 2.1.24 update boot).
+  - Channel 5 «stuck at 1675»: NOT a fault. With the radio on, the FC sees ch5 = 989 (off) / 2012 (on); 1675 was
+    Betaflight's held value while no radio frames came (RXLOSS). Nothing for the owner to change.
+  - Control over IP (5-min MSP_RC record, failsafe.py, read-only): all 4 sticks 989…2012; ARM switch 989→2012 at 79.9 s,
+    FC armed 0.1 s later, disarmed 1.8 s after; ch6/7/9/10 three positions; no RXLOSS at any time. FC switches read:
+    K5 = ARM, K6 = ANGLE. Radio dropped once for ~1 min (station: «Пульт не видно», COM19 present; came back by itself
+    after SKIP_S 60 s) — cause not found (likely the radio's script screen); watch it.
+  - BUG (fixed in #639): «Обладнання» tile click only outlined the tile, no line opened (Tile's own «group» property
+    shadowed the card's id → selGroup ""), so «Пульт → Налаштувати» was unreachable in flight. Also HomePanel.qml:850
+    `failedUpdate is not defined` (crash-reports screen-error).
+  - BUG (fixed in #639): «Захват цілі» on ch9 learnt as 988…1500 («Призначити» ends at the first clear move, down →
+    middle) → middle read as «up» = release, capture never came (owner: «працює навпаки»; his radio is NOT reversed).
+    Switches now take their whole travel round the radio centre (saved files heal at load). «Призначити» listens until a
+    switch moves (was 10 s). Live check on the installed 2.1.25 with the saved file patched by hand to 988…2012.
+  - Windows: «Зв’язок» (до екрана 41 мс, 30 к/с, 0 % втрат, 5-min chart), «Starlink» (100 %, 25 мс, 31 Вт, sky 0.6 %,
+    self-test «помилка» = the dish), «Налаштування OSD» (live preview) — all live. «Обладнання» with the radio: ПК green
+    (Пульт є, Керування є); Дрон yellow only for the dish's self-test.
+  - Video 10 min 49 s (Авто 4.2–4.4 Mbit/s, 30 fps): 0 s without video, latency max 12 ms; camera uptime grew, uhwbwatch
+    restarts=0, frozen=0. «Телеметрію втрачено» ×27 and «зникали дані польотника» in that flight = my failsafe.py reading
+    ttyS3 at the same time, not a station fault. Owner «постійна втрата телеметрії» checked over all 2.1.25 flights
+    (seconds.jsonl fcOk): gaps only 16:11–16:14 (agent not started after the update, #639) and exactly inside my reader's
+    runs (16:27:25–16:32:42, 16:43:01–16:44:24; it and the agent share the UART); outside them 0 gaps in ≈15 min. No
+    FC/network/heat/radio link. failsafe.py now says so when it starts.
+  - Heat: camera 79–80 °C at 30 fps, kbps steady; easing starts at 90 °C (not reached). «Камера гаряча: 80 °C» logged 17×
+    in 11 min (temp flips 79↔80, no hysteresis in flight_alerts) — noisy summary, to tidy later.
+  - NOT tested: camera stepping quality down when video does not reach the PC (no admin on the PC for a firewall/limit,
+    no tc/iptables on the camera); «Втрачено» (wipes keys) only checked by code + files: wg.key, meet.token, wg.conf,
+    /usr/bin/uhwg present, camera_lost.WIPE command in place.
