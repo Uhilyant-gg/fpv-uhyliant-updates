@@ -112,10 +112,11 @@ jobs:
           python tools/build_agent.py --x86
       - name: The hardened ARM agent starts on a Cortex-A7 (static PIE, stack protector; under qemu)
         run: |
-          sudo apt-get install -y -qq qemu-user-static
+          sudo apt-get install -y -qq qemu-user || sudo apt-get install -y -qq qemu-user-static
+          QEMU=$(command -v qemu-arm || command -v qemu-arm-static)
           file src/app/agent/uhagent-armv7 | grep -q 'static-pie linked' || { echo 'the ARM agent is not a static PIE'; exit 1; }
           set +e
-          qemu-arm-static -cpu cortex-a7 src/app/agent/uhagent-armv7 /nonexistent 2>/tmp/agent.err
+          "$QEMU" -cpu cortex-a7 src/app/agent/uhagent-armv7 /nonexistent 2>/tmp/agent.err
           code=$?
           set -e
           cat /tmp/agent.err

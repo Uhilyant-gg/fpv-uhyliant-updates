@@ -664,6 +664,7 @@ def test_status_parse_roundtrip():
         "video": {"presets": False},
         "fps": {},
         "boot": {},
+        "heat": {},
         "latency": {},
         "zoneFast": False,
         "slots": {},
