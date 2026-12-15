@@ -79,7 +79,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('item.onboardingState!=="ready"', self.main)
         self.assertIn('devicesModel.streams.length', self.home)
         self.assertIn('enabled === true', self.home)
-        self.assertIn('root.connectDevice(cameraCell.cameraId)', self.home)
+        self.assertIn('root.requestFlight(cameraCell.cameraId)', self.home)
+        self.assertIn('root.connectDevice(id)', self.home)
 
     def test_devices_window_keeps_only_search_and_found_devices(self):
         # Owner, 2026-12-05 (option «А»): saved devices live only on the home screen (▶ / ⚙ on a card).
@@ -233,7 +234,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('homeReadiness', self.home, 'the readiness block was removed by the owner')
         self.assertNotIn('Чи все готово?', self.home)
         self.assertNotIn('homePreflight', self.home, 'Політ opens the preflight check by itself')
-        self.assertIn('text: "▶  Політ"', self.home)
+        self.assertIn('"▶  Політ"', self.home)
+        self.assertNotIn('cameraPreflight', self.home, 'no ☑ on the card (owner 2026-12-15)')
         self.assertIn('Додати пристрій', self.home)
         self.assertIn('"Не в мережі ("', self.home)
         self.assertIn('model: root.onlineCameras', self.home)

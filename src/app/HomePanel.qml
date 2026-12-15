@@ -23,7 +23,6 @@ Item {
  signal openService()
  signal openWhatsNew()
  signal openInstructions()
- signal openPreflight()
  signal openHotkeys()
  signal openFlightScreenSettings()
  signal openAccount()
@@ -105,6 +104,29 @@ Item {
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
   return "Відкрити відео й перейти до польоту."
+ }
+ // «▶ Політ» (owner 2026-12-15): what the station sees unready right now is shown in a small window first —
+ // «Летіти» goes on, «Скасувати» stays; nothing unready: the flight starts at once. Only what can be known on the
+ // ground, and only what is known (an unknown part is never a guess).
+ function preflightGaps(deviceId) {
+  var gaps = []
+  if (typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.via !== "script")
+   gaps.push("Пульт не віддає всі канали")
+  if (typeof fcLink !== "undefined" && fcLink !== null && !prepareBlock(deviceId).state && !(fcLink.text, fcLink.hasFcFor(deviceId)))
+   gaps.push("Польотник не видно: політ без телеметрії")
+  if (typeof starlinkDish !== "undefined" && starlinkDish !== null) {
+   if (starlinkDish.available !== true) gaps.push("Starlink не на зв’язку зі станцією")
+   else if ((starlinkDish.mount || ({})).angle === undefined || (starlinkDish.mount || ({})).angle < 0) gaps.push("Кут антени до носа ще невідомий")
+  }
+  return gaps
+ }
+ function requestFlight(deviceId) {
+  if (!canFly(deviceId)) return
+  var gaps = preflightGaps(deviceId)
+  if (gaps.length === 0) { connectDevice(deviceId); return }
+  preflightGate.deviceId = deviceId
+  preflightGate.gaps = gaps
+  preflightGate.open()
  }
  function lastSeenText(seconds) {
   if (!seconds) return "ще не виходила на зв’язок"
@@ -644,7 +666,7 @@ Item {
      contentHeight: cameraColumn.implicitHeight
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-     readonly property int columns: Math.max(1, Math.floor(width / 340))
+     readonly property int columns: Math.max(1, Math.floor(width / 460))
      readonly property int cellWidth: Math.floor(width / columns)
      ColumnLayout {
       id: cameraColumn
@@ -833,27 +855,6 @@ Item {
            TapHandler { onTapped: cameraAdd.show() }
           }
           Button {
-           id: updateButton
-           objectName: "cameraUpdate"
-           readonly property bool pinned: root.firmwareUpdate(cameraCell.cameraId)
-           // A failed update: its ONE action right here (the window may be hidden).
-           readonly property bool failedUpdate: root.updatingNow(cameraCell.cameraId) && cameraAdd.phase === "failed" && cameraAdd.actionText !== ""
-           visible: failedUpdate || (pinned && !root.updatingNow(cameraCell.cameraId))
-           enabled: cameraCell.flyingBy === ""
-           Layout.preferredHeight: 32
-           readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((root.prepareBlock(cameraCell.cameraId).update || {}).label || "")); return m ? m[0] : "" }
-           // Compact «↑ 2.1.25» like the icon tiles (owner 2026-12-15); the full words are the tooltip.
-           readonly property string fullText: version ? "Оновити до " + version : "Оновити"
-           text: failedUpdate ? cameraAdd.actionText : (version ? "↑ " + version : "↑")
-           font.bold: true
-           onClicked: failedUpdate ? cameraAdd.act() : root.startUpdate(cameraCell.cameraId)
-           readonly property color tone: failedUpdate ? theme.bad : theme.accent
-           background: Rectangle { radius: 8; color: updateButton.hovered ? (failedUpdate ? Qt.lighter(updateButton.tone, 1.1) : theme.accentHover) : updateButton.tone }
-           leftPadding: failedUpdate ? 12 : 9; rightPadding: failedUpdate ? 12 : 9; topPadding: 0; bottomPadding: 0
-           contentItem: Text { text: updateButton.text; color: updateButton.failedUpdate ? "#101418" : theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-           HoverHint { text: updateButton.failedUpdate ? "" : updateButton.pinned ? updateButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
-          }
-          Button {
            objectName: "cameraSettings"
            flat: true
            Layout.preferredWidth: 30; Layout.preferredHeight: 32
@@ -862,27 +863,42 @@ Item {
            ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Налаштування камери"
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: theme.textDim } }
           }
-          Button {
-           objectName: "cameraPreflight"
-           flat: true
-           Layout.preferredWidth: 30; Layout.preferredHeight: 32
-           onClicked: root.openPreflight()
-           Accessible.name: "Перед польотом"
-           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Перед польотом: що перевірити"
-           contentItem: Item { Text { anchors.centerIn: parent; text: "☑"; color: theme.textDim; font.pixelSize: 18 } }
-          }
+          // The ONE main button of the card (owner 2026-12-15): «▶ Політ», or — while the camera's firmware is older
+          // than the station's — «↑ Оновити до X» in its place: flying with an outdated camera is not possible.
+          // A failed update keeps its ONE action («Спробувати ще раз») here; the reason stands under the name.
           PrimaryButton {
+           id: mainButton
            objectName: "cameraFly"
            big: false
-           text: "▶  Політ"
-           implicitWidth: 42
+           readonly property bool updatePending: root.firmwareUpdate(cameraCell.cameraId)
+           readonly property bool updating: root.updatingNow(cameraCell.cameraId)
+           readonly property bool failedUpdate: updating && cameraAdd.phase === "failed" && cameraAdd.actionText !== ""
+           // "update" = the button updates; "busy" = the update runs (spinner beside); "fly" = the flight button.
+           readonly property string mode: failedUpdate || (updatePending && !updating) ? "update" : (updating ? "busy" : "fly")
+           readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((root.prepareBlock(cameraCell.cameraId).update || {}).label || "")); return m ? m[0] : "" }
+           readonly property string fullText: version ? "Оновити до " + version : "Оновити"
+           text: failedUpdate ? cameraAdd.actionText : (mode === "update" ? "↑  " + fullText : (mode === "busy" ? "Оновлюю…" : "▶  Політ"))
+           font.pixelSize: 14
+           Layout.preferredWidth: Math.max(128, contentItem.implicitWidth + 28)
            implicitHeight: 32
-           enabled: cameraCell.flyingBy === "" && root.canFly(cameraCell.cameraId)
-           Accessible.name: "Політ"
-           // The flight screen opens at once; the silent check's problems show on the flight bar.
-           onClicked: root.connectDevice(cameraCell.cameraId)
-           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "play"; color: parent.parent.enabled ? theme.onAccent : theme.textFaint } }
-           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : "Політ. " + root.flyHint(cameraCell.cameraId) }
+           enabled: cameraCell.flyingBy === "" && (mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId)))
+           Accessible.name: mode === "fly" ? "Політ" : text
+           // Update: one question, then the station flashes the camera by itself. Flight: the unchecked items, if any,
+           // are shown first (owner 2026-12-15); the flight screen opens at once, the silent check's problems show on the bar.
+           onClicked: mode === "update" ? (failedUpdate ? cameraAdd.act() : root.startUpdate(cameraCell.cameraId)) : root.requestFlight(cameraCell.cameraId)
+           background: Rectangle {
+            radius: theme.radius
+            color: !mainButton.enabled ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
+             : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? Qt.lighter(theme.ok, 1.1) : theme.ok)))
+            border.color: mainButton.enabled ? "transparent" : theme.line
+           }
+           contentItem: Text {
+            text: mainButton.text
+            font: mainButton.font
+            color: !mainButton.enabled ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
+            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+           }
+           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.mode === "update" ? (mainButton.failedUpdate ? "" : mainButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів).") : "Політ. " + root.flyHint(cameraCell.cameraId)) }
           }
          }
         }
@@ -1000,6 +1016,40 @@ Item {
  }
 
  ArchiveDialog { id: archiveDialog }
+
+ // Shown by «▶ Політ» only when the station sees something not ready (owner 2026-12-15).
+ Dialog {
+  id: preflightGate
+  objectName: "preflightGate"
+  modal: true
+  anchors.centerIn: Overlay.overlay
+  title: "Перед польотом"
+  closePolicy: Popup.NoAutoClose
+  property string deviceId: ""
+  property var gaps: []
+  ColumnLayout {
+   spacing: 12
+   width: 380
+   Text { text: "Станція бачить, що не все готове:"; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Repeater {
+    model: preflightGate.gaps
+    delegate: Text { required property string modelData; objectName: "preflightGap"; text: "•  " + modelData; color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   }
+   RowLayout {
+    Layout.fillWidth: true
+    spacing: 8
+    Item { Layout.fillWidth: true }
+    Button { objectName: "preflightCancel"; text: "Скасувати"; onClicked: preflightGate.close() }
+    Button {
+     objectName: "preflightGo"
+     text: "Летіти"
+     font.bold: true
+     highlighted: true
+     onClicked: { var id = preflightGate.deviceId; preflightGate.close(); root.connectDevice(id) }
+    }
+   }
+  }
+ }
 
  CameraSettingsDialog {
   id: cameraSettings
