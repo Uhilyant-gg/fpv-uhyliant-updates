@@ -122,6 +122,7 @@ jobs:
         env: {MEET_URL: "${{ vars.MEET_URL }}"}
         run: |
           $qmlArgs = Get-ChildItem src\app\*.qml | Sort-Object Name | ForEach-Object { @('--add-data', "$($_.FullName);.") }
+          $qmlArgs += @('--add-data', "$((Resolve-Path src\app\changelog.json).Path);.")  # the «Що нового» text
           python -m pip install -r tools/agent-requirements.txt; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
           # Station X.Y.Z ships Uhiles X.Y.Z carrying this very agent (owner 2026-12-15; tools/check_release_pin.py).
           python tools/check_release_pin.py; if ($LASTEXITCODE -ne 0) { throw 'Camera firmware pin: Uhiles must have the station version and its agent' }
