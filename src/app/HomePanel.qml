@@ -769,7 +769,8 @@ Item {
             readonly property bool updating: root.updatingNow(cameraCell.cameraId)
             readonly property bool failed: updating && cameraAdd.phase === "failed"
             // While the update runs the card shows only a spinner (owner 2026-12-09 «Б»); a failure keeps its reason.
-            visible: failed || (!!block.state && !updating)
+            // A firmware update is offered by the blue button alone (owner 2026-12-15): no text under the name.
+            visible: failed || (!!block.state && block.state !== "update" && !updating)
             text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 11
@@ -839,12 +840,14 @@ Item {
            visible: failedUpdate || (pinned && !root.updatingNow(cameraCell.cameraId))
            enabled: cameraCell.flyingBy === ""
            Layout.preferredHeight: 32
-           text: failedUpdate ? cameraAdd.actionText : "Оновити"
+           readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((root.prepareBlock(cameraCell.cameraId).update || {}).label || "")); return m ? m[0] : "" }
+           text: failedUpdate ? cameraAdd.actionText : (version ? "Оновити до " + version : "Оновити")
            font.bold: true
            onClicked: failedUpdate ? cameraAdd.act() : root.startUpdate(cameraCell.cameraId)
-           readonly property color tone: theme.bad
-           background: Rectangle { radius: 8; color: updateButton.hovered ? Qt.lighter(updateButton.tone, 1.1) : updateButton.tone }
-           contentItem: Text { text: updateButton.text; color: "#101418"; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+           readonly property color tone: failedUpdate ? theme.bad : theme.accent
+           background: Rectangle { radius: 8; color: updateButton.hovered ? (failedUpdate ? Qt.lighter(updateButton.tone, 1.1) : theme.accentHover) : updateButton.tone }
+           leftPadding: 12; rightPadding: 12
+           contentItem: Text { text: updateButton.text; color: failedUpdate ? "#101418" : theme.onAccent; font.bold: true; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
            HoverHint { text: updateButton.pinned ? "Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)." : "" }
           }
           Button {
