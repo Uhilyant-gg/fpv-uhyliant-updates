@@ -50,7 +50,8 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-12): RELEASED 2.1.21 (run 48899595662; «Тести 2.1.21» https://claude.ai/artifact/VzmiYYCa18Apm5ZQ5ZsFCb;
+- CURRENT STATE (2026-12-15): RELEASED 2.1.22 («Тести 2.1.22» https://claude.ai/artifact/HyjhzuXfiYpLA5x6RMPCxw; PRs #601–#607: Starlink control buttons, quality line chart, «Обладнання» flat + amber «Пульт», «Підсумок польоту» after every exit, no «Чіткість відео» switch / «Шторка» row in camera ⚙). Link-cutting Starlink buttons (reboot antenna/router, «Тиша в ефірі», ігнорувати GPS) NOT tried on the real dish: owner agreed to test them at the NEXT release. NEXT 2.1.23.
+- PREVIOUS (2026-12-12): RELEASED 2.1.21 (run 48899595662; «Тести 2.1.21» https://claude.ai/artifact/VzmiYYCa18Apm5ZQ5ZsFCb;
   Uhiles v0.2.22 pinned; PRs #592–#599, fw #46/#47). 2.1.20 = WireGuard tunnel no longer restarted at station start (#592).
   2.1.21 = Starlink: real dish state (fw 2026.11 dropped field 1006), dish outage log in «Підсумок польоту», PC-side dish,
   FEC up on dish loss, read-only menu (#594); camera search every 2 s, «Авто» ignores ≤1.5 s handovers (#595); uhguard 15 min
