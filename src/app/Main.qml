@@ -1525,6 +1525,8 @@ ApplicationWindow {
                     timeLeft: w.setupMode ? w.setupTimeLeft : (typeof flightTimeLeft !== "undefined" && flightTimeLeft !== null ? flightTimeLeft.state : ({}))
                     compassMarks: w.setupMode ? w.setupCompassMarks : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.marks : [])
                     compassReason: w.setupMode ? "" : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.reason : "")
+                    compassNote: w.setupMode ? "" : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.note : "")
+                    compassHome: w.setupMode ? ({}) : (typeof osdCompass !== "undefined" && osdCompass !== null ? osdCompass.home : ({}))
                     starlinkAvailable: starlinkDish.available
                     starlinkStatus: starlinkDish.status
                     starlinkSafety: starlinkDish.safety

@@ -460,3 +460,67 @@ def test_router_clients_only_while_the_starlink_window_is_open():
     rt.setMenuOpen(True)
     assert router.asked == [("192.168.1.1", 9001)]
     assert [c["name"] for c in rt.clients] == ["PILOT-PC"]
+
+
+def test_without_gps_the_dish_position_is_asked_every_few_seconds():
+    rt = make()
+    clock = [1000.0]
+    rt._clock = lambda: clock[0]
+    Shell.answers[sd.GET_LOCATION] = lla(50.45, 30.52, 180.0)
+    rt.poll()
+    assert rt.position["lat"] == 50.45
+    asked = rt._location_at
+    clock[0] += 3
+    rt.poll()
+    assert rt._location_at == asked, "with GPS (or unknown): every 30 s"
+    rt.fast_location = lambda: True  # the drone has no GPS fix: the dish is its position
+    rt.poll()
+    assert rt._location_at == clock[0], "without GPS: at every status poll"
+
+
+def test_without_gps_a_failed_ask_keeps_the_position_only_briefly():
+    rt = make()
+    clock = [1000.0]
+    rt._clock = lambda: clock[0]
+    rt.fast_location = lambda: True
+    Shell.answers[sd.GET_LOCATION] = lla(50.45, 30.52, 180.0)
+    rt.poll()
+    import starlink_runtime
+
+    clock[0] += 5
+    rt._apply_location(starlink_runtime.KEEP)
+    assert rt.position, "one failed ask: kept"
+    clock[0] += 10
+    rt._apply_location(starlink_runtime.KEEP)
+    assert rt.position == {}, "without GPS a stale position would put the drone in the wrong place"
+
+
+def test_location_on_the_local_network_is_allowed_by_the_station_once(monkeypatch):
+    import starlink_runtime
+
+    sent = []
+    monkeypatch.setattr(starlink_runtime.sd, "exchange", lambda open_, message, answer, **kw: sent.append(message))
+    rt = make()
+    clock = [1000.0]
+    rt._clock = lambda: clock[0]
+    off = msg(sd.DISH_GET_STATUS, status_message() + msg(2000, vint(9, 3)))  # a config without location (field 2)
+    Shell.answers[sd.GET_STATUS] = off
+    rt.poll()
+    assert sent == [sd.set_config_request(location_local=True)]
+    assert rt.locationAccess == "enabling" and rt.locationHelp == ""
+    clock[0] += 3
+    rt.poll()
+    assert len(sent) == 1, "asked once per drone"
+    clock[0] += 10
+    rt.poll()
+    assert rt.locationAccess == "refused"
+    assert "Розташування в локальній мережі" in rt.locationHelp
+    Shell.answers[sd.GET_STATUS] = msg(sd.DISH_GET_STATUS, status_message() + msg(2000, vint(2, 1)))
+    rt.poll()
+    assert rt.locationAccess == "enabled" and len(sent) == 1
+
+
+def test_set_config_location_request():
+    body = sd.decode(sd.set_config_request(location_local=True))
+    config = sd.decode(sd._message(body, sd.SET_CONFIG)[1][0])  # dish_set_config → its DishConfig
+    assert config == {2: [1], 1002: [1]}

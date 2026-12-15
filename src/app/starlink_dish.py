@@ -8,7 +8,8 @@ decoded here. Field numbers follow the dish's own protos (its gRPC reflection, a
 
 Reading requests are sent by the station by itself. The few commands (reboot, «тиша в ефірі», settings, speed test,
 ping, …) are encoded here too but are sent only when the pilot presses their button in the Starlink window
-(starlink_control).
+(starlink_control). One exception: «location on the local network» on the drone's dish is allowed by the station
+itself (starlink_runtime), since without GPS the dish's position is the drone's.
 """
 
 from __future__ import annotations
@@ -439,8 +440,10 @@ def reboot_request() -> bytes:
 
 def set_config_request(**values) -> bytes:
     """dish_set_config with only the given settings (each with its «apply» flag): snow_melt ("auto"|"on"|"off"),
-    update_deferral (bool)."""
+    update_deferral (bool), location_local (bool: the dish gives its position on the local network)."""
     parts = []
+    if "location_local" in values:
+        parts += [_field(2, 1 if values["location_local"] else 0), _field(1002, True)]
     if "snow_melt" in values:
         parts += [_field(1, SNOW_MELT_MODES[values["snow_melt"]]), _field(1001, True)]
     if "update_deferral" in values:

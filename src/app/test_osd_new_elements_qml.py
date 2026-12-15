@@ -86,16 +86,33 @@ for shape in ("cross", "dot", "circle", "brackets", "fpm", "ticks"):
     overlay.setProperty("marks", {"reticle": {"shape": shape}})
     wait(60); window.grabWindow()
 
-# No heading: grey with the reason; no GPS: grey, the marks hidden by the runtime's reason.
+# Owner 2026-12-15: the heading in its box above the scale, the marks under it, nothing over the box, no band.
+box, tape, note = find("osd-compass-box"), find("osd-compass-tape"), find("osd-compass-note")
+assert box.y() + box.height() <= tape.y() and point.y() >= tape.y() + tape.height()
+assert not note.isVisible(), "no words with GPS and a heading"
+
+# No heading: grey, «—» in the box and a few words beside it (never under the compass).
 overlay.setProperty("telemetry", {"connected": True})
 wait(50)
 assert compass.property("grey") is True
-assert find("osd-compass-heading").property("text") == "немає напрямку з польотника"
+assert find("osd-compass-heading").property("text") == "—"
+assert note.isVisible() and note.property("text") == "немає напрямку"
+assert note.x() >= box.x() + box.width() and note.y() + note.height() <= tape.y()
+# Without GPS, the position from the drone's Starlink: a plain note, the tape white; «ДОДОМУ» from the station.
 overlay.setProperty("telemetry", tel)
-overlay.setProperty("compassMarks", [])
-overlay.setProperty("compassReason", "немає GPS — мітки мапи не показані")
+overlay.setProperty("compassNote", "позиція: Starlink")
+overlay.setProperty("compassHome", {"distance": 431.6, "bearing": 250})
+overlay.setProperty("enabledElements", {"homeDistance": True})
 wait(50)
-assert compass.property("grey") is True and find("osd-compass-reason").isVisible()
+assert compass.property("grey") is False and note.isVisible() and note.property("text") == "позиція: Starlink"
+assert overlay.property("homeDistanceValue") == 432
+# Neither GPS nor Starlink: the marks gone, the tape still white (its heading is right), a short note.
+overlay.setProperty("compassMarks", [])
+overlay.setProperty("compassHome", {})
+overlay.setProperty("compassReason", "немає позиції")
+overlay.setProperty("compassNote", "немає позиції")
+wait(50)
+assert compass.property("grey") is False and note.property("text") == "немає позиції"
 assert not errors, errors
 print("ok")
 """

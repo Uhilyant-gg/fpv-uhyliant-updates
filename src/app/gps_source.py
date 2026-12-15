@@ -113,6 +113,7 @@ class GpsSource(QObject):
         devices,
         starlink_position,
         starlink_seen=lambda: False,
+        starlink_help=lambda: "",
         path: Path | None = None,
         clock=time.monotonic,
         timer=True,
@@ -122,6 +123,7 @@ class GpsSource(QObject):
         self._devices = devices
         self._starlink_position = starlink_position  # () -> {lat, lon, alt} or {}
         self._starlink_seen = starlink_seen  # () -> a dish answers on this drone
+        self._starlink_help = starlink_help  # () -> how to let the dish give its position («» = nothing known)
         self._path = path
         self._clock = clock
         self._ignored = self._load()
@@ -217,7 +219,10 @@ class GpsSource(QObject):
         if source == "starlink":
             text = ("немає модуля GPS" if self._no_gps else "GPS без фіксу") + " · координати — від антени Starlink"
         elif self._no_gps:
-            if self._starlink_seen():
+            help_ = str(self._starlink_help() or "") if self._starlink_seen() else ""
+            if help_:
+                text = "немає модуля GPS; " + help_
+            elif self._starlink_seen():
                 text = (
                     "немає модуля GPS; антена Starlink координат не дає — можливо, треба дозволити розташування "
                     "в локальній мережі в додатку Starlink"

@@ -441,12 +441,20 @@ def build(rt):
         devices=d,
         starlink_position=lambda: starlink_dish.position,
         starlink_seen=lambda: bool(starlink_dish.available),
+        starlink_help=lambda: starlink_dish.locationHelp,
         path=ACCOUNT_DATA / 'gps-ignore.json',
         timer=not x.first_run_acceptance_smoke,
     )
     d.deviceForgotten.connect(gps_source.forget)
     flight_alerts.attach(gps=gps_source)  # «GPS втрачено» only for a drone that had GPS, not with Starlink
     flight_track.fallback = gps_source.fallback  # the trail and the take-off point from Starlink without GPS
+    # The compass marks and the OSD «ДОДОМУ» from the drone's Starlink dish without a GPS fix.
+    osd_compass.fallback = gps_source.fallback
+    osd_compass.home_fallback = lambda: (
+        (flight_track.homeLatitude, flight_track.homeLongitude) if flight_track.hasHome else None
+    )
+    # Without a GPS fix the dish's position is the drone's: asked every few seconds, not every 30 s.
+    starlink_dish.fast_location = lambda: gps_source.source != 'gps'
     preflight_check = PreflightCheck(
         link_test,
         telemetry=lambda: telemetry.telemetry or {},

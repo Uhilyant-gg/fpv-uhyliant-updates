@@ -56,9 +56,16 @@ Item {
  // «Скільки ще летіти» (flightTimeLeft.state, flight_time_left.py): {available, text, osdText, level, rough, hint}.
  property var timeLeft: ({})
  // The compass tape's marks (osdCompass, osd_compass.py): home and the map's points with bearing and distance;
- // compassReason = why they are not shown («» = they are).
+ // compassReason = why they are not shown («» = they are); compassNote = the tape's small note («позиція: Starlink»
+ // without GPS, «немає позиції»); compassHome = home from the drone {distance, bearing} (from Starlink without GPS).
  property var compassMarks: []
  property string compassReason: ""
+ property string compassNote: ""
+ property var compassHome: ({})
+ // «ДОДОМУ»: the controller's own value; without its GPS, the one the station counts from the drone's Starlink dish.
+ readonly property bool homeFromStation: !(telemetry.homeDistance !== undefined && telemetry.homeDistance !== null && telemetry.homeDistance !== "")
+   && root.compassHome.distance !== undefined
+ readonly property var homeDistanceValue: root.homeFromStation ? Math.round(root.compassHome.distance) : telemetry.homeDistance
  readonly property var landingPrediction: root.landingZone.prediction || ({})
  readonly property bool landingShown: root.landingZone.enabled === true && root.width > 220
  // The main video can show a map window instead of a camera; the landing ring does not belong there.
@@ -322,8 +329,9 @@ Item {
   if (telemetry.connected !== true) return ""
   var freshness = telemetry.freshness || {}
   if (freshness.homeBearing === false || freshness.heading === false) return ""
-  var bearing = Number(telemetry.homeBearing), heading = Number(telemetry.heading)
-  if (telemetry.homeBearing === null || telemetry.homeBearing === undefined || telemetry.heading === null || telemetry.heading === undefined) return ""
+  var rawBearing = root.homeFromStation ? root.compassHome.bearing : telemetry.homeBearing
+  var bearing = Number(rawBearing), heading = Number(telemetry.heading)
+  if (rawBearing === null || rawBearing === undefined || telemetry.heading === null || telemetry.heading === undefined) return ""
   if (!isFinite(bearing) || !isFinite(heading)) return ""
   var relative = ((bearing - heading) % 360 + 360) % 360
   return " " + "↑↗→↘↓↙←↖".charAt(Math.round(relative / 45) % 8)
@@ -418,7 +426,7 @@ Item {
   case "altitude": return "ВИС " + root.osdValue("altitude", telemetry.altitude, "М", 0)
   case "speed": return root.osdValue("groundSpeed", root.speedKmh(telemetry.groundSpeed), "КМ/ГОД", 0)
   case "heading": return "КУРС " + root.osdValue("heading", telemetry.heading, "", 0)
-  case "homeDistance": return "ДОДОМУ " + root.osdValue("homeDistance", telemetry.homeDistance, "М", 0)
+  case "homeDistance": return "ДОДОМУ " + root.osdValue("homeDistance", root.homeDistanceValue, "М", 0)
   case "timeLeft": return root.timeLeft.available === true ? root.timeLeft.osdText : (root.timeLeftCounting() ? "ЛЕТІТИ ..." : "ЛЕТІТИ -")
   case "video": return video.streamId ? (video.state === "playing" ? "ВІДЕО ОК" : "ВІДЕО ЧЕКАЮ") : "ВІДЕО НЕМАЄ"
   case "ipLink":
@@ -491,7 +499,7 @@ Item {
   {name:"starlinkSignal", data:root.starlinkAvailable && root.starlinkStatus.snrAboveNoise !== undefined, group:"top-right", defaultX:5, defaultY:77, text:root.starlinkSignalLine()},
   {name:"ipLink", data:Number((root.ipLink || {}).pingMs) >= 0 || (root.ipLink || {}).hasStream === true, group:"top-left", defaultX:5, defaultY:83, text:root.ipLinkLine()},
   {name:"ipControl", data:(root.ipControl || {}).on === true, group:"top-left", defaultX:5, defaultY:89, text:root.ipControlLine()},
-  {name:"homeDistance", data:root.has("homeDistance", telemetry.homeDistance), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", telemetry.homeDistance, " м", 0) + root.homeArrow()},
+  {name:"homeDistance", data:root.has("homeDistance", root.homeDistanceValue), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", root.homeDistanceValue, " м", 0) + root.homeArrow()},
   // Shown while flying even before it knows (then «рахую…» / «—»); the mouse over it tells what it is based on.
   {name:"timeLeft", data:(root.timeLeft || {}).available === true || (telemetry.connected === true && telemetry.armed === true), group:"top-right", defaultX:5, defaultY:95, text:root.timeLeftLine(), hint:(root.timeLeft || {}).hint || ""}
  ]
@@ -980,7 +988,7 @@ Item {
    return bottom
   }
   width: Math.min(root.width * 0.6, 440 * k, underCorners ? root.width - 2 * root.safeMarginX : roomBetween)
-  height: 62 * k
+  height: 72 * k
   x: moving ? movingX : root.centeredLeft("compass", width, 50)
   y: moving ? movingY : root.centeredTop("compass", height, root.height > 0 ? (Math.max(root.safeMarginY, root.topInset, underCorners ? cornersBottom + 4 * k : 0) + height / 2) * 100 / root.height : 6)
   property bool moving: false
@@ -991,7 +999,8 @@ Item {
   readonly property bool hasHeading: telemetry.connected === true && (telemetry.freshness || {}).heading !== false
     && telemetry.heading !== null && telemetry.heading !== undefined && telemetry.heading !== "" && isFinite(Number(telemetry.heading))
   readonly property string reason: !hasHeading ? (telemetry.connected === true ? "немає напрямку з польотника" : "немає даних з польотника") : root.compassReason
-  readonly property bool grey: !hasHeading || root.compassReason !== ""
+  // Grey only without a heading: no position hides the marks, the tape itself is still right.
+  readonly property bool grey: !hasHeading
   readonly property color ink: grey ? "#a9b4bf" : root.textColor
   // The heading followed by the shortest way round, eased over one telemetry step.
   property real shown: 0
@@ -1005,11 +1014,14 @@ Item {
   }
   Behavior on shown { id: shownAnim; NumberAnimation { duration: 80 } }
   readonly property real heading: ((shown % 360) + 360) % 360
-  readonly property real tapeTop: 16 * k
-  readonly property real tapeHeight: 22 * k
+  // Owner 2026-12-15: no band behind the scale (white ticks with a dark edge, as the rest of the OSD); the heading a
+  // bigger number in a small box with the pointer under it, above the scale; the marks under the scale; no long words.
+  readonly property real boxHeight: 20 * k
+  readonly property real pointerHeight: 6 * k
+  readonly property real tapeTop: boxHeight + pointerHeight
+  readonly property real tapeHeight: 20 * k
+  readonly property real marksTop: tapeTop + tapeHeight + 1 * k
   function rel(bearing) { return ((Number(bearing) - compass.heading + 540) % 360) - 180 }
-  // The tape's backing: barely there, so the scale reads on a bright sky.
-  Rectangle { x: 0; y: compass.tapeTop; width: parent.width; height: compass.tapeHeight; radius: 3 * compass.k; color: "#33000000" }
   Item {
    objectName: "osd-compass-tape"
    x: 0; y: compass.tapeTop; width: parent.width; height: compass.tapeHeight
@@ -1028,51 +1040,63 @@ Item {
      ctx.reset()
      var names = {0: "ПН", 90: "СХ", 180: "ПД", 270: "ЗХ", 360: "ПН"}
      var lw = Math.max(1, compass.k)
+     var top = 1.5 * compass.k  // the ticks hang from the pointer's side; their dark edge stays inside
      for (var d = -60; d <= 420; d += 5) {
       var x = (d + 60) * compass.ppd, deg = ((d % 360) + 360) % 360
       var len = d % 30 === 0 ? 7 : (d % 10 === 0 ? 5 : 3)
-      markPainter.strokeBoth(ctx, String(compass.ink), lw, function() { ctx.moveTo(x, height); ctx.lineTo(x, height - len * compass.k) }, false)
+      markPainter.strokeBoth(ctx, String(compass.ink), lw, function() { ctx.moveTo(x, top); ctx.lineTo(x, top + len * compass.k) }, false)
       if (d % 30 === 0) {
        var text = names[deg] !== undefined ? names[deg] : String(deg)
-       markPainter.label(ctx, text, x, height * 0.38, deg === 0 ? "#ff8f80" : String(compass.ink), (deg % 90 === 0 ? 11 : 10) * compass.k, "center")
+       markPainter.label(ctx, text, x, height * 0.68, deg === 0 ? "#ff8f80" : String(compass.ink), (deg % 90 === 0 ? 11 : 10) * compass.k, "center")
       }
      }
     }
    }
   }
-  // The heading: a pointer into the tape and the number under it.
+  // The heading: a bigger number in a small box, its pointer down into the scale.
+  Rectangle {
+   objectName: "osd-compass-box"
+   width: Math.max(40 * compass.k, headingText.implicitWidth + 12 * compass.k); height: compass.boxHeight
+   x: (compass.width - width) / 2; y: 0
+   radius: 3 * compass.k
+   color: "#a6000000"
+   border.width: Math.max(1, compass.k); border.color: compass.grey ? "#a9b4bf" : root.textColor
+   Text {
+    id: headingText
+    objectName: "osd-compass-heading"
+    anchors.centerIn: parent
+    text: compass.hasHeading ? Math.round(compass.heading) % 360 + "°" : "—"
+    color: compass.ink
+    style: Text.Outline; styleColor: "#cc000000"
+    font.pixelSize: 15 * compass.k; font.bold: true
+    font.features: { "tnum": 1 }
+   }
+  }
   Canvas {
    objectName: "osd-compass-pointer"
-   width: 12 * compass.k; height: 7 * compass.k
-   x: (compass.width - width) / 2; y: compass.tapeTop + compass.tapeHeight - 1
-   property var key: [String(compass.ink), width]
+   width: 12 * compass.k; height: compass.pointerHeight + 1
+   x: (compass.width - width) / 2; y: compass.boxHeight - 1
+   property var key: [String(compass.ink), width, height]
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
     ctx.reset()
-    ctx.beginPath(); ctx.moveTo(width / 2, 0); ctx.lineTo(width - 1, height - 1); ctx.lineTo(1, height - 1); ctx.closePath()
+    ctx.beginPath(); ctx.moveTo(1, 0); ctx.lineTo(width - 1, 0); ctx.lineTo(width / 2, height - 1); ctx.closePath()
     ctx.fillStyle = String(compass.ink); ctx.fill(); ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 1; ctx.stroke()
    }
   }
+  // A few words at the box's right, never under it: «позиція: Starlink» (where the position comes from without GPS,
+  // not a warning), «немає позиції», «немає напрямку».
   Text {
-   objectName: "osd-compass-heading"
-   anchors.horizontalCenter: parent.horizontalCenter
-   y: compass.tapeTop + compass.tapeHeight + 6 * compass.k
-   text: compass.hasHeading ? Math.round(compass.heading) % 360 + "°" : (compass.reason || "—")
-   color: compass.hasHeading ? compass.ink : root.warning
-   style: Text.Outline; styleColor: "#cc000000"
-   font.pixelSize: (compass.hasHeading ? 13 : 11) * compass.k; font.bold: true
-   font.features: { "tnum": 1 }
-  }
-  Text {
-   objectName: "osd-compass-reason"
-   visible: compass.hasHeading && root.compassReason !== ""
+   objectName: "osd-compass-note"
+   readonly property string words: !compass.hasHeading ? "немає напрямку" : root.compassNote
+   visible: words !== ""
+   text: words
    anchors.right: parent.right
-   y: compass.tapeTop + compass.tapeHeight + 7 * compass.k
-   text: root.compassReason
-   color: root.warning
+   y: (compass.boxHeight - height) / 2
+   color: !compass.hasHeading ? root.warning : (root.compassNote === "позиція: Starlink" ? root.textColor : "#a9b4bf")
    style: Text.Outline; styleColor: "#cc000000"
-   font.pixelSize: 10 * compass.k
+   font.pixelSize: 10 * compass.k; font.bold: true
   }
   // Home and the map's points.
   Repeater {
@@ -1088,7 +1112,7 @@ Item {
     z: home ? 2 : 1
     width: 1; height: 1
     x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd
-    y: compass.tapeTop + 4 * compass.k
+    y: compass.marksTop
     readonly property color tint: home ? "#5cf08f" : "#6fe7ff"
     Canvas {
      objectName: "osd-compass-icon"
@@ -1119,7 +1143,7 @@ Item {
      objectName: "osd-compass-label"
      text: (mark.home ? "Дім" : mark.modelData.name) + " · " + mark.modelData.distanceText
      x: mark.edge > 0 ? -width + 6 * compass.k : (mark.edge < 0 ? -6 * compass.k : -width / 2)
-     y: -height - 1
+     y: 12 * compass.k
      color: mark.tint
      style: Text.Outline; styleColor: "#cc000000"
      font.pixelSize: 10 * compass.k; font.bold: true
