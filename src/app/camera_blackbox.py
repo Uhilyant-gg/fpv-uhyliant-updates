@@ -14,11 +14,12 @@ told at the next start too."""
 
 from __future__ import annotations
 
-import json
 import re
 import threading
 import time
 from pathlib import Path
+
+from json_store import read_json, write_json_atomic
 
 import camera_pace
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -142,10 +143,7 @@ class CameraBlackBox(QObject):
     def _load_boots(self) -> dict[str, float]:
         if self._boots_file is None:
             return {}
-        try:
-            data = json.loads(self._boots_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        data = read_json(self._boots_file)
         if not isinstance(data, dict):
             return {}
         return {str(k): float(v) for k, v in data.items() if isinstance(v, (int, float))}
@@ -159,8 +157,7 @@ class CameraBlackBox(QObject):
             return
         newest = dict(sorted(self._saved_boots.items(), key=lambda kv: kv[1])[-KEEP_BOOTS:])
         try:
-            self._boots_file.parent.mkdir(parents=True, exist_ok=True)
-            self._boots_file.write_text(json.dumps(newest), encoding="utf-8")
+            write_json_atomic(self._boots_file, newest)
         except OSError:
             pass  # the next start may miss one restart: never a reason to stop
 

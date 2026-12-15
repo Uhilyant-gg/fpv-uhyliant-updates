@@ -1,14 +1,18 @@
-"""Target capture on/off and the look of the held target's box (owner 2026-12-11: «додай кнопку для вмикання функції,
-налаштування форми захвату та розміру»).
+"""Target capture on/off, the zone at a capture and the look of the held target's box (owner 2026-12-11: «додай кнопку
+для вмикання функції, налаштування форми захвату та розміру»; then ONE tile «Захват цілі» whose ⚙ holds the zone too).
 
 One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot's, not a camera's):
 
 - ``enabled``: a left click on the main video captures a target (default on). Off = the click captures nothing and a
   held target is released at once (``released`` → camera_zone.clearTarget). The «Захват цілі» tile and the T key.
+- ``zone``: «Показувати зону (збільшення) при захваті» (default on): the camera lays its zoom window into the video
+  while a target is held. Off = only the mark on the video, the camera's window is never opened (camera_zone).
+- ``colour``: the mark's colour, ``green`` (default, as before) / ``white`` / ``yellow`` / ``cyan`` / ``red``; a lost
+  target is always amber.
 - ``shape``: ``corners`` (default, four thin corner marks), ``frame`` (a thin square), ``circle``, ``cross`` (a small
   plus), ``dot``.
 - ``metres``: the box's size in the owner's own unit — the size an object of N metres has 40 m away through the lens
-  (0.5 / 1 / 2 / 4 m presets, any value 0.25…8; default 1). The box on the screen is ``side_fraction(metres)`` of the
+  (a slider 0.25…8; default 1). The box on the screen is ``side_fraction(metres)`` of the
   picture's width: ``metres / 2 / 40 / tan(HFOV / 2)``, HFOV the station's assumed 120° (as the OSD horizon and the
   landing area), never under ``MIN_PX``.
 - ``opacity``: 20…100 % (default 60).
@@ -25,13 +29,14 @@ import json_store
 
 SHAPES = ("corners", "frame", "circle", "cross", "dot")
 SHAPE_NAMES = {"corners": "Кутики", "frame": "Рамка", "circle": "Коло", "cross": "Хрестик", "dot": "Крапка"}
-PRESETS = (0.5, 1.0, 2.0, 4.0)
+COLOURS = {"green": "#9cf0b4", "white": "#f4f7fb", "yellow": "#ffd23f", "cyan": "#6fe3ff", "red": "#ff6b6b"}
+COLOUR_NAMES = {"green": "Зелений", "white": "Білий", "yellow": "Жовтий", "cyan": "Блакитний", "red": "Червоний"}
 METRES_MIN, METRES_MAX = 0.25, 8.0
 OPACITY_MIN, OPACITY_MAX = 20, 100
 DISTANCE_M = 40.0
 LENS_HFOV_DEG = 120.0
 MIN_PX = 12.0
-DEFAULTS = {"enabled": True, "shape": "corners", "metres": 1.0, "opacity": 60}
+DEFAULTS = {"enabled": True, "zone": True, "colour": "green", "shape": "corners", "metres": 1.0, "opacity": 60}
 
 
 def side_fraction(metres: float, hfov_deg: float = LENS_HFOV_DEG, distance: float = DISTANCE_M) -> float:
@@ -72,8 +77,11 @@ class TargetLook(QObject):
         self._path = Path(store_path) if store_path else None
         self._v = dict(DEFAULTS)
         saved = json_store.read_json_dict(self._path) if self._path is not None else {}
-        if isinstance(saved.get("enabled"), bool):
-            self._v["enabled"] = saved["enabled"]
+        for key in ("enabled", "zone"):
+            if isinstance(saved.get(key), bool):
+                self._v[key] = saved[key]
+        if saved.get("colour") in COLOURS:
+            self._v["colour"] = saved["colour"]
         if saved.get("shape") in SHAPES:
             self._v["shape"] = saved["shape"]
         m = _metres(saved.get("metres"))
@@ -98,6 +106,23 @@ class TargetLook(QObject):
     @Property(bool, notify=changed)
     def enabled(self):
         return bool(self._v["enabled"])
+
+    @Property(bool, notify=changed)
+    def zone(self):
+        """The camera's zoom window opens at a capture (else only the mark)."""
+        return bool(self._v["zone"])
+
+    @Property(str, notify=changed)
+    def colour(self):
+        return self._v["colour"]
+
+    @Property(str, notify=changed)
+    def colourHex(self):
+        return COLOURS[self._v["colour"]]
+
+    @Property("QVariantList", constant=True)
+    def colourChoices(self):
+        return [{"key": k, "name": COLOUR_NAMES[k], "hex": v} for k, v in COLOURS.items()]
 
     @Property(str, notify=changed)
     def shape(self):
@@ -127,10 +152,6 @@ class TargetLook(QObject):
     def shapeChoices(self):
         return [{"key": k, "name": SHAPE_NAMES[k]} for k in SHAPES]
 
-    @Property("QVariantList", constant=True)
-    def presets(self):
-        return list(PRESETS)
-
     @Property(float, constant=True)
     def metresMin(self):
         return METRES_MIN
@@ -157,6 +178,19 @@ class TargetLook(QObject):
     def toggle(self):
         self.setEnabled(not self.enabled)
 
+    @Slot(bool)
+    def setZone(self, on):
+        self._set("zone", bool(on))
+
+    @Slot()
+    def toggleZone(self):
+        self.setZone(not self.zone)
+
+    @Slot(str)
+    def setColour(self, colour):
+        if colour in COLOURS:
+            self._set("colour", colour)
+
     @Slot(str)
     def setShape(self, shape):
         if shape in SHAPES:
@@ -173,8 +207,3 @@ class TargetLook(QObject):
         o = _opacity(percent)
         if o is not None:
             self._set("opacity", o)
-
-    @Slot()
-    def reset(self):
-        for key in ("shape", "metres", "opacity"):
-            self._set(key, DEFAULTS[key])

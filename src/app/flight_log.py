@@ -29,11 +29,12 @@ from PySide6.QtGui import QDesktopServices
 
 import flight_recorder
 import flight_verdict
+from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
-SHORT_FLIGHT_S = 20  # shorter visits to the flight screen get no summary popup
+SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = "flight.json"
 _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
@@ -103,6 +104,7 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "longestOutageS": verdict["longestOutageS"],
         "lostS": verdict["noVideoS"],
         "videoNever": verdict["videoNever"],
+        "readOnlyS": verdict["readOnlyS"],
         "fpsAvg": round(sum(fps) / len(fps), 1) if fps else None,
         "fpsMin": min(fps) if fps else None,
         "latencyMaxMs": max(latency) if latency else None,
@@ -177,12 +179,7 @@ def day_label(day, today) -> str:
     return f"{day.day} {MONTHS[day.month - 1]} {day.year}"
 
 
-def _read_json(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+_read_json = read_json_dict
 
 
 def list_flights(root: Path, today) -> list[dict]:
@@ -226,7 +223,7 @@ class FlightLog:
         self.samples: list[dict] = []
         self.events: list[dict] = []
         self.header = dict(header)
-        (self.folder / HEADER).write_text(json.dumps(self.header, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json_atomic(self.folder / HEADER, self.header, ensure_ascii=False, indent=1)
         self._seconds = open(self.folder / "seconds.jsonl", "a", encoding="utf-8")
         self._events = open(self.folder / "events.jsonl", "a", encoding="utf-8")
 
@@ -273,7 +270,7 @@ class FlightLog:
         summary["camera"] = self.header.get("camera", "")
         summary["cameraId"] = self.header.get("cameraId", "")  # «Втрачено» in the summary (owner, 2026-12-08)
         summary["folder"] = str(self.folder)
-        (self.folder / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
+        write_json_atomic(self.folder / "summary.json", summary, ensure_ascii=False, indent=1)
         text = [f"Політ {self.header.get('started', '')} · {self.header.get('camera', '')}", ""] + summary_lines(
             summary
         )
@@ -585,6 +582,14 @@ class BlackBoxRuntime(QObject):
                 text = "Камера перезапустилась"  # told only by its uptime: nobody saw it gone (no agent)
             self._log.event(f"{text}: {data.get('host', '')}", f"camera-{kind}", data)
 
+    @Slot("QVariantMap")
+    def noteStarlink(self, data):
+        """An outage a Starlink dish reported (starlink_runtime.outageSeen): a cause of the summary, at its time."""
+        if self._log is not None and data:
+            data = dict(data)
+            text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}"
+            self._log.event(text, "starlink", data)
+
     @Slot("QVariantList")
     def notePreflight(self, problems):
         """The silent check at «Почати політ» found problems: each one a cause of the summary."""
@@ -657,18 +662,25 @@ class BlackBoxRuntime(QObject):
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             summary = {}
-        if summary.get("durationS", 0) < SHORT_FLIGHT_S and not any(x.get("armed") for x in log.samples):
-            # A short look at the flight screen without arming is not a flight: nothing for the journal.
+        short = (
+            bool(summary)
+            and summary.get("durationS", 0) < SHORT_FLIGHT_S
+            and not any(x.get("armed") for x in log.samples)
+        )
+        if short:
+            # A short look at the flight screen without arming is not a flight: nothing for the journal. The summary
+            # window still opens (owner 2026-12-12: «він має бути завжди»), it only has no files to show.
             shutil.rmtree(log.folder, ignore_errors=True)
-            summary = {}
-        if summary and recorded:
+            summary["folder"] = ""
+            summary["short"] = True
+        elif summary and recorded:
             summary["recorder"] = recorded
         self._summary = summary
         self._read_flights_later()
         self.changed.emit()
-        if summary and summary.get("durationS", 0) >= SHORT_FLIGHT_S:
-            self.finished.emit()
-        if summary and recorded:
+        if summary:
+            self.finished.emit()  # after EVERY exit from the flight screen, whatever its length
+        if summary and recorded and not short:
             self._after(log.folder, dict(log.header))
 
     def _after(self, folder: Path, header: dict):

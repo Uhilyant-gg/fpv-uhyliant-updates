@@ -327,6 +327,8 @@ Item {
        spacing: 8
        Text { visible: modelData.k !== ""; text: modelData.k; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 150; wrapMode: Text.Wrap }
        Text { text: modelData.v; color: modelData.k !== "" ? theme.text : theme.textDim; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+       // An address, when there is one, only on hover (owner 2026-12-12: no raw IPs in the text).
+       HoverHint { text: modelData.tip || ""; delay: 600 }
       }
      }
      Flow {

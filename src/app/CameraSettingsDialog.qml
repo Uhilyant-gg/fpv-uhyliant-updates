@@ -35,7 +35,6 @@ Popup {
  // Uhiles: everything shown, nothing typed.
  readonly property bool ours: deviceId !== ""
  readonly property var links: ours ? (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.linksFor(deviceId)) : ({})
- readonly property bool nightKnown: typeof cameraNight !== "undefined" && cameraNight !== null
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
@@ -67,17 +66,22 @@ Popup {
  function linkLine(kind) {
   var link = links[kind] || {}
   var name = ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind]
+  // Plain words only (owner 2026-12-12: a raw «2a0d:…» meant nothing): the address is in the hover hint (linkTip).
   if (kind === "static") {
    // station_reach: the router's port, the camera's test packet, or why it cannot work on this network.
-   if (link.ok) return name + ": " + link.address + " ✓" + (link.detail ? " · " + link.detail : "")
+   if (link.ok) return name + ": працює ✓" + (link.detail ? " · " + link.detail : "")
    if (link.blocked) return name + ": ✗ " + (link.text || link.reason)
    if (link.state === "unconfigured" && !link.text) return name + ": станція визначить адресу ПК, коли виберете"
-   return name + ": " + (link.address ? link.address + " · " : "") + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
+   return name + ": " + (link.text || link.reason || "чекає камеру") + (link.detail ? " (" + link.detail + ")" : "")
   }
-  if (link.ok) return name + ": " + link.address + " ✓"
-  if (link.state === "checking") return name + ": " + (link.address || "—") + " · перевіряю…"
+  if (link.ok) return name + ": працює ✓"
+  if (link.state === "checking") return name + ": перевіряю…"
   if (kind === "starlink" && !link.address) return name + ": немає (" + (link.reason || "у камери немає IPv6") + ")"
-  return name + ": " + (link.address ? link.address + " " : "") + "✗ " + (link.reason || "не відповідає")
+  return name + ": ✗ " + (link.reason || "не відповідає")
+ }
+ function linkTip(kind) {
+  var a = (links[kind] || {}).address || ""
+  return a ? (kind === "static" ? "Біла адреса ПК і порт: " : "Адреса камери: ") + a : ""
  }
  property color fg: theme.text
  property color sub: theme.textDim
@@ -293,6 +297,7 @@ Popup {
      objectName: "cameraLink-" + modelData
      readonly property var link: root.links[modelData] || ({})
      text: root.linkLine(modelData)
+     HoverHint { text: root.linkTip(modelData); delay: 600 }
      color: link.ok ? theme.ok : (link.state === "checking" || (modelData === "static" && link.state === "unconfigured" && !link.blocked) ? root.sub : (modelData === "starlink" && !link.address ? root.sub : (link.blocked ? theme.bad : theme.warn)))
      font.pixelSize: 13
      wrapMode: Text.WordWrap
@@ -302,6 +307,7 @@ Popup {
    Text {
     objectName: "cameraVideoNow"
     text: "Відео зараз іде: " + (root.links.video || "—")
+    HoverHint { text: root.links.videoWhere ? "Камера шле відео на " + root.links.videoWhere : ""; delay: 600 }
     color: root.fg
     font.pixelSize: 13
     wrapMode: Text.WordWrap
@@ -328,56 +334,6 @@ Popup {
    }
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
-
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
-
-  // «Чіткість відео» (owner 2026-12-10: moved here from the OSD settings): this PC's graphics card, all cameras.
-  Switch {
-   objectName: "videoSharpen"
-   visible: typeof station !== "undefined" && station !== null
-   text: "Чіткість відео (на відеокарті ПК)"
-   Layout.fillWidth: true
-   // Basic style: on = palette.dark, off = palette.midlight — both grey in our theme (Тести 2.1.3). On = the accent.
-   palette.dark: theme.accent
-   checked: typeof station !== "undefined" && station !== null && station.videoSharpen === true
-   palette.windowText: root.fg
-   onToggled: station.setVideoSharpen(checked)
-   HoverHint { text: "Станція підкреслює дрібні деталі відео на відеокарті цього ПК, для всіх камер: затримки не додає, камеру не змінює. На запису «усе як на екрані» теж. У темряві, коли камера сильно підсилює сигнал, слабшає сама: інакше підкреслювала б шум." }
-  }
-  Text {
-   objectName: "videoSharpenHint"
-   visible: typeof station !== "undefined" && station !== null
-   text: "Підкреслює дрібні деталі й збільшує мале відео на відеокарті цього ПК. Затримки не додає, камеру не навантажує; на слабкому ноутбуці трохи більше навантажує відеокарту."
-   color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   Layout.leftMargin: 4
-  }
-  Text {
-   objectName: "videoSharpenNote"
-   visible: text !== "" && typeof station !== "undefined" && station !== null && station.videoSharpen === true
-   text: typeof cameraGain !== "undefined" && cameraGain ? cameraGain.note : ""
-   color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-  }
-
-
-  // The IR-cut filter by hand (owner 2026-12-10: moved here from «Пульт», which keeps only assigning a switch to it).
-  Rectangle { visible: root.nightKnown; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }
-  RowLayout {
-   objectName: "cameraNightRow"
-   visible: root.nightKnown
-   Layout.fillWidth: true
-   spacing: 6
-   Text {
-    text: "Шторка (ІЧ-фільтр)"; color: root.fg; font.pixelSize: 13; Layout.fillWidth: true
-    HoverHint { text: "День — кольорова картинка; Ніч — шторку прибрано, картинка чорно-біла (бачить у темряві з підсвіткою). Тумблером пульта — «Пульт» → «Шторка: день / ніч»." }
-   }
-   Button { objectName: "nightDay"; text: "День"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "day"; onClicked: cameraNight.setNightFor(root.deviceId, false) }
-   Button { objectName: "nightNight"; text: "Ніч"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; highlighted: root.nightKnown && cameraNight.mode === "night"; onClicked: cameraNight.setNightFor(root.deviceId, true) }
-   Button {
-    objectName: "nightUnstick"; text: "Клацнути"; flat: true; enabled: root.nightKnown && !cameraNight.busy && root.flyingBy === ""; onClicked: cameraNight.unstickFor(root.deviceId)
-    HoverHint { text: "Якщо вдень картинка чорно-біла — шторка запала: станція клацне нею кілька разів." }
-   }
-  }
-  Text { objectName: "nightMessage"; visible: root.nightKnown && text !== ""; text: root.nightKnown ? cameraNight.message : ""; color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // «Обслуговування» (owner, 2026-12-05 «менше кнопок»): the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 6; color: theme.line }

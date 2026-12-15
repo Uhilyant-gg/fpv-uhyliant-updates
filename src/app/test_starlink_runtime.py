@@ -52,7 +52,10 @@ class Channel:
 
     def sendall(self, data):
         self.sent += data
-        if data.endswith(sd.frame(sd.request(sd.GET_LOCATION))):
+        other = [k for k in self.answers if k == sd.WIFI_GET_CLIENTS and data.endswith(sd.frame(sd.request(k)))]
+        if other:
+            field = other[0]
+        elif data.endswith(sd.frame(sd.request(sd.GET_LOCATION))):
             field = sd.GET_LOCATION
         elif data.endswith(sd.frame(sd.request(sd.GET_OBSTRUCTION_MAP))):
             field = sd.GET_OBSTRUCTION_MAP
@@ -319,3 +322,141 @@ def test_a_huge_number_from_the_dish_never_breaks_the_screen(monkeypatch):
         rt.property(name)
     assert not errors
     assert rt.property("status")["odd"] == float(2**64 + 5)
+
+
+# --- the dish next to the PC, outages for «Підсумок польоту», early spares (owner 2026-12-11) -------------------
+from test_starlink_recorded import HISTORY_2026_11, HISTORY_NOW, STATUS_2026_11  # noqa: E402
+
+
+class Direct:
+    """The PC's own channel to the dish next to it (or to the Starlink router)."""
+
+    def __init__(self, answers, fail=False):
+        self.answers, self.fail, self.asked = answers, fail, []
+
+    def __call__(self, host, port):
+        self.asked.append((host, port))
+        if self.fail:
+            raise OSError("no route")
+        return Channel(self.answers)
+
+
+def ground_answers(status=STATUS_2026_11, history=HISTORY_2026_11):
+    return {
+        sd.GET_STATUS: status,
+        sd.GET_HISTORY: history,
+    }
+
+
+def make_two(ground, wall=lambda: HISTORY_NOW, drone_status=None):
+    rt = make()
+    if drone_status is not None:
+        Shell.answers[sd.GET_STATUS] = drone_status
+    rt._ground_open = ground
+    rt._wall = wall
+    return rt
+
+
+def test_the_dish_next_to_the_pc_is_read_straight_from_the_pc():
+    ground = Direct(ground_answers())
+    rt = make_two(ground)
+    rt.setActive(True)
+    assert ("192.168.100.1", 9201) in ground.asked
+    g = rt.ground
+    assert g["available"] and g["status"]["stateText"] == "на зв’язку" and not g["same"]
+    # Its outages are in the Starlink window, with the side told.
+    events = rt.events
+    assert events[0]["text"] == "великі втрати на прийомі" and events[0]["side"] == "Starlink біля ПК"
+    assert rt.details["side"] == "drone"
+
+
+def test_one_dish_for_the_pc_and_the_drone_is_told_once():
+    # Case A (2026-12-11): the PC and the drone on one Starlink router: both reads are the same dish.
+    ground = Direct(ground_answers())
+    rt = make_two(ground, drone_status=STATUS_2026_11)
+    rt.setActive(True)
+    rt.poll()
+    assert rt.ground["same"]
+    sides = {e["side"] for e in rt.events}
+    assert sides == {"Starlink"}
+    assert len(rt.events) == len({(e["time"], e["text"]) for e in rt.events})
+
+
+def test_a_pc_without_a_dish_is_asked_rarely():
+    clock = [0.0]
+    ground = Direct({}, fail=True)
+    rt = StarlinkRuntime(Devices(), Connections(""), Shell, run_async=False, clock=lambda: clock[0], ground_open=ground)
+    rt.setActive(True)
+    for _ in range(5):
+        clock[0] += 3
+        rt.poll()
+    assert len(ground.asked) == 1 and not rt.ground["available"]
+    clock[0] += 30
+    rt.poll()
+    assert len(ground.asked) == 2
+
+
+def test_outages_during_the_flight_go_to_the_flight_summary_once():
+    ground = Direct(ground_answers(history=msg(sd.DISH_GET_HISTORY, vint(1, 1))))
+    now = [HISTORY_NOW - 5000]  # the flight screen opened before the last few of the dish's events
+    rt = make_two(ground, wall=lambda: now[0])
+    seen = []
+    rt.outageSeen.connect(lambda data: seen.append(dict(data)))
+    rt.setActive(True)
+    now[0] = HISTORY_NOW
+    ground.answers[sd.GET_HISTORY] = HISTORY_2026_11
+    rt._ground_hist_at = -1e9
+    rt.poll()
+    texts = [(e["sideText"], e["text"]) for e in seen]
+    assert ("Starlink біля ПК", "великі втрати на прийомі") in texts
+    hist = sd.history(sd._message(sd.decode(HISTORY_2026_11), sd.DISH_GET_HISTORY), HISTORY_NOW)
+    in_flight = [e for e in hist["events"] if e["agoS"] <= 5000 + 5]
+    assert len(seen) == len(in_flight) == 1
+    rt._ground_hist_at = -1e9
+    rt.poll()
+    assert len(seen) == 1, "each outage only once"
+
+
+def test_an_outage_is_blamed_on_the_dish_next_to_the_pc_when_the_drones_lost_nothing():
+    start_gps_ns = int((HISTORY_NOW - 3 - sd.GPS_UNIX_OFFSET_S) * 1e9)
+    pc_outage = vint(1, 10) + msg(1009, vint(1, 7) + vint(2, start_gps_ns) + vint(3, 2_000_000_000))
+    other = sd.decode(STATUS_2026_11)[sd.DISH_GET_STATUS][-1]
+    other = other.replace(b"ut-test-dish", b"ut-pc-dish-1")
+    ground = Direct(
+        {sd.GET_STATUS: msg(sd.DISH_GET_STATUS, other), sd.GET_HISTORY: msg(sd.DISH_GET_HISTORY, pc_outage)}
+    )
+    rt = make_two(ground)
+    rt.setActive(True)
+    Shell.answers[sd.GET_HISTORY] = msg(sd.DISH_GET_HISTORY, vint(1, 5) + packed_floats(1001, [0.0] * 10))
+    rt.explainOutage(3)
+    assert rt.lastOutageCause == "Starlink біля ПК: немає прийому від супутника"
+    import link_doctor
+
+    assert link_doctor.outage_side("camera-unreachable", "cloud", rt.lastOutageCause) == "тарілка біля ПК"
+
+
+def test_lost_pings_on_the_dish_raise_the_spares_before_the_video_suffers():
+    raw = sd.decode(STATUS_2026_11)[sd.DISH_GET_STATUS][-1]
+    rt = make_two(None, drone_status=msg(sd.DISH_GET_STATUS, raw + f32(1003, 0.05)))
+    rt.setActive(True)
+    assert rt.loss_warning() == "Starlink на дроні: втрати 5 %"
+
+    import video_fec
+
+    policy = video_fec.ReservePolicy()
+    assert policy.update("auto", {"expected": 100, "lost": 0}, early=True) == video_fec.EARLY_PCT
+    assert video_fec.ReservePolicy().update("off", {"expected": 100}, early=True) == 0
+
+
+def test_router_clients_only_while_the_starlink_window_is_open():
+    def client(name, role):
+        return msg(1, msg(1, name.encode()) + vint(14, role))
+
+    router = Direct({sd.WIFI_GET_CLIENTS: msg(sd.WIFI_GET_CLIENTS, client("Controller", 3) + client("PILOT-PC", 1))})
+    rt = make()
+    rt._router_open = router
+    rt.setActive(True)
+    assert router.asked == []
+    rt.setMenuOpen(True)
+    assert router.asked == [("192.168.1.1", 9001)]
+    assert [c["name"] for c in rt.clients] == ["PILOT-PC"]

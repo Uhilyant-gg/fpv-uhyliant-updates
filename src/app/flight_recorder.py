@@ -120,7 +120,12 @@ FIELDS = {
     "dishMs": "Starlink dish latency, ms",
     "dishDropPct": "Starlink dish packet drop, %",
     "dishBlocked": "Starlink sky obstructed",
-    "dishState": "Starlink dish state",
+    "dishState": "Starlink dish state (0 unknown, 1 on the link, 2 searching, 3 booting, 4 outage, 5 no service)",
+    "dishOutage": "Starlink dish: the cause of its outage now",
+    "gDishMs": "Starlink dish next to the PC: latency, ms",
+    "gDishDropPct": "Starlink dish next to the PC: packet drop, %",
+    "gDishState": "Starlink dish next to the PC: state (as dishState)",
+    "gDishOutage": "Starlink dish next to the PC: the cause of its outage now",
     # station
     "cpuPct": "the station process CPU, % of one core",
     "ramMb": "the station process memory, MB",

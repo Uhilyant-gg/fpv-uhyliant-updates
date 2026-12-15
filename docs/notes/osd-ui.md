@@ -1,0 +1,173 @@
+# OSD, flight screen, windows, summary, home screen UI
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
+  Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
+  tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no
+  flight, no tour/pause, no teaching video; the mp4s are no longer packaged); no panel over the video (owner,
+  option «А»): the normal flight bar with «OSD, пресети, пороги» (in place of «⚠ Втрачено») and «⏏ Вийти», a small
+  note «Налаштування екрана — дрона немає» in the bottom-right corner; the warning buttons are gone. ALL simulation
+  removed (owner «також повністю прибрати всі симуляції звідси», PR #292): setup_sim.py, simulation.py (the
+  Simulated mixin of 17 data sources), demo_track.py gone; setup_screen.py gives only still OSD sample numbers (no
+  position: no map/track); the bar, «Зв’язок», «Обладнання», sound, REC/LIVE show the real state. Kept: the photo
+  and the layout windows (extraWindows demo: Кам 1 / тепловізор as still photos). PR 2 done (owner chose
+  «Віртуальний на MAVLink»): the virtual camera's flight controller (fakefc.py) speaks MAVLink 2 like ArduCopter
+  (heartbeat/mode, battery, GPS, position, attitude, home, RC; takes the agent's RC_CHANNELS_OVERRIDE) and flies;
+  12 scenarios (scenarios.py; console `сценарій <key> [вимк]`, /vcam/state «scenarios», «virtual»: true):
+  політ, втрати відео 5 %, обрив 10 с, затримка 300 мс, втрати керування 20 %, батарея, без GPS, далеко,
+  failsafe (RTL home, lands), дисарм (falls), перегрів 90 °C, камера вимкнулась 20 с; «Втрачено» = the real
+  button. The station (virtual_camera_link.py) asks only the active camera on a private IPv4, port 8099, every
+  2 s / 30 s; a purple «ВІРТУАЛЬНА КАМЕРА · Сценарії» panel on the flight screen only then. e2e 43 checks.
+  LATER: Betaflight over MSP lacks home distance, battery %/cells and FAILSAFE in the station (MSP 106/108/
+  109/130/STATUS flags). Next: PR 3 fake Starlink dish in the virtual camera (station must find a dish not only
+  at 192.168.100.1). The OSD horizon (pitch 0, centre) does not lie on the photo's horizon (≈28 % from the top).
+- FC OSD ON THE WHOLE VIDEO (owner, 2026-12-07: «завжди осд на ввесь екран», no switch; NOT released, NOT verified on
+  hardware): OsdOverlay.fcArea = the visible picture of its videoItem (VideoOutput contentRect / Image painted box, mapped;
+  the whole overlay without video); the DisplayPort grid (any canvas) covers it edge to edge, the picture is drawn with
+  cells of the video's shape («image://fcosd/<frame>/<colour>/<outline>/<cell shape ‰>», osd_displayport.cell_width),
+  characters keep their shape centred in a cell. «Що показувати» = exactly three (owner): «OSD як на польотнику» (fc) /
+  «OSD польотника + OSD станції» (both) / «Тільки OSD станції» (station); the old «Лише OSD у відео» (video) becomes fc.
+  In «both» the station's corner tiles can lie over the FC's corner elements (both now reach the edges).
+- FC OSD = REAL OSD FONTS (owner 2026-12-08: the TTF look-alikes of 2.0.65 rejected, «прибери відображення, та виправ
+  шрифти», «А» + «якісні цифрові шрифти»; NOT released, goes with the next release; NOT verified on the drone). Every
+  cell is the glyph of its code (page × 256 + code) from a glyph sheet (osd_fonts.py; DisplayPortScreen keeps codes,
+  ``lines`` still uses osd_symbols). Built in (tools/build_osd_fonts.py, pinned commits + SHA-256, fonts/LICENSES.md):
+  HD = the HDZero goggles' own BTFL/INAV/ARDU sheets 24×36 + 36×54 (MIT; BMP→PNG same pixels, grey 127 transparent)
+  + INAV's own HD font (inav-configurator resources/osd/digital, GPL; per-glyph PNGs composed by the build tool,
+  default HD for INAV);
+  analogue = Betaflight / INAV (512) / ArduPilot .mcm unchanged (GPL-3.0, GPL-3.0.txt). Checked and NOT used:
+  msp-osd and ArduPilot's Walksnail packs = SNEAKY_FPV designs (permission for those projects only); Betaflight has no
+  HD font of its own. «Автоматично» (default)
+  = the controller's firmware (MSP_FC_VARIANT, fcOsd.variant), HD set on a grid wider than 30 columns; the sheet
+  nearest to the cell's screen height (address part 6, steps of 6 px), .mcm pixels enlarged whole. Colour «Як у
+  шрифті» (default) / white…red / own = multiply tint; outline «Як у шрифті» / thicker black / shadow / dark box;
+  opacity. Card 3 has no preview and NO loading of own fonts (owner «не потрібно кнопку», PR #429's loader removed);
+  a built-in font for another FC than the connected one: amber «Цей шрифт для …, а польотник — …». Address
+  «image://fcosd/<frame>/<rrggbb | font>/<outline>/<cell ‰>/<font>/<cell px>». Changelog line for the release: «OSD польотника малюється справжніми шрифтами OSD, як в
+  окулярах: HD-шрифти HDZero і INAV, шрифти Betaflight / INAV / ArduPilot; шрифт підбирається під польотник сам.»
+  TRIMMED (owner 2026-12-09: «прибрати лишні шрифти, залишити самі топові, та оптимізувати вікно налаштування осд»; «6
+  шрифтів» + window «від вибору в пункті 2 має мінятися налаштування в 3»; NOT released): 18 → 6 fonts, one HD + one
+  analogue «clarity» per firmware (hdzero-btfl, bf-clarity, inav-hd, inav-clarity, hdzero-ardu, ardu-clarity); the
+  PILOT chooses the font (owner «шрифт обирає не станція, а користувач»): «Шрифт» = «Як у польотника» (default) + the 6,
+  for the FC OSD and the tiles; amber warning when it is another firmware's font. OSD settings: cards 3+4 → «3 · Вигляд OSD» showing only what card 2 shows (FC:
+  font line + colour + outline; tiles: colour + size; both: all), one colour row for both (Авто / white / yellow / green /
+  cyan), outline Звичайне / Товще / Темна підкладка; gone: own/red colour, FC opacity, «М’яка тінь», station outline
+  switch (tiles always outlined), «Де стоять спочатку», marks' thickness (follows size) and opacity, «Банок в
+  акумуляторі» (the FC's cellCount first). Old looks/presets: retired values → defaults (osd_fonts._RETIRED).
+  Changelog line: «Налаштування OSD простіші: залишено 6 найкращих шрифтів OSD (стандартно — як у польотника), картка
+  «Вигляд OSD» показує лише те, що вибрано в «Що показувати»; плитки станції — тим самим шрифтом OSD.»
+  Station tiles in the same OSD font (owner «Плитки станції тим самим шрифтом» → «Шрифт OSD, коротко»): short Latin
+  lines (OsdOverlay.osdLine: «16.4V 87%», «ALT 125M», «IP 32MS 0.0%», «CTL 14MS 0.4%»), image://osdtext (the FC's HD set,
+  ForceAsynchronousImageLoading; source only after Component.onCompleted, else a deadlock on Python's lock); without
+  the provider (tests) the Ukrainian Text as before. Default station colour «Авто» (owner kept «OSD як на польотнику»).
+- «НАЛАШТУВАННЯ OSD» REDESIGN (owner 2026-12-10, 5 points; goes with 2.1.14; NOT verified on hardware): live preview
+  (the real OsdOverlay at 960×540 scaled, over videoOut's live picture or setup-field.jpg; no drone = setupScreen.sample);
+  4 cards «Що показувати / Вигляд / Елементи / Попередження», preset in the header (＋ ⋯); reticle/horizon look and the
+  logo are rows of «Елементи». Element registry src/app/osd_elements.py (name, short, group flight/link/power/camera,
+  needs → grey reason, shown, style, hint): ELEMENT_NAMES and defaults come from it, new elements = one entry there.
+  Source «auto» (default): FC DisplayPort OSD when sent, else tiles. Battery thresholds from the FC by itself
+  (flight_alerts.fc_thresholds): MSP 130 cell count + MSP 32 BATTERY_CONFIG warning V/cell (now polled; agent MSP_READS
+  +32), MAVLink BATT_LOW_VOLT/BATT_LOW_MAH/BATT_CAPACITY when PARAM_VALUE goes by; Station.alertThresholds = pilot's
+  typed («manual», per preset in alerts.manual) > FC's > defaults; «↺ з польотника» = useFcAlert; «Стандартні пороги»
+  gone. Test day: MSP 32 on the owner's Betaflight, the preview CPU while the window is open.
+- LOGO OVER THE VIDEO (owner 2026-12-09; NOT released): «Налаштування OSD» → card «7 · Логотип»: one PNG (transparency)
+  or SVG, the station keeps its own copy (osd_logo.py, ACCOUNT_DATA/osd-logo.json with the picture in base64 →
+  station_backup.SERVER_FILES, «Перенесення даних»); a free corner by itself (bottom-right, top-right, bottom-left,
+  top-left; never on a station tile or the FC's OSD: DisplayPortScreen.busy), dragged only with «Розставити елементи»
+  («Повернути у вільний кут»); size 3–40 % of the width (10 %), opacity 10–100 % (80 %); «на екрані / у записі польоту /
+  у трансляції» (default recording + broadcast). Main.qml recordComposite: OsdLogo follows the screen's logo; with
+  recording and broadcast wanting it differently two grabs a tick. Changelog line: «Свій логотип на відео: у записі
+  польоту, у трансляції або на екрані; станція сама ставить його у вільний кут.»
+- WINDOWS NEVER OVERLAP (owner, 2026-12-07, screenshot: the map over the zone; PR #403 merged, NOT released): the
+  cause was «Вільне розміщення» allowing overlap. window_layout.py places every flight-screen window (zone, map, camera
+  streams): new = top-right then down (zone bottom-right); a drop snaps to edges and neighbours (also while dragging),
+  covered windows move aside (dropped right onto one = swap), no room = the drop goes to the nearest free place; resize
+  stops at a neighbour (maxWidth); area change / saved overlaps / no room = all smaller together, then tiled.
+  «Розкладки вікон» REMOVED (owner 2026-12-09: «просто прибери вікно і все»; NOT released): LayoutsPanel.qml, its
+  side-panel tile, saved/ready layouts, «Як минулого разу» and «Вільне розміщення» (free_drop) gone; the station only
+  remembers the last session's windows (restoreSession) and places them itself. Changelog line: «Вікно «Розкладки
+  вікон» прибрано: станція сама запам’ятовує й розставляє вікна.»
+- CAMERA ⚙ FOR UHILES (owner «Б», 2026-12-08; NOT released, goes with the next release; NOT verified on hardware):
+  CameraSettingsDialog for our firmware = nothing typed: one status line (cameraAgent.healthFor: link, chip °C,
+  CPU, uptime, bitrate + fps; «—» unknown; numbers only for the camera the agent runs on), «Тип підключення»
+  Локальна мережа / WireGuard / IPv6 (connectionsRuntime.select, greyed with the reason), read-only «Зв’язок»
+  (connectionsRuntime.linksFor: LAN / WireGuard / IPv6 + «Відео зараз іде»), «Польотник» (fcLink.lineFor),
+  «Прошивка камери» only as «Оновити прошивку» when camera_prepare says «update» (cameraAdd.update). No ZeroTier,
+  «Адреса станції», port or bind for Uhiles; the facts summary drops «ZeroTier немає» for variant uhyliant.
+  Official OpenIPC cameras keep their fields. Changelog line (add with the version bump): «Налаштування камери з
+  прошивкою Uhiles: без полів для введення — станція показує стан камери, зв’язок, куди йде відео, польотник;
+  тип підключення вибирається тут же».
+- «ПІДСУМОК ПОЛЬОТУ» REWORKED (owner chose points 1, 2, 4, 6, 7, 2026-12-08; NOT released, goes with the next release):
+  flight_verdict.py = the verdict + cause lines (thresholds there): red «Серйозні збої» = >5 s without video (one
+  outage or in total), the camera gone/restarted («Камера зникла»: camera_blackbox.cameraEvent → blackBox.noteCamera;
+  one the station itself restarted is no failure), failsafe, video never came; amber «Були збої» = any other cause
+  line; green = none → the window too (owner 2026-12-11: after EVERY flight ≥ SHORT_FLIGHT_S 20 s, «✓ Політ без
+  проблем», no cause lines; the 5-s FlightOkNotice is gone). One line per cause with
+  its time, duplicates merged («21:11 — камера зависла і перезапустилась сама (без відео 25 с)»); packet loss only
+  when the picture really paused/hid frames (frozenMs/hiddenFrames); flight alerts (sample «alerts», far-from-home
+  skipped) and preflight problems (problemFound → notePreflight) are causes too; video lost at the very end while
+  known disarmed = not counted (no FC: amber «наприкінці»); the first seconds before any picture are no outage.
+  Tiles: тривалість · без відео · кадри · затримка; «Найбільші втрати» and «Де обривався» gone; «⚠ Втрачено» on the
+  left, both log buttons kept. Changelog line: «Підсумок польоту: одразу видно, чи все гаразд (зелений / жовтий /
+  червоний), справжні причини збоїв із часом, цифри плитками; політ без проблем — лише коротке повідомлення.»
+- STATION FIXES FROM «ТЕСТИ 2.1.2» (2026-12-09; NOT released): «Підсумок польоту»: a flight with no video at all =
+  «Без відео» its whole length («відео не було весь політ»); a camera restart with no «Камера зникла» in the flight
+  (lost before the start, or no agent: camera_blackbox now sees the boot time in camera_pace move on >10 s, reads the
+  reason from uh-lastboot) is a red cause; the station's own reboot stays «expected» on the «back» too. Screen stalls:
+  the speakers (QAudioSink start ≈0.5 s, writes) live in their own QThread (camera_audio.ThreadedSink); the map's
+  Loader is asynchronous and restoreSession tells QML once. FlightBar Starlink hint via id. SSH logins with the agent
+  answering: fc_link's SSH reader got «wait» (FC port speed, camera load 12) and logged in every 30 s → now it waits
+  for the agent's own uptime/load (≥120 s apart, ≤10 min); camera_photo keeps one login between photos (KeptLogin,
+  closed 30 s after the last); every login's journal line names its thread («так · fc-link»).
+  Sound: 10 s of pure digital silence (peak ≤4) = «камера шле тишу — мабуть, немає мікрофона», the tile hides, back
+  with real sound. That silent Opus costs ≈19 kbit/s on a LAN / ≈43 over WireGuard (50 packets/s of 8 B + headers):
+  built 2026-12-10 as Opus DTX (see «SOUND DTX» at the top).
+- SMALL FIXES FROM «ТЕСТИ 2.1.3» (NOT released): «Вийти» closes the flight bar's side sheets (Main.qml closeFlightSheets:
+  «Обладнання» stayed open on the home screen); FlightOkNotice's click is a TapHandler (no anchors warning in its Row);
+  SSH back-off (camera_setup: after the update's reboot the camera refused ~3 logins a second, «1 fails», several
+  pollers with their own logins): after a refusal every login to that camera waits its turn, one at a time, 1→2→4→8 s,
+  a login it takes clears it, worker threads only. Which poller tried is not proven (no station journal from then):
+  look at the camera's logread after the next update.
+- FEWER BUTTONS (owner, 2026-12-05; DONE, released in 2.0.49; NOT verified on hardware): the
+  flight bar unchanged except «Пульт» left it. «Обладнання» (HardwarePanel) = state only, no buttons; «Пульт» is a
+  line whose ▸ opens ControllerPanel (CompactLine.opens). The camera's ⚙ on the home card (CameraSettingsDialog,
+  now scrolls) has «Обслуговування»: «Перевірити камеру» (cameraGuard.checkFor), «Підготувати ще раз» (only when
+  «Підготовка» has ✗ or preparation failed), «⟳ Перезавантажити камеру» (asks first; cameraGuard.rebootFor: on
+  the home screen «no FC data at all» counts as the ground, the UART audit's rule `not_armed`; the flight screen's
+  reboot rule unchanged), «Перевірити UART» / «Задати порт вручну…» (fcLink.auditUartsFor / setManualFor, only
+  while fcLink.hasFcFor(id) is false); results shown only for that camera (reportFor / uartAuditFor); nothing
+  while someone in the group flies it. «Почати політ» / «▶ Політ» wait for «Підготовка камери»
+  (cameraPrepare.blockFor: «Готую камеру…» amber / red reason under the card's name; no wait for a camera outside
+  the station's network, a build without the agent, and never for a flight controller). At «Почати політ» the
+  station runs the daily checks silently (preflight_check.py: 20 s link test, then link «bad», battery <3,5 В/банку
+  or <20 %, no GPS fix (not CRSF), Starlink blocked; no FC = no battery/GPS problem); «Передпольотна перевірка»
+  opens only on a problem, with a red box of what was found. «✓ Підготовка до польоту» and every «Звіт…» button
+  are gone («Зв’язок» keeps only a «Виправлення» line when a safe fix exists; HardwareE2EPanel deleted, the runtime
+  stays for FirmwareCenter). «Польотні логи» → tab «Звіти» (ReportsPanel, station_reports.py, DATA/reports, newest
+  100): the camera before/after every flashing (network update: firmware_update_session states; adapter/
+  programmer: camera_flash «flash» step) with the station's diagnostics, crash reports (DATA/crash-reports), a link
+  report after a flight with outages or a silent-check problem. A click opens the file.
+  No flight controller = a warning, never a block (owner: «якщо польотника не бачить то попередження»): the home
+  card says «⚠ Польотник не видно: політ без телеметрії» while fcLink.hasFcFor(id) is false; «Обладнання» →
+  «Польотник» is amber «польотник не видно · політ без телеметрії» until its data were seen in this flight (red
+  only when seen and then lost, flightAlerts.telemetrySeen). The silent preflight does not open for it.
+- The ⚙ of a camera that is not online (owner, 2026-12-05; NOT released): only «Не в мережі · востаннє бачили HH:MM
+  за адресою X» (date when not today; «ще не бачили»), the name, «В архів», «Видалити» (asks; devices.forgetDevice =
+  forgotten completely, as from the archive); the rest returns live when it answers. Last seen = every connection
+  that answers (connections_runtime → devices.noteSeen: in memory, on disk ≤1×/min, column last_seen_address).
+- «Вказати IP» (owner, 2026-12-05, option «Б» after a screen recording; NOT released): «Пристрої» → «Додати
+  вручну» shows one action button at a time, never a disabled one: «Перевірити» (Enter too; «Перевіряю…» while
+  checking) → after a good check «Додати» with the result once («✓ OpenIPC · платформа · сенсор · прошивка»;
+  editing the address goes back) → «✓ Камеру додано на головний екран» once + «Готово» («Підготовка камери» runs
+  by itself); an error = red reason + «Спробувати ще раз»; login needed = «Ввести логін». «Закрити» always.
+- «Пристрої» window = search + found devices only (owner, 2026-12-05, option «А»; NOT released): the «МОЇ
+  ПРИСТРОЇ» section (saved devices, «Відомості», «Зробити активною») left it — saved devices live only on the home
+  screen (▶ / ⚙ on the card). Then (owner «А»): only recognised cameras get a card (only «Додати», no «Відомості»);
+  routers/PCs fold into «Є ще N пристроїв, не схожих на камеру ▸»; the search frame = one line («Шукаю…» /
+  «Знайдено камер: N») + «Шукати ще раз»; no subtitle; «Вказати IP вручну», «Прошити через адаптер» and the
+  camera-simulator are small links at the bottom.
+- "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
+- Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
+  стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
+  над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.

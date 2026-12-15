@@ -349,3 +349,25 @@ def test_the_doctor_gives_the_delay_in_parts_and_advice():
     assert doctor.delaySplit == {}, "no delay while there is no video"
     doctor.setActive(False)
     assert doctor.advice == [] and doctor.delaySplit == {}
+
+
+def test_local_chosen_but_the_camera_is_elsewhere_says_what_to_choose():
+    """Owner 2026-12-11: Starlink BYPASS on — the router's LAN is gone, the camera answers over WireGuard. The station
+    never switches the type (owner 2026-12-08); it says clearly what to choose."""
+    doctor, monitor, connections, clock, _ = make("local")
+    doctor.setActive(True)
+    monitor.lost = True
+    connections.statuses["c1"]["local"]["state"] = "unavailable"
+    doctor.evaluate()
+    assert doctor.text == "Камера не відповідає в локальній мережі", "no other way known: as before"
+    connections.statuses["c1"]["cloud"] = {"state": "available"}
+    connections.labelFor = lambda device_id, kind: {"cloud": "Через WireGuard", "starlink": "IPv6"}[kind]
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.text.startswith("Камери немає в локальній мережі ПК")
+    assert "виберіть «Через WireGuard» у ⚙ камери" in doctor.text
+    assert connections.selected["c1"] == "local", "never switched by the station"
+    monitor.lost = False
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.code == "ok"

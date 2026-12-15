@@ -41,6 +41,8 @@ STARLINK_REFINE_S = 25  # the link doctor tells a Starlink outage's cause up to 
 
 LEVEL_OK, LEVEL_WARN, LEVEL_BAD = "ok", "warn", "bad"
 TITLES = {LEVEL_OK: "Політ без проблем", LEVEL_WARN: "Були збої", LEVEL_BAD: "Серйозні збої"}
+# The whole flight only looked at (owner 2026-12-11): another station of the group flew the drone; the video went to it.
+READ_ONLY_TITLE = "Лише перегляд: дроном керувала інша станція"
 
 # What the link doctor saw while the video was gone, as a cause.
 CAUSE_BY_CODE = {
@@ -169,8 +171,13 @@ def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
             counts[cause] = counts.get(cause, 0) + 1
     for event in outage_events:  # a Starlink outage's cause told by the dish afterwards
         t = _number(event.get("t")) or 0.0
-        if run["end"] - 2 <= t <= run["end"] + STARLINK_REFINE_S and "бік: тарілка · " in str(event.get("text")):
-            return "Starlink: " + str(event["text"]).split("бік: тарілка · ", 1)[1]
+        text = str(event.get("text"))
+        if not run["end"] - 2 <= t <= run["end"] + STARLINK_REFINE_S:
+            continue
+        for side, name in (("бік: тарілка біля ПК · ", "Starlink біля ПК: "), ("бік: тарілка · ", "Starlink: ")):
+            if side in text:
+                cause = text.split(side, 1)[1]
+                return cause if cause.startswith("Starlink") else name + cause
     if counts:
         return max(counts, key=counts.get)
     # A cause the doctor named in its own words (a Starlink dish's reason): told as it said it.
@@ -385,8 +392,13 @@ def _pct(value: float) -> str:
 
 
 def build(samples: list[dict], events: list[dict], started: str, duration: float) -> dict:
-    """{level, title, causes: [{time, text, level}], noVideoS, videoNever, outages, longestOutageS}."""
-    runs, trailing, seen = outage_runs(samples)
+    """{level, title, causes: [{time, text, level}], noVideoS, videoNever, outages, longestOutageS, readOnlyS}.
+
+    The seconds this station only looked (sample «reader»: another station of the group flew the drone, the video went
+    to that one only) are no video outage here: only the flight's own alerts count for them."""
+    read_only = sum(1 for s in samples if s.get("reader"))
+    video_samples = [s for s in samples if not s.get("reader")]
+    runs, trailing, seen = outage_runs(video_samples)
     armed = [s["armed"] for s in samples if isinstance(s.get("armed"), bool)]
     last_armed = armed[-1] if armed else None
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
@@ -449,11 +461,16 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     for i, event in enumerate(camera_lost):  # the camera went silent while the video still came (another camera)
         if i not in used:
             add(_camera_cause(event, events), _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_BAD)
-    never = not seen and bool(samples) and duration >= RED_NO_VIDEO_S
+    never = not seen and bool(video_samples) and (len(video_samples) if read_only else duration) >= RED_NO_VIDEO_S
     if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)
-    for stretch in _disturbed(samples):
-        text = "канал не встигав, картинка зупинялась"
+    for stretch in _disturbed(video_samples):
+        # No packet lost on the way (owner's drone 2026-12-11: 6 frames hidden, 0,08 s, 0 % loss): the link kept up,
+        # so it is not «канал не встигав»; a broken frame came from the camera or the PC.
+        if stretch["lossPct"] > 0:
+            text = "канал не встигав, картинка зупинялась"
+        else:
+            text = "картинка зупинялась, хоча втрат у мережі не було"
         group = groups.get(text)
         add(text, stretch["start"], _clock_at(started, stretch["start"]), LEVEL_WARN, stretch["frozenMs"] / 1000)
         groups[text]["lossPct"] = max((group or {}).get("lossPct", 0.0), stretch["lossPct"])
@@ -467,6 +484,14 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
                 text = lower_first(text)
                 level = LEVEL_BAD if code in ALERT_RED else LEVEL_WARN
                 add(text, _number(event.get("t")) or 0.0, _event_clock(event, started), level, key="alert:" + code)
+        elif kind == "starlink":
+            # An outage or a stretch of lost packets the dish itself reported (owner 2026-12-11, proposal 2), at the
+            # time it began; the same cause told again is counted («3 рази, усього 25 с»).
+            t = (_number(event.get("t")) or 0.0) - float(data.get("agoS") or 0)
+            text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}".strip(": ")
+            seconds = float(data.get("seconds") or 0) or None
+            add(text, max(0.0, t), _clock_at(started, max(0.0, t)), LEVEL_WARN, seconds, key="starlink:" + text)
+            groups["starlink:" + text]["word"] = "тривало"
         elif kind == "preflight":
             text = f"перед польотом: {data.get('label', '')} — {lower_first(str(data.get('text', '')))}".strip(" —:")
             add(text, _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_WARN)
@@ -482,7 +507,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if group.get("lossPct"):
             details.append(f"втрати до {_pct(group['lossPct'])}")
         if group["timed"] and group["seconds"]:
-            word = "пауз" if "lossPct" in group else "без відео"
+            word = group.get("word") or ("пауз" if "lossPct" in group else "без відео")
             total = group["seconds"]
             amount = f"{round(total, 1):g} с".replace(".", ",") if total < 10 else short_duration(total)
             details.append(f"{word}{' усього' if group['n'] > 1 else ''} {amount}")
@@ -490,15 +515,19 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if details:
             line += " (" + ", ".join(details) + ")"
         causes.append({"time": group["time"], "text": line, "level": group["level"]})
-    no_video = round(float(duration)) if never else sum(counted)
+    no_video = (len(video_samples) if read_only else round(float(duration))) if never else sum(counted)
     level = LEVEL_OK
     if causes:
         level = LEVEL_WARN
     if any(c["level"] == LEVEL_BAD for c in causes) or no_video > RED_NO_VIDEO_S:
         level = LEVEL_BAD
+    title = TITLES[level]
+    if read_only and not video_samples:
+        title = READ_ONLY_TITLE if level == LEVEL_OK else f"{READ_ONLY_TITLE} · {lower_first(TITLES[level])}"
     return {
         "level": level,
-        "title": TITLES[level],
+        "title": title,
+        "readOnlyS": read_only,
         "causes": causes,
         "noVideoS": no_video,
         "videoNever": never,
@@ -515,6 +544,8 @@ def tiles(summary: dict) -> list[dict]:
     no_video = summary.get("lostS", 0) or 0
     if summary.get("videoNever"):
         hint = "відео не було весь політ"
+    elif summary.get("readOnlyS") and not no_video:
+        hint = "лише перегляд: відео йшло станції, що керувала"
     else:
         hint = "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1)
     return [

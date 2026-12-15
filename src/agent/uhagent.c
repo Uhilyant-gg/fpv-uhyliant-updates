@@ -60,6 +60,8 @@
  *                         protocol on `port`: the flight controller's CRSF receiver input the boot scan found. The
  *                         agent never sets its speed (the scan did, and holds it): at another speed it gets nothing)
  *   held=/tmp/uh-uart-boot   (the ports the boot scan holds open: their line settings are never touched)
+ *   heard=/tmp/uhagent.heard (the last signed status request, «at=<uptime s>», at most every HEARD_EVERY_MS: Uhiles'
+ *                             uhguard counts the station as there while it comes; empty = not written)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   fec=0                     (spares in %, until the station asks otherwise)
@@ -130,6 +132,9 @@ static char rc_path[128] = "";
 static int rc_baud = 0, rc_proto = RC_MSP, rc_proto_set = 0;
 /* The boot scan's list of the ports it holds open (see port_held). */
 static char held_path[128] = "/tmp/uh-uart-boot";
+/* The station is there (uhguard, Uhiles 0.2.21): the camera's uptime at the last signed status request. */
+static char heard_path[128] = "/tmp/uhagent.heard";
+#define HEARD_EVERY_MS 5000
 /* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
 #define HOLD_MAX_MS 10000
@@ -139,8 +144,9 @@ static int have_key = 0;
  * station has a slot with a key of its own: slot 0 is the one from the config (the station that started the agent),
  * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
- * the status (read-only: nothing it sends changes the spares, the flight controller's data, the presets or the
- * controls), its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
+ * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
+ * key; its MSP questions are not taken: it hears the answers to the pilot's), nothing it sends changes the spares, the
+ * presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
  * (b) when a reader takes it (type 8) after the pilot has said NOTHING for TAKEOVER_MS: nobody can grab a drone
  * whose pilot is alive. The failsafe in between is the pilot's own one, unchanged. */
@@ -160,6 +166,12 @@ struct slot {
     uint32_t last_seq;
     uint8_t last_tag[MAC_LEN];
     int64_t heard_ms;
+    /* The flight controller's data for this station (protocol v5; owner 2026-12-11: readers see the flight too): it
+     * asks in its status requests, the pieces go to the address of its last such request, tagged with its own key. */
+    int fc_want;
+    int64_t fc_want_ms;
+    struct sockaddr_storage fc_to;
+    socklen_t fc_tolen;
 };
 static struct slot slots[SLOT_MAX];
 static volatile int pilot = 0;
@@ -321,6 +333,7 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "rc_port")) snprintf(rc_path, sizeof rc_path, "%s", v);
         else if (!strcmp(line, "rc_baud")) rc_baud = atoi(v);
         else if (!strcmp(line, "held")) snprintf(held_path, sizeof held_path, "%s", v);
+        else if (!strcmp(line, "heard")) snprintf(heard_path, sizeof heard_path, "%s", v);
         else if (!strcmp(line, "rc_protocol")) {
             rc_proto = !strcmp(v, "mavlink") ? RC_MAVLINK : !strcmp(v, "msp") ? RC_MSP : RC_CRSF;
             rc_proto_set = 1;
@@ -659,6 +672,25 @@ static void read_proc(void) {
     load_c = load < 0 ? 0xFFFF : load * 100 > 65000 ? 65000 : (uint16_t)(load * 100 + 0.5);
     uptime_s = up < 0 ? 0 : (uint32_t)up;
     pthread_mutex_unlock(&health_lock);
+}
+
+/* A signed status request came (from any station): its time for uhguard, «at=<uptime s>», written whole (a new file
+ * renamed over the old one), at most every HEARD_EVERY_MS. The SSH note /tmp/uh_station can fail on a slow or lossy
+ * link while these requests still get through, and the station is plainly there then. */
+static void heard_note(int64_t now) {
+    static int64_t last = -HEARD_EVERY_MS;
+    if (!heard_path[0] || now - last < HEARD_EVERY_MS) return;
+    last = now;
+    double up = -1;
+    FILE *f = fopen("/proc/uptime", "r");
+    if (f) { if (fscanf(f, "%lf", &up) != 1) up = -1; fclose(f); }
+    if (up < 0) return;
+    char tmp[160];
+    snprintf(tmp, sizeof tmp, "%s.new", heard_path);
+    f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "at=%lu\n", (unsigned long)up);
+    if (fclose(f) == 0) rename(tmp, heard_path);
 }
 
 /* One HTTP/1.0 GET on the camera itself: the status code (0 = no answer) and the body (NUL-terminated). */
@@ -1328,10 +1360,6 @@ static int fec_start(void) {
 
 /* ---- the flight controller's data for the station (protocol v5) ---------------------------------------- */
 static int fc_fd = -1;                /* the port (also used for the channels with control=1) */
-static int fc_want = 0;               /* the station asks for the data */
-static int64_t fc_want_ms = -1;       /* its last status request asking for it */
-static struct sockaddr_storage fc_to; /* where the data go: the station's address of that request */
-static socklen_t fc_tolen = 0;
 static uint8_t fc_buf[FC_CHUNK];
 static int fc_len = 0;
 static int64_t fc_first_ms = 0, fc_next_ms = 0;
@@ -1351,27 +1379,52 @@ static int msp_read_ok(int cmd) {
     return 0;
 }
 
+/* This slot asked for the data lately (its last status request said so, ≤ FC_IDLE_MS ago). */
+static int fc_slot_wants(int i, int64_t now) {
+    return slots[i].used && slots[i].fc_want && slots[i].fc_tolen && now - slots[i].fc_want_ms <= FC_IDLE_MS;
+}
+
 static void fc_flush(int sock) {
     if (!fc_len) return;
-    if (fc_tolen) {
-        /* Data (little endian): "UH" version 0x84 seq(u32, own count of these pieces) len(u16) then len bytes, then
-         * the tag. */
-        uint8_t r[10 + FC_CHUNK + MAC_LEN], tag[32];
-        r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x84;
-        fc_seq++;
-        memcpy(r + 4, &fc_seq, 4);
-        r[8] = (uint8_t)(fc_len & 0xff); r[9] = (uint8_t)(fc_len >> 8);
-        memcpy(r + 10, fc_buf, (size_t)fc_len);
-        hmac_sha256(r, 10 + (size_t)fc_len, tag);
+    /* Data (little endian): "UH" version 0x84 seq(u32, own count of these pieces) len(u16) then len bytes, then the
+     * tag. The same piece (one number) to every station that asks — the pilot and the group's readers — each tagged
+     * with that station's own key. */
+    uint8_t r[10 + FC_CHUNK + MAC_LEN], tag[32];
+    int64_t now = now_ms();
+    int counted = 0;
+    for (int i = 0; i < SLOT_MAX; i++) {
+        if (!fc_slot_wants(i, now)) continue;
+        if (!counted) {
+            r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x84;
+            fc_seq++;
+            memcpy(r + 4, &fc_seq, 4);
+            r[8] = (uint8_t)(fc_len & 0xff); r[9] = (uint8_t)(fc_len >> 8);
+            memcpy(r + 10, fc_buf, (size_t)fc_len);
+            counted = 1;
+            fc_packets++;
+        }
+        hmac_sha256k(slots[i].key, r, 10 + (size_t)fc_len, tag);
         memcpy(r + 10 + fc_len, tag, MAC_LEN);
-        sendto(sock, r, 10 + (size_t)fc_len + MAC_LEN, 0, (struct sockaddr *)&fc_to, fc_tolen);
-        fc_packets++;
+        sendto(sock, r, 10 + (size_t)fc_len + MAC_LEN, 0, (struct sockaddr *)&slots[i].fc_to, slots[i].fc_tolen);
     }
     fc_len = 0;
 }
 
 static int fc_reading(int64_t now) {
-    return fc_want && port[0] && fc_want_ms >= 0 && now - fc_want_ms <= FC_IDLE_MS;
+    if (!port[0]) return 0;
+    for (int i = 0; i < SLOT_MAX; i++)
+        if (fc_slot_wants(i, now)) return 1;
+    return 0;
+}
+
+/* A status request's wish for the flight controller's data (bit 0 of its second value), for the station that sent it. */
+static void fc_wish(struct slot *sl, const uint8_t *b, int count, struct sockaddr_storage *from, socklen_t fromlen,
+                    int64_t now) {
+    int was = fc_reading(now);
+    sl->fc_want = count >= 2 && (b[11] & 1);
+    sl->fc_want_ms = now;
+    if (sl->fc_want) { memcpy(&sl->fc_to, from, sizeof sl->fc_to); sl->fc_tolen = fromlen; }
+    if (fc_reading(now) && !was && fc_fd >= 0) tcflush(fc_fd, TCIFLUSH);  /* only what comes from now on */
 }
 
 /* The port is read on a clock, every FC_FLUSH_MS, everything it gathered in one read, and sent as one piece (a byte
@@ -1518,7 +1571,9 @@ static int state_at(int64_t now) {
  *   <key 2…9, 0>=<W>x<H> <fps> <kbps>                                                                          */
 #define VP_FIRST 2
 #define VP_OWN 11       /* number 11: the pilot's own values (in the status request) */
-#define VP_LINK_OUT_MS 1500
+/* No status request this long = no station. The station asks 2×/s, so a Starlink handover outage of up to 1.5 s
+ * (0.2–1.1 s seen on the owner's dish, 2026-12-11) leaves at most ~2 s between two requests heard: not a lost link. */
+#define VP_LINK_OUT_MS 2200
 #define VP_TABLE_MAX 600
 #define VP_KBPS_CAP 12288
 #define VP_FPS_HIGH_FROM 4096 /* below: 30 frames look better than 60 (the station's quality bench) */
@@ -1577,6 +1632,15 @@ static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reaso
 static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
 #define AU_FAST_TO_TARGET 2.0  /* up to the proven rate: ×2 each clean second */
 #define AU_FAST_BEYOND 1.25    /* above it (or none proven yet): ×1.25 every 2 clean seconds */
+/* Short outages (owner 2026-12-11, Starlink proposal 6: «обрив до 1,5 с — якість не знижувати»). A satellite handover
+ * stops the video for 0.2–1.1 s; the station's 1-s figures then show one to three bad seconds (the gap's lost packets
+ * counted when the video resumes, the catch-up). On the owner's drone one such episode took «Авто» 4.1 → 3.1 Mbit/s
+ * and ~35 s to climb back. Now the first bad episode on a link clean for AU_CLEAN_BEFORE seconds is forgiven for
+ * AU_SHORT_BAD seconds whatever the reaction: «Авто» steps down only when it lasts longer (real sustained loss), and
+ * at the usual pace for every episode after that until the link has been clean that long again. */
+#define AU_SHORT_BAD 3
+#define AU_CLEAN_BEFORE 10
+static int au_clean_run = 0, au_episode_short = 0;
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
@@ -1943,6 +2007,7 @@ static void au_start(int kbps, int fps, int w, int h) {
      * stored pair's. The sensor's own most (fps_cap_for) caps it; vp_check_fps lowers it to what it really gives. */
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
+    au_clean_run = au_episode_short = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
     au_target = au_good_k;
@@ -1957,11 +2022,22 @@ static void au_second(int w, int h) {
     int r = lim_react < 0 || lim_react > 2 ? 1 : lim_react;
     int low = lim_min_k, high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
     int flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
-    if (rep_lost) { au_bad = au_good = 0; return; }  /* the video is lost: the cause is elsewhere */
+    /* The video is lost: the cause is elsewhere. How clean the link was before (au_clean_run) is kept: a short
+     * outage the station saw as «lost» is no reason to forget it. */
+    if (rep_lost) { au_bad = au_good = 0; return; }
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
-    au_bad = why ? au_bad + 1 : 0;
+    if (why) {
+        if (au_bad == 0) au_episode_short = au_clean_run >= AU_CLEAN_BEFORE;  /* a new episode on a clean link */
+        au_bad++;
+        au_clean_run = 0;
+    } else {
+        au_bad = 0;
+        if (good) au_clean_run++;
+    }
     au_good = good ? au_good + 1 : 0;
+    int needed = react[r][0];
+    if (au_episode_short && needed <= AU_SHORT_BAD) needed = AU_SHORT_BAD + 1;
     if (why) au_fast = 0;  /* the quick climb ends at the first bad second */
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
@@ -1970,8 +2046,9 @@ static void au_second(int w, int h) {
     if (au_fps < flow) au_fps = flow;
     if (au_fps > fhigh) au_fps = fhigh;
     if (au_kbps != k0 || au_fps != f0) { au_reason = AR_LIMITS; au_why = 0; au_trend = 0; }
-    if (au_bad >= react[r][0]) {
+    if (au_bad >= needed) {
         au_bad = 0;
+        au_episode_short = 0;
         int before_k = au_kbps, before_f = au_fps;
         int stepped = round64(au_kbps * down_k[r]);
         if (stepped >= au_kbps) stepped = (au_kbps - 1) / 64 * 64;
@@ -2088,6 +2165,7 @@ static void *vp_loop(void *unused) {
                     int c = fps_ceiling(au_kbps, lim_min_f, fhigh);
                     if (au_fps > c) au_fps = c;
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
+                    au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
             } else if (au_reason == AR_NO_STATION) {
                 au_reason = AR_NONE;  /* heard again: climbs back quickly to the last proven rate while the link is clean */
@@ -2604,13 +2682,15 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         last_frame_ms = now;
         frames++;
     } else if (b[3] == 2) {
-        if (!is_pilot) goto answer;
+        heard_note(now);
+        fc_wish(sl, b, count, from, fromlen, now);
+        if (!is_pilot) {
+            /* A reader: only its wish for the flight controller's data (it sees the flight too, owner 2026-12-11);
+             * nothing else of its request is taken. */
+            fc_keep(sock, now);
+            goto answer;
+        }
         if (count >= 1) fec_set(b[9] | b[10] << 8);
-        int was = fc_reading(now);
-        fc_want = count >= 2 && (b[11] & 1);
-        if (fc_want && !was && fc_fd >= 0) tcflush(fc_fd, TCIFLUSH);  /* only what comes from now on */
-        fc_want_ms = now;
-        if (fc_want) { memcpy(&fc_to, from, sizeof fc_to); fc_tolen = fromlen; }
         if (control_cap) {
             /* (v5, control=2) bit 1 of the second value: the controls on. A change starts from idle: no old
              * channels, no failsafe positions, nothing written until the station's next channels. */

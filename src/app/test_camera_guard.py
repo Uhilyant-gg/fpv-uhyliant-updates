@@ -191,3 +191,62 @@ def test_notes_go_through_one_kept_session(monkeypatch):
     guard.tick()
     assert len(logins) == 2, "the broken session is dropped, the next note logs in again"
     guard.stop()
+
+
+def test_the_flown_camera_keeps_its_notes_on_the_home_screen():
+    # Owner's drone over Starlink 2026-12-11: the station on the home screen left no note, Uhiles' uhguard rebooted the
+    # disarmed camera after 180 s («no station for 187 s: reboot»).
+    shell = Shell()
+    devices = Devices()
+    guard = g.CameraGuard(devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False)
+    guard.tick()
+    shell.ran.clear()
+    devices.activeId = ""  # «Вийти»: the home screen
+    guard.tick()
+    assert len(shell.ran) == 1 and g.NOTE in shell.ran[0], "the camera flown last still gets its note"
+
+
+def test_a_camera_never_flown_gets_no_note_from_the_home_screen():
+    shell = Shell()
+    devices = Devices()
+    devices.activeId = ""
+    guard = g.CameraGuard(devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False)
+    guard.tick()
+    assert shell.ran == []
+
+
+def test_the_last_noted_camera_keeps_its_notes_after_the_station_restarts(tmp_path):
+    # Owner's drone 2026-12-11 20:33: the station restarted for its 2.1.18 update and stayed on the home screen; the new
+    # run knew no flown camera, left no note, and uhguard rebooted the camera 80 s after the station was back up.
+    memory = tmp_path / "camera-guard.json"
+    shell = Shell()
+    devices = Devices()
+    first = g.CameraGuard(
+        devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False, memory=memory
+    )
+    first.tick()
+    first.stop()
+    devices.activeId = ""  # the next run starts on the home screen
+    shell.ran.clear()
+    again = g.CameraGuard(
+        devices, Connections(), lambda host: shell, armed=lambda: None, run_async=False, memory=memory
+    )
+    again.tick()
+    assert any(g.NOTE in command for command in shell.ran), "the camera noted last run still hears the station"
+    again.stop()
+
+
+def test_a_forgotten_camera_is_not_noted_after_a_restart(tmp_path):
+    memory = tmp_path / "camera-guard.json"
+    memory.write_text('{"device": "gone"}', encoding="utf-8")
+
+    class NoHost(Connections):
+        def control_host(self, device):
+            return ""
+
+    devices = Devices()
+    devices.activeId = ""
+    shell = Shell()
+    guard = g.CameraGuard(devices, NoHost(), lambda host: shell, armed=lambda: None, run_async=False, memory=memory)
+    guard.tick()
+    assert shell.ran == []

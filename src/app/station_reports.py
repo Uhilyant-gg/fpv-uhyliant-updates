@@ -13,7 +13,6 @@ Every report is a sanitised JSON file (diagnostics_bundle.export_bundle): passwo
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 from diagnostics_bundle import export_bundle
+from json_store import read_json_dict
 
 KEEP = 100  # station reports kept, newest first (crash reports keep their own 50)
 TITLES = {
@@ -43,12 +43,7 @@ CRASH_KINDS = {
 # The network update: these states mean the camera is being written / the update ended.
 
 
-def _read_json(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+_read_json = read_json_dict
 
 
 class StationReports(QObject):

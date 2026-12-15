@@ -37,9 +37,11 @@ def test_links_show_every_address_and_where_the_video_goes(tmp_path):
     assert links["cloud"]["address"] == "10.47.1.0" and links["cloud"]["ok"]
     assert not links["starlink"]["address"] and links["starlink"]["reason"] == "у камери немає IPv6"
     port = rt.pushPortFor("c1")
-    assert links["video"] == f"Локальна мережа → 192.168.1.5:{port} · відео поки не надходить"
+    assert links["video"] == "Локальна мережа → цей ПК · відео поки не надходить"
+    assert links["videoWhere"] == f"192.168.1.5:{port}", "the address only for the hover hint (2026-12-12)"
     rt.select("c1", "cloud")
-    assert rt.linksFor("c1")["video"].startswith(f"Через WireGuard → 10.47.0.1:{port}")
+    assert rt.linksFor("c1")["video"].startswith("Через WireGuard → цей ПК")
+    assert rt.linksFor("c1")["videoWhere"] == f"10.47.0.1:{port}"
 
 
 def test_wireguard_reason_when_the_camera_has_no_tunnel_yet(tmp_path):
@@ -47,6 +49,7 @@ def test_wireguard_reason_when_the_camera_has_no_tunnel_yet(tmp_path):
     links = rt.linksFor("c1")
     assert not links["cloud"]["ok"] and links["cloud"]["reason"] == "WireGuard: камеру ще не підготовлено"
     assert links["video"] == "Тип підключення не вибрано: відео не йде"
+    assert links["videoWhere"] == ""
 
 
 def test_health_line_with_and_without_the_agent():

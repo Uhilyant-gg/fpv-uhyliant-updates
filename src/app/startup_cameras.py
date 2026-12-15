@@ -280,8 +280,17 @@ def build(rt):
         username, password = login
         return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
 
+    from starlink_runtime import open_direct
+
+    # The dish next to the PC and the Starlink router are read straight from this PC (owner 2026-12-11, p5, M10).
     starlink_dish = StarlinkRuntime(
-        d, connections, dish_shell, telemetry=telemetry, mount_path=ACCOUNT_DATA / 'starlink-mount.json'
+        d,
+        connections,
+        dish_shell,
+        telemetry=telemetry,
+        mount_path=ACCOUNT_DATA / 'starlink-mount.json',
+        ground_open=open_direct,
+        router_open=open_direct,
     )
     from camera_features import CameraFeaturesRuntime
 
@@ -312,7 +321,12 @@ def build(rt):
 
     # Our small guard on the camera: network watchdog, Wi-Fi off after ARM, integrity check.
     camera_guard = CameraGuard(
-        d, connections, dish_shell, armed=lambda: (telemetry.telemetry or {}).get('armed'), on_ground=not_armed
+        d,
+        connections,
+        dish_shell,
+        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        on_ground=not_armed,
+        memory=ACCOUNT_DATA / 'camera-guard.json',
     )
     if not x.first_run_acceptance_smoke:
         camera_features.start()
@@ -505,7 +519,7 @@ def build(rt):
     from video_fec_runtime import VideoFec
 
     # «Захист від втрат» (owner, 2026-12-05): spare packets for the video, by the active preset, every second.
-    video_fec = VideoFec(d, connections, camera_agent, video_preset_runtime)
+    video_fec = VideoFec(d, connections, camera_agent, video_preset_runtime, starlink=starlink_dish)
     video_fec.start()
     app._runtime_refs = app._runtime_refs + (video_fec,)
     from camera_night import CameraNight
@@ -540,6 +554,14 @@ def build(rt):
     # «Захват цілі» on/off and the held target's box look (owner 2026-12-11): the pilot's, kept station-wide.
     target_look = TargetLook(ACCOUNT_DATA / 'target-look.json')
     target_look.released.connect(lambda: camera_zone.clearTarget() if camera_zone.hasTarget else None)
+
+    def _look_to_zone():
+        # «Показувати зону (збільшення) при захваті» and the mark's size (a click on the mark releases the target)
+        camera_zone.setZoneWanted(target_look.zone)
+        camera_zone.setMarkSize(target_look.sideFraction)
+
+    target_look.changed.connect(_look_to_zone)
+    _look_to_zone()
     from camera_picture import CameraPicture
 
     # «Картинка» of an Uhiles camera (owner, 2026-12-09): brightness … WDR, kept per camera, applied live and again

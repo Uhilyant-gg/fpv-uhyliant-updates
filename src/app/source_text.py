@@ -72,6 +72,20 @@ MAIN_QML_FILES = (
     'VideoDelayPopup.qml',
     'ConnectionSheet.qml',
     'DevicesPopup.qml',
+    'StationSettingsPopup.qml',
+    'FlashPopup.qml',
+    'CameraAddPopup.qml',
+    'InstructionsPopup.qml',
+    'WhatsNewPopup.qml',
+    'HotkeysPopup.qml',
+    'AccountSettingsPopup.qml',
+    'ServerSettingsPopup.qml',
+    'OsdSettingsPopup.qml',
+    'VideoPresetsPopup.qml',
+    'ControllerSidePopup.qml',
+    'StarlinkPopup.qml',
+    'UpdatePopup.qml',
+    'BackupFailurePopup.qml',
 )
 
 

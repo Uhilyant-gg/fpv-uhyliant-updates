@@ -39,7 +39,8 @@ Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName':
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
               'copyInviteCode': ((), None, lambda self: calls.append('copy')),
               'leaveServer': ((), bool, lambda self: calls.append('leave') or True)})
-Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap'},
+Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap',
+                   'turnKey': str, 'turnHelpUrl': str},
            {'install': ((), None, lambda self: None), 'checkGroupReach': ((), None, lambda self: None)})
 
 STEPS = ['Натисніть «Відкрити налаштування роутера» (192.168.0.1) і увійдіть.', 'Знайдіть розділ «Переадресація портів».',
@@ -52,7 +53,8 @@ group = Group(role='owner', status='ready', message='Сервер групи п�
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
               wireguardState='bad', wireguardText='…')
-hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={})
+hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
+          turnHelpUrl='https://example.test/README_UA.md')
 
 engine = QQmlEngine()
 ctx = engine.rootContext()
@@ -123,6 +125,15 @@ hub.set(reach={'state': 'cgnat', 'ok': False, 'message': 'Спільна адр�
 app.processEvents()
 assert find('openRouter').property('visible') is False and find('routerHow').property('visible') is False
 assert find('groupNetCgnat').property('visible') is True
+# The relay for CGNAT on both ends: without the rendezvous' TURN key the window says so and how to set it.
+assert find('groupNetTurn').property('visible') is False
+hub.set(turnKey='missing')
+app.processEvents()
+assert find('groupNetTurn').property('visible') is True and find('turnHow').property('text') == 'Як поставити ключ'
+assert any('ключ TURN' in t for t in texts()), texts()
+hub.set(turnKey='ok')
+app.processEvents()
+assert find('groupNetTurn').property('visible') is False
 # Checked from outside: green, one line.
 hub.set(reach={'state': 'open', 'ok': True, 'message': 'Перевірено ззовні: дрони з’єднуються з цим ПК через інтернет.'})
 app.processEvents()
@@ -132,7 +143,7 @@ assert find('groupNetDetail').property('visible') is True
 assert 200 < panel.property('wantedHeight') < 700, panel.property('wantedHeight')
 shot = os.environ.get('UH_SHOT')
 if shot:
-    hub.set(reach=CLOSED)
+    hub.set(reach={'state': 'cgnat', 'ok': False, 'message': 'Спільна (сіра) адреса, як у Starlink чи SIM.', 'cgnatHelp': 'Порт тут відкрити не можна.', 'steps': []}, turnKey='missing')
     SHOT = b'''import QtQuick
 import QtQuick.Controls
 ApplicationWindow {

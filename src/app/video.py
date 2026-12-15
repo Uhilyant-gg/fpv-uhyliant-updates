@@ -196,14 +196,14 @@ class VideoRuntime(QObject):
         signal = self._endpointChecked
 
         def work():
-            start = time.monotonic()
+            start = time.perf_counter()
             try:
                 with socket.create_connection((host, port), timeout=1.5):
                     ok = True
             except OSError:
                 ok = False
             try:
-                signal.emit(token, ok, round((time.monotonic() - start) * 1000))
+                signal.emit(token, ok, round((time.perf_counter() - start) * 1000))
             except RuntimeError:  # the runtime is gone (app closing)
                 pass
 

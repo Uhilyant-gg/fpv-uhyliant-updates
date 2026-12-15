@@ -39,7 +39,7 @@ def make(answer="applied", host="10.0.0.2", camera=None):
         return {"state": answer}
 
     camera = camera if camera is not None else Camera()
-    night = CameraNight(Devices(), Connections(host), call, camera, run_async=False, sleep=lambda s: None)
+    night = CameraNight(Devices(), Connections(host), call, camera, run_async=False)
     return night, calls
 
 
@@ -70,15 +70,6 @@ def test_night_says_only_what_the_camera_did():
     assert "оновіть Uhiles" in night.message
 
 
-def test_unstick_flips_and_ends_in_day():
-    camera = Camera()
-    camera.gray = True
-    night, calls = make(camera=camera)
-    night.unstick()
-    assert calls == ["/night/on", "/night/off", "/night/on", "/night/off"] and night.mode == "day"
-    assert not camera.gray and night.message == "Шторку клацнуто кілька разів, камера в денному режимі"
-
-
 def test_old_firmware_and_no_camera():
     night, calls = make("unsupported")
     night.setNight(True)
@@ -88,28 +79,6 @@ def test_old_firmware_and_no_camera():
     assert calls == [] and night.message == "Камера не на зв’язку"
 
 
-def test_the_camera_settings_window_picks_its_camera():
-    """«День / Ніч / Клацнути» moved to the camera ⚙ (owner 2026-12-10): that camera, also with none flown."""
-    seen = []
-
-    class Hosts:
-        def control_host(self, camera):
-            seen.append(camera)
-            return "10.0.0.7" if camera == "other" else ""
-
-    class NoneFlown:
-        activeId = ""
-
-    calls = []
-    night = CameraNight(
-        NoneFlown(),
-        Hosts(),
-        lambda h, p: calls.append((h, p)) or {"state": "applied"},
-        Camera(),
-        run_async=False,
-        sleep=lambda s: None,
-    )
-    night.setNightFor("other", True)
-    assert seen == ["other"] and calls == [("10.0.0.7", "/night/on")] and night.mode == "night"
-    night.unstickFor("other")
-    assert night.mode == "day"
+def test_no_day_night_for_the_camera_settings():
+    """«Шторка» left the camera ⚙ (owner 2026-12-12): only the remote's switch (Main.qml → setNight) drives it."""
+    assert not hasattr(CameraNight, "setNightFor") and not hasattr(CameraNight, "unstickFor")

@@ -707,6 +707,47 @@ def run_ours_picture(t, host, devices, connections, agent, shell, login):
     )
 
 
+def run_auto_handover(t, presets, pump, encoder):
+    """10d+++ (Starlink proposal 6, owner 2026-12-11): a satellite handover (the video stops 0.5–1 s, then a few seconds
+    of the gap's losses) must not lower «Авто»; loss that goes on does. The camera's agent decides (uhagent.c
+    AU_SHORT_BAD, VP_LINK_OUT_MS), the station masks a ping measured across the pause (video_presets.agent_report)."""
+    good = {"lossPct": 0, "jitterMs": 1, "latencyMs": 20, "lost": False, "held": False}
+    presets.choose("1")
+    lowest = [10**9]
+    before = 0
+
+    def watch(seconds, report):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            pump(0.5, report)
+            lowest[0] = min(lowest[0], int(encoder().get("bitrate") or 10**9))
+
+    for gap in (0.5, 1.0):
+        pump(11, good)  # the link clean ≥ AU_CLEAN_BEFORE 10 s (Starlink: handovers are ≥15 s apart)
+        before = before or int(pump(0.5, good).get("bitrateKbps") or 0)
+        lowest[0] = 10**9
+        time.sleep(gap)  # nothing from the station: the handover
+        # The owner's drone, 2026-12-11 21:50: 14 %, 10.8 %, 3.5 % in three 1-s windows, the ping 1007 ms after it
+        # (each pump is ~0.5 s: these are under 3 s of lossy reports, as three of the station's 1-s figures).
+        watch(0.9, {**good, "held": True, "lossPct": 14, "latencyMs": 1007})
+        watch(0.9, {**good, "lossPct": 10.8, "latencyMs": 1007})
+        watch(0.4, {**good, "lossPct": 3.5, "latencyMs": 1007})
+        watch(3, {**good, "latencyMs": 1007})
+    after = int(pump(0.5, good).get("bitrateKbps") or 0)
+    t.check(
+        "перемикання супутника (відео стоїть 0,5 і 1 с, потім втрати й пінг 1007 мс): «Авто» не знизило якість",
+        before > 0 and after >= before and lowest[0] >= min(before, after) * (100 - 35) // 100,
+        (before, after, lowest[0], encoder()),
+    )
+    watch(6, {**good, "lossPct": 10})
+    lowered = int(pump(0.5, {**good, "lossPct": 10}).get("bitrateKbps") or 0)
+    t.check(
+        "втрати тривають 6 с: «Авто» знижує, як і раніше",
+        0 < lowered < after,
+        (after, lowered),
+    )
+
+
 def run_ours_presets(t, devices, connections, agent):
     """10d+++. Presets on the camera (owner, 2026-12-09, roadmap items 5 and 6): the station's table is kept on the
     camera, a preset goes by its number only, «Авто» runs on the camera on the station's figures and, with no station
@@ -762,11 +803,11 @@ def run_ours_presets(t, devices, connections, agent):
         and encoder().get("size") == "1280x720",
         (state, encoder()),
     )
-    time.sleep(2.5)  # the station is silent
+    time.sleep(3.0)  # the station is silent (longer than the agent's VP_LINK_OUT_MS 2.2 s)
     t.check(
         # Our image v0.2.11+ lowers Waybeam's floor (1000 → 64) and names it: «Авто»'s lowest 100 is really 100,
         # at 10 frames (bitrate and frames together, owner 2026-12-09 «А») and QP up to 48 (the SSC30KQ driver's top).
-        "станція мовчить 1,5 с: камера сама пішла на найнижче «Авто» — справді 100 кбіт/с · 10 к/с, QP до 48",
+        "станція мовчить 2,2 с: камера сама пішла на найнижче «Авто» — справді 100 кбіт/с · 10 к/с, QP до 48",
         encoder().get("bitrate") == 100
         and encoder().get("fps") == 10
         and encoder().get("max_qp") == 48
@@ -781,6 +822,7 @@ def run_ours_presets(t, devices, connections, agent):
         and encoder().get("max_qp") == 0,
         encoder(),
     )
+    run_auto_handover(t, presets, pump, encoder)
     presets.choose("2")
     low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 100, 8, 0.1)
     t.check(

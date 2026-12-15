@@ -2,11 +2,12 @@
 
 Owner's decision (2026-12-07, «2 зараз, 1 потім»): when the hub PC changes network (home Wi-Fi → Starlink) the
 camera knew only the old addresses and went offline. Now both sides publish where they are on a small Cloudflare
-Worker of the owner's (tools/meet_worker/worker.js) and find each other there; no relay yet (option 1, later), so
-behind two strict NATs (Starlink/SIM on the PC's side too) the direct link may still fail, and «Зв’язок» says so.
+Worker of the owner's (tools/meet_worker/worker.js) and find each other there. Behind two strict NATs (Starlink/SIM
+on the PC's side too) the direct link fails: then the hub reaches the camera through a Cloudflare TURN relay
+(turn_relay.py, owner 2026-12-11), its address in the hub's record («relay»).
 
 - the hub publishes ``id = sha256(its public key)[:32]`` → ``{v: 1, port: 51847, v6: [...], lan: [...]}``; the
-  worker records the public address itself. Sent when it changed (this PC's network is looked at every 2 s), else
+  worker records the public address itself. Sent when it changed (this PC's network is looked at every second), else
   every hour; the worker writes an unchanged record only once a day (Durable Object since 2026-12-08: a new record
   is seen at once; the older KV worker showed it elsewhere only after ~60 s and works the same, only slower);
 - each camera (uhwg in our firmware) publishes its own record the same way (its own port 51848);
@@ -21,11 +22,13 @@ the release writes it into agent/meet.url from the repository variable MEET_URL;
 from __future__ import annotations
 
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 import urllib.error
@@ -41,7 +44,19 @@ CAMERA_EVERY_S = 30  # a camera that does not answer: its record read this often
 # After this PC changed network (owner, 2026-12-08: video back in under 10 s): for FAST_S the hub looks at its own
 # place and at its silent cameras' records every FAST_EVERY_S (reads and /v1/ip only: a KV write only on a change).
 FAST_S = 60
-FAST_EVERY_S = 2
+FAST_EVERY_S = 1
+# A camera that was flying and went silent (owner 2026-12-11, Starlink proposal 4: «питати кожні 2 с, поки камера
+# мовчить»): its agent answered within LOST_FAST_S, so its record is read every FAST_EVERY_S, not every 30 s — after the
+# drone's dish restarts (1–2 min) the camera's new public address is taken within seconds of its publishing it. Only
+# reads (no write, no knock on the camera: its silent agent is the sign), so a camera left off is asked fast for
+# these minutes only, then at the old pace.
+LOST_FAST_S = 300
+LOST_AFTER_S = (
+    3  # silent this long first (the agent answers 2×/s; camera_journal.AGENT_FRESH_S): a 1-s handover is no loss
+)
+# With several addresses for a camera (IPv4, IPv6) each is given this long before the next: pointing the hub's peer
+# elsewhere is a run of the hub's SYSTEM task, never every second. A new record is tried at once.
+ROTATE_S = 6
 TOKEN_KEY = "station/meet-hub-token"
 CAMERA_PORT = 51848  # the camera's fixed WireGuard port (uhwg listen=)
 TIMEOUT_S = 8
@@ -79,8 +94,10 @@ def _endpoint(address: str, port: int) -> str:
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
-def hub_record(port: int, v6=(), lan=()) -> dict:
-    """What the hub publishes (the public IPv4 is added by the worker from the connection)."""
+def hub_record(port: int, v6=(), lan=(), relay=None) -> dict:
+    """What the hub publishes (the public IPv4 is added by the worker from the connection). ``relay``: camera id in
+    the rendezvous -> the TURN relay address «ip:port» that camera reaches the hub through (turn_relay.py); a camera
+    tries it after the hub's own addresses."""
     rec: dict = {"v": 1, "port": int(port)}
     six = [a for a in (_address(x, 6) for x in v6 or ()) if a][:4]
     four = [a for a in (_address(x, 4) for x in lan or ()) if a][:4]
@@ -88,12 +105,25 @@ def hub_record(port: int, v6=(), lan=()) -> dict:
         rec["v6"] = six
     if four:
         rec["lan"] = four
+    relays = {}
+    for camera, point in sorted((relay or {}).items()):
+        host, _, port_text = str(point).rpartition(":")
+        if ID.fullmatch(str(camera)) and _address(host, 4) and port_text.isdigit() and 0 < int(port_text) < 65536:
+            relays[str(camera)] = f"{_address(host, 4)}:{int(port_text)}"
+    if relays:
+        rec["relay"] = dict(list(relays.items())[:16])
     return rec
 
 
+def camera_ipv4(answer: dict | None) -> str:
+    """The camera's public IPv4 as the rendezvous saw it (its relay permission), "" when it wrote over IPv6."""
+    return _address((answer or {}).get("ip"), 4) if isinstance(answer, dict) else ""
+
+
 def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
-    """Where a camera's record says it is: its public address and port first, then its IPv6 (only when this PC has
-    IPv6). Anything that is not a plain address is dropped."""
+    """Where a camera's record says it is: its IPv6 first when this PC has IPv6 too (no NAT there: both ends send to
+    each other's fixed ports and both firewalls open — Starlink↔Starlink, owner 2026-12-11), then the public address
+    it wrote from. Anything that is not a plain address is dropped."""
     if not isinstance(answer, dict) or not isinstance(answer.get("rec"), dict):
         return []
     rec = answer["rec"]
@@ -101,23 +131,83 @@ def camera_endpoints(answer: dict | None, ipv6_here: bool = False) -> list[str]:
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return []
     out = []
-    seen = _address(answer.get("ip"))
-    if seen and (":" not in seen or ipv6_here):
-        out.append(_endpoint(seen, port))
     if ipv6_here:
         for value in rec.get("v6") or []:
             address = _address(value, 6)
             if address and _endpoint(address, port) not in out:
                 out.append(_endpoint(address, port))
+    seen = _address(answer.get("ip"))
+    if seen and (":" not in seen or ipv6_here) and _endpoint(seen, port) not in out:
+        out.append(_endpoint(seen, port))
     return out[:4]
 
 
+def _create_v4(address, timeout=socket.getdefaulttimeout(), source_address=None, **_):
+    """socket.create_connection over IPv4 only."""
+    host, port = address
+    error = OSError(f"no IPv4 address for {host}")
+    for family, kind, proto, _name, where in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            if timeout is not None:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as exc:
+            error = exc
+            sock.close()
+    raise error
+
+
+class _V4Http(http.client.HTTPConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_v4
+
+
+class _V4Https(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_v4
+
+
+class _V4HttpHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_V4Http, req)
+
+
+class _V4HttpsHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_V4Https, req, context=self._context)
+
+
+def ipv4_open():
+    """urlopen over IPv4 only. The rendezvous records the address a request came from: a dual-stack PC asked over IPv6
+    (the owner's Starlink, 2026-12-11: the hub's record held only its IPv6), so a camera without IPv6 never learnt the
+    hub's IPv4 address. The IPv6 address goes in the record's own «v6» list anyway."""
+    return urllib.request.build_opener(_V4HttpHandler(), _V4HttpsHandler()).open
+
+
 class Client:
-    """The worker's three calls (blocking; run them off the GUI thread)."""
+    """The worker's three calls (blocking; run them off the GUI thread). Over IPv4 first (see ipv4_open), any way when
+    this PC has no IPv4 route to the worker."""
 
     def __init__(self, base: str, opener=None):
         self.base = base
-        self._open = opener or urllib.request.urlopen
+        self._opens = [opener] if opener else [ipv4_open(), urllib.request.urlopen]
+
+    def _open(self, request, timeout):
+        error = OSError("no way to the rendezvous")
+        for open_ in self._opens:
+            try:
+                return open_(request, timeout=timeout)
+            except urllib.error.HTTPError:
+                raise
+            except OSError as exc:  # URLError too
+                error = exc
+        raise error
 
     def _call(self, method, path, body=None, token=""):
         from version import VERSION
@@ -152,12 +242,13 @@ class Client:
         flight_recorder.event("meet", "uh-meet: запис камери прочитано" if status == 200 else "uh-meet", status=status)
         return status, (body if status == 200 and isinstance(body, dict) else None)
 
-    def turn(self, record_id: str, token: str) -> tuple[int, dict | None]:
+    def turn(self, record_id: str, token: str, ttl: int = 0) -> tuple[int, dict | None]:
         """(status, {urls, username, credential}): short-lived TURN credentials for the outside check of the hub's
-        port (hub_probe); 501 = the worker has no TURN key, 0 = not reached."""
+        port (hub_probe) or, with a longer ``ttl``, for a relay (turn_relay); 501 = the worker has no TURN key, 0 =
+        not reached. An older worker ignores ``ttl`` (10 min: the relay then gets a new address after that)."""
         if not ID.fullmatch(record_id):
             return 404, None
-        status, body = self._call("POST", f"/v1/turn/{record_id}", {}, token)
+        status, body = self._call("POST", f"/v1/turn/{record_id}", {"ttl": int(ttl)} if ttl else {}, token)
         ice = body.get("iceServers") if status == 200 and isinstance(body, dict) else None
         return status, (ice if isinstance(ice, dict) else None)
 
@@ -208,12 +299,12 @@ class HubPublisher:
         self.state = ""  # "", "ok", "taken", "unreachable"
         self.public_ip = ""
 
-    def tick(self, hub_key: str, port: int) -> bool:
+    def tick(self, hub_key: str, port: int, relay=None) -> bool:
         """True when the hub's place changed (or was published for the first time)."""
         if not hub_key:
             return False
         lan, v6 = self._gather()
-        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [])
+        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay)
         seen = self._client.my_ip()
         if not seen and not v6:
             self.state = "unreachable"
@@ -239,12 +330,14 @@ class CameraFinder:
         self._client, self._clock = client, clock
         self._asked: dict[str, float] = {}
         self._turn: dict[str, int] = {}
+        self._points: dict[str, list] = {}  # camera id -> the addresses its record gave last time
+        self._since: dict[str, float] = {}  # camera id -> when its present address was first given
         self.notes: dict[str, str] = {}  # camera id -> "found" / "unknown" (never published) / "unreachable"
+        self.seen: dict[str, dict] = {}  # camera id -> its last record answer (its public address for a relay)
 
     def forget(self, camera_id):
-        self._asked.pop(camera_id, None)
-        self._turn.pop(camera_id, None)
-        self.notes.pop(camera_id, None)
+        for book in (self._asked, self._turn, self._points, self._since, self.notes, self.seen):
+            book.pop(camera_id, None)
 
     def next_endpoint(self, camera_id: str, camera_key: str, ipv6_here: bool, every: float = CAMERA_EVERY_S):
         """An address to point the camera's peer at now, "" for none, or None when it is not time to ask yet."""
@@ -258,9 +351,17 @@ class CameraFinder:
             return ""
         points = camera_endpoints(answer, ipv6_here)
         if not points:
+            if status == 200 and camera_endpoints(answer, True):  # it wrote over IPv6 only, and this PC has none
+                self.notes[camera_id] = "v6only"
+                self.seen[camera_id] = answer
+                return ""
             self.notes[camera_id] = "unreachable" if status == 0 else "unknown"
             return ""
         self.notes[camera_id] = "found"
-        turn = self._turn.get(camera_id, -1) + 1
-        self._turn[camera_id] = turn
-        return points[turn % len(points)]
+        self.seen[camera_id] = answer
+        if points != self._points.get(camera_id):  # a new record (the camera moved): its first address at once
+            self._points[camera_id], self._turn[camera_id], self._since[camera_id] = points, 0, now
+        elif now - self._since.get(camera_id, -1e18) >= ROTATE_S - 0.01:
+            self._turn[camera_id] = self._turn.get(camera_id, -1) + 1
+            self._since[camera_id] = now
+        return points[self._turn[camera_id] % len(points)]

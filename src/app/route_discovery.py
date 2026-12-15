@@ -252,11 +252,6 @@ def _metrics_identity(text):
     return "", ""
 
 
-def _metrics_chip(text):
-    """The chip from the camera's /metrics: "openipc-ssc30kq" or "ssc30kq-imx335" → "ssc30kq"."""
-    return _metrics_identity(text)[0]
-
-
 def _majestic_metrics(text) -> bool:
     """majestic's own /metrics (its encoder counters): an OpenIPC camera even before any login."""
     return bool(re.search(r"(?m)^(?:# HELP )?venc0_", text or ""))

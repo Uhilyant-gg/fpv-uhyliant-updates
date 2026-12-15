@@ -11,13 +11,14 @@ The recording is built by tools/build_decode_probe.py and shipped as probe/decod
 
 from __future__ import annotations
 
-import json
 import socket
 import statistics
 import struct
 import threading
 import time
 from pathlib import Path
+
+from json_store import read_json_dict, write_json_atomic
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
@@ -27,6 +28,8 @@ PAYLOAD = 97  # H.265, as the camera's pushed video
 MTU = 1400
 START_DELAY_MS = 20000  # after the start, not to slow it down
 GIVE_UP_S = 12
+# Every time here is time.perf_counter: time.monotonic steps by 15.6 ms on Windows (Python 3.11), so the squares'
+# delays came out in whole steps (47 ms measured as 63).
 FLASH_LEVEL = 225.0  # the white square; the recording itself is darkened below it
 
 
@@ -127,7 +130,7 @@ class DecodeProbe(QObject):
 
     def _load(self):
         try:
-            data = json.loads(self._store.read_text(encoding="utf-8"))
+            data = read_json_dict(self._store)
             if data.get("version") == self._version and int(data.get("ms", 0)) > 0:
                 self._result = int(data["ms"])
         except (OSError, ValueError, TypeError, AttributeError):
@@ -170,10 +173,10 @@ class DecodeProbe(QObject):
 
         def send():
             time.sleep(1.0)  # the player opens its port
-            seq, start = 0, time.monotonic()
+            seq, start = 0, time.perf_counter()
             for n, frame in enumerate(frames):
                 due = start + n / FPS
-                wait = due - time.monotonic()
+                wait = due - time.perf_counter()
                 if wait > 0:
                     time.sleep(wait)
                 if stop.is_set():
@@ -182,7 +185,7 @@ class DecodeProbe(QObject):
                     sock.sendto(p, ("127.0.0.1", port))
                     seq += 1
                 if n in flashes:
-                    self._sent.emit(n, time.monotonic())
+                    self._sent.emit(n, time.perf_counter())
             sock.close()
 
         threading.Thread(target=send, name="decode-probe", daemon=True).start()
@@ -198,7 +201,7 @@ class DecodeProbe(QObject):
         would pair a square with an earlier one, a whole second off)."""
         if not self._running or level is None or level < FLASH_LEVEL or not self._waiting:
             return
-        now = time.monotonic() if now is None else now
+        now = time.perf_counter() if now is None else now
         # The numbering starts at the first packet the decoder took, so it may be a frame or two off: the
         # nearest square (they are 15 frames apart) is this one.
         near = [m for m in self._waiting if number is not None and abs(m - number) <= 3]
@@ -234,8 +237,7 @@ class DecodeProbe(QObject):
         if ms:
             self._result = ms
             try:
-                self._store.parent.mkdir(parents=True, exist_ok=True)
-                self._store.write_text(json.dumps({"version": self._version, "ms": ms}), encoding="utf-8")
+                write_json_atomic(self._store, {"version": self._version, "ms": ms})
             except OSError:
                 pass
         self.changed.emit()
@@ -266,7 +268,7 @@ class _QtPlayer:
         self._player.videoSink = self._sink
 
         def seen(frame):
-            now = time.monotonic()  # before reading the picture: that is our own work, not the PC's share
+            now = time.perf_counter()  # before reading the picture: that is our own work, not the PC's share
             start = frame.startTime()  # µs from the stream's first frame: which frame this is
             number = round(start * FPS / 1_000_000) if start is not None and start >= 0 else None
             on_frame(brightness(frame.toImage()), now, number)

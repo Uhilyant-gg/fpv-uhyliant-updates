@@ -1,0 +1,200 @@
+# Camera, Uhiles firmware, agent, flashing, preparation
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- Agent step 1 (owner chose it first in the NEXT TOPIC session, 2026-12-05; released in 2.0.48): the
+  station asks the agent's status 2×/s (was 1×/s) and counts the control frames the camera took against those it
+  sent (camera_agent.control_loss, ≈5 s window); new OSD element «ipControl» «Керування по IP» (on by default,
+  only while «Керування дроном через станцію» is on): «КЕР 14 мс · 0,4%» = how long ago the camera got the last
+  control frame + lost control frames; amber ≥100 ms / ≥1 %, red ≥300 ms / ≥5 %, «КЕР: FAILSAFE», «КЕР: зв’язку
+  немає, тримаю», «КЕР: камера не відповідає» (no answer 1.5 s). The simulation shows it (follows the link
+  scenarios; setEnabled does nothing while simulating). No protocol change (agent v2 already answered age/frames).
+  PR #266 merged. Then the camera's report (owner chose «агент завжди, керування окремо», 2026-12-05): the station
+  starts the agent (status only, control=0, no FC port in its config) by itself on every connected camera
+  (CameraAgent._ensure every 5 s; an agent already running there is killed/replaced only when the drone is known
+  disarmed, else left alone and looked at again in 30 s; no answer 20 s → started again); control on/off = the
+  agent restarted with control=1/0 and a fresh key; the station quits → STOP (FORGET only with control on and
+  maybe armed). Agent protocol v3: the status answer adds control, chip temperature (`temp_cmd`, ipcinfo --temp
+  every 5 s), load (/proc/loadavg), uptime and majestic's /metrics lines with «venc» (read on the camera from
+  127.0.0.1:80 every 1 s, ≤700 bytes) — in a thread, the 50 Hz loop never waits. The station: camera_metrics takes
+  the bitrate from the agent (no /metrics HTTP polling while it is fresh, 3 s), camera_features takes tempC/load,
+  «Обладнання» → «Камера» → line «Агент камери» («працює · відповідь N мс» / «не відповідає» / «ставлю на
+  камеру…»). Checked: the real agent (x86-64 musl build) in WSL: status only writes nothing to the UART, temp
+  and /metrics arrive; control writes. NOT verified on the SSC30KQ (ipcinfo output, /metrics names, CPU cost).
+  FC link in the report: not done (the agent would have to read the FC UART that msposd/telemetry already read).
+  Left of step 1: presets by number, key login. Local Python 3.15 breaks 4 firmware_rediscovery tests (lazy
+  import in concurrent.futures) — not our code; CI runs 3.11. Local agent check: zig cc -target
+  x86_64-linux-musl, run in WSL Ubuntu (no gcc there).
+- The camera forgets the operator at power-off (owner chose option «А», 2026-12-05; released in 2.0.48;
+  NOT verified on the SSC30KQ): camera_guard also installs /etc/init.d/S01uhforget (before the network and
+  majestic): the station's video address deleted. What stays: the camera's own password. The inspector reads it
+  every 5 s; when the camera forgot it the station writes it again at once (control_host). «Перевірити камеру» has
+  the line «Забування після вимкнення». Video choice stays manual before the flight (owner, 2026-12-05); the router
+  is never touched by «Втрачено».
+- «Підготовка камери» (owner chose «А», then «пристрої з агентом автоматично додаються на головний екран»,
+  2026-12-05; released in 2.0.48; NOT verified on hardware): camera_prepare.py, every 10 s and on
+  devices.changed, for every saved camera (deviceGroup 01, not archived, private host) without
+  identity['prepared'].v == 1, never while known armed: own password (camera_passwords.ensure_now; skipped while
+  the station is in a group: password = «group»), the agent's program (left alone while an agent runs), guard +
+  S01uhforget; checks md5s; devices.mark_prepared → onboardingState ready (home screen) + rtsp 554 /stream=0
+  when no stream. Failure → «Пристрої» says it, retry in 60 s. A search keeps the station's notes (archive,
+  archiveHistory, prepared, groupAddedBy) and never changes an archived camera; another firmware build drops
+  «prepared» (prepared again, new password through the factory login). The flash panel says «✓ Камеру знайдено:
+  X · підготовлено, камера на головному екрані». Simplified (owner «+так», 2026-12-05): only «Підготовка» installs anything (camera_passwords has no
+  timer of its own; camera_guard only starts a stopped guard and notes station/arm state); a camera with its own
+  password is never tried with the factory 12345; every 5 min a prepared camera is checked with its own password
+  (refused = reset/reflashed → prepared again); preparation checks the video (RTSP DESCRIBE /stream=0) before the
+  home screen («Камера не віддає відео»); «Обладнання» → «Камера» → line «Підготовка» (пароль/агент/сторож/
+  забування/відео ✓) + «Підготувати ще раз». Group cameras get the group's password (see camera passwords).
+- ONLY UHILES (owner 2026-12-08: «видаляй … офіційну прошивку, залиш тільки нашу»; NOT released, NOT verified on
+  hardware): the station works only with Uhiles. Gone: «Офіційна OpenIPC» in «Додати» and its pin (firmware_pin = OWN
+  only; release_ok/update_for take only UHYLIANT_VERSION), the Majestic runtime (camera_fpv, majestic_config,
+  camera_audio + «Звук», the second stream / USB-encoder switching, «Прошивка камери» centre and its update session,
+  openipc_upgrade, hardware_e2e, tools/firmware_compare), the guard/forget install (they are in the image: only checked).
+  Kept only to flash Uhiles from another firmware: search (setupRequired, chip/sensor from /metrics), the claim on
+  /setup.html (camera_add phase claim, station password), network sysupgrade -n with the token (camera_refind),
+  UART/CH341A (both now write uh_keys + uh_id into U-Boot with the boot settings; firmware_download.FirmwareDownload
+  fetches only the pinned Uhiles image). Any non-Uhiles camera → «needs-flash» → «Пристрої» → «Додати» = ONE question
+  «Камеру буде прошито прошивкою Uhiles з нуля…». Pinned + «Оновити» by one press as before (older Uhiles stays on the
+  home screen, sysupgrade without -n). Camera ⚙ = the Uhiles view only. Leftovers removed (owner «запускай в
+  роботу», 2026-12-09, PR 3): presets only through the agent (no cli/SSH, no majestic HTTP, no USB thermal, one
+  stream; «ЗАРАЗ» = what the camera confirmed, no read-back), camera_metrics = the agent's report only, key frame/
+  IR-cut only through the agent, rtsp_udp + pulled video gone, camera_outgoing = waybeam.json only (codec read there),
+  connections_runtime treats every camera as Uhiles (SSH probe port, always pushed, no «ours» note). KEPT (owner «А»,
+  2026-12-09): «Адреса станції» for Uhiles (static/bind/UPnP). Still there: camera_passwords' password on the camera
+  (own_state/ensure_now, rotation after «Втрачено») — tied to the claim password; the IR-cut pins read with majestic's
+  cli (no source on Uhiles: the firmware session gives one). The network flash writes no «Звіти» before/after report any more (adapter
+  flashing still does). Virtual camera: the official mode stays only as the factory state; e2e = claim → network flash
+  to Uhiles → the rest on Uhiles. Changelog line (add with the version bump): «Станція працює лише з прошивкою Uhiles:
+  камеру з іншою прошивкою (і з офіційною OpenIPC) «Додати» прошиває Uhiles — по мережі або через адаптер; вибору
+  «Офіційна OpenIPC», звуку камери й «Центру прошивки» більше немає.»
+- OWN FIRMWARE (owner, 2026-12-06; decisions taken; built only after the current PRs → release → test day): plan
+  docs/OWN_FIRMWARE_PLAN_UA.md, owner page https://claude.ai/artifact/NpFy5pjnGXFJHKRfngd27s. Owner chose: straight
+  to Waybeam, NO Majestic stage (1Б); password + station key + WireGuard via U-Boot env at flash, no person (3А);
+  separate repo fpv-uhyliant-firmware (4А), images in public fpv-uhyliant-releases (5А); A/B two firmware copies with a
+  U-Boot change, adapter recovery documented (6Б); 16 MB only (7А); FEC ours vs Waybeam's on the bench (8А); NO rented
+  relay for now: group PC behind CGNAT without IPv6 = no internet flights, the station says so (9); NO ZeroTier in our
+  build, WireGuard only, group PC = hub, drone dials out (10Б). Waybeam lacks RTSP/temp/bitrate metric/night: push
+  only, the agent bridges its 127.0.0.1 HTTP API. OPEN: «Пароль до камери має знати тільки розробник» — the owner is
+  asked what it means (placeholder in «Безпека»). Phases Ф0…Ф3 + ФW ≈ 3–4 months to internet flights.
+- «ЧОРНА СКРИНЬКА» КАМЕРИ (owner «А + Б», 2026-12-07, after the SSC30KQ hung 3× with no ping until a power cycle; NOT
+  released, NOT verified on hardware): camera_journal.py = per-camera ring (50) of every station action (CameraShell
+  login/run/put incl. UART probes with port+baud, the agent's start, live video settings through the agent; a repeated
+  action keeps one line with its count; secrets hidden); camera_blackbox.py: an agent that answered goes silent 10 s
+  → TCP knock on port 22 (no login) → «Камера зникла» in «Звіти» (last 20 actions, seconds before the loss, last
+  state from the agent); when it answers: «повернулась через N с, uptime M с» + /tmp/uh-lastboot.log after a restart
+  (our firmware, fpv-uhyliant-firmware PR #6: pstore/ramoops at 0x25000000 + reset reason + pmsg log + flash copy
+  1×/min, and the hardware WATCHDOG armed 15 s — it was inactive: nobody held it without Majestic), else logread.
+  Not in the ring yet: fc_link's MSP/MAVLink reader start (its own exec_command; PR #380 was open there).
+- OUR FIRMWARE IS «Uhiles» (owner, 2026-12-08; NOT released, goes with the next release): every text the operator
+  sees says «Uhiles» («Uhiles 0.2.5 · перевірена», «Uhiles (тестова)» / «Офіційна OpenIPC» in «Додати», «Є нова прошивка
+  Uhiles v0.2.5 · Оновити»: firmware_pin.OWN_NAME, update_for label). Firmware v0.2.5 (fpv-uhyliant-firmware #13):
+  os-release NAME=Uhiles / PRETTY_NAME «Uhiles <version>», login banner, package uhiles.ssc30kq-nor-split.tgz. The
+  identifiers stay: BUILD_OPTION/variant «uhyliant», UHYLIANT_VERSION, /etc/uhyliant*, U-Boot uh_* — a camera on v0.2.4
+  is still ours and gets «Оновити». Changelog lines for new releases say «Uhiles» (old entries left as they were).
+- AFTER 2.0.65 ON THE REAL CAMERA (2026-12-08; NOT released, goes with the next release): a camera on the home screen
+  never leaves it by itself: camera_prepare turns needs-flash/needs-claim into «elsewhere» («шукаю її») unless the
+  camera is proven the same (its id, a MAC it told, or for a setup page a MAC seen at that address only), and follows
+  it to the one other address where the PC sees its MAC; a search never gives a record of our firmware to another
+  firmware family by an old MAC (attach_macs drops a MAC seen at two addresses); route_discovery recognises «Uhiles»
+  (only SSH: dropbear banner → station-key login reading os-release, /etc/uhyliant-id, soc/sensor; OURS_PROBE set in
+  main.py) in the search and «Вказати IP», its id moves the record to the new address. SSH knocks: an address where the
+  agent answers is never knocked (connections_runtime: else every 30 s, camera_journal.Knocks; wireguard_hub meet: else one knock per look;
+  sim: 24 → 4 a minute, 0 with the agent); our camera's inspector logs in every 60 s while its agent answers (was 5 s);
+  a gateway MAC that SendARP could not read is no «PC moved» (it kept the hub in 2-s mode). The station always starts
+  on the home screen (active camera cleared at start). «Передпольотна перевірка» window removed: the silent checks' problems
+  show on the bar's «Зв’язок»/«Обладнання» (preflight_check group/level, rechecked every 3 s). «Заборона арму» (owner: «при критичних
+  помилках заборона арму і червоний значок біля обладнання»): arm_block.py — critical = preflight level "problem"
+  (battery, link bad, Starlink), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
+  …»; with control over IP the agent's frames keep channel 5 (AUX1) low while the drone is KNOWN disarmed, held until the
+  pilot lowers the switch (no arm by itself when the block lifts), an armed drone never touched. NOT verified on the
+  virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. Then (21:11 + 21:13 on the real camera: it vanished
+  right after the agent's (re)start `stty -F /dev/ttyS3 115200 …` both times, the second at «Керування дроном через
+  станцію» on; NOT verified on hardware): the agent's start READS the FC port's speed first and changes it only when it
+  differs (fc_link.speed_once, noted begin/end in PROBE_LOG like a search); agent config control=2 (every status-only
+  start with an MSP/MAVLink port): the controls are switched on/off by bit 1 of the signed status request (status flag
+  bit 4 «switchable»), no restart, no SSH (a changed failsafe or an older agent = the old restart); the agent keeps the
+  FC port OPEN once opened (no open/close every 3 s), MSP questions only while the data are asked. Fewer camera calls
+  while the agent answers: guard note 60 s (was 20), camera_features 60 s (was 15), intra/status 60 s once known,
+  picture-in-picture 30 s without a USB camera and 5 min after a 404. The control switch always shows the agent's real
+  state (binding restored), «Камера не на зв’язку» of the IR-cut leaves after 8 s. The agent change is in this repo
+  (src/agent/uhagent.c; the station puts its own build over the firmware's /usr/bin/uhagent): the firmware image should
+  carry the new agent too (firmware repo). The video target
+  public → WireGuard → LAN at 21:11:17/21:11:38/21:12:01 matched three type choices (the code writes the public
+  address only with «Адреса станції» chosen): not a station switch, unless the owner says he did not click. RtpStats: a new sender
+  address (WireGuard → LAN) or a sequence jump ≥3000 is a restart, not loss. Real camera: check the knocks in its log,
+  the search finding it at a new DHCP address, the WG→LAN switch in the preflight.
+- ONE CAMERA = ONE ID (owner chose option 1, 2026-12-05; NOT released, goes with the next release; NOT verified
+  on hardware): camera_identity.py. «Підготовка камери» writes the station's device id onto the camera
+  (/etc/uhyliant-id, overlay: kept across reboots, gone after a reflash; read back → prepared['id']) and notes
+  every interface's MAC (identity['mac'] = eth0, ['macs'] = all; replaces what a search saw); cameras prepared
+  before (2.0.48) get only the id + MAC (no VERSION bump, not prepared again); an id not written never keeps a
+  camera off the home screen (tried again in 60 s). A search reads each camera's MAC from this PC's neighbour
+  table (`arp -a` / /proc/net/arp, no login, its own thread) and matches a saved camera by id → MAC → IP (IP
+  only when the MAC belongs to no other saved camera and the record's known MACs do not contradict it): a new DHCP
+  address keeps the record (host updated), swapped addresses are not mixed up, an archived camera is found but
+  never changed. Preparation reads the id first (own logins + every saved camera's own password): another saved
+  camera's id = the two records swap addresses (devices.take_host), nothing written; an id from another station
+  (outside a group) on a record not prepared here and without its own password = this record takes that id
+  (devices.adopt_id: devices + streams); a short-code clash is said on the ⚙ («⚠ Такий самий ID має камера…»),
+  never renamed. To verify on the SSC30KQ: /etc writable and kept, /sys/class/net MACs, whether a UART/programmer
+  reflash keeps ethaddr (else the MAC changes at every boot and only the id/IP match). Not done: a camera behind a
+  router / over ZeroTier has no neighbour entry (matched by IP, then fixed by preparation's id check).
+- CAMERA MUST BE FLASHED BY US (owner, 2026-12-05: «ключ кожної станції», «станція передає прошивку», a removed
+  station's cameras stay in the group; NOT released, NOT verified on hardware): flash_mark.py. Every station has an
+  Ed25519 key (Credential Manager station/flash-key); a full flash (camera_reflash: firmware sent to /tmp, `sysupgrade
+  --kernel --rootfs -n --force_ver`; camera_flash UART/programmer, the UART path now also erases rootfs_data) is noted
+  as pending (MAC); the wiped camera then gets a signed mark /etc/uhyliant-flash (pub, group, time, MACs) before
+  anything else. camera_prepare prepares only own/group marks (cameras prepared in 2.0.48+ without a mark: one
+  reflash); otherwise the camera goes to «Пристрої» → «Додати» («Додавання камери», below).
+  Group: /v1/flash shares public keys + registered marks (removed member: key out, its marks stay). To verify on the
+  SSC30KQ: sysupgrade's --kernel/--rootfs/-n/--force_ver, /tmp space for ~10 MB, the wipe removing /etc/*. Later:
+  the station key in the encrypted copy («Перенесення даних»), else a new PC must reflash every camera.
+- «ДОДАВАННЯ КАМЕРИ» (owner chose «А» + «Б», 2026-12-05; NOT released, NOT verified on hardware): a search never
+  puts a camera on the home screen: new / deleted / lost-trust cameras are «found» in «Пристрої» → «Знайдено нову
+  камеру» + «Додати» (also «Вказати IP»). camera_add.py + CameraAddDialog.qml: check → ONE question «Камеру буде
+  прошито з нуля…» only when not trusted → network flash (no network way: CameraFlashPanel in the same window, it
+  goes on when the camera is found) → preparation (home shows it «adding», «Готую камеру…») → video → home; failure
+  = reason + ONE action, camera back to «found». camera_prepare prepares by itself only ready/adding cameras
+  (drive() for the window). FlashNeededBox deleted. Option «Б» (real catalog): OpenIPC's real manifest (schema 1:
+  builds → «chip_variant», no sensor/SHA-256, files on GitHub) is now read: newest build, SHA-256 from GitHub's
+  release API; SSC30KQ gets «lite» (no «fpv» build there; the «split» firmware.bin is cut into kernel + rootfs).
+  Test day: «lite» on the SSC30KQ (16 MB NOR; rootfs 5.9 MB does not fit an 8 MB chip), sysupgrade with it. The
+  virtual camera offers its own test firmware (/vcam/firmware.tgz; station takes it only from that camera).
+- NEXT TOPIC (owner, 2026-12-05: «переходимо до прошивки камери, агента, безпеки при втраті дрона і тому
+  подібне»): start in a NEW session. Camera firmware (flashing verified on the real SSC30KQ), the camera agent
+  (P0.12: step 1 status stream + the age of the last control frame on the OSD; step 4 FEC / packet repeat — both
+  agreed 2026-12-05), safety when the drone is lost (failsafe over IP, the camera guard). Ask the owner first.
+  Left from the simulation agents (changing them changes the real station, owner's OK needed): the Starlink row
+  in «Зв’язок» stays green during a dish update; the real dish says «на зв’язку» during an obstruction/update so
+  the OSD tile and «Зв’язок» row show nothing wrong; Main.qml `Connections { target: dvrRuntime;
+  onStatusChanged }` listens for a signal the recorder does not have (the recording notice probably never
+  shows); the bar's Mbit/s hint says «втрат немає» at 6 % loss (counts only <90 % arriving); «Обладнання»'s
+  dot ignores battery/GPS; «Живлення» uses fixed limits, not the OSD preset's; opening «Трансляція» settings in
+  the simulation could clear the real saved address.
+- Camera agent (owner chose option A on 2026-12-03; DELIVERY_ROADMAP.md P0.12; STARTED in 2.0.39 with the
+  drone's controls over IP, see 2.0.39 item 7): our small C program on the camera over official OpenIPC, installed by the
+  station over SSH; 1) status stream + presets by number + key login, 2) «Авто» on the camera, 3) move the
+  remaining SSH work to it. Meanwhile keep fixing the station (СК) from the owner's remarks.
+- Decided for later (owner, 2026-12-02), with our firmware patches (newest OpenIPC + our add-ons, not done
+  yet): presets stored on the camera itself, the station sends only the preset's number and the camera
+  applies everything at once; «Авто» can then run on the camera (faster, independent of the link to the
+  station). Also from the research: /api/v1/config.json gives every key with its range (learn limits from
+  the firmware), /metrics (no login) gives venc0_bitrate_kbps and isp_* for the real values on the bar,
+  bitrate 0 = «Автоматично» in builds from 2026-10 (show it as «Авто (камера)»), night mode via /night/*.
+- Camera flashing beyond the network (owner, 2026-12-04: BOTH ways, for first-timers; any adapter, the
+  instructions use the most common; SSC30KQ only): BUILT, NOT verified on hardware. «Сервіс» → «Прошивка
+  камери» → «Прошити через адаптер або програматор» (CameraFlashPanel.qml, camera_flash.py): one step at a
+  time with drawn pictures; the station checks each step. UART (uboot_console.py, pyserial): finds the adapter
+  by itself, stops U-Boot by sending Ctrl-C/Enter/Esc at power-on (vendor prompt «Anjoy #»), reads `sf probe 0`
+  and `printenv`, gives the camera an address next to the PC's and pings it, saves boot+env (0x50000) via
+  `md.b`, serves uImage/rootfs from its own TFTP (tftp_server.py) and writes them (nor_layout.py: 16 MiB =
+  kernel 3 MiB @0x50000, rootfs 10 MiB @0x350000; 8 MiB = 2/5 MiB @0x50000/0x250000), each part CRC32-checked
+  in RAM and after read-back, then setenv bootargs (the camera's own LX_MEM / mma_heap kept — stops if
+  missing) + bootcmd, saveenv, reset. Programmer (ch341a.py): WinUSB via pyusb+libusb-package or WCH's own
+  driver via CH341DLL (CH341StreamSPI4); JEDEC check, reads the whole chip twice and saves it, composes the
+  image (the camera's own boot loader kept, env rebuilt with CRC), writes only changed 64 KiB blocks and reads
+  each back. Firmware: the official OpenIPC fpv package for ssc30kq/imx335 (acquisition.fetch_package, SHA-256).
+  The owner's reference guide (R2D2 PDF): UART pads RX1/TX1 on the back near SPEAKER/MIC, CP2102 «USB TO TTL»,
+  CH341A jumper 1-2, «25xx» slot, chip notch = pin 1, WCH driver. Open: verify on the owner's camera; Windows
+  firewall for TFTP (port 69); auto-adding the camera after flashing; licences later.

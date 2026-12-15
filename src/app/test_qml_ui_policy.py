@@ -32,6 +32,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "CameraSettingsDialog.qml",
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
+                "ReadOnlyNotice.qml",
                 "DevicesPanel.qml",
                 "CameraAddDialog.qml",
                 "ExtraVideoWindow.qml",
@@ -50,6 +51,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ConnectionCheck.qml",
                 "CameraFlashPanel.qml",
                 "StarlinkPanel.qml",
+                "StarlinkControls.qml",
+                "StarlinkLineChart.qml",
                 "HomePanel.qml",
                 "InviteCodeRow.qml",
                 "HoverHint.qml",
@@ -67,6 +70,20 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "VideoDelayPopup.qml",
                 "ConnectionSheet.qml",
                 "DevicesPopup.qml",
+                "StationSettingsPopup.qml",
+                "FlashPopup.qml",
+                "CameraAddPopup.qml",
+                "InstructionsPopup.qml",
+                "WhatsNewPopup.qml",
+                "HotkeysPopup.qml",
+                "AccountSettingsPopup.qml",
+                "ServerSettingsPopup.qml",
+                "OsdSettingsPopup.qml",
+                "VideoPresetsPopup.qml",
+                "ControllerSidePopup.qml",
+                "StarlinkPopup.qml",
+                "UpdatePopup.qml",
+                "BackupFailurePopup.qml",
                 "MarkPainter.qml",
                 "OsdLogo.qml",
                 "OsdOverlay.qml",
@@ -220,11 +237,11 @@ def test_the_station_opens_on_the_whole_screen_and_remembers_a_window():
 
 def test_every_video_stream_has_the_same_camera_icon():
     """Owner decision (2026-12-02): thermal included, every video shows the camera icon, in the
-    sidebar and on the extra video windows alike; only the map, the zone (2026-12-07) and the sound have their own."""
+    sidebar and on the extra video windows alike; only the map and the sound have their own (the zone tile is gone)."""
     here = Path(__file__).resolve().parent
     sidebar = (here / 'StreamsSidebar.qml').read_text(encoding='utf-8')
     window = (here / 'ExtraVideoWindow.qml').read_text(encoding='utf-8')
-    assert 'return kind === "map" || kind === "sound" || kind === "zone" ? kind : "main"' in sidebar
+    assert 'return kind === "map" || kind === "sound" ? kind : "main"' in sidebar
     assert 'kind: root.isMap ? root.win.streamKind : "main"' in window
 
 

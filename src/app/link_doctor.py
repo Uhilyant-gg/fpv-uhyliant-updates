@@ -34,6 +34,19 @@ CAMERA_UNREACHABLE = {
 }
 
 
+# «Локальна мережа» chosen while the camera is elsewhere (owner 2026-12-11: Starlink BYPASS on — the router's LAN and
+# Wi-Fi are gone, the camera gets its address straight from Starlink): the pilot is told what to choose instead.
+LOCAL_GONE = "Камери немає в локальній мережі ПК (інша мережа або Starlink у режимі «обхід»)"
+
+
+def with_other_way(verdict: dict, kind: str, other: str) -> dict:
+    """The lost video's verdict + what to choose when the camera answers on another type now."""
+    if not other:
+        return verdict
+    text = LOCAL_GONE if kind == "local" else verdict["text"]
+    return dict(verdict, text=f"{text} · камера на зв’язку: виберіть «{other}» у ⚙ камери", otherWay=other)
+
+
 def internet_reachable(hosts=INTERNET_HOSTS, timeout=1.5, connect=socket.create_connection) -> bool:
     for host, port in hosts:
         try:
@@ -67,6 +80,11 @@ def outage_side(code, kind, starlink_cause="") -> str:
     """Which side the link broke on: дрон, камера, тарілка, інтернет / сервер, станція, мережа, не визначено."""
     if starlink_cause in SIDE_BY_STARLINK:
         return SIDE_BY_STARLINK[starlink_cause]
+    # The dishes' own outage lists (firmware 2026.11): «Starlink біля ПК: …» is the PC's dish, any other the drone's.
+    if starlink_cause.startswith("Starlink біля ПК"):
+        return "тарілка біля ПК"
+    if starlink_cause.startswith("Starlink"):
+        return "тарілка"
     if code in SIDE_BY_CODE:
         return SIDE_BY_CODE[code]
     if code == "camera-unreachable":
@@ -274,6 +292,16 @@ class LinkDoctor(QObject):
         device_id = getattr(self._devices, "activeId", "") or ""
         return device_id, (self._connections.selected.get(device_id, "") if device_id else "")
 
+    def _other_way(self, device_id, kind) -> str:
+        """The name of another connection type the camera answers on now ("" for none). Never switched to: the pilot
+        chooses (owner 2026-12-08)."""
+        statuses = self._connections.statuses.get(device_id, {})
+        for other in ("cloud", "starlink", "local"):
+            if other != kind and (statuses.get(other) or {}).get("state") == "available":
+                label = getattr(self._connections, "labelFor", None)
+                return label(device_id, other) if callable(label) else other
+        return ""
+
     def _camera_reachable(self, device_id, kind):
         if kind not in CAMERA_UNREACHABLE:
             return None  # with a static IP the camera sends, nobody pings it: packets are the only sign
@@ -322,6 +350,8 @@ class LinkDoctor(QObject):
                 "level": "lost",
                 "text": "Зв’язок з камерою є (дані польотника надходять), але відео немає · чекаю відео",
             }
+        if lost and device_id and self._verdict["code"] in ("camera-unreachable", "checking", "no-packets"):
+            self._verdict = with_other_way(self._verdict, kind, self._other_way(device_id, kind))
         if self._camera is not None:
             if (
                 lost

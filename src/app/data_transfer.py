@@ -23,7 +23,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 import account as account_module
 import gui_offload
 from station_backup import PERSONAL_FILES, SERVER_FILES, read_meta
-from json_store import write_json_atomic
+from json_store import read_json_dict, write_json_atomic
 
 KEEP = 7
 DAY = 24 * 3600
@@ -203,7 +203,7 @@ class DataTransfer(QObject):
 
     def _locked_saved_at(self):
         try:
-            return int(json.loads(self._state_path().read_text(encoding='utf-8')).get('lockedSavedAt') or 0)
+            return int(read_json_dict(self._state_path()).get('lockedSavedAt') or 0)
         except (OSError, ValueError, TypeError, AttributeError):
             return 0
 

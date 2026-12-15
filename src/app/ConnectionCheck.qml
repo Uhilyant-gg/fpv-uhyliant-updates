@@ -73,6 +73,9 @@ QtObject {
  readonly property var hubReach: hubKnown ? (wireguardHub.reach || ({})) : ({})
  // Re-read whenever the hub changes (its meet tick emits «changed»).
  readonly property string meetReason: wg && hubKnown && wireguardHub.state === "ready" ? (hubReach, wireguardHub.meetReason(deviceId)) : ""
+ // Both ends behind CGNAT: the camera goes through a Cloudflare TURN relay (wireguard_hub.relayFor, turn_relay.py).
+ readonly property var relay: wg && hubKnown && wireguardHub.state === "ready" ? (hubReach, wireguardHub.relayFor(deviceId)) : ({})
+ readonly property string relayText: relay.on ? "через ретранслятор Cloudflare" + (relay.ms >= 0 ? " · до нього " + relay.ms + " мс" : "") : ""
  // Why drones cannot reach the hub from the internet (CGNAT without IPv6: no relay, owner's decision 9), or "".
  readonly property string wgProblem: !wg ? "" : (!hubKnown || wireguardHub.state !== "ready" ? "WireGuard: " + (hubKnown ? wireguardHub.message : "не налаштовано")
    : (hubReach.state && hubReach.ok !== true && !playing ? "WireGuard: " + hubReach.message : ""))
@@ -147,6 +150,7 @@ QtObject {
   if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс", "джитер " + Math.round(doctor.jitterMs) + " мс")
   if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить", "відео по TCP")
   if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист від втрат: збій")
+  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає: обидві сторони за сірими адресами)", "через ретранслятор")
   if (pushing || link.state === "available" || playing) return line("ok")
   return line("unknown", "перевіряю канал")
  }
@@ -186,7 +190,17 @@ QtObject {
    value: value(pcLink, delayMs > 0 ? "≈ " + delayMs + " мс до екрана" : "працює")}
  ]
 
- function row(k, v) { return {k: k, v: String(v)} }
+ function row(k, v, tip) { return {k: k, v: String(v), tip: tip || ""} }
+ // «IPv6 камери» / «IPv6 ПК» in plain words (owner 2026-12-12); the addresses only in the hover hint.
+ function ipv6Rows() {
+  if (!ipv6.text) return []
+  if (ipv6.state === "unknown" || ipv6.pc === undefined) return [row("IPv6", ipv6.text)]
+  var cam = ipv6.cameraKnown === false ? "ще не перевірено"
+    : (ipv6.camera ? "є" + (ipv6.pc ? " · прямий шлях " + (ipv6.direct ? "працює" : "закритий (роутер або оператор)") : "") : "немає")
+  var pc = ipv6.pc ? (ipv6.internet ? "є" : "є, але інтернету через нього немає") : "немає"
+  return [row("IPv6 камери", cam, ipv6.camera ? "Адреса камери: " + ipv6.camera : ""),
+          row("IPv6 ПК", pc, ipv6.pc ? "Адреса цього ПК: " + ipv6.pc : "")]
+ }
  function numbersFor(key) {
   var out = []
   if (key === "drone") {
@@ -215,9 +229,10 @@ QtObject {
    if (kind === "static" && reach.text) out.push(row("Адреса станції", reach.text))
    if (kind === "static" && reach.detail) out.push(row("Порт на роутері", reach.detail))
    if (wg) out.push(row("WireGuard", hubKnown ? (wireguardHub.state === "ready" ? (hubReach.message || "хаб працює") : wireguardHub.message) : "—"))
+   if (relayText !== "") out.push(row("Ретранслятор", relayText.replace("через ", "")))
    // The group's hub (the group server) works or does not answer.
    if (groupKnown && groupServer.wireguardText) out.push(row("WireGuard групи", groupServer.wireguardText))
-   if (ipv6.text) out.push(row("IPv6", ipv6.text))
+   out = out.concat(ipv6Rows())
   } else if (key === "internet" || (key === "pc" && lan)) {
    if (key === "internet") out.push(row("Інтернет ПК", doctor.internet === true ? "є" : (doctor.internet === false ? "немає · перевірте роутер або провайдера" : "перевіряю…")))
    for (var i = 0; i < dns.length; i++)

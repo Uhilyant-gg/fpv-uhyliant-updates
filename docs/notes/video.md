@@ -1,0 +1,286 @@
+# Video, presets, picture, sound, zone and target lock
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
+  2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
+  ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command
+  asks Waybeam for /request/idr in the same login right after the target is taken; camera_agent.encoder_call sends
+  /request/idr over SSH at once when the agent has not answered for ANSWER_MAX_AGE (or gave no answer), SSH_IDR_GAP_S
+  1 s, ≤6 tries, reset on every status answer. Virtual camera console `кадр на запит` (full frame only when asked);
+  e2e 12в uses it with a silent agent and the station's real KeyFrameRequester (≤5 s). Test day: power cycle in flight,
+  picture ≤3 s after the camera answers.
+- «Захист від втрат» = agent step 4 (owner, 2026-12-05: К1 + В1, «Одразу всі способи»; NOT released, goes with
+  the next release; NOT verified on hardware): every control frame goes twice, 5 ms apart (the agent drops the
+  copy, counts it). Video: majestic still sends; the agent (protocol v4) watches its outgoing RTP (AF_PACKET +
+  BPF, not ZeroTier's port 9993) and sends Reed–Solomon spares per frame from the video's own source port (raw
+  socket, plain UDP fallback); the station rebuilds lost packets in rtp_relay (video_fec.FecReceiver), never
+  asks again, holds a packet ≤15 ms. The station sends the percent in each status request: 0 with no losses,
+  12/18/25 % by the loss (5 s window), down after 10 quiet s, off after 30; the spares come out of the preset's
+  bitrate (VideoPresetsRuntime.setReserve), never on top. Per preset «Захист від втрат»: Авто (default, only
+  scattered losses) / Увімкнено / Вимкнено. «Авто» (row 1) has the same switch since «Тести 2.0.51» (owner's remark; NOT released): kept with
+  the shared limits (_autoLimits["fec"], default Авто), fecMode follows it while «Авто» drives the camera. «Зв’язок» → line «Захист від втрат». Pulled UDP video now goes
+  through the station's own RTSP client (rtsp_udp.py, FFmpeg's way only as a fallback), so all four kinds get
+  spares and loss figures (link_doctor now sees losses in pull modes too). Checked: WSL (x86 build) copies,
+  spares from the same port, CPU 0.5 % at 2 Mbit/s; real H.265 decode with losses. Test day: CPU on the
+  SSC30KQ, AF_PACKET/raw sockets in the OpenIPC kernel, majestic's RTSP with our client, real Starlink loss.
+- SMEAR UNTIL A FULL FRAME (owner 2026-12-09, 2.1.1 + Uhiles 0.2.10: the whole picture smeared ~10 min, gone at a
+  preset switch = a full frame; NOT released): the camera's intra-refresh wave does NOT heal a broken picture (as
+  x265 offline). At Waybeam's start after a watchdog reboot it dropped 261 packets itself (/api/v1/transport/status
+  transportDrops) and both key frame requests fell into that; FrameGate then let the picture go on after two waves.
+  Now rtp_relay.FrameGate: after any damage (broken frame or join) the camera is asked for a full frame at once and
+  every KEY_ASK_S 0.5 s until a whole one came (KEY_ASK_MAX_S 30 s); the screen waits for it (≤ FREEZE_MAX_S 1.5 s,
+  join ≤ 3 s); HEAL_WAVES gone. test_rtp_relay: asked again until the full frame. Test day: no smear after loss.
+- NO PICTURE AFTER «ПОЧАТИ ПОЛІТ» («Тести 2.1.2», 4 of 5 starts stuck 2–5 min at «чекаю повного кадру»; NOT released):
+  NOT the encoder or FrameGate (the full frame came ≈0.5 s after each ask). Uhiles' Waybeam sends the microphone's Opus as
+  RTP type 98 in the video's stream (video = 97); the pre-flight listener (connections_runtime._drain) learnt the payload
+  type from the LAST packet it read, often sound → connections.json pushPayload 98 → the player's SDP named the video 98
+  → FFmpeg's RTP demuxer dropped every video packet (it takes one payload type). Started only with audio on (0.2.11).
+  Now: push_video.rtp_payload_type never takes 98; a stored 98 is dropped on load; the relay hands the video on with its
+  own fixed type (rtp_relay.FORWARD_PAYLOAD, 97 for H.265) and the SDP names that one. test_video_rejoin: the station's
+  own start (relay + SDP + FFmpeg, camera with sound) shows the first full frame for a learnt 98/97/none.
+  Also: «Мінімум» max QP 48 (the SSC30KQ driver mhal.ko takes CBR QP only in [12, 48]: 51 was refused, «Cbr invalid QP
+  set»; 48 = its default, so 720p does NOT hold 100 kbit/s — bench: 640×360 · 10 does; owner to decide the size);
+  jitter follows the camera's real clock (Waybeam steps RTP time by the SENSOR's 30-fps frame, at 10 fps its clock runs
+  at 1/3: false «Відео приходить нерівно» at 54–57 ms; RtpStats CLOCK_RATE_*). Follow-up: Waybeam's timestamps should
+  follow video0.fps (firmware), else the frame pacer/recording see a 3× slow clock at 10 fps.
+  Changelog line: «Відео після «Почати політ» з’являється одразу: станція більше не плутає звук камери з відео.»
+- REAL FRAMES A SECOND (real SSC30KQ 2026-12-10 on «Максимум»: 5 fps at 1.1 Mbit/s for minutes after a watchdog reboot,
+  kernel «AeInit Init Fps = 5», mi_venc Fps_1s 4.99, while Waybeam's video0.fps, fps/live and isp_fps said 30; NOT
+  released, NOT verified on hardware): Waybeam set the SENSOR from the saved video0.fps at its start (a start at 5/10 fps
+  stuck: live fps changes never touch the sensor). Firmware PR fpv-uhyliant-firmware#35 → image v0.2.15 (to pin): the
+  sensor always starts at its mode's most; uh_fps watcher (1 s) kicks the sensor back (MI_SNR_SetFps) and sizes the intra
+  refresh to the frames really delivered (≥6 frames a wave), /tmp/uhfps. Agent: reads /proc/mi_modules (mi_venc0 Fps_1s,
+  mi_sensor0 fps) + /tmp/uhfps, line «uh_fps real×10 sensor want reason fixes» after the /metrics lines (no protocol
+  change); 3 s low → reason: sensor-fixing / sensor-stuck / encoder (the agent re-binds video0.fps want−1→want live,
+  ≤2 per rate). Owner 2026-12-10: a preset change and «Авто» left the sensor at 5 (live video0.fps only re-binds
+  VPE→VENC), so on an image without the watcher the agent kicks the sensor itself: isp.sensorBin set to a /tmp link to
+  the same bin (Waybeam reloads the ISP bin live and calls MI_SNR_SetFps(pad, mode max)), then the old value back
+  (≤3 per rate, 15 s apart; the bin from sensor_<name>_mipi in /proc/modules when isp.sensorBin is empty). Never a
+  Waybeam restart. Test day: the kick on the SSC30KQ, whether «Картинка»/«Ніч» survive the bin reload. Station: camera_agent «fps» (realFps…), «Обладнання» → «Кам 1»
+  amber «камера: 5 к/с замість 30» + reason, the bar's preset label and the camera's health line show the real frames.
+  Virtual camera: console `сенсор повільно 5`, e2e step. Test day: Fps_1s/fps columns on the SSC30KQ, the kick, IR rows at
+  10 fps. Changelog line: «Станція показує, скільки кадрів камера дає насправді, і чому менше; прошивка Uhiles 0.2.15
+  завжди запускає сенсор на повній частоті й сама повертає її.»
+- SMEAR WITH 0 % LOSS (owner 2026-12-09 18:08, 2.1.1, «Мінімум» ~1 Mbit/s; NOT released): packets were lost INSIDE
+  the PC: rtp_relay forwards to FFmpeg over loopback UDP, FFmpeg's own receive buffer is 384 KB, the station froze
+  up to 2.4 s (recorder guiLagMs/decodeMaxMs) → Windows dropped packets nobody counted, the decoder lost its
+  reference, no key frame was asked. low_latency_player.DEMUX_OPTIONS buffer_size 16 MB (PLAYER_BUFFER_BYTES).
+  test_player_buffer (Windows only): a 2.4 s pause at ≈2 Mbit/s loses packets with 384 KB, none with 16 MB.
+  Left: why the station freezes 1-2.4 s (GUI thread) with the camera at 80 °C / «Камера перевантажена».
+- CLEAN PICTURE UNDER LOSS (owner chose «А + Г», 2026-12-05; NOT released; NOT verified on hardware). Found on
+  the virtual camera: a frame's last packet overtakes the others and the player (reorder_queue_size=0) dropped
+  late packets → every frame smeared at 0 % loss while the bar said 0 %; one lost packet spoils the picture
+  until the next key frame; FFmpeg never marks such frames. Now: video_fec.FecReceiver always puts packets back
+  in order (REORDER_S 10 ms without spares, counted from the gap's last progress); rtp_relay.FrameGate passes
+  whole frames only and after an unfilled gap nothing until a whole key frame (≤ FREEZE_MAX_S 1.5 s, then as
+  before) → the screen keeps the last clean frame, «⏸ втрати» on the video (linkMonitor.held; such a pause is
+  not «lost»), the active camera is asked for a key frame at once (rtp_relay.DAMAGE → key_frame, every ≥0.4 s);
+  «Зв’язок»/«Обладнання» say «сховано битих кадрів N (пауза X мс)»; «Захист від втрат» starts at 12 % from the
+  first lost packet. Offline (test_clean_video): 1,5 % loss: 0 broken frames (was most); with 12 % spares no
+  pauses at 1 %, 15 % paused at 5 % with 25 %. Test day: /request/idr speed on majestic SSC30KQ, reordering on
+  Starlink, pause lengths in flight; maybe a shorter GOP / intra refresh (option «Д»).
+- VIDEO QUALITY IN MOTION (owner chose «А», 2026-12-06; NOT released; NOT verified on hardware): bench
+  tools/video_bench (PR #311, developer tool, never packaged; real CC BY 3.0 FPV clips, x265 like the camera, VMAF
+  incl. worst moments; report tools/video_bench/REPORT_UA.md: 720p best from 1 Mbit/s, 30 fps beats 60 below 3–4
+  Mbit/s, GOP 0.5 s worse, 1 s ≈ 2 s, intra-refresh halves the peaks, long shutter is the biggest loss, display
+  sharpening +1.5…2.5). Display (PR #310): frame pacing frame_pacing.py (buffer 10–30 ms, a late frame shown at
+  once, ping 60–500 ms adds nothing) + D3D11VA decoding through PyAV (software fallback). Presets (PR #312, owner
+  «А»): 30 fps below 4 Mbit/s, 60 from 4, a full frame every 1 s; «Авто» drops 60→30 with the bitrate under 4
+  Mbit/s and goes back to 60 only from 4. «Чіткість відео» (PR #313): CAS sharpening in picture.frag on the GPU,
+  switch in the OSD settings, on by default. GPU upscale (owner «Б», PR #314): with «Чіткість відео» a video
+  smaller than its window is enlarged by the shader (Catmull-Rom + CAS on the stream's own pixels; VideoZoom.layerSize):
+  540p→720p VMAF +8…+11 vs plain stretching; no frame interpolation or painting-in anywhere (owner). «Обладнання» →
+  camera line «відеокарта · чіткість ↑» / «процесор» (LowLatencyPlayer.decoder; 1080p60: CPU 5.2 vs 14.5 ms a frame).
+  «Авто» default lowest frames 10 (owner: «аж до 10»); bench stage «lowfps» shows the cost (PR #315). Test day: tools/test_day/motion.py (exposure cap, anti-flicker, 3DNR,
+  intra-refresh, GOP, 60 fps on the real SSC30KQ; plan section «Відео в русі»); D3D11VA on other video cards;
+  CAS GPU cost on a weak laptop. Majestic keys: shared notes video-quality-majestic-keys.md.
+- «КАРТИНКА» FOR UHILES (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on hardware): camera ⚙ section
+  «Картинка» (camera_picture.py, per camera in ACCOUNT_DATA/camera-picture.json, applied live through the agent's
+  encoder bridge, sent again whenever the camera's agent comes back; only what differs): brightness/contrast 0..100,
+  saturation 0..200 % (SDK 32 = 100 %), each with «Авто»; «Найдовша витримка» Авто/1/120/1/250/1/500/1/1000 (Waybeam
+  isp.shutterMaxUs); «Лампи мерехтять» 50/60/off (uh_flicker); 3DNR and WDR Авто/Увімк./Вимк.; «Як у камери» resets.
+  Firmware PR fpv-uhyliant-firmware#18 (uh_picture: GET /api/v1/picture, MI_ISP_IQ_* with Waybeam's struct offsets,
+  /etc/uhpicture.conf, 2-s watcher) → image v0.2.8; on older images only the shutter and anti-flicker show. Never
+  mirror/flip. e2e 10d++. Test day: each control on the SSC30KQ, «Авто» brings the bin's look back, WDR on IMX335.
+  Changelog line: «Налаштування камери Uhiles: розділ «Картинка» — яскравість, контраст, насиченість, найдовша
+  витримка, захист від мерехтіння ламп 50/60 Гц, шумозаглушення 3DNR і WDR; застосовується одразу і зберігається для
+  кожної камери.»
+- «НІЧ» = ЧОРНО-БІЛА (Тести 2.1.3 item 9: the filter clicked, the picture stayed colour while the station said
+  «чорно-біла»; NOT released, NOT verified on hardware): Uhiles uh_picture got «mono» (ISP MI_ISP_IQ_SetColorToGray,
+  kept in /etc/uhpicture.conf; firmware PR fpv-uhyliant-firmware#30 → image v0.2.13, to pin). camera_night: after
+  /night/on|off it sends /api/v1/picture?mono=on|off through the agent and says only what the camera confirmed
+  (older image: «…ця прошивка камери не робить — оновіть Uhiles»); the remote's channel 10 goes the same way. e2e
+  10d++. Test day: grey picture at «Ніч», colour back at «День». Changelog line: ««Ніч» справді робить картинку
+  чорно-білою (прошивка Uhiles 0.2.13); станція пише лише те, що камера підтвердила.»
+- CAMERA MICROPHONE SOUND (owner 2026-12-09: mandatory; NOT released, goes into 2.1.0; NOT verified on hardware): Uhiles
+  (firmware PR #19 → image v0.2.8) has Waybeam send Opus ≈24 kbit/s (FEC, complexity 3) as RTP type 98 in the video's own
+  stream (outgoing.audioPort 0: same port, so IPv6/WireGuard/NAT as the video). rtp_relay hands type 98 to camera_audio
+  (never to the video's figures/FEC/gate; the agent makes no spares for it); decoded with PyAV, played at once
+  (≤40 ms reorder, ≤120 ms queued), muted/volume in camera-audio.json. Flight screen: tile «sound» on the left panel
+  (only once the camera sent sound; click/M = on/off, ⚙ = AudioPanel: loudness + meter), «Обладнання» line «Звук».
+  DVR: AAC in the same file, silence wherever no sound (Qt's recorder waits for every input). Broadcast: ffmpeg's 2nd
+  input over local TCP (s16le, narrow ffmpeg now has demuxer pcm_s16le; an older ffmpeg = the old silent RTMP track),
+  sound paced by the pictures sent. Muting is for the speakers only. Virtual camera: tone.opus (build_tone.py), e2e 10c+.
+  Test day: is a microphone soldered on the owner's board, CPU of Opus on the SSC30KQ, lip sync. Changelog line (add with
+  the version bump): «Звук з мікрофона камери: чути на ПК (M — увімкнути/вимкнути, гучність біля значка звуку), він
+  є в записі польоту й у трансляції.»
+- PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
+  verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
+  lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the
+  preset's number in every status request (values 2…10: number 0 none / 1 «Авто» / 2…10 keys 2…9,0 / 11 the pilot's
+  own values; loss ×100, jitter, ping, flags, own kbps/fps/W/H); its status answer adds a 19-byte block (flag bit 5:
+  table id, number, held size/fps/kbps, encoder kbps after the FEC share, «Авто»'s reason/why/trend). The agent sets
+  Waybeam itself (/api/v1/set, reads /api/v1/get once at start), «Авто» = the station's old AutoRegulator in C (no GOP:
+  intra refresh), no request 1.5 s → lowest «Авто» bitrate (a hand-picked preset too, back at once). The station
+  (video_presets) only stores choices and the table, «ЗАРАЗ» = the agent's block; AutoRegulator/setReserve/encoder_apply
+  removed; an agent without the block is replaced on the ground. No firmware change needed (the station puts its agent
+  over the image's); the image's own uhagent should be bumped in the firmware repo later. e2e 10d+++. Test day: Waybeam
+  /api/v1/get on the SSC30KQ, /etc write on the overlay, «Авто» in flight. SENSOR FPS (real SSC30KQ 2026-12-09: «Авто»
+  said 60 к/с, Waybeam clamps to the sensor mode's 30 and kept 60 in waybeam.json; NOT released): the agent reads the
+  delivered fps (/api/v1/fps/live, else /metrics/isp isp_fps) at start and after each fps write; fewer = the sensor's
+  most for that size (vp_check_fps), video0.fps put back to it, «Авто» and presets capped, the block reports it.
+  Virtual camera: console `сенсор 30`. Changelog line: «Пресети відео й «Авто»
+  тепер працюють на самій камері: станція передає лише номер пресета, а камера сама знижує бітрейт, коли зв’язок
+  поганий або зник.»
+- LOW BITRATE REALLY LOW (owner 2026-12-09, drone test S5: «0,5 Мбіт/с» sent 1.0–1.2; NOT released, NOT verified on
+  hardware): Waybeam floors video0.bitrate at 1000 (VENC_BITRATE_MIN_KBPS, for its SVC-T; ours has none). Firmware PR
+  fpv-uhyliant-firmware#27 → image v0.2.11: floor 64, named in /usr/share/uhyliant/venc-min-kbps; an encoder that
+  refuses a low rate → Waybeam at 1000 + /tmp/uhvenc-floor. The agent (vp_floor) reads both: older image = 1000;
+  video_presets.real_kbps shows the truth. Virtual camera: floor file, console `кодер відмовляє 1000`. Firmware
+  AGENT_COMMIT to bump. Test day: real rate at 100/512 in motion, no /tmp/uhvenc-floor.
+  100 kbit/s at 720p (owner «А», 2026-12-09, after the bench: shared note low-bitrate-100k-bench.md — 720p holds 100 only
+  at ≤10 frames with max QP 51; no other project does 720p at ~100 in motion): bitrate and frames LINKED by one table
+  (video_presets.FPS_FOR_KBPS = uhagent.c fps_for_kbps_tab: <200 → 10, <400 → 15, <4096 → 30, else 60): «Авто»'s
+  sliders and the preset editor move the pair both ways, the agent's «Авто» never lowers the bitrate without the
+  frames; under 512 kbit/s the agent sets video0.max_qp 51 (0 = driver's 48 above). «Авто» lowest 100 · 10 к/с, ladder
+  2 «Мінімум» = 100 · 10, 3 = 512. e2e 10d+++. Test day: 100 kbit/s in motion on the SSC30KQ, max_qp live there. Changelog line: «Пресет
+  «0,5 Мбіт/с» і найнижчий бітрейт «Авто» тепер справжні: камера з прошивкою Uhiles 0.2.11 шле стільки, скільки
+  вибрано (раніше не менше 1 Мбіт/с).»
+- «ЗОНА» НА КАМЕРІ (owner 2026-12-10; NOT released, NOT verified on hardware): the camera crops the zone from the
+  sensor (IMX335 field 2592 px) with VPE port1 and lays it as a window INTO the main video before encoding (MI_RGN
+  handle 8, RGB565; encoder ROI index 7, QP −6): one stream, the zone is in the recording and the broadcast. Firmware
+  PR fpv-uhyliant-firmware#33 (uh_zone, GET /api/v1/zone + UDP 127.0.0.1:5771 for the agent's fast path later; image
+  v0.2.14, to pin). Station camera_zone.CameraZone (cameraZone): polls /api/v1/zone, the «Зона» tile switches the
+  camera's window, its ⚙ = zonePopup (on/off, ×2–8, size 15–50 %, corners; dragged in «Розставити OSD»:
+  CameraZoneFrame → place=free; «Поміняти місцями» = the zone full screen, capped at the sensor's own detail ≈2×);
+  zone_tracker follows the right-clicked ground and the target goes with its speed (≤5×/s through the agent's
+  bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
+  USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
+  (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
+  window (mask). e2e 10d++++. BLACK WINDOW on the owner's drone (2026-12-10, 2.1.9 + 0.2.14; fixed in firmware PR
+  fpv-uhyliant-firmware#41 → image v0.2.16, to pin; NOT verified on hardware): port1 frames were read by MI_SYS_Mmap per
+  plane, the kernel refused every chroma map (logread «MI_SYS_IMPL_Mmap») → nothing drawn; the RGN canvas was taken and
+  not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
+  Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
+  window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
+  the same mapping. Same PR: a new window size is made only after it stood 0.6 s; uhwbwatch (S96) starts a dead Waybeam again (1, 2, 5, then every 10 s, logged); the station's «Зв’язок» says «чекаю, чи камера запустить його знову», after 20 s «…вимкніть і ввімкніть живлення камери» (link_doctor SERVICE_DOWN_LONG_S). Agent type 6 DONE (2.1.14, NOT verified on hardware):
+  the target every tracked frame (x, y, vx, vy, flags off; its own sequence, never the controls') → the agent passes it
+  at once to uh_zone's UDP 127.0.0.1:5771 (zone= in its config, default the encoder's host); status metrics line
+  «uh_zone_fast <fwd> <old>» = camera_zone uses it (first target after a pick still via the bridge for the state), else
+  the bridge ≤5×/s. e2e 10d+++++ measures before/after. Firmware: no change; the image's uhagent to bump later. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
+  Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
+  вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
+  «Зона».»
+- ONE ZONE WINDOW, ONLY A TARGET, 4 CORNERS (owner 2026-12-10, 2.1.12 + 0.2.16: «вікна призумлювання 2, потрібно
+  залишити 1, яке з камери … щоб воно не гуляло по екрану … прибрати щілинки», then 7 decisions; version 2.1.13; NOT
+  verified on hardware): the station's own zone window is GONE (zone_elsewhere / setZone / tracker-in-window / overview /
+  «no-picture» stand-in removed; the zone is no extraWindows source); a camera that cannot show it (older image, USB
+  first, no-picture) → camera_zone mode «problem», the zone ⚙ says why, video untouched. The zone shows ONLY a target:
+  right click (cameraZone.aim, nothing while the tile has it off) → hasTarget, the tracker starts (trackingChanged), the
+  window opens; tracker lost ≥ LOST_GRACE_S 0.8 s / right click on the window / Esc → clearTarget (off=1); enabling sends
+  off=1 too (no stale target). Target under the window: zone_tracker coasts with its speed (COAST_MAX 150 frames), brackets
+  keep marking it. Size 20–50 %, zoom ×2–×6, corners only (older camera values corrected once, free → nearest corner).
+  Wheel over the window = zoomBy, remote: «zone» switch + «zoneZoom» axis (controller_actions AXES). «Зона» tile in the
+  side panel's bottom group (sideZone). Firmware PR fpv-uhyliant-firmware#42 → image v0.2.17 (to pin): never moves aside,
+  corners flush, no frame, size/zoom clamped, free → nearest corner. CameraZoneFrame: drag → nearest corner. Virtual camera
+  Zone follows 0.2.17. Render: shared notes zone-flush-before-after.png.
+  SHARP WINDOW (owner «чітке не замазане»): bench (shared notes zone_sharp_bench.py, real FPV clips, x265 like the
+  camera): the window's ROI is what matters — 2 Mbit/s: no ROI VMAF 64, −6 93, −10 98 but the rest of the frame
+  68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
+  dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
+  Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
+- TARGET LOCK FIXED (owner's recording 2026-12-10 «ремонтуй захват правою кнопкою»: dark room, one lamp, drone held
+  by hand; the zone slid off the clicked box onto the plain lit wall, 14 % of frames on target; NOT released, NOT verified
+  on hardware): zone_tracker matches band-passed texture (_bandpass, the lamp's slope out), finds the target's 96 px
+  surroundings first (half size) and matches the patch only near where they put it; unsure = carried by them, nothing
+  learnt; the patch learns only where its look at the click still matches («template drift»); under the window only the
+  surroundings; out of the frame = lost. Replay of the recording: 14 % → 97 % of frames within 8 px.
+  Same PR, owner 2026-12-11 rules: capture with the LEFT button (right click on the video does nothing); left click on
+  another object = new capture, on the held one (≤3 % of the width, RELEASE_RADIUS) or on the zone window or Esc =
+  release; lost inside the frame = amber «шукаю…» with NO time-out; out of the frame (tracker.outside) = «ціль за кадром»
+  OUT_S 2 s, back = taken up again, else released; a click on plain ground still captures nothing (LOST_GRACE_S). Box
+  (ZoneBrackets): thin corners only, 1.5 px, 60 %, faint dark edge, arms max(4, 15 %), FIXED size = 1 × 1 m at 40 m
+  through lensHfovDeg 120 (0.72 % of the width ≈ 14 px at 1920), min 12 px, × the main video's wheel zoom; state label
+  beside it. The zone's «Поміняти місцями» removed (camera_zone sends swap=0 once to a camera that kept it). Changelog
+  lines (given to the coordinator for 2.1.16): «Захват цілі тепер лівою кнопкою: клік на об’єкт — станція тримає його,
+  поки ви не клікнете на нього ще раз (або Esc); клік на інший об’єкт — захоплює його. Ціль загубилась у кадрі — станція
+  шукає її скільки треба («шукаю…»); вийшла з кадру — 2 с «ціль за кадром», потім відпускається.»; «Рамка цілі маленька й
+  ледь помітна: лише тонкі кутики розміром як ящик 1×1 м з 40 м, не заважає дивитись.»; «Захват тримає ціль і в темному
+  приміщенні з лампою, і коли дрон смикається: рамка більше не з’їжджає на освітлену стіну.»; «У вікні зони прибрано
+  кнопку «Поміняти місцями».»
+- «ЗАХВАТ ЦІЛІ» TILE + ⚙ (owner 2026-12-11 «додай кнопку для вмикання функції, налаштування форми захвату та розміру»;
+  NOT released, goes with 2.1.16; NOT verified on hardware): target_look.TargetLook («targetLook», ACCOUNT_DATA/
+  target-look.json, station-wide): enabled (tile «Захват цілі» under «Зона», key T; off = Main/PrimaryVideoWindow
+  pickEnabled false, a held target released via released → camera_zone.clearTarget), shape corners (default) / frame /
+  circle / cross / dot (TargetMark.qml, used by ZoneBrackets and the ⚙ preview), size in «ящик N м з 40 м» (0.25–8,
+  presets 0,5/1/2/4, default 1; side = N/2/40/tan(60°) of the width, ≥12 px), opacity 20–100 % (60). ⚙ = targetPopup in
+  StreamsSidebar, NO preview (owner «живий перегляд не потрібно»: changes show on the video), «Як із заводу». Changelog
+  line in 2.1.16.
+  ONE TILE (owner 2026-12-11; NOT released, goes with 2.1.17; NOT verified on hardware): the «Зона» tile and zonePopup
+  are GONE; targetPopup holds «Показувати зону (збільшення) при захваті» (target_look.zone, default on, Z, the remote's
+  «zone» switch; off = camera_zone.setZoneWanted(False): the target is tracked here, only the mark (markOnly), the
+  camera's zone switched off and sent no target), the zone's Авто/zoom/size/corner, then the mark: shape, colour
+  (target_look.colour green default / white / yellow / cyan / red), size as a slider only, opacity; no «Як із заводу».
+  «Біля прицілу не захоплює»: a click within the old RELEASE_RADIUS 3 % of the width (4× the 14-px mark) of the held
+  target released it and captured nothing; now only a click on the mark (max(1 %, sideFraction)) releases, and a click
+  on a searched («шукаю…») target captures anew. QML passes a centre click (checked with the reticle/horizon shown).
+- «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
+  right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
+  predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
+  LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
+  match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
+  (found again only when ≥0.85 sure). Corner marks └ ┘ ┌ ┐ on the main video (ZoneBrackets.qml, also the second-display
+  main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
+  the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
+  whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
+  NO SHAKING WHILE HOVERING (owner 2026-12-08, his recording: the hanging drone sways up to 13 working px a frame
+  at «Авто» 10 fps, the zone shook and slid along a door edge by tens of px; NOT released, NOT verified on hardware):
+  the zone's cut is the place found in the very frame it shows (places kept by frame time; FrameMirror.mirrored →
+  zoneTracker.showFrame; the old 30 Hz notify throttle could drop the last place); SteadyPoint follows the found point
+  exactly and holds only within ~3× the match's own error (from the NCC peak: ERROR_K·√((1−score)/curvature) across,
+  along = how far the match slides with the same score; ≥16 px = a plain edge, nothing taken along it; among equal
+  matches the nearest one wins); the patch learns at the zone's place along an edge. Replay of the recording (points
+  without the station OSD): horizontal jerk in the zone 42–46 → 1–3 screen px. Picture: shared notes
+  zone-steady-before-after.jpg. Test day: the zone on the owner's drone hovering and in flight.
+- PHOTO FROM THE CAMERA IN PLACE OF THE LAST FRAME (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on
+  hardware): the only place the station keeps a frame is link_monitor's last frame at a video loss. Now the video frame
+  shows at once, then camera_photo asks Waybeam's /api/v1/snapshot.jpg (MJPEG channel on the video's VPE port, encodes
+  only on request; size = the video's) on the camera's 127.0.0.1:80 through the station's key login (direct-tcpip),
+  our firmware only, in a thread; again every 10 s while lost; banner «На екрані — фото з камери · N с тому». Firmware
+  PR fw#20 turns snapshot on (q90; image v0.2.8); older images answer 503 = the video frame stays. Test day: MMA memory
+  with PiP, the photo's time on the SSC30KQ.
+- «ЧІТКІСТЬ ВІДЕО» У ТЕМРЯВІ («Тести 2.1.3» пункт 17, «черв’яки» на стіні в темряві; NOT released, NOT verified on
+  hardware): at a gain of ≈85× the sharpening (CAS) doubled the sensor noise (changed pixels off/on: 0.2/1.0 % at
+  100 kbit/s, 11.6/17.6 % at 2, 18.9/37.5 % at 4 Mbit/s). camera_gain.py reads the active Uhiles camera's gain from
+  Waybeam's /api/v1/ae through the agent (camera_agent.encoder_text, ≤600 B, every 5 s; 404/501 = asked again in
+  5 min): sharpening whole up to 8×, none from 64×, log-even between (PictureEffect cas = strength, picture.frag
+  scales the CAS weight; the enlarging stays); a line under the switch says why. The switches (4, Basic style: on =
+  palette.dark = our grey) are accent-coloured when on. Zoom 1,5× → 1×: NOT the switch (repro on a real
+  VideoOutput keeps 1,5×); the owner's remote has «Зум» on channel 16 learnt 1462…2012, an idle 1500 = 1,48×: most likely the
+  remote set both (not proven); now every knob step ≥5 % is a recorder event «remote-zoom». NOT done blind (test day): a stronger
+  3DNR at high gain (Waybeam's NR3D fields not known), a softer intra refresh at ≤200 kbit/s.
+- Video presets are the station's (owner, option «А», 2026-12-05; NOT released): one list (9 slots + «Авто» limits)
+  in video-presets.json `_slots`/`_autoLimits`; a camera/stream keeps only its last preset, bitrate, «Авто» and gets
+  that preset again on connect (once per run); old per-camera lists migrated (camera seen last). Archive copy fixed:
+  snapshot_validation accepts the station's identity notes (typed) and small unknown JSON keys; «Архів пристроїв»
+  restore/delete make no automatic copy. «Видалити» from the archive forgets the camera completely (owner, option
+  «Б»): record, streams, own password, last presets, addresses, FC port, windows (devices.deviceForgotten → forget()
+  in each store); found again it is a new record (it takes the id written on the camera; unknown password →
+  «Перепрошийте її»).
+- Трансляція відео: окрема вкладка «Трансляція» в налаштуваннях станції; вибір — чисте відео / відео з OSD /
+  усе як на екрані, розмір, кадри, бітрейт; будь-яка адреса (rtsp/rtsps/rtmp/rtmps/srt, логін в адресі)
+  у сховищі Windows; без другого підключення до камери; повтор кожні 5 с; втрата сигналу з дрона
+  не обриває ефір (заставка «Немає сигналу з дрона»); бітрейт сам знижується/повертається;
+  Windows не засинає під час ефіру. Резервний сервер не потрібен (рішення власника). Лишилося: перевірити
+  на реальному сервері, YouTube/Facebook і SRT.

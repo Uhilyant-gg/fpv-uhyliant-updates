@@ -13,6 +13,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.22 (2026-12-11): uhwg finds the PC faster after either end changed network (lost in 2 s, the rendezvous
+    # every second, the hub's IPv6 first, its record sent over IPv4), uhguard 15 min again (v0.2.21, fw#46), and the
+    # hub's Cloudflare TURN relay as the last address when both ends are behind carrier NAT (fw#47).
     # v0.2.20 (2026-12-10): uhguard renews DHCP at 90 s and reboots at 180 s without a station (never armed or in an
     # update), the boot reason names a planned reboot (not «power-on»), an «alive» pulse in the flash log (fw#44, #45).
     # v0.2.18 (2026-12-10): «Зона» drawn several times cheaper (same pixels), settings written to flash only after
@@ -58,12 +61,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.20",
-        "version": "0.2.20-2d84f4e",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.20/"
+        "build": "v0.2.22",
+        "version": "0.2.22-b8f32b7",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.22/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "9a0aba357f3e2eddf0d6d7fb3adb6b1d8999d35274a980ca967ec8f35a8b5972",
-        "size": 7013812,
+        "sha256": "5c4ff87231f27d6c272000d2a1ccf9bf1e4071e03ca6b6308e9befc9f55cb230",
+        "size": 7014450,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"

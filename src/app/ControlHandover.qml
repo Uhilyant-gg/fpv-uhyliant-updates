@@ -5,6 +5,7 @@ import QtQuick.Layouts
 // One pilot among the group's stations (owner 2026-12-11, «А»): a small strip under the flight bar says who steers the
 // drone; the pilot hands it over («Передати керування» → a station → that station accepts); a station whose pilot has
 // been silent ≥10 s may take it («Забрати керування», confirmed). The camera's agent decides every change itself.
+// A station that only reads says so here first («Лише перегляд», owner 2026-12-11): this strip is its way to the drone.
 Item {
     id: root
     property var agent: typeof cameraAgent !== "undefined" ? cameraAgent : null
@@ -36,7 +37,7 @@ Item {
                 color: theme.overlayText
                 font.pixelSize: 14
                 font.bold: true
-                text: root.role === "pilot" ? (root.offering ? "Ви керуєте · чекаю відповіді станції «" + root.offer.station + "»… " + root.offer.leftS + " с" : "Ви керуєте") : "Керує " + (root.agent ? root.agent.pilotLabel : "")
+                text: root.role === "pilot" ? (root.offering ? "Ви керуєте · чекаю відповіді станції «" + root.offer.station + "»… " + root.offer.leftS + " с" : "Ви керуєте") : "Лише перегляд · керує " + (root.agent ? root.agent.pilotLabel : "")
             }
             Text {
                 objectName: "controlSilent"

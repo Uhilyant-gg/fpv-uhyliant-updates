@@ -348,13 +348,6 @@ Item {
  function centeredTop(name, itemHeight, defaultValue) {
   return Math.max(0, Math.min(root.height - itemHeight, root.height * centerPercent(name, 1, defaultValue) / 100 - itemHeight / 2))
  }
- function hasLayoutIssue(name) {
-  for (var i = 0; i < layoutIssues.length; i++) {
-   var issue = layoutIssues[i]
-   if (issue.name === name || issue.first === name || issue.second === name) return true
-  }
-  return false
- }
  function refreshLayoutIssues() {
   var items = []
   for (var i = 0; i < root.children.length; i++) {

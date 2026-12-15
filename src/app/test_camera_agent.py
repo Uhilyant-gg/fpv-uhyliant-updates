@@ -233,6 +233,27 @@ def test_status_only_never_writes_to_the_flight_controller_and_reports_the_camer
         server.shutdown()
 
 
+def test_the_agent_notes_when_it_last_heard_the_station(tmp_path, agent_binary):
+    """Uhiles' uhguard (0.2.21) counts the station as there while its signed status requests come, not only while
+    the SSH note /tmp/uh_station is fresh."""
+    heard = tmp_path / "heard"
+    proc, sock, addr, _out = start(tmp_path, agent_binary, control=False, extra=f"heard={heard}\n")
+    try:
+        sock.sendto(ca.build_frame(1, [], b"x" * 16, kind=2), addr)  # wrong key: not the station
+        time.sleep(0.3)
+        assert not heard.exists()
+        status(sock, addr, 2)
+        up = float(Path("/proc/uptime").read_text().split()[0])
+        line = heard.read_text()
+        assert line.startswith("at=") and line.endswith("\n")
+        assert abs(int(line[3:]) - up) <= 2, "the camera's uptime, the clock uhguard reads"
+        heard.unlink()
+        status(sock, addr, 3)
+        assert not heard.exists(), "at most every 5 s"
+    finally:
+        proc.kill()
+
+
 def test_values_failsafe(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="values", values=[1500, 1500, 988, 1500, 2000])
     try:
@@ -1913,9 +1934,9 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
         assert ("video0.size", "1280x720") not in waybeam.log, "the size it already had is not set again"
         own = until(lambda v: v["bitrateKbps"] == 1536, number=11, own=(1536, 30, 1280, 720))
         assert own["number"] == 11 and waybeam.values["video0.bitrate"] == 1536
-        # No request for 1.5 s (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
+        # No request for 2.2 s (VP_LINK_OUT_MS) (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
         ask(6)
-        time.sleep(2.0)
+        time.sleep(3.0)
         # «Авто»'s lowest is 512, but an image up to v0.2.10 never runs under 1000: the encoder is asked for 1000.
         assert waybeam.values["video0.bitrate"] == 1000
         back = until(lambda v: v["bitrateKbps"] == 2048 and not v["noStation"], number=6)
@@ -2006,7 +2027,7 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         assert bad["bitrateKbps"] == 3072 and bad["trend"] == "down" and bad["why"] == 1, bad
         assert waybeam.values["video0.bitrate"] == 3072 and waybeam.values["video0.size"] == "1280x720"
         # The station is gone (owner «1 А»): the lowest bitrate at once.
-        time.sleep(2.2)
+        time.sleep(3.0)
         assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as an older Waybeam goes"
         heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
@@ -2071,7 +2092,7 @@ def test_auto_starts_at_the_last_good_rate_and_climbs_back_in_seconds(tmp_path, 
             bad = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
         assert bad["bitrateKbps"] < video["bitrateKbps"] and bad["trend"] == "down", bad
         good_kbps, _ = proven()
-        time.sleep(2.2)  # the station is gone: the lowest at once (kept)
+        time.sleep(3.0)  # the station is gone: the lowest at once (kept)
         assert waybeam.values["video0.bitrate"] == 100 and waybeam.values["video0.fps"] == 10
         started = time.monotonic()
         back = ask(clean)
@@ -2988,6 +3009,22 @@ def test_controls_stay_off_while_the_flight_controller_has_its_own_receiver(tmp_
     assert agent.enabled
 
 
+def test_not_used_is_grey_never_amber(tmp_path):
+    """Owner 2026-12-11: no radio on this PC is no problem (the drone flies from its own receiver), so «Керування
+    пультом» is grey («off»), not amber; the FC's own receiver in charge too. Waiting for the ground stays amber."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, via="", auto=True)
+    agent._ensure()
+    agent._status = {"switchable": True}
+    assert agent.state == {"text": "пульт не підключено", "level": "off"}
+    actions.via = "joystick"
+    assert agent.state["level"] == "warn", "a radio as a joystick cannot steer: worth the pilot's look"
+    actions.via = "script"
+    telemetry.telemetry = {"armed": False, "rssi": 87}
+    assert agent.state["level"] == "off" and "свій приймач" in agent.state["text"]
+    telemetry.telemetry = {"armed": True}
+    assert agent.state["level"] == "warn"
+
+
 def test_closing_in_flight_keeps_the_key_and_a_restart_takes_the_controls_back(tmp_path):
     """The station closes (or crashes) in flight: nothing on the camera, the key stays; at its next start it takes the
     controls back at once, armed — going on, not a new switch-on."""
@@ -3558,3 +3595,48 @@ def test_a_flight_controller_found_after_the_status_agent_started_gets_its_port_
     shell.ran.clear()
     agent._ensure()
     assert not any("start-stop-daemon" in c for c in shell.ran)
+
+
+class RealAnswerSock(AnswerSock):
+    """A real UDP socket underneath: the agent's answer really arrives in it, as on the camera's LAN."""
+
+    def __init__(self):
+        super().__init__()
+        self.rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.rx.bind(("127.0.0.1", 0))
+        self.rx.setblocking(False)
+        self.tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def fileno(self):
+        return self.rx.fileno()
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        while self.answers:
+            self.tx.sendto(self.answers.pop(0), self.rx.getsockname())
+
+    def recvfrom(self, n):
+        data, _ = self.rx.recvfrom(n)
+        return data, "10.1.1.2"
+
+    def close(self):
+        self.rx.close()
+        self.tx.close()
+
+
+def test_the_ping_is_the_network_s_not_the_read_timer_s(tmp_path):
+    """«Тести 2.1.18» on the owner's drone: the bar said 12 / 15 / 21 ms for minutes while the camera answered a ping in
+    1 ms. The answers were read only on the 20-ms timer (≈16–31 ms on Windows), so its phase was added to the ping. The
+    answer is read the moment it arrives."""
+    agent, *_ = make(tmp_path)
+    sock = RealAnswerSock()
+    agent._socket_factory = lambda h: sock
+    agent.setEnabled(True)
+    agent._read_timer.stop()  # only the socket's own «data here» may read it
+    agent._ask_status()
+    end = time.perf_counter() + 0.5
+    while agent._rtt_ms is None and time.perf_counter() < end:
+        app.processEvents()
+    assert agent._rtt_ms is not None, "the answer is read without the timer"
+    assert agent._rtt_ms <= 5
+    agent._stop_sending()

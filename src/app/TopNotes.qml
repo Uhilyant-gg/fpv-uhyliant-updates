@@ -56,7 +56,8 @@ Column {
         // Red: lost, with the cause below. Amber: the video plays but the link is getting worse.
         // Green: back again.
         readonly property bool warning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
-        visible: (linkMonitor.text !== "" || warning)
+        // No video comes to a station that only looks (another station flies the camera): no video notes there.
+        visible: !w.readOnly && (linkMonitor.text !== "" || warning)
         anchors.horizontalCenter: parent.horizontalCenter
         width: Math.min(parent.width - 32, linkBannerColumn.implicitWidth + 40)
         height: linkBannerColumn.implicitHeight + 22
@@ -110,7 +111,7 @@ Column {
         id: videoHeld
         objectName: "videoHeldMark"
         property bool longHold: false
-        visible: longHold && linkMonitor.held === true && !linkBanner.visible
+        visible: !w.readOnly && longHold && linkMonitor.held === true && !linkBanner.visible
         anchors.horizontalCenter: parent.horizontalCenter
         width: videoHeldText.implicitWidth + 14
         height: videoHeldText.implicitHeight + 4

@@ -69,7 +69,9 @@ class Clock:
 
 
 def make_hub(tmp_path, server, alive, reach=None, clock=None, gather=None, vault=None):
-    reach = reach or (lambda: {"state": "upnp", "ok": True, "endpoints": ["198.51.100.7:51847", "192.168.1.10:51847"]})
+    reach = reach or (
+        lambda: {"state": "manual", "ok": False, "endpoints": ["198.51.100.7:51847", "192.168.1.10:51847"]}
+    )
     backend = FakeBackend()
     h = wh.WireGuardHub(
         peers_path=tmp_path / "wg-peers.json",
@@ -121,7 +123,7 @@ def test_records_carry_only_plain_addresses():
     }
     answer = {"rec": {"v": 1, "port": 51848, "v6": ["2001:db8::9", "$(reboot)"]}, "ip": "203.0.113.9"}
     assert meet.camera_endpoints(answer) == ["203.0.113.9:51848"]
-    assert meet.camera_endpoints(answer, ipv6_here=True) == ["203.0.113.9:51848", "[2001:db8::9]:51848"]
+    assert meet.camera_endpoints(answer, ipv6_here=True) == ["[2001:db8::9]:51848", "203.0.113.9:51848"]
     for bad in ({"rec": {"port": 0}, "ip": "1.2.3.4"}, {"rec": {"port": "1"}, "ip": "1.2.3.4"}, {"rec": []}, None):
         assert meet.camera_endpoints(bad) == []
 
@@ -154,7 +156,9 @@ def test_hub_publishes_on_a_change_and_every_six_hours_only(tmp_path):
 def test_hub_points_at_a_silent_camera_and_lets_go_when_it_answers(tmp_path):
     server, clock = FakeMeet(), Clock()
     answering = {"on": False}
-    h, backend = make_hub(tmp_path, server, alive=lambda ip: answering["on"], clock=clock)
+    # reached over IPv6 only (no open IPv4 port): the hub points at the camera itself
+    reach = lambda: {"state": "ipv6", "ok": True, "endpoints": ["198.51.100.7:51847", "192.168.1.10:51847"]}  # noqa: E731
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: answering["on"], clock=clock, reach=reach)
     camera_key = key(7)
     config = h.camera_config("cam-1", camera_key)
     assert f"meet={URL}" in config and f"meet_hub={meet.id_for(HUB)}" in config and "listen=51848" in config
@@ -515,3 +519,146 @@ def test_client_asks_the_worker_for_turn_credentials():
     assert status == 200 and ice["username"] == "u"
     assert seen == [("POST", URL + "/v1/turn/" + "a" * 32, "Bearer " + "t" * 30)]
     assert client.turn("bad", "t" * 30) == (404, None)
+
+
+def test_a_flying_camera_that_went_silent_is_looked_for_every_2_s_without_knocks(tmp_path):
+    """Owner 2026-12-11, Starlink proposal 4: the drone's dish restarted (new public address); the station used to read
+    the camera's record only every 30 s. Now a camera whose agent was answering is looked for every 2 s, its SSH port
+    is never knocked meanwhile, this hub is not published every 2 s, and after LOST_FAST_S the old pace is back."""
+    import camera_journal
+
+    camera_journal.clear()
+    server, clock, knocks = FakeMeet(), Clock(), []
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: knocks.append(ip) or False, clock=clock)
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    camera_journal.heard(h.address_of("cam-1"), agent=True, device="cam-1")
+    h.lostLook()  # flying: its agent answers
+    assert knocks == [] and "cam-1" not in h._hints
+    camera_journal.clear()  # the drone's dish restarts: the agent goes silent
+    puts = server.puts
+    clock.now += 2
+    h.lostLook()
+    assert "cam-1" not in h._hints and knocks == [], "2 s of silence (a handover): nothing yet"
+    clock.now += 2
+    h.lostLook()
+    assert h._hints["cam-1"] == "100.64.20.3:51848", "looked for at once, not at the next minute's look"
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.77.5")  # it published its new place
+    clock.now += meet.FAST_EVERY_S
+    h.lostLook()
+    assert h._hints["cam-1"] == "100.64.77.5:51848", "the new place taken 2 s later"
+    assert backend.requests[-1].splitlines()[0].endswith("100.64.77.5:51848")
+    assert knocks == [] and server.puts == puts, "no knock on the camera, this hub not published every 2 s"
+    applied = len(backend.requests)
+    for _ in range(10):  # the same record: nothing applied again
+        clock.now += meet.FAST_EVERY_S
+        h.lostLook()
+    assert len(backend.requests) == applied
+    clock.now += meet.LOST_FAST_S
+    assert not h._just_lost("cam-1")
+    h.meetTick()
+    assert knocks, "minutes later: the old pace (a knock per look, a record read every 30 s)"
+    camera_journal.clear()
+
+
+def test_a_pc_reachable_from_outside_never_overrides_where_the_camera_dialled_in_from(tmp_path):
+    """2026-12-11 bench, PC on a wired white IPv4, drone on Starlink: the camera came back by itself through the PC's
+    open port, then the hub set the camera's rendezvous address (its carrier NAT's dead port) as the peer's endpoint
+    and the tunnel stood until the camera's next keepalive (18 s instead of 3). Reachable here = no hints."""
+    server, clock = FakeMeet(), Clock()
+    open_port = lambda: {"state": "upnp", "ok": True, "endpoints": ["198.51.100.7:51847"]}  # noqa: E731
+    h, backend = make_hub(tmp_path, server, alive=lambda ip: False, clock=clock, reach=open_port)
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    h._reach_done(open_port())
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
+    h.meetTick()
+    assert "cam-1" not in h._hints and all(len(r.split()) == 3 for r in backend.requests[-1].splitlines())
+    h._net_seen = ("192.168.5.20", "", "gw-b")  # moved: the old network's answer says nothing about this one
+    clock.now += meet.CAMERA_EVERY_S
+    h.meetTick()
+    assert h._hints["cam-1"] == "100.64.20.3:51848"
+
+
+def test_a_router_that_went_over_to_its_backup_line_lets_the_hub_point_at_the_camera_again(tmp_path):
+    """The router itself switched to its backup line (another provider, a Starlink): this PC's own addresses are the
+    same, only the public IPv4 the rendezvous sees changed. The open port of the old line says nothing then."""
+    server, clock = FakeMeet(), Clock()
+    open_port = lambda: {"state": "upnp", "ok": True, "endpoints": [f"{server.ip}:51847"]}  # noqa: E731
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: False, clock=clock, reach=open_port)
+    camera_key = key(7)
+    h.camera_config("cam-1", camera_key)
+    h._reach_done(open_port())
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848, "v6": ["2a0d:3341::5"]}, "100.64.20.3")
+    h.meetTick()
+    assert "cam-1" not in h._hints
+    server.ip = "100.70.1.2"  # the backup Starlink's carrier NAT
+    clock.now += meet.CAMERA_EVERY_S
+    h.meetTick()
+    assert "cam-1" in h._hints
+
+
+def test_pc_moved_while_a_look_runs_is_published_right_after_it(tmp_path):
+    """Owner 2026-12-11 («максимально швидке з’єднання»): the PC moved while the rendezvous' thread was still busy
+    with the last look (its publish may have gone out from the old network). The new place goes out right after it,
+    not at the next fast look."""
+    server, clock = FakeMeet(), Clock()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: False, clock=clock)
+    h.meetTick()
+    h._meet_busy = True  # a look still running
+    server.ip = "203.0.113.77"
+    h.networkMoved()
+    assert server.records[meet.id_for(HUB)][1] != "203.0.113.77", "not while busy"
+    h._meet_done(False)
+    QCoreApplication.processEvents()
+    assert server.records[meet.id_for(HUB)][1] == "203.0.113.77"
+    assert not h._meet_again
+
+
+def test_a_camera_with_two_addresses_keeps_each_a_few_seconds():
+    """At a 2-s pace each address (IPv4, IPv6) still gets ROTATE_S: the hub's SYSTEM task is never run every 2 s."""
+    server, clock = FakeMeet(), Clock()
+    camera_key = key(7)
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848, "v6": ["2a0d:3341::5"]}, "100.64.20.3")
+    finder = meet.CameraFinder(server, clock)
+    seen = []
+    for _ in range(8):
+        seen.append(finder.next_endpoint("cam-1", camera_key, True, meet.FAST_EVERY_S))
+        clock.now += meet.FAST_EVERY_S
+    assert seen[0] == "[2a0d:3341::5]:51848", "IPv6 first: no NAT there"
+    changes = sum(1 for a, b in zip(seen, seen[1:]) if a != b)
+    assert 1 <= changes <= len(seen) * meet.FAST_EVERY_S // meet.ROTATE_S
+    server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.9.9")
+    assert finder.next_endpoint("cam-1", camera_key, True, meet.FAST_EVERY_S) == "100.64.9.9:51848", "new: at once"
+
+
+def test_the_rendezvous_is_asked_over_ipv4_first_and_any_way_without_it():
+    """Owner's Starlink 2026-12-11: a dual-stack PC asked over IPv6 and the hub's record held no IPv4 (a camera without
+    IPv6 could not find it). IPv4 first; a PC with no IPv4 way still reaches the worker."""
+    import io
+    import urllib.error
+
+    client = meet.Client(URL)
+    assert len(client._opens) == 2
+    tried = []
+
+    class Answer(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def no_v4(request, timeout):
+        tried.append("v4")
+        raise urllib.error.URLError("no IPv4 route")
+
+    def any_way(request, timeout):
+        tried.append("any")
+        return Answer(b'{"ip": "203.0.113.9"}')
+
+    client._opens = [no_v4, any_way]
+    assert client.my_ip() == "203.0.113.9" and tried == ["v4", "any"]

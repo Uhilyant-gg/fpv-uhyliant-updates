@@ -3,15 +3,30 @@
 One place for what every settings store did by itself: a new file is written next to the old one
 (``<name>.tmp``) and then takes its place in one step (``os.replace``), so a power cut or a crash
 never leaves half a JSON file behind; reading a missing, unreadable or broken file gives the
-caller's default instead of an error.
+caller's default instead of an error. Writes of one file from several threads take turns (one lock
+per file), so they never share the waiting ``.tmp`` file.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
+
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def file_lock(path) -> threading.Lock:
+    """The one lock of this file in this process (the same for every spelling of its path)."""
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _LOCKS_GUARD:
+        lock = _LOCKS.get(key)
+        if lock is None:
+            lock = _LOCKS[key] = threading.Lock()
+        return lock
 
 
 def temp_path(path: Path) -> Path:
@@ -24,8 +39,9 @@ def write_bytes_atomic(path, data: bytes, tmp=None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tmp) if tmp is not None else temp_path(path)
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    with file_lock(path):
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
 
 
 def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
@@ -33,8 +49,9 @@ def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = temp_path(path)
-    tmp.write_text(text, encoding=encoding)
-    os.replace(tmp, path)
+    with file_lock(path):
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, path)
 
 
 def write_json_atomic(path, data: Any, **dumps) -> None:

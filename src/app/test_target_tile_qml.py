@@ -1,5 +1,6 @@
-"""«Захват цілі» on the flight screen's side panel (owner 2026-12-11): the tile switches capture on/off (T), its ⚙
-sets the box's shape, size («ящик N м з 40 м» → px) and opacity (no preview: the video shows it); kept by the station."""
+"""«Захват цілі» on the flight screen's side panel (owner 2026-12-11): ONE tile switches capture on/off (T), its ⚙ sets
+the zone at a capture and the mark's shape, colour, size (a slider: «ящик N м з 40 м» → px) and opacity (no preview: the
+video shows it); kept by the station."""
 
 import os
 import subprocess
@@ -192,7 +193,8 @@ def pump(n=10):
 
 tile = find(bar, 'sideTarget')
 assert tile is not None and tile.property('visible') and tile.property('iconKind') == 'target'
-assert tile.mapToItem(bar, 0, 0).y() > find(bar, 'sideZone').mapToItem(bar, 0, 0).y(), 'next to «Зона», below it'
+assert find(bar, 'sideZone') is None, 'one tile (owner 2026-12-11)'
+assert tile.mapToItem(bar, 0, 0).y() > find(bar, 'sideMap').mapToItem(bar, 0, 0).y(), 'in the bottom group, below the map'
 assert tile.property('on') and '(T)' in tile.property('hint')
 QMetaObject.invokeMethod(tile, 'clicked')
 pump()
@@ -212,20 +214,23 @@ assert 'ящик 1 м з 40 м' in size.property('text') and '≈14 px' in size.
 if SHOT:  # as it opens: the owner's defaults
     window.grabWindow().save(SHOT)
 assert find(content, 'targetPreviewMark1') is None, 'no live preview (owner 2026-12-11): the video shows it'
-QMetaObject.invokeMethod(find(content, 'targetPreset_2'), 'clicked')
+assert find(content, 'targetPreset_2') is None and find(content, 'targetReset') is None, 'a slider only, no «Як із заводу»'
+look.setMetres(2)
 pump()
-assert look.metres == 2.0 and '≈28 px' in size.property('text'), size.property('text')
-assert find(content, 'targetPreset_2').property('highlighted')
+assert '≈28 px' in size.property('text'), size.property('text')
+assert find(content, 'targetMetres').property('value') == 2.0
 QMetaObject.invokeMethod(find(content, 'targetShape_circle'), 'clicked')
 pump()
 assert look.shape == 'circle' and find(content, 'targetShape_circle').property('highlighted')
-look.setOpacity(80)
+green = find(content, 'targetColour_green')
+assert green is not None and green.property('chosen'), 'green as before by default'
+for key in ('white', 'yellow', 'cyan', 'red'):
+    assert find(content, 'targetColour_' + key) is not None, key
+look.setColour('red')
 pump()
-QMetaObject.invokeMethod(find(content, 'targetReset'), 'clicked')
-pump()
-assert (look.shape, look.metres, look.opacity) == ('corners', 1.0, 60)
-look.setShape('corners')
-look.setMetres(1)
+assert find(content, 'targetColour_red').property('chosen') and not green.property('chosen')
+assert look.colourHex == '#ff6b6b'
+look.setShape('corners'); look.setMetres(1); look.setColour('green')
 pump(20)
 print('OK')
 """

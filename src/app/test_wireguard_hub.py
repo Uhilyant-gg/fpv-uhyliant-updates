@@ -463,3 +463,19 @@ def test_ensure_ready_sets_the_hub_up_once(tmp_path):
     ticks = iter(range(10_000))
     assert not refused.ensure_ready(sleep=lambda s: None, clock=lambda: next(ticks))
     assert refused.state == "failed" and "дозволу" in refused.message
+
+
+def test_only_the_hubs_addresses_changed_needs_no_restart():
+    """uhwg reads endpoint= / meet= / meet_hub= from wg.conf at every try: a change of only these is written without
+    restarting the link the video goes over (owner's drone 2026-12-11)."""
+    key = "A" * 43 + "="
+    old = wh.camera_config("10.47.1.0", key, ["192.168.1.2:51847"], "https://uh-meet.example.workers.dev")
+    moved = wh.camera_config(
+        "10.47.1.0", key, ["93.184.216.34:51847", "192.168.1.3:51847"], "https://uh-meet.example.workers.dev"
+    )
+    assert not wh.restart_needed(old, moved)
+    assert wh.restart_needed("", moved)  # no config yet: the link is started
+    assert wh.restart_needed(old, wh.camera_config("10.47.1.0", "B" * 43 + "=", ["192.168.1.2:51847"]))
+    assert wh.restart_needed(old, wh.camera_config("10.47.1.7", key, ["192.168.1.2:51847"]))
+    assert wh.set_command(moved, restart=False).endswith("| /usr/bin/uhwg set")
+    assert wh.set_command(moved).endswith("| /usr/bin/uhwg set && /usr/bin/uhwg restart")

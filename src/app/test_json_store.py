@@ -61,3 +61,28 @@ def test_bytes_and_text_with_own_waiting_file(tmp_path):
     text = tmp_path / "peers.txt"
     json_store.write_text_atomic(text, "peer a\n", encoding="ascii")
     assert text.read_text(encoding="ascii") == "peer a\n"
+
+
+def test_threads_writing_one_file_take_turns(tmp_path):
+    """Several threads save the same store at once: every write lands whole, none fails on the shared .tmp."""
+    import threading
+
+    path = tmp_path / "store.json"
+    errors = []
+
+    def writer(n):
+        try:
+            for i in range(50):
+                json_store.write_json_atomic(path, {"writer": n, "i": i, "pad": "x" * 2000})
+        except OSError as exc:  # pragma: no cover - the failure this guards against
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert json.loads(path.read_text(encoding="utf-8"))["i"] == 49
+    assert not json_store.temp_path(path).exists()
+    assert json_store.file_lock(path) is json_store.file_lock(str(path))

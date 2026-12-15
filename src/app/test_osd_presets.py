@@ -170,13 +170,10 @@ def test_an_old_preset_takes_the_warnings_the_station_holds(tmp_path):
     assert rt._find(rt.activeId)["alerts"]["cellCount"] == 3, "nothing changes for the pilot"
 
 
-def test_video_sharpening_is_on_by_default_and_the_choice_stays():
-    # «Чіткість відео» (owner, 2026-12-06): on by default, a switch in the OSD settings.
+def test_video_sharpening_is_always_on_and_an_old_choice_is_dropped():
+    # «Чіткість відео» (owner 2026-12-12, «А»): no switch; the strength follows the camera's gain (camera_gain).
     settings = Settings()
+    settings[Station.OLD_VIDEO_SHARPEN_KEY] = "false"  # an «off» saved by an older station
     station = Station(settings)
-    assert station.videoSharpen
-    station.setVideoSharpen(False)
-    assert not station.videoSharpen and settings[Station.VIDEO_SHARPEN_KEY] is False
-    assert not Station(settings).videoSharpen, "kept after a restart"
-    settings[Station.VIDEO_SHARPEN_KEY] = "false"  # how QSettings gives it back from the registry
-    assert not Station(settings).videoSharpen
+    assert station.videoSharpen is True and Station.OLD_VIDEO_SHARPEN_KEY not in settings
+    assert not hasattr(station, "setVideoSharpen")

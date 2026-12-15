@@ -395,6 +395,7 @@ LEVELS = ((0.0, 12), (1.0, 18), (3.0, 25))
 ON_WINDOW_S = 5  # seconds of losses that turn the spares on (at once)
 DOWN_AFTER_S = 10  # a lower level only after this many quiet seconds
 OFF_AFTER_S = 30  # no losses this long: no spares
+EARLY_PCT = LEVELS[1][1]  # the spares while a Starlink dish says it loses pings (before the video does)
 
 
 def level_for(loss_pct: float) -> int:
@@ -417,7 +418,9 @@ class ReservePolicy:
         self.loss_pct = 0.0  # the loss the level was chosen by (last seconds)
         self._quiet = 0  # seconds the losses asked for less than is set
 
-    def update(self, mode: str, window: dict) -> int:
+    def update(self, mode: str, window: dict, early: bool = False) -> int:
+        """``early``: a Starlink dish on the video's way reports lost pings now (owner 2026-12-11, proposal 7): the
+        spares go to EARLY_PCT at once, before the picture suffers, and come down as after any loss."""
         if mode not in MODES:
             mode = "auto"
         self._history = (self._history + [dict(window)])[-ON_WINDOW_S:]
@@ -428,6 +431,8 @@ class ReservePolicy:
         expected = sum(w.get("expected", 0) for w in self._history)
         self.loss_pct = 100.0 * sum(w.get(key, 0) for w in self._history) / expected if expected else 0.0
         want = level_for(self.loss_pct)
+        if early:
+            want = max(want, EARLY_PCT)
         if want >= self.pct:
             self.pct, self._quiet = want, 0
             return self.pct

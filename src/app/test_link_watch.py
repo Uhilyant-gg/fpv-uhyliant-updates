@@ -136,3 +136,21 @@ def test_graph_gives_the_delay_bands_and_the_spike():
     graph = watch.graph
     assert graph["delay"]["bands"] == list(lw.BANDS["delay"]) and graph["delay"]["spike"] is False
     assert graph["delay"]["normal"] == 90
+
+
+def test_the_flight_bar_gets_the_network_ping_alone():
+    """Owner 2026-12-11 «на верхній панелі тільки пінг мережі»: «ping» is the chosen link's round trip, never the
+    estimate to the screen (half the ping + this PC's share + smoothing)."""
+    watch, doctor, monitor, clock, _ = make()
+    watch._connections.statuses = {"c1": {"local": {"state": "available", "latencyMs": 2}}}
+    for _ in range(6):
+        clock.t += 1.0
+        watch.sample()
+    graph = watch.graph
+    assert graph["ping"]["now"] == 2 and graph["delay"]["now"] == 90
+    assert graph["ping"]["bands"] == [100.0, 200.0] and graph["ping"]["level"] == "ok"
+    assert graph["ping"]["normal"] == 2 and graph["ping"]["spike"] is False
+    monitor.lost = True
+    clock.t += 1.0
+    watch.sample()
+    assert watch.graph["ping"]["values"][-1] is None, "no ping drawn through an outage"

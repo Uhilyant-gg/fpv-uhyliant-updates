@@ -70,10 +70,6 @@ class GcClock:
         if self not in gc.callbacks:
             gc.callbacks.append(self)
 
-    def uninstall(self):
-        if self in gc.callbacks:
-            gc.callbacks.remove(self)
-
 
 def _thread_cpu():
     """{native thread id: CPU seconds}; {} when psutil cannot say."""

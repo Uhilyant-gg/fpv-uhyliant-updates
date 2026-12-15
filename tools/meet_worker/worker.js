@@ -12,6 +12,8 @@
 //   checks FROM OUTSIDE that its WireGuard port is open (a TURN relay sends one WireGuard handshake to the hub's
 //   public address; owner, 2026-12-10). Needs the worker secrets TURN_KEY_ID and TURN_KEY_API_TOKEN (README_UA.md);
 //   without them 501 {"error": "no turn"} and the station says «не перевірено ззовні».
+//   Body {"ttl": s} (60…86400, default 600): the station's relay for flights when both ends are behind CGNAT
+//   (src/app/turn_relay.py, owner 2026-12-11) asks for 12 h, so its relay address stays the same for a flying day.
 //
 // Storage (owner, 2026-12-08: video back in under 10 s after the PC changed network): one Durable Object per id,
 // SQLite-backed (the kind the free plan has). A new record is seen by the next read wherever it comes from; Workers
@@ -87,12 +89,19 @@ async function turnCredentials(request, env, id) {
   const where = env.WHERE.get(env.WHERE.idFromName(id));
   if (!(await where.owns(await sha256hex(token)))) return json({ error: "taken" }, 403);
   if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "no turn" }, 501);
+  let ttl = 600;
+  try {
+    const asked = JSON.parse((await request.text()) || "{}");
+    if (asked && Number.isInteger(asked.ttl)) ttl = Math.min(86400, Math.max(60, asked.ttl));
+  } catch {
+    // no body or not JSON: the default
+  }
   const answer = await fetch(
     `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
     {
       method: "POST",
       headers: { authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify({ ttl: 600 }),
+      body: JSON.stringify({ ttl }),
     },
   );
   if (!answer.ok) return json({ error: "turn" }, 502);

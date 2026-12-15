@@ -1,0 +1,48 @@
+# Misc: PC power, code cleanup, ideas not wanted, stalls
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- PC STAYS ON IN FLIGHT (owner 2026-12-10; version 2.1.10; NOT verified on a real sleep/Windows Update restart):
+  pc_power.PcPowerRuntime («pcPower», Main.qml pcHoldActive = connected && !setupMode): keep_awake.PowerHold = ONE
+  shared SetThreadExecutionState holder, reference-counted by name (broadcast = system only, flight = system + display),
+  every call from its own «power-hold» thread; ShutdownBlockReasonCreate «Іде політ» on the main window + a native
+  filter (installed only while flying) answering WM_QUERYENDSESSION with FALSE. A FORCED restart cannot be refused;
+  active hours / pausing updates need admin (HKLM) → not built; power plan (battery, lid) untouched. Restart pending
+  (HKLM …WindowsUpdate\Auto Update\RebootRequired, CBS\RebootPending, read every 60 s) → home banner
+  «homeRestartPending». «Обладнання» → «ПК» line. Recorder events pc-hold/pc-release/pc-restart-refused/pc-ending/
+  pc-restart-pending. Test day: `powercfg /requests` during a flight, display stays on past its timeout.
+- CODE CLEANUP (owner 2026-12-08 «все приймаю» to the 10 audit points; NOT released): merged #436 (CI no longer runs
+  the tests twice; unused files/zeroconf gone), #438 (package slimming, tools/slim_package.py: 667 → 398 MB on a copy of
+  2.0.65; check map/video/recording/broadcast after the next release), #439 (old release scripts, manual Hardware E2E
+  workflow), #440 (4 flaky tests), and release tests running beside the build (proved only by the next release).
+  scenario-ci + tools/hardware_simulator* stay: required check in the ruleset (the owner removes it there first).
+  6) dead code #576 (−228 lines: 7 Python functions, the home screen's old readiness block, unused QML functions/
+  signals), 7) one JSON store #577 (json_store: one lock per file for writes from threads; the last 9 stores moved to
+  it, names/formats unchanged), 8) split #579 (14 popups out of Main.qml: 2270 → 1931 lines with #576; main() → 10
+  functions) — all merged 2026-12-11, NOT released, no user-visible change. Left: Main.qml's flight page (other sessions
+  work there); Main.qml's `Connections { target: dvrRuntime; onStatusChanged }` listens for a signal DvrRuntime lacks
+  (its notice never shows — a fix changes behaviour, owner's call); test_route_discovery
+  test_each_camera_is_reported_the_moment_it_answers is flaky under load. 10) measure start-up, memory, CPU on
+  the test day. Changelog line: «Програма стала приблизно на третину меншою, оновлення швидші.»
+- SCREEN STALLS NAMED (2.1.1 on the owner's drone 2026-12-09: 70 stalls ≥100 ms an hour, up to 2.4 s, clustered;
+  NOT released): gui_stall.py — a 50 ms beat on the screen's thread, a watcher samples its Python stack while the
+  beat is ≥300 ms late → recorder event «gui-stall» (stack, heldMs = all Python held, gcMs, CPU per thread) and from
+  1 s a crash report «stall» (≤20 a run). Cause not proven yet (shared note gui-freeze-watch.md: two kinds — GIL/
+  process held, and the screen waiting at low CPU; 12-07 reports caught it in Thread.start). Next flight: read them.
+  Тести 2.1.3 (NOT released): start 1.0 s (devices.noteSeen's UPDATE → its own writer thread, flushSeen), «Вийти»
+  1.4 s (camera_features._close waited for a login's lock → _close_soon in a thread, sessions made after kept),
+  route_discovery.system_routes 0.4–2.5 s (discoverOpenIPC plans its targets in the DiscoveryWorker).
+  test_gui_stall_start_exit: each made 1 s slow and watched by StallWatch — old code 1.0 s stalls, now none.
+- NOT wanted (owner, 2026-12-04, R2 Defense ideas; the wanted ones were done in 2.0.43): replay player, B/W
+  mode, observer mode, push-to-talk.
+- Herelink as an IP bridge (owner, 2026-12-04): LATER, the owner returns to it; recorded in
+  docs/REMOTE_OPERATIONS_CONCEPT.md («Herelink as an IP bridge»). Two air units 1.1 (owner has them), one in
+  the ground role; a new connection kind; check the HDMI streams and bandwidth on the units first.
+- Raspberry Pi (owner, 2026-12-04): NOT now. Later the same way as cameras (option 1): one «Пристрої» list,
+  the station tells a camera from a Pi by itself, installs our agent, checks what is attached.
+
+## Old header rules replaced on 2026-12-15
+
+- Read `DEVELOPMENT_GUIDE.md`, `PRODUCT_UX.md`, `DELIVERY_ROADMAP.md` and `docs/REMOTE_OPERATIONS_CONCEPT.md` before changing code.
+- Checks before a PR: `ruff format src tools && ruff check src tools`, `cd src/app && python -m pytest -q -p no:cacheprovider .`,
+  `python tools/project_doctor.py` (READY), and the QML smoke tests under xvfb.

@@ -161,6 +161,23 @@ Item {
      text: net.reach.message || ""
      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
+    // The relay for flights with CGNAT on both ends needs the rendezvous' TURN key (one step of the owner's).
+    RowLayout {
+     objectName: "groupNetTurn"
+     visible: groupServer.role === "owner" && net.hubKnown && wireguardHub.turnKey === "missing"
+     Layout.fillWidth: true
+     spacing: 8
+     Text {
+      text: "Ретранслятора немає: у довіднику не поставлено ключ TURN. Без нього дрон за сірою адресою (Starlink, SIM) не з’єднається з ПК, який теж за сірою адресою (роздача з телефона)."
+      color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Button {
+      objectName: "turnHow"
+      text: "Як поставити ключ"
+      Layout.preferredHeight: theme.target
+      onClicked: Qt.openUrlExternally(wireguardHub.turnHelpUrl)
+     }
+    }
     Text {
      objectName: "groupNetCgnat"
      visible: net.level === "warn" && !!net.reach.cgnatHelp

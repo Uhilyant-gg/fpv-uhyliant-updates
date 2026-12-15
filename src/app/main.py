@@ -59,7 +59,7 @@ def compile_qml_smoke(here):
         raise RuntimeError('QML smoke compile failed:\n' + '\n'.join(errors))
 
 
-def main():
+def parse_args():
     a = argparse.ArgumentParser(add_help=False)
     a.add_argument('--self-test', action='store_true')
     a.add_argument('--mavlink-self-test', action='store_true')
@@ -72,16 +72,14 @@ def main():
     a.add_argument('--acceptance-report', action='store_true')
     a.add_argument('--first-run-acceptance-smoke', action='store_true')
     x, _ = a.parse_known_args()
-    here = Path(__file__).resolve().parent
-    from startup_harness import StartupHarness, default_path, read_startup_acceptance, run_import_probes, run_qt_probe
+    return x
 
-    harness = StartupHarness(x.startup_marker or default_path(DATA), VERSION, PROCESS_STARTED_AT)
-    if x.acceptance_report:
-        report = read_startup_acceptance(harness.path)
-        print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
-        return 0 if report['status'] == 'accepted' else 1
-    harness.mark('main-entry')
-    harness.mark('launch', detail={'phase': 'process-started'})
+
+def run_check_mode(x, harness, here):
+    """--self-test, --startup-diagnostics, --smoke-test: answered without the station's window (their exit code);
+    None = start the station."""
+    from startup_harness import run_import_probes, run_qt_probe
+
     if x.self_test:
         harness.mark('self-test')
         print(json.dumps({'status': 'ok', 'version': VERSION}))
@@ -98,33 +96,16 @@ def main():
         from PySide6.QtCore import QCoreApplication
 
         harness.mark('smoke-qtcore-complete')
-        app = QCoreApplication(sys.argv)
+        app = QCoreApplication(sys.argv)  # noqa: F841 - the QML compile needs an application
         compile_qml_smoke(here)
         signal_smoke(x.smoke_marker or str(DATA / 'smoke-test-ok.json'))
         harness.mark('smoke-complete')
         return 0
-    harness.mark('qt-imports-begin')
-    from PySide6.QtCore import QUrl, QTimer
-    from PySide6.QtGui import QFont, QGuiApplication, QIcon, QWindow
-    from PySide6.QtQml import QQmlApplicationEngine
-    from PySide6.QtQuickControls2 import QQuickStyle
+    return None
 
-    harness.mark('qt-imports-complete')
-    harness.mark('application-imports-begin')
-    # The station's runtimes are made in parts (startup_objects → startup_cameras → startup_flight), QML sees them
-    # through startup_context: importing the parts loads every module they need.
-    from crsf_runtime import CrsfRuntime
-    from mavlink_runtime import MavlinkRuntime
-    from msp_runtime import MspRuntime
-    from serial_telemetry import CrsfSerialTransport, MspSerialTransport
-    import startup_cameras
-    import startup_context
-    import startup_flight
-    import startup_objects
 
-    harness.mark('application-imports-complete')
-    DATA.mkdir(parents=True, exist_ok=True)
-    qtlog = DATA / 'qt-startup.log'
+def qt_message_logger(qtlog):
+    """Qt's messages of the start: into qt-startup.log and stderr."""
 
     def qt_message(kind, context, message):
         line = f'{time.strftime("%Y-%m-%d %H:%M:%S")} {int(kind)} {message}'
@@ -135,7 +116,12 @@ def main():
             pass
         print(line, file=sys.stderr, flush=True)
 
-    harness.mark('qgui-application-begin')
+    return qt_message
+
+
+def make_application():
+    from PySide6.QtGui import QFont, QGuiApplication
+
     if sys.platform == 'win32':
         # The station's own name for the Windows taskbar: without it the taskbar shows a plain window
         # icon instead of the program's.
@@ -151,73 +137,34 @@ def main():
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
     app.setApplicationVersion(VERSION)
-    # One station per Windows user (owner's PC, 2026-12-07: two ran at once and both logged into the camera while one
-    # flashed it): a second start brings the running window to the front and quits.
-    from single_instance import SingleInstance
+    return app
 
-    one_station = SingleInstance(DATA)
-    if not one_station.acquire():
-        harness.mark('already-running')
-        signal_ok(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
-        return 0
-    # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
-    import crash_report
 
-    crashes = crash_report.install(app, DATA / 'crash-reports', VERSION)
-    # Every stall of the screen from 0.3 s with where it stood (gui_stall: the recorder + crash reports from 1 s).
-    import gui_stall
+def run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial):
+    from PySide6.QtCore import QTimer
 
-    stall_watch = gui_stall.install(app, crashes)  # noqa: F841 - kept alive with its timer
-    harness.mark('qgui-application-complete')
-    harness.mark('protocol-runtimes-begin')
-    m = MavlinkRuntime(auto_start=False)
-    msp = MspRuntime()
-    crsf = CrsfRuntime()
-    msp_serial = MspSerialTransport(msp)
-    crsf_serial = CrsfSerialTransport(crsf)
-    harness.mark('protocol-runtimes-complete')
-    if x.mavlink_self_test:
-        QTimer.singleShot(0, m.start)
-        QTimer.singleShot(350, app.quit)
-        rc = app.exec()
-        crashes.finish()
-        m.shutdown()
-        msp_serial.stop()
-        crsf_serial.stop()
-        print(json.dumps({'status': 'ok', 'backend': 'mavlink', 'telemetry': 'not simulated'}))
-        return rc
-    # The window and taskbar icon: the .ico, else the logo picture (never Windows' plain window icon).
+    QTimer.singleShot(0, m.start)
+    QTimer.singleShot(350, app.quit)
+    rc = app.exec()
+    crashes.finish()
+    m.shutdown()
+    msp_serial.stop()
+    crsf_serial.stop()
+    print(json.dumps({'status': 'ok', 'backend': 'mavlink', 'telemetry': 'not simulated'}))
+    return rc
+
+
+def set_window_icon(app, here):
+    """The window and taskbar icon: the .ico, else the logo picture (never Windows' plain window icon)."""
+    from PySide6.QtGui import QIcon
+
     for icon in (here / 'fpv-uhyliant.ico', here / 'fpv-uhyliant.png'):
         if icon.exists():
             app.setWindowIcon(QIcon(str(icon)))
             break
-    harness.mark('application-objects-begin')
-    QQuickStyle.setStyle('Basic')
-    e = QQmlApplicationEngine()
 
-    # Settings files of a restored copy are put in place before anything reads them.
-    apply_restored_settings(ACCOUNT_DATA, PERSONAL_DATA)
-    rt = types.SimpleNamespace(
-        DATA=DATA,
-        app=app,
-        x=x,
-        here=here,
-        e=e,
-        harness=harness,
-        m=m,
-        msp=msp,
-        crsf=crsf,
-        msp_serial=msp_serial,
-        crsf_serial=crsf_serial,
-    )
-    startup_objects.build(rt)
-    startup_cameras.build(rt)
-    startup_flight.build(rt)
-    startup_context.expose(rt)
-    harness.mark('qml-load-begin')
-    e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
-    harness.mark('qml-load-complete')
 
+def make_shutdown(rt):
     def shutdown():
         rt.pc_power.shutdown()  # the PC may sleep and restart again (also when the station quits mid-flight)
         rt.zone_runtime.shutdown()
@@ -239,9 +186,9 @@ def main():
         rt.video.stopAll()
         rt.links.clear()
         rt.pairing.clearPending()
-        m.shutdown()
-        msp_serial.stop()
-        crsf_serial.stop()
+        rt.m.shutdown()
+        rt.msp_serial.stop()
+        rt.crsf_serial.stop()
         rt.controller.stopIdleObservation()
         rt.controller.deactivate()
         rt.u.shutdown()
@@ -249,12 +196,11 @@ def main():
 
         keep_awake.release_shared()
 
-    if not e.rootObjects():
-        harness.mark('launch', 'error', {'reasonCode': 'qml-root-not-created'})
-        shutdown()
-        raise RuntimeError('QML root object failed to load')
-    app.aboutToQuit.connect(shutdown)
+    return shutdown
 
+
+def watch_restart(rt, app):
+    """The arguments to start again with (filled when an account or group change needs a new start)."""
     restart_args = []
 
     def restart_for_account():
@@ -269,15 +215,21 @@ def main():
 
     rt.account.restartRequested.connect(restart_for_account)
     rt.group.restartRequested.connect(restart_for_account)
-    root = e.rootObjects()[0]
+    return restart_args
+
+
+def connect_main_window(rt, app, here, root, front, one_station, qt_message):
+    """The main window: to the front on a second start, «Іде політ» for Windows, the taskbar icon."""
+    from PySide6.QtGui import QWindow
 
     def come_to_front():
-        if root is None:
+        window = front.get('root')  # None once the window is gone
+        if window is None:
             return
-        if root.visibility() in (QWindow.Visibility.Minimized, QWindow.Visibility.Hidden):
-            root.showNormal()
-        root.raise_()
-        root.requestActivate()
+        if window.visibility() in (QWindow.Visibility.Minimized, QWindow.Visibility.Hidden):
+            window.showNormal()
+        window.raise_()
+        window.requestActivate()
 
     one_station.show.connect(come_to_front)
     # «Іде політ» on Windows' restart screen is given to the main window.
@@ -301,6 +253,13 @@ def main():
     if sys.platform == 'win32':
         give_icon(root)
         app.focusWindowChanged.connect(give_icon)
+
+
+def schedule_start(rt, x, harness, app, root):
+    """What runs once the event loop turns: the window as the pilot left it, the search, the background starts."""
+    from PySide6.QtCore import QTimer
+
+    m = rt.m
 
     def start_discovery():
         if x.first_run_acceptance_smoke:
@@ -372,17 +331,127 @@ def main():
         QTimer.singleShot(1500, rt.controller.startIdleObservation)
     QTimer.singleShot(1200, lambda: signal_ok(x.startup_token))
     QTimer.singleShot(1200, lambda: harness.mark('startup-ready'))
-    harness.mark('event-loop-begin')
-    code = app.exec()
-    crashes.finish()
-    # Destroy QML before the Python objects it binds to; otherwise bindings re-evaluate against
-    # already-deleted context objects during interpreter teardown ("Cannot read property of null").
+
+
+def destroy_qml(app, e):
+    """Destroy QML before the Python objects it binds to; otherwise bindings re-evaluate against
+    already-deleted context objects during interpreter teardown ("Cannot read property of null")."""
     from PySide6.QtCore import QEvent
 
     for window in e.rootObjects():
         window.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def main():
+    x = parse_args()
+    here = Path(__file__).resolve().parent
+    from startup_harness import StartupHarness, default_path, read_startup_acceptance
+
+    harness = StartupHarness(x.startup_marker or default_path(DATA), VERSION, PROCESS_STARTED_AT)
+    if x.acceptance_report:
+        report = read_startup_acceptance(harness.path)
+        print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
+        return 0 if report['status'] == 'accepted' else 1
+    harness.mark('main-entry')
+    harness.mark('launch', detail={'phase': 'process-started'})
+    code = run_check_mode(x, harness, here)
+    if code is not None:
+        return code
+    harness.mark('qt-imports-begin')
+    from PySide6.QtCore import QEvent, QUrl
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQuickControls2 import QQuickStyle
+
+    harness.mark('qt-imports-complete')
+    harness.mark('application-imports-begin')
+    # The station's runtimes are made in parts (startup_objects → startup_cameras → startup_flight), QML sees them
+    # through startup_context: importing the parts loads every module they need.
+    from crsf_runtime import CrsfRuntime
+    from mavlink_runtime import MavlinkRuntime
+    from msp_runtime import MspRuntime
+    from serial_telemetry import CrsfSerialTransport, MspSerialTransport
+    import startup_cameras
+    import startup_context
+    import startup_flight
+    import startup_objects
+
+    harness.mark('application-imports-complete')
+    DATA.mkdir(parents=True, exist_ok=True)
+    qt_message = qt_message_logger(DATA / 'qt-startup.log')
+    harness.mark('qgui-application-begin')
+    app = make_application()
+    # One station per Windows user (owner's PC, 2026-12-07: two ran at once and both logged into the camera while one
+    # flashed it): a second start brings the running window to the front and quits.
+    from single_instance import SingleInstance
+
+    one_station = SingleInstance(DATA)
+    if not one_station.acquire():
+        harness.mark('already-running')
+        signal_ok(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
+        return 0
+    # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
+    import crash_report
+
+    crashes = crash_report.install(app, DATA / 'crash-reports', VERSION)
+    # Every stall of the screen from 0.3 s with where it stood (gui_stall: the recorder + crash reports from 1 s).
+    import gui_stall
+
+    stall_watch = gui_stall.install(app, crashes)  # noqa: F841 - kept alive with its timer
+    harness.mark('qgui-application-complete')
+    harness.mark('protocol-runtimes-begin')
+    m = MavlinkRuntime(auto_start=False)
+    msp = MspRuntime()
+    crsf = CrsfRuntime()
+    msp_serial = MspSerialTransport(msp)
+    crsf_serial = CrsfSerialTransport(crsf)
+    harness.mark('protocol-runtimes-complete')
+    if x.mavlink_self_test:
+        return run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+    set_window_icon(app, here)
+    harness.mark('application-objects-begin')
+    QQuickStyle.setStyle('Basic')
+    e = QQmlApplicationEngine()
+
+    # Settings files of a restored copy are put in place before anything reads them.
+    apply_restored_settings(ACCOUNT_DATA, PERSONAL_DATA)
+    rt = types.SimpleNamespace(
+        DATA=DATA,
+        app=app,
+        x=x,
+        here=here,
+        e=e,
+        harness=harness,
+        m=m,
+        msp=msp,
+        crsf=crsf,
+        msp_serial=msp_serial,
+        crsf_serial=crsf_serial,
+    )
+    startup_objects.build(rt)
+    startup_cameras.build(rt)
+    startup_flight.build(rt)
+    startup_context.expose(rt)
+    harness.mark('qml-load-begin')
+    e.load(QUrl.fromLocalFile(str(here / 'Main.qml')))
+    harness.mark('qml-load-complete')
+    shutdown = make_shutdown(rt)
+    if not e.rootObjects():
+        harness.mark('launch', 'error', {'reasonCode': 'qml-root-not-created'})
+        shutdown()
+        raise RuntimeError('QML root object failed to load')
+    app.aboutToQuit.connect(shutdown)
+    restart_args = watch_restart(rt, app)
+    root = e.rootObjects()[0]
+    front = {'root': root}
+    connect_main_window(rt, app, here, root, front, one_station, qt_message)
+    schedule_start(rt, x, harness, app, root)
+    harness.mark('event-loop-begin')
+    code = app.exec()
+    crashes.finish()
+    destroy_qml(app, e)
     root = None
+    front['root'] = None
     e.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     del e

@@ -45,9 +45,6 @@ Item {
  readonly property var status: (root.ch, controllerActions.conflicts, controllerActions.sticksKnown,
   controllerActions.statusLine({present: hasAgent, state: hasAgent ? cameraAgent.state : ({})}))
 
- function healthColor(health) {
-  return health === "ready" ? green : (health === "problem" ? red : (health === "attention" ? amber : sub))
- }
  // A stick's position −1…1 from its channel (1000…2000).
  function stick(name) {
   var i = sticks[name]
