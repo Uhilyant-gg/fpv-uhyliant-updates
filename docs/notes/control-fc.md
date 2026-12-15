@@ -1,0 +1,104 @@
+# Control over IP, flight controller, CRSF/MSP, agent FC data
+
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+
+- «ПУЛЬТ» REWORKED (owner 2026-12-10, items 2–8; item 1 failsafe test NOT approved; goes with 2.1.15; NOT verified on
+  hardware): fc_switches.py reads the FC's own ARM / mode switches (MSP_MODE_RANGES 34 polled now and then — added to
+  the agent's MSP_READS, uhagent.c too; ArduPilot FLTMODE_CH / RCn_OPTION from PARAM_VALUE as they go by) → telemetry
+  «fcSwitches»; controller_actions refuses them («Канал 5 — ARM польотника»), takes an action off one once (recorder
+  event remote-unassigned), labels channels; conflicts + fixConflict, «Призначити» on a used switch → offer/acceptOffer;
+  live (position + effect); status_line on top. ControllerPanel: status line → «Керування дроном» (failsafe unfolded)
+  → switches → channels; stick wizard only for a joystick. «День / Ніч / Клацнути» → camera ⚙ (cameraNight.setNightFor /
+  unstickFor). Test day: MSP 34 on the owner's Betaflight (K5 = ARM shown), INAV ids.
+  NO CONTROL SWITCH (owner 2026-12-10 «прибери тумблер повністю скрізь»; NOT released, NOT verified on hardware):
+  camera_agent._auto (with every status request) switches the controls on by itself when auto_reason() is "": our
+  script, a FC port, the drone KNOWN disarmed (unknown = wait), no own receiver heard (own_receiver: RSSI/LQ); a failed
+  start waits AUTO_RETRY_S. The session (key, device, port, epoch) is kept in Credential Manager (VAULT_KEY); a station
+  that closed/crashed with the controls on and maybe armed does NOTHING on the camera (no STOP/FORGET) and at its next
+  start _adopt takes them back at once with the stored key (seq past the old one: ms since the key's epoch), ADOPT_S 3 s
+  to answer, else left alone; ground close = STOP + key deleted. cameraAgent.state = «Керування пультом: …» («Пульт»,
+  «Обладнання» → «Дрон»). setEnabled stays internal (tests). Joystick: no control (only our script), said in the line.
+- «ТЕСТИ 2.1.3» FIXES (2026-12-10, version 2.1.4; NOT verified on hardware): FC port speed gated by the CPU busy %
+  (/proc/stat twice 0.5 s apart, fc_link.BUSY_CPU 70, camera_calm), NEVER loadavg (12–13 at rest on the SSC30KQ: D-state
+  MI threads; the port stayed 9600 → no FC, no control); the reader retries at once when a young camera settles. Video
+  start: CameraAgent starts the agent at once on a new active camera; /request/idr over SSH (≤3, 3 s apart) while the
+  agent does not answer (test: 0.4 s). Stream ⚙ «Камера» block gets the camera's id (extraWindows.mainDeviceId), not the
+  stream's uuid; a reason line when it cannot show (camera_picture.reason). «Керування» says why it cannot switch on
+  (cameraAgent.blockReason). «Тримати» failsafe time typed in seconds (0.5–10, default 3, «Як із заводу»): config
+  hold_ms + status request value 11 (agent flag bit 6 holdLive, taken live); the firmware image's uhagent to bump.
+  No microphone = every piece ≤ −48 dBFS for 10 s (the board's empty input is noise, not zeros), level shown in the text
+  — test day: the real level on the owner's board.
+  Third hang (01:03:11, during the SSH reader's `stty -F /dev/ttyS3` READ under Betaflight's stream; port bench
+  2026-12-10: ~1 open in 10 hangs under the stream, ttyS1 0/20): the station never opens a port only to read its speed
+  (known in this boot = /tmp/uh-fc-speed or /tmp/uh-uart-boot: untouched; else ONE open, calm camera, once per port a
+  boot); while the agent answers the SSH reader never logs in; fc-link's reader command is in camera_journal.
+  FC AUTO-SCAN ON THE CAMERA (owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»; NOT
+  verified on hardware): `uhagent --scan-fc --hold` (src/agent/uhagent.c sc_*) run by Uhiles 0.2.14's S00uhfc at
+  boot (S94uhfc holds Waybeam ≤20 s): every UART but the console opened ONCE (speeds by termios/termios2 on that fd,
+  then held open, never read); saved /etc/uhfc.conf that answers = quick (<1 s), else 115200, 57600, 420000, 230400,
+  416666, 38400, 19200, 9600, listen first (≥8 unknown bytes = a stream, never written), quiet ports get only MSP
+  API/FC_VARIANT + MAVLink REQUEST_MESSAGE; MSP/MAVLink/CRSF/LTM/SmartPort; each change begin/end in PROBE_LOG first,
+  a «begin» of another boot = hung → /etc/uhfc.avoid + hung= once. Result /tmp/uhfc.state. The station (fc_link
+  SCAN_COMMAND/parse_scan/scan_link) only reads it on a camera that has S00uhfc (no search, no speed change; again
+  after the camera restarted, from the agent's uptime), «Польотник» line says «камера знайшла сама» / why not /
+  «Перезапустіть камеру…» when a scanned FC sends nothing. Manual port stays the fallback. Kernel fix (its own firmware PR,
+  linux-ms-uart-busy.patch, ms_uart.c: divisor/LCR were written unlocked with RX IRQ on, a busy DesignWare UART
+  ignores them, an RX IRQ with DLAB set spins forever; now lock + IER off + MCR loopback, LCR read back). Tests:
+  test_fc_scan.py (ptys, 30 boots, resets mid-scan; Linux only), e2e step 11/12а (Betaflight 115200 + MAVLink 57600
+  found after a boot). Test day: ≥30 boots on the SSC30KQ with the FC (owner's OK first), 200 opens under the stream.
+  Changelog line (with the version bump that pins Uhiles 0.2.14): «Польотник камера знаходить сама: підключіть будь-який
+  (Betaflight, INAV, ArduPilot, PX4, ELRS/CRSF) — під час ввімкнення камера перевіряє свої порти на всіх звичних
+  швидкостях, запам’ятовує знайдений і наступного разу бере його менш ніж за секунду; станція лише показує
+  результат («Обладнання» → «Польотник»). Інший польотник — перезапустіть камеру.»
+- CONTROL OVER CRSF (owner 2026-12-10: «на польотнику режим crsf, тож камера має автоматично це виявити і посилати
+  сигнал crsf. на камері задіяно 2 порта»; version 2.1.8; NOT verified on hardware: the test session, props off, owner's
+  OK). Owner's drone: Betaflight MSP on ttyS3 115200, its CRSF receiver input on ttyS2 420000 (the scan saw its CRSF
+  telemetry). Scan (uhagent.c sc_*): «rc=<port> <speed> CRSF» in /tmp/uhfc.state and /etc/uhfc.conf («rc=none» when
+  none); a CRSF port carrying 0x16/0x14 = a receiver's OUTPUT (variant RX), never driven; a conf without «rc=» (older
+  scanner) = one full scan; quick boots check the saved rc port too (listen only). Agent: config rc_port/rc_baud/
+  rc_protocol; CRSF RC_CHANNELS_PACKED 50 Hz (µs → 992 + (µs−1500)·8/5, 172…1811, unsent channels 992), same failsafe
+  (stop / hold / values), the port's speed only CHECKED (±3 %, ioctl), never set; at another speed nothing is written
+  (status flag bit 7 «rcBad»); fc flags bit 7 = CRSF. Station: fc_link.scan_rc (also an old scan's «found=… CRSF -»),
+  link["rc"], camera_agent.rc_of/rc_route: «керування йде · через CRSF (ttyS2)», MSP RX hint only for MSP, a CRSF
+  hint for CRSF, «Обладнання» FC line «· приймач CRSF: ttyS2». Virtual camera: FakeCrsfRx on ttyS4 (console «crsf
+  увімк»), e2e 12б. Known limit: a CRSF wire added later while the saved FC still answers is found only after the
+  conf changes (quick boot). Firmware repo: the image's own uhagent to bump (the station puts its build over it).
+- CRSF CONTROL REALLY CRSF (owner's drone 2026-12-10, 2.1.9 + Uhiles 0.2.14: «Пульт» said «через MSP (ttyS3) · ⚠
+  польотник не бере канали» while the camera's /etc/uhfc.conf had rc=/dev/ttyS2 420000 CRSF; version 2.1.11; NOT verified
+  on hardware). Cause: the station's fc-link.json kept ttyS3 MSP from its own OLD SSH search (no «scan» record), and the
+  camera's scan was re-read only after a restart of a camera whose scan had been read before → the link never got «rc»,
+  the agent's config had no rc_port. Now fc_link.refreshScan (read-only `cat` of /tmp/uhfc.state, every 2 s check, ≥10 s
+  apart, only while the agent answers, never with a port set by hand): reads the scan for such a record and after every
+  camera restart (agent uptime); no scanner = «scanAbsent» (the old find stays, no search). camera_agent: a new rc
+  restarts the agent on the KNOWN ground also with the controls on; «Пульт» shows the RUNNING agent's route; fc_ready
+  ignores rc (FC data go on). Agent (uhagent.c make_raw): tcsetattr only when the line is not raw, NEVER on a port in
+  the scan's /tmp/uh-uart-boot (config held=); a held port not raw = unused (rcBad / speedBad). The scanner keeps
+  holding its ports for the whole boot (hand-off = two fds on one tty, no driver start-up, no line change). e2e 12в:
+  old record → refreshScan → CRSF frames on ttyS4, MSP «BTFL» through the agent meanwhile, no speed change on the held
+  ports. Changelog in 2.1.11. Test day: the safety test (props off, owner's OK): «через CRSF (ttyS2)», «польотник
+  приймає канали ✓».
+- FC DATA OFF THE GUI THREAD (owner, 2026-12-07, «А» + «Б» after the station froze for 6 s under a Betaflight
+  streaming its OSD; NOT released, goes into 2.0.63; NOT verified on hardware): fc_link parses MSP/CRSF in its reader
+  thread (serial: serial_telemetry.BackgroundFeed), the readers tell the screen from the GUI thread ≤10×/s, MAVLink ≤20×/s;
+  QML reads telemetryRuntime.fields (telemetry_fields.TelemetryFields: one property + signal per value, fired only
+  on a real change; router ≤20×/s); the FC OSD is one picture «image://fcosd/<frame>/<rrggbb>/<outline>» drawn in Qt's
+  image-loading thread (Image.asynchronous), told ≤15×/s and only when its text changed. test_telemetry_fields: GUI
+  never waits >50 ms under a 2 s stream (measured 8 ms). Test day: the owner's drone with its OSD stream.
+- FC SEARCH ON EVERY SPEED (for 2.0.63; NOT verified on hardware): the camera's UART driver (OpenIPC ms_uart.c)
+  reprograms clock/divisor/DMA only when a port's speed CHANGES, unguarded against RX — the suspected hang. fc_link.survey:
+  never ttyS0; listen first without writing (own speed, then 115200); an unknown stream is never switched (the line
+  says «задайте швидкість вручну»); quiet ports asked at every speed, a 1 s listen right before each change (data →
+  no change), old speed back; every change logged before it is made in /etc/uhyliant-fc-probe.log (boot id), a
+  change the camera hung on is saved («avoid») and never sent again. Virtual camera: speed-aware lines, a quiet
+  Betaflight on ttyS3 at 57600. Plan for the controlled bench test: shared note fc-multibaud-safe.md.
+- FC DATA THROUGH THE AGENT (owner «запускай», 2026-12-07; NOT released, NOT verified on hardware): agent protocol
+  v5. The agent's config carries the found FC port/speed/protocol also in status-only mode (the station's START runs
+  `stty` at the found speed first; the agent NEVER changes a speed and does not read a port at another speed). While
+  fc_link asks (status request value 2, bit 0) the agent reads the UART and sends tagged numbered pieces (type 0x84,
+  ≤1200 B, flushed every 10 ms) to the station; camera_agent.FcOrder puts them in order (holds 50 ms) and feeds
+  fc_link's parsers in an «fc-agent» thread. MSP polls go as type 4 (command ids; agent and station keep the same
+  read-only list, the agent builds the frame); MAVLink/CRSF only read. The port is let go 3 s after the station stops
+  asking. Fallback to the SSH `cat` reader: older agent / none / agent silent 8 s / a configurator on the PC (port
+  bridge writes). A FC found later → agent restarted with the port, only when disarmed. «Обладнання» FC line ends
+  «· через агента камери». WSL bench at 11.5 KB/s: SSH (dropbear+cat) 2.6 % vs agent +0.9 % of one x86 core. Test
+  day: CPU on the SSC30KQ with Betaflight's OSD stream, OSD smoothness, MSP polls answered.
