@@ -13,6 +13,7 @@ import time
 from collections import deque
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
+from number_utils import number_or_none as _number
 
 SAMPLE_MS = 1000
 KEEP = 120  # points in a sparkline (2 min at 1/s)
@@ -25,14 +26,6 @@ TEMP_HOT_C = 90.0  # HardwareCheck: from 90 °C the camera may slow down or rest
 TEMP_MIN_RISE = 0.5  # °C a minute: slower is no trend
 CELL_LOW_V = 3.3  # HardwareCheck: below 3.3 V a cell is red
 CELL_MIN_FALL = 0.02  # V a minute
-
-
-def _number(value):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if number == number else None
 
 
 class Trend:

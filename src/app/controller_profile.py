@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import math
 from statistics import median
 from typing import Any, Mapping, Sequence
+from number_utils import finite_number as _finite_number
 
 
 CONTROL_AXES = ("roll", "pitch", "yaw", "throttle")
 _PROFILE_SCHEMA_VERSION = 1
-
-
-def _finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
-        return math.isfinite(float(value))
-    except (OverflowError, ValueError):
-        return False
 
 
 def _validated_mapping(mapping: Any, channel_count: int) -> dict[str, dict[str, Any]]:
