@@ -2,9 +2,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// «Пульт» (owner, 2026-12-03): the radio's sticks and channels live, and which switch does what on the
-// station (streams, «картинка в картинці», the IR-cut filter, the preset, recording, zoom). A switch is
-// assigned by flipping it; a stick channel is refused. Opened from the flight bar and from the settings.
+// «Пульт» in the approved design (owner 2026-12-15, docs/design/windows-concept/1-windows-compact.html): the header with the
+// radio's name, the verdict, six numbers, the age of the commands at the drone over 15 minutes, the two sticks live,
+// the switch rows (capture, zone, zoom, the flight controller's mode, what happens when the link is gone) and
+// «› Усі канали · Налаштувати стіки» folded: the other switches, every channel, the stick setup and the instructions.
+// A switch is assigned by flipping it (a row's click unfolds «Призначити»); a stick channel is refused.
+// The channels are read only while this panel exists (setWatching), the age history comes from controllerActions.
 Item {
  Theme { id: theme }
  id: root
@@ -12,13 +15,6 @@ Item {
  // Inside «Налаштування станції» the hub has the one «Закрити».
  property bool inHub: false
  signal instructionsRequested()
- property color fg: theme.text
- property color sub: theme.textDim
- property color line: theme.line
- property color blue: theme.accent
- property color green: theme.ok
- property color amber: theme.warn
- property color red: theme.bad
  readonly property var ch: controllerActions.channels || []
  // How the radio comes in (owner, 2026-12-03): "script" = our uhpult over USB Serial (VCP), every channel as
  // the radio gives it; "joystick" = the old way, a few channels only; "" = not seen.
@@ -41,10 +37,7 @@ Item {
   for (var i = 0; i < list.length; i++) if (list[i].block) out.push("К" + (list[i].channel + 1) + " = " + list[i].name)
   return out.join(" · ")
  }
- // Owner 2026-12-15: the same window in the settings and on the flight screen — one width (the side windows') and
- // the same content; only «Закрити» differs (the settings hub has its own).
- readonly property real contentWidth: Math.min(width, theme.sideSheet - 32)
- // The ARM / modes of the flight controller, for the hint beside «Тумблери пульта».
+ // The ARM / modes of the flight controller, for the hint beside the switches.
  readonly property string fcText: !controllerActions.fcKnown ? "Польотник ще не сказав, які тумблери в нього ARM і режими: не беріть їх для станції."
      : root.fcBlocked === "" ? "Польотник: тумблерів ARM і режимів на каналах пульта не знайдено."
      : "Польотник: " + root.fcBlocked + " — ці тумблери станція не бере."
@@ -54,24 +47,26 @@ Item {
  readonly property var status: (root.ch, controllerActions.conflicts, controllerActions.sticksKnown,
   controllerActions.statusLine({present: hasAgent, state: hasAgent ? cameraAgent.state : ({})}))
  readonly property string radioName: controllerRuntime.controllerName || ""
- // «Пульт <name> · скрипт стоїть · керування через станцію працює · якщо зв’язок зник — без сигналу»; when something is
- // wrong — what it is and what to do (status.problem).
- readonly property string verdict: {
-  var st = status
-  if (via === "") return st.text || ""
-  var head = "Пульт" + (radioName !== "" ? " " + radioName : "")
-  var mark = st.level === "ok" ? "✓ " : (st.level === "warn" ? "⚠ " : "✗ ")
-  if (st.level !== "ok") return mark + head + " · " + (st.problem || "")
-  var parts = [head, via === "script" ? "скрипт стоїть" : "як джойстик"]
+ readonly property string level: status.level || "bad"
+ // «Пульт готовий / скрипт стоїть · керування через станцію»; when something is wrong — what it is and what to do.
+ readonly property string verdictTitle: {
+  if (via === "") return "Пульт не видно"
+  if (level === "ok") return "Пульт готовий"
+  return level === "warn" ? "Пульт: потрібна увага" : "Проблема з пультом"
+ }
+ readonly property string verdictLine: {
+  if (via === "") return status.problem || ""
+  if (level !== "ok") return status.problem || ""
+  var parts = [via === "script" ? "Скрипт стоїть" : "Як джойстик"]
   if (hasAgent) {
    var t = agentState.text || ""
-   parts.push(t.indexOf("працює") === 0 ? "керування через станцію працює" : "керування через станцію: " + t)
-   parts.push("якщо зв’язок зник — " + (cameraAgent.failsafe === "hold" ? "тримати " + holdText + " с" : "без сигналу"))
+   parts.push(t.indexOf("працює") === 0 ? "керування через станцію" : "керування через станцію: " + t)
   }
-  return mark + parts.join(" · ")
+  return parts.join(" · ")
  }
  property bool channelsOpen: false
- function posText(p) { return p === 0 ? "вниз" : (p === 1 ? "посередині" : "вгору") }
+ // The sheet is as tall as its content (the sheet adds its own margins).
+ readonly property real fitHeight: header.height + 8 + content.implicitHeight
 
  // A stick's position −1…1 from its channel (1000…2000).
  function stick(name) {
@@ -79,406 +74,345 @@ Item {
   if (i === undefined || i >= ch.length) return 0
   return Math.max(-1, Math.min(1, (ch[i] - 1500) / 500))
  }
+ function actionOf(key) {
+  var list = controllerActions.actions || []
+  for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i]
+  return ({})
+ }
+ // A switch's position dots: three (low / middle / high) or two (low / high).
+ function dotsFor(key, three) {
+  var p = controllerActions.livePos[key]
+  if (p === undefined) return []
+  if (three) return [p === 0 ? "ok" : "off", p === 1 ? "ok" : "off", p === 2 ? "ok" : "off"]
+  return [p === 0 ? "ok" : "off", p === 2 ? "ok" : "off"]
+ }
+ readonly property var fcMode: {
+  var list = controllerActions.fcSwitches || []
+  for (var i = 0; i < list.length; i++) if (list[i].kind === "mode") return list[i]
+  return null
+ }
+ readonly property string armText: controllerActions.armState === "armed" ? "увімк." : (controllerActions.armState === "disarmed" ? "вимк." : "—")
+ readonly property bool ageKnown: hasAgent && agentLink.on === true && agentLink.ageMs !== null && agentLink.ageMs !== undefined
+ readonly property var ageHist: controllerActions.ageHistory || ({})
 
  Component.onCompleted: { controllerRuntime.activate(); controllerActions.setWatching(true) }
  Component.onDestruction: { controllerRuntime.deactivate(); controllerActions.setWatching(false); if (controllerActions.learning) controllerActions.cancelLearning() }
+ onViaChanged: if (via === "joystick") more.open = true
+ // The age of the commands at the drone: one reading a second while the window is open (cheap; the history lives in Python).
+ // The commands' age history is noted once a second by Main.qml all the time (not only while this window is open).
 
-
- component StickBox: Item {
+ // A live stick square of the mockup: 64 px, the cross, the blue dot.
+ component StickSquare: Item {
   property real sx: 0
   property real sy: 0
-  property string label: ""
-  implicitWidth: 120; implicitHeight: 142
+  implicitWidth: 64; implicitHeight: 64
   Rectangle {
-   id: pad
-   width: 120; height: 120; radius: 10
-   color: theme.surface2; border.color: root.line
-   Rectangle { anchors.centerIn: parent; width: 1; height: parent.height - 16; color: root.line }
-   Rectangle { anchors.centerIn: parent; height: 1; width: parent.width - 16; color: root.line }
+   anchors.fill: parent; radius: 8; color: "transparent"; border.color: theme.winBorderStrong
+   Rectangle { anchors.centerIn: parent; width: 1; height: parent.height - 8; color: theme.winBorder }
+   Rectangle { anchors.centerIn: parent; height: 1; width: parent.width - 8; color: theme.winBorder }
    Rectangle {
-    width: 16; height: 16; radius: 8; color: root.blue
-    x: (pad.width - width) / 2 + sx * (pad.width - width - 12) / 2
-    y: (pad.height - height) / 2 - sy * (pad.height - height - 12) / 2
+    width: 10; height: 10; radius: 5; color: theme.winAccentFill
+    x: (parent.width - width) / 2 + sx * (parent.width - width - 8) / 2
+    y: (parent.height - height) / 2 - sy * (parent.height - height - 8) / 2
    }
   }
-  Text { anchors.top: pad.bottom; anchors.topMargin: 4; anchors.horizontalCenter: pad.horizontalCenter; text: label; color: root.sub; font.pixelSize: 13 }
+ }
+ component Note: Text {
+  color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+ }
+ component Warn: Text {
+  color: theme.winWarnText; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
  }
 
- // A small number with its caption.
- component Figure: ColumnLayout {
-  property string value: ""
-  property string caption: ""
-  spacing: 0
-  Text { text: value; color: root.fg; font.pixelSize: 20; font.bold: true; font.features: { "tnum": 1 } }
-  Text { text: caption; color: root.sub; font.pixelSize: 12 }
- }
-
- // The switch's position: three dots (low / middle / high) or two (low / high).
- component PosDots: Row {
-  property int pos: 0
+ // One action of the station on a switch: «Захват цілі · К9 ● ● ●»; a click unfolds the assigning.
+ component ActionRow: ListRow {
+  id: ar
+  property string key: ""
   property bool three: false
-  spacing: 5
-  Repeater {
-   model: three ? 3 : 2
-   Rectangle {
-    required property int index
-    readonly property int at: three ? index : index * 2
-    width: 12; height: 12; radius: 6
-    color: pos === at ? root.blue : "transparent"
-    border.color: pos === at ? root.blue : root.sub
+  property bool showPos: true
+  readonly property var info: root.actionOf(key)
+  readonly property bool assigned: info.assigned === true
+  readonly property bool learning: info.learning === true
+  readonly property var clash: {
+   var list = controllerActions.conflicts
+   for (var i = 0; i < list.length; i++) if (list[i].channel === info.channel) return list[i]
+   return null
+  }
+  readonly property bool offered: (controllerActions.offer.key || "") === key
+  readonly property bool needs: learning || clash !== null || offered
+  readonly property string posText: assigned ? (root.live[key] || "") : ""
+  objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
+  valueName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
+  name: info.name || ""
+  value: learning ? "слухаю…" : (assigned ? "К" + (info.channel + 1) + (showPos && (key === "zoom" || key === "zoneZoom") && posText !== "" ? " · ×" + posText.replace("×", "").replace(",0", "") : "") : "—")
+  dots: assigned && showPos && key !== "zoom" && key !== "zoneZoom" ? root.dotsFor(key, three) : []
+  hint: (info.hint || "") + (assigned && info.fc ? ". Польотник на цьому каналі: " + info.fc : "")
+  showChevron: expanded
+  onNeedsChanged: if (needs) expanded = true
+  Component.onCompleted: if (needs) expanded = true
+  Note {
+   objectName: "controllerActionPos_" + ar.key
+   visible: text !== ""
+   text: ar.learning ? (ar.key === "swap" ? controllerActions.swapText : (ar.info.text || "")) : ar.posText
+   color: ar.learning ? theme.winAccentText : theme.winText2
+  }
+  Flow {
+   Layout.fillWidth: true
+   spacing: 6
+   WindowButton {
+    objectName: ar.key === "swap" ? "assignSwap" : "controllerAssign_" + ar.key
+    primary: !ar.assigned && !ar.learning
+    text: ar.learning ? "Скасувати" : (ar.assigned ? "Змінити" : "Призначити")
+    // Without a radio there is nothing to flip: assigning waits for it (audit 2026-12-04).
+    enabled: ar.learning || (!controllerActions.learning && controllerActions.via !== "")
+    onClicked: ar.learning ? controllerActions.cancelLearning() : controllerActions.learn(ar.key)
+   }
+   WindowButton {
+    objectName: ar.key === "swap" ? "clearSwap" : "controllerClear_" + ar.key
+    visible: ar.assigned && !ar.learning
+    text: "Прибрати"
+    hint: "Прибрати тумблер з цієї дії."
+    onClicked: controllerActions.clear(ar.key)
    }
   }
- }
-
- component Hint: Text {
-  property alias tip: tipHint.text
-  text: "?"; color: root.sub; font.pixelSize: 14; font.bold: true
-  HoverHint { id: tipHint }
- }
-
- ColumnLayout {
-  objectName: "controllerContent"
-  anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-  width: root.contentWidth
-  spacing: 10
-
-  RowLayout {
-   Layout.fillWidth: true
-   Text { text: "Пульт"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { visible: !root.inHub; text: "Закрити"; onClicked: root.closeRequested() }
+  // One switch on two actions: said in the row, the fix on the first of them.
+  Warn {
+   objectName: ar.clash && ar.clash.keys[0] === ar.key ? "controllerConflict_" + ar.clash.channel : "controllerConflictNote_" + ar.key
+   visible: ar.clash !== null && !ar.learning
+   text: ar.clash ? "Тумблер на двох діях: «" + ar.clash.names.join("», «") + "»" : ""
   }
-
-  ScrollView {
-   id: scroll
+  WindowButton {
+   objectName: ar.clash ? "controllerFixConflict_" + ar.clash.channel : "controllerFixConflictNone_" + ar.key
+   visible: ar.clash !== null && ar.clash.keys[0] === ar.key && !ar.learning
+   text: ar.clash ? "Залишити лише «" + ar.clash.names[0] + "»" : ""
+   onClicked: controllerActions.fixConflict(ar.clash.channel)
+  }
+  // «Призначити» met a switch another action has: move it here in one click.
+  Warn {
+   objectName: ar.offered ? "controllerOffer" : "controllerOfferNone_" + ar.key
+   visible: ar.offered
+   text: ar.offered ? "Тумблер К" + (controllerActions.offer.channel + 1) + " уже керує «" + controllerActions.offer.other + "». Віддати його сюди?" : ""
+  }
+  Flow {
+   visible: ar.offered
    Layout.fillWidth: true
-   Layout.fillHeight: true
-   clip: true
-   contentWidth: width - theme.scrollGutter
+   spacing: 6
+   WindowButton { objectName: ar.offered ? "controllerOfferYes" : "controllerOfferYesNone_" + ar.key; primary: true; text: "Так, перенести"; onClicked: controllerActions.acceptOffer() }
+   WindowButton { text: "Ні"; onClicked: controllerActions.declineOffer() }
+  }
+ }
 
-   ColumnLayout {
-    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
+ WindowHeader {
+  id: header
+  objectName: "controllerHeader"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+  icon: "device-gamepad-2"
+  title: "Пульт"
+  titleName: "controllerTitle"
+  subtitle: root.radioName
+  closable: !root.inHub
+  closeName: "closeController"
+  onCloseRequested: root.closeRequested()
+ }
+
+ ScrollView {
+  id: scroll
+  objectName: "controllerScroll"
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  anchors.top: header.bottom; anchors.topMargin: 8
+  contentWidth: width - theme.scrollGutter
+  ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  ColumnLayout {
+   id: content
+   width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
+   spacing: 8
+
+   // 1. The verdict (owner 2026-12-15): one line; when something is wrong — what to do.
+   VerdictCard {
+    objectName: "controllerStatusCard"
+    level: root.level
+    title: root.verdictTitle
+    text: root.verdictLine
+    titleName: "controllerStatusLine"
+    textName: "controllerStatusText"
+    Text {
+     objectName: "controllerSummary"
+     visible: root.via === "joystick" && text !== ""
+     text: (controllerRuntime.controllerName ? controllerRuntime.controllerName + ". " : "") + controllerRuntime.summary
+     color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+   }
+
+   // 2. The numbers: only what is really known, «—» for the rest.
+   MetricTiles {
+    objectName: "controllerNumbers"
+    cols: 3
+    items: [
+     {obj: "controllerChannelCount", valueObj: "controllerChannelCountValue", label: "Канали", value: root.ch.length > 0 ? String(root.ch.length) : "—", unit: ""},
+     {obj: "controllerHz", label: "Оновлення", value: controllerActions.updateHz > 0 ? String(controllerActions.updateHz) : "—", unit: "Гц"},
+     {obj: "controllerLatency", label: "До дрона", value: root.ageKnown ? String(Math.round(root.agentLink.ageMs)) : "—", unit: "мс",
+      level: root.ageKnown && root.agentLink.ageMs >= 250 ? "bad" : "",
+      hint: "Скільки мілісекунд тому дрон отримав останню команду пульта."},
+     {obj: "controllerLoss", label: "Втрачено",
+      value: root.hasAgent && root.agentLink.lossPct !== null && root.agentLink.lossPct !== undefined ? theme.winNum(root.agentLink.lossPct, 1) : "—", unit: "%",
+      hint: "Кадри керування, що не дійшли до камери, за останні відповіді."},
+     {obj: "controllerFailsafe", label: "Failsafe", value: root.hasAgent ? String(controllerActions.failsafeCount) : "—", unit: "разів",
+      level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів дрон ішов у failsafe, поки станція працює."},
+     {obj: "controllerArm", label: "ARM", value: root.armText, unit: ""}]
+   }
+   UnifiedChart {
+    objectName: "controllerAgeChart"
+    visible: root.hasAgent
+    title: "Вік команд пульта на дроні"
+    unit: "мс"
+    values: root.ageHist.values || []
+    lost: root.ageHist.lost || []
+    capacity: root.ageHist.span && root.ageHist.step ? root.ageHist.span / root.ageHist.step : 180
+    threshold: 100
+    low: 0
+   }
+
+   // 3. The sticks, side by side (mode 2: throttle and yaw on the left).
+   RowLayout {
+    objectName: "controllerSticks"
+    visible: root.ch.length > 0 && !controllerRuntime.wizardActive
+    Layout.fillWidth: true
     spacing: 12
+    Item { Layout.fillWidth: true }
+    StickSquare { sx: root.stick("рискання"); sy: root.stick("газ") }
+    StickSquare { sx: root.stick("крен"); sy: root.stick("тангаж") }
+    Item { Layout.fillWidth: true }
+   }
 
-    // 1. The verdict (owner 2026-12-15): one line; when something is wrong — what to do.
-    Rectangle {
-     objectName: "controllerStatusCard"
+   // The stick setup wizard (a radio as a joystick only).
+   ColumnLayout {
+    visible: controllerRuntime.wizardActive
+    Layout.fillWidth: true
+    spacing: 8
+    Text {
+     objectName: "wizardPrompt"
+     text: controllerRuntime.wizardPrompt
+     color: theme.winText; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Flow {
      Layout.fillWidth: true
-     implicitHeight: statusColumn.implicitHeight + 20
-     radius: 10
-     readonly property string level: root.status.level || "bad"
-     color: level === "ok" ? theme.okTint : (level === "warn" ? theme.warnTint : theme.badTint)
-     border.color: level === "ok" ? root.green : (level === "warn" ? root.amber : root.red)
-     ColumnLayout {
-      id: statusColumn
-      anchors.fill: parent
-      anchors.margins: 10
-      spacing: 4
-      Text {
-       objectName: "controllerStatusLine"
-       text: root.verdict
-       color: root.fg; font.pixelSize: 15; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
-      }
-      Text {
-       objectName: "controllerSummary"
-       visible: root.via === "joystick" && text !== ""
-       text: (controllerRuntime.controllerName ? controllerRuntime.controllerName + ". " : "") + controllerRuntime.summary
-       color: root.sub; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 13
+     spacing: 5
+     Repeater {
+      model: controllerRuntime.channels
+      Rectangle {
+       required property var modelData
+       required property int index
+       width: 76; height: 26; radius: 8; color: theme.winTile
+       Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
       }
      }
     }
-
-    // 2. The numbers: only what is really known.
-    RowLayout {
-     objectName: "controllerNumbers"
-     visible: root.ch.length > 0
-     Layout.fillWidth: true
-     spacing: 28
-     Figure { objectName: "controllerHz"; visible: controllerActions.updateHz > 0; value: controllerActions.updateHz + " Гц"; caption: "оновлення каналів" }
-     Figure {
-      objectName: "controllerLatency"
-      visible: root.agentLink.on === true && root.agentLink.ageMs !== null && root.agentLink.ageMs !== undefined
-      value: Math.round(root.agentLink.ageMs || 0) + " мс"; caption: "затримка до дрона"
-     }
-     Figure { objectName: "controllerChannelCount"; value: String(root.ch.length); caption: "каналів видно" }
-     Item { Layout.fillWidth: true }
+    Flow {
+     spacing: 6
+     WindowButton { primary: true; text: controllerRuntime.wizardStep === "sweep" ? "Готово" : "Далі"; onClicked: controllerRuntime.nextStep() }
+     WindowButton { text: "Скасувати"; onClicked: controllerRuntime.cancelWizard() }
     }
+   }
+   Warn { objectName: "stepError"; visible: controllerRuntime.stepError !== ""; text: controllerRuntime.stepError }
 
-    // 3. The sticks, side by side (mode 2: throttle and yaw on the left).
-    RowLayout {
-     objectName: "controllerSticks"
-     visible: root.ch.length > 0 && !controllerRuntime.wizardActive
-     Layout.fillWidth: true
-     spacing: 24
-     Item { Layout.fillWidth: true }
-     StickBox { label: "газ · рискання"; sx: root.stick("рискання"); sy: root.stick("газ") }
-     StickBox { label: "тангаж · крен"; sx: root.stick("крен"); sy: root.stick("тангаж") }
-     Item { Layout.fillWidth: true }
+   // 4. What the switches do in flight: capture, zone, zoom, the controller's mode, what happens when the link is gone.
+   ColumnLayout {
+    objectName: "controllerTable"
+    Layout.fillWidth: true
+    spacing: 0
+    ActionRow { key: "target"; three: true }
+    ActionRow { key: "zone" }
+    ActionRow { key: "zoom" }
+    ListRow {
+     objectName: "controllerFcMode"
+     name: "Режим польотника"
+     value: root.fcMode ? "К" + (root.fcMode.channel + 1) + " · " + root.fcMode.name : "—"
+     hint: root.fcText
     }
-
-    // The stick setup wizard (a radio as a joystick only).
-    ColumnLayout {
-     visible: controllerRuntime.wizardActive
-     Layout.fillWidth: true
-     spacing: 8
-     Text {
-      objectName: "wizardPrompt"
-      text: controllerRuntime.wizardPrompt
-      color: root.fg; font.pixelSize: 16; wrapMode: Text.WordWrap; Layout.fillWidth: true
-     }
-     Flow {
-      Layout.fillWidth: true
-      spacing: 6
-      Repeater {
-       model: controllerRuntime.channels
-       Rectangle {
-        required property var modelData
-        required property int index
-        width: 86; height: 34; radius: 8; color: theme.surface2; border.color: root.line
-        Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: root.sub; font.pixelSize: 13 }
-       }
-      }
+    ListRow {
+     id: failRow
+     objectName: "controllerFailsafeRow"
+     name: "Якщо зв’язок зник"
+     value: !root.hasAgent ? "—" : (cameraAgent.failsafe === "hold" ? "Тримати " + root.holdText + " с" : "Без сигналу")
+     hint: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Зв’язок зник на 0,5 с — спрацьовує вибране тут: «Без сигналу» — failsafe самого польотника, як при втраті приймача; «Тримати» — коротка втрата не смикає дрон, довша — failsafe польотника."
+     visible: root.hasAgent
+     showChevron: expanded
+     Note {
+      objectName: "agentState"
+      text: root.agentState.text || "—"
+      color: root.agentState.level === "ok" ? theme.winOkText : (root.agentState.level === "bad" ? theme.winBadText : (root.agentState.level === "warn" ? theme.winWarnText : theme.winText2))
      }
      RowLayout {
-      spacing: 8
-      Button {
-       text: controllerRuntime.wizardStep === "sweep" ? "Готово" : "Далі"
-       highlighted: true
-       onClicked: controllerRuntime.nextStep()
+      objectName: "agentDetails"
+      Layout.fillWidth: true
+      spacing: 6
+      WindowButton {
+       objectName: "agentFailsafe_stop"
+       property bool checked: root.hasAgent && cameraAgent.failsafe === "stop"
+       primary: checked
+       text: "Без сигналу (рекомендовано)"
+       onClicked: cameraAgent.setFailsafe("stop")
       }
-      Button { text: "Скасувати"; flat: true; onClicked: controllerRuntime.cancelWizard() }
+      WindowButton {
+       objectName: "agentFailsafe_hold"
+       property bool checked: root.hasAgent && cameraAgent.failsafe === "hold"
+       primary: checked
+       text: "Тримати"
+       onClicked: cameraAgent.setFailsafe("hold")
+      }
+      TextField {
+       id: holdField
+       objectName: "agentHoldField"
+       visible: root.hasAgent && cameraAgent.failsafe === "hold"
+       text: root.holdText
+       implicitWidth: 46; implicitHeight: 26
+       font.family: theme.font; font.pixelSize: 11
+       color: theme.winText
+       horizontalAlignment: TextInput.AlignHCenter
+       inputMethodHints: Qt.ImhFormattedNumbersOnly
+       validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
+       background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong }
+       onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
+       HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
+      }
+      Text { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+      Item { Layout.fillWidth: true }
      }
+     // Messages: a refusal must be seen.
+     Warn { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : "" }
     }
-    Text {
-     objectName: "stepError"
-     visible: controllerRuntime.stepError !== ""
-     text: controllerRuntime.stepError
-     color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14
-    }
+   }
+   Warn { objectName: "swapMessage"; visible: text !== ""; text: controllerActions.message }
 
-    // 4. The drone's controls over IP, compact: the state and what happens when the link is gone, one row.
-    Rectangle {
-     objectName: "controllerDrone"
-     visible: root.hasAgent
-     Layout.fillWidth: true
-     implicitHeight: droneColumn.implicitHeight + 20
-     radius: 10; color: theme.surface2; border.color: root.hasAgent && cameraAgent.enabled ? root.green : theme.line
-     ColumnLayout {
-      id: droneColumn
-      anchors.fill: parent; anchors.margins: 10; spacing: 6
-      RowLayout {
-       spacing: 6
-       Text { text: "Керування через станцію"; color: root.fg; font.bold: true; font.pixelSize: 16 }
-       Hint {
-        objectName: "agentHelp"
-        tip: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Вмикається само, щойно пульт (наш скрипт), камера й польотник на місці, а дрон точно на землі; якщо польотник чує свій приймач — не вмикається. Зв’язок зник на 0,5 с — спрацьовує вибране тут: «Без сигналу» — failsafe самого польотника, як при втраті приймача; «Тримати» — коротка втрата не смикає дрон, довша — failsafe польотника."
-       }
-      }
-      RowLayout {
-       objectName: "agentDetails"
-       Layout.fillWidth: true
-       spacing: 6
-       Rectangle {
-        Layout.fillWidth: true
-        Layout.minimumWidth: 100
-        implicitHeight: Math.max(32, chipText.implicitHeight + 10)
-        radius: 6; color: "transparent"
-        border.color: stateColor
-        readonly property color stateColor: {
-         var l = root.agentState.level
-         return l === "ok" ? root.green : (l === "bad" ? root.red : (l === "warn" ? root.amber : root.line))
-        }
-        Text {
-         id: chipText
-         objectName: "agentState"
-         anchors.fill: parent; anchors.margins: 5
-         text: root.agentState.text || "—"
-         color: parent.stateColor === root.line ? root.sub : parent.stateColor
-         font.pixelSize: 14; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
-         verticalAlignment: Text.AlignVCenter
-         HoverHint { text: parent.text }
-        }
-       }
-       Button {
-        objectName: "agentFailsafe_stop"
-        text: "Без сигналу (рекомендовано)"
-        checkable: true
-        checked: root.hasAgent && cameraAgent.failsafe === "stop"
-        highlighted: checked
-        onClicked: cameraAgent.setFailsafe("stop")
-       }
-       Button {
-        objectName: "agentFailsafe_hold"
-        text: "Тримати"
-        checkable: true
-        checked: root.hasAgent && cameraAgent.failsafe === "hold"
-        highlighted: checked
-        onClicked: cameraAgent.setFailsafe("hold")
-       }
-       TextField {
-        id: holdField
-        objectName: "agentHoldField"
-        visible: root.hasAgent && cameraAgent.failsafe === "hold"
-        text: root.holdText
-        implicitWidth: 52
-        horizontalAlignment: TextInput.AlignHCenter
-        inputMethodHints: Qt.ImhFormattedNumbersOnly
-        validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
-        onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
-        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
-       }
-       Text { visible: holdField.visible; text: "с"; color: root.fg; font.pixelSize: 14 }
-      }
-      // Messages: a refusal must be seen.
-      Text { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : ""; color: root.amber; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     }
-    }
-
-    // 5. What the switches do in flight, as a table: action · channel · position now · change / remove.
-    RowLayout {
-     Layout.topMargin: 4
-     spacing: 6
-     Text { text: "Тумблери пульта"; color: root.fg; font.pixelSize: 16; font.bold: true }
-     Hint {
-      objectName: "controllerFcSwitches"
-      tip: "«Призначити» — і перемкніть потрібний тумблер (чекає, поки ви його перемкнете). Діє лише в польоті. Стіки станція не дасть. " + root.fcText + " Станція читає налаштування польотника сама (Betaflight / INAV: «Modes»; ArduPilot: FLTMODE_CH і RCn_OPTION). Тумблер ARM чи режимів разом з дією станції армив би дрон чи міняв режим."
-      color: controllerActions.fcKnown ? root.sub : root.amber
-     }
-     Text {
-      visible: !controllerActions.fcKnown || root.fcBlocked !== ""
-      text: !controllerActions.fcKnown ? "польотник ще не назвав свої ARM і режими" : root.fcBlocked + " — не беремо"
-      color: controllerActions.fcKnown ? root.sub : root.amber; font.pixelSize: 13
-      elide: Text.ElideRight; Layout.fillWidth: true
-     }
-     Item { Layout.fillWidth: true }
-    }
+   // 5. Everything else, folded: the other switches, every channel, the stick setup, the instructions.
+   FoldSection {
+    id: more
+    objectName: "controllerMore"
+    title: "Усі канали · Налаштувати стіки"
+    headerName: "controllerChannelsToggle"
+    onOpenChanged: root.channelsOpen = open
     ColumnLayout {
-     objectName: "controllerTable"
      Layout.fillWidth: true
-     spacing: 4
-     Repeater {
-      model: controllerActions.actions
-      Rectangle {
-       id: row
-       required property var modelData
-       readonly property string key: modelData.key
-       readonly property var clash: {
-        var list = controllerActions.conflicts
-        for (var i = 0; i < list.length; i++) if (list[i].channel === modelData.channel) return list[i]
-        return null
-       }
-       readonly property bool offered: (controllerActions.offer.key || "") === key
-       objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
-       Layout.fillWidth: true
-       implicitHeight: rowColumn.implicitHeight + 10
-       radius: 6
-       color: theme.surface2
-       border.color: modelData.learning ? root.blue : ((clash || offered) ? root.amber : theme.line)
-       ColumnLayout {
-        id: rowColumn
-        anchors.fill: parent
-        anchors.leftMargin: 10; anchors.rightMargin: 6; anchors.topMargin: 5; anchors.bottomMargin: 5
-        spacing: 4
-        RowLayout {
-         Layout.fillWidth: true
-         spacing: 8
-         Text {
-          text: modelData.name; color: root.fg; font.bold: true; font.pixelSize: 14
-          elide: Text.ElideRight; Layout.fillWidth: true
-          Layout.minimumWidth: 110
-          HoverHint { text: modelData.hint + (modelData.assigned && modelData.fc ? ". Польотник на цьому каналі: " + modelData.fc : "") + (key === "ircut" ? ". Перемкнути вручну — у ⚙ камери." : "") }
-         }
-         Text {
-          objectName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
-          text: modelData.learning ? (key === "swap" ? controllerActions.swapText : modelData.text)
-              : (modelData.assigned ? "К" + (modelData.channel + 1) : "—")
-          color: modelData.learning ? root.blue : (modelData.assigned ? root.fg : root.sub); font.pixelSize: 14
-          horizontalAlignment: modelData.learning ? Text.AlignLeft : Text.AlignHCenter; wrapMode: Text.WordWrap
-          Layout.preferredWidth: modelData.learning ? 230 : 38
-         }
-         RowLayout {
-          visible: modelData.assigned && !modelData.learning
-          spacing: 6
-          PosDots {
-           visible: key !== "zoom" && key !== "zoneZoom"
-           pos: controllerActions.livePos[key] === undefined ? 0 : controllerActions.livePos[key]
-           three: key === "preset" || key === "target"
-          }
-          Text {
-           objectName: "controllerActionPos_" + key
-           visible: text !== ""
-           text: modelData.assigned ? (root.live[key] || "") : ""
-           color: root.blue; font.pixelSize: 13; font.features: { "tnum": 1 }
-           elide: Text.ElideRight; Layout.preferredWidth: 128
-          }
-         }
-         Button {
-          objectName: key === "swap" ? "assignSwap" : "controllerAssign_" + key
-          text: modelData.learning ? "Скасувати" : (modelData.assigned ? "Змінити" : "Призначити")
-          flat: true; font.pixelSize: 13; implicitHeight: 30; topPadding: 2; bottomPadding: 2
-          // Without a radio there is nothing to flip: assigning waits for it (audit 2026-12-04).
-          enabled: modelData.learning || (!controllerActions.learning && controllerActions.via !== "")
-          onClicked: modelData.learning ? controllerActions.cancelLearning() : controllerActions.learn(key)
-         }
-         Button {
-          objectName: key === "swap" ? "clearSwap" : "controllerClear_" + key
-          text: "✕"; flat: true; font.pixelSize: 13; implicitHeight: 30; implicitWidth: 30; topPadding: 2; bottomPadding: 2
-          visible: modelData.assigned && !modelData.learning
-          onClicked: controllerActions.clear(key)
-          HoverHint { text: "Прибрати тумблер з цієї дії." }
-         }
-        }
-        // One switch on two actions: said in the row, the fix on the first of them.
-        RowLayout {
-         objectName: row.clash && row.clash.keys[0] === key ? "controllerConflict_" + row.clash.channel : "controllerConflictNote_" + key
-         visible: row.clash !== null && !modelData.learning
-         Layout.fillWidth: true
-         spacing: 8
-         Text {
-          text: row.clash ? "⚠ Тумблер на двох діях: «" + row.clash.names.join("», «") + "»" : ""
-          color: root.amber; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-         }
-         Button {
-          objectName: row.clash ? "controllerFixConflict_" + row.clash.channel : "controllerFixConflictNone_" + key
-          visible: row.clash !== null && row.clash.keys[0] === key
-          text: row.clash ? "Залишити лише «" + row.clash.names[0] + "»" : ""
-          font.pixelSize: 13
-          onClicked: controllerActions.fixConflict(row.clash.channel)
-         }
-        }
-        // «Призначити» met a switch another action has: move it here in one click.
-        RowLayout {
-         objectName: row.offered ? "controllerOffer" : "controllerOfferNone_" + key
-         visible: row.offered
-         Layout.fillWidth: true
-         spacing: 8
-         Text {
-          text: row.offered ? "Тумблер К" + (controllerActions.offer.channel + 1) + " уже керує «" + controllerActions.offer.other + "». Віддати його сюди?" : ""
-          color: root.amber; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-         }
-         Button { objectName: row.offered ? "controllerOfferYes" : "controllerOfferYesNone_" + key; text: "Так, перенести"; highlighted: true; font.pixelSize: 13; onClicked: controllerActions.acceptOffer() }
-         Button { text: "Ні"; flat: true; font.pixelSize: 13; onClicked: controllerActions.declineOffer() }
-        }
-       }
-      }
-     }
+     spacing: 0
+     ActionRow { key: "swap" }
+     ActionRow { key: "pip" }
+     ActionRow { key: "ircut" }
+     ActionRow { key: "preset"; three: true }
+     ActionRow { key: "rec" }
+     ActionRow { key: "zoneZoom" }
     }
-    Text { objectName: "swapMessage"; visible: text !== ""; text: controllerActions.message; color: root.amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14 }
-
-    // 6. The channels, folded: those that do something; all of them one more click away.
-    Button {
-     objectName: "controllerChannelsToggle"
-     visible: root.ch.length > 0
-     flat: true; font.pixelSize: 16; font.bold: true
-     text: "Канали пульта " + (root.channelsOpen ? "▾" : "▸")
-     onClicked: root.channelsOpen = !root.channelsOpen
+    Note {
+     objectName: "controllerFcSwitches"
+     text: root.fcText + " Станція читає налаштування польотника сама (Betaflight / INAV: «Modes»; ArduPilot: FLTMODE_CH і RCn_OPTION)."
+     color: controllerActions.fcKnown ? theme.winText2 : theme.winWarnText
     }
     GridLayout {
      objectName: "controllerChannels"
-     visible: root.channelsOpen && root.ch.length > 0
+     visible: root.ch.length > 0
      Layout.fillWidth: true
      columns: 2
-     columnSpacing: 12
-     rowSpacing: 4
+     columnSpacing: 10
+     rowSpacing: 3
      Repeater {
       model: root.ch.length
       RowLayout {
@@ -487,58 +421,44 @@ Item {
        visible: root.allChannels || !root.anyRole || (root.roles[index] || "") !== ""
        Layout.fillWidth: true
        Layout.preferredWidth: 1
-       spacing: 6
-       Text { text: "К" + (index + 1); color: root.fg; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 30 }
+       spacing: 5
+       Text { text: "К" + (index + 1); color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.preferredWidth: 24 }
        Rectangle {
-        Layout.fillWidth: true; height: 16; radius: 3; color: theme.surface2; border.color: root.line
+        Layout.fillWidth: true; height: 14; radius: 3; color: theme.winTile
         Rectangle {
          height: parent.height - 4; y: 2; x: 2; radius: 2
          width: Math.max(2, (parent.width - 4) * Math.max(0, Math.min(1, (root.ch[index] - 1000) / 1000)))
-         color: parent.parent.fcOwn ? root.amber : (root.roles[index] ? root.blue : root.sub)
+         color: parent.parent.fcOwn ? theme.winWarnFill : (root.roles[index] ? theme.winAccentFill : theme.winMuted)
         }
-        Text { anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter; text: root.ch[index]; color: root.fg; font.pixelSize: 11; font.features: { "tnum": 1 } }
+        Text { anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter; text: root.ch[index]; color: theme.winText; font.family: theme.font; font.pixelSize: 10 }
        }
-       Text { text: root.roles[index] || ""; color: parent.fcOwn ? root.amber : root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.preferredWidth: 96 }
+       Text { text: root.roles[index] || ""; color: parent.fcOwn ? theme.winWarnText : theme.winText2; font.family: theme.font; font.pixelSize: 10; elide: Text.ElideRight; Layout.preferredWidth: 60 }
       }
      }
     }
-    Button {
-     objectName: "controllerAllChannels"
-     visible: root.channelsOpen && root.ch.length > 0 && root.anyRole
-     flat: true; font.pixelSize: 13
-     text: (root.allChannels ? "Лише ті, що щось роблять ▴" : "Усі канали (" + root.ch.length + ") ▸")
-     onClicked: root.allChannels = !root.allChannels
-     HoverHint { text: "Звичайно видно стіки, тумблери польотника й канали призначених тумблерів; тут — усі канали, як їх видає пульт." }
+    Flow {
+     objectName: "controllerBottomRow"
+     Layout.fillWidth: true
+     spacing: 6
+     WindowButton {
+      objectName: "controllerAllChannels"
+      visible: root.ch.length > 0 && root.anyRole
+      text: root.allChannels ? "Лише ті, що щось роблять" : "Усі канали (" + root.ch.length + ")"
+      hint: "Звичайно видно стіки, тумблери польотника й канали призначених тумблерів; тут — усі канали, як їх видає пульт."
+      onClicked: root.allChannels = !root.allChannels
+     }
+     // The stick setup is only for a radio as a joystick (through our script the sticks are the radio's usual AETR).
+     WindowButton {
+      objectName: "configureController"
+      visible: (root.via === "joystick" || controllerRuntime.wizardActive) && (controllerRuntime.canConfigure || controllerRuntime.canForget)
+      enabled: !controllerRuntime.wizardActive
+      primary: !controllerRuntime.restored
+      text: controllerRuntime.restored ? "Налаштувати стіки заново" : "Налаштувати стіки"
+      onClicked: controllerRuntime.startWizard()
+     }
+     WindowButton { objectName: "controllerInstructions"; text: "Як поставити скрипт"; onClicked: root.instructionsRequested() }
+     WindowButton { objectName: "controllerForget"; visible: controllerRuntime.canForget; text: "Забути налаштування"; onClicked: controllerRuntime.forgetProfile() }
     }
-   }
-  }
-
-  // 7. The buttons at the bottom. The stick setup is only for a radio as a joystick (through our script the sticks
-  // are the radio's usual AETR, or it tells them itself).
-  Flow {
-   objectName: "controllerBottomRow"
-   Layout.fillWidth: true
-   spacing: 8
-   Button {
-    objectName: "configureController"
-    visible: (root.via === "joystick" || controllerRuntime.wizardActive) && (controllerRuntime.canConfigure || controllerRuntime.canForget)
-    enabled: !controllerRuntime.wizardActive
-    text: controllerRuntime.restored ? "Налаштувати стіки заново" : "Налаштувати стіки"
-    highlighted: !controllerRuntime.restored
-    onClicked: controllerRuntime.startWizard()
-   }
-   Button {
-    objectName: "controllerInstructions"
-    text: "Як поставити скрипт"
-    flat: true
-    onClicked: root.instructionsRequested()
-   }
-   Button {
-    objectName: "controllerForget"
-    visible: controllerRuntime.canForget
-    text: "Забути налаштування"
-    flat: true
-    onClicked: controllerRuntime.forgetProfile()
    }
   }
  }

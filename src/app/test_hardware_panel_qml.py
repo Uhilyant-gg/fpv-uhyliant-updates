@@ -1,0 +1,162 @@
+"""«Обладнання» in the approved design (owner 2026-12-15, docs/design/windows-concept): the verdict, six numbers, two
+15-minute charts, one row per part (a click unfolds or opens its window), «Для діагностики» folded; everything stays inside
+the 336 px of the 360 px side window and nothing overlaps."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import test_flight_bar_panels_qml as base
+
+SCRIPT_TAIL = r"""
+import os
+from PySide6.QtCore import QObject, QPointF
+from PySide6.QtQuick import QQuickWindow
+Trends = make('Trends', {'history': 'QVariantMap', 'tempArrow': str, 'cellArrow': str, 'tempWarning': str, 'cellWarning': str,
+                         'warning': str, 'cellNow': float})
+Left = make('Left', {'state': 'QVariantMap'})
+Bc = make('Bc', {'streaming': bool, 'active': bool, 'elapsedText': str, 'bitrateText': str, 'destinationSet': bool,
+                 'destinationMasked': str, 'protocol': str, 'options': 'QVariantMap'},
+           {'stop': ((), None, lambda self: stops.append(1))})
+Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str},
+             {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
+Arm = make('Arm', {'reason': str, 'checklist': 'QVariantList'})
+stops = []
+kept = []
+def put(name, obj):
+    kept.append(obj); props[name] = obj; ctx.setContextProperty(name, obj)
+def emit(name, **values):
+    props[name]._v.update(values); props[name].changed.emit(); app.processEvents()
+HIST = {'temp': [58.0, 66.0, 80.0], 'cell': [4.2, 4.1, 4.02], 'step': 5, 'span': 900}
+put('hardwareTrends', Trends(history=HIST, tempArrow='↑', cellArrow='↓', tempWarning='', cellWarning='', warning='', cellNow=4.02))
+put('flightTimeLeft', Left(state={'available': True, 'seconds': 540.0, 'text': '9:00', 'level': 'warn', 'hint': ''}))
+put('broadcastRuntime', Bc(streaming=True, active=True, elapsedText='18:04', bitrateText='2,5 Мбіт/с', destinationSet=True,
+                           destinationMasked='youtube.com/live2/…', protocol='rtmp', options={'size': '720'}))
+put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText=''))
+put('armBlock', Arm(reason='', checklist=[]))
+props['extraWindows']._v.update(windows=[], sources=[]); props['extraWindows'].changed.emit()
+emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 80, 'cpuBusy': 96}, 'usb': {}}, healthText='чип 80 °C')
+emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
+tele = {'connected': True, 'batteryVoltage': 48.2, 'cellVoltage': 4.02, 'cellCount': 12, 'gpsFix': 3, 'satellites': 12}
+hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}, telemetry=tele)
+win = QQuickWindow(); win.resize(360, 1500); win.setColor('#1b2027')
+hw.setProperty('parent', win.contentItem()); hw.setProperty('x', 12); hw.setProperty('y', 12); hw.setProperty('width', 336); hw.setProperty('height', 1400)
+win.show()
+for _ in range(20): app.processEvents()
+def items(root):
+    stack, out = [root], []
+    while stack:
+        it = stack.pop()
+        out.append(it)
+        stack += list(it.childItems())
+    return out
+def find(name):
+    found = [o for o in items(hw) if o.objectName() == name]
+    assert found, name
+    keep.append(found[0])
+    return found[0]
+def tile(name):
+    return find(name).property('valueText')
+
+# The verdict: the same words as the flight bar; the header says the camera.
+assert find('hardwareTitle').property('text') == 'Обладнання'
+assert find('hardwareTopText').property('text') == 'Летіти можна · камера гаряча 80 °C', find('hardwareTopText').property('text')
+assert find('hardwareSummary').property('text').startswith('Дайте камері охолонути')
+# Six numbers, real data only («—» when not known).
+assert [tile(n) for n in ('hardwareTileBattery', 'hardwareTileCell', 'hardwareTileLeft', 'hardwareTileTemp', 'hardwareTileCpu', 'hardwareTileRecord')] \
+    == ['48,2', '4,02', '~9', '80', '96', '3,1'], [tile(n) for n in ('hardwareTileBattery', 'hardwareTileCell', 'hardwareTileLeft', 'hardwareTileTemp', 'hardwareTileCpu', 'hardwareTileRecord')]
+emit('flightTimeLeft', state={'available': False, 'seconds': None, 'text': '—', 'level': '', 'hint': 'Дрон не летить'})
+assert tile('hardwareTileLeft') == '—'
+hw.setProperty('telemetry', {})
+app.processEvents()
+assert tile('hardwareTileBattery') == '—' and tile('hardwareTileCell') == '—'
+hw.setProperty('telemetry', tele)
+# Two charts of the last 15 minutes, from the runtime's short list.
+assert find('tempChart').property('title') == 'Температура камери' and find('batteryChart').property('title') == 'Батарея на елемент'
+assert len(find('tempChart').property('values')) == 3 and find('batteryChart').property('inverted') is True
+assert find('tempChart').property('capacity') == 180
+
+# Rows: the camera unfolds, the flight controller / Starlink / PC open their windows.
+opened = []
+for sig in ('openController', 'openStarlink', 'openRecording', 'openPresets', 'openConnection', 'openCameraSettings'):
+    getattr(hw, sig).connect(lambda s=sig: opened.append(s))
+assert hw.property('cameraOpen') is False and not hw.property('expanded')
+find('hardwareCamera').toggled.emit(); app.processEvents()
+assert hw.property('cameraOpen') is True and hw.property('expanded')
+assert find('hardwareCameraUptime').property('text') == '37 хв'
+assert find('hardwareCameraVideo').property('text') == 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с', find('hardwareCameraVideo').property('text')
+assert find('hardwareCameraMemory').property('text') == '—', 'the camera does not tell its memory yet'
+assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камера» only when the sheet can open it'
+hw.setProperty('cameraSettingsWired', True); app.processEvents()
+assert find('hardwareCameraSettings').property('visible')
+find('hardwareCameraPresets').clicked.emit(); find('hardwareCameraSettings').clicked.emit()
+find('hardwareFcRow').activated.emit(); find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
+assert opened == ['openPresets', 'openCameraSettings', 'openController', 'openStarlink', 'openRecording'], opened
+# The broadcast: its numbers, «Зупинити».
+assert find('hardwareBroadcast').property('value') == '18:04 · 2,5 Мбіт/с'
+find('hardwareBroadcast').toggled.emit(); app.processEvents()
+assert find('hardwareBroadcastWhere').property('text') == 'RTMP · youtube.com/live2/…'
+assert find('hardwareBroadcastQuality').property('text') == '720p · 2,5 Мбіт/с'
+assert find('hardwareBroadcastDelay').property('text') == '—', 'viewers and their delay are not known to the station'
+assert find('hardwareBroadcastStop').property('visible')
+find('hardwareBroadcastStop').clicked.emit()
+assert stops == [1]
+emit('broadcastRuntime', streaming=False, active=False)
+assert find('hardwareBroadcast').property('value') == 'вимкнено' and not find('hardwareBroadcastStop').property('visible')
+emit('broadcastRuntime', destinationSet=False)
+assert find('hardwareBroadcast').property('value') == 'немає адреси'
+# Diagnostics folded; opening them shows the old technical lines.
+assert hw.property('diagOpen') is False
+hw.setProperty('diagOpen', True); app.processEvents()
+assert find('hardwareFlightController').property('text').startswith('дані надходять')
+assert find('hardwareCameraHealth').property('text') == 'чип 80 °C'
+find('hardwareOpenConnection').clicked.emit()
+assert opened[-1] == 'openConnection'
+
+# Nothing leaves the 336 px of the window.
+for it in items(hw):
+    if it.property('visible') and it.property('width') and it.metaObject().className().startswith('QQuick'):
+        p = it.mapToItem(hw, QPointF(0, 0))
+        # + 3 px: the × of the header sits that far out on purpose
+        assert p.x() >= -0.5 and p.x() + it.property('width') <= 336 + 3.5, (it.objectName() or it.metaObject().className(), p.x(), it.property('width'))
+assert hw.property('fitHeight') > 300
+
+# ARM blocked: red, the reason and what to do.
+emit('armBlock', reason='Батарея: 3,40 В/банку — замало для польоту', checklist=[{'key': 'battery', 'label': 'Батарея', 'level': 'bad', 'text': '3,40 В/банку'}])
+assert find('hardwareTopText').property('text') == 'Летіти не можна · Батарея: 3,40 В/банку — замало для польоту'
+assert find('hardwareSummary').property('text').startswith('Замініть акумулятор.')
+assert find('hardwareTodoItem_battery').property('text') == '3,40 В/банку'
+emit('armBlock', reason='', checklist=[])
+
+emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 61, 'cpuBusy': 30}, 'usb': {}})
+# No radio on this PC: amber, in plain words, with a way to set it up.
+emit('controllerRuntime', health='unknown', summary='Пульт не знайдено', absent=True)
+assert find('hardwareTopText').property('text') == 'Летіти можна · пульт не підключено', find('hardwareTopText').property('text')
+assert find('hardwareTodoItem_radio').property('text').startswith('не підключено')
+assert find('hardwarePc').property('dots') is not None
+# All is well again.
+emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
+assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює', find('hardwareTopText').property('text')
+shot = os.environ.get('UH_SHOT')
+if shot:
+    win.grabWindow().save(shot)
+print('ok')
+"""
+
+
+def test_hardware_window_in_the_approved_design():
+    script = base.SCRIPT[: base.SCRIPT.index("bar = load(")] + SCRIPT_TAIL
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-"],
+        input=script,
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

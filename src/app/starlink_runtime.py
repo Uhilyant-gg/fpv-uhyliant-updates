@@ -157,6 +157,7 @@ class StarlinkRuntime(QObject):
         self._ground_hist_busy = False
         self._events = {"drone": [], "ground": []}  # each: the dish's events with «atWall» (this PC's clock)
         self._power = {"drone": {}, "ground": {}}
+        self._charts = {"drone": {}, "ground": {}}  # the window's four 15-minute charts, from the same history read
         self._diagnostics = {"drone": {}, "ground": {}}
         self._diag_at = {"drone": -1e9, "ground": -1e9}
         self._diag_busy = {"drone": False, "ground": False}
@@ -164,7 +165,6 @@ class StarlinkRuntime(QObject):
         self._seen_events: set = set()
         self._flight_wall = None  # when the flight screen opened (this PC's clock)
         self._clients: list = []
-        self._clients_reason = ""
         self._clients_at = -1e9
         self._clients_busy = False
         self._menu_open = False
@@ -326,6 +326,7 @@ class StarlinkRuntime(QObject):
             found.append({**event, "atWall": now - ago, "dish": key})
         self._events[side] = found[-200:]
         self._power[side] = sd.power(hist)
+        self._charts[side] = sd.chart_series(hist)
         drop = sd.last_seconds(hist.get("drop", []), hist.get("current", 0), EARLY_WINDOW_S)
         self._recent_drop[side] = round(100 * max(drop), 1) if drop else 0.0
         self._report_flight_events(side)
@@ -449,7 +450,7 @@ class StarlinkRuntime(QObject):
         if not side:
             return {}
         data = self._data if side == "drone" else self._ground
-        keys = ("hardware", "software", "country", "bootcount", "uptimeS", "config", "notes", "speedLimited")
+        keys = ("hardware", "software", "dishId", "country", "bootcount", "uptimeS", "config", "notes", "speedLimited")
         return plain(
             {
                 "side": side,
@@ -460,14 +461,23 @@ class StarlinkRuntime(QObject):
             }
         )
 
+    @Property("QVariantMap", notify=changed)
+    def chartHistory(self):
+        """The last 15 minutes of the dish the window tells about, 5-s points: {quality, latency, down, power, lost}
+        (empty until the dish gave its history)."""
+        side = "drone" if self._available else ("ground" if self._ground_available else "")
+        return plain(self._charts.get(side) or {}) if side else {}
+
+    @Property(int, notify=changed)
+    def flightOutages(self):
+        """Outages the dishes reported during this flight (since the flight screen opened)."""
+        since = None if self._flight_wall is None else self._flight_wall - FLIGHT_EVENT_SLACK_S
+        return sum(1 for e in self.events if e.get("kind") == "outage" and (since is None or e["at"] >= since))
+
     @Property("QVariantList", notify=changed)
     def clients(self):
         """Who is connected to the Starlink router next to the PC (M10)."""
         return plain(self._clients)
-
-    @Property(str, notify=changed)
-    def clientsReason(self):
-        return self._clients_reason
 
     def loss_warning(self) -> str:
         """The dish on the video's way is losing pings now (p7): the video's spares go up before the picture suffers.
@@ -706,9 +716,9 @@ class StarlinkRuntime(QObject):
     def _apply_clients(self, found):
         self._clients_busy = False
         if found is None:
-            self._clients, self._clients_reason = [], "Роутер Starlink біля ПК не відповідає"
+            self._clients = []
         else:
-            self._clients, self._clients_reason = list(found), ""
+            self._clients = list(found)
         self.changed.emit()
 
     # --- the dish on the drone ----------------------------------------------------------------------------------

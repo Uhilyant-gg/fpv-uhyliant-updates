@@ -382,6 +382,14 @@ ApplicationWindow {
     property bool linkWatchActive: connected
     // The ping to the well-known DNS servers by itself every 30 s on the flight screen (owner, 2026-12-05: «пінг до
     // відомих днс залиш»): the «Інтернет» link of «Зв’язок» shows it, no button.
+    // «Пульт» → «Вік команд пульта на дроні»: one second of the control link into its 15-minute history, always (the
+    // window shows the history it missed while closed). Reads two numbers; nothing blocks.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: typeof controllerActions !== "undefined" && controllerActions !== null && typeof cameraAgent !== "undefined" && cameraAgent !== null
+        onTriggered: controllerActions.noteLink(cameraAgent.link || ({}))
+    }
     Timer {
         objectName: "dnsPingTimer"
         interval: 30000

@@ -11,6 +11,7 @@ wanted zoom stayed at least DEADBAND away for HOLD_S, then half a step every STE
 """
 
 from __future__ import annotations
+from number_utils import clamp as _clamp
 
 TARGET_SHARE = 1.0 / 3.0  # the target takes this part of the window's width
 DEFAULT_SIZE = 40.0 / 320.0  # zone_tracker.PATCH / WORK_WIDTH: the tracked patch, when the target's size is unknown
@@ -21,10 +22,6 @@ DEADBAND = 1.0  # a wanted zoom closer than this to the shown one is no reason t
 HOLD_S = 1.5  # the wanted zoom must stay away this long before the window moves
 STEP_S = 0.6  # half a step at most this often
 FRESH_S = 0.6  # a new target: the first zoom goes at once, as soon as its size is measured (or after this)
-
-
-def _clamp(v, lo, hi):
-    return lo if v < lo else hi if v > hi else v
 
 
 def wanted_zoom(size: float, speed: float = 0.0) -> float:

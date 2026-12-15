@@ -38,6 +38,8 @@ from json_store import read_json, write_json_atomic
 
 
 POLL_MS = 50
+AGE_STEP_S = 5  # one chart point = this many seconds
+AGE_SPAN_S = 900  # 15 minutes
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 # A knob takes the zoom only once the pilot turns it (owner, 2.1.25: «при заході в політ камера зумиться автоматично на
@@ -246,6 +248,7 @@ class ControllerActions(QObject):
     actionRequested = Signal(str, int)  # a switch's action and its new position 0/1/2
     actionValue = Signal(str, float)  # a knob's action and its 0…1 value
     targetPosChanged = Signal()
+    ageChanged = Signal()  # the history of the commands' age at the drone grew by a point (every STEP_S seconds)
     targetStep = Signal(str)  # «Захват цілі»: "release" / "capture" / "zone" / "nozone" (target_steps), in order
 
     def __init__(self, source, path: Path, clock=None, poll_ms=POLL_MS, sticks=None):
@@ -278,6 +281,13 @@ class ControllerActions(QObject):
         self._message = ""
         self._fc = None  # channel → the controller's own use of it (fc_switches); None = its setup not known
         self._target_pos = None  # the capture switch's position now (0/1/2), None = not assigned / not read
+        self._age = collections.deque(
+            maxlen=AGE_SPAN_S
+        )  # (age of the commands at the drone ms | None, no link) per second
+        self._age_total = 0
+        self._age_state = ""
+        self._failsafes = 0  # how many times the drone went into its failsafe since the station started
+        self._armed = None  # the flight controller's ARM now (None: not known)
         self._offer = None  # «Призначити» found a switch another action has: {key, channel, low, high, other}
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -372,6 +382,11 @@ class ControllerActions(QObject):
     def noteFcTelemetry(self, telemetry):
         """The controller's telemetry: its ARM / mode switches (fc_switches) as it tells them. Kept while its data go
         stale (it is its setup); an action found on such a switch is taken off, said once."""
+        armed = (telemetry or {}).get("armed")
+        armed = armed if isinstance(armed, bool) else None
+        if armed != self._armed:
+            self._armed = armed
+            self.changed.emit()
         found = (telemetry or {}).get("fcSwitches")
         if not isinstance(found, list):
             return
@@ -522,6 +537,41 @@ class ControllerActions(QObject):
         self._frames.append(stamp)
         while self._frames and stamp - self._frames[0] > 2.0:
             self._frames.popleft()
+
+    @Property(str, notify=changed)
+    def armState(self):
+        """The flight controller's ARM now: "armed", "disarmed" or "" (not known)."""
+        return "" if self._armed is None else ("armed" if self._armed else "disarmed")
+
+    # -- the age of the commands at the drone, 15 minutes (the «Пульт» chart) ----------------------
+    @Slot("QVariantMap")
+    def noteLink(self, link):
+        """One second of the control link (cameraAgent.link, ageMs; its state «failsafe» counted): the open «Пульт» window
+        calls this from a 1 s timer. Cheap: a few numbers, the bucketing is lazy."""
+        link = dict(link or {})
+        age = link.get("ageMs")
+        up = bool(link.get("on")) and isinstance(age, (int, float))
+        self._age.append((float(age) if up else None, not up))
+        self._age_total += 1
+        state = str(link.get("state") or "")
+        if state == "failsafe" and self._age_state != "failsafe":
+            self._failsafes += 1
+        self._age_state = state
+        if self._age_total % AGE_STEP_S == 0:
+            self.ageChanged.emit()
+
+    @Property("QVariantMap", notify=ageChanged)
+    def ageHistory(self):
+        """{values, lost, step, span}: the commands' age at the drone in `step`-second points, newest last (like link_watch)."""
+        from link_watch import bucketed
+
+        samples = {"delay": [a for a, _lost in self._age], "lost": [lost for _a, lost in self._age], "loss": []}
+        out = bucketed(samples, AGE_STEP_S, self._age_total)
+        return {"values": out["delay"], "lost": out["lost"], "step": AGE_STEP_S, "span": AGE_SPAN_S}
+
+    @Property(int, notify=ageChanged)
+    def failsafeCount(self):
+        return self._failsafes
 
     @Slot("QVariantMap", result="QVariantMap")
     def statusLine(self, agent):

@@ -114,12 +114,12 @@ Item {
    id: settingsScroll
    Layout.fillWidth: true
    Layout.fillHeight: true
-   contentWidth: availableWidth
+   contentWidth: width - theme.scrollGutter
    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
    clip: true
    ColumnLayout {
     id: cards
-    width: settingsScroll.availableWidth - theme.scrollGutter
+    width: settingsScroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (#656)
     spacing: 12
 
     // 2. The verdict: one plain sentence, amber while something waits for data.

@@ -20,11 +20,11 @@ Read-only: it only reads the normalized telemetry (telemetry_fields), never send
 
 from __future__ import annotations
 
-import math
 import time
 from collections import deque
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
+from number_utils import finite_or_none as _num
 
 AVERAGE_S = 10.0  # the current is averaged over this many seconds
 SLOPE_S = 40.0  # the percent / voltage trend is drawn through this many seconds
@@ -87,16 +87,6 @@ def clock_text(seconds: float) -> str:
     """«4:05»; at most 99:59."""
     s = int(max(0, min(SHOW_MAX_S, round(seconds))))
     return f"{s // 60}:{s % 60:02d}"
-
-
-def _num(value):
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        n = float(value)
-    except (TypeError, ValueError):
-        return None
-    return n if math.isfinite(n) else None
 
 
 def _slope(points):
