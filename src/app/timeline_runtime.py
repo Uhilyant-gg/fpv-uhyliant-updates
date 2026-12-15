@@ -163,11 +163,6 @@ class TimelineRuntime(QObject):
         self._save_history()
         return True
 
-    @Slot()
-    def clearHistory(self):
-        self._history = []
-        self._save_history()
-
     @Slot(str, str)
     def observe(self, source, state):
         state_events = STATE_EVENTS.get(source)

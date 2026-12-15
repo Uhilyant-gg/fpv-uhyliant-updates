@@ -11,8 +11,6 @@ class CameraPresetTests(unittest.TestCase):
     def test_preset_requires_verified_hardware_identity(self):
         p = CameraPresets(Devices({"verified": True, "platform": "ssc30kq", "sensor": "imx335"}))
         self.assertTrue(p.selectForDevice("ssc30kq-imx335-fpv-v1", "cam"))
-        self.assertFalse(p.belongsToFirmware("ssc30kq-imx335-fpv-v1"))
-        self.assertFalse(p.affectsVideoProfile("ssc30kq-imx335-fpv-v1"))
         self.assertFalse(p.result["preset"]["settings"]["applyVideoProfile"])
 
     def test_unverified_matching_fields_are_rejected(self):

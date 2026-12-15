@@ -166,8 +166,6 @@ class TimelineRuntimeTests(unittest.TestCase):
             set(settings.value(TimelineRuntime.SETTINGS_KEY)[-1]),
             {"timestamp", "message"},
         )
-        restored.clearHistory()
-        self.assertEqual(restored.items, [])
 
     def test_history_is_pruned_to_retention_window_and_entry_limit(self):
         now = TimelineRuntime.RETENTION_SECONDS + 100

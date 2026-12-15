@@ -78,11 +78,6 @@ def problem_text(code: str) -> str:
     return PROBLEMS.get(code, '')
 
 
-def has_credentials(url) -> bool:
-    parts = _split(url)
-    return bool(parts is not None and (parts.username or parts.password))
-
-
 def masked(url) -> str:
     """The address with every secret hidden: login/password, an RTMP stream key, SRT options."""
     text = str(url or '').strip()
