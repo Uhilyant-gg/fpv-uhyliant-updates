@@ -229,6 +229,17 @@ ApplicationWindow {
         if (devicesModel.activeName !== "" && streamWorkspace.state.primaryId !== "")
             startSelected();
     }
+    // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
+    function startFlight(deviceId) {
+        if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
+            return;
+        setupScreen.stop();
+        w.connectDevice(deviceId);
+        if (connected) {
+            preflightCheck.start();
+            w.sayLowSpaceOnce();
+        }
+    }
     // The flight bar's side sheets belong to the flight: «Вийти» closes them (Тести 2.1.3: «Обладнання» stayed open on
     // the home screen).
     function closeFlightSheets() {
@@ -997,14 +1008,7 @@ ApplicationWindow {
             // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А); no window (owner,
             // 2026-12-08): a problem shows on the flight bar's «Обладнання» / «Зв’язок» with its reason.
             onConnectDevice: function (deviceId) {
-                if (groupServer.flights[deviceId] || updater.updateRequired || !canFly(deviceId))
-                    return;
-                setupScreen.stop();
-                w.connectDevice(deviceId);
-                if (connected) {
-                    preflightCheck.start();
-                    w.sayLowSpaceOnce();
-                }
+                w.startFlight(deviceId);
             }
         }
         Item {
@@ -1912,7 +1916,7 @@ ApplicationWindow {
     }
     // «Підсумок польоту» (owner, 2026-12-08, points 1, 2, 4, 6, 7; 2026-12-11: after EVERY flight): the coloured
     // verdict (green «✓ Політ без проблем» with no cause lines), one line per real cause, four numbers
-    // (flight_verdict.py). blackBox says «finished» only for a flight of ≥ SHORT_FLIGHT_S (flight_log.py).
+    // (flight_verdict.py). blackBox says «finished» at EVERY exit from the flight screen (owner 2026-12-12), also a short one.
     Connections {
         target: blackBox
         function onFinished() {
@@ -1921,6 +1925,9 @@ ApplicationWindow {
     }
     FlightSummaryPopup {
         id: flightSummaryPopup
+        onReconnect: function (deviceId) {
+            w.startFlight(deviceId);
+        }
     }
     HardwareSheet {
         id: hardwarePopup

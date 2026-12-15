@@ -7,6 +7,22 @@ Popup {
     objectName: "flightSummaryPopup"
     modal: true
     focus: true  // Esc closes it (owner 2.1.14)
+    // A click outside closes it, but not in its first second: the second click of a double click on «⏏ Вийти» (or a
+    // quick click on the home screen) closed it before the pilot saw it (owner 2026-12-12: «він має бути завжди»).
+    property bool settled: false
+    closePolicy: settled ? Popup.CloseOnEscape | Popup.CloseOnPressOutside : Popup.CloseOnEscape
+    onAboutToShow: {
+        settled = false;
+        settleTimer.restart();
+    }
+    Timer {
+        id: settleTimer
+        interval: 1000
+        onTriggered: flightSummaryPopup.settled = true
+    }
+    // «Підключитися знову» (owner 2026-12-15): back to the same camera's flight screen, as «▶ Політ» does.
+    signal reconnect(string deviceId)
+    readonly property bool shortVisit: blackBox.lastSummary.short === true
     anchors.centerIn: Overlay.overlay
     // As wide as its row of buttons (they went past the frame at 600), never wider than the window.
     width: Math.min(Math.max(600, implicitContentWidth + leftPadding + rightPadding), w.width - 40)
@@ -155,7 +171,8 @@ Popup {
             }
         }
         Text {
-            text: "Усі деталі польоту записано в польотні логи."
+            objectName: "flightSummaryNote"
+            text: flightSummaryPopup.shortVisit ? "Політ коротший за 20 с без арму: у польотні логи не записано." : "Усі деталі польоту записано в польотні логи."
             color: theme.textDim
             font.pixelSize: 12
             Layout.topMargin: 4
@@ -192,6 +209,32 @@ Popup {
             Item {
                 Layout.fillWidth: true
             }
+            Button {
+                objectName: "flightSummaryReconnect"
+                readonly property string cameraId: blackBox.lastSummary.cameraId || ""
+                visible: cameraId !== "" && devicesModel.homeItems.some(function (d) { return d.id === cameraId; })
+                text: "↻ Підключитися знову"
+                font.bold: true
+                onClicked: {
+                    flightSummaryPopup.close();
+                    flightSummaryPopup.reconnect(cameraId);
+                }
+                // Green (owner 2026-12-15), as «⚠ Втрачено» is red.
+                contentItem: Text {
+                    text: parent.text
+                    font: parent.font
+                    color: "white"
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                background: Rectangle {
+                    radius: 7
+                    color: parent.hovered ? Qt.darker(theme.ok, 1.2) : theme.ok
+                }
+                HoverHint {
+                    text: "Знову відкрити польотний екран цієї камери — те саме, що «▶ Політ» на головному екрані."
+                }
+            }
             // The full flight recorder (owner, 2026-12-08, «А»): the timeline and the recorded file.
             Button {
                 objectName: "flightSummaryChart"
@@ -204,6 +247,7 @@ Popup {
             }
             Button {
                 objectName: "flightSummaryOpen"
+                visible: !flightSummaryPopup.shortVisit
                 text: blackBox.lastHasChart ? "Показати файл" : "Відкрити папку польоту"
                 onClicked: blackBox.lastHasChart ? blackBox.showLastFile() : blackBox.openLastFlight()
                 HoverHint {
