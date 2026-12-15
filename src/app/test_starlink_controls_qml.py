@@ -1,0 +1,121 @@
+"""The Starlink window's buttons on screen, against fake dishes: the dish is named, a risky command asks first
+(«ДРОН У ПОВІТРІ!» while armed), «Скасувати» sends nothing, the answer is shown under the button."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys
+sys.path.insert(0, sys.argv[2])
+from PySide6.QtCore import QObject, Property, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickWindow
+
+app = QGuiApplication([])
+import test_starlink_control as tc
+
+drone = tc.FakeDevice({1004: (2004, tc.dish_status("drone-dish")), 1001: "close", 2010: ("grpc", 7, "Permission denied")})
+ground = tc.FakeDevice({1004: (2004, tc.dish_status("pc-dish")), 2010: (2010, tc.msg(1, tc.config()))})
+router = tc.FakeDevice({1004: (3004, tc.msg(1, b"\x12\x02v3"))})
+rt = tc.runtime(ground=ground, router=router, drone_dish=drone)
+rt.setMenuOpen(True)
+app.processEvents()
+
+
+class Telemetry(QObject):
+    changed = Signal()
+
+    @Property("QVariantMap", notify=changed)
+    def fields(self):
+        return {"connected": True, "health": "ok", "armed": True}
+
+
+tel = Telemetry()
+engine = QQmlEngine()
+engine.rootContext().setContextProperty("starlinkDish", rt)
+engine.rootContext().setContextProperty("telemetryRuntime", tel)
+engine.rootContext().setContextProperty("flightAlerts", None)
+# Hosted as in the station: a window with the station's palette (Main.qml).
+HOST = b'''
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ width: 640; height: 780; visible: true; color: theme.bg
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.highlight: theme.accent; palette.highlightedText: theme.onAccent
+ StarlinkControls { x: 12; y: 12; width: 610 }
+}
+'''
+component = QQmlComponent(engine)
+component.setData(HOST, QUrl.fromLocalFile(os.path.join(os.path.dirname(sys.argv[1]), "starlink-controls-host.qml")))
+window = component.create()
+assert window is not None, [e.toString() for e in component.errors()]
+item = window.findChild(QObject, "starlinkControls")
+for _ in range(5): app.processEvents()
+
+
+def find(name, root=None):
+    root = root or window.contentItem()  # the window's root: the overlay with the question too
+    for node in root.childItems():
+        if node.objectName() == name:
+            return node
+        found = find(name, node)
+        if found is not None:
+            return found
+    return None
+
+
+def visible(name):
+    node = find(name)
+    return node is not None and node.isVisible()
+
+
+assert item.isVisible()
+assert visible("starlinkTarget-drone") and visible("starlinkTarget-ground"), "two dishes: the pilot picks"
+assert find("starlinkTarget-drone").property("checked") is True
+assert find("starlinkActionNote-deferral").property("text").startswith("Антена не дає це змінити"), "learnt by itself"
+assert not find("starlinkActionSwitch-deferral").property("enabled")
+reboot = find("starlinkActionButton-reboot")
+reboot.clicked.emit()
+for _ in range(5): app.processEvents()
+confirm = item.findChild(QObject, "starlinkConfirm")
+assert confirm.property("visible") and confirm.property("title") == "Перезавантажити антену на дроні?"
+assert visible("starlinkConfirmArmed") and find("starlinkConfirmArmed").property("text") == "ДРОН У ПОВІТРІ!"
+assert "1–2 хв без зв’язку" in find("starlinkConfirmText").property("text")
+if os.environ.get("STARLINK_SHOT"):
+    window.grabWindow().save(os.environ["STARLINK_SHOT"])
+find("starlinkConfirmCancel").clicked.emit()
+for _ in range(5): app.processEvents()
+assert tc.EXPECTED["reboot"] not in drone.got, "«Скасувати» sends nothing"
+reboot.clicked.emit()
+for _ in range(5): app.processEvents()
+find("starlinkConfirmGo").clicked.emit()
+for _ in range(10): app.processEvents()
+assert tc.EXPECTED["reboot"] in drone.got and tc.EXPECTED["reboot"] not in ground.got
+assert find("starlinkActionNote-reboot").property("text").startswith("Команду надіслано")
+# The PC's dish: its router's buttons are there.
+find("starlinkTarget-ground").clicked.emit()
+for _ in range(10): app.processEvents()
+assert visible("starlinkAction-speed") and visible("starlinkAction-routerReboot")
+print("ok", flush=True)
+os._exit(0)
+"""
+
+
+def test_starlink_controls_on_screen():
+    here = Path(__file__).parent
+    env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen"))
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT, str(here / "StarlinkControls.qml"), str(here)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        cwd=here,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr

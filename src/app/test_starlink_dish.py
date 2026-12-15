@@ -90,6 +90,8 @@ def test_status_for_the_pilot():
         "snrPersistentlyLow": False,
         "gpsValid": None,
         "gpsSats": None,
+        "gpsInhibited": None,
+        "rfInhibited": False,
         "azimuthDeg": None,
         "elevationDeg": None,
         "ethSpeedMbps": None,
