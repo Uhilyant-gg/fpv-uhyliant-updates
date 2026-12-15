@@ -430,6 +430,7 @@ Item {
         }
         WindowButton {
          objectName: "starlinkMountAuto"
+         width: Math.min(implicitWidth, parent.width)
          text: "Визначати автоматично"
          enabled: root.mount.source === "manual"
          hint: "Станція знову визначає кут сама в рівному польоті."

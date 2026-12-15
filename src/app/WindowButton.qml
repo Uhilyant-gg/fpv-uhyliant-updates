@@ -20,6 +20,10 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
+        // A button narrower than its words (a narrow window, a wider font) wraps them instead of leaving the card.
+        width: Math.min(implicitWidth, Math.max(0, button.width - 20))
+        wrapMode: Text.WordWrap
+        horizontalAlignment: Text.AlignHCenter
         text: button.text
         color: button.primary ? "#ffffff" : (button.danger ? theme.winBadText : theme.winText)
         font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold
