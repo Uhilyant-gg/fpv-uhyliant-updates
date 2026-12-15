@@ -434,7 +434,7 @@ Item {
       color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Flow {
-      Layout.fillWidth: true
+      Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 100
       spacing: 14
       Repeater {
        model: [["#3d8bfd", "небо чисте"], ["#f2c037", "сигнал слабшає"], ["#ff5d5d", "щось закриває небо"], ["#0b1420", "антена туди ще не дивилася"]]
@@ -455,7 +455,7 @@ Item {
       color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Flow {
-      Layout.fillWidth: true
+      Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 100
       spacing: 8
       Text { text: "Задати вручну:"; color: theme.text; font.pixelSize: 14; height: mountSpin.height; verticalAlignment: Text.AlignVCenter }
       SpinBox {
