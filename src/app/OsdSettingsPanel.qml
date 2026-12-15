@@ -320,13 +320,13 @@ Item {
         }
        }
        Repeater {
-        model: groupBox.modelData.elements.filter(function(e) { return e.style === true })
+        model: groupBox.modelData.elements.filter(function(e) { return e.style === true || e.name === "compass" })
         delegate: Loader {
          required property var modelData
          Layout.fillWidth: true
          active: root.openEditors[modelData.name] === true
          visible: active
-         sourceComponent: modelData.name === "horizon" ? horizonEditor : reticleEditor
+         sourceComponent: modelData.name === "compass" ? compassEditor : (modelData.name === "horizon" ? horizonEditor : reticleEditor)
         }
        }
       }
@@ -703,7 +703,7 @@ Item {
    Text { text: tile.element.short || tile.element.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter }
    Button {
     objectName: "osd-style-" + tile.element.name
-    visible: tile.element.style === true
+    visible: tile.element.style === true || tile.element.name === "compass"
     implicitWidth: 34; implicitHeight: 34
     flat: true; text: "⚙"; font.pixelSize: 16
     onClicked: { var o = Object.assign({}, root.openEditors); o[tile.element.name] = !(o[tile.element.name] === true); root.openEditors = o }
@@ -713,6 +713,26 @@ Item {
  }
 
 
+ // What the compass strip shows: seven switches kept in the OSD preset (osd.marks.compassMarks).
+ Component {
+  id: compassEditor
+  Flow {
+   objectName: "osdCompassMarks"
+   spacing: 14
+   Repeater {
+    model: [{key: "cardinal", label: "Сторони світу (ПН, С, Пд, З)"}, {key: "degrees", label: "Цифри курсу"}, {key: "wind", label: "Вітер"},
+            {key: "home", label: "Дім"}, {key: "landing", label: "Зона посадки"}, {key: "marks", label: "Мітки з мапи"}, {key: "targets", label: "Цілі"}]
+    delegate: CheckBox {
+     required property var modelData
+     objectName: "osdCompassMark-" + modelData.key
+     text: modelData.label
+     font.pixelSize: 14
+     checked: ((station.osdMarks || {}).compassMarks || {})[modelData.key] !== false
+     onToggled: station.setOSDMark("compassMarks", modelData.key, checked)
+    }
+   }
+  }
+ }
  Component {
   id: reticleEditor
   MarkEditor {

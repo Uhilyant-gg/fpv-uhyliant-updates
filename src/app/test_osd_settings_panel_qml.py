@@ -224,6 +224,16 @@ panel.findChild(QObject, "osdPresetNameOk").clicked.emit()
 app.processEvents()
 assert presets.activeName == "Нічний" and panel.findChild(QObject, "osdPresetSelector").property("currentIndex") == 1
 # The look is chosen from pictures, not names (opened on the element's own row): one tile per kind, the chosen one marked.
+item(panel, "osd-style-compass").clicked.emit()
+app.processEvents()
+for kind in ("cardinal", "degrees", "wind", "home", "landing", "marks", "targets"):
+    assert item(panel, "osdCompassMark-" + kind).property("checked") is True, kind
+station.setOSDMark("compassMarks", "wind", False)
+app.processEvents()
+assert item(panel, "osdCompassMark-wind").property("checked") is False
+assert station.exportSettings()["osd"]["marks"]["compassMarks"]["wind"] is False
+assert not station.setOSDMark("compassMarks", "wind", "yes") and not station.setOSDMark("compassMarks", "x", True)
+station.setOSDMark("compassMarks", "wind", True)
 item(panel, "osd-style-reticle").clicked.emit()
 item(panel, "osd-style-horizon").clicked.emit()
 app.processEvents()

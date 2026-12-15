@@ -64,6 +64,8 @@ MARK_THICKNESS = ("thin", "normal", "thick")
 DEFAULT_MARKS = {
     "reticle": {"shape": "cross", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.9},
     "horizon": {"type": "wings", "color": "white", "size": "medium", "thickness": "normal", "opacity": 0.8, "tilt": 0},
+    # What the compass strip shows (all on until the pilot switches one off); read by OsdOverlay.compassShows.
+    "compassMarks": dict.fromkeys(("cardinal", "degrees", "wind", "home", "landing", "marks", "targets"), True),
 }
 _MARK_CHOICES = {
     "reticle": {"shape": RETICLE_SHAPES},
@@ -77,6 +79,10 @@ def default_marks() -> dict[str, dict[str, Any]]:
 
 def validate_mark(element: str, key: str, value: Any) -> Any:
     """One setting of the reticle or the horizon, or ValueError."""
+    if element == "compassMarks":
+        if key not in DEFAULT_MARKS[element] or not isinstance(value, bool):
+            raise ValueError("station-settings-invalid")
+        return value
     choices = {**_MARK_CHOICES.get(element, {}), "color": MARK_COLORS, "size": MARK_SIZES, "thickness": MARK_THICKNESS}
     if element not in DEFAULT_MARKS or key not in DEFAULT_MARKS[element]:
         raise ValueError("station-settings-invalid")
