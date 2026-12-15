@@ -233,7 +233,7 @@ def test_two_dishes_the_pilot_chooses_and_each_command_goes_to_that_one():
     c.run("skyMap")
     app.processEvents()
     assert EXPECTED["clear map"] in ground.got and EXPECTED["clear map"] not in drone.got
-    assert action(c, "skyMap")["result"] == "Мапу неба скинуто"
+    assert action(c, "skyMap")["result"] == "Антена прийняла скидання мапи неба"
 
 
 def test_reboot_question_says_one_to_two_minutes_and_failsafe_and_a_closed_connection_is_sent():

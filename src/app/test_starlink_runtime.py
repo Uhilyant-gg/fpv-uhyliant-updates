@@ -1,4 +1,5 @@
 import starlink_dish as sd
+import starlink_runtime as sd_runtime
 from starlink_runtime import StarlinkRuntime
 from test_starlink_dish import f32, msg, packed_bools, packed_floats, status_message, vint
 
@@ -211,6 +212,66 @@ def test_sky_map_is_asked_now_and_then_and_kept_when_the_dish_is_busy():
     Shell.fail = True
     rt.refreshSkyMap()
     assert rt.skyMap["rows"] == 2, "a failed read keeps the last map"
+
+
+def sky_answer(cells):
+    return msg(sd.DISH_GET_OBSTRUCTION_MAP, vint(1, 8) + vint(2, 8) + packed_floats(3, cells))
+
+
+def reset_rt():
+    """A runtime with a full old sky map (50 of 64 cells seen) and a clock the test moves."""
+    rt = make()
+    clock = [1000.0]
+    rt._clock = lambda: clock[0]
+    old = [0.9] * 50 + [-1.0] * 14
+    Shell.answers[sd.GET_OBSTRUCTION_MAP] = sky_answer(old)
+    rt.poll()
+    assert rt.skyMap["snr"].count(0.9) == 50
+    return rt, clock, old
+
+
+def test_sky_map_reset_drops_the_old_map_at_once_and_draws_only_fresh_reads():
+    rt, clock, old = reset_rt()
+    asked = Shell.asks
+    rt.skyMapReset()
+    assert Shell.asks > asked, "the dish is read again at once"
+    assert rt.skyMap == {}, "the old map is not drawn: the dish still sends it, so nothing"
+    assert rt.skyReset["state"] == "waiting" and "заповнює мапу заново" in rt.skyReset["text"]
+    # The dish refills gradually: read every 5 s for a while, a fresh (nearly empty) map is drawn.
+    Shell.answers[sd.GET_OBSTRUCTION_MAP] = sky_answer([0.9] * 3 + [-1.0] * 61)
+    clock[0] += 5
+    rt.poll()
+    assert rt.skyMap["snr"].count(0.9) == 3, "only the fresh data"
+    clock[0] += 5
+    Shell.answers[sd.GET_OBSTRUCTION_MAP] = sky_answer([0.9] * 6 + [-1.0] * 58)
+    rt.poll()
+    assert rt.skyMap["snr"].count(0.9) == 6, "read again after 5 s, not 30"
+    clock[0] += sd_runtime.SKY_REFILL_FOR_S
+    rt.poll()
+    assert rt.skyReset == {}, "a fresh map came: nothing to tell any more"
+
+
+def test_sky_map_reset_says_so_when_the_dish_still_sends_the_old_map():
+    rt, clock, old = reset_rt()
+    rt.skyMapReset()
+    for _ in range(8):
+        clock[0] += 5
+        rt.poll()
+        assert rt.skyMap == {}, "the old map is never drawn after a reset"
+    clock[0] += 5
+    rt.poll()
+    assert rt.skyReset["state"] == "stale" and "стару мапу" in rt.skyReset["text"]
+    assert "скинуто" not in rt.skyReset["text"].replace("не підтвердилось", "")
+
+
+def test_sky_map_reset_when_the_dish_does_not_answer_is_told_too():
+    rt, clock, old = reset_rt()
+    Shell.fail = True
+    rt.skyMapReset()
+    clock[0] += sd_runtime.SKY_REFILL_FOR_S + 1
+    rt.refreshSkyMap()
+    rt.poll()
+    assert rt.skyMap == {} and rt.skyReset["state"] == "failed"
 
 
 class Router:

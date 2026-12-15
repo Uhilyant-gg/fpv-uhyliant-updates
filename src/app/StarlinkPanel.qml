@@ -383,7 +383,8 @@ Item {
    objectName: "starlinkSkyMap"
    readonly property var sky: starlinkDish.skyMap || ({})
    property bool open: false
-   visible: starlinkDish.available && (sky.rows || 0) > 0
+   readonly property var reset: starlinkDish.skyReset || ({})
+   visible: starlinkDish.available && ((sky.rows || 0) > 0 || (reset.state || "") !== "")
    Layout.fillWidth: true
    implicitHeight: skyCol.implicitHeight + 20
    radius: theme.radius
@@ -490,6 +491,14 @@ Item {
       ctx.textAlign = "right"; ctx.fillText("ліво", cx - r - 3, cy + 4)
      }
     }
+     // After «Скинути»: the old map is gone at once; the dish refills it, or is told to still send the old one.
+     Text {
+      objectName: "starlinkSkyResetText"
+      visible: (skyMap.reset.state || "") !== ""
+      text: skyMap.reset.text || ""
+      color: skyMap.reset.state === "waiting" ? theme.text : theme.warn
+      font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
      Text {
       text: "Центр — небо над дроном, край — горизонт. Антена заповнює мапу сама."
       color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
