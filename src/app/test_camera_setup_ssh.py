@@ -160,3 +160,45 @@ def test_real_ssh_pool_keeps_one_session_for_frequent_reads(camera, tmp_path):
     finally:
         pool.close_all()
     assert camera["logins"] == 1, "frequent reads use one SSH login"
+
+
+def test_a_saved_camera_found_elsewhere_must_show_its_pinned_key(camera, tmp_path, monkeypatch):
+    """Audit 2026-12-15, B2: a camera record pointed at someone else's SSH never gets the station's password there."""
+    pins = cs.HostPins(tmp_path / "pins.json", lambda host: "dev-1" if host == "127.0.0.1" else "")
+    monkeypatch.setattr(cs, "HOST_PINS", pins)
+    known = tmp_path / "known"
+    first = cs.configure_push("127.0.0.1", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell_for(camera, known))
+    assert first["state"] == "configured" and pins.pinned("127.0.0.1").startswith("ssh-rsa ")
+    impostor = {"password": "12345", "config": {"server": ""}, "commands": []}
+    other = serve(impostor, paramiko.RSAKey.generate(2048))
+    impostor["port"] = other.getsockname()[1]
+    try:  # a new address (port) for the same saved camera, nothing remembered for it yet: TOFU would take it
+        result = cs.configure_push("127.0.0.1", "93.170.12.5", 5600, cs.DEFAULT_CREDENTIALS, shell_for(impostor, known))
+    finally:
+        other.close()
+    assert result["state"] == "unsafe" and impostor.get("logins", 0) == 0, "no password went to it"
+    assert cs.HostPins(tmp_path / "pins.json", lambda h: "dev-1").pinned("x") == pins.pinned("127.0.0.1"), "kept"
+    pins.forget("127.0.0.1")
+    assert pins.pinned("127.0.0.1") == "", "a camera this station reflashed may show its new key"
+
+
+def test_a_pinned_camera_at_a_new_address_with_its_own_key_is_taken(tmp_path, monkeypatch):
+    key = paramiko.RSAKey.generate(2048)
+    one = {"password": "12345", "config": {"server": ""}, "commands": []}
+    two = {"password": "12345", "config": {"server": ""}, "commands": []}
+    a, b = serve(one, key), serve(two, key)
+    one["port"], two["port"] = a.getsockname()[1], b.getsockname()[1]
+    monkeypatch.setattr(cs, "HOST_PINS", cs.HostPins(tmp_path / "pins.json", lambda host: "dev-1"))
+    known = tmp_path / "known"
+    try:
+        assert (
+            cs.configure_push("127.0.0.1", "1.2.3.4", 5600, cs.DEFAULT_CREDENTIALS, shell_for(one, known))["state"]
+            == "configured"
+        )
+        assert (
+            cs.configure_push("127.0.0.1", "1.2.3.4", 5600, cs.DEFAULT_CREDENTIALS, shell_for(two, known))["state"]
+            == "configured"
+        )
+    finally:
+        a.close()
+        b.close()

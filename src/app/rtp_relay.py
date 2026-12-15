@@ -635,6 +635,48 @@ class _PacedSender:
         self._thread.join(timeout=1)
 
 
+def plain_ip(address) -> str:
+    """An IPv4 sender seen on the dual-stack socket as «::ffff:a.b.c.d» is a.b.c.d."""
+    address = str(address or "")
+    return address[7:] if address.startswith("::ffff:") else address
+
+
+class SenderLock:
+    """Only the camera's video is played (audit 2026-12-15, B3): the port is open to the LAN, Starlink and the group's
+    tunnel, and anyone could send a fake or frozen picture into it.
+
+    The first sender of RTP video is the camera; another address is taken only when it is one of the camera's own
+    addresses (``expected``), when it carries the camera's own stream (same source id: the camera moved from the tunnel
+    to the LAN or back, owner's «fast return»), or when the camera has been silent SWITCH_S (it restarted or changed
+    network). Spares and sound from another address never take the lock."""
+
+    SWITCH_S = 0.3
+
+    def __init__(self, expected=()):
+        self.expected = {plain_ip(a) for a in expected if a}
+        self.ip = None
+        self.ssrc = None
+        self.at = 0.0
+        self.refused = 0
+
+    def accept(self, ip, data, now) -> bool:
+        ip = plain_ip(ip)
+        rtp = None if data[:2] == video_fec.MAGIC else parse_rtp(data)
+        video = rtp is not None and not is_audio(data)
+        if ip == self.ip or self.ip is None or now - self.at >= self.SWITCH_S or ip in self.expected:
+            ok = True
+        else:
+            ok = video and rtp[2] == self.ssrc
+        if not ok:
+            self.refused += 1
+            return False
+        if video:
+            self.ip, self.ssrc, self.at = ip, rtp[2], now
+        elif ip == self.ip:
+            self.at = now
+        return True
+
+
 class RtpRelay:
     """Listens on the camera's push port and forwards every packet to the player."""
 
@@ -662,6 +704,7 @@ class RtpRelay:
         self._sock = None
         self._out = None
         self._thread = None
+        self.senders = SenderLock()  # the camera's own addresses: connections_runtime sets senders.expected
 
     def _sender(self):
         """The socket the video goes on to the player from, bound now, never on the player's own ports.
@@ -764,6 +807,8 @@ class RtpRelay:
                 try:
                     sock.settimeout(None if deadline is None else max(0.001, deadline - self._clock()))
                     data, sender = sock.recvfrom(65536)
+                    if data[:5] != b"UHUDP" and not self.senders.accept(sender[0], data, self._clock()):
+                        continue  # not the camera (audit B3): never played, never counted
                     if sender[0] != last_sender:
                         if last_sender is not None:
                             with self._lock:

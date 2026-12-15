@@ -882,3 +882,48 @@ def test_a_held_picture_without_packets_is_no_pause_but_a_lost_link():
     assert relay.paused()[0], "packets come and the picture waits for a full frame: a pause"
     now[0] += rtp_relay.PAUSE_NEEDS_PACKETS_S + 0.5
     assert relay.paused() == (False, False), "the packets stopped: a lost link again"
+
+
+# --- audit 2026-12-15, B3: only the camera's video is played -------------------------------------------------------
+def test_the_sender_lock_keeps_the_camera_and_follows_its_real_moves():
+    from rtp_relay import SenderLock
+
+    lock = SenderLock(expected=["10.47.1.5"])
+    cam = packet(1, ssrc=0xAAAA)
+    assert lock.accept("::ffff:192.168.1.10", cam, 0.0), "the first video sender is the camera"
+    assert not lock.accept("192.168.1.66", packet(2, ssrc=0xBBBB), 0.1), "a stranger's picture is dropped"
+    assert not lock.accept("192.168.1.66", b"\x80\x62" + bytes(30), 0.1), "a stranger's sound too"
+    assert lock.accept("192.168.1.10", packet(3, ssrc=0xAAAA), 0.15)
+    assert lock.accept("100.64.0.9", packet(4, ssrc=0xAAAA), 0.2), "the camera's own stream on a new path"
+    assert not lock.accept("192.168.1.10", packet(5, ssrc=0xCCCC), 0.25), "the old path is not the camera now"
+    assert lock.accept("10.47.1.5", packet(6, ssrc=0xDDDD), 0.3), "the camera's own tunnel address always"
+    assert lock.accept("192.168.1.66", packet(7, ssrc=0xEEEE), 0.3 + SenderLock.SWITCH_S), "after silence: restarted"
+    assert lock.refused == 3
+
+
+def test_the_relay_never_plays_a_second_sender():
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(1)
+    relay = RtpRelay(listen, forward, smoothing=False)
+    relay.senders.SWITCH_S = 60  # the camera never falls silent in this test
+    assert relay.start()
+    camera, rogue = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rogue.bind(("127.0.0.2", 0))
+    try:
+        for seq in range(10):
+            camera.sendto(packet(seq, seq * 3000), ("127.0.0.1", listen))
+            rogue.sendto(packet(500 + seq, seq * 3000, ssrc=0x9999), ("127.0.0.1", listen))
+            time.sleep(0.005)
+        got = []
+        try:
+            while True:
+                got.append(parse_rtp(player.recv(2048))[2])
+        except TimeoutError:
+            pass
+        assert got and set(got) == {0x1234}, "only the camera's packets reach the player"
+    finally:
+        relay.stop()
+        for s in (player, camera, rogue):
+            s.close()

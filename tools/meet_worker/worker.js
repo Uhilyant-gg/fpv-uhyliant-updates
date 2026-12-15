@@ -7,23 +7,32 @@
 //   An id is 32 hex chars (the writers use sha256 of their WireGuard public key: not guessable from outside).
 // GET /v1/where/<id>   → {"rec": {...}, "ip": "<writer's public IP>", "at": <unix s>, "you": "<caller's IP>"}  or 404
 // GET /v1/ip           → {"ip": "<caller's public IP>"}
+// DELETE /v1/where/<id> Authorization: Bearer <MEET_ADMIN secret>  → the id is free again (the owner's escape when a
+//   hub lost its token; audit 2026-12-15, B10).
 // POST /v1/turn/<id>   Authorization: Bearer <token of that id>  → {"iceServers": {urls, username, credential}}
 //   Short-lived (10 min) credentials of Cloudflare's TURN service, only for a hub that owns its record: the station
 //   checks FROM OUTSIDE that its WireGuard port is open (a TURN relay sends one WireGuard handshake to the hub's
 //   public address; owner, 2026-12-10). Needs the worker secrets TURN_KEY_ID and TURN_KEY_API_TOKEN (README_UA.md);
 //   without them 501 {"error": "no turn"} and the station says «не перевірено ззовні».
-//   Body {"ttl": s} (60…86400, default 600): the station's relay for flights when both ends are behind CGNAT
+//   Body {"ttl": s} (60…43200, default 600): the station's relay for flights when both ends are behind CGNAT
 //   (src/app/turn_relay.py, owner 2026-12-11) asks for 12 h, so its relay address stays the same for a flying day.
+//   Only the owner's hubs (audit 2026-12-15, B5): the worker secret TURN_HUBS lists their ids (comma-separated,
+//   tools/meet_hub_id.py prints this PC's); any other id gets 501 like a worker without a key, so nobody else relays
+//   on the owner's bill. At most TURN_PER_HOUR answers per hub id and per caller address an hour.
 //
 // Storage (owner, 2026-12-08: video back in under 10 s after the PC changed network): one Durable Object per id,
 // SQLite-backed (the kind the free plan has). A new record is seen by the next read wherever it comes from; Workers
 // KV (before) showed it in other places only after up to ~60 s. An unchanged record is not written again (the same
-// answer, «written: false»), so a writer may send it as often as it likes. Records live TTL_S since their last write.
+// answer, «written: false»), so a writer may send it as often as it likes. Records live TTL_S since their last write;
+// the id stays its first writer's for good (audit 2026-12-15, B10: an id is public — a hub's is in every invitation
+// code — and anyone could take a hub's id first while its record had lapsed and lock the hub out of it).
 // Nothing here is secret: WireGuard itself proves who is on the other end.
 
 import { DurableObject } from "cloudflare:workers";
 
 const TTL_S = 7 * 24 * 3600;
+const MAX_TTL = 43200; // TURN credentials live at most 12 h (the station's relay asks for exactly that)
+const TURN_PER_HOUR = 30;
 const MAX_BODY = 2048;
 const ID = /^[0-9a-f]{32}$/;
 
@@ -39,12 +48,17 @@ async function sha256hex(text) {
 }
 
 // One id's record: {th, rec, ip, at}. Requests to one object run one at a time, so a read after a write sees it.
+// A lapsed record keeps only its writer's token hash ({th}): the id is never free for someone else.
 export class Where extends DurableObject {
+  async raw() {
+    return (await this.ctx.storage.get("w")) || null;
+  }
+
   async read() {
-    const stored = await this.ctx.storage.get("w");
-    if (!stored) return null;
+    const stored = await this.raw();
+    if (!stored || !stored.rec) return null;
     if (Math.floor(Date.now() / 1000) - stored.at > TTL_S) {
-      await this.ctx.storage.deleteAll();
+      await this.ctx.storage.put("w", { th: stored.th, rec: null, ip: "", at: stored.at });
       return null;
     }
     return stored;
@@ -55,24 +69,39 @@ export class Where extends DurableObject {
   }
 
   async owns(th) {
-    const stored = await this.read();
-    return Boolean(stored && stored.th === th);
+    const stored = await this.raw();
+    return Boolean(stored && stored.rec && stored.th === th);
   }
 
   async put(th, rec, ip) {
     const now = Math.floor(Date.now() / 1000);
-    const stored = await this.read();
+    const stored = await this.raw();
     if (stored && stored.th !== th) return { status: 403, body: { error: "taken" } };
-    const same = stored && stored.ip === ip && JSON.stringify(stored.rec) === JSON.stringify(rec);
+    const fresh = await this.read();
+    const same = fresh && fresh.ip === ip && JSON.stringify(fresh.rec) === JSON.stringify(rec);
     // An unchanged record keeps its time only once a day (it lives TTL_S since then): nearly nothing is written.
-    if (same && now - stored.at < 24 * 3600) return { status: 200, body: { ok: true, ip, written: false } };
+    if (same && now - fresh.at < 24 * 3600) return { status: 200, body: { ok: true, ip, written: false } };
     await this.ctx.storage.put("w", { th, rec, ip, at: now });
     await this.ctx.storage.setAlarm(Date.now() + (TTL_S + 60) * 1000);
     return { status: 200, body: { ok: true, ip, written: true } };
   }
 
+  async forget() {
+    await this.ctx.storage.deleteAll();
+  }
+
+  // At most `limit` hits an hour on this object (the TURN answers of one hub id, or of one caller address).
+  async hit(limit) {
+    const now = Date.now();
+    const recent = ((await this.ctx.storage.get("hits")) || []).filter((t) => now - t < 3600 * 1000);
+    if (recent.length >= limit) return false;
+    recent.push(now);
+    await this.ctx.storage.put("hits", recent);
+    return true;
+  }
+
   async alarm() {
-    await this.read(); // gone after TTL_S without a write
+    await this.read(); // the record goes after TTL_S without a write; its writer keeps the id
   }
 }
 
@@ -81,18 +110,31 @@ function bearer(request) {
   return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
 }
 
-async function turnCredentials(request, env, id) {
+function allowedHubs(env) {
+  return new Set(
+    String(env.TURN_HUBS || "")
+      .split(/[\s,]+/)
+      .map((v) => v.trim().toLowerCase())
+      .filter((v) => ID.test(v)),
+  );
+}
+
+async function turnCredentials(request, env, id, ip) {
   if (request.method !== "POST") return json({ error: "method" }, 405);
   if (!ID.test(id)) return json({ error: "not found" }, 404);
   const token = bearer(request);
   if (token.length < 20 || token.length > 200) return json({ error: "token" }, 401);
   const where = env.WHERE.get(env.WHERE.idFromName(id));
   if (!(await where.owns(await sha256hex(token)))) return json({ error: "taken" }, 403);
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "no turn" }, 501);
+  // Not the owner's hub = no key here (the station says «ключ TURN не поставлено», never relays on his bill).
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN || !allowedHubs(env).has(id)) return json({ error: "no turn" }, 501);
+  if (!(await where.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
+  const caller = env.WHERE.get(env.WHERE.idFromName("turn-ip:" + ip));
+  if (!(await caller.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
   let ttl = 600;
   try {
     const asked = JSON.parse((await request.text()) || "{}");
-    if (asked && Number.isInteger(asked.ttl)) ttl = Math.min(86400, Math.max(60, asked.ttl));
+    if (asked && Number.isInteger(asked.ttl)) ttl = Math.min(MAX_TTL, Math.max(60, asked.ttl));
   } catch {
     // no body or not JSON: the default
   }
@@ -118,7 +160,7 @@ export default {
     const ip = request.headers.get("cf-connecting-ip") || "";
     if (url.pathname === "/v1/ip") return json({ ip });
     const turn = url.pathname.match(/^\/v1\/turn\/([^/]+)$/);
-    if (turn) return turnCredentials(request, env, turn[1]);
+    if (turn) return turnCredentials(request, env, turn[1], ip);
     const match = url.pathname.match(/^\/v1\/where\/([^/]+)$/);
     if (!match || !ID.test(match[1])) return json({ error: "not found" }, 404);
     const where = env.WHERE.get(env.WHERE.idFromName(match[1]));
@@ -143,6 +185,14 @@ export default {
       if (rec === null || typeof rec !== "object" || Array.isArray(rec)) return json({ error: "json" }, 400);
       const answer = await where.put(await sha256hex(token), rec, ip);
       return json(answer.body, answer.status);
+    }
+
+    if (request.method === "DELETE") {
+      const admin = String(env.MEET_ADMIN || "");
+      const token = bearer(request);
+      if (admin.length < 20 || (await sha256hex(token)) !== (await sha256hex(admin))) return json({ error: "token" }, 403);
+      await where.forget();
+      return json({ ok: true });
     }
 
     return json({ error: "method" }, 405);

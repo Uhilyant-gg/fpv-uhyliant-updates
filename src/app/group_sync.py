@@ -20,6 +20,27 @@ def fingerprint(record):
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
+ADDRESS_KEYS = ('host', 'port', 'connection', 'streams')
+ADDRESS_IDENTITY = ('mac', 'macs')
+
+
+def own_address(record, own):
+    """The server's record of this station's own camera with this station's address, streams and LAN identity."""
+    out = dict(record)
+    for key in ADDRESS_KEYS:
+        if key in own:
+            out[key] = own[key]
+    identity = dict(record.get('identity') or {}) if isinstance(record.get('identity'), dict) else {}
+    mine = own.get('identity') if isinstance(own.get('identity'), dict) else {}
+    for key in ADDRESS_IDENTITY:
+        if key in mine:
+            identity[key] = mine[key]
+        else:
+            identity.pop(key, None)
+    out['identity'] = identity
+    return out
+
+
 class GroupSync:
     def __init__(self, devices, links_for, apply_links, clock=time.time):
         self.devices = devices
@@ -46,13 +67,19 @@ class GroupSync:
     def sent(self, record):
         self.agreed[record['id']] = fingerprint(record)
 
-    def apply(self, remote):
-        """Store the server's cameras here; returns the IDs that changed."""
-        local = {r['id']: fingerprint(r) for r in self.local_records()}
+    def apply(self, remote, me=''):
+        """Store the server's cameras here; returns the IDs that changed. A camera this station added (``me`` = this
+        station's node) keeps its own address, streams and LAN identity whatever the server says (audit B2): the
+        server takes them only from this station anyway, and this station's next change wins there."""
+        mine_now = {r['id']: r for r in self.local_records()}
+        local = {i: fingerprint(r) for i, r in mine_now.items()}
         changed = []
         for record in remote:
             if not isinstance(record, dict) or not record.get('id'):
                 continue
+            own = mine_now.get(record['id'])
+            if me and own is not None and record.get('addedNode') == me:
+                record = own_address(record, own)
             fp = fingerprint(record)
             if local.get(record['id']) == fp:
                 self.agreed[record['id']] = fp

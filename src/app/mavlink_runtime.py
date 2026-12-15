@@ -11,9 +11,12 @@ from pymavlink import mavutil
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 from fc_switches import ardupilot_switches, is_switch_param  # noqa: E402
 
-DEFAULT_ENDPOINT = "udpin:0.0.0.0:14550"
+# This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
+# listening on every interface let anyone on the LAN / Starlink side feed the OSD fake telemetry.
+DEFAULT_ENDPOINT = "udpin:127.0.0.1:14550"
+OLD_DEFAULTS = ("udpin:0.0.0.0:14550",)  # a setting saved by an older build is moved to this PC only
 HEARTBEAT_TIMEOUT = 3.0
-PRESETS = {"UDP Listen": "udpin:0.0.0.0:14550", "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
+PRESETS = {"UDP Listen": DEFAULT_ENDPOINT, "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
 STALE_AFTER = {
     "heartbeat": 3.0,
     "battery": 5.0,
@@ -428,6 +431,9 @@ class MavlinkRuntime(QObject):
         super().__init__()
         settings = app_paths.settings()
         self._endpoint = str(settings.value("mavlink/endpoint", DEFAULT_ENDPOINT))
+        if self._endpoint in OLD_DEFAULTS:
+            self._endpoint = DEFAULT_ENDPOINT
+            settings.setValue("mavlink/endpoint", self._endpoint)
         self._baud = int(settings.value("mavlink/baud", 115200))
         self._enabled = str(settings.value("mavlink/enabled", "true")).lower() not in ("0", "false")
         self._target_system = int(settings.value("mavlink/system", 0))

@@ -149,6 +149,8 @@ def build(rt):
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
+    # Each saved camera's SSH key, whatever address it is found at (audit 2026-12-15, B2).
+    camera_setup.HOST_PINS = camera_setup.HostPins(ACCOUNT_DATA / 'camera_host_pins.json', camera_passwords.device_for)
 
     def own_camera_password(password):
         # The owner's own camera password becomes the group's too when this station runs the group's server.

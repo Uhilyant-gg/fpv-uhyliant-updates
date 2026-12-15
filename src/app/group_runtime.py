@@ -754,7 +754,7 @@ class GroupRuntime(QObject):
                 restart = files[scope].incoming(blob) or restart
         cameras = result.get('cameras')
         if cameras is not None:
-            self._sync.apply(cameras)
+            self._sync.apply(cameras, me=self._my_node)
             me = self._my_node
             self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
         if result.get('refused'):
