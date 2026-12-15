@@ -231,7 +231,7 @@ def test_a_window_the_camera_cannot_draw_is_said_in_the_menu():
 def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
     """Owner 2026-12-10: the zone shows ONLY a target. A left click picks it; the «Зона» tile is the switch."""
     tracker = Tracker()
-    zone, agent, _ = make(Agent(enabled=False, active=False), tracker=tracker)
+    zone, agent, clock = make(Agent(enabled=False, active=False), tracker=tracker)
     zone.refresh()
     told = []
     zone.trackingChanged.connect(lambda: told.append(zone.wants_tracking()))
@@ -242,6 +242,7 @@ def test_a_right_click_picks_the_target_and_only_then_is_there_a_window():
     zone.aim(1.5, -1)
     assert zone.aim_point() == (1.0, 0.0) and tracker.aimed[-1] == (1.0, 0.0), "followed: the tracker goes there"
     zone.clearTarget()
+    zone._close_window()  # the off timer: the camera's window goes after RELEASE_HOLD_S
     assert not zone.hasTarget and told == [True, False] and agent.calls[-1] == "/api/v1/zone?off=1"
     assert tracker.shown is None, "no corner marks without a target"
 
@@ -299,6 +300,7 @@ def test_a_target_out_of_the_frame_is_released_after_two_seconds(qapp):
     assert zone.outside
     clock.t += camera_zone.OUT_S + 0.01
     zone._check_lost()
+    zone._close_window()  # the off timer
     assert not zone.hasTarget and not zone.searching and agent.calls[-1] == "/api/v1/zone?off=1"
 
 
@@ -313,6 +315,7 @@ def test_a_click_on_the_held_target_releases_it_and_elsewhere_captures_anew(qapp
     assert zone.hasTarget and zone.aim_point() == (0.7, 0.2) and tracker.aimed[-1] == (0.7, 0.2)
     tracker.move(0.71, 0.21)
     zone.aim(0.71 + 0.005, 0.21)  # on it (the box is tiny: a little beside it counts)
+    zone._close_window()  # the off timer: the camera's window goes after RELEASE_HOLD_S
     assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
     zone.aim(0.71, 0.21)  # released: the same place captures again
     assert zone.hasTarget
@@ -412,13 +415,14 @@ def test_a_click_on_plain_ground_closes_at_once(qapp):
 
 def test_esc_or_a_click_on_the_window_release_a_searched_target_at_once(qapp):
     tracker = Tracker()
-    zone, agent, _ = make(tracker=tracker)
+    zone, agent, clock = make(tracker=tracker)
     zone.refresh()
     zone.aim(0.5, 0.5)
     tracker.lost = True
     tracker.move(0.5, 0.5)
     assert zone.searching
     zone.clearTarget()
+    zone._close_window()  # the off timer: the camera's window goes after RELEASE_HOLD_S
     assert not zone.hasTarget and not zone.searching and agent.calls[-1] == "/api/v1/zone?off=1"
 
 
@@ -571,6 +575,7 @@ def test_an_agent_that_takes_type_6_gets_the_target_every_frame(qapp):
     lead = round((0.56 + 0.06 * camera_zone.LEAD_S) * 10000)
     assert abs(vx - 600) <= 2 and abs(x - lead) <= 2 and y == 5000, agent.datagrams[-1]
     zone.clearTarget()
+    zone._close_window()  # the off timer: the camera's window goes after RELEASE_HOLD_S
     assert agent.datagrams[-1] == "off" and agent.calls[-1] == "/api/v1/zone?off=1", "forgotten both ways"
 
 
@@ -648,6 +653,7 @@ def test_the_camera_tracks_the_target_itself(qapp):
     agent.cameraTarget.emit(camera_line(3, 0.99, 0.6))
     clock.t += 2.1
     agent.cameraTarget.emit(camera_line(0, 0.0, 0.0))
+    zone._close_window()  # the off timer
     assert not zone.hasTarget and agent.sent[-1] == ("off",), "out 2 s: released here as on the camera"
 
 
@@ -834,3 +840,37 @@ def test_fast_wheel_steps_are_never_lost(qapp):
         "/api/v1/zone?zoom=45",
         "/api/v1/zone?zoom=55",
     ]
+
+
+def test_the_capture_switch_flicked_fast_never_rebuilds_the_cameras_window_quickly(qapp):
+    """The owner's drone, 2.1.25 (2026-12-15): the capture switch flicked middle ↔ up opened and took down the camera's
+    window (hardware: VPE port 1 + an overlay) 8 times in 20 s and the camera froze whole (watchdog restart). A release
+    within WINDOW_MIN_S of the opening waits; a capture meanwhile only moves the window; after a close the window comes
+    back no sooner than REOPEN_S."""
+    tracker = Tracker()
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.setAutoZoom(False)
+    zone.aim(0.5, 0.5)  # middle: capture → the window opens
+    assert targets(agent) == ["/api/v1/zone?x=5000&y=5000&vx=0&vy=0"]
+    opened = len(agent.calls)
+    for _ in range(10):  # up, middle, up, middle… every half second, 10 s
+        clock.t += 0.5
+        zone.clearTarget()
+        assert "/api/v1/zone?off=1" not in agent.calls[opened:], "released within WINDOW_MIN_S: the window still stands"
+        assert zone._off_timer.isActive() and not zone.hasTarget
+        clock.t += 0.5
+        zone.aim(0.4, 0.6)
+        assert zone.hasTarget and not zone._off_timer.isActive(), "captured again: the window only moves"
+    zone.clearTarget()
+    assert zone._off_timer.isActive() and zone._off_timer.interval() == int(camera_zone.RELEASE_HOLD_S * 1000) + 1
+    clock.t += camera_zone.RELEASE_HOLD_S
+    zone._close_window()  # the timer: up for RELEASE_HOLD_S, now the window goes
+    assert agent.calls[-1] == "/api/v1/zone?off=1"
+    sent = len(targets(agent))
+    clock.t += 0.5
+    zone.aim(0.3, 0.3)  # captured 0.5 s after the close: the window is not made again yet
+    assert len(targets(agent)) == sent and zone._send_timer.isActive() and zone.hasTarget
+    clock.t += camera_zone.REOPEN_S
+    zone._send_target()  # the timer
+    assert targets(agent)[-1] == "/api/v1/zone?x=3000&y=3000&vx=0&vy=0", "REOPEN_S after the close: the window comes"
