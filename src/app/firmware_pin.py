@@ -13,6 +13,10 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v0.2.23 (2026-12-15): the image carries the station's own agent byte for byte (AGENT_COMMIT 8438899, CI checks it),
+    # uhwbwatch restarts Waybeam when it lives but its encoder gives 0 frames for 8 s, the camera's black box keeps its
+    # numbers (temperature, load, frames, bitrate) on flash across a watchdog reset, time from power to the first frame
+    # (fw#48).
     # v0.2.22 (2026-12-11): uhwg finds the PC faster after either end changed network (lost in 2 s, the rendezvous
     # every second, the hub's IPv6 first, its record sent over IPv4), uhguard 15 min again (v0.2.21, fw#46), and the
     # hub's Cloudflare TURN relay as the last address when both ends are behind carrier NAT (fw#47).
@@ -61,12 +65,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v0.2.22",
-        "version": "0.2.22-b8f32b7",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.22/"
+        "build": "v0.2.23",
+        "version": "0.2.23-2fdb0b0",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v0.2.23/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "5c4ff87231f27d6c272000d2a1ccf9bf1e4071e03ca6b6308e9befc9f55cb230",
-        "size": 7014450,
+        "sha256": "f3b756db86cca86c8917bcd350ad6444891cb3a2f00d3b081c86c4fcd2da3716",
+        "size": 7019787,
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
