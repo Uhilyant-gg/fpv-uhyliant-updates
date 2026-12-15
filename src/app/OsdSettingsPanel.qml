@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-// «Налаштування OSD» (owner 2026-12-10, 5 points): a live preview of the real OSD, four cards («Що показувати»,
-// «Вигляд», «Елементи», «Попередження»), the preset in the header, the battery warnings from the flight controller
-// by itself, the elements in groups (osd_elements registry) and greyed while they have no data, with the reason.
+// «Налаштування OSD» (owner 2026-12-15): one column — the verdict, the live preview, «Як показувати» (four modes),
+// «Що на екрані» (element tiles in groups with a data dot), «Вигляд» (colour, size), then folded «Попередження»
+// and «Більше» (style, font, outline, logo, presets). The elements come from the osd_elements registry.
 Item {
  Theme { id: theme }
  id: root
@@ -18,6 +18,11 @@ Item {
  property var previewIpLink: ({})
  property var previewIpControl: ({})
  property var previewVideo: ({})
+
+ // The folded blocks and the opened per-element editors (reticle, horizon).
+ property bool alertsOpen: false
+ property bool moreOpen: false
+ property var openEditors: ({})
 
  // The context's objects (null in a test that does not set them).
  readonly property var fcScreen: typeof fcOsd !== "undefined" ? fcOsd : null
@@ -59,55 +64,56 @@ Item {
   return ""
  }
 
+
+ // How many shown elements wait for data (their reason is set): the verdict's number.
+ readonly property var shownElements: elementOptions.filter(function(e) { return station.osdEnabledElements[e.name] === true })
+ readonly property int waitingCount: {
+  var n = 0
+  for (var i = 0; i < shownElements.length; i++) if (missingReason(shownElements[i]) !== "") n++
+  return n
+ }
+ function plural(n, one, few, many) {
+  var m10 = n % 10, m100 = n % 100
+  if (m10 === 1 && m100 !== 11) return one
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few
+  return many
+ }
+ readonly property string verdictText: {
+  var n = shownElements.length
+  if (n === 0) return "На екрані немає жодного елемента"
+  var t = "На екрані " + n + " " + plural(n, "елемент", "елементи", "елементів")
+  if (waitingCount === 0) return t + " · усі отримують дані"
+  return t + " · " + waitingCount + " " + plural(waitingCount, "чекає", "чекають", "чекають") + " даних"
+ }
+ readonly property string verdictWhy: {
+  if (shownElements.length === 0) return "Натисніть плитку нижче, щоб показати елемент."
+  if (waitingCount === 0) return "Усе, що ввімкнено, показується з живих даних."
+  return "Вони з’являться самі, щойно прийдуть дані (польотник, Starlink, камера)."
+ }
+
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
 
-  // The header: the title, the preset (point 2: a small list with ＋ and ⋯), «Закрити».
+  // The header: the title with the preset name, «Закрити».
   RowLayout {
    Layout.fillWidth: true
-   spacing: 6
+   spacing: 8
    Text {
-    text: "Налаштування OSD"
+    objectName: "osdTitle"
+    text: "Налаштування OSD · пресет «" + osdPresets.activeName + "»"
     color: theme.text
     font.pixelSize: 20
     font.bold: true
-    Layout.rightMargin: 12
-   }
-   Text { text: "Пресет"; color: theme.textDim; font.pixelSize: 13 }
-   ComboBox {
-    id: presetSelector
-    objectName: "osdPresetSelector"
-    Layout.preferredWidth: 200
-    model: osdPresets.presets.map(function(p) { return p.name })
-    currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
-    onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id) }
-    HoverHint { text: "Пресет OSD: усі зміни в цьому вікні зберігаються в ньому самі. Вибраний запам’ятовується для цього пристрою." }
-   }
-   Button { objectName: "osdPresetNew"; text: "＋"; implicitWidth: 40; onClicked: { nameDialog.mode = "new"; presetName.text = ""; nameDialog.open() } HoverHint { text: "Новий пресет з поточного вигляду OSD." } }
-   Button {
-    id: presetMore
-    objectName: "osdPresetMore"
-    text: "⋯"; implicitWidth: 40
-    onClicked: presetMenu.popup(presetMore, 0, presetMore.height)
-    HoverHint { text: "Перейменувати, копія, видалити." }
-    Menu {
-     id: presetMenu
-     // A click outside closes the list and does nothing else (owner 2.1.14).
-     modal: true; dim: false
-     background: Rectangle { implicitWidth: 200; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
-     MenuItem { objectName: "osdPresetRename"; text: "Перейменувати"; onTriggered: { nameDialog.mode = "rename"; presetName.text = osdPresets.activeName; nameDialog.open() } }
-     MenuItem { objectName: "osdPresetCopy"; text: "Зробити копію"; onTriggered: osdPresets.duplicate(osdPresets.activeId) }
-     MenuItem { objectName: "osdPresetDelete"; text: "Видалити"; enabled: osdPresets.presets.length > 1; onTriggered: osdPresets.remove(osdPresets.activeId) }
-    }
+    elide: Text.ElideRight
+    Layout.fillWidth: true
    }
    Text {
     objectName: "osdPresetMessage"
-    visible: osdPresets.message !== ""; text: osdPresets.message; color: theme.textDim; font.pixelSize: 12
-    elide: Text.ElideRight; Layout.fillWidth: true; Layout.leftMargin: 8
+    visible: osdPresets.message !== ""; text: osdPresets.message; color: theme.textDim; font.pixelSize: 13
+    elide: Text.ElideRight; Layout.maximumWidth: 260
    }
-   Item { Layout.fillWidth: osdPresets.message === "" }
-   Button { text: "Закрити"; onClicked: root.closeRequested() }
+   Button { objectName: "osdClose"; text: "Закрити"; font.pixelSize: 14; onClicked: root.closeRequested() }
   }
 
   ScrollView {
@@ -117,23 +123,38 @@ Item {
    contentWidth: availableWidth
    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
    clip: true
-   GridLayout {
+   ColumnLayout {
     id: cards
     width: settingsScroll.availableWidth - theme.scrollGutter
-    columns: width > 880 ? 2 : 1
-    columnSpacing: 14; rowSpacing: 14
+    spacing: 12
 
-    // Left: the preview with the arranging button, then what is shown and how it looks.
-    ColumnLayout {
-     Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; Layout.preferredWidth: 1
-     spacing: 14
+    // 2. The verdict: one plain sentence, amber while something waits for data.
+    Rectangle {
+     objectName: "osdVerdict"
+     readonly property bool waiting: root.waitingCount > 0
+     Layout.fillWidth: true
+     implicitHeight: verdictColumn.implicitHeight + 24
+     radius: theme.radius
+     color: waiting ? theme.warnTint : theme.okTint
+     border.color: waiting ? theme.warn : theme.ok
+     ColumnLayout {
+      id: verdictColumn
+      anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+      anchors.margins: 14
+      spacing: 3
+      Text { objectName: "osdVerdictText"; text: root.verdictText; color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Text { objectName: "osdVerdictWhy"; text: root.verdictWhy; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     }
+    }
 
-     // Point 1: the real OSD (the same OsdOverlay and the controller's own OSD picture) over the last video frame,
-     // or over the photo «Поле з дрона» without a drone; every switch shows at once.
+    // 3. The real OSD (the same OsdOverlay and the controller's own OSD picture) over the last video frame,
+    // or over the photo «Поле з дрона» without a drone; every switch shows at once.
      Rectangle {
       id: preview
       objectName: "osdPreview"
       Layout.fillWidth: true
+      Layout.maximumWidth: 860
+      Layout.alignment: Qt.AlignHCenter
       Layout.preferredHeight: width * 9 / 16
       color: "black"; radius: 6; clip: true
       border.color: theme.line
@@ -209,203 +230,169 @@ Item {
       }
      }
 
-     PrimaryButton {
-      objectName: "osdArrangeOnScreen"
-      big: false
-      text: "Розставити елементи на екрані польоту"
-      Layout.fillWidth: true
-      onClicked: root.arrangeOnScreen()
-     }
 
-     Card {
-      objectName: "osdCardSource"
-      title: "Що показувати"
+    PrimaryButton {
+     objectName: "osdArrangeOnScreen"
+     big: false
+     text: "Розставити елементи на екрані польоту"
+     Layout.alignment: Qt.AlignHCenter
+     onClicked: root.arrangeOnScreen()
+     HoverHint { text: "Елементи ставляться перетягуванням на справжньому екрані польоту: вікно закриється, і ви їх розставите." }
+    }
+
+    // 4. How to show: the four modes in one row of compact buttons, one line «Зараз».
+    Card {
+     id: sourceCard
+     objectName: "osdCardSource"
+     title: "Як показувати"
+     readonly property var modes: [
+      {value: "auto", title: "Авто (радимо)", detail: root.fcActive ? "OSD польотника на все відео — він його надсилає." : "плитки станції — польотник не надсилає свій OSD. Щойно надішле, станція покаже його сама."},
+      {value: "fc", title: "Як на польотнику", detail: "екран OSD з польотника на все відео, як в окулярах. Якщо польотник його не надсилає — дані польотника плитками."},
+      {value: "both", title: "Польотник + станція", detail: "екран OSD польотника на все відео і плитки станції поверх нього."},
+      {value: "station", title: "Лише станція", detail: "лише плитки станції; екран OSD польотника не показується."}
+     ]
+     GridLayout {
+      Layout.fillWidth: true
+      columns: width > 640 ? 4 : 2
+      columnSpacing: 8; rowSpacing: 8
       Repeater {
-       model: [
-        {value: "auto", title: "Авто", detail: root.fcActive ? "Зараз: OSD польотника на все відео — він його надсилає." : "Зараз: плитки станції — польотник не надсилає свій OSD. Щойно надішле, станція покаже його сама."},
-        {value: "fc", title: "OSD як на польотнику", detail: "Як в окулярах: екран OSD з польотника на все відео. Якщо польотник його не надсилає — дані польотника плитками."},
-        {value: "both", title: "OSD польотника + OSD станції", detail: "Екран OSD польотника на все відео і плитки станції поверх нього."},
-        {value: "station", title: "Тільки OSD станції", detail: "Лише плитки станції. Екран OSD польотника не показується."}
-       ]
+       model: sourceCard.modes
        delegate: Button {
         required property var modelData
         objectName: "osdSource-" + modelData.value
         Layout.fillWidth: true
-        implicitHeight: sourceText.implicitHeight + 16
-        checkable: true
-        checked: station.osdSourceMode === modelData.value
+        Layout.preferredWidth: 1
+        implicitHeight: 44
+        readonly property bool chosen: station.osdSourceMode === modelData.value
         onClicked: station.setOSDSourceMode(modelData.value)
         HoverHint { delay: 600; below: true; text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
-        background: Rectangle { radius: theme.radius; color: parent.checked ? theme.hover : theme.surface; border.color: parent.checked ? theme.accent : theme.line; border.width: parent.checked ? 2 : 1 }
-        contentItem: ColumnLayout {
-         id: sourceText
-         spacing: 2
-         Text { text: (parent.parent.checked ? "● " : "○ ") + modelData.title + (modelData.value === "auto" ? " (радимо)" : ""); color: theme.text; font.bold: true; font.pixelSize: 14 }
-         Text { visible: parent.parent.checked; text: modelData.detail; color: theme.textDim; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
-        }
+        background: Rectangle { radius: theme.radius; color: parent.chosen ? theme.hover : theme.surface; border.color: parent.chosen ? theme.accent : theme.line; border.width: parent.chosen ? 2 : 1 }
+        contentItem: Text { text: modelData.title; color: theme.text; font.bold: parent.chosen; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
        }
-      }
-      // Only when the pilot chose the controller's OSD and it is missing (in «Авто» the station switches by itself).
-      Text {
-       objectName: "osdFcState"
-       visible: !root.fcActive && (station.osdSourceMode === "fc" || station.osdSourceMode === "both")
-       text: "Польотник зараз не надсилає свій OSD. Щоб він з’явився, у польотнику має бути ввімкнений MSP DisplayPort на порту камери."
-       color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
       }
      }
+     Text {
+      objectName: "osdSourceNow"
+      text: {
+       var modes = sourceCard.modes
+       for (var i = 0; i < modes.length; i++) if (modes[i].value === station.osdSourceMode) return "Зараз: " + modes[i].detail
+       return ""
+      }
+      color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     // Only when the pilot chose the controller's OSD and it is missing (in «Авто» the station switches by itself).
+     Text {
+      objectName: "osdFcState"
+      visible: !root.fcActive && (station.osdSourceMode === "fc" || station.osdSourceMode === "both")
+      text: "Польотник зараз не надсилає свій OSD. Щоб він з’явився, у польотнику має бути ввімкнений MSP DisplayPort на порту камери."
+      color: theme.warn; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+    }
 
-     // How the OSD looks: only what «Що показувати» shows — the controller's OSD, the station's tiles or both.
-     Card {
-      id: lookCard
-      objectName: "osdCardLook"
-      readonly property bool showFc: station.osdSourceMode !== "station"
-      readonly property bool showTiles: station.osdSourceMode !== "fc"
-      title: showFc && showTiles ? "Вигляд" : (showFc ? "Вигляд OSD польотника" : "Вигляд плиток станції")
-      readonly property var look: station.osdFcLook
-      readonly property string colorChosen: showFc ? (look.color === "font" ? "auto" : look.color) : station.osdFontColor
-      readonly property string fcVariant: root.fcScreen !== null ? (root.fcScreen.variant || "") : ""
-      readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
-      readonly property var fonts: station.osdFcFonts
-      readonly property var chosenFont: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
-      // The station's own elements: one click switches the whole look (owner 2026-12-11).
-      RowLayout {
-       visible: lookCard.showTiles
-       Layout.fillWidth: true; spacing: 6
-       Text { text: "Стиль"; color: theme.text; Layout.preferredWidth: 110 }
-       Repeater {
-        model: [
-         {value: "corners", label: "Кутки", hint: "Значки й цифри по кутах, як в окулярах DJI: батарея, що тоншає, смужки зв’язку, стрілка додому, що повертається. Центр чистий."},
-         {value: "hud", label: "HUD", hint: "Як у винищувача: швидкість і висота на шкалах, що рухаються, ліворуч і праворуч від центру; решта — малими значками в кутах."},
-         {value: "rings", label: "Кільця", hint: "Кільцеві шкали внизу (заряд, затримка, скільки ще летіти), стрілка додому в маленькій розі вітрів."},
-         {value: "classic", label: "Класичний", hint: "Рядки тексту шрифтом OSD, як було раніше."}
-        ]
-        delegate: Button {
-         required property var modelData
-         objectName: "osdStyle-" + modelData.value
-         implicitHeight: 34
-         onClicked: station.chooseOSDStyle(modelData.value)
-         background: Rectangle { radius: 8; color: "#202a33"; border.color: station.osdStyle === modelData.value ? theme.accent : theme.line; border.width: station.osdStyle === modelData.value ? 3 : 1 }
-         contentItem: Text { text: modelData.label; color: theme.text; font.bold: station.osdStyle === modelData.value; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
-         HoverHint { text: modelData.hint }
+    // 5. What is on the screen: equal tiles in groups; the dot says whether data arrive.
+    Card {
+     objectName: "osdCardElements"
+     title: "Що на екрані"
+     Text {
+      objectName: "osdLegend"
+      textFormat: Text.RichText
+      text: "<span style='color:" + theme.ok + "'>●</span> дані є &nbsp;&nbsp; <span style='color:" + theme.warn + "'>●</span> польотник не надсилає &nbsp;&nbsp; <span style='color:" + theme.unknown + "'>●</span> вимкнено. Натисніть плитку, щоб показати чи сховати."
+      color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     }
+     Repeater {
+      model: root.groups
+      delegate: ColumnLayout {
+       id: groupBox
+       required property var modelData
+       objectName: "osdGroup-" + modelData.key
+       Layout.fillWidth: true
+       spacing: 6
+       Text { text: groupBox.modelData.label; color: theme.textDim; font.bold: true; font.pixelSize: 14; Layout.topMargin: 6 }
+       Flow {
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        spacing: 8
+        readonly property int cols: Math.max(2, Math.floor((width + spacing) / (190 + spacing)))
+        readonly property real cellW: (width - (cols - 1) * spacing) / cols
+        Repeater {
+         model: groupBox.modelData.elements
+         delegate: ElementTile { required property var modelData; element: modelData }
         }
        }
-       Item { Layout.fillWidth: true }
-      }
-      RowLayout {
-       Layout.fillWidth: true; spacing: 10
-       Text { text: "Шрифт"; color: theme.text; Layout.preferredWidth: 110 }
-       ComboBox {
-        objectName: "osdFcFont"
-        Layout.fillWidth: true
-        model: lookCard.fonts.map(function(f) { return f.label })
-        currentIndex: Math.max(0, lookCard.fonts.findIndex(function(f) { return f.value === lookCard.look.font }))
-        onActivated: function(index) { station.setOSDFcLook("font", lookCard.fonts[index].value) }
-        HoverHint { delay: 600; text: "Шрифт OSD польотника і плиток станції. «Як у польотника» — шрифт підключеного польотника (Betaflight, INAV чи ArduPilot), HD на HD-сітці. Шрифти: HD — з прошивки окулярів HDZero (MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові «clarity» — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts." }
-       }
-      }
-      Text {
-       objectName: "osdFcFontMismatch"
-       readonly property string fontFc: lookCard.chosenFont ? (lookCard.chosenFont.fc || "") : ""
-       visible: lookCard.showFc && fontFc !== "" && lookCard.fcNames[lookCard.fcVariant] !== undefined && fontFc !== lookCard.fcVariant
-       text: "Цей шрифт для " + (lookCard.fcNames[fontFc] || fontFc) + ", а польотник — " + (lookCard.fcNames[lookCard.fcVariant] || lookCard.fcVariant) + ": значки OSD польотника можуть не збігатися."
-       color: theme.warn; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
-      }
-      RowLayout {
-       Layout.fillWidth: true; spacing: 6
-       Text { text: "Колір"; color: theme.text; Layout.preferredWidth: 110 }
        Repeater {
-        model: [
-         {value: "auto", label: "Авто", color: "white", hint: lookCard.showFc ? "Кольори самого шрифту польотника: кольорові значки лишаються кольоровими." + (lookCard.showTiles ? " Плитки станції — білі з чорним обведенням." : "") : "Білий із чорним обведенням: читається на будь-якому фоні."},
-         {value: "white", label: "", color: "#ffffff", hint: "Білий"},
-         {value: "yellow", label: "", color: "#ffe14d", hint: "Жовтий"},
-         {value: "green", label: "", color: "#5cf08f", hint: "Зелений"},
-         {value: "cyan", label: "", color: "#6fe7ff", hint: "Блакитний"}
-        ]
-        delegate: Button {
+        model: groupBox.modelData.elements.filter(function(e) { return e.style === true })
+        delegate: Loader {
          required property var modelData
-         objectName: "osdColor-" + modelData.value
-         implicitWidth: modelData.label ? 60 : 40; implicitHeight: 34
-         onClicked: { station.setOSDFontColor(modelData.value); station.setOSDFcLook("color", modelData.value === "auto" ? "font" : modelData.value); station.setOSDOutline(true) }  // tiles always outlined
-         background: Rectangle { radius: 8; color: "#202a33"; border.color: lookCard.colorChosen === modelData.value ? theme.accent : theme.line; border.width: lookCard.colorChosen === modelData.value ? 3 : 1 }
-         contentItem: Text { text: modelData.label || "Aa"; color: modelData.color; font.bold: true; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; style: Text.Outline; styleColor: "black" }
-         HoverHint { text: modelData.hint }
+         Layout.fillWidth: true
+         active: root.openEditors[modelData.name] === true
+         visible: active
+         sourceComponent: modelData.name === "horizon" ? horizonEditor : reticleEditor
         }
        }
-       Item { Layout.fillWidth: true }
-      }
-      RowLayout {
-       visible: lookCard.showFc
-       Layout.fillWidth: true; spacing: 10
-       Text { text: "Обведення"; color: theme.text; Layout.preferredWidth: 110 }
-       ComboBox {
-        objectName: "osdFcOutline"
-        Layout.fillWidth: true
-        readonly property var options: [
-         {value: "font", label: "Звичайне"},
-         {value: "thick", label: "Товще (краще видно на сонці)"},
-         {value: "box", label: "Темна підкладка під текстом"}
-        ]
-        model: options.map(function(o) { return o.label })
-        currentIndex: Math.max(0, options.findIndex(function(o) { return o.value === lookCard.look.outline }))
-        onActivated: function(index) { station.setOSDFcLook("outline", options[index].value) }
-       }
-      }
-      RowLayout {
-       visible: lookCard.showTiles
-       Layout.fillWidth: true; spacing: 10
-       Text { text: "Розмір плиток " + Math.round(station.osdScale * 100) + "%"; color: theme.text; Layout.preferredWidth: 110; wrapMode: Text.WordWrap }
-       Slider {
-        id: scaleSlider
-        objectName: "osdScaleSlider"
-        Layout.fillWidth: true
-        from: 0.7; to: 2.0; stepSize: 0.05
-        value: station.osdScale
-        onMoved: station.setOSDStyle(station.osdOpacity, value)  // the elements have no background: only the size
-        HoverHint { text: "Розмір плиток станції. OSD польотника завжди на все відео." }
-       }
-      }
-      Button {
-       objectName: "osdResetStyle"
-       text: "Стандартний вигляд OSD"; flat: true
-       onClicked: station.resetOSDStyle()
-       HoverHint { text: "Повернути розмір, колір, розміщення й елементи, як було спочатку." }
       }
      }
     }
 
-    // Right: the elements in their groups (with the centre marks and the logo on their own rows), the warnings.
-    ColumnLayout {
-     Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; Layout.preferredWidth: 1
-     spacing: 14
-
-     Card {
-      objectName: "osdCardElements"
-      title: "Елементи"
-      hint: "Позначте, що показувати. Перетягуються вони прямо на екрані польоту. Сірі зараз не мають даних — чому, видно під мишкою."
+    // 6. The look: colour and size.
+    Card {
+     id: lookCard
+     objectName: "osdCardLook"
+     title: "Вигляд"
+     readonly property bool showFc: station.osdSourceMode !== "station"
+     readonly property bool showTiles: station.osdSourceMode !== "fc"
+     readonly property var look: station.osdFcLook
+     readonly property string colorChosen: showFc ? (look.color === "font" ? "auto" : look.color) : station.osdFontColor
+     RowLayout {
+      Layout.fillWidth: true; spacing: 6
+      Text { text: "Колір"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 80 }
       Repeater {
-       model: root.groups
-       delegate: ColumnLayout {
-        id: groupBox
+       model: [
+        {value: "auto", label: "Авто", color: "white", hint: lookCard.showFc ? "Кольори самого шрифту польотника: кольорові значки лишаються кольоровими." + (lookCard.showTiles ? " Плитки станції — білі з чорним обведенням." : "") : "Білий із чорним обведенням: читається на будь-якому фоні."},
+        {value: "white", label: "", color: "#ffffff", hint: "Білий"},
+        {value: "yellow", label: "", color: "#ffe14d", hint: "Жовтий"},
+        {value: "green", label: "", color: "#5cf08f", hint: "Зелений"},
+        {value: "cyan", label: "", color: "#6fe7ff", hint: "Блакитний"}
+       ]
+       delegate: Button {
         required property var modelData
-        objectName: "osdGroup-" + modelData.key
-        Layout.fillWidth: true
-        spacing: 0
-        Text { text: groupBox.modelData.label; color: theme.textDim; font.bold: true; font.pixelSize: 12; Layout.topMargin: 4 }
-        Repeater {
-         model: groupBox.modelData.elements
-         delegate: ElementRow { required property var modelData; element: modelData }
-        }
-        // The logo is the camera group's last row: one picture for the station, in a free corner by itself.
-        LogoRow { visible: groupBox.modelData.key === "camera" }
+        objectName: "osdColor-" + modelData.value
+        implicitWidth: modelData.label ? 64 : 44; implicitHeight: 40
+        onClicked: { station.setOSDFontColor(modelData.value); station.setOSDFcLook("color", modelData.value === "auto" ? "font" : modelData.value); station.setOSDOutline(true) }  // tiles always outlined
+        background: Rectangle { radius: 8; color: "#202a33"; border.color: lookCard.colorChosen === modelData.value ? theme.accent : theme.line; border.width: lookCard.colorChosen === modelData.value ? 3 : 1 }
+        contentItem: Text { text: modelData.label || "Aa"; color: modelData.color; font.bold: true; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; style: Text.Outline; styleColor: "black" }
+        HoverHint { text: modelData.hint }
        }
       }
+      Item { Layout.fillWidth: true }
      }
+     RowLayout {
+      visible: lookCard.showTiles
+      Layout.fillWidth: true; spacing: 6
+      Text { text: "Розмір"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 80 }
+      Button { objectName: "osdScaleMinus"; text: "−"; font.pixelSize: 18; implicitWidth: 44; implicitHeight: 40; enabled: station.osdScale > 0.71; onClicked: station.setOSDStyle(station.osdOpacity, Math.max(0.7, Math.round((station.osdScale - 0.1) * 20) / 20)) }
+      Text { objectName: "osdScaleValue"; text: Math.round(station.osdScale * 100) + " %"; color: theme.text; font.pixelSize: 15; font.bold: true; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 64 }
+      Button { objectName: "osdScalePlus"; text: "+"; font.pixelSize: 18; implicitWidth: 44; implicitHeight: 40; enabled: station.osdScale < 1.99; onClicked: station.setOSDStyle(station.osdOpacity, Math.min(2.0, Math.round((station.osdScale + 0.1) * 20) / 20)) }
+      Text { text: "розмір плиток станції; OSD польотника завжди на все відео"; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 8 }
+     }
+    }
 
+    // 7a. Folded: the warnings.
+    Button {
+     objectName: "osdAlertsToggle"
+     Layout.fillWidth: true; implicitHeight: 40; flat: true
+     text: (root.alertsOpen ? "▾ " : "▸ ") + "Попередження"
+     font.pixelSize: 15; font.bold: true
+     contentItem: Text { text: parent.text; color: theme.text; font: parent.font; verticalAlignment: Text.AlignVCenter; leftPadding: 4 }
+     onClicked: root.alertsOpen = !root.alertsOpen
+    }
+    ColumnLayout {
+     Layout.fillWidth: true
+     visible: root.alertsOpen
+     spacing: 0
      Card {
       id: alertsCard
       objectName: "osdCardAlerts"
-      title: "Попередження"
-      hint: "Свої для кожного пресета OSD, тобто для кожного дрона. Поріг напруги на банку станція бере з польотника сама («з польотника»), можна вписати свій. Перемикач ховає або показує попередження, 0 у порозі теж вимикає. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють. Слабкий радіолінк і GPS станція показує сама, лише коли вони є на дроні."
+            hint: "Свої для кожного пресета OSD, тобто для кожного дрона. Поріг напруги на банку станція бере з польотника сама («з польотника»), можна вписати свій. Перемикач ховає або показує попередження, 0 у порозі теж вимикає. Біля порогу батарея і зв’язок на OSD жовтіють, за порогом — червоніють. Слабкий радіолінк і GPS станція показує сама, лише коли вони є на дроні."
       // LQ only when the controller reports it (CRSF); with control over IP there is none (owner 2026-12-10).
       readonly property bool lqShown: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.linkQualitySeen
       readonly property var sources: station.alertSources
@@ -488,6 +475,130 @@ Item {
        }
       }
      }
+
+    }
+
+    // 7b. Folded: more.
+    Button {
+     objectName: "osdMoreToggle"
+     Layout.fillWidth: true; implicitHeight: 40; flat: true
+     text: (root.moreOpen ? "▾ " : "▸ ") + "Більше"
+     font.pixelSize: 15; font.bold: true
+     contentItem: Text { text: parent.text; color: theme.text; font: parent.font; verticalAlignment: Text.AlignVCenter; leftPadding: 4 }
+     onClicked: root.moreOpen = !root.moreOpen
+     HoverHint { text: "Стиль значків, шрифт, обведення, логотип, пресети." }
+    }
+    Card {
+     id: moreCard
+     objectName: "osdMore"
+     visible: root.moreOpen
+     readonly property bool showFc: station.osdSourceMode !== "station"
+     readonly property bool showTiles: station.osdSourceMode !== "fc"
+     readonly property var look: station.osdFcLook
+     readonly property string fcVariant: root.fcScreen !== null ? (root.fcScreen.variant || "") : ""
+     readonly property var fcNames: ({BTFL: "Betaflight", INAV: "INAV", ARDU: "ArduPilot"})
+     readonly property var fonts: station.osdFcFonts
+     readonly property var chosenFont: fonts.find(function(f) { return f.value === look.font }) || fonts[0]
+     // The station's own elements: one click switches the whole look (owner 2026-12-11).
+     RowLayout {
+      visible: moreCard.showTiles
+      Layout.fillWidth: true; spacing: 6
+      Text { text: "Стиль"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 110 }
+      Flow {
+       Layout.fillWidth: true; spacing: 6
+       Repeater {
+        model: [
+         {value: "corners", label: "Кутки", hint: "Значки й цифри по кутах, як в окулярах DJI: батарея, що тоншає, смужки зв’язку, стрілка додому, що повертається. Центр чистий."},
+         {value: "hud", label: "HUD", hint: "Як у винищувача: швидкість і висота на шкалах, що рухаються, ліворуч і праворуч від центру; решта — малими значками в кутах."},
+         {value: "rings", label: "Кільця", hint: "Кільцеві шкали внизу (заряд, затримка, скільки ще летіти), стрілка додому в маленькій розі вітрів."},
+         {value: "classic", label: "Класичний", hint: "Рядки тексту шрифтом OSD, як було раніше."}
+        ]
+        delegate: Button {
+         required property var modelData
+         objectName: "osdStyle-" + modelData.value
+         implicitHeight: 38
+         onClicked: station.chooseOSDStyle(modelData.value)
+         background: Rectangle { radius: 8; color: "#202a33"; border.color: station.osdStyle === modelData.value ? theme.accent : theme.line; border.width: station.osdStyle === modelData.value ? 3 : 1 }
+         contentItem: Text { text: modelData.label; color: theme.text; font.bold: station.osdStyle === modelData.value; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
+         HoverHint { text: modelData.hint }
+        }
+       }
+      }
+     }
+     RowLayout {
+      Layout.fillWidth: true; spacing: 10
+      Text { text: "Шрифт"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 110 }
+      ComboBox {
+       objectName: "osdFcFont"
+       Layout.fillWidth: true
+       model: moreCard.fonts.map(function(f) { return f.label })
+       currentIndex: Math.max(0, moreCard.fonts.findIndex(function(f) { return f.value === moreCard.look.font }))
+       onActivated: function(index) { station.setOSDFcLook("font", moreCard.fonts[index].value) }
+       HoverHint { delay: 600; text: "Шрифт OSD польотника і плиток станції. «Як у польотника» — шрифт підключеного польотника (Betaflight, INAV чи ArduPilot), HD на HD-сітці. Шрифти: HD — з прошивки окулярів HDZero (MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові «clarity» — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts." }
+      }
+     }
+     Text {
+      objectName: "osdFcFontMismatch"
+      readonly property string fontFc: moreCard.chosenFont ? (moreCard.chosenFont.fc || "") : ""
+      visible: moreCard.showFc && fontFc !== "" && moreCard.fcNames[moreCard.fcVariant] !== undefined && fontFc !== moreCard.fcVariant
+      text: "Цей шрифт для " + (moreCard.fcNames[fontFc] || fontFc) + ", а польотник — " + (moreCard.fcNames[moreCard.fcVariant] || moreCard.fcVariant) + ": значки OSD польотника можуть не збігатися."
+      color: theme.warn; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+     }
+     RowLayout {
+      visible: moreCard.showFc
+      Layout.fillWidth: true; spacing: 10
+      Text { text: "Обведення"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 110 }
+      ComboBox {
+       objectName: "osdFcOutline"
+       Layout.fillWidth: true
+       readonly property var options: [
+        {value: "font", label: "Звичайне"},
+        {value: "thick", label: "Товще (краще видно на сонці)"},
+        {value: "box", label: "Темна підкладка під текстом"}
+       ]
+       model: options.map(function(o) { return o.label })
+       currentIndex: Math.max(0, options.findIndex(function(o) { return o.value === moreCard.look.outline }))
+       onActivated: function(index) { station.setOSDFcLook("outline", options[index].value) }
+      }
+     }
+     LogoRow { }
+     // Presets: pick, new, rename / copy / delete.
+     RowLayout {
+      Layout.fillWidth: true; spacing: 6
+      Text { text: "Пресет"; color: theme.text; font.pixelSize: 14; Layout.preferredWidth: 110 }
+      ComboBox {
+       id: presetSelector
+       objectName: "osdPresetSelector"
+       Layout.fillWidth: true
+       model: osdPresets.presets.map(function(p) { return p.name })
+       currentIndex: Math.max(0, osdPresets.presets.findIndex(function(p) { return p.active }))
+       onActivated: function(index) { osdPresets.select(osdPresets.presets[index].id) }
+       HoverHint { text: "Пресет OSD: усі зміни в цьому вікні зберігаються в ньому самі. Вибраний запам’ятовується для цього пристрою." }
+      }
+      Button { objectName: "osdPresetNew"; text: "＋"; implicitWidth: 44; onClicked: { nameDialog.mode = "new"; presetName.text = ""; nameDialog.open() } HoverHint { text: "Новий пресет з поточного вигляду OSD." } }
+      Button {
+       id: presetMore
+       objectName: "osdPresetMore"
+       text: "⋯"; implicitWidth: 44
+       onClicked: presetMenu.popup(presetMore, 0, presetMore.height)
+       HoverHint { text: "Перейменувати, копія, видалити." }
+       Menu {
+        id: presetMenu
+        // A click outside closes the list and does nothing else (owner 2.1.14).
+        modal: true; dim: false
+        background: Rectangle { implicitWidth: 200; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
+        MenuItem { objectName: "osdPresetRename"; text: "Перейменувати"; onTriggered: { nameDialog.mode = "rename"; presetName.text = osdPresets.activeName; nameDialog.open() } }
+        MenuItem { objectName: "osdPresetCopy"; text: "Зробити копію"; onTriggered: osdPresets.duplicate(osdPresets.activeId) }
+        MenuItem { objectName: "osdPresetDelete"; text: "Видалити"; enabled: osdPresets.presets.length > 1; onTriggered: osdPresets.remove(osdPresets.activeId) }
+       }
+      }
+     }
+     Button {
+      objectName: "osdResetStyle"
+      text: "Стандартний вигляд OSD"; flat: true
+      onClicked: station.resetOSDStyle()
+      HoverHint { text: "Повернути розмір, колір, розміщення й елементи, як було спочатку." }
+     }
     }
    }
   }
@@ -500,6 +611,7 @@ Item {
    Layout.fillWidth: true
   }
  }
+
 
  Popup {
   id: nameDialog
@@ -561,55 +673,45 @@ Item {
   }
  }
 
- // One element: its switch, greyed with the reason while it has no data; the centre marks open their look here.
- component ElementRow: ColumnLayout {
-  id: row
+
+ // One element as a tile: a dot (green = data arrive, yellow = none yet, grey = off), the name, a ⚙ for its own look.
+ component ElementTile: Button {
+  id: tile
   property var element: ({})
   readonly property string reason: root.missingReason(element)
-  property bool open: false
-  Layout.fillWidth: true
-  spacing: 0
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 4
-   CheckBox {
-    objectName: "osd-toggle-" + row.element.name
-    Layout.fillWidth: true
-    text: row.element.short || row.element.label
-    implicitHeight: 30; topPadding: 0; bottomPadding: 0
-    opacity: row.reason === "" ? 1 : 0.45
-    checked: station.osdEnabledElements[row.element.name] === true
-    onToggled: station.setOSDElementEnabled(row.element.name, checked)
-    // What it shows, amber/red, where the data come from (owner, «Тести 2.0.49» test 14), and why it is grey.
-    HoverHint {
-     objectName: "osd-hint-" + row.element.name
-     delay: 600
-     text: row.element.label + ". " + row.element.hint + (row.reason !== "" ? "\nЗараз сірий: " + row.reason + "." : "")
-    }
-   }
-   Text {
-    objectName: "osd-reason-" + row.element.name
-    visible: row.reason !== ""
-    text: row.reason
-    color: theme.textDim; font.pixelSize: 11
-    elide: Text.ElideRight; Layout.maximumWidth: 200
-   }
-   Button {
-    objectName: "osd-style-" + row.element.name
-    visible: row.element.style === true
-    implicitHeight: 28
-    flat: true; text: row.open ? "▾ Вигляд" : "▸ Вигляд"
-    onClicked: row.open = !row.open
-   }
+  readonly property bool shown: station.osdEnabledElements[element.name] === true
+  objectName: "osd-toggle-" + element.name
+  width: parent && parent.cellW ? parent.cellW : 180
+  implicitHeight: 44
+  opacity: shown ? 1 : 0.5
+  onClicked: station.setOSDElementEnabled(element.name, !shown)
+  // What it shows, amber/red, where the data come from (owner, «Тести 2.0.49» test 14), and why the dot is yellow.
+  HoverHint {
+   objectName: "osd-hint-" + tile.element.name
+   delay: 600
+   text: tile.element.label + ". " + tile.element.hint + (tile.shown && tile.reason !== "" ? "\nЖовта крапка: " + tile.reason + "." : "")
   }
-  Loader {
-   Layout.fillWidth: true
-   Layout.leftMargin: 28
-   active: row.element.style === true
-   visible: row.open
-   sourceComponent: row.element.name === "horizon" ? horizonEditor : reticleEditor
+  background: Rectangle { radius: 8; color: tile.shown ? theme.hover : theme.surface; border.color: tile.shown ? theme.lineStrong : theme.line; border.width: 1 }
+  contentItem: RowLayout {
+   spacing: 8
+   Rectangle {
+    objectName: "osd-dot-" + tile.element.name
+    Layout.leftMargin: 4
+    width: 12; height: 12; radius: 6
+    color: !tile.shown ? theme.unknown : (tile.reason === "" ? theme.ok : theme.warn)
+   }
+   Text { text: tile.element.short || tile.element.label; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter }
+   Button {
+    objectName: "osd-style-" + tile.element.name
+    visible: tile.element.style === true
+    implicitWidth: 34; implicitHeight: 34
+    flat: true; text: "⚙"; font.pixelSize: 16
+    onClicked: { var o = Object.assign({}, root.openEditors); o[tile.element.name] = !(o[tile.element.name] === true); root.openEditors = o }
+    HoverHint { text: "Вигляд: форма, колір, розмір." }
+   }
   }
  }
+
 
  Component {
   id: reticleEditor
@@ -746,7 +848,7 @@ Item {
   function inkFor(name) { return name === "green" ? "#4cff7a" : (name === "yellow" ? "#ffd23f" : "#f4f7fb") }
   Layout.fillWidth: true
   columns: 2; columnSpacing: 10; rowSpacing: 4
-  Text { text: "Вигляд"; color: theme.textDim }
+  Text { text: "Вигляд"; color: theme.textDim; font.pixelSize: 14 }
   Flow {
    objectName: "osdMark-" + editor.element + "-kind"
    Layout.fillWidth: true
@@ -790,10 +892,10 @@ Item {
     }
    }
   }
-  Text { text: "Колір"; color: theme.textDim }
+  Text { text: "Колір"; color: theme.textDim; font.pixelSize: 14 }
   ComboBox { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
   // How far up the camera looks (only the pilot knows): the horizon lies where the real one is in the picture.
-  Text { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.textDim }
+  Text { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.textDim; font.pixelSize: 14 }
   SpinBox {
    objectName: "osdMark-" + editor.element + "-tilt"
    visible: editor.element === "horizon"
@@ -805,7 +907,7 @@ Item {
    onValueModified: station.setOSDMark("horizon", "tilt", value)
    HoverHint { delay: 400; text: "На скільки градусів камера дивиться вгору від корпусу дрона (видно на рамі). Тоді лінія горизонту лягає на справжній горизонт на відео." }
   }
-  Text { text: "Розмір"; color: theme.textDim }
+  Text { text: "Розмір"; color: theme.textDim; font.pixelSize: 14 }
   ComboBox { objectName: "osdMark-" + editor.element + "-size"; Layout.fillWidth: true; model: editor.sizes.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.sizes, editor.look.size); onActivated: function(i) { station.setOSDMark(editor.element, "size", editor.sizes[i].value); station.setOSDMark(editor.element, "thickness", editor.lines[i].value) } }
  }
 
@@ -825,7 +927,7 @@ Item {
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    anchors.margins: 12
    spacing: 8
-   Text { text: card.title; color: theme.text; font.bold: true; font.pixelSize: 15 }
+   Text { visible: card.title !== ""; text: card.title; color: theme.text; font.bold: true; font.pixelSize: 16 }
    Text { visible: card.hint !== ""; text: card.hint; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    ColumnLayout { id: body; Layout.fillWidth: true; spacing: 8 }
   }
