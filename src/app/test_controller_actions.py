@@ -383,10 +383,9 @@ def test_status_line():
 def test_target_switch_steps_are_edges():
     from controller_actions import target_steps
 
-    assert target_steps(0, 1) == ["nozone", "capture"]
-    assert target_steps(0, 2) == ["zone", "capture"]
-    assert target_steps(1, 2) == ["zone"] and target_steps(2, 1) == ["nozone"], "middle <-> up keeps the target"
-    assert target_steps(1, 0) == ["release"] and target_steps(2, 0) == ["release"]
+    assert target_steps(0, 1) == ["capture"] and target_steps(2, 1) == ["capture"], "entering the middle captures"
+    assert target_steps(1, 2) == ["release"] and target_steps(0, 2) == ["release"], "up releases"
+    assert target_steps(1, 0) == [] and target_steps(2, 0) == [], "down is neutral"
     assert target_steps(1, 1) == [] and target_steps(0, 0) == []
 
 
@@ -402,23 +401,23 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     source.channels[2] = -1.0
     actions.setActive(True)
     actions.poll()
-    assert actions.targetPosition == "вниз · без цілі" and steps == [], "starting a flight never captures"
+    assert actions.targetPosition == "вниз · нейтрально" and steps == [], "starting a flight never captures"
     for value in (0.0, 0.0):  # middle (stable for 2 samples)
         source.channels[2] = value
         actions.poll()
-    assert steps == ["nozone", "capture"] and actions.targetPosition == "посередині · ціль"
-    for _ in range(2):  # up: only the window, the same target
-        source.channels[2] = 1.0
-        actions.poll()
-    assert steps[2:] == ["zone"] and actions.targetPosition == "вгору · ціль + зона"
-    for _ in range(2):
+    assert steps == ["capture"] and actions.targetPosition == "посередині · захват"
+    for _ in range(2):  # down: neutral, the target stays
         source.channels[2] = -1.0
         actions.poll()
-    assert steps[3:] == ["release"]
-    for _ in range(2):  # a new target: down and back up
+    assert steps == ["capture"]
+    for _ in range(2):  # up: released
         source.channels[2] = 1.0
         actions.poll()
-    assert steps[4:] == ["zone", "capture"]
+    assert steps == ["capture", "release"] and actions.targetPosition == "вгору · захват вимкнено"
+    for _ in range(2):  # a new target: up -> middle
+        source.channels[2] = 0.0
+        actions.poll()
+    assert steps == ["capture", "release", "capture"]
     actions.setActive(False)
     assert actions.targetPosition == ""
 

@@ -465,19 +465,16 @@ ApplicationWindow {
                 cameraZone.setZoomFraction(v);
         }
     }
-    // «Захват цілі» on ONE three-position switch (owner 2026-12-15): down releases, entering middle/up from down captures
-    // what is under the centre reticle like a left click there (nothing is changed on a station that only looks, with the
-    // capture switched off, or with the OSD being arranged); middle/up show or hide the zoom window, the target stays.
+    // «Захват цілі» on ONE three-position switch (owner 2026-12-15): entering the middle captures what is under the centre
+    // reticle like a left click there; up releases; down changes nothing. The zoom window is «Показувати зону при захваті».
+    // Nothing on a station that only looks, with the capture switched off, or with the OSD being arranged.
     function targetStep(step) {
         if (w.readOnly || typeof cameraZone === "undefined" || !cameraZone)
             return;
-        var look = typeof targetLook !== "undefined" ? targetLook : null;
         if (step === "release") {
             cameraZone.clearTarget();
-        } else if (step === "zone" || step === "nozone") {
-            if (look)
-                look.setZone(step === "zone");
         } else if (step === "capture") {
+            var look = typeof targetLook !== "undefined" ? targetLook : null;
             if (look && !look.enabled)
                 return;
             cameraZone.clearTarget();  // a click on the held target would release it: the switch always takes a fresh one

@@ -196,7 +196,7 @@ assert text("controllerActionPos_rec") == "вгору · пише" and text("con
 # «Захват цілі» on one three-position switch: its row, its live position (the radio is at 1500 = the middle).
 assert find("controllerAction_target") is not None
 assert text("controllerActionChannel_target") == "канал 10", text("controllerActionChannel_target")
-assert text("controllerActionPos_target") == "посередині · ціль", text("controllerActionPos_target")
+assert text("controllerActionPos_target") == "посередині · захват", text("controllerActionPos_target")
 actions.learn("target"); app.processEvents()
 assert text("controllerActionChannel_target") == "Натисніть/перемкніть тумблер захвату…"
 actions.cancelLearning(); app.processEvents()
