@@ -17,6 +17,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.31 (2026-12-16): fw 84a0342: thermal PiP corner (fw#62), capture without encoder ROI (fw#63), the second (USB)
+    # video as its own H.265 stream on video port + 1 (fw#64); the station agent of 08656827 (#699), md5 1e7423e5.
     # v2.1.30 (2026-12-16): fw 934578f (13e9dcd + agent sync fw#61): thermal PiP 21-25 fps (fw#59), grabber black bands auto-cropped
     # (fw#60); the station agent of 3a2a106 (30 fps while a USB picture is composed, #690), md5 ce6af5c0.
     # v2.1.29 (2026-12-16): fw 4f4733f, the capture-frame ROI aligned (frame bottom <= 704) so the better quality in
@@ -81,13 +83,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.30",
-        "version": "2.1.30",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.30/"
+        "build": "v2.1.31",
+        "version": "2.1.31",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.31/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "45d46892de0b68fb922c6cf42427c49fe60c56f3814e95cb84de0257f30940ef",
-        "size": 7090639,
-        "agent_md5": "ce6af5c0540b91577a946de0dc0055e2",
+        "sha256": "c30e18e805122a4d8f8ed685d9a719287b907dccdea4e842f133d5b7cf51bdde",
+        "size": 7097081,
+        "agent_md5": "1e7423e529867bde4c031ebff7c2bba8",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
