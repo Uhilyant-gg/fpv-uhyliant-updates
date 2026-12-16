@@ -95,6 +95,17 @@ def single_shot(delay, callback):
 
         cloud = one(window, 'connection-cloud')
         assert runtime.statuses['c1']['cloud']['label'].startswith('WireGuard'), 'every camera is on Uhiles: its tunnel'
+        # The card lists the kinds in the camera's own order, as its ⚙ does (2.1.30 tests: they differed).
+        x = lambda kind: one(window, 'connection-' + kind).property('x')
+        assert x('local') < x('starlink') < x('cloud') < x('static'), [x(k) for k in ('local', 'starlink', 'cloud', 'static')]
+        assert runtime.linkPrefsFor('c1')['order'] == ['local', 'starlink', 'cloud', 'static']
+        runtime.moveKind('c1', 'static', -1)
+        app.processEvents(); window.grabWindow()
+        assert runtime.linkPrefsFor('c1')['order'] == ['local', 'starlink', 'static', 'cloud']
+        assert x('static') < x('cloud'), ('↑ in the ⚙ moves it on the card too', [x(k) for k in ('local', 'starlink', 'cloud', 'static')])
+        runtime.moveKind('c1', 'static', 1)
+        app.processEvents(); window.grabWindow()
+        assert x('cloud') < x('static')
         fly = one(window, 'cameraFly')
         one(window, 'connection-local').clicked.emit()
         app.processEvents()

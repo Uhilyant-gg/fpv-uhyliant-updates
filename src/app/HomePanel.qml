@@ -99,6 +99,13 @@ Item {
    ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
  }
  function canFly(deviceId) { return !updater.updateRequired && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
+ // The kinds of connection in this camera's order («Авто» tries the first first; the ⚙ ↑↓ change it).
+ function typesInOrder(deviceId) {
+  var types = connectionsRuntime.types || []
+  var order = typeof connectionsRuntime.linkPrefsFor === "function" ? ((connectionsRuntime.statuses, connectionsRuntime.linkPrefsFor(deviceId)).order || []) : []
+  var rank = function(t) { var i = order.indexOf(t.key); return i < 0 ? order.length + types.indexOf(t) : i }
+  return types.slice().sort(function(a, b) { return rank(a) - rank(b) })
+ }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
   if (prepareBlock(deviceId).state) return prepareBlock(deviceId).text
@@ -816,9 +823,9 @@ Item {
           }
          }
          // Every kind of connection is always shown; only the ones that answer are lit (green),
-         // the chosen one is framed.
+         // the chosen one is framed. In the camera's own order, as its ⚙ lists them (↑↓ there; 2.1.30 tests).
          Repeater {
-          model: connectionsRuntime.types
+          model: root.typesInOrder(cameraCell.cameraId)
           delegate: Button {
            id: chip
            required property var modelData

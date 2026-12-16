@@ -237,6 +237,13 @@ for name in ('cloud-down', 'local-up'):
     for _ in range(5): app.processEvents()
 assert len([c for c in pref_calls if c[0] == 'move']) == moves + 1 and row_order() == ['local', 'starlink', 'cloud', 'static'], (row_order(), pref_calls)
 assert chosen == [] and not visible('cameraAllowAsk'), chosen
+# A real click on «›» only unfolds the row (2.1.30 tests: it chose WireGuard too).
+for opened in (True, False):
+    chevron = item('cameraLinkOpen-cloud')
+    at = chevron.mapToScene(QPointF(chevron.width() / 2, chevron.height() / 2))
+    QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(at.x()), round(at.y())))
+    for _ in range(5): app.processEvents()
+    assert item('cameraLinkDetails-cloud').property('visible') is opened and chosen == [], chosen
 item('cameraLinkMove-starlink-down').clicked.emit()
 for _ in range(5): app.processEvents()
 for kind in ('local', 'starlink', 'static', 'cloud'):

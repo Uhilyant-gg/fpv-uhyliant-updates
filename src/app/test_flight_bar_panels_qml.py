@@ -71,7 +71,7 @@ VP = make('VP', {'busy': bool, 'label': str},
            'notAppliedFor': ((int,), str, lambda self, c: ''),
            'presetsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '6', 'name': 'Середній', 'active': True, 'size': '1280x720', 'fps': 30, 'bitrateKbps': 2048}]),
            'nowFor': ((int,), 'QVariantMap', lambda self, c: dict(NOW0) if c == 0 else {}),
-           'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048} if c == 0 else {}),
+           'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048, 'heldWhy': 'тепловізор у кадрі — до 30 к/с'} if c == 0 else {}),
            'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
@@ -286,6 +286,7 @@ assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('
 assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
 assert 'кодек H.265' in codec_hint()
 assert 'жовте камера тримає інакше' in child(bar, 'flightBarStreamHint1').property('text'), 'not the preset size: said in the hint'
+assert 'Мбіт/с) — тепловізор у кадрі — до 30 к/с' in child(bar, 'flightBarStreamHint1').property('text'), 'why the camera holds less, for a fixed preset too'
 # The camera's codec unknown (our firmware): the decoder's, never «—» while the video plays.
 _had = props['linkDoctor']._v['details']; props['linkDoctor']._v['details'] = dict(_had, codec='')
 NOW0.pop('codec'); props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.processEvents()
