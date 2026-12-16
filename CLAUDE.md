@@ -51,13 +51,15 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-16): RELEASED 2.1.31 (run 49836319747; Uhiles v2.1.31 pinned = fw 84a0342 (fw#62 thermal PiP
-  corner, fw#63 capture without encoder ROI, fw#64 second USB video as its own H.265 stream on video port + 1), agent
-  08656827, md5 1e7423e5; PRs #693, #696–#700). 2.1.31 = thermal settings in camera ⚙ (#693); capture no longer turns on
-  ROI, older cameras get roi=0 once (#696); bench fixes from autotest 2.1.30 (#697); zoom window with target capture (#698);
-  second video as its own stream, «USB-пристрої» (#699). «Тести 2.1.31» https://claude.ai/artifact/68FCMfuEFmh5VH8sQnjDT6
-  (carries everything not «так» in autotest 2.1.30; items marked «стенд — Claude» / «для власника»). E3822A is
-  disconnected: its second-stream hardware checks wait for it. NEXT: live test — drone on Starlink, PC on wired ISP.
+- CURRENT STATE (2026-12-16): RELEASED 2.1.32 (run 49897344302; Uhiles v2.1.32 pinned = fw 4a4c439 (fw#65 camera 2
+  ladder presets, fw#66 thermal pause after flight + 87 °C step-down, fw#67 USB PiP removed, fw#68 mic gain 0 dB, fw#69
+  telemetry first), agent 17141ede, md5 01b8568a; PRs #703–#723). 2.1.32 = «Камера 2 · USB» as a normal camera, per-camera
+  presets, camera 2 blue, per-stream latency, «Графіки потоків»; no banners over video, top-bar message line, equal tiles;
+  window lock/resize/snap; Starlink update/reboot blocks arming on the ground; mic noise suppression + sound checkboxes;
+  honest card states at start, card shows only ⚙ issues; «OSD»/«Відеопотоки» settings, new «Пульт»/«Запис»/«Трансляція»
+  pages, radio step diagnosis; telemetry/control first (DSCP EF, band 0). «Тести 2.1.32»
+  https://claude.ai/artifact/R73XZBM2XHK2geoecRXgKR. Faster releases in progress (#724: flaky tests, light release
+  verify, sharded CI). NEXT: live test — drone on Starlink, PC on wired ISP.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
