@@ -162,7 +162,10 @@ Rectangle {
    if (source.kind === "map") {
     mapPopup.tileY = sourceTile.mapToItem(root, 0, 0).y
     mapPopup.open()
-   } else root.openStreamSettings(source)
+   } else {
+    root.anchorAt(sourceTile)
+    root.openStreamSettings(source)
+   }
   }
  }
 
@@ -178,6 +181,7 @@ Rectangle {
    width: parent.width
    spacing: 7
    Tile {
+    id: mainTile
     objectName: "sideMain"
     on: true
     number: 1
@@ -189,7 +193,10 @@ Rectangle {
           + " F11 — на весь екран, F — вписати чи заповнити, 1…0 — пресети."
           + root.dotWord(dot, "відео йде", "відео йде з втратами, станція чекає цілого кадру", "відео немає"))
     onClicked: if (root.mainDetached || (Qt.application.screens.length > 1 && root.canDetachMain)) root.detachMainRequested()
-    onSettingsRequested: root.openStreamSettings(stream)
+    onSettingsRequested: {
+     root.anchorAt(mainTile)
+     root.openStreamSettings(stream)
+    }
    }
    Repeater {
     model: root.videoSources
@@ -222,6 +229,15 @@ Rectangle {
  function popupY(tileY, h) {
   var bottom = root.height - 6
   return Math.max(6, Math.min(tileY, bottom - h))
+ }
+ // Where the tile whose ⚙ opened a window of Main.qml («Картинка», «Звук з камери») stands, in this panel: that window
+ // opens beside its tile, not at the top of the screen (owner 2026-12-16: «вікно звуку чомусь вгорі відкривається»).
+ property real anchorTop: 6
+ property real anchorBottom: 6
+ function anchorAt(item) {
+  var at = item.mapToItem(root, 0, 0).y
+  root.anchorTop = at
+  root.anchorBottom = at + item.height
  }
  readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
@@ -487,6 +503,7 @@ Rectangle {
   Rectangle { Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 34; Layout.preferredHeight: 1; color: theme.hover }
   // Sound from the camera's microphone: only once the camera sent some (Uhiles 0.2.8+). Click = on/off (S).
   Tile {
+   id: soundTile
    objectName: "sideSound"
    visible: cameraAudio.available
    iconKind: "sound"
@@ -496,7 +513,10 @@ Rectangle {
    hint: "Звук (S): " + cameraAudio.text + ". " + (cameraAudio.muted ? "Клік або S — увімкнути." : "Клік або S — вимкнути.") + " ⚙ — гучність."
          + root.dotWord(dot, "звук грає", "звук від камери не йде", "звуку немає")
    onClicked: cameraAudio.toggleMute()
-   onSettingsRequested: root.openAudio()
+   onSettingsRequested: {
+    root.anchorAt(soundTile)
+    root.openAudio()
+   }
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   // Target capture on/off (owner 2026-12-11): off = a right click on the video captures nothing. Its ⚙ — what a capture
