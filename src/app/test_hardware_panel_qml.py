@@ -91,8 +91,21 @@ assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камер
 hw.setProperty('cameraSettingsWired', True); app.processEvents()
 assert find('hardwareCameraSettings').property('visible')
 find('hardwareCameraPresets').clicked.emit(); find('hardwareCameraSettings').clicked.emit()
-find('hardwareFcRow').activated.emit(); find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
-assert opened == ['openPresets', 'openCameraSettings', 'openController', 'openStarlink', 'openRecording'], opened
+find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
+assert opened == ['openPresets', 'openCameraSettings', 'openStarlink', 'openRecording'], opened
+# Each device row does its own thing (owner 2026-12-16: «Польотник» opened the radio's settings).
+def row_opens(name):
+    del opened[:]
+    row = find(name)
+    (row.activated if row.property('opens') else row.toggled).emit()
+    app.processEvents()
+    return list(opened)
+assert row_opens('hardwareFcRow') == [] and hw.property('fcOpen') is True, '«Польотник» unfolds, never the radio'
+assert find('hardwareFcProtocol') is not None and find('hardwareFcArm') is not None and find('hardwareFcData').property('text') == 'надходять'
+assert row_opens('hardwareRadioRow') == ['openController']
+assert row_opens('hardwareStarlinkRow') == ['openStarlink']
+assert row_opens('hardwarePc') == ['openRecording']
+hw.setProperty('fcOpen', False); app.processEvents()
 # The broadcast: its numbers, «Зупинити».
 assert find('hardwareBroadcast').property('value') == '18:04 · 2,5 Мбіт/с'
 find('hardwareBroadcast').toggled.emit(); app.processEvents()

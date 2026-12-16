@@ -12,7 +12,7 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openController()  // the flight controller's row and «Пульт»: the sticks, the switches, the flight mode
+ signal openController()  // the «Пульт» row: the sticks, the switches, the flight mode
  signal openStarlink()
  signal openConnection()
  signal openRecording()  // «ПК» opens the recording settings
@@ -25,10 +25,11 @@ Item {
  property var telemetry: ({})
  // The rows unfolded and «Для діагностики» (the unfolded mockup has the camera and the broadcast open together).
  property bool cameraOpen: false
+ property bool fcOpen: false
  property bool broadcastOpen: false
  property alias diagOpen: diag.open
  // The unfolded look (2-windows-expanded.html): the rows show their ⌄/› and the diagnostics a heading.
- readonly property bool expanded: diagOpen || cameraOpen || broadcastOpen
+ readonly property bool expanded: diagOpen || cameraOpen || fcOpen || broadcastOpen
  // The same verdicts as the flight bar's «Обладнання» (owner, 2026-12-05: the bar said «усе працює» over a red line).
  HardwareCheck { id: check; video: root.video; telemetry: root.telemetry }
  function levelOf(l) { return l && l.level ? l.level : "off" }
@@ -182,6 +183,15 @@ Item {
   var text = parts.filter(function(p) { return p !== "" }).join(" · ")
   return text !== "" ? text : "дані надходять"
  }
+ // What «Польотник» unfolds to: the flight controller itself (the radio has its own row, owner 2026-12-16).
+ readonly property var fcRows: [
+  {k: "Дані", v: fcLive ? "надходять" : (fcSeen ? "застаріли" : "немає"), obj: "hardwareFcData", level: fcLive ? "" : "warn"},
+  {k: "Протокол", v: fcLive && telemetry.provider && telemetry.provider !== "setup" ? telemetry.provider : "—", obj: "hardwareFcProtocol"},
+  {k: "Режим", v: fcLive ? (telemetry.flightMode || "—") : "—", obj: "hardwareFcMode"},
+  {k: "ARM", v: !fcLive || telemetry.armed === undefined || telemetry.armed === null ? "—" : (telemetry.armed === true ? "увімкнено" : "вимкнено"), obj: "hardwareFcArm"},
+  {k: "Порт", v: typeof fcLink !== "undefined" && fcLink !== null && fcLink.text ? fcLink.text : "—", obj: "hardwareFcPort"},
+  {k: "Батарея", v: fcLive ? powerValue() : "—", obj: "hardwareFcPower"},
+  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}]
  readonly property real skyOpen: {
   var st = dishD.side === "ground" ? ((typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.ground || {}) : {}).status || ({})) : (dishD.side === "drone" ? starlinkDish.status || ({}) : ({}))
   return st.obstructedPct !== undefined && st.obstructedPct !== null ? 100 - Number(st.obstructedPct) : -1
@@ -434,11 +444,13 @@ Item {
      name: "Польотник"
      value: root.fcWord
      dots: [root.worst([check.fcLinkState, check.fc, check.power, check.gps])]
-     opens: true
      topLine: true
+     expanded: root.fcOpen
+     selfToggle: false
      showChevron: root.expanded
-     hint: "Польотник дрона: його дані, батарея, GPS. Натисніть — режим польотника й перемикачі в «Пульт»."
-     onActivated: root.openController()
+     onToggled: root.fcOpen = !root.fcOpen
+     hint: "Польотник дрона: його дані, режим, батарея, GPS."
+     KeyValueGrid { objectName: "hardwareFcNumbers"; rowName: "hardwareFcDetail"; rows: root.fcOpen ? root.fcRows : [] }
     }
     ListRow {
      objectName: "hardwareRadioRow"

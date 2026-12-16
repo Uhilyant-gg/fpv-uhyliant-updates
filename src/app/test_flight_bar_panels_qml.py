@@ -535,8 +535,9 @@ setup_btn = child(hw, 'hardwareControllerSetup')
 assert setup_btn.property('text') == 'Налаштувати пульт'
 setup_btn.clicked.emit()
 assert opened == [1]
-child(hw, 'hardwareFcRow').activated.emit()
-assert opened == [1, 1]
+child(hw, 'hardwareFcRow').toggled.emit(); app.processEvents()
+assert opened == [1] and hw.property('fcOpen') is True, '«Польотник» unfolds its own data, not the radio'
+hw.setProperty('fcOpen', False); app.processEvents()
 assert child(hw, 'hardwareController').property('text') == 'Пульт готовий', child(hw, 'hardwareController').property('text')
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
