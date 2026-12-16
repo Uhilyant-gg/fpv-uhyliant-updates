@@ -27,6 +27,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+import flight_journal
 import flight_recorder
 import flight_verdict
 from json_store import read_json_dict, write_json_atomic
@@ -36,6 +37,7 @@ FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = "flight.json"
+SUMMARY_VERSION = 2  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
 _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
 # Fields whose change is an event, and how it is told.
@@ -95,7 +97,17 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         if event.get("kind") == "outage" and "бік: " in event.get("text", ""):
             side = event["text"].split("бік: ", 1)[1].split(" · ", 1)[0]
             sides[side] = sides.get(side, 0) + 1
+    found = verdict["recovery"]["outages"]
+    altitude = [s["altitude"] for s in samples if isinstance(s.get("altitude"), (int, float))]
+    distance = [s["homeDistance"] for s in samples if isinstance(s.get("homeDistance"), (int, float))]
     return {
+        "v": SUMMARY_VERSION,
+        "breaks": len(found),
+        "longestBreakS": max((o["seconds"] for o in found), default=0),
+        "latencyAvgMs": round(sum(latency) / len(latency), 1) if latency else None,
+        "lossAvgPct": round(sum(loss) / len(loss), 1) if loss else None,
+        "maxAltM": round(max(altitude)) if altitude else None,
+        "maxDistM": round(max(distance)) if distance else None,
         "outageSides": sides,
         "started": started,
         "ended": ended,
@@ -120,10 +132,12 @@ def summary_lines(summary: dict) -> list[str]:
     verdict = summary.get("verdict") or {}
     if verdict:
         lines = [verdict.get("title", "")]
-        lines += [
-            f"{t['label']}: {t['value']}" + (f" ({t['hint']})" if t["hint"] else "")
-            for t in flight_verdict.tiles(summary)
-        ]
+        for t in flight_verdict.tiles(summary):
+            if t["label"] == "Кадри" and summary.get("fpsAvg") is not None:
+                frames = f"{summary['fpsAvg']:g} к/с середнє · {summary['fpsMin']:g} к/с найменше"
+                lines.append("Кадри: " + frames.replace(".", ","))
+            else:
+                lines.append(f"{t['label']}: {t['value']}" + (f" ({t['hint']})" if t["hint"] else ""))
         lines += [str(c.get("text", "")) for c in verdict.get("causes") or []]
         back = verdict.get("recovery") or {}
         if back.get("text"):
@@ -182,6 +196,45 @@ def day_label(day, today) -> str:
 _read_json = read_json_dict
 
 
+def read_jsonl(path: Path) -> list[dict]:
+    rows = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    rows.append(entry)
+    except OSError:
+        pass
+    return rows
+
+
+def read_summary(folder: Path) -> dict:
+    """summary.json; one written by an older station is counted again from the flight's own seconds, once."""
+    summary = _read_json(folder / "summary.json")
+    if not summary or summary.get("v") == SUMMARY_VERSION:
+        return summary
+    samples = read_jsonl(folder / "seconds.jsonl")
+    if not samples:
+        return summary
+    fresh = summarize(
+        samples,
+        read_jsonl(folder / "events.jsonl"),
+        summary.get("started", ""),
+        summary.get("ended", ""),
+        summary.get("durationS", 0),
+    )
+    fresh = {**summary, **fresh}
+    try:
+        write_json_atomic(folder / "summary.json", fresh, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+    return fresh
+
+
 def list_flights(root: Path, today) -> list[dict]:
     """The flights in the black box, newest first, each with its day for grouping."""
     try:
@@ -191,7 +244,7 @@ def list_flights(root: Path, today) -> list[dict]:
     flights = []
     for folder in sorted(folders, key=lambda p: p.name, reverse=True):
         header = _read_json(folder / HEADER)
-        summary = _read_json(folder / "summary.json")
+        summary = read_summary(folder)
         try:
             started = datetime.strptime(folder.name[:19], "%Y-%m-%d_%H-%M-%S")
         except ValueError:
@@ -201,11 +254,14 @@ def list_flights(root: Path, today) -> list[dict]:
                 "path": str(folder),
                 "day": day_label(started.date(), today),
                 "time": started.strftime("%H:%M"),
-                "camera": summary.get("camera") or header.get("camera", ""),
+                "camera": summary.get("camera")
+                or header.get("camera", "")
+                or str(header.get("cameraId", ""))[:6].upper(),
                 "link": header.get("link", ""),
                 "finished": bool(summary),
                 "duration": format_duration(summary.get("durationS", 0)) if summary else "",
-                "outages": int(summary.get("outages", 0) or 0),
+                "breaks": int(summary.get("breaks", summary.get("outages", 0)) or 0),
+                "reach": flight_journal.reach(summary),
             }
         )
     return flights
@@ -388,7 +444,7 @@ class BlackBoxRuntime(QObject):
         """«Вийти»: every flight's JSON is read in a thread (1.2 s on the GUI thread with many flights, 2026-12-10)."""
         root, today = Path(self.folder), self._now().date()
         if not self._run_async:
-            self._flights = list_flights(root, today)
+            self._flights_read(list_flights(root, today))
             return
         threading.Thread(
             target=lambda: self._flightsRead.emit(list_flights(root, today)), name="flights-list", daemon=True
@@ -502,6 +558,11 @@ class BlackBoxRuntime(QObject):
         return list(self._flights)
 
     @Slot()
+    def reload(self):
+        """The window opened: read the journal in a thread (old summaries are counted again once)."""
+        self._read_flights_later()
+
+    @Slot()
     def refresh(self):
         self._flights = list_flights(Path(self.folder), self._now().date())
         self.changed.emit()
@@ -523,27 +584,25 @@ class BlackBoxRuntime(QObject):
         if folder is None:
             return {}
         header = _read_json(folder / HEADER)
+        samples = read_jsonl(folder / "seconds.jsonl")
+        events = read_jsonl(folder / "events.jsonl")
+        summary = read_summary(folder)
+        finished = bool(summary)
+        running = self._log is not None and self._log.folder.resolve() == folder
+        if not finished and samples:
+            # The station was closed in flight: what was written still counts.
+            summary = summarize(samples, events, header.get("started", ""), "", samples[-1].get("t", 0))
+        return flight_journal.details(header, summary, samples, events, finished, running)
+
+    @Slot(str, str, result="QVariantList")
+    def flightVideos(self, path, videos_folder):
+        """The station's recordings (dvr) made during this flight, oldest first."""
+        folder = self._own(path)
+        if folder is None:
+            return []
         summary = _read_json(folder / "summary.json")
-        events = []
-        try:
-            for line in (folder / "events.jsonl").read_text(encoding="utf-8").splitlines():
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict):
-                    events.append({"time": str(entry.get("time", "")), "text": str(entry.get("text", ""))})
-        except OSError:
-            pass
-        return {
-            "camera": header.get("camera", ""),
-            "link": header.get("link", ""),
-            "started": header.get("started", ""),
-            "lines": summary_lines(summary)
-            if summary
-            else ["Політ не завершився штатно (наприклад, станцію закрили)."],
-            "events": events,
-        }
+        started = _read_json(folder / HEADER).get("started", "")
+        return flight_journal.videos(videos_folder, started, summary.get("ended", ""))
 
     @Slot(str, result=bool)
     def openFlight(self, path):

@@ -9,6 +9,7 @@ ColumnLayout {
     property int limit: 8
     property string rowName: ""
     property string moreName: ""
+    property int timeLength: 5      // «12:31»; 8 = with seconds
     Theme { id: theme }
     spacing: 8
     Layout.fillWidth: true
@@ -20,7 +21,7 @@ ColumnLayout {
             objectName: row.obj || events.rowName
             Layout.fillWidth: true
             spacing: 6
-            Text { text: String(row.time || "").slice(0, 5); color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.minimumWidth: 36; Layout.alignment: Qt.AlignTop }
+            Text { text: String(row.time || "").slice(0, events.timeLength); color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.minimumWidth: 36; Layout.alignment: Qt.AlignTop }
             Text {
                 text: row.text || ""
                 color: row.level === "bad" || row.level === "warn" ? theme.winTextOf(row.level) : theme.winText2

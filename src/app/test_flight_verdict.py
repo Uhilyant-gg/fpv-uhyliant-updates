@@ -162,7 +162,7 @@ def test_the_tiles_are_four_numbers_in_a_row():
     assert [(t["label"], t["value"]) for t in tiles] == [
         ("Тривалість", "8 хв 1 с"),
         ("Без відео", "1 хв 29 с"),
-        ("Кадри", "29,7 / 7"),
+        ("Кадри", "29,7 к/с"),
         ("Затримка", "16 мс"),
     ]
     assert tiles[1]["hint"] == "2 обриви"

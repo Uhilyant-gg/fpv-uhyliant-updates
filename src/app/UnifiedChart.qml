@@ -20,6 +20,9 @@ Rectangle {
     property int decimals: 0
     property int capacity: 0          // points in the whole span (0: just the values); fewer values start at the right
     property string spanText: "15 хв тому"
+    property string endText: "зараз"       // the right end of the time axis
+    property bool showNow: true            // the value now in the title line (a past flight has none)
+    property string emptyText: "ще немає даних"
     property int plotHeight: 76
     readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property bool hasData: numbers.length > 0
@@ -54,8 +57,8 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
             Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { objectName: "chartNow"; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
-            Text { text: (chart.unit !== "" ? chart.unit + " " : "") + "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            Text { objectName: "chartNow"; visible: chart.showNow; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Text { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
         Canvas {
             id: canvas
@@ -157,13 +160,13 @@ Rectangle {
             Text {
                 objectName: "chartStats"
                 text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
-                                      + " · макс " + theme.winNum(chart.maxValue, chart.decimals) : "ще немає даних"
+                                      + " · макс " + theme.winNum(chart.maxValue, chart.decimals) : chart.emptyText
                 color: theme.winText2; font.family: theme.font; font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
-            Text { text: "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            Text { text: chart.endText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
     }
 }

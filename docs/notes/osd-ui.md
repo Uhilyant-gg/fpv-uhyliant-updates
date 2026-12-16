@@ -171,3 +171,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
   над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
+
+- «Польоти» window (2026-12-16): one count of breaks — flight_verdict.breaks() — for the badge, tiles and recovery lines;
+  what the window shows is flight_journal.py; summary.json has `v` (older ones are recounted from seconds.jsonl once).
