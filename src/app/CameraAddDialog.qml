@@ -259,13 +259,41 @@ Item {
    Button { objectName: "cameraAddBackToLogin"; flat: true; text: "Ввести пароль"; onClicked: cameraAdd.backToLogin() }
   }
 
-  // The ONE action of a failure.
-  PrimaryButton {
-   objectName: "cameraAddAction"
+  // The ONE action of a failure; when the copy of the old flash failed (nothing written) also «Прошити без копії».
+  RowLayout {
    visible: root.phase === "failed" && root.known && cameraAdd.actionText !== ""
-   big: false
-   text: root.known ? cameraAdd.actionText : ""
-   onClicked: cameraAdd.act()
+   spacing: 12
+   PrimaryButton {
+    objectName: "cameraAddAction"
+    big: false
+    text: root.known ? cameraAdd.actionText : ""
+    onClicked: cameraAdd.act()
+   }
+   Button {
+    objectName: "cameraAddNoBackup"
+    visible: root.known && cameraAdd.backupFailed
+    flat: true
+    text: "Прошити без копії"
+    onClicked: cameraAdd.flashWithoutBackup()
+    HoverHint { text: "Стара прошивка камери зітреться без копії на ПК: повернути її вже не вийде." }
+   }
+   Button { objectName: "cameraAddCancel"; visible: root.known && cameraAdd.backupFailed; flat: true; text: "Скасувати"; onClicked: cameraAdd.close() }
+  }
+
+  // Where the copy of the old flash was saved (before «Прошивка з нуля»).
+  RowLayout {
+   objectName: "cameraAddBackup"
+   visible: !root.adapter && root.known && cameraAdd.backupFolder !== ""
+   Layout.fillWidth: true
+   spacing: 8
+   Text {
+    objectName: "cameraAddBackupText"
+    Layout.fillWidth: true
+    text: root.known ? cameraAdd.backupText : ""
+    color: theme.textDim; font.pixelSize: 13
+    wrapMode: Text.WrapAnywhere
+   }
+   Button { objectName: "cameraAddOpenBackup"; flat: true; text: "Відкрити папку"; onClicked: cameraAdd.openBackup() }
   }
 
   // No network flash possible: the adapter / programmer steps, here in the same window.

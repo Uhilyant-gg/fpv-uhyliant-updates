@@ -35,6 +35,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import camera_flash_backup
 import camera_identity
 import camera_refind
 import camera_setup
@@ -90,6 +91,8 @@ TEXT = {
     "corrupt": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз.",
     "layout": "Камера відмовилась записати прошивку, нічого не змінено: не вдалося прочитати розмітку флешки камери. "
     "Прошийте її через адаптер.",
+    "backup": "Копію флешки камери не збережено ({why}), тому нічого не записано. Без копії старе з камери вже не "
+    "повернути. Спробуйте ще раз або прошийте без копії.",
     "no-fit": "Прошивка Uhiles не вміщається в розділи флешки цієї камери, нічого не змінено. "
     "Прошийте її через адаптер.",
 }
@@ -184,6 +187,7 @@ class CameraReflash(QObject):
         prepare_again=lambda device_id: None,
         test_package=lambda host, ours=False: "",
         ssh_key=None,
+        backup_root=lambda: None,
         run_async=True,
         sleep=time.sleep,
         clock=time.monotonic,
@@ -196,6 +200,8 @@ class CameraReflash(QObject):
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
+        # Where the full copy of a camera's flash goes before «Прошивка з нуля» (camera_flash_backup; None = no copy).
+        self._backup_root = backup_root
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
         self._old_bootargs = ""  # U-Boot's bootargs before spell_out_layout, put back when sysupgrade refuses
@@ -220,9 +226,11 @@ class CameraReflash(QObject):
 
     @Slot(str)
     @Slot(str, bool)
-    def start(self, device_id, keep=False):
+    @Slot(str, bool, bool)
+    def start(self, device_id, keep=False, no_backup=False):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
-        camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit."""
+        camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit. no_backup: the person chose to
+        flash without the copy of the old flash after it could not be made (camera_add «Прошити без копії»)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
@@ -255,10 +263,13 @@ class CameraReflash(QObject):
         self.changed.emit()
         if self._run_async:
             threading.Thread(
-                target=self._work, args=(device_id, host, sensor, True, bool(keep)), name="camera-reflash", daemon=True
+                target=self._work,
+                args=(device_id, host, sensor, True, bool(keep), bool(no_backup)),
+                name="camera-reflash",
+                daemon=True,
             ).start()
         else:
-            self._work(device_id, host, sensor, True, bool(keep))
+            self._work(device_id, host, sensor, True, bool(keep), bool(no_backup))
 
     def _progress(self, device_id, key):
         if self.busy(device_id):
@@ -304,7 +315,7 @@ class CameraReflash(QObject):
         else:
             session.put(path, package, 0o644)
 
-    def _work(self, device_id, host, sensor, ours=False, keep=False):
+    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
             ours = bool(ours)
@@ -322,15 +333,20 @@ class CameraReflash(QObject):
             self._say.emit(device_id, "send")
             # The person asked for it: a camera that answers with a new SSH key is flashed too (it is wiped anyway).
             self._forget_host(host)
+            backup = None if (test or no_backup) else self._backup_root()
             answer = camera_setup.with_camera(
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts),
+                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup),
             )
             state = answer.get("state")
             if state == "rebooting":
                 result = {"state": "done", "text": TEXT["reboot"]}
+                if answer.get("backupFolder"):
+                    result["backupFolder"] = answer["backupFolder"]
+            elif state == "no-backup":
+                result = {"state": "failed", "text": answer["text"], "backup": True}
             elif state in ("no-access", "unreachable"):
                 result = {"state": "failed", "text": TEXT[state], "adapter": state == "no-access"}
             elif answer.get("text"):
@@ -342,7 +358,7 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, package, host="", key_line="", keep=False, parts=None):
+    def _flash(self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -358,6 +374,14 @@ class CameraReflash(QObject):
             if not (0 < len(parts[0]) <= sizes.get("kernel", 0) and 0 < len(parts[1]) <= sizes.get("rootfs", 0)):
                 return {"state": "failed", "text": TEXT["no-fit"]}
             keep = False  # an older sysupgrade's camera is never ours: flashed from scratch
+        saved = ""
+        if backup is not None and not keep:
+            # Before anything is written (owner, 2026-12-16): the whole old flash on the PC, checked by MD5; a copy that
+            # fails stops here and the window asks («Прошити без копії» / «Скасувати»).
+            try:
+                saved = self._save_flash(session, device_id, backup)
+            except camera_flash_backup.BackupError as error:
+                return {"state": "no-backup", "text": TEXT["backup"].format(why=str(error))}
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
         sent = ((KERNEL_FILE, parts[0]), (ROOTFS_FILE, parts[1])) if old else ((PACKAGE, package),)
         for path, data in sent:
@@ -391,7 +415,33 @@ class CameraReflash(QObject):
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
         answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
-        return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
+        if answer["state"] == "refused":
+            return self._refused(session, device_id, answer["log"])
+        return dict(answer, backupFolder=saved) if saved else answer
+
+    def _save_flash(self, session, device_id, root) -> str:
+        """The whole flash to the PC (camera_flash_backup), «Зберігаю копію флешки камери на ПК · N з M МБ» meanwhile;
+        the folder it went to."""
+        told = [0.0]
+
+        def progress(done, total):
+            now = self._clock()
+            if done < total and now - told[0] < LIVE_EVERY_S:
+                return
+            told[0] = now
+            self._live.emit(
+                device_id,
+                {
+                    "text": camera_flash_backup.TEXT["read"]
+                    + f" · {upgrade_progress.megabytes(done)} з {upgrade_progress.megabytes(total)} МБ",
+                    "percent": int(done * 100 / total) if total else 100,
+                    "detail": "",
+                },
+            )
+
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {}) or {}
+        name = " ".join(x for x in (str(item.get("name") or "").strip(), device_id) if x)
+        return camera_flash_backup.read_flash(session, root, name, progress)["folder"]
 
     def _upgrade(self, session, device_id, command, host=""):
         """Runs sysupgrade and watches it: {"state": "rebooting"} or {"state": "refused", "log"} (nothing written).

@@ -558,6 +558,16 @@ _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
 _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 
 
+# «uh_usbpic 1 <fps>» (agents from 2026-12-16, owner «Так, роби» for E3822A): a USB camera's picture (the thermal
+# grabber) is composed into the stream, the agent holds the main video at most <fps> frames. No line: none / old agent.
+_USBPIC_LINE = re.compile(r"^uh_usbpic 1 (\d+)$", re.M)
+
+
+def _usbpic_line(metrics: str) -> dict:
+    found = _USBPIC_LINE.search(metrics)
+    return {"on": True, "fps": int(found.group(1))} if found else {}
+
+
 def _heat_line(metrics: str) -> dict:
     found = _HEAT_LINE.search(metrics)
     if not found:
@@ -738,6 +748,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "fps": _fps_line(metrics),
         "boot": _boot_line(metrics),
         "heat": _heat_line(metrics),
+        "usbPic": _usbpic_line(metrics),
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
@@ -3305,6 +3316,9 @@ class CameraAgent(QObject):
         )  # the camera eases the video for its heat (uh_heat); old agents: none
         if heat is not None:
             video["heatLevel"] = heat
+        usb_fps = (st.get("usbPic") or {}).get("fps")
+        if usb_fps:
+            video["usbPicFps"] = usb_fps  # the thermal picture in the stream: the main video held at this many frames
         if video.get("presets") and self._table is not None:
             video["tableOk"] = video.get("tableId") == self._table[1]
         video["at"] = time.strftime("%H:%M:%S")
