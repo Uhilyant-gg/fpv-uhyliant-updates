@@ -57,6 +57,9 @@ PUBLIC_EVERY_S = 60.0
 NOTE_KEEP_S = 600.0
 
 PROBE_INTERVAL_MS = 5000
+# At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
+# (one at once, one 5 s later), within the 10 s search (owner D6).
+PRESENCE_WINDOW_S = 8.0
 PROBE_TIMEOUT_S = 1.5
 PUNCH_PORT = 9  # discard: the packet only opens the way, nothing answers it
 
@@ -195,6 +198,12 @@ class ConnectionsRuntime(QObject):
         # everything); only noted, nothing is joined or set up until the camera is checked as usual.
         self._selected: dict[str, str] = {d: a["chosen"] for d, a in self._addresses.items() if a.get("chosen")}
         self._statuses: dict[str, dict[str, dict]] = {}
+        # device -> clock() until which it may still be «checking»; -inf once it was heard (its silence = offline).
+        self._unheard_until: dict[str, float] = {}
+        self._window_timer = QTimer(self)  # says «offline» the moment the window passes
+        self._window_timer.setSingleShot(True)
+        self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
+        self._window_timer.timeout.connect(self.changed.emit)
         self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self._in_flight: set[tuple[str, str]] = set()
@@ -224,6 +233,33 @@ class ConnectionsRuntime(QObject):
     @Property("QVariantMap", notify=changed)
     def statuses(self):
         return self._statuses
+
+    @Property("QVariantMap", notify=changed)
+    def presence(self):
+        """{device id: "online" (it answers now) / "checking" (just started, not heard yet) / "offline"}. Only a real
+        answer counts: its SSH or agent, or its video — never a router port proven open from outside."""
+        out = {}
+        for device_id in self._statuses:
+            if self._answers(device_id):
+                self._heard(device_id)
+                out[device_id] = "online"
+            else:
+                waiting = self._clock() < self._unheard_until.get(device_id, -1e18)
+                out[device_id] = "checking" if waiting else "offline"
+        return out
+
+    def _answers(self, device_id) -> bool:
+        statuses = self._statuses.get(device_id, {})
+        if any(entry.get("state") == "available" for kind, entry in statuses.items() if kind != "static"):
+            return True
+        return self._video_arrives(device_id)
+
+    def _heard(self, device_id):
+        self._unheard_until[device_id] = -1e18
+
+    def _open_window(self, device_id):
+        self._unheard_until[device_id] = self._clock() + PRESENCE_WINDOW_S
+        self._window_timer.start()
 
     @Property("QVariantMap", notify=changed)
     def selected(self):
@@ -312,6 +348,9 @@ class ConnectionsRuntime(QObject):
     # --- slots -----------------------------------------------------------------
     @Slot()
     def start(self):
+        for device_id, until in list(self._unheard_until.items()):
+            if until > -1e18:
+                self._open_window(device_id)  # the window counts from the first knock, not from building the runtime
         self.refresh()
         self._timer.start()
         self._auto_timer.start()
@@ -1146,7 +1185,10 @@ class ConnectionsRuntime(QObject):
                 else:
                     entry[kind] = cp.status_entry("checking")
             statuses[device_id] = entry
+            if device_id not in self._unheard_until:
+                self._open_window(device_id)
         self._statuses = statuses
+        self._unheard_until = {k: v for k, v in self._unheard_until.items() if k in statuses}
         self._selected = {k: v for k, v in self._selected.items() if k in statuses}
         self._update_push_statuses(emit=False)
         self._sync_listeners()
@@ -1239,6 +1281,8 @@ class ConnectionsRuntime(QObject):
                 statuses["static"] = cp.status_entry("unavailable", None, waiting)
             if fresh:
                 self._note_seen(device_id, "")
+            if self._video_arrives(device_id):
+                self._heard(device_id)
         if emit:
             self.changed.emit()
 
@@ -1732,6 +1776,7 @@ class ConnectionsRuntime(QObject):
         state = "available" if latency is not None else "unavailable"
         self._statuses[device_id][kind] = cp.status_entry(state, latency, None)
         if state == "available":
+            self._heard(device_id)
             self._note_seen(device_id, host)
         if state == "available" and not self._selected.get(device_id) and self._link_prefs.allowed(device_id, kind):
             # Nothing chosen yet: the first connection that answers is chosen by itself (never one that is not

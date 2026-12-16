@@ -92,6 +92,7 @@ def _private(host) -> bool:
 class CameraPreparation(QObject):
     changed = Signal()
     _finished = Signal(str, "QVariantMap")
+    _reached = Signal(str)  # the camera answered: only now is it said to be prepared
     _rechecked = Signal(str, str)
     _stamped = Signal(str, "QVariantMap")
     _wg_synced = Signal(str, "QVariantMap")
@@ -147,6 +148,7 @@ class CameraPreparation(QObject):
         self._states = {}  # device id -> "working" / "failed" / "no-access"
         self._next = {}  # device id -> not before (after a failure)
         self._finished.connect(self._done)
+        self._reached.connect(self._on_reached)
         self._rechecked.connect(self._recheck_done)
         self._stamped.connect(self._stamp_done)
         self._wg_synced.connect(self._wg_done)
@@ -193,12 +195,13 @@ class CameraPreparation(QObject):
         """Why «Почати політ» waits for this camera (owner, 2026-12-05 «менше кнопок»: the flight screen only gets
         a prepared camera). {} = nothing to wait for: prepared, or a camera the station does not prepare (not in
         its own network, no agent in this build). Otherwise {state: "working" / "failed" / "no-video" /
-        "no-access", text, problem}. A flight controller is never needed for this."""
+        "no-access", text, problem}; "waiting" (no text) until the camera has answered. A flight controller is never
+        needed for this."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or not self.needs(item) or not _private(self._host(item)):
             return {}
-        state = self._states.get(device_id, "") or "working"
+        state = self._states.get(device_id, "") or "waiting"
         if state == "offline":
             # Switched off (nothing answers at its address): the card says «Не в мережі», nothing about preparing
             # (owner, 2026-12-09, after 2.1.0: «Не вдалося підготувати камеру» under a camera that was off).
@@ -208,6 +211,8 @@ class CameraPreparation(QObject):
             # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
             text = f"Є нова прошивка {update.get('label', '')} · Оновити"
             return {"state": "update", "text": text, "problem": False, "update": dict(update)}
+        if state == "waiting":
+            return {"state": state, "text": "", "problem": False}
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
         out = {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
@@ -273,7 +278,7 @@ class CameraPreparation(QObject):
                 continue
             self._busy = device_id
             if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
-                self._states[device_id] = "working"
+                self._states.pop(device_id, None)  # nothing is said until it answers (_on_reached)
             self.changed.emit()
             self._start(self._work, device_id, host)
             return
@@ -329,6 +334,11 @@ class CameraPreparation(QObject):
             self._wg_next[device_id] = now + RECHECK_S
             self._start(self._wg_sync, device_id, host)
             return
+
+    def _on_reached(self, device_id):
+        if self._busy == device_id:
+            self._states[device_id] = "working"
+            self.changed.emit()
 
     def _start(self, work, device_id, host):
         if self._run_async:
@@ -566,6 +576,7 @@ class CameraPreparation(QObject):
                     result.update(self._where(item, host, None))  # or answering at a new address (its MAC there)
                 self._finished.emit(device_id, result)
                 return
+            self._reached.emit(device_id)
             if first.get("state") == "done" and first.get("action") in ("other", "adopt"):
                 result.update(first, state="identity")
                 self._finished.emit(device_id, result)

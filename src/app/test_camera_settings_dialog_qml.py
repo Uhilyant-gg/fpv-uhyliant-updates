@@ -56,7 +56,7 @@ def allow(self, d, k, on):
     pref_calls.append(('allow', k, on))
     PREFS['allowed'][k] = on
     self.changed.emit()
-Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
+Connections = make('Connections', {'presence': 'QVariantMap', 'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
                                    'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap', 'ipv6': 'QVariantMap'},
                    {'oursFor': ((str,), bool, lambda self, d: OURS),
                     'linksFor': ((str,), 'QVariantMap', lambda self, d: dict(LINKS)),
@@ -113,7 +113,7 @@ statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
 facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6', 'firmware': 'Uhiles 0.2.6', 'freeMb': 8.5,
                 'video': {'fps': 60, 'bitrateKbps': 4096}, 'clockOffsetS': -37.4, 'clockSynced': True}}
 objs = dict(
-    connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
+    connectionsRuntime=Connections(presence={'c1': 'online'}, statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
                                    bindStatus={}, ipv6={'c1': {'pc': '', 'camera': '', 'direct': False}}),
     stationReach=Reach(revision=0), cameraZone=Zone(info=''),
     cameraPrepare=Prepare(states={}), cameraAdd=Add(updating=False, deviceId=''),
