@@ -212,30 +212,42 @@ def test_the_stream_cannot_start_says_why_and_composes_nothing():
     assert not any("stream=0" in c or "enabled=" in c for c in agent.calls)
 
 
-def test_an_older_firmware_still_composing_is_told_to_stop_once():
-    """Uhiles ≤ 2.1.31 composed the USB picture into the main video (``active``) until its own stream was asked for; if
-    it still composes after that, ``enabled=0`` once (owner: «видали … накладення»)."""
+def test_an_older_firmware_opening_its_stream_is_never_switched_off():
+    """Bench 2.1.31 (E3822A): Uhiles 2.1.31 says ``active`` for the seconds its own stream is still opening;
+    ``enabled=0`` there switched the USB camera off altogether («немає сигналу»). Only a stream that cannot start
+    (``error``) gets the composed picture switched off, once."""
     pip, agent = make()
-    agent.st["active"] = True
-    real = agent.encoder_json
-
-    def composing(host, path):
-        answer = real(host, path)
-        if "enabled=0" not in path:
-            answer["active"] = True
-            agent.st["active"] = True
-        else:
-            agent.st["active"] = answer["active"] = False
-        return answer
-
-    agent.encoder_json = composing
+    agent.st.update(enabled=True, active=True)  # composing until the stream is up
     pip.refresh()
-    first_stream = next(i for i, c in enumerate(agent.calls) if "stream=1" in c)
-    assert agent.calls.index("/api/v1/pip?enabled=0") > first_stream, "first its own stream is asked for"
+    pip.refresh()
+    assert any("stream=1" in c for c in agent.calls)
+    assert not any("enabled=" in c for c in agent.calls), "never while the stream is opening"
+    agent.st["stream"] = {**agent.st["stream"], "error": "encoder"}  # the camera cannot: composes again
+    pip.refresh()
     assert agent.calls.count("/api/v1/pip?enabled=0") == 1
+    assert pip.notSendingWhy, "says why"
     pip.refresh()
     pip.refresh()
     assert agent.calls.count("/api/v1/pip?enabled=0") == 1, "once"
+
+
+def test_a_usb_camera_switched_off_by_an_older_station_is_switched_on_again_once():
+    pip, agent = make()
+    agent.st.update(enabled=False, active=False)
+    pip.refresh()
+    assert agent.calls.count("/api/v1/pip?enabled=1") == 1 and agent.st["enabled"] is True
+    agent.st["enabled"] = False  # the pilot's own older choice comes back: not fought
+    pip.refresh()
+    pip.refresh()
+    assert agent.calls.count("/api/v1/pip?enabled=1") == 1
+
+
+def test_a_firmware_without_composing_gets_no_switch():
+    pip, agent = make()
+    pip.set_shown(True)
+    pip.refresh()
+    pip.refresh()
+    assert not any("enabled=" in c for c in agent.calls)
 
 
 def test_a_firmware_without_the_second_stream_says_update():

@@ -213,7 +213,8 @@ ApplicationWindow {
     // The window whose camera is the big view now (swapped), or null: the main camera is big. The capture, the target's
     // frame and its zoom window follow the big view (owner 2026-12-16).
     readonly property Item bigWindow: mainSource >= 0 && extraRepeater.itemAt(mainSource) && (extraWindows.windows[mainSource] || {}).kind !== "map" ? extraRepeater.itemAt(mainSource) : null
-    onMainSourceChanged: {
+    // (on bigWindow itself, not on mainSource: a handler of mainSource may run before this binding has followed it)
+    onBigWindowChanged: {
         // Another camera is big: a held target is let go (its place belongs to the other picture), said in a line.
         if (typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.setOnSecond(bigWindow !== null))
             topNotes.showCaptureHint("Ціль відпущено: захват тепер на камері " + (bigWindow !== null ? "«" + ((extraWindows.windows[mainSource] || {}).name || "2") + "»" : "1") + ", права кнопка — захопити");

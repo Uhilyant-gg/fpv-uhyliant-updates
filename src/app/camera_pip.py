@@ -503,15 +503,26 @@ class CameraPip(QObject):
         return bool(camera) and camera == (getattr(self._devices, "activeId", "") or "")
 
     def _stop_composing(self, camera) -> bool:
-        """An older firmware (Uhiles ≤ 2.1.31) still composing the USB picture into the main video (``active``): told
-        ``enabled=0`` once (owner 2026-12-16: no composed picture any more) — after the second stream was asked for
-        (it composes only until then), or at once on a firmware without the second stream."""
+        """An older firmware (Uhiles ≤ 2.1.31) composes the USB picture into the main video (``active``) while its own
+        stream is not on. Owner 2026-12-16: no composed picture any more. It is told ``enabled=0`` once only when it
+        has no second stream at all, or the stream was asked for and the camera says why it cannot (``error``) — never
+        in the seconds the stream is still opening (``enabled=0`` there switches the USB camera off altogether, bench
+        2.1.31). A USB camera left switched off (by an older station) while its stream can run is switched on again."""
         state = self._state or {}
         stream = self._stream()
+        if "enabled" not in state:
+            return False  # Uhiles ≥ 2.1.32: nothing is composed, no switch
+        can_stream = stream is not None and self.thermal is not None
+        if not state.get("enabled"):
+            if can_stream and camera not in self._composed_off and not stream.get("error"):
+                self._composed_off.add(camera)
+                self._send({"enabled": 1}, {"enabled": True}, fail_text="")
+                return True
+            return False
         if not state.get("active") or camera in self._composed_off:
             return False
-        if stream is not None and self.thermal is not None and not stream.get("wanted"):
-            return False  # asked for its own stream first (_follow_stream); still composing after that = told off
+        if can_stream and not (stream.get("wanted") and stream.get("error")):
+            return False  # its own stream is (being) set up: it stops composing by itself
         self._composed_off.add(camera)
         self._send({"enabled": 0}, {"enabled": False, "active": False}, fail_text="")
         return True
