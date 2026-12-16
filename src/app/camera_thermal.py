@@ -259,6 +259,14 @@ class ThermalRuntime(QObject):
         self._counted_at = None
         self._kbps = 0
         self._fps = 0.0
+        # Its own losses and unevenness (owner 2026-12-16: each stream's row and chart lines): RTP numbers and times.
+        self._seq_last = None  # the newest sequence number seen (16 bits)
+        self._seq_expected = 0  # packets the numbers say were sent since the last look
+        self._seq_got = 0  # packets that came since the last look
+        self._jitter = 0.0  # RFC 3550 interarrival jitter, in 90 kHz ticks
+        self._transit = None
+        self._loss_pct = 0.0
+        self._jitter_ms = 0.0
         self._breaks = 0  # times it stopped coming while it was asked for (the black box, «Обладнання»)
         self._rec = None
         self._dvr = None
@@ -292,6 +300,16 @@ class ThermalRuntime(QObject):
     @Property(float, notify=changed)
     def fps(self):
         return self._fps if self._live else 0.0
+
+    @Property(float, notify=changed)
+    def lossPct(self):
+        """Its packets lost on the way over the last second (%): the gaps in the RTP numbers."""
+        return self._loss_pct if self._live else 0.0
+
+    @Property(float, notify=changed)
+    def jitterMs(self):
+        """How unevenly its packets arrive (RFC 3550 jitter, ms)."""
+        return self._jitter_ms if self._live else 0.0
 
     @Property(int, notify=changed)
     def breaks(self):
@@ -356,10 +374,14 @@ class ThermalRuntime(QObject):
         else:
             kbps, fps = 0, 0.0
         self._bytes, self._frames, self._counted_at = 0, 0, now
+        expected, got = self._seq_expected, self._seq_got
+        self._seq_expected = self._seq_got = 0
+        loss = round(max(0.0, 100.0 * (expected - got) / expected), 1) if expected > 0 else 0.0
+        jitter = round(self._jitter / 90.0, 1)
         if self._live and not live and self.available:
             self._breaks += 1
-        if live != self._live or kbps != self._kbps or fps != self._fps:
-            self._live, self._kbps, self._fps = live, kbps, fps
+        if (live, kbps, fps, loss, jitter) != (self._live, self._kbps, self._fps, self._loss_pct, self._jitter_ms):
+            self._live, self._kbps, self._fps, self._loss_pct, self._jitter_ms = live, kbps, fps, loss, jitter
             self.changed.emit()
 
     def _open_output(self, device):
@@ -385,6 +407,8 @@ class ThermalRuntime(QObject):
         self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
         if len(packet) > 1 and packet[1] & 0x80:
             self._frames += 1  # a picture's last packet
+        if len(packet) >= 8:
+            self._count(packet, self._clock())
         dest, sock = self._dest, self._sock
         if dest is not None and sock is not None:
             try:
@@ -394,6 +418,27 @@ class ThermalRuntime(QObject):
         rec = self._rec
         if rec is not None:
             rec.feed(packet)
+
+    def _count(self, packet: bytes, at: float):
+        """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet; a jump of over 1000 or a step back
+        is a restart of the camera's stream, not a loss."""
+        seq = int.from_bytes(packet[2:4], "big")
+        stamp = int.from_bytes(packet[4:8], "big")
+        last = self._seq_last
+        step = 1 if last is None else (seq - last) & 0xFFFF
+        if last is not None and step == 0:
+            return  # a duplicate
+        if step > 1000:
+            step = 1  # a restart (or a packet from far back): counted as one
+        self._seq_last = seq
+        self._seq_expected += step
+        self._seq_got += 1
+        transit = at * 90000.0 - stamp
+        if self._transit is not None:
+            d = abs(transit - self._transit)
+            if d < 90000.0 * 10:  # a restart's new clock is not jitter
+                self._jitter += (d - self._jitter) / 16.0
+        self._transit = transit
 
     # --- the recording ------------------------------------------------------------------------------
     def attach_dvr(self, dvr):

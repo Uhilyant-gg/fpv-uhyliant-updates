@@ -57,7 +57,8 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap',
+                    'positionState': 'QVariantMap', 'dishHeading': float, 'droneHeading': float, 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 _dishes = []
@@ -128,7 +129,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
+                     position={}, positionState={}, dishHeading=-1.0, droneHeading=-1.0, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -139,17 +140,30 @@ props = dict(
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
-Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'worsening': bool, 'trendText': str})
+SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 'QVariantList', 'autoShare': 'QVariantMap'},
+          {'choose': ((str,), bool, lambda self, k: second_chosen.append(k) or True)})
+second_chosen = []
+props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий',
+                            autoShare={'text': 'до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою'},
+                            presets=[{'key': '2', 'name': 'Мінімум', 'size': '352x288', 'fps': 15, 'bitrateKbps': 100, 'active': False, 'nearest': ''},
+                                     {'key': '7', 'name': 'Високий', 'size': '720x576', 'fps': 25, 'bitrateKbps': 4096, 'active': True, 'nearest': ''}])
+Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'history': 'QVariantMap', 'worsening': bool, 'trendText': str})
 import math as _m
 _long_delay = [None if 120 <= i < 130 else round(90 + 40 * _m.sin(i / 17) + (180 if 200 <= i < 215 else 0)) for i in range(300)]
-props['linkWatch'] = Watch(longGraph={'delay': _long_delay, 'lost': [120 <= i < 130 for i in range(300)], 'at': ['12:00:00'] * 300, 'bands': [150.0, 300.0]},
+props['linkWatch'] = Watch(history={'step': 5, 'span': 900, 'lost': [False, False, True, False], 'delay': [80.0, 90.0, None, 100.0],
+                                    'loss': [0.0, 1.0, None, 0.5], 'kbps': [3000.0, 3200.0, None, 3100.0],
+                                    'delay2': [95.0, 110.0, None, 120.0], 'loss2': [0.0, 4.0, None, 2.0], 'kbps2': [400.0, 420.0, None, 380.0]},
+                           longGraph={'delay': _long_delay, 'lost': [120 <= i < 130 for i in range(300)], 'at': ['12:00:00'] * 300, 'bands': [150.0, 300.0]},
                            graph={'lost': [False, False, True, False], 'at': ['12:00:01', '12:00:02', '12:00:03', '12:00:04'],
-                                  'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad']},
+                                  'loss': {'values': [0.0, 4.0, None, 12.0], 'levels': ['ok', 'warn', '', 'bad'], 'now': 12.0, 'level': 'bad'},
                                   'delay': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
                                             'bands': [150.0, 300.0], 'normal': 145.0, 'spike': True},
                                   # The bar shows the network's ping alone (owner 2026-12-11), never the screen estimate.
                                   'ping': {'values': [90.0, 200.0, None, 400.0], 'levels': ['ok', 'warn', '', 'bad'],
-                                           'bands': [100.0, 200.0], 'normal': 145.0, 'spike': True}},
+                                           'bands': [100.0, 200.0], 'normal': 145.0, 'spike': True, 'now': 400.0, 'level': 'bad'},
+                                  # Camera 2's own lines (owner 2026-12-16): blue beside camera 1's.
+                                  'ping2': {'values': [110.0, 120.0, None, 130.0], 'levels': ['warn', 'warn', '', 'warn'], 'now': 130.0, 'level': 'warn'},
+                                  'loss2': {'values': [0.0, 0.0, None, 1.0], 'levels': ['ok', 'ok', '', 'ok'], 'now': 1.0, 'level': 'ok'}},
                            worsening=False, trendText='')
 for name, obj in props.items():
     ctx.setContextProperty(name, obj)
@@ -197,21 +211,19 @@ link = child(bar, 'flightBarLink')
 assert bar.findChild(QObject, 'flightBarLinkStrips') is None
 pulse = child(bar, 'flightBarLatency')
 assert pulse.property('visible') and pulse.property('lineShown') and pulse.property('count') == 4
-now = child(pulse, 'latencyPulseNow')
-# Owner (2026-12-11, «збільш його розмір»): the line ≈2× wider and the bar's full height, the number large and bold.
+# Owner (2026-12-16): only the graph — no big number on its right (each stream's row says its own delay now).
+assert bar.findChild(QObject, 'latencyPulseNow') is None, 'the number on the right is gone'
+# Owner (2026-12-11, «збільш його розмір»): the line ≈2× wider and the bar's full height.
 _line = child(pulse, 'latencyPulseLine')
-assert _line.property('width') >= 170, _line.property('width')
+assert pulse.property('implicitWidth') >= 170 and _line.property('width') >= 90, _line.property('width')
 assert pulse.property('height') >= bar.property('height') - 10 and _line.property('height') == pulse.property('height'), (pulse.property('height'), bar.property('height'))
-_label = now.findChildren(QObject)[0]
-assert _label.property('font').pixelSize() >= 20 and _label.property('font').bold(), _label.property('font')
-assert now.property('height') <= pulse.property('height'), 'the number stays inside the bar'
-# A narrow bar: the number only, a little smaller; the bar stays one line.
+assert pulse.property('width') == _line.property('width'), 'the graph alone'
+# A narrow bar: a shorter line, still the graph; the bar stays one line.
 bar.setProperty('width', 1000); app.processEvents()
-assert not pulse.property('lineShown') and not _line.property('visible') and _label.property('font').pixelSize() < 20
-assert pulse.property('width') == now.property('width'), 'no room taken by the hidden line'
+assert _line.property('visible') and 90 <= _line.property('width') < 170 and pulse.property('implicitWidth') < 170
 bar.setProperty('width', 1366); app.processEvents()
-assert _line.property('visible') and _label.property('font').pixelSize() >= 20
-assert now.property('text') == '400 мс' and now.property('level') == 'bad' and pulse.property('spike'), now.property('text')
+assert pulse.property('implicitWidth') >= 170
+assert pulse.property('nowText') == '400 мс' and pulse.property('nowLevel') == 'bad' and pulse.property('spike')
 from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
 _desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
 assert '12:00:03' in _desc and 'обрив' in _desc, _desc
@@ -225,10 +237,10 @@ assert _streams.property('x') + _streams.property('width') <= pulse.property('x'
 _g = props['linkWatch']._v['graph']
 props['linkWatch']._v['graph'] = dict(_g, lost=[False] * 4, delay=dict(_g['delay'], values=[999.0] * 4), ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, 110.0], levels=['ok'] * 4, spike=True))
 props['linkWatch'].changed.emit(); app.processEvents()
-assert now.property('level') == 'warn' and now.property('text') == '110 мс'
+assert pulse.property('nowLevel') == 'warn' and pulse.property('nowText') == '110 мс'
 props['linkWatch']._v['graph'] = dict(_g, lost=[False, False, False, True], ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, None], spike=False))
 props['linkWatch'].changed.emit(); app.processEvents()
-assert now.property('text') == 'обрив' and now.property('level') == 'bad'
+assert pulse.property('nowText') == 'обрив' and pulse.property('nowLevel') == 'bad'
 props['linkWatch']._v['graph'] = _g
 props['linkWatch'].changed.emit(); app.processEvents()
 # The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
@@ -261,8 +273,39 @@ for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', '
 # Owner (2026-12-10): only preset · frames · Mbit/s on the row, readable; the codec and the delay are in the hint.
 cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamFps', 'flightBarStreamKbps')]
 assert cells[0] == '30 к/с' and cells[1].endswith('Мбіт/с'), cells
-for gone in ('flightBarStreamCodec1', 'flightBarStreamDelay1'):
-    assert bar.findChild(QObject, gone) is None, gone
+assert bar.findChild(QObject, 'flightBarStreamCodec1') is None
+# Owner (2026-12-16): each row its own delay now, «30 к/с · 4,3 Мбіт/с · 45 мс», lit by the chain's thresholds.
+_d1 = child(bar, 'flightBarStreamDelay1')
+assert _d1.property('text') == '400 мс' and _d1.property('level') == 'bad', _d1.property('text')
+_l1 = child(bar, 'flightBarStreamLoss1')
+assert _l1.property('visible') and _l1.property('text') == 'втрати 12 %' and _l1.property('level') == 'bad', _l1.property('text')
+# Camera 2 (owner 2026-12-16): its own row — blue badge, its own delay, its own preset from its own menu.
+_wins = props['extraWindows']._v['windows']
+props['extraWindows']._v['windows'] = [dict(_wins[0], channel=1)] + _wins[1:]
+props['extraWindows'].changed.emit(); app.processEvents()
+from PySide6.QtGui import QColor as _QC
+_badge2 = child(bar, 'flightBarStreamBadge2')
+_c2, _c1 = _QC(_badge2.property('color')), _QC(child(bar, 'flightBarStreamBadge1').property('color'))
+assert _c2.blue() > _c2.red() and _c2.blue() > _c2.green(), 'camera 2 is blue'
+assert _c1.green() > _c1.red() and _c1.green() > _c1.blue(), 'camera 1 keeps its green'
+_d2 = child(bar, 'flightBarStreamDelay2')
+assert _d2.property('text') == '130 мс' and _d2.property('level') == 'warn', _d2.property('text')
+assert not child(bar, 'flightBarStreamLoss2').property('visible'), '1 % is no problem: not shown'
+assert child(bar, 'flightBarStreamPreset2').property('text') == 'Високий'
+from PySide6.QtCore import QMetaObject
+menu = child(bar, 'flightBarPresetMenu')
+menu.setProperty('channel', 1)
+QMetaObject.invokeMethod(menu, 'refresh')
+items = menu.property('items')
+items = items.toVariant() if hasattr(items, 'toVariant') else items
+assert [i['key'] for i in items] == ['2', '7'] and [i['key'] for i in items if i['active']] == ['7'], items
+assert 'поступається першою' in child(bar, 'flightBarPresetAuto').property('text')
+assert not child(bar, 'flightBarPresetSettings').property('visible'), 'the main camera\'s settings only on its own menu'
+QMetaObject.invokeMethod(child(bar, 'flightBarPresetAuto'), 'triggered')
+assert second_chosen == ['1'] and chosen == [], 'camera 2\'s menu never chooses the main camera\'s preset'
+menu.setProperty('channel', 0)
+props['extraWindows']._v['windows'] = _wins
+props['extraWindows'].changed.emit(); app.processEvents()
 assert child(bar, 'flightBarStreamFps1').property('font').pixelSize() >= 13, 'readable'
 from PySide6.QtGui import QColor
 assert QColor(child(bar, 'flightBarStreamFps1').property('color')) == QColor(child(bar, 'flightBarStreamPreset1').property('color')), 'no colour while all is well'
@@ -737,6 +780,22 @@ for _angle, _turn, _text in ((0, 0, 'Starlink дивиться по носу д�
     if _turn >= 0:
         assert round(_arrow.property('rotation')) == _turn, (_angle, _arrow.property('rotation'))
         assert child(sl, 'starlinkSkyCanvas').property('rotation') == 0, 'the map stands still'
+# «Позиція» (owner 2.1.31: «немає» over real coordinates): the header is the position's own state, not the GPS fix.
+_status = _d._v['status']
+_d._v['status'] = dict(_status, gpsValid=False, gpsSats=5, gpsInhibited=True)
+_d._v['position'] = {'lat': 48.5, 'lon': 35.0, 'alt': 120.0, 'sigmaM': 0.33, 'source': 5}
+_d._v['positionState'] = {'word': 'є · від Starlink', 'level': 'ok', 'source': 'супутники Starlink'}
+_d._v['dishHeading'] = 330.0; _d._v['droneHeading'] = 299.0
+_d.changed.emit(); app.processEvents()
+_pos = sl.property('posState')  # a QJSValue or already a dict, by the PySide version
+assert getattr(_pos, 'toVariant', lambda: _pos)()['word'] == 'є · від Starlink'
+_rows = {r['k']: r['v'] for r in sl.property('positionRows').toVariant()}
+assert _rows['Джерело'] == 'супутники Starlink' and _rows['Точність'] == '±0,3 м', _rows
+assert _rows['Супутники GPS'] == '5 · GPS вимкнено («Ігнорувати GPS»)', _rows
+_rows = {r['k']: r['v'] for r in sl.property('attitudeRows').toVariant()}
+assert _rows['Азимут'] == '330°' and _rows['Курс дрона'] == '299° · з антени', _rows
+_d._v['status'] = _status; _d._v['position'] = {}; _d._v['positionState'] = {}
+_d.changed.emit(); app.processEvents()
 import os as _os
 _d._v['mount'] = {'angle': int(_os.environ.get('STARLINK_ANGLE', '35')), 'source': 'manual'}; _d.changed.emit(); app.processEvents()
 if _os.environ.get('STARLINK_SHOT'):
@@ -759,6 +818,14 @@ assert _vals['tileDelay'] == '129' and _vals['tileOutages'] == '2' and _vals['ti
 _boxes = [chain_link(_cp, k) for k in ('camera', 'channel', 'internet', 'pc')]
 assert [b.property('value') for b in _boxes][1] != '' and all(len(b.property('value')) <= 16 for b in _boxes), [b.property('value') for b in _boxes]
 assert child(_cp, 'latencyChart').property('visible') and child(_cp, 'lossChart').property('visible'), 'the delay and the loss, 15 minutes'
+# Owner 2026-12-16: camera 2's own line, blue, on the delay, loss and bitrate charts; its value now beside camera 1's.
+for _name, _now2 in (('latencyChart', 'Кам 2 120'), ('lossChart', 'Кам 2 2,0'), ('bitrateChart', 'Кам 2 0,4')):
+    _ch = child(_cp, _name)
+    assert _ch.property('visible') and _ch.property('hasSecond'), _name
+    assert child(_ch, 'chartNow2').property('text') == _now2, (_name, child(_ch, 'chartNow2').property('text'))
+    assert child(_ch, 'chartNow').property('text').startswith('Кам 1 '), _name
+assert child(_cp, 'bitrateChart').property('values').toVariant()[-1] == 3.1, 'Mbit/s'
+
 _rows = [i for i in _items(child(_cp, 'connectionOutages')) if i.objectName() == 'connectionOutageRow']
 keep.append(_rows)
 assert len(_rows) == 2

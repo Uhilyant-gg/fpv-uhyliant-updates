@@ -163,7 +163,7 @@ all_named('videoPresetsReset')[0].clicked.emit()
 app.processEvents()
 in_confirm('videoPresetsResetYes').clicked.emit()
 app.processEvents()
-assert runtime.slots[7]['name'] != 'Ніч', '«Так» = the standard presets'
+assert runtime.slots[7].get('name') != 'Ніч', '«Так» = the standard presets'
 
 # The title and «Закрити» stand still while the presets scroll under them (owner 2.1.14).
 from PySide6.QtCore import QPointF

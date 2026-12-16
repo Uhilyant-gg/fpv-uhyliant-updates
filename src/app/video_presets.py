@@ -57,11 +57,12 @@ FPS_FOR_KBPS = ((200, 10), (400, 15), (4096, 30))
 # the pilot may set 1920×1080 in a preset by hand.
 # Starlink on the drone carries at most ~6 Mbit/s and works reliably up to ~2.5 Mbit/s
 # (owner's measurements), so the ladder stops at 6.
-# Nine even steps (owner 2026-12-10, «9 для плавності налаштувань»): each one ≈1.67× the one below, from 100 kbit/s to
-# 6 Mbit/s (log-spaced: the picture changes by about as much at every step, the bench's quality grows with log(bitrate));
-# frames by FPS_FOR_KBPS, so 60 only on the top step.
-LADDER_KBPS = (100, 170, 280, 470, 780, 1331, 2253, 3686, 6144)
-LADDER_VERSION = 2  # the station's presets file holds this; an older one gets the new ladder once (dev only)
+# The same ladder for both cameras (owner 2026-12-16, «Авто · 0,1 · 0,3 · 0,6 · 1,2 · 2,5 · 4 · 6 Мбіт/с»; before it nine
+# log-even steps): seven steps on the keys 2…8, the keys 9 and 0 left free for the pilot's own presets. The camera 2's
+# steps are the same bitrates with its own frames and picture (second_presets.py). Frames by FPS_FOR_KBPS, so 60 only
+# from 4 Mbit/s.
+LADDER_KBPS = (100, 300, 600, 1200, 2560, 4096, 6144)
+LADDER_VERSION = 3  # the station's presets file holds this; an older one gets the new ladder once (dev only)
 # Below this bitrate 30 frames a second look better than 60 (the bench), in the presets and in «Авто».
 FPS_HIGH_FROM_KBPS = 4096
 LOW_LINK_FPS = 30
@@ -113,8 +114,6 @@ LADDER_NAMES = (
     "Мінімум",
     "Дуже слабкий",
     "Слабкий",
-    "Ощадливий",
-    "Нижче середнього",
     "Середній",
     "Добрий",
     "Високий",
@@ -720,6 +719,11 @@ class VideoPresetsRuntime(QObject):
         """The station's measurement of the link for the window: {fresh, text}."""
         state = self._link.state()
         return {"fresh": state["fresh"], "text": link_text(state)}
+
+    @Property(int, notify=changed)
+    def linkCeilingKbps(self):
+        """What the link carried at most before losses began (the station's own measurement), 0 = not known."""
+        return int(self._link.state().get("ceiling") or 0)
 
     @Property(str, notify=changed)
     def activeKey(self):

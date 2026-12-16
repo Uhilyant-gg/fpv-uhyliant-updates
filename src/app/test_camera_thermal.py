@@ -403,3 +403,29 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     assert "лише на основному відео" not in notes + main
     assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main
     assert "sourceItem: visible ? parent.win.videoItem : null" in main
+
+
+def test_the_second_stream_counts_its_own_losses_and_unevenness(tmp_path):
+    """Owner 2026-12-16: each stream's own row and chart lines — the second stream's losses (gaps in its RTP numbers)
+    and jitter, apart from the main video's."""
+    clock = [100.0]
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, clock=lambda: clock[0], look_ms=0, recorder=Recorder)
+    rt.pip = StreamPip({"on": True, "paused": False})
+    rt._look()
+    for i in range(100):  # 100 packets numbered, every tenth lost, evenly 10 ms apart at 90 kHz
+        clock[0] += 0.01
+        if i % 10 != 3:
+            rt._see(rtp(i, i * 900, b"\0" * 100, marker=True), 0.0)
+    rt._look()
+    assert rt.lossPct == 10.0 and rt.jitterMs < 1.0
+    for i in range(100, 200):  # none lost; every other packet 40 ms late
+        clock[0] += 0.01 + (0.04 if i % 2 else -0.04)
+        rt._see(rtp(i, i * 900, b"\0" * 100, marker=True), 0.0)
+    clock[0] += 0.01
+    rt._look()
+    assert rt.lossPct == 0.0 and rt.jitterMs > 20.0
+    clock[0] += 0.01
+    rt._see(rtp(40000, 0, b"\0" * 100), 0.0)  # the camera's stream restarted: not a loss of 40000 packets
+    rt._see(rtp(40001, 900, b"\0" * 100), 0.0)
+    rt._look()
+    assert rt.lossPct == 0.0

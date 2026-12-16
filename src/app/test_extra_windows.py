@@ -225,6 +225,8 @@ def test_which_camera_encoder_sends_a_stream():
 
     assert channel_for({"kind": "sub", "path": "/stream=1"}) == -1, "Uhiles has one stream"
     assert channel_for({"kind": "thermal", "path": "/thermal"}) == -1
+    # camera 2 (the USB device's own stream, owner 2026-12-16): its own presets on channel 1
+    assert channel_for({"id": "uh-thermal", "kind": "thermal"}) == 1
 
 
 def test_a_window_dropped_onto_another_stays_and_the_other_moves_aside(tmp_path):

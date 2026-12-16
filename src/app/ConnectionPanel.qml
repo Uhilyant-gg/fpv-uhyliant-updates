@@ -332,6 +332,7 @@ Item {
     title: "Затримка"
     unit: "мс"
     values: root.hist.delay || []
+    values2: root.hist.delay2 || []  // camera 2's own line, blue (owner 2026-12-16)
     lost: root.hist.lost || []
     capacity: root.hist.span && root.hist.step ? root.hist.span / root.hist.step : 180
     threshold: 150
@@ -344,9 +345,23 @@ Item {
     unit: "%"
     decimals: 1
     values: root.hist.loss || []
+    values2: root.hist.loss2 || []
     lost: root.hist.lost || []
     capacity: root.hist.span && root.hist.step ? root.hist.span / root.hist.step : 180
     threshold: 1.5
+    low: 0
+   }
+   // What comes from each camera (owner 2026-12-16: camera 2's own line on the bitrate chart too), Mbit/s.
+   UnifiedChart {
+    objectName: "bitrateChart"
+    visible: !check.setup
+    title: "Швидкість"
+    unit: "Мбіт/с"
+    decimals: 1
+    values: (root.hist.kbps || []).map(function(v) { return v === null || v === undefined ? null : v / 1000 })
+    values2: (root.hist.kbps2 || []).map(function(v) { return v === null || v === undefined ? null : v / 1000 })
+    lost: root.hist.lost || []
+    capacity: root.hist.span && root.hist.step ? root.hist.span / root.hist.step : 180
     low: 0
    }
    // The signal path: one row per link, a click unfolds its numbers and the buttons that need the pilot.

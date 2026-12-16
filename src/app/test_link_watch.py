@@ -162,3 +162,38 @@ def test_the_flight_bar_gets_the_network_ping_alone():
     clock.t += 1.0
     watch.sample()
     assert watch.graph["ping"]["values"][-1] is None, "no ping drawn through an outage"
+
+
+def test_camera_two_gets_its_own_lines_by_the_same_thresholds():
+    """Owner 2026-12-16: stream 2 (the USB camera's own stream) has its own latency, loss and bitrate lines, judged by
+    the same thresholds; its latency = the main one plus its own unevenness beyond the main video's."""
+    watch, doctor, monitor, clock, _ = make()
+    watch._connections.statuses = {"c1": {"local": {"state": "available", "latencyMs": 40}}}
+    clock.t += 1.0
+    watch.sample()
+    graph = watch.graph
+    assert graph["ping2"]["values"] == [None] and graph["loss2"]["now"] is None, "no camera 2: no line"
+    watch.second = SimpleNamespace(live=True, lossPct=4.0, jitterMs=23.0, kbps=500)
+    for _ in range(5):
+        clock.t += 1.0
+        watch.sample()
+    graph = watch.graph
+    assert graph["ping2"]["now"] == 40 + 20 and graph["delay2"]["now"] == 90 + 20  # main jitter 3, its own 23
+    assert graph["loss2"]["now"] == 4.0 and graph["loss2"]["level"] == "warn", "≥3 % amber, as the main video"
+    assert graph["kbps2"]["now"] == 500 and graph["ping2"]["bands"] == [100.0, 200.0]
+    watch.second.lossPct = 12.0
+    clock.t += 1.0
+    watch.sample()
+    assert watch.graph["loss2"]["level"] == "bad"
+    assert watch.graph["ping"]["now"] == 40, "the main line stays its own"
+    hist = watch.history
+    assert set(hist) >= {"delay", "loss", "kbps", "delay2", "loss2", "kbps2", "lost"}
+    assert hist["kbps2"][-1] == 500 and hist["kbps"][-1] == 2000
+    watch.second.live = False
+    clock.t += 1.0
+    watch.sample()
+    assert watch.graph["ping2"]["values"][-1] is None, "its stream stopped: a gap, not a zero"
+
+
+def test_second_extra_never_makes_camera_two_faster():
+    assert lw.second_extra(10, 4) == 0.0 and lw.second_extra(3, 23) == 20.0 and lw.second_extra(None, None) == 0.0

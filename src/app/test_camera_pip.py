@@ -384,3 +384,21 @@ def test_encoder_json_reads_the_answer_body():
     t.join(5)
     assert result["answer"] == {"httpStatus": 404}
     assert agent.encoder_json("10.0.0.2", "/api/v1/pip") is None
+
+
+def test_camera_two_ladder_steps_go_as_they_are_or_as_the_nearest_on_an_older_firmware():
+    """Owner 2026-12-16: camera 2's ladder (second_presets) as «k<kbit/s>» to a firmware that says "ladder" (fw#65); an
+    older one gets the nearest of its own four, the pilot's step kept here."""
+    pip, agent = make()
+    agent.st = state(preset="auto", ladder=True)
+    pip.refresh()
+    pip.setPreset("k1200")
+    assert agent.calls[-1] == "/api/v1/pip?preset=k1200" and pip.wantedPreset == "k1200" and pip.ladder
+    old, agent = make()
+    agent.st = state(preset="auto")
+    old.refresh()
+    old.setPreset("k300")
+    assert agent.calls[-1] == "/api/v1/pip?preset=min" and not old.ladder
+    assert old.wantedPreset == "k300", "the pilot's step stays chosen"
+    old.setPreset("bogus")
+    assert agent.calls[-1] == "/api/v1/pip?preset=min"
