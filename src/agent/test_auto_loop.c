@@ -131,6 +131,44 @@ static void test_fps_table(void) {
           fps_ceiling(5000, 5, 60) == 60);
 }
 
+/* Owner decision A (2026-12-16): the USB device's second stream gives way FIRST on a weak link — bitrate, then frames,
+ * then a pause — the main video's bitrate stays; back by itself once the link is clean and the main video proven. */
+static void test_second_stream_yields_first(void) {
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    usb_th_on = 1;
+    th_level = TH_LEVEL_TOP;
+    int start = au_kbps, seen[4] = {0, 0, 0, 0}, main_moved = 0, secs = 0;
+    while (th_level > 0 && secs < 60) {
+        figures(1000, 20, 0);
+        secs++;
+        seen[th_level] = 1;
+        if (au_kbps != start) main_moved = 1;
+    }
+    CHECK("losses: the second stream steps 3 → 2 → 1 → paused, the main video stays meanwhile",
+          th_level == 0 && seen[2] && seen[1] && !main_moved && au_reason == AR_SECOND_DOWN);
+    for (int i = 0; i < 4; i++) figures(1000, 20, 0);
+    CHECK("the second stream paused: now the main video steps down", au_kbps < start && au_reason == AR_DOWN);
+    for (int i = 0; i < 9; i++) figures(0, 20, 0);
+    CHECK("clean 9 s: the second stream not back yet", th_level == 0);
+    for (int i = 0; i < 80; i++) figures(0, 20, 0);
+    CHECK("clean long enough: the second stream back to its full level", th_level == TH_LEVEL_TOP);
+    fresh(4096);
+    clean(12);
+    th_level = TH_LEVEL_TOP;
+    start = au_kbps;
+    for (int i = 0; i < 3; i++) figures(0, 20, 1);
+    CHECK("video lost 3 s: the second stream gives way first here too", th_level == 2 && au_kbps == start);
+    usb_th_on = 0;
+    th_level = TH_LEVEL_TOP;
+    fresh(4096);
+    clean(12);
+    start = au_kbps;
+    for (int i = 0; i < 6; i++) figures(1000, 20, 0);
+    CHECK("no second stream: the main video steps down as before", au_kbps < start && au_reason == AR_DOWN);
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -140,6 +178,7 @@ int main(void) {
     test_ping_and_limits();
     test_heat();
     test_fps_table();
+    test_second_stream_yields_first();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;

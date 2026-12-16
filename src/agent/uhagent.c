@@ -109,7 +109,7 @@
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
 #define METRICS_OWN 230 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam, uh_boot, uh_lat, uh_heat, uh_usbpic) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
-#define ENC_BODY_MAX 1000 /* bytes of the encoder's answer passed back */
+#define ENC_BODY_MAX 1400 /* bytes of the encoder's answer passed back (the USB devices list: ≤ 1400) */
 #define MAX_CH 16
 #define KEY_LEN 16
 #define MAC_LEN 16
@@ -227,6 +227,16 @@ static int heat_warm_dc = HEAT_WARM_DC, heat_hot_dc = HEAT_HOT_DC;
 static volatile int heat_level = 0;
 static volatile int usb_pic = 0;  /* 1 = Waybeam composes a USB camera's picture into the stream (see USB_PIC_FPS) */
 static volatile int usb_pic_known = 0;  /* Waybeam answered about it at least once (nothing is changed before) */
+/* The USB device's OWN second stream (Waybeam's uh_thermal: its own port, owner 2026-12-16). Owner decision A: on a
+ * weak link it gives way FIRST — its level (3 full … 1 fewer frames, 0 paused) goes down before the main video's
+ * bitrate, and comes back by itself once the link is clean. Its bitrate comes out of the link's budget too (the main
+ * video's encoder is given the rest, as the spares' share), the budget it had at its full level: what it gives up
+ * is not handed to the main video, so the whole stream really gets smaller. */
+static volatile int usb_th_on = 0, usb_th_kbps = 0, usb_th_paused = 0;
+static int th_level = 3, th_sent = -1, th_top_kbps = 0;
+static int64_t th_sent_ms = 0;
+#define TH_LEVEL_TOP 3
+#define TH_UP_EVERY 5  /* clean seconds between its steps back up (after AU_CLEAN_BEFORE clean ones) */
 static char usbfps_path[128] = "/etc/uhusbfps";
 static uint32_t heat_rises = 0;  /* how many times a level went up, ever (the station's report) */
 static int fec_pct = 0, fec_test_port = 0;
@@ -1146,8 +1156,23 @@ static void tape_note(void) {
 
 /* Is a USB camera's picture composed into the stream now (see USB_PIC_FPS)? An image without /api/v1/pip (404): no.
  * No answer (Waybeam starting again): unchanged, so the cap does not flap. */
+/* A number after "key": inside text (0 when not there). */
+static int json_int_after(const char *text, const char *key) {
+    const char *v = text ? strstr(text, key) : NULL;
+    if (!v) return 0;
+    v = strchr(v, ':');
+    return v ? atoi(v + 1) : 0;
+}
+
+static int json_true_after(const char *text, const char *key) {
+    const char *v = text ? strstr(text, key) : NULL;
+    if (v) v = strchr(v, ':');
+    if (v) do v++; while (*v == ' ');
+    return v && !strncmp(v, "true", 4);
+}
+
 static void read_usb_pic(void) {
-    static char buf[1024];
+    static char buf[2048];
     char *body;
     if (!enc_host[0]) return;
     int status = http_get(enc_host, enc_port, "/api/v1/pip", buf, sizeof buf, 1000, &body);
@@ -1156,8 +1181,12 @@ static void read_usb_pic(void) {
         if (v) v = strchr(v, ':');
         if (v) do v++; while (*v == ' ');
         usb_pic = v && !strncmp(v, "true", 4);
+        const char *st = strstr(body, "\"stream\":{");
+        usb_th_on = json_true_after(st, "\"on\"");
+        usb_th_kbps = usb_th_on ? json_int_after(st, "\"kbps\"") : 0;
+        usb_th_paused = usb_th_on && json_true_after(st, "\"paused\"");
     }
-    else if (status == 404) usb_pic = 0;
+    else if (status == 404) usb_pic = usb_th_on = usb_th_kbps = usb_th_paused = 0;
     if (status == 200 || status == 404) usb_pic_known = 1;
 }
 
@@ -1821,7 +1850,8 @@ static int au_clean_run = 0, au_episode_short = 0;
 #define AU_QUIET_WAIT 3
 #define AU_QUIET_STEP 2
 static int au_quiet = 0, au_figs_seen = 0;
-enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES };
+enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES,
+       AR_SECOND_DOWN, AR_SECOND_UP };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
     char buf[VP_TABLE_MAX + 1], *save = NULL;
@@ -2227,6 +2257,7 @@ static void au_quiet_second(int kind, int w, int h) {
     if (au_quiet < AU_QUIET_WAIT || (au_quiet - AU_QUIET_WAIT) % AU_QUIET_STEP) return;
     au_fast = 0;
     au_clean_run = au_episode_short = 0;
+    if (usb_th_on && th_level > 0) { th_level--; au_reason = AR_SECOND_DOWN; au_why = 0; au_trend = 1; return; }
     au_step_down(w, h);
     au_reason = kind; au_why = 0; au_trend = 1;
 }
@@ -2277,7 +2308,18 @@ static void au_second(int w, int h) {
         au_bad = 0;
         au_episode_short = 0;
         au_why = why; au_trend = 1;
-        au_reason = au_step_down(w, h) ? AR_DOWN : AR_LOWEST;
+        if (usb_th_on && th_level > 0) {
+            th_level--;  /* owner decision A: the second stream gives way first, the main video stays */
+            au_reason = AR_SECOND_DOWN;
+        } else {
+            au_reason = au_step_down(w, h) ? AR_DOWN : AR_LOWEST;
+        }
+    } else if (usb_th_on && th_level < TH_LEVEL_TOP && good && au_clean_run >= AU_CLEAN_BEFORE &&
+               (au_kbps >= au_good_k || au_kbps >= high || au_clean_run >= 3 * AU_CLEAN_BEFORE) &&
+               au_clean_run % TH_UP_EVERY == 0) {
+        /* clean long enough and the main video back where it was proven good: the second stream back a step */
+        th_level++;
+        au_reason = AR_SECOND_UP; au_why = 0; au_trend = 2;
     } else if (au_fast && good) {
         /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
         int below = au_target > 0 && au_kbps < au_target;  /* back to a rate proven good */
@@ -2415,6 +2457,7 @@ static void *vp_loop(void *unused) {
                     int c = fps_ceiling(au_kbps, lim_min_f, fhigh);
                     if (au_fps > c) au_fps = c;
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
+                    th_level = 0;  /* the second stream paused at once: whatever gets through is the main video */
                     au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
                 au_quiet = au_figs_seen = 0;  /* figures expected again only once they come */
@@ -2436,6 +2479,7 @@ static void *vp_loop(void *unused) {
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
         } else {
             au_on = 0;
+            th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, paused only without the station */
             vpreset p = vp_slots[sel];
             if (p.ok) {
                 w = p.w; h = p.h; fps = p.fps; kbps = p.kbps;
@@ -2457,6 +2501,19 @@ static void *vp_loop(void *unused) {
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
         if (second) share_pct = vp_share();
         int enc = (int)((int64_t)kbps * (100 - share_pct) / 100);
+        if (usb_th_on) {
+            /* the second stream's budget at its full level comes out of the link's (see usb_th_on) */
+            if (th_sent == TH_LEVEL_TOP && !usb_th_paused && usb_th_kbps > 0) th_top_kbps = usb_th_kbps;
+            enc -= th_top_kbps ? th_top_kbps : usb_th_kbps;
+        }
+        if (second && usb_th_on && (th_level != th_sent || now - th_sent_ms >= 5000)) {
+            /* the level to Waybeam (again every 5 s: it forgets it when it starts again) */
+            char path[40], *body;
+            static char tb[2048];
+            snprintf(path, sizeof path, "/api/v1/pip?level=%d", th_level);
+            if (http_get(enc_host, enc_port, path, tb, sizeof tb, 1000, &body) == 200) { th_sent = th_level; th_sent_ms = now; }
+        }
+        if (!usb_th_on) th_sent = -1, th_top_kbps = 0;
         if (enc < vp_floor) enc = vp_floor;  /* the encoder gives no less (see VP_ENC_FLOOR_OLD) */
         char v[32];
         int ok = 1, idr = 0;
