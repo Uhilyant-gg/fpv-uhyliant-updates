@@ -476,6 +476,9 @@ def main():
     code = app.exec()
     crashes.finish()
     destroy_qml(app, e)
+    # The window is gone and everything is saved: a new start must not be turned away while this process still waits
+    # for a camera search to finish (seen for minutes, 2026-12-17).
+    one_station.release()
     root = None
     front['root'] = None
     e.deleteLater()
@@ -484,7 +487,6 @@ def main():
     if restart_args:
         from PySide6.QtCore import QProcess
 
-        one_station.release()  # the new process must find no station running
         QProcess.startDetached(sys.executable, restart_args[0])
     if not rt.u.stopped():
         # An update check still blocked in the network: Python must not destroy its running QThread

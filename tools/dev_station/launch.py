@@ -191,7 +191,7 @@ def close_installed(say=lambda text: None):
     say('Закриваю встановлену станцію…')
     wait_installed_started()
     close_windows(installed_pids())
-    end = time.monotonic() + 20
+    end = time.monotonic() + 15
     while installed_pids() and time.monotonic() < end:
         time.sleep(0.5)
     for pid in installed_pids():
@@ -201,6 +201,23 @@ def close_installed(say=lambda text: None):
 
 
 # --- the window while it works ---
+
+
+def dev_window_open():
+    """A station of this kind is on the screen now (its window says «(розробка)»)."""
+    user32 = ctypes.windll.user32
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    found = []
+
+    def each(hwnd, _):
+        text = ctypes.create_unicode_buffer(200)
+        user32.GetWindowTextW(ctypes.c_void_p(hwnd), text, 200)
+        if '(розробка) ' in text.value and user32.IsWindowVisible(ctypes.c_void_p(hwnd)):
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(proc(each), 0)
+    return bool(found)
 
 
 def with_splash(work):
@@ -255,11 +272,13 @@ def start_station(env, log):
 def main():
     if LOG.is_file() and LOG.stat().st_size > 2_000_000:
         LOG.replace(LOG.with_suffix('.old.log'))
-    kernel32 = ctypes.windll.kernel32
-    mutex = kernel32.CreateMutexW(None, False, 'fpv-uhyliant-dev-station')
-    if kernel32.GetLastError() == 183:  # already running: main.py only brings its window to the front
+    if dev_window_open():  # main.py only brings the running window to the front
         with LOG.open('a', encoding='utf-8') as log:
             return start_station(station_env(label=commit()), log).wait()
+    kernel32 = ctypes.windll.kernel32
+    mutex = kernel32.CreateMutexW(None, False, 'fpv-uhyliant-dev-station')
+    if kernel32.GetLastError() == 183:  # another start is updating right now
+        return 0
 
     def prepare(say):
         if not close_installed(say):
@@ -278,6 +297,7 @@ def main():
         return child
 
     child = with_splash(prepare)
+    kernel32.CloseHandle(mutex)  # only the update is one at a time
     if child is None:
         return 0
     started = time.monotonic()
@@ -285,7 +305,6 @@ def main():
     note(f'station ended, code {code}')
     if code != 0 and time.monotonic() - started < 30:
         message(f'Станція з розробки не запустилась. Відкрийте встановлену станцію.\n\nЖурнал: {LOG}')
-    del mutex
     return code
 
 
