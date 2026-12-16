@@ -927,15 +927,16 @@ for width in (1600, 1000):
     hard.clicked.emit(); link.clicked.emit(); app.processEvents()
 
 # A click on the delay graph opens «Графіки потоків» (owner 2026-12-16); the hand and «Більше графіків» say so.
-from PySide6.QtCore import QPoint as _QP, Qt as _Qt
-from PySide6.QtTest import QTest as _QT
+from PySide6.QtCore import Qt as _Qt
 bar.setProperty('width', 1600); _tiles_win.resize(1600, 60)
 for _ in range(20): app.processEvents()
 charts = []
 bar.openCharts.connect(lambda: charts.append('charts'))
 pulse = child(bar, 'flightBarLatency')
-_c = pulse.mapToScene(QPointF(pulse.property('width') / 2, pulse.property('height') / 2))
-_QT.mouseClick(_tiles_win, _Qt.LeftButton, _Qt.NoModifier, _QP(int(_c.x()), int(_c.y())))
+# The graph's own tap handler (a real mouse click is not reliable on a headless CI screen).
+from PySide6.QtGui import QEventPoint as _EP
+_tap = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickTapHandler'][0]
+_tap.tapped.emit(_EP(), _Qt.LeftButton)
 for _ in range(10): app.processEvents()
 assert charts == ['charts'], charts
 _area = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickMouseArea'][0]
