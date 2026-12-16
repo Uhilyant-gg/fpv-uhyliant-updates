@@ -80,3 +80,140 @@ def test_sticks_frame_from_the_newer_script():
     channels, sticks = parse_frames(buffer)
     assert channels == [1500, 2012, 988, 1500]
     assert sticks == [0.5, 0.0, -1.0, 0.0]
+
+
+# -- where the radio is lost (owner 2.1.31: «пульт підключений, станція його не бачить») ----------------------------
+
+
+def test_an_stm32_vcp_port_is_the_radio_s_port():
+    from types import SimpleNamespace
+
+    from controller_serial import radio_ports
+
+    listed = [
+        SimpleNamespace(device="COM19", vid=0x0483, pid=0x5740),
+        SimpleNamespace(device="COM3", vid=0x10C4, pid=0xEA60),
+        SimpleNamespace(device="COM4", vid=None, pid=None),
+    ]
+    assert radio_ports(listed) == ["COM19"]
+
+
+def _source(ports, now, opener=None, users=None):
+    return RadioSerialSource(
+        ports=lambda: list(ports),
+        open_port=opener or (lambda n: ports[n]),
+        clock=lambda: now[0],
+        users=users or (lambda: []),
+    )
+
+
+def test_no_port_says_connect_the_cable():
+    from controller_serial import diagnosis_text
+
+    source = _source({}, [0.0])
+    source.poll()
+    assert source.diagnosis()["stage"] == "no-port"
+    assert diagnosis_text(source.diagnosis()) == "", "the plain «підключіть кабель» line stays"
+
+
+def test_a_silent_radio_port_says_what_to_choose_on_the_radio_and_is_tried_again_soon():
+    from controller_serial import SILENT_SKIP_S, diagnosis_text
+
+    now = [0.0]
+    ports = {"COM19": Port()}
+    source = _source(ports, now)
+    source.poll()
+    now[0] += 2.5
+    source.poll()
+    diag = source.diagnosis()
+    assert diag == {"stage": "silent", "port": "COM19"} and ports["COM19"].closed, "the port is let go"
+    text = diagnosis_text(diag)
+    assert "COM19" in text and "USB-VCP" in text and "LUA" in text and "uhpult" in text
+    # The pilot turns the script on: the station picks it up by itself, not a minute later.
+    ports["COM19"] = Port()
+    ports["COM19"].data = frame([0] * 16)
+    now[0] += SILENT_SKIP_S + 0.1
+    source.poll()
+    assert len(source.poll()[0]["channels"]) == 16
+    assert source.diagnosis()["stage"] == "ok"
+
+
+def test_crsf_on_the_port_says_it_is_not_our_script():
+    from controller_serial import diagnosis_text
+
+    now = [0.0]
+    ports = {"COM19": Port()}
+    source = _source(ports, now)
+    source.poll()
+    ports["COM19"].data = bytes([0xC8, 0x18, 0x16]) + bytes(23)
+    source.poll()
+    now[0] += 2.5
+    source.poll()
+    assert source.diagnosis()["stage"] == "crsf"
+    assert "CRSF" in diagnosis_text(source.diagnosis()) and "LUA" in diagnosis_text(source.diagnosis())
+
+
+def test_a_busy_port_names_the_program_that_may_hold_it():
+    from controller_serial import PortOpenError, busy_reason, diagnosis_text, port_users
+
+    def opener(name):
+        raise PortOpenError(busy_reason(PermissionError(13, "Access is denied.")))
+
+    source = _source({"COM19": None}, [0.0], opener=opener, users=lambda: ["EdgeTX Companion"])
+    assert source.poll() == []
+    diag = source.diagnosis()
+    assert diag == {"stage": "busy", "port": "COM19", "users": ["EdgeTX Companion"]}
+    assert "EdgeTX Companion" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
+    assert port_users(["explorer.exe", "Companion.exe", "betaflight-configurator.exe"]) == [
+        "EdgeTX Companion",
+        "Betaflight Configurator",
+    ]
+    assert "інша програма" in diagnosis_text({"stage": "busy", "port": "COM19", "users": []})
+    assert busy_reason(OSError("could not open port 'COM19': FileNotFoundError")) == "error"
+
+
+def test_plugging_the_radio_in_again_is_tried_at_once():
+    now = [0.0]
+    ports = {"COM19": Port()}
+    source = _source(ports, now)
+    source.poll()
+    ports["COM19"].data = b"\x01\x02\x03 other data"
+    source.poll()
+    now[0] += 2.5
+    source.poll()
+    assert source.diagnosis()["stage"] == "foreign", "left alone for a minute"
+    del ports["COM19"]
+    now[0] += 2.1
+    source.poll()
+    assert source.diagnosis()["stage"] == "no-port"
+    ports["COM19"] = Port()
+    ports["COM19"].data = frame([0] * 8)
+    now[0] += 2.1
+    source.poll()
+    assert source.poll(), "replugged: read now, not after the minute"
+
+
+def test_a_station_without_pyserial_still_finds_the_port_and_says_so():
+    from controller_serial import MissingSerialModule, diagnosis_text
+
+    combined = CombinedSource(MissingSerialModule(ports=lambda: ["COM19"]))
+    diag = combined.diagnosis()
+    assert diag == {"stage": "no-module", "port": "COM19"}
+    assert "pyserial" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
+    assert combined.poll() == []
+
+
+def test_the_status_line_gives_the_step_instead_of_connect_the_cable():
+    from controller_actions import status_line
+
+    line = status_line("", 0, False, {}, 0, {"stage": "silent", "port": "COM19"})
+    assert line["level"] == "bad" and "COM19" in line["problem"] and "LUA" in line["problem"]
+    assert "USB Serial (VCP)" in status_line("", 0, False, {}, 0, None)["problem"]
+
+
+def test_the_threaded_source_passes_the_diagnosis_without_waiting():
+    from controller_discovery import ThreadedSource
+
+    source = ThreadedSource(CombinedSource(_source({}, [0.0])), threaded=False)
+    source.poll()
+    assert source.diagnosis()["stage"] == "no-port"

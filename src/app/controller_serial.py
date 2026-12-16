@@ -6,13 +6,21 @@ values). Frame: b"UP", count, count × int16 LE (−1024…1024 = ±100 %), the 
 The value in µs is the radio's own: 1500 + v / 2.
 
 The port is the radio's USB-VCP (STM32 0483:5740). A flight controller on USB has the same id: a port that
-sends no frame in 2 s is closed and left alone for a minute. Nothing is ever written to the port.
+sends no frame in 2 s is closed and left alone for a while. Nothing is ever written to the port.
+
+``diagnosis()`` says at which step the radio is lost (owner 2.1.31: «пульт підключений, станція його не бачить» — the
+station was silent about why): no port, the port busy (and by which program, when that can be seen), the port silent
+(the radio's USB-VCP is not «LUA» or the script is off), other data on it (CRSF / telemetry / CLI), or this copy of
+the station without its serial module. A port that appears anew (plugged in) is tried at once.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
+
+_log = logging.getLogger(__name__)
 
 VENDOR_ID = 0x0483
 PRODUCT_ID = 0x5740
@@ -20,7 +28,130 @@ NAME = "Пульт EdgeTX (скрипт)"
 MAX_COUNT = 32
 FIRST_FRAME_S = 2.0
 STALE_S = 0.3  # the radio sends every ~30 ms; older channels must not reach the drone (audit)
-SKIP_S = 60.0
+SKIP_S = 60.0  # a port with other data on it (a flight controller?) is left alone this long
+SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be turning the script on right now
+SCAN_S = 2.0
+
+# The programs that hold an STM32 radio's or flight controller's USB port (lower-case process names, no ".exe").
+PORT_USERS = {
+    "companion": "EdgeTX Companion",
+    "edgetx-companion": "EdgeTX Companion",
+    "opentx-companion": "OpenTX Companion",
+    "betaflight-configurator": "Betaflight Configurator",
+    "betaflight configurator": "Betaflight Configurator",
+    "inav-configurator": "INAV Configurator",
+    "inav configurator": "INAV Configurator",
+    "elrs configurator": "ExpressLRS Configurator",
+    "expresslrs configurator": "ExpressLRS Configurator",
+    "missionplanner": "Mission Planner",
+    "qgroundcontrol": "QGroundControl",
+    "putty": "PuTTY",
+    "termite": "Termite",
+    "realterm": "RealTerm",
+    "fpv-uhyliant": "ще одна копія станції",
+}
+
+
+def radio_ports(listed) -> list[str]:
+    """The STM32 USB-VCP ports (0483:5740) among pyserial's port list: the radio (or a flight controller)."""
+    return [p.device for p in listed if p.vid == VENDOR_ID and p.pid == PRODUCT_ID]
+
+
+class PortOpenError(Exception):
+    """Opening the port failed: ``reason`` "busy" (another program has it), "no-module" or "error"."""
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(detail or reason)
+        self.reason = reason
+
+
+def busy_reason(error: BaseException) -> str:
+    """ "busy" when Windows says the port is in use (access denied / error 5), else "error"."""
+    text = str(error).lower()
+    if isinstance(error, PermissionError) or "access is denied" in text or "permissionerror" in text:
+        return "busy"
+    if "доступ" in text or "(5," in text or "errno 13" in text or "in use" in text or "busy" in text:
+        return "busy"
+    return "error"
+
+
+def port_users(processes=None) -> list[str]:
+    """The known programs running now that may hold the radio's port (best effort: Windows tells nobody without
+    admin rights who has a COM port open)."""
+    if processes is None:
+        try:
+            import os
+
+            import psutil
+
+            own = os.getpid()
+            processes = [p.info.get("name") or "" for p in psutil.process_iter(["name"]) if p.pid != own]
+        except Exception:  # noqa: BLE001 - no psutil / a process gone while listed
+            return []
+    found = []
+    for name in processes:
+        key = str(name).lower()
+        if key.endswith(".exe"):
+            key = key[:-4]
+        label = PORT_USERS.get(key)
+        if label and label not in found:
+            found.append(label)
+    return found
+
+
+def looks_like_crsf(data: bytes) -> bool:
+    """CRSF frames (telemetry mirror / a module's stream): an address byte, a sane length and a known type."""
+    for i in range(max(0, len(data) - 3)):
+        if (
+            data[i] in (0xC8, 0xEA, 0xEE, 0xEC)
+            and 2 <= data[i + 1] <= 62
+            and data[i + 2]
+            in (
+                0x02,
+                0x07,
+                0x08,
+                0x14,
+                0x16,
+                0x1E,
+                0x21,
+                0x29,
+                0x2B,
+                0x2D,
+                0x32,
+                0x3A,
+            )
+        ):
+            return True
+    return False
+
+
+def diagnosis_text(diag: dict | None) -> str:
+    """What the pilot reads on the «Пульт» card for ``diagnosis()`` ("" = nothing to add to the plain line)."""
+    diag = diag or {}
+    stage, port = diag.get("stage", ""), diag.get("port") or ""
+    lua = (
+        "на пульті SYS → «Hardware» → «USB-VCP» = «LUA» і в SYS → «Global Functions» функція «ON · Lua Script · uhpult»"
+    )
+    if stage == "no-module":
+        where = f"Пульт є ({port}), але" if port else "Ця"
+        return f"{where} ця копія станції не може читати пульт: бракує модуля pyserial. Запустіть станцію з ярлика «ФПВ Ухилянт»"
+    if stage == "busy":
+        users = diag.get("users") or []
+        who = (
+            " або ".join(users)
+            if users
+            else "інша програма (EdgeTX Companion, Betaflight Configurator, термінал або ще одна копія станції)"
+        )
+        return f"порт {port} знайдено, але його тримає {who} — закрийте її, станція підхопить пульт сама"
+    if stage == "silent":
+        return f"порт {port} знайдено, але пульт не надсилає даних — {lua}"
+    if stage == "crsf":
+        return f"порт {port} знайдено, але пульт шле телеметрію CRSF, а не наш скрипт — {lua} (не «Telem Mirror»)"
+    if stage == "foreign":
+        return f"порт {port} знайдено, але на ньому інші дані (не наш скрипт; можливо, це польотник) — {lua}"
+    if stage == "error":
+        return f"порт {port} знайдено, але його не вдалося відкрити — перепідключіть кабель USB"
+    return ""
 
 
 def us(value: int) -> float:
@@ -87,8 +218,12 @@ class _PySerialPort:
 class RadioSerialSource:
     """Reads the script's frames; ``poll()`` gives the same device list as the joystick source."""
 
-    def __init__(self, ports=None, open_port=None, clock=None):
+    def __init__(self, ports=None, open_port=None, clock=None, users=None):
         self._clock = clock or time.monotonic
+        self._users = users or port_users
+        self._diag = {"stage": "no-port", "port": ""}
+        self._known = set()  # the ports seen at the last scan: a new one (plugged in) is tried at once
+        self._seen_bytes = bytearray()  # the first bytes of a port that gave no frame yet (what it sends instead)
         self._ports = ports or self._serial_ports
         self._open_port = open_port or self._serial_open
         self._port = None
@@ -105,7 +240,7 @@ class RadioSerialSource:
     def _serial_ports():
         from serial.tools import list_ports
 
-        return [p.device for p in list_ports.comports() if p.vid == VENDOR_ID and p.pid == PRODUCT_ID]
+        return radio_ports(list_ports.comports())
 
     @staticmethod
     def _serial_open(name):
@@ -113,9 +248,20 @@ class RadioSerialSource:
 
         try:
             port = serial.Serial(name, 115200, timeout=0)  # DTR on (some USB-VCP stacks send only with it)
-        except (serial.SerialException, OSError, ValueError):
-            return None
+        except (serial.SerialException, OSError, ValueError) as exc:
+            raise PortOpenError(busy_reason(exc), str(exc)) from exc
         return _PySerialPort(port)
+
+    def diagnosis(self) -> dict[str, Any]:
+        """Where the radio is lost now: {"stage", "port", "users"?}; stage "ok" | "no-port" | "busy" | "silent" |
+        "crsf" | "foreign" | "no-module" | "error". Any thread (the dict is replaced whole)."""
+        return dict(self._diag)
+
+    def _note(self, stage, port="", **extra):
+        diag = {"stage": stage, "port": port, **extra}
+        if diag != self._diag:
+            self._diag = diag
+            _log.info("radio usb: %s %s %s", stage, port, extra or "")
 
     def _close(self, skip):
         if self._port is not None:
@@ -124,25 +270,40 @@ class RadioSerialSource:
             except Exception:  # noqa: BLE001 - an unplugged port may fail to close
                 pass
         if skip:
-            self._skip[self._name] = self._clock() + SKIP_S
+            self._skip[self._name] = self._clock() + skip
         self._port, self._channels, self._last_frame_at, self._sticks = None, None, None, None
         self._buffer.clear()
+        self._seen_bytes.clear()
 
     def _scan(self, now):
         if now < self._next_scan:
             return
-        self._next_scan = now + 2.0
+        self._next_scan = now + SCAN_S
         try:
             names = list(self._ports())
         except Exception:  # noqa: BLE001
             return
+        for name in set(names) - self._known:
+            self._skip.pop(name, None)  # plugged in (again): tried now, not after the old pause
+        self._known = set(names)
+        if not names:
+            self._note("no-port")
+            return
         for name in names:
             if self._skip.get(name, 0) > now:
                 continue
-            port = self._open_port(name)
+            try:
+                port = self._open_port(name)
+            except PortOpenError as exc:
+                if exc.reason == "busy":
+                    self._note("busy", name, users=self._users())
+                else:
+                    self._note(exc.reason, name)
+                continue
             if port is not None:
                 self._port, self._name, self._opened_at = port, name, now
                 return
+            self._note("error", name)
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
@@ -153,9 +314,11 @@ class RadioSerialSource:
         try:
             data = bytes(self._port.readAll())
         except Exception:  # noqa: BLE001 - unplugged
-            self._close(False)
+            self._close(0)
             return []
         if data:
+            if self._last_frame_at is None and len(self._seen_bytes) < 512:
+                self._seen_bytes += data[: 512 - len(self._seen_bytes)]
             self._buffer += data
             if len(self._buffer) > 4096:
                 del self._buffer[:-1024]
@@ -166,11 +329,18 @@ class RadioSerialSource:
                 self._sticks = sticks
         if self._last_frame_at is None:
             if now - self._opened_at > FIRST_FRAME_S:
-                self._close(True)  # not our radio (a flight controller?): leave it alone
+                seen, name = bytes(self._seen_bytes), self._name
+                if not seen:
+                    self._note("silent", name)
+                    self._close(SILENT_SKIP_S)  # the radio's USB-VCP is not «LUA» / the script is off: soon again
+                else:
+                    self._note("crsf" if looks_like_crsf(seen) else "foreign", name)
+                    self._close(SKIP_S)  # not our radio (a flight controller?): leave it alone
             return []
         if now - self._last_frame_at > STALE_S:
-            self._close(False)
+            self._close(0)
             return []
+        self._note("ok", self._name)
         return [
             {
                 "vendorId": VENDOR_ID,
@@ -185,11 +355,51 @@ class RadioSerialSource:
         ]
 
 
+class MissingSerialModule:
+    """This copy of the station has no pyserial (a dev run from a bare Python; 2.1.31: the owner's radio streamed
+    on COM19 and the station said «Пульт не видно»): the radio's port is still found (Qt's port list) and named, so
+    the card says what is wrong instead of «підключіть кабель». Reads nothing."""
+
+    def __init__(self, ports=None):
+        self._ports = ports or self._qt_ports
+
+    @staticmethod
+    def _qt_ports():
+        from PySide6.QtSerialPort import QSerialPortInfo
+
+        return [
+            p.portName()
+            for p in QSerialPortInfo.availablePorts()
+            if p.hasVendorIdentifier() and p.vendorIdentifier() == VENDOR_ID and p.productIdentifier() == PRODUCT_ID
+        ]
+
+    def diagnosis(self) -> dict[str, Any]:
+        try:
+            names = list(self._ports())
+        except Exception:  # noqa: BLE001
+            names = []
+        return {"stage": "no-module", "port": names[0] if names else ""}
+
+    def poll(self):
+        return []
+
+
 class CombinedSource:
     """The script's channels when they come, else the radio as a joystick."""
 
     def __init__(self, *sources):
         self._sources = [s for s in sources if s is not None]
+
+    def diagnosis(self) -> dict[str, Any] | None:
+        """The first source's that can tell where the radio is lost (the USB serial one)."""
+        for source in self._sources:
+            find = getattr(source, "diagnosis", None)
+            if callable(find):
+                try:
+                    return find()
+                except Exception:  # noqa: BLE001
+                    return None
+        return None
 
     def poll(self):
         for source in self._sources:

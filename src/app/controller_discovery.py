@@ -518,11 +518,21 @@ class ThreadedSource:
             return []
         return devices
 
+    def diagnosis(self) -> dict[str, Any] | None:
+        """Where the radio's USB port is lost (controller_serial.RadioSerialSource.diagnosis); never waits."""
+        find = getattr(self._inner, "diagnosis", None)
+        if not callable(find):
+            return None
+        try:
+            return find()
+        except Exception:  # noqa: BLE001
+            return None
+
 
 def default_source() -> Any:
     """Our radio script over USB serial first (every channel as the radio has it), else the radio as a
     Windows joystick (6 axes); ``None`` when neither can be used."""
-    from controller_serial import CombinedSource, RadioSerialSource
+    from controller_serial import CombinedSource, MissingSerialModule, RadioSerialSource
 
     try:
         joystick = WinMMJoystickSource()
@@ -533,7 +543,6 @@ def default_source() -> Any:
 
         radio = RadioSerialSource()
     except ImportError:
-        radio = None
-    if radio is None and joystick is None:
-        return None
+        # Not silent (2.1.31): the radio's port is still found and the card says this copy cannot read it.
+        radio = MissingSerialModule()
     return ThreadedSource(CombinedSource(radio, joystick))

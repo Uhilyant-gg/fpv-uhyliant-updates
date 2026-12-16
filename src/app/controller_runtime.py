@@ -194,7 +194,18 @@ class ControllerRuntime(QObject):
     def summary(self):
         if self._wizard is not None:
             return human_summary("controller-calibration-in-progress")
-        return human_summary(self._state.get("reasonCode", ""))
+        reason = self._state.get("reasonCode", "")
+        if reason == "controller-not-observed":
+            from controller_serial import diagnosis_text
+
+            find = getattr(self.onboarding.source, "diagnosis", None)
+            try:
+                text = diagnosis_text(find()) if callable(find) else ""
+            except Exception:  # noqa: BLE001
+                text = ""
+            if text:
+                return "Пульт: " + text + "."
+        return human_summary(reason)
 
     @Property(bool, notify=changed)
     def absent(self):
