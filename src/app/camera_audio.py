@@ -121,6 +121,108 @@ def level_db(pcm: bytes, top=None) -> float:
     return max(LEVEL_FLOOR_DB, 20 * math.log10(top / 32768)) if top else LEVEL_FLOOR_DB
 
 
+def loudness_db(pcm: bytes) -> float:
+    """How loud a piece of sound is (its RMS), in dB of full scale (LEVEL_FLOOR_DB for silence): the meter. The
+    loudest sample alone (level_db) put a steady hiss at −10 dBFS and the bar stood full (2.1.31, owner: «дуже
+    фонить», meter full with nothing to hear)."""
+    import math
+
+    import numpy as np
+
+    if len(pcm) < 2:
+        return LEVEL_FLOOR_DB
+    x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
+    rms = float(np.sqrt(np.mean(x * x)))
+    return max(LEVEL_FLOOR_DB, 20 * math.log10(rms / 32768)) if rms > 0 else LEVEL_FLOOR_DB
+
+
+CLIP_PEAK = 32000  # a sample this loud = the camera's input ran out of room (≈ −0.2 dBFS)
+CLIP_SHOW_S = 1.0  # the meter shows «перевантаження» this long after the last clipped piece
+
+
+class NoiseCleaner:
+    """Takes the steady hiss and hum out of the camera's microphone, on the station (2.1.31, owner: «звук є, але дуже
+    фонить»; E3822A sent a steady broadband hiss at −19 dBFS RMS, 70 Hz…2 kHz, with nothing to hear).
+
+    The camera cannot do it: SigmaStar's own noise suppression (mi_ai VQE: ANR/HPF/AGC) needs libAPC_LINUX.so, which
+    neither the SDK OpenIPC ships nor our image has, and the camera's CPU is 85–98 % busy with the video. So the
+    station does it, before everything that takes the sound (speakers, recording, broadcast): an STFT of 20 ms windows
+    every 10 ms; below 60 Hz cut (rumble, mains hum, DC), full from 140 Hz; every frequency's steady noise floor is
+    learnt (it follows the quiet parts, rises at most RISE_DB_S on its own, so sound that comes and goes stays), and
+    what is not above it is turned down, at most by FLOOR_DB. Measured on E3822A's own recording: the hiss −19 → −32
+    dBFS RMS; a voice 9 dB above the hiss kept within 2 dB. ≈1 % of one CPU core, 10 ms of delay.
+
+    Maximum automation: nothing to set; any camera, any microphone."""
+
+    WINDOW = 960  # 20 ms at 48 kHz
+    HOP = 480  # 10 ms: the delay it adds
+    FLOOR_DB = -18.0  # the most a frequency is turned down
+    OVER = 1.5  # how much of the learnt noise is taken out
+    QUIET = 4.0  # a frequency at most this × its noise floor counts as noise (the floor follows it)
+    RISE_DB_S = 1.5  # the floor's own rise when nothing quiet comes (steady sound is slowly learnt as noise)
+    LEARN_HOPS = 50  # the first 0.5 s: the floor is learnt from everything
+    CUT_HZ, FULL_HZ = 60.0, 140.0
+
+    def __init__(self):
+        import numpy as np
+
+        self._np = np
+        n = self.WINDOW
+        self._window = np.sqrt(np.hanning(n + 1)[:n])  # √(periodic Hann): analysis × synthesis sums to 1 at 50 %
+        freqs = np.fft.rfftfreq(n, 1 / RATE)
+        self._highpass = np.clip((freqs - self.CUT_HZ) / (self.FULL_HZ - self.CUT_HZ), 0.0, 1.0)
+        self._floor = 10 ** (self.FLOOR_DB / 20)
+        self._rise = 10 ** (self.RISE_DB_S / 10 / (RATE / self.HOP))
+        self._frame = np.zeros(n)
+        self._overlap = np.zeros(n)
+        self._pending = np.zeros(0)
+        self._ready = np.zeros(0)  # cleaned sound not handed out yet
+        self._noise = None
+        self._smooth = None
+        self._gain = np.ones(len(freqs))
+        self._hops = 0
+
+    def _hop(self, samples):
+        np = self._np
+        self._frame = np.concatenate([self._frame[self.HOP :], samples])
+        spectrum = np.fft.rfft(self._frame * self._window)
+        power = spectrum.real**2 + spectrum.imag**2
+        if not power.any():  # a gap filled with silence: nothing learnt from it
+            self._overlap = np.concatenate([self._overlap[self.HOP :], np.zeros(self.HOP)])
+            return self._overlap[: self.HOP].copy()
+        self._smooth = power if self._smooth is None else 0.7 * self._smooth + 0.3 * power
+        if self._noise is None:
+            self._noise = self._smooth.copy()
+        elif self._hops < self.LEARN_HOPS:
+            self._noise = 0.9 * self._noise + 0.1 * power
+        else:
+            quiet = power < self.QUIET * self._noise
+            self._noise = np.where(quiet, 0.95 * self._noise + 0.05 * power, self._noise * self._rise)
+        self._hops += 1
+        gain = np.maximum(self._floor, 1.0 - self.OVER * self._noise / np.maximum(self._smooth, 1e-9))
+        gain = np.convolve(gain, (0.25, 0.5, 0.25), "same")  # no lone bins: less «musical» noise
+        gain = np.maximum(gain, self._gain * 0.6)  # a frequency fades down over a few 10 ms, never at once
+        self._gain = gain
+        out = np.fft.irfft(spectrum * gain * self._highpass, self.WINDOW) * self._window
+        self._overlap = np.concatenate([self._overlap[self.HOP :], np.zeros(self.HOP)]) + out
+        return self._overlap[: self.HOP].copy()
+
+    def clean(self, pcm: bytes) -> bytes:
+        """The same length of sound, cleaned (10 ms later for the camera's 20 ms pieces: the window's second half)."""
+        np = self._np
+        x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
+        self._pending = np.concatenate([self._pending, x])
+        pieces = [self._ready]
+        while len(self._pending) >= self.HOP:
+            pieces.append(self._hop(self._pending[: self.HOP]))
+            self._pending = self._pending[self.HOP :]
+        ready = np.concatenate(pieces)
+        if len(ready) < len(x):  # a piece that is no whole number of 10 ms: the delay grows by the rest, once
+            ready = np.concatenate([np.zeros(len(x) - len(ready)), ready])
+        out, self._ready = ready[: len(x)], ready[len(x) :]
+        return np.clip(np.rint(out), -32768, 32767).astype("<i2").tobytes()
+
+
 class OpusStream:
     """RTP packets in (any order), 20 ms pieces of 48 kHz mono s16 out, in order, with silence for lost ones."""
 
@@ -326,7 +428,7 @@ class AudioRuntime(QObject):
     # Every decoded 20 ms piece (48 kHz mono s16) with the time it came (time.monotonic): the recording and the
     # broadcast take it; emitted in the interface thread.
     pcm = Signal(bytes, float)
-    _decoded = Signal(str, bytes, float)
+    _decoded = Signal(str, bytes, float, int)  # device, the cleaned piece, when, the raw piece's loudest sample
 
     def __init__(
         self,
@@ -339,6 +441,7 @@ class AudioRuntime(QObject):
         run_async=True,
         firmware_version=lambda: "",
         audio_enabled=lambda: None,
+        cleaner_factory=NoiseCleaner,
     ):
         super().__init__()
         self._devices = devices
@@ -348,6 +451,9 @@ class AudioRuntime(QObject):
         self._store = Path(store_path) if store_path else None
         self._sink_factory = sink_factory
         self._decoder_factory = decoder_factory
+        self._cleaner_factory = cleaner_factory  # None = the sound as decoded (tests)
+        self._cleaner = None
+        self._clip_at = None  # clock() of the last piece the camera's input clipped in
         self._clock = clock
         self._run_async = run_async
         self._muted, self._volume = self._load()
@@ -408,6 +514,8 @@ class AudioRuntime(QObject):
             self._relay, self._device = relay, device
             self._attached_at = self._clock() if relay is not None else None
             self._stream = OpusStream(self._decoder_factory)
+            self._cleaner = self._cleaner_factory() if self._cleaner_factory else None
+            self._clip_at = None
             self._silence_from = None
             self._loud_run = 0
             if relay is not None:
@@ -444,20 +552,27 @@ class AudioRuntime(QObject):
             self._decode_one(device, packet, now)
 
     def _decode_one(self, device, packet, now):
-        stream = self._stream
+        stream, cleaner = self._stream, self._cleaner
         if stream is None:
             return
         for piece in stream.feed(packet, now):
-            self._decoded.emit(device, piece, now)
+            top = peak(piece)  # «is there a microphone» and clipping look at the sound as the camera sent it
+            if cleaner is not None:
+                piece = cleaner.clean(piece)
+            self._decoded.emit(device, piece, now, top)
 
-    def _take(self, device, piece, now):
-        """In the interface thread: play it, hand it to the recording and the broadcast."""
+    def _take(self, device, piece, now, top=None):
+        """In the interface thread: play it, hand it to the recording and the broadcast (the cleaned sound; top = the
+        loudest sample of the piece as the camera sent it)."""
         if device != self._device:
             return
         self._heard_at = self._clock()
         first = device not in self._heard
         self._heard.add(device)
-        top = peak(piece)
+        if top is None:
+            top = peak(piece)
+        if top >= CLIP_PEAK:
+            self._clip_at = self._heard_at
         if top > SILENT_PEAK:
             self._silence_from = None
             self._quiet_top = 0
@@ -472,7 +587,7 @@ class AudioRuntime(QObject):
         else:
             self._loud_run = 0
             self._quiet_top = max(self._quiet_top, top)
-        self._level = level_db(piece, top)
+        self._level = loudness_db(piece)
         if self._level_at is None or self._heard_at - self._level_at >= LEVEL_EVERY_S:
             self._level_at = self._heard_at
             self.levelChanged.emit()
@@ -564,8 +679,14 @@ class AudioRuntime(QObject):
 
     @Property(float, notify=levelChanged)
     def level(self) -> float:
-        """The last piece's loudness in dB (−60 … 0): the meter beside the loudness slider."""
+        """The last piece's loudness (RMS, after the noise is taken out, before this PC's loudness) in dB (−60 … 0):
+        the meter beside the loudness slider."""
         return self._level if self.state == "playing" else LEVEL_FLOOR_DB
+
+    @Property(bool, notify=levelChanged)
+    def clipping(self) -> bool:
+        """The camera's input clipped within CLIP_SHOW_S: the sound was too loud for it (the meter says so)."""
+        return self.state == "playing" and self._clip_at is not None and self._clock() - self._clip_at < CLIP_SHOW_S
 
     def _firmware(self) -> str:
         try:

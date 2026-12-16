@@ -175,6 +175,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Test day: is a microphone soldered on the owner's board, CPU of Opus on the SSC30KQ, lip sync. Changelog line (add with
   the version bump): «Звук з мікрофона камери: чути на ПК (M — увімкнути/вимкнути, гучність біля значка звуку), він
   є в записі польоту й у трансляції.»
+- CAMERA SOUND HISS (owner on 2.1.31, 2026-12-16: «звук є, але дуже фонить», meter full green at 0 %): measured on
+  E3822A (raw RTP Opus caught on the camera): a steady broadband hiss −19 dBFS RMS (70 Hz…2 kHz, a 430 Hz hump, no
+  50/100 Hz hum, no DC, 48 kHz mono as expected), Waybeam's audio.volume 80 = +12 dB digital, mi_ai VQE off and
+  impossible (no libAPC_LINUX.so in OpenIPC/our image; camera CPU 85–98 %). Station: camera_audio.NoiseCleaner (STFT
+  20/10 ms, 60–140 Hz high-pass, learnt noise floor, ≤18 dB down) before speakers/DVR/broadcast: hiss −19 → −32.6
+  dBFS, voice 9 dB above it kept within 2 dB, ≈1 % CPU, +10 ms. Meter = RMS of the cleaned sound (was the peak:
+  −10 dBFS for the hiss), «перевантаження» when the raw input clips. Firmware: audio.volume 67 (0 dB, +12 dB headroom
+  for motors). Electrical vs acoustic NOT told apart (needs the owner: battery vs bench power, motors off).
 - PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
   verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
   lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the
