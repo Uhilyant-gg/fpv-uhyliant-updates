@@ -634,6 +634,20 @@ assert child(sl, 'starlinkBigValueDown').property('text') == '85' and child(sl, 
 props['starlinkDish']._v['events'] = [{'time': f'13:0{i}:00', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert len(named(child(sl, 'starlinkEvents'), 'starlinkEventRow')) == 7
+# The events stand right under the route card and inside their own card (owner 2026-12-16: an empty gap, times on the edge).
+assert [r['k'] for r in sl.property('routeRows').toVariant()] == ['Пінг до станції Starlink'], 'no rows that are always «—»'
+from PySide6.QtCore import QPointF
+for _w in (420, 640):
+    sl.setProperty('width', _w); sl.setProperty('height', 2000)
+    for _ in range(5): app.processEvents()
+    _route, _events = child(sl, 'starlinkRouteCard'), child(sl, 'starlinkEvents')
+    _gap = _events.mapToItem(sl, QPointF(0, 0)).y() - _route.mapToItem(sl, QPointF(0, 0)).y() - _route.height()
+    assert 0 <= _gap <= 10, (_w, _gap)
+    assert _route.height() < 90, (_w, _route.height())
+    for _row in named(_events, 'starlinkEventRow'):
+        _at = _row.mapToItem(_events, QPointF(0, 0))
+        assert _at.x() >= 10 and _at.x() + _row.width() <= _events.width() - 9, (_w, _at.x(), _row.width(), _events.width())
+        assert _at.y() + _row.height() <= _events.height(), (_w, _at.y(), _events.height())
 assert sl.property('stateRows').toVariant()[-1] == {'k': 'Останній обрив', 'v': '13:00 · 0,5 с'}, sl.property('stateRows').toVariant()[-1]
 # The sky map is always shown (no fold); its numbers and the angle are rows.
 assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('text') == 'не визначено · 0 з 40'

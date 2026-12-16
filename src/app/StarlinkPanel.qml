@@ -172,13 +172,10 @@ Item {
   {k: "Танення снігу", v: cfg.snowMelt || "—"},
   {k: "Година оновлення ПЗ", v: cfg.updateHour === undefined ? "—" : String(cfg.updateHour).padStart(2, "0") + ":00"}
  ]
- // What the dish tells of the way to the internet: only the ping to Starlink's own station; the hops are not in its status.
+ // What the dish tells of the way to the internet: only the ping to Starlink's own station. The hops and the public
+ // address are not in its status, so no rows for them (owner 2026-12-16).
  readonly property var routeRows: [
-  {k: "Пінг до станції Starlink", v: dishUp && st.latencyMs !== undefined ? "~" + st.latencyMs + " мс" : "—"},
-  {k: "Антена → супутник", v: "—"},
-  {k: "Супутник → станція Starlink", v: "—"},
-  {k: "→ інтернет", v: "—"},
-  {k: "Публічна адреса", v: "—"}
+  {k: "Пінг до станції Starlink", v: dishUp && st.latencyMs !== undefined ? "~" + st.latencyMs + " мс" : "—"}
  ]
  readonly property var clientList: starlinkDish.clients || []
  readonly property string nearPc: ground.read === true && !ground.same
@@ -483,24 +480,33 @@ Item {
      KeyValueGrid { objectName: "starlinkEnergy"; rows: root.energyRows }
     }
 
-    Card {
-     icon: "route"; title: "Маршрут інтернету"
-     KeyValueGrid { objectName: "starlinkRoute"; rows: root.routeRows }
+    // The route and under it what happened: beside the tall commands, so no empty room opens between them (owner
+    // 2026-12-16). Both cards are as tall as what they hold.
+    ColumnLayout {
+     Layout.fillWidth: true
+     Layout.preferredWidth: 10
+     Layout.alignment: Qt.AlignTop
+     spacing: 10
+     Card {
+      objectName: "starlinkRouteCard"
+      Layout.fillHeight: false
+      Layout.preferredWidth: -1
+      icon: "route"; title: "Маршрут інтернету"
+      KeyValueGrid { objectName: "starlinkRoute"; rows: root.routeRows }
+     }
+     // What the dishes reported during the flight.
+     Card {
+      objectName: "starlinkEvents"
+      Layout.fillHeight: false
+      Layout.preferredWidth: -1
+      icon: "list"; title: "Події"
+      EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
+      Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
     }
 
     // The dish's commands, each asked first (StarlinkControls).
     StarlinkControls { }
-   }
-
-   // What the dishes reported during the flight.
-   FoldSection {
-    objectName: "starlinkEvents"
-    title: "Події"
-    foldable: false
-    showTitle: false
-    CardTitle { icon: "list"; title: "Події" }
-    EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
-    Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
    }
 
    // Everything else the dish reports, the PC's own dish and the router's devices.
