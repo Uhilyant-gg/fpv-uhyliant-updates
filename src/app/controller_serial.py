@@ -456,7 +456,17 @@ def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[st
         steps.append({"key": "data", "state": "wait", "value": "", "text": ""})
     else:
         text = diagnosis_text(diag)
-        text = text.split(" — ", 1)[-1] if " — " in text else text
+        if " — " in text:
+            head, text = text.split(" — ", 1)
+            # A busy, foreign or unopenable port: what holds it or is on it is the point (bench 2.1.32: «Закрийте її,
+            # станція підхопить пульт сама» named nothing to close). Only «порт COM19 знайдено, але» goes: the port
+            # is already in step ①.
+            head = head.replace(f"порт {port} знайдено, але ", "", 1)
+            for old, new in (("його ", "порт "), ("на ньому ", "на порту ")):
+                if head.startswith(old):
+                    head = new + head[len(old) :]
+            if stage in ("busy", "foreign", "error"):
+                text = head + " — " + text
         steps.append({"key": "data", "state": "bad", "value": "немає", "text": text[:1].upper() + text[1:]})
     if not agent.get("present"):
         steps.append({"key": "drone", "state": "off", "value": "камеру не вибрано", "text": ""})
