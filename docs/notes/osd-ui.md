@@ -2,6 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- Home card messages (owner 2026-12-16): only what that camera's ⚙ configures or diagnoses (ID line, «Летить: …», preparation/update, UDP firewall; list held by `test_navigation_ui_policy`). No flight controller, radio, Starlink, internet or server states: flight screen and their own windows.
 - Home cards (2026-12-16, owner on 2.1.31): `ConnectionsRuntime.presence` = online / checking (≤8 s after start: grey pulsing dot, not folded) / offline; only a real answer (SSH/agent or video) counts, not a port proven open. «Готую камеру…» shows only after the camera answered (`blockFor` «waiting» = no text, flight still waits). Not run in the real app window.
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
@@ -177,6 +178,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   what the window shows is flight_journal.py; summary.json has `v` (older ones are recounted from seconds.jsonl once).
 - «Відео» and «Звіти» (2026-12-16): video_library.py (first frames cached in <account data>/video-thumbs, disk estimate from the chosen quality);
   station_reports.details()/copyForClaude() (bundle redaction + Windows user name hidden).
+- Window resize (owner 2026-12-16): ONLY the video windows, the map and the target zoom window resize, by any edge or
+  corner into any shape (the picture fits inside), and only when unlocked (🔒 button, locked by default, per window).
+  Edges stick ~10 px to the screen and other windows (window_layout.resize, ResizeHandles.qml); size/place/lock are
+  remembered (extra_windows.json per camera; targetLook.zoomW/H/Locked). Data windows are never resizable; no
+  double-click reset. Moving is as before (the zoom window still goes to a corner).
+
 - Flight bar, 2026-12-16 (owner): the three state tiles are one size (184×44, narrow 128×44; «(+N)» never cut, the whole
   value at the end of the hint, #711). No banners over the video any more: TopNotes.qml is gone; FlightMessages.qml lists
   what they said (Starlink take-off ban, flight alert incl. «Камера гаряча», link lost/worse/back, held frame, capture hint,

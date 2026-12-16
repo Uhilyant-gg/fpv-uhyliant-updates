@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Sound from the camera's microphone (owner, 2026-12-09): nothing to set up on the camera, only this PC's side:
-// on/off (🔊, M) and the loudness, with a meter that shows the sound is alive. The recording and the broadcast always
-// carry the sound, muted here or not.
+// on/off (🔊, M) and the loudness, with a meter that shows the sound is alive. Whether the recording and the broadcast
+// carry the sound is their own choice («Запис відео» / «Трансляція»), muted here or not.
 Item {
  Theme { id: theme }
  id: root
@@ -18,6 +18,10 @@ Item {
  readonly property bool muted: cameraAudio.muted
  readonly property int volume: cameraAudio.volume
  // How loud the camera's sound is (RMS, the hiss already taken out by the station): −60 … 0 dBFS → 0 … 1
+ // Does the camera's sound go into the recording / the broadcast («Запис відео», «Трансляція»: «… звук»)
+ function soundTo(which) {
+  try { return (which === "dvr" ? dvrRuntime : broadcastRuntime).options.sound !== "0" } catch (e) { return true }
+ }
  readonly property real meter: Math.max(0, Math.min(1, (cameraAudio.level + 60) / 60))
 
  component IconButton: Button {
@@ -70,7 +74,9 @@ Item {
    color: theme.warn; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   Text {
-   text: "Шум мікрофона станція приглушує сама. Звук завжди йде в запис і трансляцію."
+   objectName: "audioWhere"
+   text: "Шум мікрофона станція приглушує сама. Звук: у запис — " + (root.soundTo("dvr") ? "так" : "ні")
+         + ", у трансляцію — " + (root.soundTo("broadcast") ? "так" : "ні") + "."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }

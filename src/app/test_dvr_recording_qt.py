@@ -150,3 +150,46 @@ def test_the_cameras_sound_goes_into_the_recording(tmp_path):
     output = out_path.read_text() + err_path.read_text()
     assert code == 0, output
     assert "ok" in output
+
+
+NO_SOUND_SCRIPT = (
+    SOUND_SCRIPT.replace(
+        "assert runtime.start(), runtime.status",
+        "assert runtime.setOption('sound', '0')\nassert runtime.start(), runtime.status",
+    )
+    .replace(
+        """    assert kinds == ["audio", "video"], kinds
+    sound = np.concatenate([f.to_ndarray().reshape(-1) for f in c.decode(audio=0)])""",
+        """    assert kinds == ["video"], kinds
+    assert c.streams.video[0].frames > 50 or c.duration""",
+    )
+    .split("rate = len(sound)")[0]
+    + 'print("ok", kinds)\n'
+)
+
+
+def test_without_sound_the_file_has_no_sound_track(tmp_path):
+    """Owner 2026-12-16: «Записувати звук» off = a video file without a sound track at all."""
+    assert "setOption('sound', '0')" in NO_SOUND_SCRIPT and '["video"]' in NO_SOUND_SCRIPT
+    client_conf = tmp_path / "pulse-client.conf"
+    client_conf.write_text("autospawn = no\n")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
+    with out_path.open("w") as out, err_path.open("w") as err:
+        process = subprocess.Popen(
+            [sys.executable, "-c", NO_SOUND_SCRIPT],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            code = "timeout"
+    output = out_path.read_text() + err_path.read_text()
+    assert code == 0, output
+    assert "ok" in output
