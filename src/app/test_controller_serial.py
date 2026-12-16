@@ -217,3 +217,37 @@ def test_the_threaded_source_passes_the_diagnosis_without_waiting():
     source = ThreadedSource(CombinedSource(_source({}, [0.0])), threaded=False)
     source.poll()
     assert source.diagnosis()["stage"] == "no-port"
+
+
+def test_the_three_steps_say_what_is_done_and_what_to_do():
+    from controller_serial import radio_steps
+
+    agent = {"present": True, "state": {"text": "працює", "level": "ok"}, "link": {"on": True, "ageMs": 12}}
+    none = radio_steps("", {"stage": "no-port", "port": ""}, agent)
+    assert [s["state"] for s in none] == ["bad", "wait", "wait"] and "USB Serial" in none[0]["text"]
+    silent = radio_steps("", {"stage": "silent", "port": "COM19"}, agent)
+    assert [s["state"] for s in silent] == ["ok", "bad", "wait"] and silent[0]["value"] == "COM19"
+    assert silent[1]["text"].startswith("На пульті") and "LUA" in silent[1]["text"]
+    ok = radio_steps("script", {"stage": "ok", "port": "COM19"}, agent)
+    assert [s["state"] for s in ok] == ["ok", "ok", "ok"] and ok[2]["value"] == "12 мс"
+    lost = radio_steps("script", {"stage": "ok", "port": "COM19"}, dict(agent, link={"on": False}))
+    assert lost[2]["state"] == "warn"
+    assert radio_steps("script", None, {"present": False})[2]["state"] == "off"
+    assert [s["title"] for s in ok] == ["USB-кабель", "Пульт надсилає дані", "Дрон отримує команди"]
+
+
+def test_recheck_forgets_the_pause_and_looks_at_once():
+    now = [0.0]
+    ports = {"COM19": Port()}
+    source = _source(ports, now)
+    source.poll()
+    now[0] += 2.5
+    source.poll()
+    assert source.diagnosis()["stage"] == "silent"
+    ports["COM19"] = Port()
+    ports["COM19"].data = frame([0] * 4)
+    now[0] += 0.5
+    assert source.poll() == [], "still in its pause"
+    CombinedSource(source).recheck()
+    source.poll()
+    assert source.poll(), "«Перевірити пульт»: read now"

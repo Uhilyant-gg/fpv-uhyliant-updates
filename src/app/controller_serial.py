@@ -257,6 +257,11 @@ class RadioSerialSource:
         "crsf" | "foreign" | "no-module" | "error". Any thread (the dict is replaced whole)."""
         return dict(self._diag)
 
+    def recheck(self):
+        """«Перевірити пульт»: forget the pauses and look at the ports at the next poll (nothing is written)."""
+        self._skip.clear()
+        self._next_scan = 0.0
+
     def _note(self, stage, port="", **extra):
         diag = {"stage": stage, "port": port, **extra}
         if diag != self._diag:
@@ -380,6 +385,9 @@ class MissingSerialModule:
             names = []
         return {"stage": "no-module", "port": names[0] if names else ""}
 
+    def recheck(self):
+        pass
+
     def poll(self):
         return []
 
@@ -389,6 +397,12 @@ class CombinedSource:
 
     def __init__(self, *sources):
         self._sources = [s for s in sources if s is not None]
+
+    def recheck(self):
+        for source in self._sources:
+            again = getattr(source, "recheck", None)
+            if callable(again):
+                again()
 
     def diagnosis(self) -> dict[str, Any] | None:
         """The first source's that can tell where the radio is lost (the USB serial one)."""
@@ -410,3 +424,59 @@ class CombinedSource:
             if found:
                 return found
         return []
+
+
+STEP_TITLES = {"usb": "USB-кабель", "data": "Пульт надсилає дані", "drone": "Дрон отримує команди"}
+
+
+def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[str, str]]:
+    """The «Пульт» card's three checks, live (owner 2.1.31: «не дружнє»): [{key, title, state, value, text}], state
+    "ok" | "bad" | "warn" | "wait" (an earlier step is not done) | "off" (not used: no camera). ``agent``: {present,
+    state: {text, level}, link: {on, ageMs}} as cameraAgent gives them."""
+    diag, agent = diag or {}, agent or {}
+    stage, port = diag.get("stage", ""), diag.get("port") or ""
+    steps = []
+    if via or stage not in ("", "no-port"):
+        value = port or ("як джойстик" if via == "joystick" else "є")
+        steps.append({"key": "usb", "state": "ok", "value": value, "text": ""})
+    else:
+        steps.append(
+            {
+                "key": "usb",
+                "state": "bad",
+                "value": "немає",
+                "text": "Підключіть пульт USB-кабелем; на пульті виберіть «USB Serial (VCP)»",
+            }
+        )
+    if via:
+        steps.append(
+            {"key": "data", "state": "ok", "value": "наш скрипт" if via == "script" else "джойстик", "text": ""}
+        )
+    elif steps[0]["state"] != "ok":
+        steps.append({"key": "data", "state": "wait", "value": "", "text": ""})
+    else:
+        text = diagnosis_text(diag)
+        text = text.split(" — ", 1)[-1] if " — " in text else text
+        steps.append({"key": "data", "state": "bad", "value": "немає", "text": text[:1].upper() + text[1:]})
+    if not agent.get("present"):
+        steps.append({"key": "drone", "state": "off", "value": "камеру не вибрано", "text": ""})
+    elif not via:
+        steps.append({"key": "drone", "state": "wait", "value": "", "text": ""})
+    else:
+        state, link = agent.get("state") or {}, agent.get("link") or {}
+        age = link.get("ageMs")
+        level = state.get("level") or ""
+        if link.get("on") and isinstance(age, (int, float)) and level not in ("warn", "bad"):
+            steps.append({"key": "drone", "state": "ok", "value": f"{round(age)} мс", "text": ""})
+        else:
+            steps.append(
+                {
+                    "key": "drone",
+                    "state": "bad" if level == "bad" else "warn",
+                    "value": "ні",
+                    "text": str(state.get("text") or "дрон не відповідає — увімкніть дрон і камеру"),
+                }
+            )
+    for step in steps:
+        step["title"] = STEP_TITLES[step["key"]]
+    return steps

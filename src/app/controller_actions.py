@@ -290,6 +290,7 @@ class ControllerActions(QObject):
         self._age_state = ""
         self._failsafes = 0  # how many times the drone went into its failsafe since the station started
         self._armed = None  # the flight controller's ARM now (None: not known)
+        self._flight_mode = ""  # the flight controller's mode now (its telemetry), "" = not known
         self._diag_shown = None  # the radio's USB diagnosis the open panel last drew
         self._offer = None  # «Призначити» found a switch another action has: {key, channel, low, high, other}
         self._timer = QTimer(self)
@@ -385,6 +386,10 @@ class ControllerActions(QObject):
     def noteFcTelemetry(self, telemetry):
         """The controller's telemetry: its ARM / mode switches (fc_switches) as it tells them. Kept while its data go
         stale (it is its setup); an action found on such a switch is taken off, said once."""
+        mode = str((telemetry or {}).get("flightMode") or "").strip()
+        if mode != self._flight_mode:
+            self._flight_mode = mode
+            self.changed.emit()
         armed = (telemetry or {}).get("armed")
         armed = armed if isinstance(armed, bool) else None
         if armed != self._armed:
@@ -423,6 +428,38 @@ class ControllerActions(QObject):
             flight_recorder.event("remote-unassigned", self._message)
         self.changed.emit()
         self.channelsChanged.emit()
+
+    @Property(str, notify=changed)
+    def flightMode(self):
+        """The flight controller's mode now («ANGLE»), "" when its telemetry does not say."""
+        return self._flight_mode
+
+    @Slot("QVariantMap", result="QVariantList")
+    def checkSteps(self, agent):
+        """The «Пульт» card's live checks (controller_serial.radio_steps): USB → data → the drone."""
+        from controller_serial import radio_steps
+
+        return radio_steps(self.via, self._diagnosis(), dict(agent or {}))
+
+    @Slot()
+    def recheck(self):
+        """«Перевірити пульт»: look for the radio again now (read-only; nothing goes to the drone)."""
+        again = getattr(self._source, "recheck", None)
+        if callable(again):
+            try:
+                again()
+            except Exception:  # noqa: BLE001
+                pass
+        self.poll()
+        self._diag_shown = None
+        self._note_diagnosis()
+
+    def _diagnosis(self):
+        find = getattr(self._source, "diagnosis", None)
+        try:
+            return find() if callable(find) else None
+        except Exception:  # noqa: BLE001
+            return None
 
     @Property(bool, notify=changed)
     def fcKnown(self):
@@ -587,11 +624,7 @@ class ControllerActions(QObject):
 
     @Slot("QVariantMap", result="QVariantMap")
     def statusLine(self, agent):
-        find = getattr(self._source, "diagnosis", None)
-        try:
-            diagnosis = find() if callable(find) and not self.via else None
-        except Exception:  # noqa: BLE001
-            diagnosis = None
+        diagnosis = None if self.via else self._diagnosis()
         return status_line(
             self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts), diagnosis
         )
@@ -780,11 +813,7 @@ class ControllerActions(QObject):
 
     def _note_diagnosis(self):
         """No radio: the «Пульт» card redraws when the step where it is lost changes (port found / busy / silent…)."""
-        find = getattr(self._source, "diagnosis", None)
-        try:
-            diag = find() if callable(find) else None
-        except Exception:  # noqa: BLE001
-            diag = None
+        diag = self._diagnosis()
         if diag != self._diag_shown:
             self._diag_shown = diag
             self.channelsChanged.emit()

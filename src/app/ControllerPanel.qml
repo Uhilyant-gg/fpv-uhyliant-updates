@@ -48,21 +48,30 @@ Item {
   controllerActions.statusLine({present: hasAgent, state: hasAgent ? cameraAgent.state : ({})}))
  readonly property string radioName: controllerRuntime.controllerName || ""
  readonly property string level: status.level || "bad"
+ // The three live checks (owner 2.1.31 «не дружнє»): ① USB → ② the radio sends → ③ the drone gets them (radio_steps).
+ readonly property var agentInfo: ({present: hasAgent, state: hasAgent ? cameraAgent.state : ({}), link: hasAgent ? cameraAgent.link : ({})})
+ readonly property var steps: (root.ch, controllerActions.checkSteps(root.agentInfo)) || []
+ readonly property bool portFound: steps.length > 0 && steps[0].state === "ok"
+ readonly property bool allOk: via !== "" && level === "ok"
+ // Not connected at all is no fault (grey); the port found but no data — amber; a real fault while flying — red.
+ readonly property string cardLevel: allOk ? "ok" : (via === "" ? (portFound ? "warn" : "off") : level)
+ readonly property bool scriptStepBad: steps.length > 1 && steps[1].state === "bad"
  // «Пульт готовий / скрипт стоїть · керування через станцію»; when something is wrong — what it is and what to do.
  readonly property string verdictTitle: {
-  if (via === "") return "Пульт не видно"
-  if (level === "ok") return "Пульт готовий"
+  if (via === "") return portFound ? "Пульт знайдено, але даних немає" : "Пульт не підключено"
+  if (level === "ok") {
+   var line = ["Пульт підключено"]
+   if (controllerActions.updateHz > 0) line.push(controllerActions.updateHz + " Гц")
+   if (root.ageKnown) line.push("до дрона " + Math.round(root.agentLink.ageMs) + " мс")
+   return line.join(" · ")
+  }
   return level === "warn" ? "Пульт: потрібна увага" : "Проблема з пультом"
  }
  readonly property string verdictLine: {
-  if (via === "") return status.problem || ""
-  if (level !== "ok") return status.problem || ""
-  var parts = [via === "script" ? "Скрипт стоїть" : "Як джойстик"]
-  if (hasAgent) {
-   var t = agentState.text || ""
-   parts.push(t.indexOf("працює") === 0 ? "керування через станцію" : "керування через станцію: " + t)
-  }
-  return parts.join(" · ")
+  // The steps below say what to do; the line only for what they do not cover (an old script, one switch on two actions).
+  if (via === "" || level === "ok") return ""
+  var p = status.problem || ""
+  return p.indexOf("керування дроном") === 0 ? "" : p
  }
  property bool channelsOpen: false
  // The sheet is as tall as its content (the sheet adds its own margins).
@@ -144,7 +153,9 @@ Item {
   objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
   valueName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
   name: info.name || ""
-  value: learning ? "слухаю…" : (assigned ? "К" + (info.channel + 1) + (showPos && key === "zoom" && posText !== "" ? " · ×" + posText.replace("×", "").replace(",0", "") : "") : "—")
+  // «Канал 9 · тумблер» (owner 2.1.31: «K9» told him nothing); a knob with its value now.
+  value: learning ? "слухаю…" : (assigned ? "Канал " + (info.channel + 1) + (key === "zoom" ? " · ручка" : " · тумблер")
+      + (showPos && key === "zoom" && posText !== "" ? " · ×" + posText.replace("×", "").replace(",0", "") : "") : "не призначено")
   dots: assigned && showPos && key !== "zoom" ? root.dotsFor(key, three) : []
   hint: (info.hint || "") + (assigned && info.fc ? ". Польотник на цьому каналі: " + info.fc : "")
   showChevron: expanded
@@ -230,7 +241,7 @@ Item {
    // 1. The verdict (owner 2026-12-15): one line; when something is wrong — what to do.
    VerdictCard {
     objectName: "controllerStatusCard"
-    level: root.level
+    level: root.cardLevel
     title: root.verdictTitle
     text: root.verdictLine
     titleName: "controllerStatusLine"
@@ -241,28 +252,103 @@ Item {
      text: (controllerRuntime.controllerName ? controllerRuntime.controllerName + ". " : "") + controllerRuntime.summary
      color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
+    // ① ② ③ — each with its own live check; the first not done says exactly what to do.
+    ColumnLayout {
+     objectName: "controllerSteps"
+     visible: !root.allOk
+     Layout.fillWidth: true
+     spacing: 4
+     Repeater {
+      model: root.allOk ? [] : root.steps
+      ColumnLayout {
+       required property var modelData
+       required property int index
+       objectName: "controllerStep_" + modelData.key
+       Layout.fillWidth: true
+       spacing: 1
+       readonly property color tone: modelData.state === "ok" ? theme.winOkText : modelData.state === "bad" ? theme.winBadText
+           : modelData.state === "warn" ? theme.winWarnText : theme.winText2
+       RowLayout {
+        Layout.fillWidth: true
+        spacing: 6
+        Icon {
+         name: modelData.state === "ok" ? "circle-check" : modelData.state === "bad" ? "circle-x"
+             : modelData.state === "warn" ? "alert-circle" : (modelData.state === "off" ? "minus" : "point")
+         size: 17; color: parent.parent.tone
+        }
+        Text {
+         text: ["①", "②", "③"][index] + " " + modelData.title
+         color: modelData.state === "wait" || modelData.state === "off" ? theme.winText2 : theme.winText
+         font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true
+        }
+        Text {
+         objectName: "controllerStepValue_" + modelData.key
+         visible: text !== ""
+         text: modelData.value
+         color: parent.parent.tone; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
+        }
+       }
+       Text {
+        objectName: "controllerStepText_" + modelData.key
+        visible: text !== ""
+        text: modelData.text
+        color: theme.winText; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap
+        Layout.fillWidth: true; Layout.leftMargin: 23
+       }
+      }
+     }
+     Flow {
+      Layout.fillWidth: true
+      Layout.topMargin: 4
+      spacing: 6
+      WindowButton {
+       objectName: "controllerRecheck"
+       primary: true
+       text: "Перевірити пульт"
+       hint: "Станція ще раз шукає пульт на USB (лише читає; дрону нічого не йде)."
+       onClicked: controllerActions.recheck()
+      }
+      WindowButton {
+       objectName: "controllerHowTo"
+       visible: root.scriptStepBad || !root.portFound
+       text: "Як налаштувати пульт"
+       onClicked: root.instructionsRequested()
+      }
+     }
+    }
    }
 
    // 2. The numbers: only what is really known, «—» for the rest.
+   // Only what is really known: no wall of «—» (owner 2.1.31).
    MetricTiles {
     objectName: "controllerNumbers"
+    visible: items.length > 0
     cols: 3
-    items: [
-     {obj: "controllerChannelCount", valueObj: "controllerChannelCountValue", label: "Канали", value: root.ch.length > 0 ? String(root.ch.length) : "—", unit: ""},
-     {obj: "controllerHz", label: "Оновлення", value: controllerActions.updateHz > 0 ? String(controllerActions.updateHz) : "—", unit: "Гц"},
-     {obj: "controllerLatency", label: "До дрона", value: root.ageKnown ? String(Math.round(root.agentLink.ageMs)) : "—", unit: "мс",
-      level: root.ageKnown && root.agentLink.ageMs >= 250 ? "bad" : "",
-      hint: "Скільки мілісекунд тому дрон отримав останню команду пульта."},
-     {obj: "controllerLoss", label: "Втрачено",
-      value: root.hasAgent && root.agentLink.lossPct !== null && root.agentLink.lossPct !== undefined ? theme.winNum(root.agentLink.lossPct, 1) : "—", unit: "%",
-      hint: "Кадри керування, що не дійшли до камери, за останні відповіді."},
-     {obj: "controllerFailsafe", label: "Failsafe", value: root.hasAgent ? String(controllerActions.failsafeCount) : "—", unit: "разів",
-      level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів дрон ішов у failsafe, поки станція працює."},
-     {obj: "controllerArm", label: "ARM", value: root.armText, unit: ""}]
+    items: {
+     var out = []
+     if (root.ch.length > 0)
+      out.push({obj: "controllerChannelCount", valueObj: "controllerChannelCountValue", label: "Канали", value: String(root.ch.length), unit: ""})
+     if (controllerActions.updateHz > 0)
+      out.push({obj: "controllerHz", label: "Оновлення", value: String(controllerActions.updateHz), unit: "Гц"})
+     if (root.ageKnown)
+      out.push({obj: "controllerLatency", label: "До дрона", value: String(Math.round(root.agentLink.ageMs)), unit: "мс",
+       level: root.agentLink.ageMs >= 250 ? "bad" : "", hint: "Скільки мілісекунд тому дрон отримав останню команду пульта."})
+     if (root.ageKnown && root.agentLink.lossPct !== null && root.agentLink.lossPct !== undefined)
+      out.push({obj: "controllerLoss", label: "Втрачено", value: theme.winNum(root.agentLink.lossPct, 1), unit: "%",
+       hint: "Кадри керування, що не дійшли до камери, за останні відповіді."})
+     if (root.via !== "" && root.hasAgent)
+      out.push({obj: "controllerFailsafe", label: "Failsafe", value: String(controllerActions.failsafeCount), unit: "разів",
+       level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів дрон ішов у failsafe, поки станція працює."})
+     if (controllerActions.armState !== "")
+      out.push({obj: "controllerArm", label: "ARM", value: root.armText, unit: ""})
+     return out
+    }
    }
    UnifiedChart {
     objectName: "controllerAgeChart"
-    visible: root.hasAgent
+    // Only with something to draw; compact.
+    visible: root.hasAgent && hasData
+    plotHeight: 52
     title: "Вік команд пульта на дроні"
     unit: "мс"
     values: root.ageHist.values || []
@@ -282,6 +368,47 @@ Item {
     StickSquare { sx: root.stick("рискання"); sy: root.stick("газ") }
     StickSquare { sx: root.stick("крен"); sy: root.stick("тангаж") }
     Item { Layout.fillWidth: true }
+   }
+
+   // Every channel at a glance while the radio is connected (the full list with names: «Усі канали»).
+   Row {
+    objectName: "controllerChannelPreview"
+    visible: root.ch.length > 0 && !controllerRuntime.wizardActive && !more.open
+    Layout.fillWidth: true
+    Layout.preferredHeight: 26
+    spacing: 2
+    readonly property int count: Math.min(root.ch.length, 16)
+    Repeater {
+     model: parent.count
+     Rectangle {
+      required property int index
+      width: (parent.width - (parent.count - 1) * 2) / parent.count; height: 26; radius: 3; color: theme.winTile
+      Rectangle {
+       anchors.bottom: parent.bottom; anchors.bottomMargin: 2; x: 2; width: parent.width - 4; radius: 2
+       height: Math.max(2, (parent.height - 4) * Math.max(0, Math.min(1, (root.ch[index] - 1000) / 1000)))
+       color: (root.fcCh[index] || "") !== "" ? theme.winWarnFill : (root.roles[index] ? theme.winAccentFill : theme.winMuted)
+      }
+      HoverHint { text: "Канал " + (index + 1) + ": " + root.ch[index] + (root.roles[index] ? " · " + root.roles[index] : "") }
+     }
+    }
+   }
+   Flow {
+    objectName: "controllerActionsRow"
+    visible: root.ch.length > 0
+    Layout.fillWidth: true
+    spacing: 6
+    WindowButton {
+     objectName: "controllerShowChannels"
+     text: more.open ? "Сховати канали" : (root.via === "joystick" ? "Усі канали · Налаштувати стіки" : "Усі канали")
+     onClicked: more.open = !more.open
+    }
+    WindowButton {
+     objectName: "controllerRecheckBottom"
+     visible: root.allOk
+     text: "Перевірити пульт"
+     hint: "Станція ще раз шукає пульт на USB (лише читає; дрону нічого не йде)."
+     onClicked: controllerActions.recheck()
+    }
    }
 
    // The stick setup wizard (a radio as a joystick only).
@@ -327,7 +454,8 @@ Item {
     ListRow {
      objectName: "controllerFcMode"
      name: "Режим польотника"
-     value: root.fcMode ? "К" + (root.fcMode.channel + 1) + " · " + root.fcMode.name : "—"
+     value: root.fcMode ? "Канал " + (root.fcMode.channel + 1) + " · " + (controllerActions.flightMode !== "" ? controllerActions.flightMode : root.fcMode.name)
+         : (controllerActions.flightMode !== "" ? controllerActions.flightMode : "невідомо")
      hint: root.fcText
     }
     ListRow {
@@ -390,7 +518,7 @@ Item {
     id: more
     objectName: "controllerMore"
     framed: true
-    title: "Усі канали · Налаштувати стіки"
+    title: root.via === "joystick" ? "Усі канали · Налаштувати стіки" : "Усі канали й інші тумблери"
     headerName: "controllerChannelsToggle"
     onOpenChanged: root.channelsOpen = open
     ColumnLayout {

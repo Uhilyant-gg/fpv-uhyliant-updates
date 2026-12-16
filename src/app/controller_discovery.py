@@ -518,6 +518,13 @@ class ThreadedSource:
             return []
         return devices
 
+    def recheck(self):
+        """«Перевірити пульт»: the reader forgets its pauses; the radio thread looks at once."""
+        again = getattr(self._inner, "recheck", None)
+        if callable(again):
+            again()
+        self._wake.set()
+
     def diagnosis(self) -> dict[str, Any] | None:
         """Where the radio's USB port is lost (controller_serial.RadioSerialSource.diagnosis); never waits."""
         find = getattr(self._inner, "diagnosis", None)

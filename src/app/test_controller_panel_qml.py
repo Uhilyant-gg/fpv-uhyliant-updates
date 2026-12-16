@@ -61,9 +61,14 @@ def text(name):
     return item.property("text")
 
 assert runtime.active, "panel must start polling when shown"
-assert text("controllerStatusLine") == "Пульт не видно" and "USB Serial" in text("controllerStatusText"), "no channels read yet"
+assert text("controllerStatusLine") == "Пульт не підключено" and text("controllerStatusText") == "", "no channels read yet"
+assert "USB Serial" in text("controllerStepText_usb") and find("controllerSteps").property("visible")
+assert panel.property("cardLevel") == "off", "nothing plugged in is no fault: a grey card, not a red one"
+assert not find("controllerNumbers").property("visible"), "no wall of «—»"
+assert not find("controllerAgeChart").property("visible"), "no empty chart"
+assert find("controllerRecheck").property("visible")
 assert not find("configureController").property("visible"), "no radio: no stick setup"
-actions.poll(); app.processEvents()
+find("controllerRecheck").clicked.emit(); app.processEvents()  # «Перевірити пульт» looks at once
 line = text("controllerStatusLine") + " " + text("controllerStatusText")
 assert line.startswith("Пульт: потрібна увага видно лише 4 канали") and "поставте наш скрипт" in line, line
 assert panel.property("radioName") == "EdgeTX Radio"
@@ -76,7 +81,7 @@ panel.instructionsRequested.connect(lambda: asked.append(1))
 find("controllerInstructions").clicked.emit()
 assert asked == [1]
 assert panel.findChild(QObject, "configureController").property("visible")
-assert text("swapChannel") == "—"
+assert text("swapChannel") == "не призначено"
 find("assignSwap").clicked.emit()
 app.processEvents()
 assert text("swapChannel") == "слухаю…" and text("controllerActionPos_swap") == "Перемкніть тумблер, яким міняти потоки…"
@@ -84,11 +89,11 @@ for value in (1000, 1000, 2000, 2000, 2000, 2000):
     radio.frame = [1500, 1500, value, 1500]
     actions.poll()
 app.processEvents()
-assert text("swapChannel") == "К3" and text("swapMessage") == "Потоки міняє канал 3"
+assert text("swapChannel") == "Канал 3 · тумблер" and text("swapMessage") == "Потоки міняє канал 3"
 actions.setWatching(True); actions.poll(); app.processEvents()
 assert actions.channels == [1500, 1500, 2000, 1500], actions.channels
 assert actions.channelRoles[2] == "Поміняти потоки місцями"
-assert text("controllerActionChannel_ircut") == "—"
+assert text("controllerActionChannel_ircut") == "не призначено"
 find("controllerAssign_ircut").clicked.emit()
 app.processEvents()
 assert text("controllerActionChannel_ircut") == "слухаю…" and text("controllerActionPos_ircut") == "Перемкніть тумблер…"
@@ -205,7 +210,7 @@ assert find("controllerConflict_6").property("visible")
 assert text("controllerActionPos_rec") == "вгору · пише" and text("controllerActionPos_zoom") == "1,0×"
 # «Захват цілі» on one three-position switch: its row, its live position (the radio is at 1500 = the middle).
 assert find("controllerAction_target") is not None
-assert text("controllerActionChannel_target") == "К10", text("controllerActionChannel_target")
+assert text("controllerActionChannel_target") == "Канал 10 · тумблер", text("controllerActionChannel_target")
 assert text("controllerActionPos_target") == "посередині · захват", text("controllerActionPos_target")
 actions.learn("target"); app.processEvents()
 assert text("controllerActionPos_target") == "Натисніть/перемкніть тумблер захвату…"
@@ -215,10 +220,16 @@ actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "a
                                         {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True}]})
 actions.poll(); app.processEvents()
 assert panel.property("fcText") == "Польотник: К5 = ARM · К6 = ANGLE, HORIZON — ці тумблери станція не бере."
-assert text("swapChannel") == "—" and "ARM польотника" in text("swapMessage")
-assert text("controllerStatusLine") == "Пульт: потрібна увага" and text("controllerStatusText").startswith("керування дроном: польотник не знайдено"), text("controllerStatusText")
+assert text("swapChannel") == "не призначено" and "ARM польотника" in text("swapMessage")
+assert text("controllerStatusLine") == "Пульт: потрібна увага", text("controllerStatusLine")
+assert find("controllerStep_drone") is not None, "③ the drone's step is in the card"
+actions.noteFcTelemetry({"flightMode": "HORIZON", "fcSwitches": [{"channel": 4, "name": "ARM", "kind": "arm", "block": True},
+                                        {"channel": 5, "name": "ANGLE, HORIZON", "kind": "mode", "block": True}]})
+app.processEvents()
+assert find("controllerFcMode").property("value") == "Канал 6 · HORIZON", find("controllerFcMode").property("value")
 agent._state_look(); app.processEvents()
 assert text("agentState") == "польотник не знайдено на порту камери", text("agentState")
+assert text("controllerStepText_drone") == "польотник не знайдено на порту камери", text("controllerStepText_drone")
 if os.environ.get("PULT_SHOT"):
     from PySide6.QtQuick import QQuickWindow
     shot = QQuickWindow(); shot.resize(640, 1000); shot.setColor("#121a23")
