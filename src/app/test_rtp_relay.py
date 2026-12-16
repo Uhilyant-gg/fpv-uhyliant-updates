@@ -763,7 +763,7 @@ def test_a_player_opened_again_waits_for_a_full_frame_and_asks_for_it():
         assert ask and got, "asked at once; the decoder gets every frame"
         assert not gate.feed(frame(3), 0, 1.02)[1], "not again before JOIN_ASK_S"
         assert gate.feed(frame(4), 0, 1.02 + JOIN_ASK_S)[1], "and again while it waits"
-        assert gate.feed(frame(5), 0, 1.6)[1] is False
+        assert gate.feed(frame(5), 0, 1.02 + JOIN_ASK_S + 0.05)[1] is False
         if wave:
             assert gate.hides(4 * 3000) and gate.hides(5 * 3000), "the wave's pictures stay off the screen"
         got, ask = gate.feed(frame(6, key=True), 0, 1.7)

@@ -714,6 +714,7 @@ def test_status_parse_roundtrip():
         "fps": {},
         "boot": {},
         "heat": {},
+        "videoPause": None,
         "latency": {},
         "zoneFast": False,
         "cameraTracker": False,
@@ -1252,28 +1253,53 @@ def test_key_frames_go_to_our_firmware_through_the_agent(tmp_path):
     assert sock.paths[-1] == "/request/idr"
 
 
-def test_a_full_frame_goes_over_ssh_at_once_when_the_agent_went_silent(tmp_path):
+def test_a_full_frame_goes_over_ssh_too_when_the_agent_went_silent(tmp_path):
     """Owner's drone 2026-12-10, a power cycle in flight: the station's session still stood (20 s) and every ask waited
-    for an agent that was gone; the picture came 9 s after the camera answered. A silent agent = SSH at once."""
+    for an agent that was gone; the picture came 9 s after the camera answered. The ask goes to the agent at once, never
+    waiting, and an agent silent IDR_SSH_AFTER_S gets it over SSH too (a thread of its own)."""
     import threading
 
     sock = EncoderSock()
     agent = ours_agent(tmp_path, sock)
     shell = agent._shell_for("10.1.1.2")
     shell.ran.clear()
-    sent = list(sock.paths)
-    agent._status_at -= ca.ANSWER_MAX_AGE + 1  # no status answer since: the camera restarted
+    agent._status_at -= ca.IDR_SSH_AFTER_S + 1  # no status answer since: the camera restarted
+    agent._started_at = agent._status_at
     out = {}
     started = time.monotonic()
     worker = threading.Thread(target=lambda: out.update(r=agent.encoder_call("10.1.1.2", "/request/idr")))
     worker.start()
     worker.join(5)
-    assert out["r"] == {"state": "applied"} and shell.ran == [ca.SSH_IDR], shell.ran
-    assert time.monotonic() - started < ca.ENCODER_WAIT_S, "never waited for the silent agent"
-    assert sock.paths == sent, "nothing sent to the agent that is gone"
+    assert out["r"] == {"state": "applied"} and time.monotonic() - started < 0.5, "never waited for the silent agent"
+    assert agent.idr_direct == 1 and sock.paths[-1] == "/request/idr", "the agent is asked at once anyway"
+    end = time.monotonic() + 3
+    while shell.ran != [ca.SSH_IDR] and time.monotonic() < end:
+        time.sleep(0.01)
+    assert shell.ran == [ca.SSH_IDR], shell.ran
     agent._status_at = time.monotonic()
     agent._idr_ssh_left = ca.SSH_IDR_TRIES
     assert agent._answering("10.1.1.2"), "answering again: the agent carries the asks"
+
+
+def test_a_full_frame_never_waits_for_the_stations_own_thread(tmp_path):
+    """Owner's bench 2026-12-16 («▶ Політ»: video at 1.1 s, picture at 2.5–2.8 s): the ask waited for the station's own
+    thread (busy opening the flight screen) and then went over SSH. Now it goes to the agent from the asking thread,
+    with no SSH while the agent answers, even with no status read for a while (that thread busy)."""
+    import threading
+
+    sock = EncoderSock()
+    agent = ours_agent(tmp_path, sock)
+    shell = agent._shell_for("10.1.1.2")
+    shell.ran.clear()
+    agent._status_at -= ca.ANSWER_MAX_AGE + 0.5  # the station's thread did not read the answers meanwhile
+    sent = len(sock.paths)
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=agent.encoder_call("10.1.1.2", "/request/idr")))
+    worker.start()
+    worker.join(5)
+    assert out["r"] == {"state": "applied"} and sock.paths[sent:] == ["/request/idr"]
+    time.sleep(0.1)
+    assert shell.ran == [] and agent.idr_over_ssh == 0, "no SSH login while the agent may well answer"
 
 
 def test_official_firmware_takes_nothing(tmp_path):
@@ -4084,3 +4110,126 @@ def test_the_agent_socket_is_marked_first():
             raise OSError("not allowed")
 
     assert not ca.mark_first(Refused(), socket.AF_INET), "refused: nothing else changes"
+
+
+# --- the camera's video paused on the home screen (owner 2026-12-16, bench 2.1.32) --------------------------------------
+def test_the_status_request_asks_for_the_pause_with_bit_2():
+    raw = ca.build_status_request(1, 0, KEY, pause_video=True)
+    assert struct.unpack_from("<2H", raw, 9)[1] == 4
+    raw = ca.build_status_request(1, 0, KEY, fc_data=True, control=True)
+    assert struct.unpack_from("<2H", raw, 9)[1] == 3, "no pause unless asked"
+
+
+def test_the_agents_pause_report_is_read():
+    raw = status_bytes(3, metrics=b"uh_pause 1 1 4\n")
+    assert ca.parse_status(raw, KEY)["videoPause"] == {"asked": True, "paused": True, "count": 4}
+    assert ca.parse_status(status_bytes(3, metrics=b"uh_heat 0 0 0 0\n"), KEY)["videoPause"] is None, "older agent"
+
+
+def test_the_video_pauses_only_on_the_home_screen_with_nothing_that_needs_it(tmp_path):
+    agent, *_ = make(tmp_path)
+    agent._session, agent._device, agent._home = True, "cam", "cam"
+    agent._devices.activeId = ""  # «Вийти»: the home screen
+    agent._devices.items = [{"id": "cam"}]
+    agent._telemetry.telemetry = {"armed": False}
+    assert agent.pause_video(), "home screen, nothing open: paused"
+    agent._devices.activeId = "cam"
+    assert not agent.pause_video(), "the flight screen open: never"
+    agent._devices.activeId = ""
+    agent._watch = "cam"
+    assert not agent.pause_video(), "camera ⚙ open (its previews need the picture)"
+    agent._watch = ""
+    agent._telemetry.telemetry = {"armed": True}
+    assert not agent.pause_video(), "armed: never"
+    agent._telemetry.telemetry = {}
+    assert agent.pause_video(), "arm state not known on the home screen: the pilot is not flying from here"
+    agent._enabled = True
+    assert not agent.pause_video(), "the controls on: never"
+    agent._enabled = False
+    agent._hold_frames = True
+    assert not agent.pause_video(), "reopened, maybe in flight: never"
+    agent._hold_frames = False
+    agent._reader = True
+    assert not agent.pause_video(), "another station flies it"
+    agent._reader = False
+    agent._devices.items = []
+    assert not agent.pause_video(), "a camera no longer known"
+
+
+def test_a_paused_video_keeps_the_home_chips_green_only_while_the_agent_says_so(tmp_path):
+    agent, *_ = make(tmp_path)
+    agent._session, agent._device = True, "cam"
+    agent._status = {"videoPause": {"asked": True, "paused": True, "count": 1}}
+    agent._status_at = time.monotonic()
+    assert agent.video_paused("cam") and not agent.video_paused("other")
+    agent._status_at -= ca.ANSWER_MAX_AGE * 2 + 1
+    assert not agent.video_paused("cam"), "an agent silent for a while proves nothing"
+
+
+def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_binary):
+    """Bit 2 of the pilot's status request: Waybeam's outgoing off; the bit cleared: back with a full frame at once; the
+    station gone silent (dead, closed, restarted): back by itself after VP_ST_LEASE_MS (4 s)."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Encoder(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            if "outgoing.enabled" in self.path or self.path == "/request/idr":
+                seen.append((time.monotonic(), self.path))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Encoder)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    extra = f"encoder=127.0.0.1:{server.server_address[1]}\nmetrics=127.0.0.1:{server.server_address[1]}\n"
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False, extra=extra)
+    sock.settimeout(1)
+    seq = [0]
+
+    def ask(pause, seconds):
+        end = time.monotonic() + seconds
+        st = None
+        while time.monotonic() < end:
+            seq[0] += 1
+            sock.sendto(ca.build_status_request(seq[0], 0, KEY, pause_video=pause), addr)
+            try:
+                st = ca.parse_status(sock.recv(4096), KEY) or st
+            except socket.timeout:
+                pass
+            time.sleep(0.1)
+        return st
+
+    paths = lambda: [p for _, p in seen]  # noqa: E731
+    try:
+        st = ask(True, 1.5)
+        assert paths() == ["/api/v1/set?outgoing.enabled=false"], seen
+        assert st["videoPause"]["asked"] and st["videoPause"]["paused"] and st["videoPause"]["count"] == 1
+        ask(False, 0.5)
+        assert paths()[1:] == ["/api/v1/set?outgoing.enabled=true", "/request/idr"], "back at once with a full frame"
+        ask(True, 0.6)
+        assert paths()[-1] == "/api/v1/set?outgoing.enabled=false"
+        silent_from = time.monotonic()
+        time.sleep(5.0)  # the station dies: nothing more comes
+        back = [t for t, p in seen if p == "/api/v1/set?outgoing.enabled=true" and t > silent_from]
+        assert back and 3.5 <= back[0] - silent_from <= 4.8, "back by itself after the lease"
+    finally:
+        proc.kill()
+        server.shutdown()
+
+
+def test_the_home_screens_agent_gets_its_cameras_flight_controller_port(tmp_path):
+    """Bench 2.1.32: the agent kept on the home screen had no FC port (fc_link names it only for the flown camera), so
+    «▶ Політ» started it again and the flight controller's data came at 9.8 s. The home camera's own find is used."""
+    agent, *_ = make(tmp_path)
+    found = {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP"}
+    agent._fc_link = Obj(_link=lambda device=None: dict(found) if device == "cam" else {})
+    agent._devices.activeId = ""
+    agent._devices.items = [{"id": "cam"}]
+    agent._home = "cam"
+    assert agent._fc_link_now() == ca.fc_conf(found)

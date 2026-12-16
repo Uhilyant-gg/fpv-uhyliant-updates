@@ -433,6 +433,8 @@ def build(rt):
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
+    # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
+    connections.video_paused = camera_agent.video_paused
     camera_agent.pilot_name = lambda: account.displayName
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)

@@ -206,6 +206,9 @@ class ConnectionsRuntime(QObject):
         self._window_timer.timeout.connect(self.changed.emit)
         self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
+        self.video_paused = (
+            lambda device_id: False
+        )  # camera_agent: this station paused that camera's video (home screen)
         self._in_flight: set[tuple[str, str]] = set()
         self._probed.connect(self._apply_probe)
         self._timer = QTimer(self)
@@ -1271,8 +1274,13 @@ class ConnectionsRuntime(QObject):
             if fresh and self._selected.get(device_id) != "static":
                 fresh = False
             proved = verdict.get("outside") == "ok" and not verdict.get("blocked")
+            # The station paused the camera's video on the home screen (camera_agent: its agent answers, the video
+            # comes back at «▶ Політ»): no packets then is no fault of the path.
+            paused = not fresh and self._selected.get(device_id) == "static" and self._paused(device_id)
             if fresh:
                 statuses["static"] = cp.status_entry("available", None, "камера надсилає")
+            elif paused:
+                statuses["static"] = cp.status_entry("available", None, "відео на паузі до польоту")
             elif proved:
                 statuses["static"] = cp.status_entry("available", None, "порт відкрито, перевірено ззовні")
             elif verdict.get("blocked"):
@@ -1291,7 +1299,14 @@ class ConnectionsRuntime(QObject):
         port = self.pushPortFor(device_id)
         if port and self._clock() - self._push_seen.get(port, -1e9) <= PUSH_FRESH_S:
             return True
-        return self._relay_fresh(device_id)
+        return self._relay_fresh(device_id) or self._paused(device_id)
+
+    def _paused(self, device_id) -> bool:
+        """The camera's video paused by this station on the home screen (camera_agent sets ``video_paused``)."""
+        try:
+            return bool(self.video_paused(device_id))
+        except Exception:  # noqa: BLE001 - not known: not paused
+            return False
 
     def _relay_fresh(self, device_id) -> bool:
         relay = self._relays.get(device_id)
