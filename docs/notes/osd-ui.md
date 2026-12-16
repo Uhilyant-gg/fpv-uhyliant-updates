@@ -209,3 +209,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   StreamChartsSheet/StreamChartsPanel: Затримка, Втрати, Швидкість (+ dashed preset targets per camera), Кадри, Starlink
   вниз/вгору (dish history), Пінг дрон/сервер, Температура камери (dashed at camera_temp.EASE_C); 15 min, outage bands.
   link_watch.history gained fps/fps2/target/target2/ping/server/temp (EXTRA); no dish / no temperature = chart hidden.
+- Camera 2 window lost its size on re-entry (owner on 2.1.32): the USB device is reported a moment after the flight
+  screen opens, so «Камера 2 · USB» is not restored with the session but later. Every window's last place is now kept
+  per stream on each change (extra-windows.json «closed») and a late or reconnected window comes back from it (with
+  zoom and full screen). Not run in the real app window.

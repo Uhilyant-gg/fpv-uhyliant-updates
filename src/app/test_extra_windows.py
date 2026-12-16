@@ -546,3 +546,64 @@ def test_the_thermal_window_tells_the_flight_bar_its_bitrate(tmp_path):
     win = rt.windows[rt._thermal_index()]
     assert win["kbps"] == 410
     assert all(w["kbps"] == 0 for w in rt.windows if not w["open"])
+
+
+def _geometry(rt, tid):
+    win = next(w for w in rt.windows if w["open"] and w["streamId"] == tid)
+    return {k: win[k] for k in ("x", "y", "w", "h", "free", "locked", "detached", "fullscreen", "zoom")}
+
+
+def _resized_thermal(tmp_path, closed_before=True):
+    """The pilot closes and reopens camera 2 once (an old «closed» record stays), then unlocks and resizes it."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    if closed_before:
+        rt.close(rt._thermal_index())
+        rt.open(tid)
+    rt.open("map")
+    index = rt._thermal_index()
+    rt.setLocked(index, False)
+    rt.finishResize(index, 0.05, 0.45, 0.42, 0.40, 0.0, "rb", True)
+    rt.setWindowZoom(index, 2.0, 0.25, 0.25)
+    rt.setLocked(index, True)
+    return rt, pip, thermal, tid
+
+
+def _leave_and_enter(rt, pip):
+    """«Вийти», then «▶»: the camera tells about its USB device only a moment after the flight screen is there."""
+    rt.suspend()
+    pip.available = False
+    pip.changed.emit()
+    rt.restoreSession()
+    rt.place(0, 0.7, 0.0, 0.25)  # something is written before the camera answers (another window moved or fitted)
+    pip.available = True
+    pip.changed.emit()
+
+
+def test_camera_2_keeps_its_size_when_the_flight_screen_is_entered_again(tmp_path):
+    """Owner, station 2.1.32: «після перезаходу в польотний екран розмір вікна камери 2 не зберігається»."""
+    rt, pip, thermal, tid = _resized_thermal(tmp_path)
+    before = _geometry(rt, tid)
+    assert (before["w"], before["h"]) == (0.42, 0.40)
+    _leave_and_enter(rt, pip)
+    assert _geometry(rt, tid) == before
+    _leave_and_enter(rt, pip)
+    assert _geometry(rt, tid) == before
+
+
+def test_camera_2_keeps_its_size_after_a_station_restart_and_a_reconnect(tmp_path):
+    rt, pip, thermal, tid = _resized_thermal(tmp_path, closed_before=False)
+    before = _geometry(rt, tid)
+    rt.suspend()
+    rt2, _ = make(tmp_path)
+    pip2 = Pip()
+    pip2.available = False
+    rt2.attach_thermal(Thermal(pip2))
+    rt2.restoreSession()
+    pip2.available = True
+    pip2.changed.emit()
+    assert _geometry(rt2, tid) == before
+    pip2.available = False  # unplugged, or the camera stopped answering for a while
+    pip2.changed.emit()
+    pip2.available = True
+    pip2.changed.emit()
+    assert _geometry(rt2, tid) == before

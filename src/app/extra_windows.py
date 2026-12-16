@@ -34,7 +34,9 @@ OWN_IDS = (MAP_ID,)
 # camera's stream, played from this PC's loopback (the relay hands its packets on). Listed while a USB device is plugged
 # in; the camera sends it only while its window is open (closed = hold, to save traffic).
 THERMAL_ID = "uh-thermal"
-MAX_CLOSED = 16  # closed windows whose place is kept (per camera)
+MAX_PLACES = 16  # windows whose last place is kept (per camera)
+# Each window's last place, lock aside, kept per stream also while it is not open (the key is the older «closed»).
+PLACES = "closed"
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
 # places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
 # «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
@@ -90,6 +92,25 @@ def _place(item):
 def _rect_of(slot):
     place = (slot["x"], slot["y"], slot["w"])
     return (*place, slot["h"]) if slot.get("h") else place
+
+
+def _geometry(slot):
+    """What a window's place is kept as: where, how big, shaped by the pilot, in its own Windows window."""
+    return (
+        {"x": slot["x"], "y": slot["y"], "w": slot["w"], "detached": bool(slot["detached"])}
+        | ({"h": slot["h"]} if slot["h"] else {})
+        | ({"free": True} if slot["free"] else {})
+    )
+
+
+def _keep_place(entry: dict, stream_id, item: dict):
+    """`item` is the stream's last place from now on (the newest MAX_PLACES are kept)."""
+    places = dict(entry[PLACES]) if isinstance(entry.get(PLACES), dict) else {}
+    if places.get(stream_id) == item:
+        return
+    places.pop(stream_id, None)
+    places[stream_id] = item
+    entry[PLACES] = dict(list(places.items())[-MAX_PLACES:])
 
 
 def _zoom(value):
@@ -191,10 +212,9 @@ class ExtraWindowsRuntime(QObject):
             self._tell_shown()
             return
         if index < 0 and self.live and not self._usb_off():
-            entry = self._camera_data()
-            was = (entry.get("closed") or {}).get(THERMAL_ID) if isinstance(entry.get("closed"), dict) else None
-            saved = _place(was) if isinstance(was, dict) else None
-            self._open(THERMAL_ID, saved or self.thermal_place())
+            # The camera tells of its USB device a moment after the flight screen is there (and again after a
+            # reconnect): the window comes back as it was, not as a new one (owner, 2.1.32: its size was lost).
+            self._reopen(THERMAL_ID, self.thermal_place(), as_left=True)
         self._tell_shown()
         self.changed.emit()  # its tile: listed, sending or not, why
 
@@ -453,19 +473,39 @@ class ExtraWindowsRuntime(QObject):
     def open(self, stream_id):
         """The pilot opens a window: where it stood when it was closed last (also across a restart; «Тести 2.1.13»
         item 18: the map came back in the default corner), else the first free place."""
-        was = self._camera_data().get("closed")
-        item = was.get(stream_id) if isinstance(was, dict) else None
-        place = _place(item) if isinstance(item, dict) else None
-        index = self._open(stream_id, place)
-        if index >= 0 and isinstance(item, dict) and item.get("free") is True:
-            self._slots[index]["free"] = True
-            self._remember()
+        index = self._reopen(stream_id)
         if stream_id == THERMAL_ID and index >= 0:
             self._set_usb_off(False)  # opened by the pilot: opens by itself again, the camera sends it
-        if place is not None and index >= 0 and item.get("detached") is True and not self._slots[index]["detached"]:
-            self._slots[index]["detached"] = True
+        return index
+
+    def _reopen(self, stream_id, default=None, as_left=False):
+        """A window where this stream stood last. `as_left`: it went by itself (not closed by the pilot), so its zoom
+        and full screen come back too."""
+        places = self._camera_data().get(PLACES)
+        item = places.get(stream_id) if isinstance(places, dict) else None
+        place = _place(item) if isinstance(item, dict) else None
+        was_open = any(s["open"] and s["streamId"] == stream_id for s in self._slots)
+        self._restoring = True  # the screen is told (and the place written) once, the whole window at once
+        try:
+            index = self._open(stream_id, place or default)
+        finally:
+            self._restoring = False
+        if index < 0 or was_open:
+            return index
+        if place is None:
             self._remember()
             self.changed.emit()
+            return index
+        slot = self._slots[index]
+        slot["free"] = item.get("free") is True
+        slot["detached"] = item.get("detached") is True
+        if as_left:
+            slot["zoom"] = _zoom(item.get("zoom"))
+            slot["fullscreen"] = item.get("fullscreen") is True and not slot["detached"]
+            if slot["fullscreen"]:
+                self._last_used = index
+        self._remember()
+        self.changed.emit()
         return index
 
     def _open(self, stream_id, place):
@@ -503,18 +543,7 @@ class ExtraWindowsRuntime(QObject):
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             slot = self._slots[index]
             entry = self._camera_data()
-            closed = entry.get("closed") if isinstance(entry.get("closed"), dict) else {}
-            closed[slot["streamId"]] = (
-                {
-                    "x": slot["x"],
-                    "y": slot["y"],
-                    "w": slot["w"],
-                    "detached": bool(slot["detached"]),
-                }
-                | ({"h": slot["h"]} if slot["h"] else {})
-                | ({"free": True} if slot["free"] else {})
-            )
-            entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
+            _keep_place(entry, slot["streamId"], _geometry(slot))
             self._write_camera(entry)
             thermal = slot["streamId"] == THERMAL_ID
         else:
@@ -562,10 +591,16 @@ class ExtraWindowsRuntime(QObject):
             for item, s in zip(self._current(), [s for s in self._slots if s["open"]])
         ]
         entry = self._camera_data()
-        if entry.get("session") == session:
-            return
+        before = dict(entry)
         entry["session"] = session
-        self._write_camera(entry)
+        # Each open window's place is also kept by stream: a window that opens later than the others (camera 2) or
+        # is not in the session any more comes back where it was.
+        for slot in self._slots:
+            if slot["open"]:
+                item = _geometry(slot) | ({"fullscreen": True} if slot["fullscreen"] else {})
+                _keep_place(entry, slot["streamId"], item | ({"zoom": slot["zoom"]} if slot.get("zoom") else {}))
+        if entry != before:
+            self._write_camera(entry)
 
     @Slot(result=int)
     def restoreSession(self):
@@ -695,7 +730,7 @@ class ExtraWindowsRuntime(QObject):
         if not on:
             unlocked.append(stream)
         entry = self._camera_data()
-        entry["unlocked"] = unlocked[-MAX_CLOSED:]
+        entry["unlocked"] = unlocked[-MAX_PLACES:]
         self._write_camera(entry)
         self.changed.emit()
 
