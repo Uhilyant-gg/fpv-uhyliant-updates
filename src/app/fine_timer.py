@@ -5,6 +5,10 @@ condition's or a socket's timeout rounds up the same way, so the 20-ms control f
 ``time.sleep`` is precise to ~1 ms (a high-resolution timer since Python 3.11), and ``timeBeginPeriod(1)`` makes every
 other wait of the process (socket timeouts, Qt's timers) 1-ms grained too. Measured on the owner's PC: ``Event.wait(5 ms)``
 15.9 ms before, 5.1 ms after; ``time.sleep(5 ms)`` 5.5 ms.
+
+Deadlines are on ``time.perf_counter``: before Python 3.13 ``time.monotonic`` on Windows is GetTickCount64 and moves
+in 15.6-ms steps, so a 5-ms sleep "until monotonic reaches X" lasted a whole tick (verify on Python 3.11, 2026-12-16:
+the copy frame 16.2 ms after its frame).
 """
 
 from __future__ import annotations
@@ -50,7 +54,9 @@ def _disable(winmm):
                 pass
 
 
-def sleep_until(deadline: float, stop: threading.Event | None = None, clock=time.monotonic, sleep=time.sleep) -> bool:
+def sleep_until(
+    deadline: float, stop: threading.Event | None = None, clock=time.perf_counter, sleep=time.sleep
+) -> bool:
     """Sleep until ``clock()`` reaches ``deadline`` with ``time.sleep`` (never an Event's tick-rounded timeout), in
     slices of at most SLICE_S so a ``stop`` is seen soon. True when ``stop`` was set."""
     while True:
