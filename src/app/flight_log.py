@@ -661,6 +661,13 @@ class BlackBoxRuntime(QObject):
             text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}"
             self._log.event(text, "starlink", data)
 
+    @Slot("QVariantMap")
+    def noteStarlinkSafety(self, data):
+        """The drone dish's update ban began, changed or lifted (starlink_runtime.safetyChanged, owner 2026-12-16)."""
+        if self._log is not None and data:
+            data = dict(data)
+            self._log.event(str(data.get('text') or 'Starlink'), "starlink-update", data)
+
     @Slot("QVariantList")
     def notePreflight(self, problems):
         """The silent check at «Почати політ» found problems: each one a cause of the summary."""
