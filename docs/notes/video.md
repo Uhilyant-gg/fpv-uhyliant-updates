@@ -371,7 +371,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
   each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
   sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
-  (split_auto; on the camera th_level). Fixed presets over the link: «Разом … — канал не витримає». Firmware fw#65
+  (split_auto; on the camera th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
   (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
   lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.

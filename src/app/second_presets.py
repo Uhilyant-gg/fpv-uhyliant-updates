@@ -11,7 +11,6 @@ Owner decisions (the plan for the flight screen's stream rows):
    on a weak link first less bitrate, then a smaller picture, then a pause.
 4. Both on «Авто»: the link is shared and camera 2 gives way first (owner decision A, the camera's agent does it:
    uhagent.c th_level); ``split_auto`` is the same rule on the station's figures, for what the menu says.
-5. Fixed presets together over what the link carries: «Разом 7 Мбіт/с — канал не витримає» (``overload``).
 
 A firmware without the ladder (Uhiles ≤ 2.1.31: no "ladder" in its answer) gets the nearest of its own four
 (camera_pip.older_preset); the menu says so.
@@ -40,8 +39,6 @@ SRC_FPS_DEFAULT = 25
 SECOND_SHARE = 0.25
 MAIN_FLOOR_KBPS = 1200
 SECOND_MIN_KBPS = 100
-# What the link carries when the station has not measured it yet: Starlink on the drone, ~6 Mbit/s at most.
-LINK_TOP_KBPS = 6144
 
 
 def _scaled(kbps: int, px: int) -> int:
@@ -96,21 +93,6 @@ def split_auto(link_kbps: int, second_top_kbps: int, main_auto: bool = True, mai
     if second < SECOND_MIN_KBPS:
         return {"main": link if main_auto else int(main_kbps or 0), "second": 0, "paused": True}
     return {"main": (link - second) if main_auto else int(main_kbps or 0), "second": second, "paused": False}
-
-
-def overload(main_kbps: int | None, second_kbps: int | None, link_kbps: int) -> str:
-    """«Разом 7 Мбіт/с — канал не витримає» when the fixed presets together are over what the link carries; ""
-    otherwise. None = that camera is on «Авто» (it fits itself into what is left)."""
-    fixed = [int(k) for k in (main_kbps, second_kbps) if k]
-    if not fixed:
-        return ""
-    total = sum(fixed)
-    link = int(link_kbps or 0) or LINK_TOP_KBPS
-    if total <= link:
-        return ""
-    both = len(fixed) == 2
-    head = f"Разом {vp.mbps(total)} Мбіт/с" if both else f"{vp.mbps(total)} Мбіт/с"
-    return f"{head} — канал не витримає (тягне ~{vp.mbps(link)} Мбіт/с)"
 
 
 def size_text(w: int, h: int) -> str:
@@ -220,18 +202,6 @@ class SecondPresets(QObject):
             "paused": False,
             "text": f"≈{vp.mbps(share['second'])} з ~{vp.mbps(link)} Мбіт/с · поступається Кам 1 першою",
         }
-
-    @Property(str, notify=changed)
-    def overloadText(self):
-        """«Разом 7 Мбіт/с — канал не витримає», "" when the fixed presets fit."""
-        if not self.available:
-            return ""
-        key = self._key()
-        second = STEPS.get(key) if key != AUTO_KEY else None
-        main = self._main_fixed_kbps()
-        if second is None or main is None:
-            return ""  # one of them on «Авто» fits itself into what is left
-        return overload(main, second, self._link_kbps())
 
     @Property("QVariantMap", notify=changed)
     def now(self):

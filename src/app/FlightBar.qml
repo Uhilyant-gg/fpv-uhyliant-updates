@@ -253,8 +253,6 @@ Rectangle {
      readonly property string lossLevel: row.lossNow.now === null || row.lossNow.now === undefined ? "" : (row.lossNow.level || "")
      // Camera 2's stream asked for and not coming, or paused for the main video (decision A): its numbers amber.
      readonly property bool secondLagging: row.second && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.lagging === true
-     // The fixed presets of both together over what the link carries (owner 2026-12-16): ⚠ on both rows.
-     readonly property string overload: row.camera && row.secondKnown && root.streamRows.length > 1 ? (secondPresets.overloadText || "") : ""
      readonly property bool keys: row.camera && modelData.channel === root.keysChannel
      // What the camera really holds for this stream (read back by the station) and the preset it should
      // hold: what the camera did not take is yellow.
@@ -294,7 +292,7 @@ Rectangle {
        border.color: row.second ? theme.cam2Line : "transparent"
        Text { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" || row.overload !== "" ? " ⚠" : ""); color: row.presetOff !== "" || row.overload !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
+      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
       Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
       Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
       Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
@@ -336,7 +334,7 @@ Rectangle {
      onClicked: { if (root.readOnlyWhy !== "") return; presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
-      text: "Кам " + modelData.number + (row.overload !== "" ? " · ⚠ " + row.overload : "") + (row.camera ? ": пресет «" + (row.presetName || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
+      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + (row.presetName || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
         + (row.codec ? " · кодек " + row.codec : "")
         + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
@@ -358,7 +356,6 @@ Rectangle {
    property string streamName: ""
    // Camera 2's own menu (owner 2026-12-16): the same ladder, its own frames and picture, its «Авто» sharing the link.
    readonly property bool second: channel === 1 && typeof secondPresets !== "undefined" && secondPresets !== null
-   property string overload: ""
    property var items: []
    property bool auto: false
    property string limitsText: ""
@@ -367,8 +364,7 @@ Rectangle {
    function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с" + (p.givenFps > 0 ? " (камера дає " + p.givenFps + ")" : "") + " · " + mbps(p.bitrateKbps) + " Мбіт/с" }
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
-    if (channel < 0) { items = []; auto = false; overload = ""; return }
-    overload = typeof secondPresets !== "undefined" && secondPresets !== null ? (secondPresets.overloadText || "") : ""
+    if (channel < 0) { items = []; auto = false; return }
     if (second) {
      items = secondPresets.presets
      auto = secondPresets.auto
@@ -383,14 +379,6 @@ Rectangle {
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    Connections { target: typeof secondPresets !== "undefined" ? secondPresets : null; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
-   // Both fixed presets together over the link (owner 2026-12-16): said first, amber.
-   MenuItem {
-    objectName: "flightBarPresetOverload"
-    visible: presetMenu.overload !== ""
-    height: visible ? implicitHeight : 0
-    enabled: false
-    contentItem: Text { text: "⚠  " + presetMenu.overload; color: theme.warn; font.bold: true; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
-   }
    MenuItem {
     objectName: "flightBarPresetAuto"
     text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") + "  —  " + presetMenu.limitsText : "Прошивка камери не дає змінювати якість"
@@ -415,7 +403,7 @@ Rectangle {
      HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy || !!modelData.nearest; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : (modelData.nearest ? "Старіша прошивка камери: " + modelData.nearest + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає.") }
      onTriggered: if (!off) { if (presetMenu.second) secondPresets.choose(modelData.key); else videoPresets.chooseFor(presetMenu.channel, modelData.key) }
     }
-    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 2, object) }
+    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }

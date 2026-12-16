@@ -1,5 +1,5 @@
 """Camera 2's own presets (owner 2026-12-16): the same ladder, its own frames and picture, its own «Авто», the shared
-link with camera 2 giving way first, the overload warning."""
+link with camera 2 giving way first."""
 
 from PySide6.QtCore import QObject, Signal
 
@@ -41,14 +41,6 @@ def test_both_on_auto_share_the_link_and_camera_two_gives_way_first():
     assert weak == {"main": 1250, "second": 0, "paused": True}, "too little: camera 2 pauses, the main keeps it all"
     fixed = sp.split_auto(3000, 1000, main_auto=False, main_kbps=2560)
     assert fixed["second"] == 440 and fixed["main"] == 2560, "the main on a fixed preset: camera 2 gets what is left"
-
-
-def test_fixed_presets_over_the_link_are_warned():
-    assert sp.overload(4096, 4096, 6144) == "Разом 8 Мбіт/с — канал не витримає (тягне ~6 Мбіт/с)"
-    assert sp.overload(4096, 2560, 0) == "Разом 6,5 Мбіт/с — канал не витримає (тягне ~6 Мбіт/с)", "not measured: ~6"
-    assert sp.overload(2560, 1200, 6144) == ""
-    assert sp.overload(None, 6144, 0) == "" and sp.overload(None, None, 0) == ""
-    assert sp.overload(2560, 2560, 3000).startswith("Разом 5 Мбіт/с")
 
 
 class Pip(QObject):
@@ -100,17 +92,14 @@ def test_each_camera_its_own_preset_from_its_own_row():
     assert rt.choose("1") and pip.sent[-1] == "auto"
 
 
-def test_the_row_menu_says_the_share_and_the_overload():
+def test_the_row_menu_says_the_share():
     pip, main = Pip(), Main()
     rt = sp.SecondPresets(pip, main)
     assert "поступається першою" in rt.autoShare["text"]
     main.linkCeilingKbps = 1250
     assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"]
-    main.auto, main.bitrateKbps, main.linkCeilingKbps = False, 4096, 0
-    rt.choose("7")
-    assert rt.overloadText == "Разом 8 Мбіт/с — канал не витримає (тягне ~6 Мбіт/с)"
-    rt.choose("1")
-    assert rt.overloadText == "", "camera 2 on «Авто» fits itself into what is left"
+    main.auto, main.bitrateKbps, main.linkCeilingKbps = False, 2560, 3000
+    assert rt.autoShare["kbps"] == 400 and not rt.autoShare["paused"], "the main fixed: camera 2 gets what is left"
 
 
 def test_an_older_firmware_gets_its_nearest_preset():

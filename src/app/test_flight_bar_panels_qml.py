@@ -139,10 +139,10 @@ props = dict(
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
-SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 'QVariantList', 'autoShare': 'QVariantMap', 'overloadText': str},
+SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 'QVariantList', 'autoShare': 'QVariantMap'},
           {'choose': ((str,), bool, lambda self, k: second_chosen.append(k) or True)})
 second_chosen = []
-props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий', overloadText='',
+props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий',
                             autoShare={'text': 'до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою'},
                             presets=[{'key': '2', 'name': 'Мінімум', 'size': '352x288', 'fps': 15, 'bitrateKbps': 100, 'active': False, 'nearest': ''},
                                      {'key': '7', 'name': 'Високий', 'size': '720x576', 'fps': 25, 'bitrateKbps': 4096, 'active': True, 'nearest': ''}])
@@ -302,12 +302,6 @@ assert 'поступається першою' in child(bar, 'flightBarPresetAut
 assert not child(bar, 'flightBarPresetSettings').property('visible'), 'the main camera\'s settings only on its own menu'
 QMetaObject.invokeMethod(child(bar, 'flightBarPresetAuto'), 'triggered')
 assert second_chosen == ['1'] and chosen == [], 'camera 2\'s menu never chooses the main camera\'s preset'
-props['secondPresets']._v['overloadText'] = 'Разом 8 Мбіт/с — канал не витримає (тягне ~6 Мбіт/с)'
-props['secondPresets'].changed.emit(); QMetaObject.invokeMethod(menu, 'refresh'); app.processEvents()
-assert menu.property('overload').startswith('Разом 8 Мбіт/с') and child(bar, 'flightBarPresetOverload') is not None
-assert child(bar, 'flightBarStreamPreset1').property('text').endswith('⚠') and child(bar, 'flightBarStreamPreset2').property('text').endswith('⚠')
-props['secondPresets']._v['overloadText'] = ''
-props['secondPresets'].changed.emit()
 menu.setProperty('channel', 0)
 props['extraWindows']._v['windows'] = _wins
 props['extraWindows'].changed.emit(); app.processEvents()
