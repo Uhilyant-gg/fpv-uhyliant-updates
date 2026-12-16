@@ -203,6 +203,11 @@ class StarlinkRuntime(QObject):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
         return plain(self._position)
 
+    @Property("QVariantMap", notify=changed)
+    def positionState(self):
+        """{word, level, source} of «Позиція»; empty while the drone's dish does not answer."""
+        return plain(sd.position_state(self._position, self._data) if self._available else {})
+
     @Property(str, notify=changed)
     def locationAccess(self):
         """The station allowing the drone dish's location by itself: «» / «enabling» / «enabled» / «refused»."""

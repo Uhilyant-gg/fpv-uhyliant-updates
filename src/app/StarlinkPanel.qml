@@ -147,7 +147,9 @@ Item {
                                       : mountTurn === 180 ? "Starlink повернутий на 180° — назад, до хвоста"
                                       : mountTurn < 180 ? "Starlink повернутий на " + mountTurn + "° праворуч від носа"
                                       : "Starlink повернутий на " + (360 - mountTurn) + "° ліворуч від носа"
- readonly property string gpsWord: st.gpsValid === undefined || st.gpsValid === null ? "" : (st.gpsValid ? "є" : "немає")
+ // Whether there are coordinates and where from: not the same as the dish's GPS fix.
+ readonly property var posState: starlinkDish.positionState || ({})
+ readonly property string gpsSatsText: !known(st.gpsSats) ? "—" : st.gpsSats + (st.gpsInhibited ? " · GPS вимкнено («Ігнорувати GPS»)" : (st.gpsValid === false ? " · без фіксу" : ""))
  readonly property string confidence: pos.sigmaM === undefined ? "—" : (pos.sigmaM <= 10 ? "висока" : (pos.sigmaM <= 30 ? "середня" : "низька"))
  readonly property var attitudeRows: [
   {k: "Азимут", v: starlinkDish.dishHeading === undefined || starlinkDish.dishHeading < 0 ? "—" : num(starlinkDish.dishHeading) + "°"},
@@ -159,8 +161,9 @@ Item {
  readonly property var positionRows: [
   {k: "Координати", v: pos.lat === undefined ? "—" : Number(pos.lat).toFixed(4).replace(".", ",") + ", " + Number(pos.lon).toFixed(4).replace(".", ",")},
   {k: "Висота", v: known(pos.alt) ? num(pos.alt) + " м" : "—"},
-  {k: "Точність", v: pos.sigmaM === undefined ? "—" : "±" + num(pos.sigmaM) + " м"},
-  {k: "Супутники GPS", v: known(st.gpsSats) ? String(st.gpsSats) : "—"},
+  {k: "Точність", v: pos.sigmaM === undefined ? "—" : "±" + num(pos.sigmaM, pos.sigmaM < 1 ? 1 : 0) + " м"},
+  {k: "Джерело", v: posState.source || "—"},
+  {k: "Супутники GPS", v: gpsSatsText},
   {k: "Впевненість", v: confidence}
  ]
  readonly property var lastOutage: (starlinkDish.events || []).filter(function (e) { return e.kind === "outage" })[0]
@@ -532,7 +535,7 @@ Item {
     Card {
      icon: "compass"; title: "Положення антени"; state: ""
      KeyValueGrid { objectName: "starlinkAttitude"; rows: root.attitudeRows }
-     CardTitle { Layout.topMargin: 4; icon: "map-pin"; title: "Позиція"; state: root.gpsWord; stateLevel: root.gpsWord === "немає" ? "warn" : "ok" }
+     CardTitle { Layout.topMargin: 4; icon: "map-pin"; title: "Позиція"; state: root.posState.word || ""; stateLevel: root.posState.level || "ok" }
      KeyValueGrid { objectName: "starlinkPosition"; rows: root.positionRows }
     }
 

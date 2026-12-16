@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and
+  their PositionSource: 4/8 GPS, 5 Starlink satellites; σ>30 m «приблизна»), never the dish's GPS fix. The dish says its
+  azimuth in −180…180° (now 0…360: negative read «—» while the heading came from it) and roll ≈±180° facing up (now its
+  lean; −160° also blocked dish-tilt mount learning). The owner's dish on 2026-12-16 had «Ігнорувати GPS» ON.
 - STARLINK BUTTONS (owner's «так» on the Starlink menu, 2026-12-11; NOT released; live trials on the owner's dish
   2026-12-12, firmware 2026.11): starlink_control.StarlinkControl (starlinkDish.control) + StarlinkControls.qml in the
   Starlink window: «Перезавантажити антену» (M11), «Тиша в ефірі» (M24, inhibit_rf), «Ігнорувати GPS» (M23), «Скинути
