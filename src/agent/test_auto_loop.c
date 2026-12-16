@@ -169,6 +169,51 @@ static void test_second_stream_yields_first(void) {
     CHECK("no second stream: the main video steps down as before", au_kbps < start && au_reason == AR_DOWN);
 }
 
+/* Owner 2026-12-16: the second stream first, then the main video's bitrate and frames, then the main video pauses; the
+ * telemetry and the controls go last. */
+static void test_main_video_pauses_last(void) {
+    fresh(4096);
+    clean(12);
+    usb_th_on = 1;
+    th_level = TH_LEVEL_TOP;
+    au_pause_req = 0;
+    au_lowest_run = 0;
+    int order_ok = 1, secs = 0, paused_at = -1;
+    while (secs < 200 && paused_at < 0) {
+        figures(1000, 20, 0);
+        secs++;
+        if (au_pause_req) paused_at = secs;
+        if (th_level > 0 && au_kbps < 4096) order_ok = 0;  /* the main video moved before the second stream paused */
+        if (au_pause_req && (th_level || au_kbps != lim_min_k || au_fps != lim_min_f)) order_ok = 0;
+    }
+    CHECK("losses: second stream → main bitrate/frames → only at the lowest the main video pauses",
+          paused_at > 0 && order_ok && au_reason == AR_PAUSE && th_level == 0);
+    au_pause_req = 0;
+    figures(1000, 20, 0);
+    CHECK("right after a pause: no second pause at once", !au_pause_req);
+    for (int i = 0; i < 8 && !au_pause_req; i++) figures(1000, 20, 0);
+    CHECK("still losing a few seconds later: paused again (each pause short)", au_pause_req == 1);
+    au_pause_req = 0;
+    fresh(100);
+    au_lowest_run = 0;
+    for (int i = 0; i < 30; i++) {
+        rep_valid = 1; rep_lost = 0; rep_loss100 = 0; rep_jitter = 60; rep_ping = 20;
+        au_second(W, H);
+    }
+    CHECK("uneven arrival alone at the lowest: never a pause", !au_pause_req);
+    for (int i = 0; i < 4; i++) figures(1000, 20, 0);
+    figures(0, 20, 0);
+    for (int i = 0; i < 4; i++) figures(1000, 20, 0);
+    CHECK("a clean second between: the count starts again (no pause yet)", !au_pause_req);
+    fresh(100);
+    au_lowest_run = 0;
+    for (int i = 0; i < 12 && !au_pause_req; i++) figures(0, 400, 0);
+    CHECK("ping far over the limit at the lowest: the main video pauses too", au_pause_req == 1);
+    au_pause_req = 0;
+    usb_th_on = 0;
+    th_level = TH_LEVEL_TOP;
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -179,6 +224,7 @@ int main(void) {
     test_heat();
     test_fps_table();
     test_second_stream_yields_first();
+    test_main_video_pauses_last();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;

@@ -4064,3 +4064,23 @@ def test_the_config_gives_every_agent_the_87_degree_threshold():
     """Owner 2026-12-16: the camera eases from 87 °C; the config says it, so older agents (default 90 °C) follow."""
     text = ca.config_text(None, KEY, "stop", None)
     assert "heat=870,1000\n" in text, text
+
+
+def test_the_agent_socket_is_marked_first():
+    """Owner 2026-12-16: the controls and the status EF (DSCP 46), as the camera's agent marks its answers."""
+    set_ = []
+
+    class Sock:
+        def setsockopt(self, level, name, value):
+            set_.append((level, name, value))
+
+    assert ca.mark_first(Sock(), socket.AF_INET)
+    assert (socket.IPPROTO_IP, socket.IP_TOS, 0xB8) in set_
+    set_.clear()
+    assert ca.mark_first(Sock(), socket.AF_INET6) and set_[0][2] == 0xB8
+
+    class Refused:
+        def setsockopt(self, *a):
+            raise OSError("not allowed")
+
+    assert not ca.mark_first(Refused(), socket.AF_INET), "refused: nothing else changes"

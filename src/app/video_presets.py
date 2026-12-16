@@ -349,6 +349,8 @@ AUTO_REASONS = {
     # The USB device's second stream gives way first on a weak link (owner decision A, uhagent.c th_level).
     10: "канал гірший — спершу знижено друге відео (USB), основне без змін",
     11: "канал добрий — друге відео (USB) повертається",
+    # The last step (owner 2026-12-16, uhagent.c AU_PAUSE_AFTER): the telemetry and the controls go last.
+    12: "канал не тримає й найнижчого бітрейту — основне відео на 2 с на паузі, щоб пройшли телеметрія й керування",
 }
 # The camera eases the video for its chip's heat (uhagent.c heat_cap, the agent's «uh_heat» level), whatever «Авто» says.
 HEAT_TEXT = {1: "камера гаряча — бітрейт −25 %, до 30 к/с", 2: "камера дуже гаряча — бітрейт −50 %, до 30 к/с"}

@@ -246,6 +246,27 @@ def _u16(value, low=0, high=0xFFFF) -> int:
         return low
 
 
+# The controls and the status first on every link (owner 2026-12-16, «телеметрія має мати максимальний пріоритет і
+# відвалюватись остання»): DSCP 46 «EF», as the camera's agent marks its answers (uhagent.c PRIO_DSCP). Windows keeps
+# the mark only under a QoS policy (an ordinary program's IP_TOS is accepted and dropped); Linux and the routers that
+# honour DSCP keep it. The video never shares this socket.
+PRIO_TOS = 0xB8
+
+
+def mark_first(sock, family) -> bool:
+    """The agent socket marked EF where the system keeps it; False when refused (nothing else changes)."""
+    try:
+        if family == socket.AF_INET6:
+            sock.setsockopt(socket.IPPROTO_IPV6, getattr(socket, "IPV6_TCLASS", 67), PRIO_TOS)
+        else:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, PRIO_TOS)
+        if hasattr(socket, "SO_PRIORITY"):  # Linux: the PC's own queue too (band 0 of pfifo_fast, as on the camera)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, 6)
+        return True
+    except (OSError, AttributeError):
+        return False
+
+
 def build_status_request(
     seq: int,
     fec_pct: int,
@@ -1148,6 +1169,7 @@ class ControlLoop:
         # apart. fine_timer.sleep_until sleeps with time.sleep (~1 ms precise); each frame is due from the loop's own
         # start (due += every), so a late wake never shifts the ones after it.
         due = time.perf_counter()  # never time.monotonic: 15.6-ms steps on Windows before Python 3.13 (fine_timer)
+        fine_timer.raise_this_thread()  # the controls above the video's decoder and the screen (owner 2026-12-16)
         while not stop.is_set():
             tick, copy = self._tick(), self._copy()
             if tick is None or copy is None:
@@ -2393,6 +2415,7 @@ class CameraAgent(QObject):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         except OSError:
             pass
+        mark_first(sock, family)
         return sock
 
     def _open_socket(self):
