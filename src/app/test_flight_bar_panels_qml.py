@@ -884,6 +884,47 @@ def header_stays(panel, scroll_name, close_name):
 for panel, scroll_name, close_name in ((hw, 'hardwareScroll', 'closeHardware'), (cp, 'connectionScroll', 'closeConnection'),
                                        (sl, 'starlinkScroll', 'closeStarlink')):
     header_stays(panel, scroll_name, close_name)
+
+# The three state tiles are one size whatever they say (owner 2026-12-16: «зменш розміри плиток, зроби їх однаковими
+# по розміру»): a long value is cut with «…» (the whole of it in the hint), «(+N)» stays seen, no Starlink = the same size.
+from PySide6.QtQuick import QQuickWindow as _QW
+_tiles_win = _QW(); _tiles_win.resize(1600, 60)
+bar.setProperty('parent', _tiles_win.contentItem()); _tiles_win.show()
+def tiles():
+    return [child(bar, n) for n in ('flightBarLink', 'flightBarStarlinkStatus', 'flightBarHardware')]
+def sizes():
+    app.processEvents()
+    return {(t.property('width'), t.property('height')) for t in tiles() if t.property('visible')}
+def text_of(tile, name):
+    return next(o for o in tile.findChildren(QObject) if o.objectName() == name)
+for width in (1600, 1000):
+    bar.setProperty('width', width)
+    link, dish, hard = tiles()
+    link.setProperty('value', 'дрон 3 мс')
+    hard.setProperty('value', 'усе працює')
+    calm = sizes()
+    assert len(calm) == 1, (width, calm)
+    link.setProperty('value', 'Через WireGuard — дрон 3 мс · сервер тут, а ще дуже довгий хвіст тексту')
+    hard.setProperty('value', 'камера гаряча 85 °C, дуже довгий опис проблеми (+3)')
+    dish.setProperty('value', 'на зв’язку · 100%')
+    assert sizes() == calm, (width, sizes(), calm)
+    w, h = calm.pop()
+    assert w <= 190 and h <= 44, ('compact', w, h)
+    assert text_of(hard, 'infoTail').property('text') == ' (+3)'
+    # Cut or not needs real fonts (here a test machine without them may give every text 1 px).
+    if width >= 1100 and text_of(hard, 'infoValue').property('implicitWidth') > 20:
+        assert text_of(hard, 'infoTail').property('visible') and text_of(hard, 'infoTail').property('text') == ' (+3)'
+        assert text_of(hard, 'infoValue').property('truncated'), 'the long value is cut inside the tile'
+        assert hard.property('cutText').startswith(' Повністю: Обладнання — камера гаряча 85 °C'), hard.property('cutText')
+        hint = [o.property('text') for o in hard.findChildren(QObject) if 'HoverHint' in o.metaObject().className()]
+        assert hint and hint[0].endswith('Повністю: Обладнання — ' + hard.property('value') + '.'), 'the whole text in the hint'
+    for t in tiles():
+        assert min(o.property('font').pixelSize() for o in t.findChildren(QObject)
+                   if o.metaObject().className() == 'QQuickText' and o.property('visible')) >= 12, 'no font under 12 px (#677)'
+    dish.setProperty('visible', False)
+    assert sizes() == {(w, h)}, 'no Starlink: the others keep their size'
+    dish.setProperty('visible', True)
+    hard.clicked.emit(); link.clicked.emit(); app.processEvents()
 print('ok')
 """
 
