@@ -51,12 +51,14 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-16): RELEASED 2.1.27 (run 49725281202; Uhiles v2.1.27 pinned = fw 2e307ba, agent 4bb2d0f, md5
-  269de94b; PRs #653–#675, fw #56/#57). 2.1.27 = tracker ~70 % camera CPU (was 99 %), windows concept (#660/#664/#665),
-  camera overload in «Обладнання», one card button «Політ»/«Оновити до X», radio switch up = «вгору», no side-window hang,
-  audit 2.1.26 batches #661–#674. #675 also fixed control-frame timing: on Python 3.11/Windows `time.monotonic` steps 15.6 ms,
-  the copy frame went ~16 ms late, now `perf_counter`. Open: one-off Linux segfault at Qt exit in
-  test_camera_update_card_qml (verify 49721803167, passed on re-run). Coordinator makes «Тести 2.1.27». NEXT: live test —
+- CURRENT STATE (2026-12-16): RELEASED 2.1.28 (run 49751708355; Uhiles v2.1.28 pinned = fw 2e307ba (same commit as
+  v2.1.27), agent 4bb2d0f, md5 269de94b; PRs #677–#680). 2.1.28 = left-click capture + wheel zoom back (#678), windows per
+  remarks, «Перед польотом», Starlink upload chart, camera reboot with confirmation (#677), camera ⚙: 4 links with
+  «Дозволено» + ↑↓ order for «Авто», tracker state, update only in ⚙, camera time sync, card name+ID·version (#679).
+  #680 fixed 2 CI flakes (Windows monotonic float bound in test_camera_agent; Qt-exit segfault in
+  test_camera_update_card_qml via os._exit). Open: verify 49746710460 (44062884) hung 3 min in test_flight_log
+  test_own_folder_setting_and_oldest_flights_removed without a stack dump (one-off so far). «Тести 2.1.28»
+  https://claude.ai/artifact/Rh6zWkFjZRrS8ZFdGP6xs4 (carries all of 2.1.27's page, no owner results yet). NEXT: live test —
   drone on Starlink, PC on wired ISP (owner powers the drone).
   Earlier releases: docs/notes/releases.md.
 
