@@ -259,21 +259,18 @@ def test_auto_on_the_camera_says_why_with_no_video_no_figures_and_heat(tmp_path)
     agent.answer(bitrateKbps=1024, fps=30, reason=1, heatLevel=2)
     assert rt.autoStateFor(0)["reason"] == "увімкнено, камера дуже гаряча — бітрейт −50 %, до 30 к/с"
     assert vp.heat_text({"heatLevel": None}) == "" and vp.heat_text({"heatLevel": "x"}) == ""
-    # The thermal grabber's picture in the stream: the camera says why it holds 30 frames, with the heat or alone.
-    assert vp.heat_text({"usbPicFps": 30}) == "тепловізор у кадрі — до 30 к/с, щоб камера не перегрівалась"
-    assert vp.heat_text({"heatLevel": 1, "usbPicFps": 30}).startswith("камера гаряча") and "тепловізор" in vp.heat_text(
-        {"heatLevel": 1, "usbPicFps": 30}
-    )
+    # The composed USB picture's 30-frame cap is gone (owner 2026-12-16): only the heat is a reason.
+    assert vp.heat_text({"usbPicFps": 30}) == "" and "тепловізор" not in vp.heat_text({"heatLevel": 1, "usbPicFps": 30})
 
 
 def test_a_fixed_preset_held_lower_says_why_on_the_bar(tmp_path):
-    """Owner's drone E3822A (2.1.30 tests): «Максимум» 60 к/с, the thermal picture in the stream, the camera gives 30;
-    the bar's hint named no reason (it was said only under «Авто»)."""
+    """Owner's drone E3822A (2.1.30 tests): «Максимум» 60 к/с, the camera gives 30 for its heat; the bar's hint names
+    the reason (it was said only under «Авто»)."""
     rt, agent, _ = make(tmp_path)
     rt.choose("8")
-    agent.answer(fps=30, usbPicFps=30)
+    agent.answer(fps=30, heatLevel=1)
     want = rt.wantFor(0)
-    assert want["fps"] == 60 and want["heldWhy"] == "тепловізор у кадрі — до 30 к/с, щоб камера не перегрівалась"
+    assert want["fps"] == 60 and want["heldWhy"] == "камера гаряча — бітрейт −25 %, до 30 к/с"
     agent.answer()
     assert rt.wantFor(0)["heldWhy"] == "", "nothing holds it: no reason"
 

@@ -139,9 +139,10 @@ Column {
             text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
         }
     }
-    // A right click on a window's picture swapped onto the big screen (owner 2026-12-16): the capture works on the main
-    // video only — said for a few seconds, with the way back.
-    function showCaptureHint() {
+    // A short line about the capture for a few seconds (owner 2026-12-16): the big view changed and a held target was let
+    // go, so the pilot knows why the frame went away.
+    function showCaptureHint(text) {
+        captureHintText.text = text;
         captureHint.shown = true;
         captureHintTimer.restart();
     }
@@ -164,7 +165,7 @@ Column {
         Text {
             id: captureHintText
             anchors.centerIn: parent
-            text: "Захват цілі — лише на основному відео. Shift+U — повернути його на весь екран"
+            text: ""
             color: theme.overlayText
             font.pixelSize: 14
         }

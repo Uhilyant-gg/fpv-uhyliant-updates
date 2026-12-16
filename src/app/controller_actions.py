@@ -14,9 +14,9 @@ Actions (Main.qml does them):
   zoom    a knob: the main video's zoom, 1…8×;
   target  «Захват цілі», ONE three-position switch (owner 2026-12-15): middle = capture what is under the centre
           reticle and hold it (an edge, on ENTERING the middle), up = release / capture off, down = neutral (changes
-          nothing). New target: up or down → middle. The switch has PRIORITY over the mouse (owner 2026-12-16): in the
-          middle or up the right click changes nothing (mouseMayCapture); the mouse works only while it is down or no
-          radio gives channels.
+          nothing). New target: up or down → middle. The right click works in any steady position; every MOVE of
+          the switch wins over the last click (owner 2026-12-16, second decision: the mouse was blocked in the middle
+          and up, «права кнопка все одно не робить захват»).
 
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
 them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
@@ -41,7 +41,7 @@ POLL_MS = 50
 AGE_STEP_S = 5  # one chart point = this many seconds
 AGE_SPAN_S = 900  # 15 minutes
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
-RADIO_GONE_S = 1.0  # the radio gave no channels this long: its capture switch no longer holds the mouse back
+RADIO_GONE_S = 1.0  # the radio gave no channels this long: its capture switch no longer holds a camera's target
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 # A knob takes the zoom only once the pilot turns it (owner, 2.1.25: «при заході в політ камера зумиться автоматично на
 # 1.5»): its resting value at the flight's start (a channel idle at 1500 on a knob learnt 1462…2012 is ≈1,5×) is not a
@@ -483,17 +483,6 @@ class ControllerActions(QObject):
         if self._target_pos is None or "target" not in self._config:
             return ""
         return WORDS[self._target_pos] + " · " + EFFECTS["target"][self._target_pos]
-
-    @Slot(result=bool)
-    def mouseMayCapture(self):
-        """The right click may capture / release (owner 2026-12-16: the radio's switch has priority): no capture switch,
-        no fresh channels from the radio (none plugged, not read), or the switch down («нічого»)."""
-        if "target" not in self._config or self._target_pos is None:
-            return True
-        age = self.channelsAge()
-        if age is None or age > RADIO_GONE_S:
-            return True
-        return self._target_pos == 0
 
     @Slot(result=bool)
     def switchHoldsCapture(self):
