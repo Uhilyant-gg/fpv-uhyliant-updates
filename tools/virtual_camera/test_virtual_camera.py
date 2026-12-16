@@ -649,9 +649,10 @@ def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
     assert (status["enabled"], status["swap"], status["size"]) == (True, False, 30)
     assert status["usb"]["present"] is False and status["error"] == "no-usb" and status["active"] is False
 
-    assert pip.apply("enabled=0&size=45")[0] == 200
+    assert pip.apply("enabled=0&size=45&corner=bl")[0] == 200
     again = waybeam.Pip(path, lambda: usb["kind"]).status()
-    assert (again["enabled"], again["size"]) == (False, 45)
+    assert (again["enabled"], again["size"], again["corner"]) == (False, 45, "bl")
+    assert pip.apply("corner=middle")[0] == 400
 
     assert pip.apply("swap=toggle")[1]["swap"] is True
     assert pip.apply("size=99")[0] == 400

@@ -356,6 +356,16 @@ Popup {
    spacing: 8
    readonly property var facts: settingsColumn.facts
 
+  // A thermal camera through a USB grabber on this camera (owner 2026-12-16): only while one is plugged in.
+  FoldSection {
+   objectName: "cameraThermal"
+   visible: root.ours && thermalBox.shown
+   title: "Тепловізор"
+   heading: true
+   foldable: false
+   ThermalPipBox { id: thermalBox; deviceId: root.deviceId }
+  }
+
   // Uhiles: the type the pilot chose + what the station knows, read-only (owner «Б», 2026-12-08).
   FoldSection {
    objectName: "cameraOursLinks"

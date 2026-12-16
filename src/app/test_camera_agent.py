@@ -3998,6 +3998,8 @@ def test_a_usb_picture_in_the_stream_holds_the_video_at_30_frames(tmp_path, agen
         waybeam.pip = True
         on = until(lambda s: waybeam.values["video0.fps"] == 30 and s["usbPic"].get("on"))
         assert on["usbPic"] == {"on": True, "fps": 30} and note.read_text().strip() == "60", waybeam.values
+        # «Тепловізор» switched off in the ⚙ (owner 2026-12-16): the grabber stays plugged in (usb.present), the camera
+        # stops composing it («active» false) and the cap is lifted.
         waybeam.pip = False
         off = until(lambda s: waybeam.values["video0.fps"] == 60 and not s["usbPic"])
         assert not note.exists() and off["usbPic"] == {}, "given back, the note gone"

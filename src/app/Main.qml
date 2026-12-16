@@ -854,6 +854,13 @@ ApplicationWindow {
         onActivated: cameraPip.toggle()
     }
     Shortcut {
+        // «Тепловізор на весь екран» and back (owner 2026-12-16): the camera swaps the two pictures.
+        objectName: "keyUsbPipFull"
+        sequence: "Shift+U"
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported && cameraPip.enabled
+        onActivated: cameraPip.toggleFull()
+    }
+    Shortcut {
         objectName: "keyArrangeOsd"
         sequence: "P"
         enabled: pages.currentIndex === 1

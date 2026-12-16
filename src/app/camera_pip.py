@@ -6,6 +6,13 @@ the small picture's size. The camera (our Waybeam module) answers GET /api/v1/pi
 bridge; this asks it every few seconds and shows the controls only while a USB camera is plugged in (nothing to set
 up: the camera finds it by itself, the picture is on by default).
 
+Thermal settings (owner 2026-12-16, E3822A: an analogue thermal core through a USB grabber): the small picture's
+corner (Uhiles 2.1.30+: ``corner`` in the answer) and size («Мала»/«Велика»), «Тепловізор на весь екран» (= swap,
+also Shift+U and the radio's swap) and on/off. Off = the camera does not read the grabber at all (CPU and heat
+down) and its agent lifts the 30-fps cap it holds while the picture is composed. Corner, size and on/off are kept
+per camera here (``camera-thermal.json``) and given back to the camera each time it is heard again (the camera
+keeps them too, in /etc/uhpip.conf); «на весь екран» is a flight-time switch and stays only on the camera.
+
 NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and capture cards).
 """
 
@@ -14,14 +21,24 @@ from __future__ import annotations
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import json_store
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
 NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
 NO_PIP_S = 300.0  # a firmware without picture-in-picture (404) is asked again only after this
 SIZE_MIN, SIZE_MAX = 15, 50
+SIZE_SMALL, SIZE_LARGE = 25, 40  # «Мала» / «Велика» (% of the frame's width; «Велика» = about half its height)
+LARGE_FROM = 33  # a size set before (the camera's default 30, the old slider) counts as «Велика» from here
+CORNERS = ("tl", "tr", "bl", "br")
+SAVED_KEYS = ("enabled", "size", "corner")  # what the station keeps per camera and gives back
+
+ON_TEXT = "Камера склеює тепловізор у кадр: відео до 30 к/с, щоб не перегрівалась."
+OFF_TEXT = "Тепловізор вимкнено: камера його не читає — менше навантаження й нагріву, обмеження 30 к/с знято."
 
 # The camera's reason codes (uh_pip.c) → what the operator reads.
 PROBLEMS = {
@@ -36,6 +53,18 @@ PROBLEMS = {
     "memory": "Камері не вистачило пам’яті для малої картинки",
     "thread": "Камера не змогла запустити малу картинку",
 }
+
+
+def clean(saved: dict) -> dict:
+    """A stored camera's settings, only the valid ones."""
+    out = {}
+    if isinstance(saved.get("enabled"), bool):
+        out["enabled"] = saved["enabled"]
+    if isinstance(saved.get("size"), int) and not isinstance(saved.get("size"), bool):
+        out["size"] = max(SIZE_MIN, min(SIZE_MAX, saved["size"]))
+    if saved.get("corner") in CORNERS:
+        out["corner"] = saved["corner"]
+    return out
 
 
 def problem_text(state: dict) -> str:
@@ -61,9 +90,16 @@ class CameraPip(QObject):
     changed = Signal()
     _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
 
-    def __init__(self, devices, connections, agent, run_async=True, poll_ms=POLL_MS, clock=time.monotonic):
+    def __init__(
+        self, devices, connections, agent, store_path=None, run_async=True, poll_ms=POLL_MS, clock=time.monotonic
+    ):
         super().__init__()
         self._clock = clock
+        self._path = Path(store_path) if store_path else None
+        self._saved: dict[str, dict] = {
+            k: clean(v) for k, v in json_store.read_json_dict(self._path).items() if isinstance(v, dict) and clean(v)
+        }
+        self._synced: set[str] = set()  # cameras given their saved settings since they were heard again
         self._absent: dict[str, float] = {}
         self._asked_at = -1e9  # camera id → when its firmware said it has no picture-in-picture
         self._devices = devices
@@ -118,6 +154,31 @@ class CameraPip(QObject):
         return int((self._state or {}).get("size") or 30)
 
     @Property(bool, notify=changed)
+    def large(self):
+        return self.size >= LARGE_FROM
+
+    @Property(bool, notify=changed)
+    def hasCorner(self):
+        """This firmware places the small picture in any corner (Uhiles 2.1.30+)."""
+        return (self._state or {}).get("corner") in CORNERS
+
+    @Property(str, notify=changed)
+    def corner(self):
+        c = (self._state or {}).get("corner")
+        return c if c in CORNERS else "tr"
+
+    @Property(str, notify=changed)
+    def cameraId(self):
+        return self._camera
+
+    @Property(str, notify=changed)
+    def fpsNote(self):
+        """On: the agent holds the video at 30 fps; off: the camera does not read the grabber, the cap is lifted."""
+        if not self.supported:
+            return ""
+        return ON_TEXT if self.enabled else OFF_TEXT
+
+    @Property(bool, notify=changed)
     def active(self):
         return bool((self._state or {}).get("active"))
 
@@ -132,6 +193,7 @@ class CameraPip(QObject):
     # --- actions ------------------------------------------------------------------------------
     @Slot(bool)
     def setEnabled(self, on):
+        self._keep(enabled=bool(on))
         self._send({"enabled": 1 if on else 0}, {"enabled": bool(on)})
 
     @Slot()
@@ -142,11 +204,43 @@ class CameraPip(QObject):
     def swap(self):
         self._send({"swap": 0 if self.swapped else 1}, {"swap": not self.swapped})
 
+    @Slot(bool)
+    def setFull(self, on):
+        """«Тепловізор на весь екран»: the camera swaps the two (the main camera small in the chosen corner)."""
+        if bool(on) != self.swapped:
+            self._send({"swap": 1 if on else 0}, {"swap": bool(on)})
+
+    @Slot()
+    def toggleFull(self):
+        if self.supported and self.enabled:
+            self.setFull(not self.swapped)
+
     @Slot(int)
     def setSize(self, pct):
         pct = max(SIZE_MIN, min(SIZE_MAX, int(pct)))
         if pct != self.size:
+            self._keep(size=pct)
             self._send({"size": pct}, {"size": pct})
+
+    @Slot(bool)
+    def setLarge(self, on):
+        if bool(on) != self.large:
+            self.setSize(SIZE_LARGE if on else SIZE_SMALL)
+
+    @Slot(str)
+    def setCorner(self, corner):
+        if corner in CORNERS and self.hasCorner and corner != self.corner:
+            self._keep(corner=corner)
+            self._send({"corner": corner}, {"corner": corner})
+
+    def forget(self, camera):
+        """The camera was removed from the station: its thermal settings go too."""
+        if self._saved.pop(camera, None) is not None:
+            self._store()
+        self._synced.discard(camera)
+
+    def saved(self, camera) -> dict:
+        return dict(self._saved.get(camera) or {})
 
     @Slot()
     def refresh(self):
@@ -174,13 +268,49 @@ class CameraPip(QObject):
             self._message = ""
             self.changed.emit()
         if not host or not self._agent.runs_ours_at(host):
+            self._synced.discard(camera)  # heard again later: its saved settings are given back
             if self._state is not None:
                 self._state = None
                 self.changed.emit()
             return None
         return camera, host
 
-    def _send(self, query: dict, optimistic: dict):
+    def _keep(self, **values):
+        """The operator's choice, kept for this camera (given back when it is heard again)."""
+        camera = self._camera
+        if not camera or not self.supported:
+            return
+        saved = {**self._saved.get(camera, {}), **values}
+        if saved != self._saved.get(camera):
+            self._saved[camera] = saved
+            self._store()
+
+    def _store(self):
+        if self._path is None:
+            return
+        try:
+            json_store.write_json_atomic(self._path, {k: v for k, v in self._saved.items() if v}, indent=1)
+        except OSError:
+            pass  # kept on the camera anyway; tried again at the next change
+
+    def _give_back(self, camera):
+        """Once each time the camera is heard again: what the operator chose and the camera does not have."""
+        self._synced.add(camera)
+        state = self._state or {}
+        if not (state.get("usb") or {}).get("present"):
+            self._synced.discard(camera)  # no grabber: nothing shown, given back once it is plugged in
+            return
+        query = {}
+        for key, value in (self._saved.get(camera) or {}).items():
+            if key == "corner" and "corner" not in state:
+                continue  # a firmware without corners (Uhiles ≤ 2.1.29)
+            if key in state and state.get(key) != value:
+                query[key] = (1 if value else 0) if key == "enabled" else value
+        if query:
+            optimistic = {k: (bool(v) if k == "enabled" else v) for k, v in query.items()}
+            self._send(query, optimistic, fail_text="")
+
+    def _send(self, query: dict, optimistic: dict, fail_text="Камера не відповіла. Спробуйте ще раз"):
         if self._busy or not self.supported:
             return
         target = self._target()
@@ -195,7 +325,7 @@ class CameraPip(QObject):
         self._state = {**(self._state or {}), **optimistic}
         self.changed.emit()
         path = PATH + "?" + urllib.parse.urlencode(query)
-        self._run(camera, lambda: self._agent.encoder_json(host, path), "Камера не відповіла. Спробуйте ще раз")
+        self._run(camera, lambda: self._agent.encoder_json(host, path), fail_text)
 
     def _run(self, camera, call, fail_text):
         def work():
@@ -235,6 +365,10 @@ class CameraPip(QObject):
             self._state = state
             self._message = ""
             self._misses = 0
+            if camera not in self._synced and camera in self._saved:
+                self.changed.emit()
+                self._give_back(camera)
+                return
         elif was_busy:
             self._message = message
             self._state = self._before  # what the camera had before; asked again at once
@@ -244,4 +378,5 @@ class CameraPip(QObject):
             self._misses += 1
             if self._misses >= 3:
                 self._state = None
+                self._synced.discard(camera)
         self.changed.emit()
