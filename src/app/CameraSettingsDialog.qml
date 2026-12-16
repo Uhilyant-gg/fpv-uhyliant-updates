@@ -78,16 +78,6 @@ Popup {
   if (!allowedKind(kind)) { confirmAllow = kind; return }
   choose(kind)
  }
- // «Трекер цілі»: on / off and its share of the camera's CPU (camera_zone, the agent's uh_zone «trk» line).
- readonly property bool zoneKnown: typeof cameraZone !== "undefined" && cameraZone !== null && typeof cameraZone.trackerFor === "function"
- readonly property var tracker: ours && zoneKnown ? (cameraZone.info, cameraZone.trackerFor(deviceId)) : ({})
- readonly property string trackerText: {
-  if (!zoneKnown) return ""
-  if (!tracker.on) return "вимкнено"
-  var parts = ["увімкнено", tracker.holding ? "веде ціль" : "ціль не взята"]
-  if (tracker.cpu !== null && tracker.cpu !== undefined) parts.push("процесор камери на трекер " + Math.round(tracker.cpu) + " %")
-  return parts.join(" · ")
- }
  // What a connection-kind button shows by itself (owner 2026-12-10): "ok" ✓ green, "bad" ✗ red, "off" grey (not
  // possible here), "checking". Only shown: the station never switches the video to another way by itself.
  function linkMark(kind) {
@@ -487,16 +477,6 @@ Popup {
     wrapMode: Text.WordWrap
     Layout.fillWidth: true
     Layout.topMargin: 3
-   }
-   Text {
-    objectName: "cameraTracker"
-    visible: root.trackerText !== ""
-    text: "Трекер цілі: " + root.trackerText
-    color: root.tracker.holding ? theme.winOkText : root.sub
-    font.family: theme.font; font.pixelSize: 14
-    wrapMode: Text.WordWrap
-    Layout.fillWidth: true
-    HoverHint { text: "Трекер на камері вмикає «Захват цілі». Його частку процесора камера повідомляє, лише коли веде ціль." }
    }
    // «Не вважати за проблему» of the GPS warning (owner 2026-12-10, Б) is given back here, for this drone.
    RowLayout {

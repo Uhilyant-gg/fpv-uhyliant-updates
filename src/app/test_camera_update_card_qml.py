@@ -152,8 +152,7 @@ def single_shot(delay, callback):
         assert fly.property('mode') == 'update', 'flight stays blocked after a failed update'
         add.close()
         app.processEvents()
-        # The update went through: the same button is «▶ Політ» again. The station sees no flight controller here:
-        # «Політ» shows that in a small window first; «Скасувати» stays, «Летіти» goes on.
+        # The update went through: the same button is «▶ Політ» again, and it starts the flight at once.
         add._phase = ''; add._updating = False; add._action = ''; add.changed.emit()
         prep._updates.pop('c1', None); prep._states.pop('c1', None); prep._flash.pop('c1', None)
         prep.changed.emit()
@@ -167,37 +166,10 @@ def single_shot(delay, callback):
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
-        gate = window.findChild(QObject, 'preflightGate')
-        assert not gate.property('visible')
         fly.clicked.emit()
-        app.processEvents()
-        assert flights == [] and gate.property('visible'), 'unready items are shown before the flight'
-        assert find_all(window.contentItem(), 'preflightGap', []) or window.findChildren(QObject, 'preflightGap')
-        # The card holds everything it shows (2.1.27: «Летіти» stuck out past the right and bottom border).
-        card = gate.property('background')
-        def inside(item):
-            corner = item.mapToItem(card, QPointF(0, 0))
-            assert corner.x() >= 0 and corner.y() >= 0, (item.objectName(), corner)
-            assert corner.x() + item.width() <= card.width(), (item.objectName(), corner.x(), item.width(), card.width())
-            assert corner.y() + item.height() <= card.height(), (item.objectName(), corner.y(), item.height(), card.height())
-        for size in ((1100, 700), (420, 700)):
-            window.resize(*size)
-            for _ in range(10):
-                app.processEvents(); time.sleep(0.02)
-            shot = os.environ.get('UH_SCREENSHOT_GATE')
-            if shot and size[0] > 1000:
-                window.grabWindow().save(shot)
-            assert 300 <= card.width() <= min(520, size[0]), card.width()
-            for name in ('preflightCancel', 'preflightGo'):
-                inside(window.findChild(QObject, name))
-        window.findChild(QObject, 'preflightCancel').clicked.emit()
-        app.processEvents()
-        assert flights == [] and not gate.property('visible'), 'Скасувати: no flight'
-        fly.clicked.emit()
-        app.processEvents()
-        window.findChild(QObject, 'preflightGo').clicked.emit()
         app.processEvents()
         assert flights == ['c1'], flights
+        assert window.findChild(QObject, 'preflightGate') is None, 'no «Перед польотом» window (owner 2026-12-16)'
         # The side windows keep their 12 px: nothing lies on the window's edge (owner 2026-12-16).
         for popup in ('hardwarePopup', 'connectionPopup', 'controllerSidePopup', 'starlinkPopup'):
             sheet = window.findChild(QObject, popup)
