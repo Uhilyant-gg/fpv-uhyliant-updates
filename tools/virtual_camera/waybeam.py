@@ -473,10 +473,12 @@ def zone_fit(s: dict) -> dict:
 
 class Zone:
     """Our zone module (uh_zone.c, image v0.2.14+) as the station sees it through the agent: the same keys and
-    answers, settings in /etc/uhzone.conf (the target is never saved), the window in the pilot's corner as Uhiles 0.2.17
-    does (flush against the frame's edges, never moved aside by itself; size 20–50 %, ×2–×6: an older value clamped,
-    an older dragged place → the nearest corner). The USB picture wins: swapped,
-    it takes the camera's second scaler («usb-swap»); console `зона відмова <код>` makes it refuse with any reason."""
+        answers, settings in /etc/uhzone.conf (the target is never saved), the window in the pilot's corner as Uhiles 0.2.17
+        does (flush against the frame's edges, never moved aside by itself; size 20–50 %, ×2–×6: an older value clamped,
+        an older dragged place → the nearest corner). The USB picture wins: swapped,
+        it takes the camera's second scaler («usb-swap»); console `зона відмова <код>` makes it refuse with any reason.
+    The capture's ROI place (Uhiles 2.1.29+, owner 2026-12-16): ``pt=1&x&y`` = the encoder gives that place more bits (a
+    fixed point, or the station's tracker leading), ``pt=0`` / ``off=1`` = none; the window stays off."""
 
     def __init__(self, path: Path, pip=None):
         self.path = Path(path)
@@ -493,6 +495,7 @@ class Zone:
             "roi": -6,
         }
         self.target = None  # (x, y, vx, vy) in 0..10000 of the main picture
+        self.point = None  # (x, y): the capture's ROI place (pt=1)
         self.targets = 0  # targets taken since the start (the e2e counts them)
         self.arrivals: list = []  # [wall-clock time, "udp" | "http", x, y] of the newest ZONE_LOG targets
         self.fail = ""  # console: the reason it refuses now
@@ -525,6 +528,7 @@ class Zone:
             new = dict(self.settings)
             target = list(self.target) if self.target else [5000, 5000, 0, 0]
             aimed = forget = False
+            point = None  # pt: 1 set, 0 cleared
             for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
                 number = value.lstrip("-").isdigit()
                 if key == "enabled" and value in ("0", "1"):
@@ -543,13 +547,19 @@ class Zone:
                     aimed = True
                 elif key == "off" and value == "1":
                     forget = True
+                elif key == "pt" and value in ("0", "1"):
+                    point = value == "1"
                 else:
                     return 400, {"ok": False, "error": f"bad {key}"}
             new = zone_fit(new)
             if new != self.settings:
                 self.settings = new
                 self._save()
-            if forget:
+            if forget or point is False:
+                self.point = None
+            if point:
+                self.point = (target[0], target[1])
+            elif forget:
                 self.target = None
             elif aimed:
                 self.target = tuple(target)
@@ -567,6 +577,7 @@ class Zone:
         with self._lock:
             s = dict(self.settings)
             target = self.target
+            point = self.point
             fail = self.fail
         usb = self._usb()
         error = ""
@@ -611,7 +622,8 @@ class Zone:
             "zoomNow": zoom_now,
             "crop": crop,
             "fmt": "rgb565",
-            "roiOn": active,
+            "roiOn": active or point is not None,
+            "pt": list(point) if point is not None else None,
             "error": error,
         }
 

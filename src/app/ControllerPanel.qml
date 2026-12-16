@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // «Пульт» in the approved design (owner 2026-12-15, docs/design/windows-concept/1-windows-compact.html): the header with the
 // radio's name, the verdict, six numbers, the age of the commands at the drone over 15 minutes, the two sticks live,
-// the switch rows (capture, zone, zoom, the flight controller's mode, what happens when the link is gone) and
+// the switch rows (capture, zoom, the flight controller's mode, what happens when the link is gone) and
 // «› Усі канали · Налаштувати стіки» folded: the other switches, every channel, the stick setup and the instructions.
 // A switch is assigned by flipping it (a row's click unfolds «Призначити»); a stick channel is refused.
 // The channels are read only while this panel exists (setWatching), the age history comes from controllerActions.
@@ -144,8 +144,8 @@ Item {
   objectName: key === "swap" ? "swapSwitchSection" : "controllerAction_" + key
   valueName: key === "swap" ? "swapChannel" : "controllerActionChannel_" + key
   name: info.name || ""
-  value: learning ? "слухаю…" : (assigned ? "К" + (info.channel + 1) + (showPos && (key === "zoom" || key === "zoneZoom") && posText !== "" ? " · ×" + posText.replace("×", "").replace(",0", "") : "") : "—")
-  dots: assigned && showPos && key !== "zoom" && key !== "zoneZoom" ? root.dotsFor(key, three) : []
+  value: learning ? "слухаю…" : (assigned ? "К" + (info.channel + 1) + (showPos && key === "zoom" && posText !== "" ? " · ×" + posText.replace("×", "").replace(",0", "") : "") : "—")
+  dots: assigned && showPos && key !== "zoom" ? root.dotsFor(key, three) : []
   hint: (info.hint || "") + (assigned && info.fc ? ". Польотник на цьому каналі: " + info.fc : "")
   showChevron: expanded
   onNeedsChanged: if (needs) expanded = true
@@ -315,7 +315,7 @@ Item {
    }
    Warn { objectName: "stepError"; visible: controllerRuntime.stepError !== ""; text: controllerRuntime.stepError }
 
-   // 4. What the switches do in flight: capture, zone, zoom, the controller's mode, what happens when the link is gone.
+   // 4. What the switches do in flight: capture, zoom, the controller's mode, what happens when the link is gone.
    FoldSection {
     objectName: "controllerTable"
     framed: true
@@ -323,7 +323,6 @@ Item {
     showTitle: false
     bodySpacing: 0
     ActionRow { key: "target"; three: true; topLine: false }
-    ActionRow { key: "zone" }
     ActionRow { key: "zoom" }
     ListRow {
      objectName: "controllerFcMode"
@@ -402,7 +401,6 @@ Item {
      ActionRow { key: "ircut" }
      ActionRow { key: "preset"; three: true }
      ActionRow { key: "rec" }
-     ActionRow { key: "zoneZoom" }
     }
     Note {
      objectName: "controllerFcSwitches"

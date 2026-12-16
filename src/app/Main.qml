@@ -469,13 +469,12 @@ ApplicationWindow {
         function onActionValue(key, v) {
             if (key === "zoom")
                 mainZoom.setFactor(1 + v * (mainZoom.maxFactor - 1));
-            else if (key === "zoneZoom" && !w.readOnly && typeof cameraZone !== "undefined" && cameraZone)
-                cameraZone.setZoomFraction(v);
         }
     }
     // «Захват цілі» on ONE three-position switch (owner 2026-12-15): entering the middle captures what is under the centre
-    // reticle like a left click there; up releases; down changes nothing. The zoom window is «Показувати зону при захваті».
-    // Nothing on a station that only looks, with the capture switched off, or with the OSD being arranged.
+    // reticle; up releases; down changes nothing. Every move of the switch wins over the last right click (owner
+    // 2026-12-16). What a capture does is the ⚙'s «Що робить захват» (followed target or a fixed point on the screen).
+    // Nothing on a station that only looks or with the capture switched off.
     function targetStep(step) {
         if (w.readOnly || typeof cameraZone === "undefined" || !cameraZone)
             return;
@@ -485,14 +484,14 @@ ApplicationWindow {
             var look = typeof targetLook !== "undefined" ? targetLook : null;
             if (look && !look.enabled)
                 return;
-            cameraZone.clearTarget();  // a click on the held target would release it: the switch always takes a fresh one
-            mainZoom.pickCentre();  // a click at the centre of the screen: zoom/pan counted, same rules as the mouse
+            var p = mainZoom.centreFrame();  // the picture point under the screen's centre: zoom/pan counted
+            cameraZone.aim(p.x, p.y);  // always a fresh capture there, whatever the mouse held
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.
     function controllerAction(key, pos) {
         // A station that only looks never changes the camera: the pilot station's switches do (owner 2026-12-11).
-        if (w.readOnly && (key === "pip" || key === "ircut" || key === "preset" || key === "zone"))
+        if (w.readOnly && (key === "pip" || key === "ircut" || key === "preset"))
             return;
         if (key === "pip") {
             // A USB camera on the drone's camera (our firmware): the switch shows/hides its small picture.
@@ -524,10 +523,6 @@ ApplicationWindow {
             });
             if (rows.length)
                 videoPresets.chooseFor(0, rows[Math.min(pos - 1, rows.length - 1)].key);
-        } else if (key === "zone") {
-            // «Показувати зону (збільшення) при захваті» (the «Захват цілі» ⚙, owner 2026-12-11)
-            if (typeof targetLook !== "undefined" && targetLook)
-                targetLook.setZone(pos > 0);
         } else if (key === "rec") {
             var on = dvrRuntime.recording;
             if ((pos === 2) !== on && (pos === 2 || pos === 0)) {
@@ -815,12 +810,12 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: station.setOSDEnabled(!station.osdEnabled)
     }
-    // Z switches the zone on/off, like the «Зона» tile (owner 2026-12-10); T target capture (2026-12-11).
-    ZoneKeys {
+    // T target capture on/off (owner 2026-12-11); Esc releases the held target.
+    TargetKeys {
         active: pages.currentIndex === 1 && !w.osdMoving && !w.flightPopupOpen
         onEscaped: w.escapeFlight()
     }
-    // Keys of the side panel's tiles (owner 2026-12-10: M map, O OSD, R record, Z zone, H clean screen). The camera's
+    // Keys of the side panel's tiles (owner 2026-12-10: M map, O OSD, R record, H clean screen). The camera's
     // sound moved from M to S (M is the map now); L the landing area, U the USB picture, P arranging the OSD.
     Shortcut {
         objectName: "keyMap"
@@ -944,8 +939,8 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1
         onActivated: w.swapWindows()
     }
-    // Esc on the flight screen is ONE shortcut (ZoneKeys: two enabled Esc would both do nothing, the zone's Esc never
-    // worked while a target was there): the zone's target first (its window closes, owner 2026-12-10), then this.
+    // Esc on the flight screen is ONE shortcut (TargetKeys: two enabled Esc would both do nothing, the capture's Esc never
+    // worked while a target was there): the held target first (released, owner 2026-12-10), then this.
     function escapeFlight() {
         // A window on the whole screen goes back first, then the main video.
         var any = false;
@@ -1390,13 +1385,14 @@ ApplicationWindow {
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
                         blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard]
-                        // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
-                        // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
-                        // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
+                        // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
+                        // button captures nothing); not while the radio's switch holds the capture (camera_zone.click).
+                        // Not while swapped into a window, nor while the OSD is arranged, nor with «Захват цілі»
+                        // switched off (owner 2026-12-11, its tile / T).
                         pickEnabled: !w.readOnly && !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
                             if (typeof cameraZone !== "undefined" && cameraZone)
-                                cameraZone.aim(fx, fy);
+                                cameraZone.click(fx, fy);
                         }
                         // Remembered per camera (owner, 2026-12-08), a moment after the wheel stops.
                         onTargetFactorChanged: mainZoomSave.restart()
@@ -1421,27 +1417,14 @@ ApplicationWindow {
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
                 }
-                // Where the zone is (owner, 2026-12-07): corner marks over the main video, never inside its layer.
-                ZoneBrackets {
-                    objectName: "mainZoneBrackets"
+                // The held target's frame with «Ціль» / «Точка» beside it, over the main video, never inside its layer.
+                TargetFrame {
+                    objectName: "mainTargetFrame"
                     video: w.setupMode ? setupPicture : videoOut
                     zoom: w.setupMode ? null : mainZoom
                     enabled: false
                     z: (w.setupMode ? setupPicture.z : videoOut.z) + 0.5
                     opacity: (w.setupMode ? setupPicture.box : videoOut.box) ? 0 : 1
-                }
-                // The camera's own zone window while arranging the OSD (owner, 2026-12-10): dragged like the elements.
-                CameraZoneFrame {
-                    objectName: "cameraZoneFrame"
-                    video: videoOut
-                    zoom: mainZoom
-                    editing: w.osdMoving && !w.setupMode
-                    z: 72
-                }
-                // Why a right click opened no zone window (owner 2.1.13): never silent.
-                ZoneNotice {
-                    visible: text !== "" && !w.setupMode
-                    z: 90
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {
@@ -1736,7 +1719,7 @@ ApplicationWindow {
             // A click outside a window open over the flight screen, or Esc, closes it and does nothing else (owner
             // 2.1.14). With a side window open the flight bar keeps its clicks (its blocks toggle the windows, two may
             // stand side by side); a side panel's menu alone covers the bar as well. Esc here goes first: the flight
-            // screen's own Esc (ZoneKeys) waits while a window is open (two enabled Esc both do nothing).
+            // screen's own Esc (TargetKeys) waits while a window is open (two enabled Esc both do nothing).
             FlightCatcher {
                 id: flightCatcher
                 objectName: "flightCatcher"

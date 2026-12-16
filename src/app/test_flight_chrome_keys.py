@@ -12,9 +12,9 @@ def text(name):
 
 
 def flight_keys():
-    """Every single-key Shortcut of the flight screen: Main.qml and ZoneKeys.qml."""
+    """Every single-key Shortcut of the flight screen: Main.qml and TargetKeys.qml."""
     found = []
-    for name in ("Main.qml", "ZoneKeys.qml"):
+    for name in ("Main.qml", "TargetKeys.qml"):
         for block in re.findall(r"Shortcut \{(.*?)\n\s*\}", text(name), re.S):
             seq = re.search(r'sequence: "([^"]+)"', block)
             if seq and "pages.currentIndex !== 1" not in block:
@@ -24,8 +24,9 @@ def flight_keys():
 
 def test_tile_keys_exist_and_never_clash():
     keys = flight_keys()
-    for key in ("M", "O", "R", "Z", "H", "S", "L", "U", "P"):
+    for key in ("M", "O", "R", "T", "H", "S", "L", "U", "P"):
         assert keys.count(key) == 1, (key, keys)
+    assert "Z" not in keys, "«Зона» removed (owner 2026-12-16)"
     singles = [k for k in keys if len(k) == 1]
     assert len(singles) == len(set(singles)), singles
 

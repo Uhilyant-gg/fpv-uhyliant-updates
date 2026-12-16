@@ -72,7 +72,7 @@ def find(name, item=None):
             return found
     return None
 
-def click(x, y, button=Qt.LeftButton):
+def click(x, y, button=Qt.RightButton):
     QTest.mouseClick(window, button, Qt.NoModifier, QPoint(int(x), int(y))); pump(0.15)
 
 def wheel(x, y):
@@ -98,7 +98,7 @@ def check(label, origin, pw, ph):
     for fx, fy in ((0.5, 0.5), (0.1, 0.1), (0.9, 0.9), (0.1, 0.9), (0.9, 0.1)):
         px, py = origin.x() + pw * fx, origin.y() + ph * fy
         click(px, py)
-        click(px, py, Qt.RightButton)
+        click(px, py, Qt.LeftButton)
         wheel(px, py)
         assert picks() == base, (label, "a click reached the video", fx, fy)
         assert abs(zoom.property("targetFactor") - 1) < 1e-6, (label, "the wheel reached the video", fx, fy)

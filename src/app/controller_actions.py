@@ -12,11 +12,11 @@ Actions (Main.qml does them):
   preset  a three-position switch: down «Авто», middle and up the presets in the menu's order;
   rec     up = recording, down = stopped;
   zoom    a knob: the main video's zoom, 1…8×;
-  zone    up = the zone shown at a capture (the camera's zoom window round the target), down = only the mark;
-  zoneZoom a knob: the zone's zoom, ×2…×6;
   target  «Захват цілі», ONE three-position switch (owner 2026-12-15): middle = capture what is under the centre
           reticle and hold it (an edge, on ENTERING the middle), up = release / capture off, down = neutral (changes
-          nothing). The zoom window follows «Показувати зону при захваті», not the switch. New target: up or down → middle.
+          nothing). New target: up or down → middle. The switch has PRIORITY over the mouse (owner 2026-12-16): in the
+          middle or up the right click changes nothing (mouseMayCapture); the mouse works only while it is down or no
+          radio gives channels.
 
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
 them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
@@ -41,6 +41,7 @@ POLL_MS = 50
 AGE_STEP_S = 5  # one chart point = this many seconds
 AGE_SPAN_S = 900  # 15 minutes
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
+RADIO_GONE_S = 1.0  # the radio gave no channels this long: its capture switch no longer holds the mouse back
 ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 + v * (maxFactor - 1))
 # A knob takes the zoom only once the pilot turns it (owner, 2.1.25: «при заході в політ камера зумиться автоматично на
 # 1.5»): its resting value at the flight's start (a channel idle at 1500 on a knob learnt 1462…2012 is ≈1,5×) is not a
@@ -77,8 +78,6 @@ ACTIONS = (
     },
     {"key": "rec", "name": "Запис", "kind": "switch", "hint": "вгору — пише, вниз — зупинено"},
     {"key": "zoom", "name": "Зум основного відео", "kind": "axis", "hint": "крутилка або слайдер: 1…8×"},
-    # owner 2026-12-10: optional channels for the camera's zone
-    {"key": "zone", "name": "Зона", "kind": "switch", "hint": "вгору — зона увімкнена, вниз — вимкнена"},
     {
         "key": "target",
         "name": "Захват цілі",
@@ -86,7 +85,6 @@ ACTIONS = (
         "hint": "трипозиційний: середина — захопити ціль під прицілом і тримати, вгору — відпустити (захват вимкнено), "
         "вниз — нічого не змінює; нова ціль — знову в середину",
     },
-    {"key": "zoneZoom", "name": "Зум зони", "kind": "axis", "hint": "крутилка або слайдер: ×2…×6"},
 )
 KEYS = tuple(a["key"] for a in ACTIONS)
 AXES = tuple(a["key"] for a in ACTIONS if a["kind"] == "axis")
@@ -99,7 +97,6 @@ EFFECTS = {
     "ircut": {0: "день", 2: "ніч"},
     "preset": {0: "«Авто»", 1: "пресет 1", 2: "пресет 2"},
     "rec": {0: "не пише", 2: "пише"},
-    "zone": {0: "вимкнена", 2: "увімкнена"},
     "target": {0: "нейтрально", 1: "захват", 2: "захват вимкнено"},
 }
 
@@ -120,7 +117,7 @@ def live_text(key: str, entry: dict, value: float) -> str:
     """The assigned switch's position now, in words, with what it does («вгору · пише»); a knob's value («2,5×»)."""
     if key in AXES:
         f = fraction(value, entry["low"], entry["high"])
-        x = 1 + f * ZOOM_SPAN if key == "zoom" else 2 + f * 4
+        x = 1 + f * ZOOM_SPAN
         return f"{x:.1f}×".replace(".", ",")
     pos = position(value, entry["low"], entry["high"])
     effect = EFFECTS.get(key, {}).get(pos)
@@ -249,7 +246,7 @@ class ControllerActions(QObject):
     actionValue = Signal(str, float)  # a knob's action and its 0…1 value
     targetPosChanged = Signal()
     ageChanged = Signal()  # the history of the commands' age at the drone grew by a point (every STEP_S seconds)
-    targetStep = Signal(str)  # «Захват цілі»: "release" / "capture" / "zone" / "nozone" (target_steps), in order
+    targetStep = Signal(str)  # «Захват цілі»: "release" / "capture" (target_steps), in order
 
     def __init__(self, source, path: Path, clock=None, poll_ms=POLL_MS, sticks=None):
         super().__init__()
@@ -486,6 +483,17 @@ class ControllerActions(QObject):
         if self._target_pos is None or "target" not in self._config:
             return ""
         return WORDS[self._target_pos] + " · " + EFFECTS["target"][self._target_pos]
+
+    @Slot(result=bool)
+    def mouseMayCapture(self):
+        """The right click may capture / release (owner 2026-12-16: the radio's switch has priority): no capture switch,
+        no fresh channels from the radio (none plugged, not read), or the switch down («нічого»)."""
+        if "target" not in self._config or self._target_pos is None:
+            return True
+        age = self.channelsAge()
+        if age is None or age > RADIO_GONE_S:
+            return True
+        return self._target_pos == 0
 
     def _set_target_pos(self, pos):
         if pos != self._target_pos:

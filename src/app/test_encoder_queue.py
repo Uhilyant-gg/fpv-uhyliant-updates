@@ -1,8 +1,8 @@
 """The camera's encoder through the agent, one request at a time («Тести 2.1.5», 2026-12-10).
 
 The agent's bridge (uhagent.c, enc_pending) makes ONE HTTP request at a time and answers 503 «busy» to any other.
-The «Зона» tile sent its target and «enabled=1» at the same moment: the second came back 503, was never sent again and
-the camera's zone stayed off. The station now queues (camera_agent._send_encoder), sends a «busy» one again and lets a
+The old «Зона» tile sent its target and «enabled=1» at the same moment: the second came back 503, was never sent again
+and the camera's zone stayed off. The station now queues (camera_agent._send_encoder), sends a «busy» one again and lets a
 newer request of the same kind replace a queued older one.
 """
 
@@ -161,9 +161,9 @@ def test_no_answer_frees_the_bridge_for_the_next_and_a_late_answer_is_ignored(qa
     assert pump(agent, sock, lambda: two["event"].is_set()) and two["status"] == 200
 
 
-def test_the_zone_tile_switches_the_camera_zone_on_through_the_real_queue(qapp, tmp_path):
-    """The bug itself: CameraZone (worker threads) sends the target and «enabled=1» at the same moment; the camera's
-    zone ends on and the station shows it as the camera's (not «підключення…» of the station's own window)."""
+def test_a_point_capture_and_its_release_go_through_the_real_queue_in_order(qapp, tmp_path):
+    """«Точка на екрані» (owner 2026-12-16): the ROI place and, right after, the release go through the agent's one-at-a-
+    time bridge (worker threads): never two at once, both applied, the release last (the camera ends with no place)."""
     sock = BridgeSock()
     agent = ours_agent(tmp_path, sock)
 
@@ -178,13 +178,10 @@ def test_the_zone_tile_switches_the_camera_zone_on_through_the_real_queue(qapp, 
     zone = camera_zone.CameraZone(Devices(), Connections(), agent, tracker=tracker, run_async=True, poll_ms=0)
     zone.refresh()
     assert pump(agent, sock, lambda: zone.available)
-    assert not zone.enabled and zone.mode == "off"
-    zone.setEnabled(True)
-    zone.aim(0.5, 0.5)  # a click at once: the target goes while «enabled=1» is on its way
-    assert pump(agent, sock, lambda: not zone.busy and not zone._sending)
+    zone.setMode("point")
+    zone.click(0.5, 0.5)
+    assert pump(agent, sock, lambda: not zone._sending)
+    zone.click(0.5, 0.5)  # released at once
+    assert pump(agent, sock, lambda: not zone._sending)
     assert sock.overlaps == 0
-    assert "/api/v1/zone?enabled=1&off=1" in sock.applied and any("x=" in p for p in sock.applied), sock.applied
-    assert sock.zone["enabled"] is True, "the camera's zone is on"
-    zone.refresh()
-    assert pump(agent, sock, lambda: not zone._polling)
-    assert zone.enabled and zone.mode == "camera" and zone.showing and zone.message == ""
+    assert sock.applied[-2:] == ["/api/v1/zone?pt=1&x=5000&y=5000", "/api/v1/zone?off=1"], sock.applied

@@ -7,7 +7,7 @@ import QtQuick.Controls
 //   layer.enabled: ... || zoom.zoomed; layer.textureSize: zoom.layerSize
 //   layer.effect: PictureEffect { ...; zoom: zoom.rect; sourceSize: zoom.layerSize }
 // Only the picture zooms (the OSD and the window's buttons stay); the recording keeps the whole picture.
-// The zone window (owner, 2026-12-07) is the same zoom held on one point: `centred` and `minFactor` 2.
+// A zoom held on one point: `centred` and `minFactor` 2.
 Item {
  id: root
  Theme { id: theme }
@@ -22,13 +22,14 @@ Item {
  readonly property bool zoomed: factor > 1.001 || targetFactor > 1.001
  readonly property bool animating: glide.running
  readonly property vector4d rect: Qt.vector4d(rx, ry, 1 / factor, 1 / factor)
- // Held on one point (the zone window): the wheel zooms around focusX/focusY (fractions of this item), the
+ // Held on one point: the wheel zooms around focusX/focusY (fractions of this item), the
  // picture is not dragged.
  property bool centred: false
  property real focusX: 0.5
  property real focusY: 0.5
  property bool panEnabled: !centred
- // A right click on the picture says which point of the video it was (the zone window, owner 2026-12-07).
+ // A RIGHT click on the picture says which point of the video it was (target capture, owner 2026-12-16; the left
+ // button captures nothing: it only drags a zoomed picture).
  property bool pickEnabled: false
  signal picked(real fx, real fy)
  signal wheeled()  // the pilot turned the wheel here: targetFactor is the zoom he chose
@@ -48,7 +49,7 @@ Item {
  // «Чіткість відео» on a video smaller than its window (720p on a 1080p screen, owner chose «Б», 2026-12-06):
  // the layer keeps the stream's own pixels and the shader enlarges them (Catmull-Rom + sharpening, PictureEffect)
  // instead of the plain bilinear stretch of the video output. Counted with the zoom (owner 2026-12-09, «при русі
- // вікно призумлювання змазується»): the zone window is smaller than the stream but shows a fifth of it, so its
+ // вікно призумлювання змазується»): a zoomed view smaller than the stream shows a fifth of it, so its
  // stream pixels are enlarged too; it used to stretch the stream twice with plain smoothing, unsharpened.
  readonly property bool upscale: typeof station !== "undefined" && station !== null && station.videoSharpen === true
                                  && videoScale > 0 && videoScale / Math.max(factor, targetFactor, 1) < 0.98
@@ -105,7 +106,7 @@ Item {
   }
   glideTo(next)
  }
- // Straight to a zoom, no glide (the zone window opening; the tests).
+ // Straight to a zoom, no glide (the tests).
  function jump() { glide.stop(); factor = targetFactor; place() }
  function reset() { glide.stop(); factor = minFactor; targetFactor = minFactor; ax = 0; ay = 0; au = 0; av = 0; rx = 0; ry = 0; if (centred) focusOn(focusX, focusY) }
  // A set zoom (the controller's knob), keeping the centre of what is shown.
@@ -123,7 +124,7 @@ Item {
   rx = Math.max(0, Math.min(1 - 1 / factor, Number(v.rx) || 0))
   ry = Math.max(0, Math.min(1 - 1 / factor, Number(v.ry) || 0))
  }
- // The zone window: hold this point (fractions of this item) in the middle at once.
+ // Held on one point: hold this point (fractions of this item) in the middle at once.
  function focusOn(u, v) {
   focusX = u; focusY = v
   ax = u; ay = v; au = 0.5; av = 0.5
@@ -168,11 +169,11 @@ Item {
  TapHandler {
   objectName: "videoZoomPick"
   enabled: root.pickEnabled
-  // a LEFT click captures the object under the cursor (owner 2026-12-11; a drag pans a zoomed picture, no click)
-  acceptedButtons: Qt.LeftButton
+  // the RIGHT button captures / releases (owner 2026-12-16); the left one does nothing here (it drags a zoomed picture)
+  acceptedButtons: Qt.RightButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
   onTapped: function(eventPoint) {
-   // Not a click inside a window drawn over the video (owner 2.1.25: «проходять кліки і викликають зону»).
+   // Not a click inside a window drawn over the video (owner 2.1.25: clicks went through the windows to the video).
    if (!root.covered(eventPoint.position.x, eventPoint.position.y))
     root.pickAt(eventPoint.position.x, eventPoint.position.y)
   }
@@ -201,17 +202,20 @@ Item {
   }
   return false
  }
- // A capture at an item point as a left click there does it: the picture point under it (zoom and pan counted).
- function pickAt(px, py) {
+ // The picture point under an item point (zoom and pan counted).
+ function frameAt(px, py) {
   var u = root.rx + px / Math.max(root.width, 1) / root.factor
   var v = root.ry + py / Math.max(root.height, 1) / root.factor
-  var f = root.itemToFrame(u, v)
+  return root.itemToFrame(u, v)
+ }
+ // A right click at an item point: the picture point under it.
+ function pickAt(px, py) {
+  var f = root.frameAt(px, py)
   root.picked(f.x, f.y)
  }
- // The radio's «Захват цілі» switch (owner 2026-12-15): the same as a click on the screen's centre, the reticle.
- function pickCentre() {
-  if (root.pickEnabled)
-   root.pickAt(root.width / 2, root.height / 2)
+ // The radio's «Захват цілі» switch (owner 2026-12-15): the picture point under the screen's centre, the reticle.
+ function centreFrame() {
+  return root.frameAt(root.width / 2, root.height / 2)
  }
  // Owner, 2.0.43 tests: a zoomed picture is dragged with the mouse to look at another part of it.
  // Only while zoomed: otherwise the drag stays with the window under it.

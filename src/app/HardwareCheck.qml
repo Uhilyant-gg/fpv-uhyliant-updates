@@ -165,8 +165,8 @@ QtObject {
   var wins = extraWindows.windows || [], list = extraWindows.sources || []
   for (var i = 0; i < list.length; i++) {
    var s = list[i]
-   // The map has no frames of its own; the zone is the camera's window inside the main video (the camera's line).
-   if (s.kind === "map" || s.kind === "zone") continue
+   // The map has no frames of its own.
+   if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
    out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів", fit((s.name || "потік") + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")))
   }

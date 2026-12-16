@@ -10,7 +10,9 @@ from target_look import TargetLook
 def test_defaults_are_the_owner_s_corners_one_metre_sixty_percent(tmp_path):
     look = TargetLook(tmp_path / "target-look.json")
     assert look.enabled and look.shape == "corners" and look.metres == 1.0 and look.opacity == 60
-    assert look.zone, "the zone shows at a capture by default"
+    assert look.mode == "track", "«Стежити за ціллю» by default"
+    assert [m["key"] for m in look.modeChoices] == ["track", "point"]
+    assert [m["name"] for m in look.modeChoices] == ["Стежити за ціллю", "Точка на екрані"]
     assert look.colour == "green" and look.colourHex == "#9cf0b4", "the mark's colour as before"
     assert [c["key"] for c in look.colourChoices] == ["green", "white", "yellow", "cyan", "red"]
     # 1 m at 40 m through 120°: 0.0125 / tan(60°) ≈ 0.72 % of the width, ≈14 px of 1920
@@ -27,20 +29,30 @@ def test_size_grows_with_the_metres_and_every_choice_is_kept(tmp_path):
     look.setOpacity(85)
     assert round(look.pxFor(1920)) == round(4 * 0.0125 / math.tan(math.radians(60)) * 1920) == 55
     look.setColour("cyan")
-    look.setZone(False)
+    look.setMode("point")
     again = TargetLook(path)
     assert (again.shape, again.metres, again.opacity) == ("circle", 4.0, 85)
-    assert again.colour == "cyan" and again.colourHex == "#6fe3ff" and not again.zone
+    assert again.colour == "cyan" and again.colourHex == "#6fe3ff" and again.mode == "point"
 
 
 def test_bad_values_are_clamped_or_ignored(tmp_path):
     path = tmp_path / "target-look.json"
     path.write_text(
-        json.dumps({"enabled": "yes", "zone": 0, "colour": "pink", "shape": "star", "metres": 99, "opacity": 3}),
+        json.dumps(
+            {
+                "enabled": "yes",
+                "zone": True,
+                "mode": "follow",
+                "colour": "pink",
+                "shape": "star",
+                "metres": 99,
+                "opacity": 3,
+            }
+        ),
         encoding="utf-8",
     )
     look = TargetLook(path)
-    assert look.enabled and look.zone and look.colour == "green" and look.shape == "corners"
+    assert look.enabled and look.mode == "track" and look.colour == "green" and look.shape == "corners"
     look.setColour("purple")
     assert look.colour == "green"
     assert look.metres == target_look.METRES_MAX and look.opacity == target_look.OPACITY_MIN
@@ -63,3 +75,16 @@ def test_switching_capture_off_releases_the_target_and_is_kept(tmp_path):
     assert not TargetLook(path).enabled
     look.toggle()
     assert look.enabled and released == [1], "switching on releases nothing"
+
+
+def test_the_mode_is_kept_and_a_bad_one_ignored(tmp_path):
+    """«Що робить захват» (owner 2026-12-16): kept station-wide, changeable any time; the old zone key is dropped."""
+    path = tmp_path / "target-look.json"
+    look = TargetLook(path)
+    seen = []
+    look.changed.connect(lambda: seen.append(look.mode))
+    look.setMode("point")
+    look.setMode("zone")
+    assert look.mode == "point" and seen == ["point"]
+    assert json.loads(path.read_text(encoding="utf-8"))["mode"] == "point"
+    assert "zone" not in json.loads(path.read_text(encoding="utf-8"))

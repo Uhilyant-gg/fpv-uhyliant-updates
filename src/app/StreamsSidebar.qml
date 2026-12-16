@@ -25,7 +25,7 @@ Rectangle {
  signal openAudio()
  property bool osdArranging: false
  // Another station of the group flies the camera (owner 2026-12-11): no video comes here, the camera's own tiles
- // (zone, target, USB picture) are that station's; the reason why.
+ // (target capture, USB picture) are that station's; the reason why.
  property string readOnlyWhy: ""
  property color fg: theme.text
  property color sub: theme.textDim
@@ -227,7 +227,6 @@ Rectangle {
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
  // The tiles' menus, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
  readonly property var menus: [pipPopup, mapPopup, targetPopup]
- readonly property var zoneModel: hasZone ? cameraZone : ({ enabled: false, active: false, message: "", zoom: 4, size: 30, place: "br", busy: false, info: "", autoZoom: true, autoZoomNow: true })
 
  // The map's look (owner 2026-12-10): the base, what is drawn over it (each layer by itself), the dimming.
  // Kept by the station; every open map window follows it at once.
@@ -298,10 +297,10 @@ Rectangle {
   }
  }
 
- // «Захват цілі» ⚙ (owner 2026-12-11): ONE menu for the capture and the zone (the «Зона» tile is gone): capture on/off,
- // «Показувати зону (збільшення) при захваті» with the zone's zoom, size and corner, then the held target's mark — shape,
- // colour, size (a slider: «ящик N м з 40 м»), opacity. No preview (owner: «живий перегляд не потрібно»): a change shows
- // on the video at once. Kept by the station (targetLook) and by the camera (the zone's zoom, size, corner).
+ // «Захват цілі» ⚙ (owner 2026-12-11; «Зона» removed 2026-12-16): capture on/off, «Що робить захват» (a followed
+ // target or a fixed point on the screen, for the mouse and the radio alike, changeable in flight), then the held
+ // target's frame — shape, colour, size (a slider: «ящик N м з 40 м»), opacity. No preview (owner: «живий перегляд не
+ // потрібно»): a change shows on the video at once. Kept by the station (targetLook).
  readonly property bool hasLook: typeof targetLook !== "undefined" && targetLook !== null
  Popup {
   id: targetPopup
@@ -317,10 +316,7 @@ Rectangle {
   width: 340
   readonly property real videoWidth: 1920
   readonly property real px: root.hasLook ? Math.max(targetLook.minPx, targetLook.sideFraction * videoWidth) : 14
-  readonly property bool zoneOn: root.hasLook && targetLook.zone
-  // the zone's own settings go to the camera: only when it has a zone (Uhiles 0.2.14+) and is not busy
-  readonly property bool zoneCan: zoneOn && root.hasZone && cameraZone.available && !cameraZone.busy
-  // Opaque (owner 2.1.13: the FC OSD showed through a half see-through menu).
+   // Opaque (owner 2.1.13: the FC OSD showed through a half see-through menu).
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
   contentItem: Flickable {
    objectName: "targetPopupScroll"
@@ -344,108 +340,44 @@ Rectangle {
     }
    }
    Text {
+    objectName: "targetHelp"
     text: root.hasLook && targetLook.enabled
-          ? "Клік (ліва кнопка) на відео захоплює ціль, станція тримає її сама. Клік на ту саму ціль або Esc — відпустити. T — вимкнути."
+          ? "Права кнопка миші на відео — захопити; ще раз права кнопка або Esc — відпустити. Тумблер на пульті головніший за мишу. T — вимкнути."
           : "Вимкнено: клік на відео нічого не захоплює. T — увімкнути."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
 
-   // --- the zone at a capture ---
+   // --- what a capture does (owner 2026-12-16) ---
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   RowLayout {
-    Layout.fillWidth: true
-    Text {
-     text: "Показувати зону (збільшення) при захваті"
-     color: root.fg; font.pixelSize: 12; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    Switch {
-     objectName: "targetZone"
-     palette.dark: theme.accent
-     checked: targetPopup.zoneOn
-     onToggled: targetLook.setZone(checked)
+   Text { text: "Що робить захват"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   Repeater {
+    model: root.hasLook ? targetLook.modeChoices : []
+    RadioButton {
+     required property var modelData
+     objectName: "targetMode_" + modelData.key
+     palette.windowText: root.fg  // readable on the dark menu
+     text: modelData.name
+     checked: targetLook.mode === modelData.key
+     onToggled: if (checked) targetLook.setMode(modelData.key)
+     Layout.fillWidth: true
     }
    }
    Text {
-    text: targetPopup.zoneOn
-          ? "Камера кладе збільшену ціль вікном у кут відео (є в записі й трансляції). Колесо над вікном — збільшення, клік на вікно — відпустити ціль. Z — вимкнути."
-          : "Вимкнено: при захваті лише рамка на цілі, вікна зони немає. Z — увімкнути."
+    objectName: "targetModeHint"
+    text: {
+     if (!root.hasLook) return ""
+     var all = targetLook.modeChoices
+     for (var i = 0; i < all.length; i++)
+      if (all[i].key === targetLook.mode) return all[i].hint
+     return ""
+    }
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   ColumnLayout {
-    objectName: "targetZoneBlock"
-    visible: targetPopup.zoneOn
-    Layout.fillWidth: true
-    spacing: 8
-    // «Збільшення: Авто» (owner 2026-12-10, default): the station picks it so the target takes about a third of the
-    // window; the pilot's own zoom (this slider, the wheel, the remote) stops it until the next target.
-    RowLayout {
-     Layout.fillWidth: true
-     Text {
-      text: "Збільшення: ×" + zoomSlider.value.toLocaleString(Qt.locale("uk_UA"), "f", 1)
-      color: root.fg; font.pixelSize: 12; Layout.fillWidth: true
-     }
-     Text { text: root.zoneModel.autoZoom ? "Авто" : "вручну"; color: root.sub; font.pixelSize: 12 }
-     Switch {
-      objectName: "zoneAutoZoom"
-      palette.dark: theme.accent
-      checked: root.zoneModel.autoZoom === true
-      enabled: targetPopup.zoneCan
-      onToggled: cameraZone.setAutoZoom(checked)
-     }
-    }
-    Text {
-     objectName: "zoneAutoPaused"
-     visible: root.zoneModel.autoZoom === true && root.zoneModel.autoZoomNow !== true
-     text: "Ви змінили збільшення самі: «Авто» повернеться з новою ціллю."
-     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    Slider {
-     id: zoomSlider
-     objectName: "zoneZoom"
-     from: 2; to: 6; stepSize: 0.5; snapMode: Slider.SnapAlways
-     value: root.zoneModel.zoom
-     enabled: targetPopup.zoneCan
-     Layout.fillWidth: true
-     onPressedChanged: if (!pressed) cameraZone.setZoom(value)
-    }
-    Text { text: "Розмір вікна зони: " + zoneSize.value + " %"; color: root.fg; font.pixelSize: 12 }
-    Slider {
-     id: zoneSize
-     objectName: "zoneSize"
-     from: 20; to: 50; stepSize: 5; snapMode: Slider.SnapAlways
-     value: root.zoneModel.size
-     enabled: targetPopup.zoneCan
-     Layout.fillWidth: true
-     onPressedChanged: if (!pressed) cameraZone.setSize(value)
-    }
-    RowLayout {
-     spacing: 6
-     Text { text: "Кут"; color: root.fg; font.pixelSize: 12; Layout.rightMargin: 4 }
-     Repeater {
-      model: [{ key: "tl", text: "↖" }, { key: "tr", text: "↗" }, { key: "bl", text: "↙" }, { key: "br", text: "↘" }]
-      Button {
-       required property var modelData
-       objectName: "zonePlace_" + modelData.key
-       text: modelData.text
-       implicitWidth: 44
-       enabled: targetPopup.zoneCan
-       highlighted: root.zoneModel.place === modelData.key
-       onClicked: cameraZone.setPlace(modelData.key)
-      }
-     }
-    }
-    Text {
-     objectName: "zoneInfo"
-     visible: text !== ""
-     text: root.zoneModel.info
-     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    Text {
-     objectName: "zoneMessage"
-     visible: text !== ""
-     text: root.zoneModel.message
-     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
+   Text {
+    objectName: "targetInfo"
+    visible: text !== ""
+    text: root.hasZone ? cameraZone.info : ""
+    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
 
    // --- the held target's mark ---
@@ -591,8 +523,8 @@ Rectangle {
    onSettingsRequested: root.openAudio()
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
-  // Target capture on/off (owner 2026-12-11): off = a left click on the video captures nothing. ONE tile for the capture
-  // and the zone (owner 2026-12-11: the «Зона» tile is gone): its ⚙ — the zone at a capture, its zoom/size/corner, the mark.
+  // Target capture on/off (owner 2026-12-11): off = a right click on the video captures nothing. Its ⚙ — what a capture
+  // does («Ціль» / «Точка», owner 2026-12-16) and the frame's look.
   Tile {
    id: targetTile
    objectName: "sideTarget"
@@ -600,14 +532,14 @@ Rectangle {
    iconKind: "target"
    on: root.hasLook && targetLook.enabled
    dot: !on || !root.hasZone || !cameraZone.hasTarget ? "transparent" : (cameraZone.searching ? root.amber : root.green)
-   // The radio's capture switch (owner 2026-12-15): its position now, «вгору · ціль + зона», on the tile and in the hint.
+   // The radio's capture switch (owner 2026-12-15): its position now, «посередині · захват», on the tile and in the hint.
    readonly property string radio: typeof controllerActions !== "undefined" && controllerActions ? controllerActions.targetPosition : ""
    readonly property string radioShort: radio.indexOf("·") >= 0 ? radio.split("·")[0].trim() : radio
    badge: radioShort
-   hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Захват цілі (T): " + (on ? "увімкнено — клік (ліва кнопка) на відео захоплює ціль. Клік або T — вимкнути."
+   hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Захват цілі (T): " + (on ? "увімкнено — права кнопка миші на відео захоплює ціль, ще раз — відпускає. Клік або T — вимкнути."
                                     : "вимкнено — клік на відео нічого не захоплює. Клік або T — увімкнути.")
-         + " Тумблер на пульті (три положення, «Пульт»): середина — захопити ціль під прицілом, вгору — відпустити (захват вимкнено), вниз — нічого не змінює."
-         + " ⚙ — зона (збільшення) при захваті, рамка цілі: форма, колір, розмір, прозорість."
+         + " Тумблер на пульті (три положення, «Пульт»): середина — захопити ціль під прицілом, вгору — відпустити (захват вимкнено), вниз — нічого не змінює; посередині й угорі миша не діє."
+         + " ⚙ — що робить захват (стежити за ціллю чи точка на екрані), рамка цілі: форма, колір, розмір, прозорість."
          + root.dotWord(dot, "ціль тримається", "ціль загубилась, шукаю", "")
    onClicked: targetLook.toggle()
    onSettingsRequested: {

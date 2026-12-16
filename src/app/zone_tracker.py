@@ -727,7 +727,6 @@ class ZoneTrackerRuntime(QObject):
         self._generation = 0
         self._errors = set()  # kinds of error already written to the crash reports (each once)
         self._failed = 0  # frames in a row the tracker could not take
-        self._mask = None  # the camera's zone window in the frame (set_mask), taken by the tracker's thread
         self._moved.connect(self._publish)
 
     # --- from the decoder thread -----------------------------------------------------------------------
@@ -763,7 +762,6 @@ class ZoneTrackerRuntime(QObject):
                 aim, self._aim = self._aim, None
                 reset, self._reset = self._reset, False
                 generation = self._generation
-                self._tracker.mask = self._mask
             if reset:
                 self._tracker.reset()
             if aim is not None:
@@ -904,20 +902,6 @@ class ZoneTrackerRuntime(QObject):
             self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
-
-    def set_mask(self, rect):
-        """The camera's zone window in the main picture (fractions {valid, x, y, w, h}): the patch is never found
-        inside it. An invalid rect clears it."""
-        mask = None
-        try:
-            if rect and rect.get("valid"):
-                x, y, w, h = (float(rect[k]) for k in ("x", "y", "w", "h"))
-                if w > 0 and h > 0:
-                    mask = (x, y, x + w, y + h)
-        except (TypeError, ValueError, KeyError):
-            mask = None
-        with self._lock:
-            self._mask = mask
 
     def shutdown(self):
         self._stop = True

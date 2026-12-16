@@ -718,6 +718,22 @@ def test_zone_stand_in_keeps_settings_stays_put_flush_and_yields_to_the_usb_pict
     assert (old["size"], old["zoom"], old["place"]) == (20, 60, "bl")
 
 
+def test_zone_stand_in_takes_the_captures_roi_place(tmp_path):
+    """Uhiles 2.1.29+ (owner 2026-12-16): ``pt=1&x&y`` = the encoder's ROI on that place with the window off;
+    ``pt=0`` / ``off=1`` = none."""
+    from virtual_camera import waybeam
+
+    zone = waybeam.Zone(tmp_path / "uhzone.conf")
+    code, st = zone.apply("pt=1&x=3000&y=7000")
+    assert code == 200 and st["pt"] == [3000, 7000] and st["roiOn"] is True and st["enabled"] is False
+    assert zone.target is None and zone.targets == 0, "a place is no window target"
+    assert zone.apply("off=1")[1]["pt"] is None
+    zone.apply("pt=1&x=100&y=200")
+    st = zone.apply("pt=0")[1]
+    assert st["pt"] is None and st["roiOn"] is False
+    assert zone.apply("pt=2")[0] == 400
+
+
 def test_zone_takes_the_agents_fast_path_on_udp(tmp_path):
     """uh_zone's UDP 127.0.0.1:5771 (the agent's type 6): the same query text; each target noted with its arrival."""
     import socket

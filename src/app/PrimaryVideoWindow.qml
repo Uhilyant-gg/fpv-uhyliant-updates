@@ -29,20 +29,17 @@ Window {
         }
         VideoZoom {
             id: detachedPrimaryZoom
-            // A left click captures the target (owner 2026-12-11): the camera lays its zoom window into the video.
-            // Not with «Захват цілі» switched off.
+            // A RIGHT click captures the target or releases the held one (owner 2026-12-16; the left button captures
+            // nothing; the radio's switch has priority: camera_zone.click). Not with «Захват цілі» switched off.
             pickEnabled: (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
             onPicked: function (fx, fy) {
                 if (typeof cameraZone !== "undefined" && cameraZone)
-                    cameraZone.aim(fx, fy);
+                    cameraZone.click(fx, fy);
             }
         }
     }
-    ZoneNotice {
-        z: 5
-    }
-    ZoneBrackets {
-        objectName: "detachedZoneBrackets"
+    TargetFrame {
+        objectName: "detachedTargetFrame"
         video: detachedPrimaryVideoOut
         zoom: detachedPrimaryZoom
         enabled: false

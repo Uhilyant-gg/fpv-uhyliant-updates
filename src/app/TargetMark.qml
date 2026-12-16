@@ -3,7 +3,7 @@ import QtQuick
 // The held target's mark, `side` px square, in one of the pilot's shapes (owner 2026-12-11, targetLook.shape):
 // corners (four thin corner marks, arms 15 % of the side), frame (a thin square), circle, cross (a small plus with a gap
 // in the middle: the target itself stays visible), dot. Thin lines with a faint dark edge (readable on any ground),
-// nothing filled but the dot. Drawn by ZoneBrackets on the video and by the «Захват цілі» ⚙ as its preview.
+// nothing filled but the dot. Drawn by TargetFrame on the video and by the «Захват цілі» ⚙ as its preview.
 Item {
  id: root
  property string shape: "corners"
@@ -20,7 +20,7 @@ Item {
  Repeater {
   model: root.shape === "corners" ? 4 : 0
   Item {
-   objectName: "zoneBracket" + index
+   objectName: "targetCorner" + index
    readonly property bool atRight: index === 1 || index === 3
    readonly property bool atBottom: index >= 2
    x: atRight ? root.side - root.arm : 0

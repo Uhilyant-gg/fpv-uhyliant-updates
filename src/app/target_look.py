@@ -1,12 +1,14 @@
-"""Target capture on/off, the zone at a capture and the look of the held target's box (owner 2026-12-11: «додай кнопку
-для вмикання функції, налаштування форми захвату та розміру»; then ONE tile «Захват цілі» whose ⚙ holds the zone too).
+"""Target capture on/off, what a capture does and the look of the held target's frame (owner 2026-12-11: «додай кнопку
+для вмикання функції, налаштування форми захвату та розміру»; ONE tile «Захват цілі» and its ⚙).
 
 One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot's, not a camera's):
 
-- ``enabled``: a left click on the main video captures a target (default on). Off = the click captures nothing and a
-  held target is released at once (``released`` → camera_zone.clearTarget). The «Захват цілі» tile and the T key.
-- ``zone``: «Показувати зону (збільшення) при захваті» (default on): the camera lays its zoom window into the video
-  while a target is held. Off = only the mark on the video, the camera's window is never opened (camera_zone).
+- ``enabled``: a right click on the main video (or the radio's switch) captures a target (default on). Off = nothing is
+  captured and a held target is released at once (``released`` → camera_zone.clearTarget). The tile and the T key.
+- ``mode``: «Що робить захват» (owner 2026-12-16), for the mouse and the radio alike: ``track`` «Стежити за ціллю»
+  (default: the camera's tracker follows the object, the frame goes with it, the encoder gives it more quality) or
+  ``point`` «Точка на екрані» (the frame stays where it was put, nothing is tracked, the encoder gives that place more
+  quality). Changeable on the ground and in flight (camera_zone.setMode).
 - ``colour``: the mark's colour, ``green`` (default, as before) / ``white`` / ``yellow`` / ``cyan`` / ``red``; a lost
   target is always amber.
 - ``shape``: ``corners`` (default, four thin corner marks), ``frame`` (a thin square), ``circle``, ``cross`` (a small
@@ -36,7 +38,14 @@ OPACITY_MIN, OPACITY_MAX = 20, 100
 DISTANCE_M = 40.0
 LENS_HFOV_DEG = 120.0
 MIN_PX = 12.0
-DEFAULTS = {"enabled": True, "zone": True, "colour": "green", "shape": "corners", "metres": 1.0, "opacity": 60}
+MODES = ("track", "point")
+MODE_NAMES = {"track": "Стежити за ціллю", "point": "Точка на екрані"}
+MODE_HINTS = {
+    "track": "Камера тримає об’єкт, рамка рухається за ним, у рамці краща якість відео.",
+    "point": "Рамка стоїть там, де ви клікнули (тумблер — центр екрана). Камера нічого не відстежує, "
+    "у цьому місці краща якість відео.",
+}
+DEFAULTS = {"enabled": True, "mode": "track", "colour": "green", "shape": "corners", "metres": 1.0, "opacity": 60}
 
 
 def side_fraction(metres: float, hfov_deg: float = LENS_HFOV_DEG, distance: float = DISTANCE_M) -> float:
@@ -77,9 +86,10 @@ class TargetLook(QObject):
         self._path = Path(store_path) if store_path else None
         self._v = dict(DEFAULTS)
         saved = json_store.read_json_dict(self._path) if self._path is not None else {}
-        for key in ("enabled", "zone"):
-            if isinstance(saved.get(key), bool):
-                self._v[key] = saved[key]
+        if isinstance(saved.get("enabled"), bool):
+            self._v["enabled"] = saved["enabled"]
+        if saved.get("mode") in MODES:
+            self._v["mode"] = saved["mode"]
         if saved.get("colour") in COLOURS:
             self._v["colour"] = saved["colour"]
         if saved.get("shape") in SHAPES:
@@ -107,10 +117,14 @@ class TargetLook(QObject):
     def enabled(self):
         return bool(self._v["enabled"])
 
-    @Property(bool, notify=changed)
-    def zone(self):
-        """The camera's zoom window opens at a capture (else only the mark)."""
-        return bool(self._v["zone"])
+    @Property(str, notify=changed)
+    def mode(self):
+        """«Що робить захват»: "track" / "point"."""
+        return self._v["mode"]
+
+    @Property("QVariantList", constant=True)
+    def modeChoices(self):
+        return [{"key": k, "name": MODE_NAMES[k], "hint": MODE_HINTS[k]} for k in MODES]
 
     @Property(str, notify=changed)
     def colour(self):
@@ -178,13 +192,10 @@ class TargetLook(QObject):
     def toggle(self):
         self.setEnabled(not self.enabled)
 
-    @Slot(bool)
-    def setZone(self, on):
-        self._set("zone", bool(on))
-
-    @Slot()
-    def toggleZone(self):
-        self.setZone(not self.zone)
+    @Slot(str)
+    def setMode(self, mode):
+        if mode in MODES:
+            self._set("mode", mode)
 
     @Slot(str)
     def setColour(self, colour):
