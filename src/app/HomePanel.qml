@@ -104,28 +104,11 @@ Item {
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
   return "Відкрити відео й перейти до польоту."
  }
- // «▶ Політ» (owner 2026-12-15): what the station sees unready right now is shown in a small window first —
- // «Летіти» goes on, «Скасувати» stays; nothing unready: the flight starts at once. Only what can be known on the
- // ground, and only what is known (an unknown part is never a guess).
- function preflightGaps(deviceId) {
-  var gaps = []
-  if (typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.via !== "script")
-   gaps.push("Пульт не віддає всі канали")
-  if (typeof fcLink !== "undefined" && fcLink !== null && !prepareBlock(deviceId).state && !(fcLink.text, fcLink.hasFcFor(deviceId)))
-   gaps.push("Польотник не видно: політ без телеметрії")
-  if (typeof starlinkDish !== "undefined" && starlinkDish !== null) {
-   if (starlinkDish.available !== true) gaps.push("Starlink не на зв’язку зі станцією")
-   else if ((starlinkDish.mount || ({})).angle === undefined || (starlinkDish.mount || ({})).angle < 0) gaps.push("Кут антени до носа ще невідомий")
-  }
-  return gaps
- }
+ // «▶ Політ» starts the flight at once (owner 2026-12-16: «прибери вікно» — no «Перед польотом» window); what is
+ // unready stays visible in the windows' verdicts and tiles. An outdated camera still blocks the flight (canFly).
  function requestFlight(deviceId) {
   if (!canFly(deviceId)) return
-  var gaps = preflightGaps(deviceId)
-  if (gaps.length === 0) { connectDevice(deviceId); return }
-  preflightGate.deviceId = deviceId
-  preflightGate.gaps = gaps
-  preflightGate.open()
+  connectDevice(deviceId)
  }
  function lastSeenText(seconds) {
   if (!seconds) return "ще не виходила на зв’язок"
@@ -1031,51 +1014,6 @@ Item {
  }
 
  ArchiveDialog { id: archiveDialog }
-
- // Shown by «▶ Політ» only when the station sees something not ready (owner 2026-12-15), in the approved window
- // design (docs/design/windows-concept). The width comes from the text (unwrapped, so no binding loop) within
- // 400…520 and never wider than the screen.
- Dialog {
-  id: preflightGate
-  objectName: "preflightGate"
-  modal: true
-  anchors.centerIn: Overlay.overlay
-  closePolicy: Popup.NoAutoClose
-  property string deviceId: ""
-  property var gaps: []
-  padding: 12
-  width: Math.min(Math.max(400, Math.min(520, preflightBody.implicitWidth + 2 * padding)), Overlay.overlay ? Overlay.overlay.width - 24 : 520)
-  background: Rectangle { color: theme.winBg; border.color: theme.winBorderStrong; border.width: 1; radius: 12 }
-  contentItem: ColumnLayout {
-   id: preflightBody
-   spacing: 8
-   WindowHeader { icon: "alert-triangle"; title: "Перед польотом"; closeName: "preflightClose"; onCloseRequested: preflightGate.close() }
-   VerdictCard { level: "warn"; title: "Станція бачить, що не все готове" }
-   ColumnLayout {
-    Layout.fillWidth: true
-    spacing: 0
-    Repeater {
-     model: preflightGate.gaps
-     delegate: ListRow { required property string modelData; required property int index; objectName: "preflightGap"; leadLevel: "warn"; name: modelData; wrap: true; topLine: index > 0 }
-    }
-   }
-   RowLayout {
-    Layout.fillWidth: true
-    Layout.topMargin: 4
-    spacing: 8
-    Item { Layout.fillWidth: true }
-    WindowButton { objectName: "preflightCancel"; text: "Скасувати"; implicitHeight: 38; Layout.minimumWidth: 112; onClicked: preflightGate.close() }
-    WindowButton {
-     objectName: "preflightGo"
-     text: "Летіти"
-     warning: true
-     implicitHeight: 38
-     Layout.minimumWidth: 112
-     onClicked: { var id = preflightGate.deviceId; preflightGate.close(); root.connectDevice(id) }
-    }
-   }
-  }
- }
 
  CameraSettingsDialog {
   id: cameraSettings

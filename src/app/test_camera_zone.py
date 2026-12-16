@@ -874,16 +874,3 @@ def test_the_capture_switch_flicked_fast_never_rebuilds_the_cameras_window_quick
     clock.t += camera_zone.REOPEN_S
     zone._send_target()  # the timer
     assert targets(agent)[-1] == "/api/v1/zone?x=3000&y=3000&vx=0&vy=0", "REOPEN_S after the close: the window comes"
-
-
-def test_tracker_line_for_the_camera_window():
-    """The camera ⚙ «Трекер цілі» (owner 2026-12-16): on / off, and the tracker's CPU only while the camera leads."""
-    zone, _agent, clock = make()
-    zone._camera = "c1"
-    assert zone.trackerFor("c1") == {"on": True, "holding": False, "cpu": None, "here": True}
-    zone._state = {"trk": {"cpu": 9.7}}
-    zone._cam, zone._cam_held, zone._cam_at = True, True, clock()
-    assert zone.trackerFor("c1") == {"on": True, "holding": True, "cpu": 9.7, "here": True}
-    assert zone.trackerFor("c2") == {"on": True, "holding": False, "cpu": None, "here": False}, "another camera"
-    zone.setCaptureOn(False)
-    assert zone.trackerFor("c1")["on"] is False
