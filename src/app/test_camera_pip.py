@@ -356,8 +356,22 @@ def test_this_station_asks_for_the_thermal_cameras_own_stream():
     pip.refresh()
     assert any("stream=1" in c for c in agent.calls)
     assert pip.streamOn and pip.fpsNote == cp.STREAM_TEXT
-    pip.setFull(True)  # its own window full screen, the camera swaps nothing
-    assert pip.thermal.is_full and pip.swapped and not any("swap=" in c for c in agent.calls)
+    # Shift+U (owner 2026-12-16): its own window and the main video change places (Main.qml), the camera swaps nothing.
+    asked = []
+    pip.swapWindowRequested.connect(lambda: asked.append(1))
+    pip.setFull(True)
+    assert asked == [1] and not pip.thermal.is_full and not any("swap=" in c for c in agent.calls)
+    pip.setThermalShownAsMain(True)  # Main swapped them
+    assert pip.swapped
+    pip.setFull(True)  # already swapped: nothing more
+    assert asked == [1]
+    pip.toggleFull()  # Shift+U again: back
+    assert asked == [1, 1]
+    pip.setThermalShownAsMain(False)
+    assert not pip.swapped
+    pip.thermal.is_full = True  # a window made full screen by its own ⤢ hid the main video: Shift+U = the swap
+    pip.setFull(True)
+    assert not pip.thermal.is_full and asked == [1, 1, 1]
 
 
 def test_the_router_mapped_the_next_port_elsewhere_the_camera_is_told():
@@ -424,3 +438,40 @@ def test_home_screen_camera_settings_ask_the_watched_camera():
     agent.watched = lambda: ""  # the ⚙ closed
     pip.refresh()
     assert not pip.available and pip.cameraId == ""
+
+
+# --- held off-flight (owner 2026-12-16, «Автоперевірка 2.1.31» proposal 3) -------------------------------------------
+def test_the_usb_picture_is_held_after_the_flight_and_back_at_the_next():
+    """«Вийти»: the flown camera stops its USB picture (hold=1) even with nothing looked at; the next flight: hold=0."""
+    pip, agent = make()
+    agent.st = state(hold=False)
+    pip.refresh()
+    assert not any("hold=" in c for c in agent.calls), "flying: nothing to change"
+    pip._devices.activeId = ""  # «Вийти»: the home screen, no ⚙ open
+    pip.refresh()
+    assert agent.calls[-1] == "/api/v1/pip?hold=1" and agent.st["hold"] is True
+    assert agent.st["enabled"] is True and agent.st["usb"]["present"], "the device and its settings stay"
+    calls = len(agent.calls)
+    pip.refresh()
+    assert len(agent.calls) == calls, "held once, not every poll"
+    pip._devices.activeId = "cam"  # the next flight
+    pip.refresh()
+    assert "/api/v1/pip?hold=0" in agent.calls[calls:] and agent.st["hold"] is False
+
+
+def test_the_home_gear_of_a_held_camera_keeps_it_held():
+    """The camera's ⚙ on the home screen (watched): looked at, still held — it is not flying."""
+    pip, agent = make()
+    agent.watched = lambda: "cam"
+    agent.st = state(hold=False)
+    pip._devices.activeId = ""
+    pip.refresh()
+    assert "/api/v1/pip?hold=1" in agent.calls and agent.st["hold"] is True
+
+
+def test_a_firmware_without_hold_is_not_asked():
+    pip, agent = make()
+    pip.refresh()
+    pip._devices.activeId = ""
+    pip.refresh()
+    assert not any("hold=" in c for c in agent.calls)

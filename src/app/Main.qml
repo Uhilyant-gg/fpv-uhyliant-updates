@@ -192,6 +192,33 @@ ApplicationWindow {
         if (i >= 0)
             swapWithWindow(i);
     }
+    // Shift+U / «На весь екран» / the radio's swap with the thermal camera in its own window (owner 2026-12-16): the
+    // thermal window and the main video change places; again = back. The capture stays on the main video only.
+    function thermalWindowIndex() {
+        for (var i = 0; i < extraWindows.windows.length; i++) {
+            var win = extraWindows.windows[i] || {};
+            if (win.open === true && win.streamKind === "thermal")
+                return i;
+        }
+        return -1;
+    }
+    function swapThermal() {
+        var i = thermalWindowIndex();
+        if (i < 0)
+            return;
+        if ((extraWindows.windows[i] || {}).fullscreen === true)
+            extraWindows.setFullscreen(i, false);
+        swapWithWindow(i);
+    }
+    onMainSourceChanged: if (typeof cameraPip !== "undefined" && cameraPip !== null)
+        cameraPip.setThermalShownAsMain(mainSource >= 0 && (extraWindows.windows[mainSource] || {}).streamKind === "thermal")
+    Connections {
+        target: typeof cameraPip !== "undefined" ? cameraPip : null
+        ignoreUnknownSignals: true
+        function onSwapWindowRequested() {
+            w.swapThermal();
+        }
+    }
     Connections {
         target: extraWindows
         function onChanged() {
@@ -854,7 +881,8 @@ ApplicationWindow {
         onActivated: cameraPip.toggle()
     }
     Shortcut {
-        // «Тепловізор на весь екран» and back (owner 2026-12-16): the camera swaps the two pictures.
+        // «Тепловізор на весь екран» and back (owner 2026-12-16): the camera swaps the two pictures; its own window
+        // and the main video change places (cameraPip.swapWindowRequested → w.swapThermal).
         objectName: "keyUsbPipFull"
         sequence: "Shift+U"
         enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported && cameraPip.enabled
@@ -1276,14 +1304,17 @@ ApplicationWindow {
                         color: "black"
                     }
                     // A copy of an item leaves out the item's own effect: «Антитуман» and «Чіткість відео» are put on again.
+                    // Swapped into a window (Shift+U, ⇄) on the screen, the recording and the broadcast keep the main
+                    // video full size (owner 2026-12-16): what they carry never follows the swap.
                     ShaderEffectSource {
                         sourceItem: videoOut
                         live: true
-                        x: videoOut.x
-                        y: videoOut.y
-                        width: videoOut.width
-                        height: videoOut.height
-                        z: videoOut.z
+                        x: videoOut.box ? 0 : videoOut.x
+                        y: videoOut.box ? 0 : videoOut.y
+                        width: videoOut.box ? recordComposite.width : videoOut.width
+                        height: videoOut.box ? recordComposite.height : videoOut.height
+                        textureSize: Qt.size(width, height)
+                        z: videoOut.box ? 0 : videoOut.z
                         layer.enabled: extraWindows.mainDisplay.antifog === true || station.videoSharpen === true
                         layer.effect: PictureEffect {
                             settings: extraWindows.mainDisplay
@@ -1303,6 +1334,16 @@ ApplicationWindow {
                             width: win ? win.width : 0
                             height: win ? win.height : 0
                             z: win ? win.z : 0
+                            // Its picture is on the big screen (swapped): in the recording it stays in the window's place.
+                            ShaderEffectSource {
+                                visible: parent.visible && parent.win !== null && parent.win.shownAsMain && parent.win.videoItem !== null
+                                sourceItem: visible ? parent.win.videoItem : null
+                                live: true
+                                x: visible ? parent.win.windowRect.x : 0
+                                y: visible ? parent.win.windowRect.y : 0
+                                width: visible ? parent.win.windowRect.width : 0
+                                height: visible ? parent.win.windowRect.height : 0
+                            }
                         }
                     }
                     ShaderEffectSource {
@@ -1469,10 +1510,15 @@ ApplicationWindow {
                         onSwapRequested: function (s) {
                             w.swapWithWindow(s);
                         }
+                        // A right click on the thermal picture swapped onto the big screen: the capture is on the main
+                        // video only (owner 2026-12-16) — said, nothing captured.
+                        onCaptureRefused: topNotes.showCaptureHint()
                     }
                 }
                 TopNotes {
                     id: topNotes
+                    // Under the OSD's compass strip when it is at the top (owner 2026-12-16): never over it or the wind.
+                    anchors.topMargin: Math.max(16, flightOsd.visible && flightOsd.compassBottom > 0 ? flightOsd.compassBottom + 8 : 0)
                 }
                 // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
                 ReadOnlyNotice {
@@ -1535,7 +1581,8 @@ ApplicationWindow {
                 OsdOverlay {
                     id: flightOsd
                     objectName: "flightOsdOverlay"
-                    topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : 0
+                    topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : compassBottom
+                    bannerWidth: topNotes.widest
                     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
                     // above the windows while it is being arranged.
                     z: w.osdMoving ? 70 : 2

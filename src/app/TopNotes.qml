@@ -2,7 +2,8 @@ import QtQuick
 
 // Every top-centre note in one column (owner, 2026-12-07: a banner hid «Прогноз недоступний»):
 // the safety ban first, the flight alert, the link, then the smaller notes; the OSD's landing card
-// goes under the column (flightOsd.topInset), so nothing is ever drawn over another.
+// goes under the column (flightOsd.topInset), so nothing is ever drawn over another. The column starts under the
+// OSD's compass strip (Main.qml, owner 2026-12-16): a banner never covers the compass or the wind.
 Column {
     id: topNotes
     objectName: "topNotes"
@@ -12,6 +13,15 @@ Column {
     anchors.left: parent.left
     anchors.right: parent.right
     spacing: 8
+    // The widest note shown now (the OSD's top corners move down only when it does not fit between them).
+    readonly property real widest: {
+        var most = 0;
+        for (var i = 0; i < children.length; i++) {
+            if (children[i].visible)
+                most = Math.max(most, children[i].width);
+        }
+        return most;
+    }
     Rectangle {
         objectName: "starlinkSafetyBanner"
         visible: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
@@ -127,6 +137,36 @@ Column {
         }
         HoverHint {
             text: "Частина пакетів загубилась: на екрані останній чистий кадр, станція вже попросила в камери повний кадр."
+        }
+    }
+    // A right click on a window's picture swapped onto the big screen (owner 2026-12-16): the capture works on the main
+    // video only — said for a few seconds, with the way back.
+    function showCaptureHint() {
+        captureHint.shown = true;
+        captureHintTimer.restart();
+    }
+    Timer {
+        id: captureHintTimer
+        interval: 4000
+        onTriggered: captureHint.shown = false
+    }
+    Rectangle {
+        id: captureHint
+        objectName: "captureSwapHint"
+        property bool shown: false
+        visible: shown
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width - 32, captureHintText.implicitWidth + 28)
+        height: 36
+        radius: 9
+        color: theme.overlay
+        border.color: theme.overlayWarn
+        Text {
+            id: captureHintText
+            anchors.centerIn: parent
+            text: "Захват цілі — лише на основному відео. Shift+U — повернути його на весь екран"
+            color: theme.overlayText
+            font.pixelSize: 14
         }
     }
     Rectangle {

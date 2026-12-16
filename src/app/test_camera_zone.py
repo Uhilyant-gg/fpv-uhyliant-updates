@@ -84,6 +84,8 @@ class Agent:
             self.st["roiOn"] = True
         if "off" in query:
             self.st["roiOn"] = False
+            self.st["target"] = False
+            self.st["trk"] = dict(self.st["trk"], s=0, x=0, y=0)
         return dict(self.st)
 
 
@@ -387,3 +389,59 @@ def test_a_firmware_without_the_api_is_asked_again_only_later(qapp):
 
 def test_the_journal_keeps_one_line_for_the_places():
     assert camera_journal.describe("/api/v1/zone?pt=1&x=5120&y=4300") == "/api/v1/zone?ціль"
+
+
+# --- a stale target on the camera (owner 2026-12-16, «Автоперевірка 2.1.31» proposal 2) ---------------------------
+def stale(**trk):
+    return {"target": True, "trk": dict({"s": 1, "x": 2500, "y": 5000, "q": 80, "cpu": 6.0, "fps": 30.0}, **trk)}
+
+
+def test_a_target_left_on_the_camera_is_released_at_flight_start(qapp):
+    """The camera still tracks a target of an earlier flight the station does not show: released on the first answer."""
+    tracker = Tracker()
+    zone, agent, _ = make(Agent(**stale()), tracker=tracker)
+    zone.refresh()
+    assert not zone.hasTarget and tracker.shown is None
+    assert agent.sent[-1] == ("off",) and agent.calls[-1] == "/api/v1/zone?off=1"
+    assert agent.st["target"] is False
+    zone.refresh()  # nothing held any more: nothing more sent
+    assert agent.calls[-1] == "/api/v1/zone" and agent.sent.count(("off",)) == 1
+
+
+def test_the_radio_switch_in_capture_keeps_and_shows_the_cameras_target(qapp):
+    """The switch has priority: standing in «захват» at flight start, the camera's target is the switch's — shown."""
+    tracker = Tracker()
+    zone, agent, _ = make(Agent(**stale()), tracker=tracker)
+    zone.switch_holds = lambda: True
+    zone.refresh()
+    assert zone.hasTarget and zone.word == "Ціль" and middle(tracker) == (0.25, 0.5)
+    assert ("off",) not in agent.sent and locks(agent)[-1][:2] == (2500, 5000)
+
+
+def test_a_held_target_is_not_released_by_the_reconcile(qapp):
+    tracker = Tracker()
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.click(0.25, 0.5)
+    agent.st.update(stale())  # the camera took up the station's own target
+    zone.refresh()
+    assert zone.hasTarget and ("off",) not in agent.sent
+
+
+def test_a_reconnect_reconciles_again(qapp):
+    """Gone and back (the link, the agent): the first answer back is checked like a flight start."""
+    tracker = Tracker()
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    agent.ours = False
+    zone.refresh()  # gone
+    agent.ours = True
+    agent.st.update(stale(x=7500, y=2500))
+    zone.switch_holds = lambda: True
+    zone.refresh()
+    assert zone.hasTarget and middle(tracker) == (0.75, 0.25)
+    zone.clearTarget()
+    agent.st.update(stale())  # later (not a reconnect): a stale one is released whatever the switch says
+    zone._sending = False
+    zone.refresh()
+    assert not zone.hasTarget and agent.sent[-1] == ("off",)

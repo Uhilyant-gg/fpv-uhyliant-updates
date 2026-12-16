@@ -112,6 +112,10 @@ AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at aga
 NOT_USED = ("пульт не підключено",)
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
+# A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first
+# picture after the station's start took ~4 s, the flight controller 11 s): taken back with the stored key at the next
+# start, a full frame in milliseconds. Not answering this long (the camera restarted meanwhile): the usual start.
+PARK_ADOPT_S = 1.0
 # Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
 # no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
 # 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
@@ -214,6 +218,9 @@ ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhage
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
 NO_FC = f"{_NO_FC_SED} {SESSION} 2>/dev/null; {_NO_FC_SED} {CONF}"
 STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION}; true"
+# The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so any other
+# station may replace it (session_record: control 0 is never «another station flies it»).
+PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
 
@@ -853,6 +860,9 @@ def config_text(
     lines += [
         f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
         f"temp_cmd={camera_temp.COMMAND}",
+        # From which °C the agent eases the video (0.1 °C): agents of 2.1.31 and older default to 90 °C, this config
+        # gives every agent the owner's 87 °C without a new firmware.
+        f"heat={camera_temp.EASE_C * 10},{camera_temp.EASE_HOT_C * 10}",
         "timeout_ms=500",
         f"hold_ms={_u16(hold_ms, 0, int(HOLD_MAX_S * 1000))}",
     ]
@@ -1219,6 +1229,7 @@ class CameraAgent(QObject):
         self._epoch = 0.0  # wall time the running session's key was made (a resumed session's counts start past it)
         self._epoch_mono = 0.0
         self._adopting_until = 0.0  # a resumed session not yet answered: given up after ADOPT_S
+        self._adopt_parked = False  # … and it was parked at a quit on the ground (_park)
         self._adopt_tried = ""  # the camera a resume was tried for in this run (once) with Credential Manager's key
         self._adopt_read = ""  # … and with the key read from the camera itself (SESSION, over SSH)
         self._adopt_late = 0  # asks sent after ADOPT_S with no answer yet
@@ -2238,7 +2249,7 @@ class CameraAgent(QObject):
             # same agent is resumed with its key — from Credential Manager at once, else read from the camera. The
             # camera's session file is read before ANY agent there is replaced: one owned by another station of the
             # group is never stopped by this one (it may be flying the drone).
-            if self._steering and self._adopt_tried != device and self._adopt(device, host):
+            if (self._steering or self._parked(device)) and self._adopt_tried != device and self._adopt(device, host):
                 return
             if self._adopt_read != device:
                 self._read_session(device, host)
@@ -2613,7 +2624,7 @@ class CameraAgent(QObject):
             # it is given up only when a few more asks went unanswered.
             self._read_answers()
             self._adopt_late += 1
-            if self._adopting_until and self._adopt_late > ADOPT_LATE_ASKS:
+            if self._adopting_until and self._adopt_late > (0 if self._adopt_parked else ADOPT_LATE_ASKS):
                 self._adopt_failed()
         self._auto()
         self.changed.emit()
@@ -2671,10 +2682,17 @@ class CameraAgent(QObject):
             self._match_look()
             if self._adopting_until and not self._reader:
                 self._adopting_until = 0.0  # the agent left steering answered with our stored key: going on
+                parked, self._adopt_parked = self._adopt_parked, False  # taken back: stored below, no longer parked
                 self._orphan = ""
                 self._adopt_read = ""
                 self._store_session()  # a key read from the camera is kept too, for the next start
-                camera_journal.note(self._host, "агент: станція повернулась, керування продовжено", "так")
+                camera_journal.note(
+                    self._host,
+                    "агент: станція знову з агентом (без нового запуску)"
+                    if parked
+                    else "агент: станція повернулась, керування продовжено",
+                    "так",
+                )
             self._idr_ssh_left = SSH_IDR_TRIES  # the agent answers: a later silence may ask over SSH again
             if status.get("uptimeS"):
                 camera_pace.note_uptime(self._host, status["uptimeS"])  # a young camera's SSH work is spaced
@@ -3720,7 +3738,7 @@ class CameraAgent(QObject):
             self.changed.emit()
 
     # --- the session kept across a station restart (owner 2026-12-10) ------------------------
-    def _store_session(self):
+    def _store_session(self, parked=False):
         if self._vault is None or not self._key:
             return
         record = {
@@ -3732,6 +3750,8 @@ class CameraAgent(QObject):
             "fc": self._fc_conf,
             "failsafe": self._running_fs,
         }
+        if parked:
+            record.update(parked=True, control="0")
         try:
             self._vault.put(VAULT_KEY, json.dumps(record).encode())
         except Exception:  # noqa: BLE001 - no Credential Manager: no resume, nothing else changes
@@ -3769,6 +3789,42 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - nothing stored
             pass
 
+    def _park(self) -> bool:
+        """The station quits on the known ground (owner 2026-12-16): its agent stays on the camera with the controls off
+        (as after «Вийти»), its key in Credential Manager; the next start takes it back at once (a full frame in
+        milliseconds, the flight controller's data at once) instead of starting a new one over SSH (~4 s to the first
+        picture, ~11 s to the flight controller). Not without Credential Manager, nor when the controls cannot go off
+        without a restart (an agent started without the switch): then it is stopped as before."""
+        host = self._host
+        if not self._session or not host or not self._key or self._vault is None:
+            return False
+        if self._enabled and not (self._live and self._status.get("switchable")):
+            return False
+        if self._enabled:
+            self._control_off_live()  # the controls' bit off by this status request; the agent stays
+        self._store_session(parked=True)
+        self._stop_sending()
+        camera_journal.note(host, "агент: станція закрилась на землі — агент лишився без керування", "так")
+
+        def park():
+            try:
+                with self._shell_for(host) as shell:
+                    shell.run(PARK)
+            except Exception:  # noqa: BLE001 - the camera may be gone already: its session says control as it was
+                pass
+
+        if not self._run_async:
+            park()
+            return True
+        worker = threading.Thread(target=park, name="agent-park", daemon=True)
+        worker.start()
+        worker.join(CLOSE_STOP_S)
+        return True
+
+    def _parked(self, device) -> bool:
+        record = self._stored_session()
+        return record.get("parked") is True and record.get("device") == device
+
     def _adopt(self, device, host, record=None) -> bool:
         """The station starts again while its agent may still steer the drone (it closed or crashed in flight): the
         stored key is used at once and the controls go on (no arm check: this goes on, it is not a new switch-on). The
@@ -3779,6 +3835,8 @@ class CameraAgent(QObject):
             record = self._stored_session()
         if record.get("device") != device:
             return False
+        # Parked at a quit on the ground (_park): status only, nothing held, the controls as at any flight start.
+        parked = record.get("parked") is True and not self._steering
         self._device = device
         self._host = host
         self._key = bytes.fromhex(record["key"])
@@ -3808,20 +3866,32 @@ class CameraAgent(QObject):
         self._open_socket()
         self._status_timer.start()
         self._read_timer.start()
-        self._adopting_until = time.monotonic() + ADOPT_S
+        self._adopting_until = time.monotonic() + (PARK_ADOPT_S if parked else ADOPT_S)
         self._adopt_late = 0
+        self._adopt_parked = parked
         # Reopened on the home screen: the frames wait for this camera's flight screen (the failsafe goes on).
-        self._hold_frames = getattr(self._devices, "activeId", "") != device
+        self._hold_frames = not parked and getattr(self._devices, "activeId", "") != device
         if self._hold_frames:
             self._resume = device
             self._resume_told = False
             self._peek(device)
-        if record.get("control") != "0":  # an agent started without a port to steer (control=0) only reports
+        if record.get("control") != "0" and not parked:  # an agent started with control=0 only reports
             self._control_on(live=True)
         self._ask_status()
         return True
 
     def _adopt_failed(self):
+        if self._adopt_parked:
+            # The parked agent is gone (the camera restarted meanwhile): the usual start, nothing that may steer.
+            self._adopt_parked = False
+            host = self._host
+            self._adopting_until = 0.0
+            self._stop_sending()
+            self._forget_session()
+            self._next_try = 0.0
+            camera_journal.note(host, "агент: залишеного агента вже немає — запускаю новий", "так")
+            QTimer.singleShot(0, self._ensure)
+            return
         self._adopting_until = 0.0
         if self._hold_frames:
             self._hold_frames = False
@@ -3833,8 +3903,9 @@ class CameraAgent(QObject):
         self._next_try = 0.0
 
     def close(self):
-        """The station quits: the agent must not stay on the camera. On the ground it is stopped; maybe in
-        the air it keeps its failsafe (the station's frames stop anyway) and nothing starts it again."""
+        """The station quits. On the known ground its agent is parked (status only, its key kept: _park) for a quick
+        start next time, or stopped when it cannot be parked; maybe in the air it keeps its failsafe (the station's
+        frames stop anyway) and nothing starts it again."""
         if self._reader:  # another station's agent: nothing is done on the camera
             self._ensure_timer.stop()
             self._stop_sending()
@@ -3843,8 +3914,10 @@ class CameraAgent(QObject):
         was_on, running = self._enabled, self._session
         armed = self._armed()
         self._ensure_timer.stop()
-        self._stop_sending()
         flying = was_on and armed
+        if not flying and self._park():
+            return
+        self._stop_sending()
         # Maybe in the air (armed or not known, owner 2026-12-10): nothing is done on the camera — the agent goes to its
         # failsafe as on any link loss and waits; its key stays in Credential Manager for the station's next start.
         # An agent whose key is lost may still be the one that steered: the next start looks at it the same careful way.

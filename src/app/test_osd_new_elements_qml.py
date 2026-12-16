@@ -59,6 +59,24 @@ assert abs(point.x() - (compass.width() / 2 + 10 * ppd)) < 1.5, (point.x(), comp
 assert point.property("edge") == 0
 assert home.property("edge") == 1, home.property("r")  # 160° to the right: an arrow at the right edge
 assert compass.y() < 720 * 0.2  # at the top
+# Owner 2026-12-16 («Автоперевірка 2.1.31»): the station's banners go under the compass strip, never over it — the
+# compass stays put whatever the banners' column (topInset) is; the corners' tiles stay while a banner fits between.
+top = compass.y()
+bottom = overlay.property("compassBottom")
+assert abs(bottom - (compass.y() + compass.height())) < 0.5 and bottom < 720 * 0.25, bottom
+corners_y = {c.objectName(): c.y() for c in overlay.childItems() if c.property("osdTile") is True and c.isVisible()}
+overlay.setProperty("bannerWidth", 300)
+overlay.setProperty("topInset", bottom + 60)
+wait(50)
+assert compass.y() == top, "a banner never pushes the compass"
+assert overlay.property("cornersClear") is True
+assert {c.objectName(): c.y() for c in overlay.childItems() if c.property("osdTile") is True and c.isVisible()} == corners_y
+overlay.setProperty("bannerWidth", 5000)  # wider than the room between the corners: they go under the banners
+wait(50)
+assert overlay.property("cornersClear") is False and compass.y() == top
+overlay.setProperty("bannerWidth", 0)
+overlay.setProperty("topInset", 0)
+wait(50)
 
 # «Скільки ще летіти»: amber, its hint.
 tile = find("osd-timeLeft")

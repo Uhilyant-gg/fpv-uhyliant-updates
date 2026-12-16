@@ -21,6 +21,10 @@ Item {
  property color green: "#27d59a"
  property color amber: "#ffb84d"
  signal swapRequested(int slot)
+ // A right click on this window's picture while it is on the big screen (swapped): no capture here (Main says so).
+ signal captureRefused()
+ // The picture's own item (the recording copies it into the window's place while it is swapped onto the big screen).
+ readonly property Item videoItem: out
  anchors.fill: parent
  visible: win.open === true
  // The whole window lies above the OSD; full screen covers everything but the banners.
@@ -130,6 +134,10 @@ Item {
   // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
   VideoZoom {
    id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
+   // On the big screen in place of the main video (swapped): a right click captures nothing (the capture is on the
+   // main video only, owner 2026-12-16), it says so.
+   pickEnabled: root.shownAsMain && !root.fullscreen
+   onPicked: function(fx, fy) { root.captureRefused() }
    // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
    onTargetFactorChanged: zoomSave.restart()
    onRxChanged: zoomSave.restart()

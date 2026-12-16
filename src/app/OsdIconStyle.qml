@@ -116,7 +116,7 @@ Item {
   var W = osd.width, H = osd.height, m = layer.margin, g = layer.gap
   function size(n) { return layer.sizes[n] || [0, 0] }
   function stack(list, fromTop, rightSide) {
-   var y = fromTop ? Math.max(m, osd.topInset) : H - m
+   var y = fromTop ? Math.max(m, osd.cornersClear ? 0 : osd.topInset) : H - m
    for (var i = 0; i < list.length; i++) {
     var n = list[i]
     if (!layer.shownIn(n)) continue

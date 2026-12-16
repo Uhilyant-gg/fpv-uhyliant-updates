@@ -2062,12 +2062,12 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
 
 
 def test_a_hot_chip_eases_the_video_and_never_stops_it(tmp_path, agent_binary):
-    """Audit 2026-12-15 №9 (thresholds NOT verified on hardware): from 90 °C the bitrate −25 % and ≤30 frames, from
-    100 °C −50 %; back only 5 °C under the threshold; the camera keeps sending all the time. The status says the level."""
+    """Audit 2026-12-15 №9: from 87 °C (owner 2026-12-16, was 90) the bitrate −25 % and ≤30 frames, from 100 °C −50 %;
+    back only 5 °C under the threshold (no flapping); the camera keeps sending all the time. The status says the level."""
     import zlib
 
     temp = tmp_path / "temp"
-    temp.write_text("95.0\n")
+    temp.write_text("87.5\n")
     waybeam = FakeWaybeam()
     proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64, extra=f"temp_cmd=cat {temp}\n")
     table_id = zlib.crc32(TABLE.encode())
@@ -2092,9 +2092,14 @@ def test_a_hot_chip_eases_the_video_and_never_stops_it(tmp_path, agent_binary):
         sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
         warm = until(lambda s: s["heat"].get("level") == 1 and waybeam.values["video0.bitrate"] == 3072)
         assert warm["heat"]["level"] == 1 and waybeam.values["video0.fps"] == 30, (warm["heat"], waybeam.values)
+        temp.write_text("84.0\n")  # under 87 °C but not 5 °C under: no flapping, stays a lighter preset
+        end = time.monotonic() + 6
+        while time.monotonic() < end:
+            assert ask()["heat"]["level"] == 1
+            time.sleep(0.2)
         temp.write_text("101.0\n")
         hot = until(lambda s: s["heat"].get("level") == 2 and waybeam.values["video0.bitrate"] == 2048)
-        assert hot["heat"] == {"level": 2, "warmC": 90.0, "hotC": 100.0, "rises": 2}, hot["heat"]
+        assert hot["heat"] == {"level": 2, "warmC": 87.0, "hotC": 100.0, "rises": 2}, hot["heat"]
         temp.write_text("97.0\n")  # under 100 °C but not 5 °C under: stays eased
         end = time.monotonic() + 6  # asked all the time: the station is there (no «no station» drop meanwhile)
         while time.monotonic() < end:
@@ -3404,13 +3409,67 @@ def test_a_resume_nobody_answers_leaves_the_agent_alone(tmp_path):
     assert not any("kill" in c for c in shell2.ran), "maybe still steering: never killed"
 
 
-def test_closing_on_the_ground_forgets_the_key(tmp_path):
+def _parked_on_the_ground(tmp_path):
+    vault, clock = Vault(), [1000.0]
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert agent.enabled
+    shell.ran.clear()
+    sock.sent.clear()
+    agent.close()
+    return vault, clock, shell, sock
+
+
+def test_closing_on_the_ground_parks_the_agent_with_the_controls_off(tmp_path):
+    """Owner 2026-12-16 («Автоперевірка 2.1.31», picture ~4 s after the station's start): the agent stays (status only),
+    its controls' bit goes off, the camera's session says «no controls» (any station may replace it), the key is kept."""
+    vault, clock, shell, sock = _parked_on_the_ground(tmp_path)
+    assert shell.ran == [ca.PARK], shell.ran
+    request = [d for d, _ in sock.sent if d[3] == 2][-1]
+    assert not struct.unpack_from("<H", request, 11)[0] & 2, "the controls' bit off"
+    record = json.loads(bytes(vault.get(ca.VAULT_KEY)).decode())
+    assert record["parked"] is True and record["control"] == "0" and record["device"] == "cam"
+    assert not json.loads((tmp_path / "agent.json").read_text())["steering"], "nothing steers"
+
+
+def test_a_parked_agent_is_taken_back_at_once_without_the_controls(tmp_path):
+    """The next start: the stored key at once (no SSH, no new agent), status only, nothing held, the controls as at any
+    flight start (they come on by themselves on the known ground)."""
+    vault, clock, shell, sock = _parked_on_the_ground(tmp_path)
+    clock[0] += 60
+    again, shell2, sock2, telemetry2, actions2 = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    again._held_off = True  # the controls' own rule left aside here: only what the adoption does
+    again._ensure()
+    assert again._session and again._key == b"k" * 16 and not again.enabled and not again.holding()
+    assert shell2.ran == [], "no SSH at all: no session read, no new agent"
+    request = [d for d, _ in sock2.sent if d[3] == 2][-1]
+    assert not struct.unpack_from("<H", request, 11)[0] & 2
+    assert again._seq > 60 * 1000 // 2, "numbers above the old session's"
+
+
+def test_a_parked_agent_gone_meanwhile_gives_the_usual_start_quickly(tmp_path):
+    vault, clock, shell, sock = _parked_on_the_ground(tmp_path)
+    again, shell2, sock2, telemetry2, actions2 = make(tmp_path, auto=True, vault=vault, wall=lambda: clock[0])
+    again._held_off = True
+    again._ensure()
+    assert again._adopting_until - time.monotonic() <= ca.PARK_ADOPT_S + 0.01
+    again._adopting_until = time.monotonic() - 1  # PARK_ADOPT_S passed without an answer
+    again._ask_status()  # one late ask is enough for a parked one
+    assert not again._session and ca.VAULT_KEY not in vault.data and not again._steering
+    again._ensure()
+    assert ca.READ_SESSION in shell2.ran, "the usual start: the camera's session read first"
+
+
+def test_closing_on_the_ground_stops_an_agent_whose_controls_cannot_go_off_live(tmp_path):
     vault = Vault()
     agent, shell, sock, telemetry, actions = make(tmp_path, auto=True, vault=vault)
     agent._ensure()
     agent._status = {"switchable": True}
     agent._ask_status()
     assert agent.enabled
+    agent._status = {}  # an agent started without the switch
     shell.ran.clear()
     agent.close()
     assert shell.ran == [ca.STOP] and ca.VAULT_KEY not in vault.data
@@ -4035,3 +4094,9 @@ def test_frames_lowered_before_a_reboot_come_back_without_the_grabber(tmp_path, 
     finally:
         proc.kill()
         waybeam.close()
+
+
+def test_the_config_gives_every_agent_the_87_degree_threshold():
+    """Owner 2026-12-16: the camera eases from 87 °C; the config says it, so older agents (default 90 °C) follow."""
+    text = ca.config_text(None, KEY, "stop", None)
+    assert "heat=870,1000\n" in text, text

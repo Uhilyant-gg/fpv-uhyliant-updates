@@ -29,6 +29,10 @@ kept on the camera and here) and how it is shown (``display``: its own window �
 the main video, composed; kept here only). A grabber cannot tell a thermal camera from a day one: the pilot may name
 it (``names``, kept here); the window and the recording use that name.
 
+Held off-flight (owner 2026-12-16, «Автоперевірка 2.1.31»: the thermal stream went on after «Вийти»): a camera whose
+firmware knows ``hold`` (Uhiles 2.1.32+) is told ``hold=1`` as soon as its flight ends — it stops reading, encoding
+and sending the USB picture, the device and every setting stay — and ``hold=0`` when it flies again.
+
 NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and capture cards).
 """
 
@@ -152,6 +156,9 @@ def usb_text(usb: dict) -> str:
 
 class CameraPip(QObject):
     changed = Signal()
+    # Its own window (the own stream): «на весь екран» swaps the thermal window and the main video (Main.qml
+    # swapWithWindow), owner 2026-12-16 «Автоперевірка 2.1.31».
+    swapWindowRequested = Signal()
     _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
 
     def __init__(
@@ -180,6 +187,8 @@ class CameraPip(QObject):
         self.thermal = None  # camera_thermal.ThermalRuntime: shows the thermal camera's own stream
         self._stream_since: dict[str, float] = {}  # camera → since when it says it sends its own thermal stream
         self._stream_refused: set[str] = set()  # cameras whose own stream never came (composed picture this run)
+        self._flown = ""  # the camera flown at the last look (its flight's end holds its USB picture)
+        self._thermal_main = False  # the thermal window and the main video changed places (Main.qml)
         self._got.connect(self._take)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -215,8 +224,15 @@ class CameraPip(QObject):
     @Property(bool, notify=changed)
     def swapped(self):
         if self.streamOn and self.thermal is not None:
-            return self.thermal.full()
+            return self._thermal_main or self.thermal.full()
         return bool((self._state or {}).get("swap"))
+
+    @Slot(bool)
+    def setThermalShownAsMain(self, on):
+        """Main.qml: the thermal window is (not) on the big screen, the main video in its place."""
+        if bool(on) != self._thermal_main:
+            self._thermal_main = bool(on)
+            self.changed.emit()
 
     def _names(self) -> dict:
         return dict((self._saved.get(self._camera) or {}).get("names") or {})
@@ -435,9 +451,13 @@ class CameraPip(QObject):
     @Slot(bool)
     def setFull(self, on):
         """«Тепловізор на весь екран»: the camera swaps the two (the main camera small in the chosen corner); its own
-        stream: its window goes full screen."""
+        stream: its window and the main video change places (owner 2026-12-16: a real swap — the main video in the
+        small window, never gone; again = back)."""
         if self.streamOn and self.thermal is not None:
-            self.thermal.set_full(bool(on))
+            if self.thermal.full():
+                self.thermal.set_full(False)  # a full-screen window first back in its place (it hid the main video)
+            if bool(on) != self._thermal_main:
+                self.swapWindowRequested.emit()
             self.changed.emit()
             return
         if bool(on) != self.swapped:
@@ -533,7 +553,11 @@ class CameraPip(QObject):
         # The flown camera, else the one whose ⚙ is open on the home screen (bench 2.1.31: with no camera flown the
         # ⚙ never showed «USB-пристрої», its only place outside the flight).
         watched = getattr(self._agent, "watched", None)
-        camera = getattr(self._devices, "activeId", "") or (watched() if callable(watched) else "") or ""
+        active = getattr(self._devices, "activeId", "") or ""
+        if self._flown and active != self._flown:
+            self._hold_after_flight(self._flown)
+        self._flown = active
+        camera = active or (watched() if callable(watched) else "") or ""
         host = self._connections.control_host(camera) if camera else ""
         if camera != self._camera:
             self._camera = camera
@@ -582,6 +606,28 @@ class CameraPip(QObject):
         if query:
             optimistic = {k: (bool(v) if k == "enabled" else v) for k, v in query.items()}
             self._send(query, optimistic, fail_text="")
+
+    def _flying(self, camera) -> bool:
+        return bool(camera) and camera == (getattr(self._devices, "activeId", "") or "")
+
+    def _hold_after_flight(self, camera):
+        """«Вийти»: the flown camera stops its USB picture at once (hold=1), whatever is looked at next. A firmware
+        without ``hold`` answers 400: nothing changes there."""
+        host = self._connections.control_host(camera)
+        if not host or not self._agent.runs_ours_at(host):
+            return
+        if camera == self._camera and self._state is not None and "hold" not in self._state:
+            return  # a firmware without it (Uhiles ≤ 2.1.31)
+        self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?hold=1"), "")
+
+    def _follow_hold(self, camera):
+        """The USB picture only while this camera flies (hold=0), held otherwise (hold=1)."""
+        state = self._state or {}
+        if "hold" not in state or not (state.get("usb") or {}).get("present"):
+            return  # a firmware without it, or nothing plugged in
+        hold = not self._flying(camera)
+        if bool(state.get("hold")) != hold:
+            self._send({"hold": 1 if hold else 0}, {"hold": hold}, fail_text="")
 
     def _follow_stream(self, camera):
         """Ask for the thermal camera's own stream whenever this station can show it; back to the composed picture
@@ -677,6 +723,9 @@ class CameraPip(QObject):
                 self._give_back(camera)
                 if self._busy:
                     return
+            self._follow_hold(camera)  # first: the picture back before its stream is asked for
+            if self._busy:
+                return
             self._follow_stream(camera)
             if self._busy:
                 return

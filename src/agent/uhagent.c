@@ -64,7 +64,7 @@
  *                             uhguard counts the station as there while it comes; empty = not written)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
- *   heat=900,1000             (the chip's temperatures, 0.1 °C, from which the video is eased: see «heat» below)
+ *   heat=870,1000             (the chip's temperatures, 0.1 °C, from which the video is eased: see «heat» below)
  *   fec=0                     (spares in %, until the station asks otherwise)
  *   encoder=127.0.0.1:80      (the encoder's local HTTP API for type 3; empty = none)
  *   zone=127.0.0.1:5771       (Uhiles' uh_zone fast path for type 6; default: the encoder's host, port 5771; empty
@@ -148,8 +148,9 @@ static char tape_path[96] = "/tmp/uhtape";
  * a level is left only HEAT_BACK_DC under its threshold (no flapping). Never under the pilot's lowest limit, never
  * higher than what was asked. The camera keeps sending; the station shows the level on the OSD (uh_heat). The
  * thresholds can be changed without a new agent: heat=<warm>,<hot> in the config (0.1 °C). The station's own colours
- * (camera_temp.py: amber from 80 °C, red from 90 °C) say the same: from 90 °C the camera eases off. */
-#define HEAT_WARM_DC 900
+ * (camera_temp.py: amber from 80 °C, red from 90 °C; EASE_C 87 °C = HEAT_WARM_DC). Owner 2026-12-16 («Автоперевірка
+ * 2.1.31»): level 1 from 87 °C, not 90 °C (E3822A ran 87–88 °C with peaks at 90), back under 82 °C. */
+#define HEAT_WARM_DC 870
 #define HEAT_HOT_DC 1000
 #define HEAT_BACK_DC 50
 #define HEAT_WARM_PCT 75

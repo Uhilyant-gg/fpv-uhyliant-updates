@@ -110,8 +110,17 @@ Item {
  property var layoutIssues: []
  property var tileWidths: ({})
  readonly property real safeMarginX: Math.min(root.width * 0.04, 24 * scaleFactor)
- // The bottom of the station's banners above the OSD (Main.qml topNotes): the landing card stays under them.
+ // The bottom of the station's banners (Main.qml topNotes, under the compass) or of the compass: the landing card stays
+ // under them; the top corners' tiles too, but only when a banner is wider than the room between them.
  property real topInset: 0
+ // The widest banner shown now (Main.qml topNotes.widest).
+ property real bannerWidth: 0
+ // Owner 2026-12-16 («Автоперевірка 2.1.31»: «Камера гаряча» covered the compass and the wind): the banners go under
+ // the compass strip when it is at the top. 0 = no compass at the top.
+ readonly property real compassBottom: compass.visible && compass.y + compass.height / 2 < root.height / 2 ? compass.y + compass.height : 0
+ // The top corners' tiles stay where they are while the banners fit between them (or the compass, and the banners
+ // under it, are already under them).
+ readonly property bool cornersClear: compass.underCorners || bannerWidth <= compass.roomBetween
  readonly property real safeMarginY: Math.min(root.height * 0.04, 24 * scaleFactor)
  signal positionChanged(string name, real x, real y)
 
@@ -1025,7 +1034,8 @@ Item {
   width: Math.min(root.width * 0.6, 440 * k, underCorners ? root.width - 2 * root.safeMarginX : roomBetween)
   height: 72 * k
   x: moving ? movingX : root.centeredLeft("compass", width, 50)
-  y: moving ? movingY : root.centeredTop("compass", height, root.height > 0 ? (Math.max(root.safeMarginY, root.topInset, underCorners ? cornersBottom + 4 * k : 0) + height / 2) * 100 / root.height : 6)
+  // Never pushed down by the station's banners: they go under it (owner 2026-12-16, «Автоперевірка 2.1.31»).
+  y: moving ? movingY : root.centeredTop("compass", height, root.height > 0 ? (Math.max(root.safeMarginY, underCorners ? cornersBottom + 4 * k : 0) + height / 2) * 100 / root.height : 6)
   property bool moving: false
   property real movingX: 0
   property real movingY: 0
