@@ -228,6 +228,13 @@ def test_the_three_steps_say_what_is_done_and_what_to_do():
     silent = radio_steps("", {"stage": "silent", "port": "COM19"}, agent)
     assert [s["state"] for s in silent] == ["ok", "bad", "wait"] and silent[0]["value"] == "COM19"
     assert silent[1]["text"].startswith("На пульті") and "LUA" in silent[1]["text"]
+    # Bench 2.1.32: a busy port says what holds it, not only «закрийте її».
+    busy = radio_steps("", {"stage": "busy", "port": "COM19", "users": ["EdgeTX Companion"]}, agent)
+    assert busy[1]["text"] == "Порт тримає EdgeTX Companion — закрийте її, станція підхопить пульт сама"
+    unknown = radio_steps("", {"stage": "busy", "port": "COM19", "users": []}, agent)[1]["text"]
+    assert unknown.startswith("Порт тримає інша програма (EdgeTX Companion, Betaflight Configurator")
+    assert radio_steps("", {"stage": "error", "port": "COM19"}, agent)[1]["text"].startswith("Порт не вдалося відкрити")
+    assert radio_steps("", {"stage": "foreign", "port": "COM19"}, agent)[1]["text"].startswith("На порту інші дані")
     ok = radio_steps("script", {"stage": "ok", "port": "COM19"}, agent)
     assert [s["state"] for s in ok] == ["ok", "ok", "ok"] and ok[2]["value"] == "12 мс"
     lost = radio_steps("script", {"stage": "ok", "port": "COM19"}, dict(agent, link={"on": False}))
