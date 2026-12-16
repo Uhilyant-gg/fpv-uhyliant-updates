@@ -745,7 +745,8 @@ _d._v['position'] = {'lat': 48.5, 'lon': 35.0, 'alt': 120.0, 'sigmaM': 0.33, 'so
 _d._v['positionState'] = {'word': 'є · від Starlink', 'level': 'ok', 'source': 'супутники Starlink'}
 _d._v['dishHeading'] = 330.0; _d._v['droneHeading'] = 299.0
 _d.changed.emit(); app.processEvents()
-assert sl.property('posState')['word'] == 'є · від Starlink'
+_pos = sl.property('posState')  # a QJSValue or already a dict, by the PySide version
+assert getattr(_pos, 'toVariant', lambda: _pos)()['word'] == 'є · від Starlink'
 _rows = {r['k']: r['v'] for r in sl.property('positionRows').toVariant()}
 assert _rows['Джерело'] == 'супутники Starlink' and _rows['Точність'] == '±0,3 м', _rows
 assert _rows['Супутники GPS'] == '5 · GPS вимкнено («Ігнорувати GPS»)', _rows
