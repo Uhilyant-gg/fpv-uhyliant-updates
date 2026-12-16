@@ -7,6 +7,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   StreamCameras on top (Камера 1 / Камера 2 · USB; a camera not connected keeps the choice: videoPresets.chooseCamera,
   secondPresets.chooseCamera). The setup mode (flight screen without a drone) opens only from OSD → «Розставити».
   NOT verified on a camera.
+- «Запис відео» and «Трансляція» pages (owner 2026-12-16, «під новий загальний стиль»): verdict card on top,
+  SettingCard groups with SettingRow segmented controls, long texts under ⓘ; «Камера 2 · USB» instead of «USB-відео»;
+  format and folder folded under «Додатково».
 
 - Home card messages (owner 2026-12-16): only what that camera's ⚙ configures or diagnoses (ID line, «Летить: …», preparation/update, UDP firewall; list held by `test_navigation_ui_policy`). No flight controller, radio, Starlink, internet or server states: flight screen and their own windows.
 - Home cards (2026-12-16, owner on 2.1.31): `ConnectionsRuntime.presence` = online / checking (≤8 s after start: grey pulsing dot, not folded) / offline; only a real answer (SSH/agent or video) counts, not a port proven open. «Готую камеру…» shows only after the camera answered (`blockFor` «waiting» = no text, flight still waits). Not run in the real app window.

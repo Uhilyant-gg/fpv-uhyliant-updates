@@ -26,7 +26,7 @@ def test_broadcast_is_its_own_tab_in_the_station_settings():
 def test_three_choices_of_what_goes_on_air():
     for value, label in (("clean", "Чисте відео"), ("osd", "Відео з OSD"), ("screen", "Усе як на екрані")):
         assert '{value: "%s", text: "%s"' % (value, label) in PANEL
-    assert 'broadcastRuntime.setOption("content", modelData.value)' in PANEL
+    assert 'broadcastRuntime.setOption("content", value)' in PANEL
     assert "всі вікна додаткових потоків" in PANEL
 
 
@@ -77,3 +77,16 @@ def test_the_interface_uses_only_what_the_real_runtime_has():
     exposed = set(__import__("json").loads(out.stdout.strip().splitlines()[-1]))
     missing = sorted(used - exposed)
     assert not missing, f"QML uses broadcastRuntime members that do not exist: {missing}"
+
+
+def test_state_on_top_and_every_option_keeps_its_control():
+    """Owner 2026-12-16: the concept style — a verdict card, grouped rows, «Камера 2 · USB»."""
+    from broadcast_runtime import OPTIONS
+
+    for title in ("Адресу не задано", "Готово до трансляції", "Йде трансляція"):
+        assert title in PANEL, title
+    for key in OPTIONS:
+        control = "broadcastContent" if key == "content" else "broadcastOption-" + key
+        assert control in PANEL, key
+        assert 'setOption("%s",' % key in PANEL, key
+    assert '"Камера 2 · USB"' in PANEL and "USB-відео" not in PANEL
