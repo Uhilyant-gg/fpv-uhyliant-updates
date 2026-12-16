@@ -326,10 +326,13 @@ def test_every_command_asks_first_and_the_dangerous_ones_come_last():
     router = FakeDevice({1004: (3004, msg(1, b"\x12\x02v3"))})
     rt = runtime(ground=FakeDevice({1004: (2004, dish_status("pc-dish"))}), router=router, drone_dish=drone)
     c = rt.control
-    for key in ("reboot", "rf", "gps", "skyMap", "deferral", "snow", "speed", "ping", "routerReboot"):
+    for key in ("reboot", "rf", "gps", "skyMap", "deferral", "snow", "speed", "routerReboot"):
         q = c.question(key, True if key in ("rf", "gps", "deferral") else ("on" if key == "snow" else None))
         assert q.get("title") and q.get("text") and q.get("button"), key
     assert c.question("speed")["risky"] is False and "30 с" in c.question("speed")["text"]
+    # Owner 2026-12-17: the speed test asks only in the air; the ping never asks.
+    assert c.question("speed")["airOnly"] is True
+    assert c.question("ping") == {}
     order = [a["key"] for a in c.actions]
     danger = [k for k in order if k in ("reboot", "routerReboot", "rf", "gps")]
     assert (

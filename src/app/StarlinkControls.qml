@@ -43,7 +43,8 @@ Rectangle {
 
  function ask(key, value) {
   var q = ctl.question(key, value)
-  if (!q || !q.title) { ctl.run(key, value); return }
+  // No question, or one asked only in the air («Тест швидкості», owner 2026-12-17) while the drone is on the ground.
+  if (!q || !q.title || (q.airOnly === true && !root.mayBeArmed)) { ctl.run(key, value); return }
   confirm.q = q; confirm.key = key; confirm.value = value
   confirm.open()
  }
@@ -233,7 +234,7 @@ Rectangle {
    spacing: 14
    Text {
     objectName: "starlinkConfirmArmed"
-    visible: root.mayBeArmed && confirm.q.risky === true
+    visible: root.mayBeArmed && (confirm.q.risky === true || confirm.q.airOnly === true)
     text: root.armedKnown ? "ДРОН У ПОВІТРІ!" : "Дрон може бути в повітрі!"
     color: theme.bad; font.pixelSize: 22; font.bold: true
    }
