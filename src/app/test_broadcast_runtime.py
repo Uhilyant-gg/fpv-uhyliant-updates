@@ -488,3 +488,29 @@ def test_the_usb_cameras_window_on_air_only_when_chosen():
     assert br.BroadcastRuntime._choose_mode({'content': 'clean', 'second': '0'}) == 'clean'
     # «основне + тепловізор» with clean video: its window composed over the main video
     assert br.BroadcastRuntime._choose_mode({'content': 'clean', 'second': '1'}) == 'composed'
+
+
+def test_the_cameras_sound_on_air_is_a_choice_on_by_default_and_changes_live():
+    """Owner 2026-12-16: «Передавати звук». Off: the camera's sound never reaches the encoder (its track carries
+    silence, RTMP servers expect one); it may change while on air."""
+    import broadcast_runtime as br
+
+    assert br.DEFAULTS['sound'] == '1'
+    runtime, made, _, _ = make()
+    assert runtime.options['sound'] == '1'
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    transport = made[0][1]
+    heard = []
+    transport.push_audio = heard.append
+    runtime.pushAudio(b'\x01\x02' * 960, 0.0)
+    assert len(heard) == 1
+    assert runtime.setOption('sound', '0'), 'live, unlike the other settings'
+    assert not runtime.setOption('quality', 'high')
+    runtime.pushAudio(b'\x01\x02' * 960, 0.0)
+    assert len(heard) == 1, 'off: nothing of the camera\'s sound on air'
+    assert runtime.setOption('sound', '1')
+    runtime.pushAudio(b'\x01\x02' * 960, 0.0)
+    assert len(heard) == 2
+    runtime.stop()

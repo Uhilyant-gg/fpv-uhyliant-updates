@@ -424,6 +424,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         'osd': '1',
         'overlays': '1',
         'second': '0',  # owner decision C: the USB camera's own file only when chosen
+        'sound': '1',  # the camera's sound in the file (owner 2026-12-16): on unless turned off
     }
     assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
     assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
@@ -443,6 +444,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
                 'osd': '1',
                 'overlays': '1',
                 'second': '0',
+                'sound': '1',
             }
         ]
         assert str(FakePipeline.instances[-1].path).endswith('.mkv')
@@ -489,3 +491,35 @@ def test_composed_recording_takes_the_flight_screen_pictures_not_the_raw_stream(
     runtime.clock.value += 0.1
     runtime.pushImage(image)
     assert len(pipeline.frames) == 1, 'the composed picture is recorded'
+
+
+def test_without_sound_the_recording_gets_no_sound_and_a_change_counts_from_the_next_file(make, tmp_path):
+    """Owner 2026-12-16: «галочки записувати звук чи ні». Off: not a sample of sound goes to the encoder (the real Qt
+    recorder then writes no sound track: test_dvr_recording_qt)."""
+    sent = []
+    FakePipeline.send_audio = lambda self, pcm, start_us: sent.append((self, len(pcm))) or True
+    try:
+        runtime = make()
+        sink = FakeSink()
+        runtime.setVideoSink(sink)
+        runtime.setVideoAvailable(True)
+        assert runtime.setOption('sound', '0')
+        assert make().options['sound'] == '0', 'kept'
+        assert runtime.start()
+        for _ in range(20):
+            sink.videoFrameChanged.emit(FakeFrame())
+            runtime.clock.value += 0.05
+            runtime.pushAudio(bytes(1920), 0.0)
+        assert sent == [], 'no sound and no silence: no sound track'
+        assert not runtime.setOption('sound', '1'), 'not while recording: the next file'
+        runtime.stop()
+        FakePipeline.instances[-1].finish()
+        assert runtime.setOption('sound', '1')
+        assert runtime.start()
+        for _ in range(20):
+            sink.videoFrameChanged.emit(FakeFrame())
+            runtime.clock.value += 0.05
+            runtime.pushAudio(bytes(1920), 0.0)
+        assert sent and all(pipeline is FakePipeline.instances[-1] for pipeline, _ in sent)
+    finally:
+        del FakePipeline.send_audio
