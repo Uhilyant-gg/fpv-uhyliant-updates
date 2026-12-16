@@ -25,10 +25,14 @@ CenterPopup {
                         detail: controllerActions.via === "script" ? "Усі канали (скрипт)" : (controllerRuntime.controllerName ? controllerRuntime.controllerName : "Не підключено")
                     },
                     {
-                        key: "screen",
-                        label: "Польотний екран",
-                        icon: "layout-grid",
-                        detail: "OSD, пресети, пороги"
+                        key: "osd",
+                        label: "OSD",
+                        detail: "Елементи, шрифт, пороги"
+                    },
+                    {
+                        key: "streams",
+                        label: "Відеопотоки",
+                        detail: "Пресети камер 1 і 2"
                     },
                     {
                         key: "recording",
@@ -52,7 +56,8 @@ CenterPopup {
                 ]
                 pages: ({
                         controller: controllerPage,
-                        screen: screenPage,
+                        osd: osdPage,
+                        streams: streamsPage,
                         recording: recordingSettingsPage,
                         broadcast: broadcastPage,
                         station: stationPage
@@ -69,28 +74,23 @@ CenterPopup {
                     }
                 }
                 Component {
-                    id: screenPage
-                    Item {
-                        Theme { id: pageTheme }
-                        Column {
-                            width: parent.width
-                            spacing: 12
-                            Text {
-                                width: parent.width
-                                wrapMode: Text.WordWrap
-                                text: "Відкриває польотний екран без дрона: тут розставляються OSD, пресети, пороги попереджень і кнопки."
-                                color: pageTheme.winText2
-                                font.family: pageTheme.font
-                                font.pixelSize: 14
-                            }
-                            WindowButton {
-                                objectName: "openFlightScreenSettings"
-                                text: "Відкрити без дрона"
-                                primary: true
-                                onClicked: w.openFlightScreenSettings()
-                            }
+                    id: osdPage
+                    OsdSettingsPanel {
+                        // The preview: the main video's live picture under the real OSD (as in OsdSettingsPopup).
+                        videoSource: videoOut
+                        videoPlaying: !w.setupMode && w.vd.state === "playing"
+                        previewVideo: w.vd
+                        previewIpLink: flightOsd.ipLink
+                        previewIpControl: flightOsd.ipControl
+                        onArrangeOnScreen: {
+                            stationSettingsPopup.close();
+                            w.arrangeOsdOnScreen();
                         }
                     }
+                }
+                Component {
+                    id: streamsPage
+                    VideoPresetsPanel {}
                 }
                 Component {
                     id: recordingSettingsPage

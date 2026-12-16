@@ -410,6 +410,19 @@ class CameraPip(QObject):
             held = preset if self.ladder else older_preset(preset)
             self._send({"preset": held}, {"preset": held})
 
+    @Slot(str, str)
+    def choosePreset(self, camera, preset):
+        """The choice for a camera's USB stream, connected or not: given to the camera when it is heard."""
+        if not camera or preset not in PRESETS + LADDER:
+            return
+        if camera == self._camera and self.hasPreset:
+            self.setPreset(preset)
+            return
+        self._saved[camera] = {**self._saved.get(camera, {}), "preset": preset}
+        self._synced.discard(camera)
+        self._store()
+        self.changed.emit()
+
     @Slot(str)
     def setDevice(self, dev):
         """Several devices plugged in: this one is used (one at a time)."""

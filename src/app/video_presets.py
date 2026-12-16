@@ -989,6 +989,36 @@ class VideoPresetsRuntime(QObject):
             return self._chosen(NUMBER_AUTO, "Авто: камера сама регулює бітрейт і кадри в межах, які ви задали")
         return self.apply(key)
 
+    # --- «Налаштування станції» → «Відеопотоки»: a camera's preset, connected or not ----
+    @Slot(str, result=str)
+    def choiceOf(self, device_id):
+        """The preset kept for a camera: «1» = «Авто», "" = as in the camera (or values set by hand)."""
+        camera = self._camera(device_id) if device_id else {}
+        if camera.get("auto"):
+            return AUTO_KEY
+        return "" if camera.get("own") else str(camera.get("active") or "")
+
+    @Slot(str, str, result=bool)
+    def chooseCamera(self, device_id, key):
+        """The connected camera takes it now; another one gets it when it is connected (``_push``)."""
+        if not device_id:
+            return False
+        if device_id == self._device_id():
+            return self.choose(key)
+        preset = None if key == AUTO_KEY else self._preset(key)
+        if key != AUTO_KEY and preset is None:
+            self._say(MESSAGES["empty"], False)
+            return False
+        camera = dict(self._camera(device_id))
+        camera.pop("own", None)
+        camera["auto"] = preset is None
+        if preset is not None:
+            camera.update({"active": key, "bitrateKbps": preset["bitrateKbps"]})
+        self._data[device_id] = camera
+        self._store.save(self._data)
+        self._say("Камера візьме пресет, щойно під’єднається", True)
+        return True
+
     @Slot(str, result=bool)
     def apply(self, key):
         preset = self._preset(key)

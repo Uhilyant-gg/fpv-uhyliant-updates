@@ -58,7 +58,7 @@ Item {
  readonly property var menuItems: [
   {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія версій", icon: "sparkles", action: "whatsnew", section: "main", badge: root.notesUnread},
   {label: "Польотні логи", detail: "Польоти, відео, звіти", icon: "list", action: "flights", section: "main"},
-  {label: "Налаштування станції", detail: "Пульт, запис, трансляція, перенесення", icon: "settings", action: "station", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, OSD, відео, запис, трансляція", icon: "settings", action: "station", section: "main"},
   {label: "Інструкції", detail: "Крок за кроком", icon: "book", action: "instructions", section: "main"},
   {label: "Гарячі клавіші", detail: "Усі клавіші (F1)", icon: "keyboard", action: "hotkeys", section: "main"},
  ]

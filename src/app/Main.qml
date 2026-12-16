@@ -1846,16 +1846,13 @@ ApplicationWindow {
     }
     // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
     // flight log, the backup in the account; the rest in the station settings.
-    // The flight screen without a drone (OSD, presets, warning thresholds): from «Налаштування станції».
-    function openFlightScreenSettings() {
-        stationSettingsPopup.close();
-        setupScreen.start();
+    // «Розставити на екрані» from the OSD settings: without a drone the flight screen opens for it.
+    function arrangeOsdOnScreen() {
+        if (!w.connected && !w.setupMode)
+            setupScreen.start();
+        w.startOsdMove();
     }
     function openStationSettings(key) {
-        if (key === "osd") {
-            openOsdSettings();
-            return;
-        }
         if (key === "backup") {
             openHub(stationSettingsPopup, stationSettingsPopup.content, "station");
             return;

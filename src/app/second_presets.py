@@ -216,6 +216,22 @@ class SecondPresets(QObject):
             "paused": bool(stream.get("paused")),
         }
 
+    @Slot(str, result=str)
+    def choiceOf(self, camera):
+        """A camera's row key, connected or not (never chosen = «Авто»)."""
+        saved = str(self._pip.saved(camera).get("preset") or "")
+        if camera and camera == getattr(self._pip, "_camera", ""):
+            return self._key()
+        return key_of(saved)
+
+    @Slot(str, str, result=bool)
+    def chooseCamera(self, camera, key):
+        """«Налаштування станції» → «Відеопотоки»: kept for the camera, sent when it is heard."""
+        if not camera or (key != AUTO_KEY and key not in STEPS):
+            return False
+        self._pip.choosePreset(camera, preset_of(key))
+        return True
+
     @Slot(str, result=bool)
     def choose(self, key):
         """Its row's menu: «1» = «Авто», «2»…«8» the ladder's steps."""

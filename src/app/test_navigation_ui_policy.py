@@ -207,10 +207,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('dvrRuntime.setFolder', video, 'owner, 2026-12-03: set in «Налаштування станції»')
         self.assertIn('dvrRuntime.setFolder', settings)
 
-    def test_flight_screen_settings_open_the_setup_mode(self):
-        self.assertIn('functionopenFlightScreenSettings(){stationSettingsPopup.close();setupScreen.start()', self.main)
+    def test_station_settings_have_osd_and_streams_instead_of_the_flight_screen(self):
         popup = (Path(__file__).parent / 'StationSettingsPopup.qml').read_text(encoding='utf-8')
-        self.assertIn('onClicked: w.openFlightScreenSettings()', popup)
+        self.assertNotIn('Польотний екран', popup, 'owner, 2026-12-16')
+        self.assertNotIn('openFlightScreenSettings', popup + self.main)
+        order = ['"controller"', '"osd"', '"streams"', '"recording"', '"broadcast"', '"station"']
+        at = [popup.index('key: ' + key) for key in order]
+        self.assertEqual(at, sorted(at))
+        self.assertIn('OsdSettingsPanel {', popup)
+        self.assertIn('VideoPresetsPanel {}', popup)
+        self.assertIn('setupScreen.start();w.startOsdMove()', self.main, 'arranging without a drone')
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
         for gone in (
             'НАЛАШТУВАННЯ ЕКРАНА',
@@ -255,17 +261,24 @@ class NavigationUiPolicyTests(unittest.TestCase):
             compact(self.main).split(compact('title:"Налаштування станції"'), 1)[1].split('onCloseRequested', 1)[0]
         )
         self.assertNotIn('{key:"presets"', self.main, 'owner, 2026-12-03: warnings live in the OSD preset')
-        for tab in ('{key:"controller"', '{key:"recording"', '{key:"broadcast"', '{key:"station"'):
+        for tab in (
+            '{key:"controller"',
+            '{key:"osd"',
+            '{key:"streams"',
+            '{key:"recording"',
+            '{key:"broadcast"',
+            '{key:"station"',
+        ):
             self.assertIn(tab, settings)
         self.assertIn(
             'label:"Пульт",detail:controllerActions.via==="script"?"Усі канали (скрипт)":'
             '(controllerRuntime.controllerName?controllerRuntime.controllerName:"Не підключено")',
             settings,
         )
-        for moved in ('{key:"zerotier"', '{key:"osd"', '{key:"appearance"', '{key:"backup"'):
+        for moved in ('{key:"zerotier"', '{key:"screen"', '{key:"appearance"', '{key:"backup"'):
             self.assertNotIn(moved, settings)
         self.assertIn('{key:"video",label:"Відео"', self.main, 'the records live in the flight log')
-        self.assertIn('if(key==="osd"){openOsdSettings();return}', self.main)
+        self.assertNotIn('if(key==="osd"){openOsdSettings();return}', self.main, 'it is a page of the hub now')
 
     def test_the_wheel_does_not_zoom_over_the_setup_photo(self):
         self.assertIn('VideoZoom { id: mainZoom; objectName: "mainVideoZoom"; enabled: !w.setupMode', self.main)

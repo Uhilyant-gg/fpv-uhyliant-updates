@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «НАЛАШТУВАННЯ СТАНЦІЇ» (owner 2026-12-16): «Польотний екран» removed; Пульт · OSD · Відеопотоки · Запис відео ·
+  Трансляція · Перенесення даних. «OSD» = OsdSettingsPanel in the hub; «Відеопотоки» = VideoPresetsPanel (inHub) with
+  StreamCameras on top (Камера 1 / Камера 2 · USB; a camera not connected keeps the choice: videoPresets.chooseCamera,
+  secondPresets.chooseCamera). The setup mode (flight screen without a drone) opens only from OSD → «Розставити».
+  NOT verified on a camera.
+
 - Home cards (2026-12-16, owner on 2.1.31): `ConnectionsRuntime.presence` = online / checking (≤8 s after start: grey pulsing dot, not folded) / offline; only a real answer (SSH/agent or video) counts, not a port proven open. «Готую камеру…» shows only after the camera answered (`blockFor` «waiting» = no text, flight still waits). Not run in the real app window.
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,

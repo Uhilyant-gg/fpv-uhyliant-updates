@@ -146,24 +146,68 @@ def single_shot(delay, callback):
         assert one(window, 'menuBadge-whatsnew').property('visible'), 'a release not opened yet'
         home.setProperty('menuOpen', False)
         app.processEvents()
-        # The flight screen without a drone (OSD, presets, thresholds) is still reached: «Налаштування станції».
+        # Owner 2026-12-16: no «Польотний екран» in «Налаштування станції»; «OSD» and «Відеопотоки» in its place.
         from PySide6.QtCore import Q_ARG, QMetaObject
         setup = QQmlEngine.contextForObject(fly).contextProperty('setupScreen')
-        QMetaObject.invokeMethod(window, 'openStationSettings', Q_ARG('QVariant', 'screen'))
-        for _ in range(20):
-            app.processEvents()
-        window.grabWindow()
-        button = window.findChild(QObject, 'openFlightScreenSettings') or one(window, 'openFlightScreenSettings')
-        shot = os.environ.get('UH_SCREENSHOT_TAB')
-        if shot:
-            window.grabWindow().save(shot)
-        button.clicked.emit()
-        for _ in range(20):
-            app.processEvents()
+        def settle():
+            for _ in range(30):
+                app.processEvents(); time.sleep(0.01)
+            window.grabWindow()
+        def everything(name):
+            # The popups live in the window's overlay; a child Python cannot wrap comes as None.
+            found, rest = [], [window.contentItem().parentItem() or window.contentItem()]
+            while rest:
+                item = rest.pop(0)
+                if item.objectName() == name:
+                    found.append(item)
+                rest[:0] = [child for child in item.childItems() if child is not None]
+            return found
+        def open_settings(key, shot_name):
+            QMetaObject.invokeMethod(window, 'openStationSettings', Q_ARG('QVariant', key))
+            settle()
+            shot = os.environ.get(shot_name)
+            if shot:
+                window.grabWindow().save(shot)
+        hub = window.findChild(QObject, 'stationSettingsPopup')
+        if os.environ.get('UH_SCREENSHOT_STREAMS'):
+            window.showNormal(); window.resize(1360, 900)
+            settle()
+        open_settings('streams', 'UH_SCREENSHOT_STREAMS')
+        tabs = everything('tabbedHub')[0].property('tabs')
+        tabs = tabs.toVariant() if hasattr(tabs, 'toVariant') else tabs
+        assert [t['key'] for t in tabs] == ['controller', 'osd', 'streams', 'recording', 'broadcast', 'station']
+        assert [t['label'] for t in tabs][1:3] == ['OSD', 'Відеопотоки']
+        assert not everything('hubTab-screen') and not window.findChild(QObject, 'openFlightScreenSettings')
+        assert everything('videoPresetsAutoCard') and len(everything('videoPresetEdit')) == 9
+        assert not everything('closeVideoPresets')[0].property('visible'), 'the hub has the one ×'
+        # A camera that is not connected: each stream's preset is kept for it.
+        video = QQmlEngine.contextForObject(fly).contextProperty('videoPresets')
+        second = QQmlEngine.contextForObject(fly).contextProperty('secondPresets')
+        assert video.choiceOf('c1') == '' and second.choiceOf('c1') == '1'
+        everything('streamPreset1_4')[0].clicked.emit()
+        everything('streamPreset2_3')[0].clicked.emit()
+        settle()
+        assert video.choiceOf('c1') == '4' and everything('streamPreset1_4')[0].property('chosen')
+        assert second.choiceOf('c1') == '3' and everything('streamPreset2_3')[0].property('chosen')
+        everything('streamPreset1_1')[0].clicked.emit()
+        settle()
+        assert video.choiceOf('c1') == '1'
+        # Every limit of «Авто» (the bitrate and ping thresholds, the reaction, the loss protection) is here.
+        everything('videoPresetsAutoTitle')[0].clicked.emit()
+        settle()
+        for name in ('autoMaxKbps', 'autoMinKbps', 'autoMaxDelay', 'autoReaction_fast', 'autoFec_auto'):
+            assert everything(name), name
+        # «OSD»: the OSD settings themselves, with their warnings; «Розставити» opens the flight screen for it.
+        open_settings('osd', 'UH_SCREENSHOT_OSD')
+        assert everything('osdPreview') and everything('osdVerdict')
+        assert not everything('osdClose')[0].property('visible'), 'the hub has the one ×'
+        QMetaObject.invokeMethod(window, 'arrangeOsdOnScreen')
+        hub.close()
+        settle()
         assert setup.property('active') is True, 'the flight screen without a drone'
+        QMetaObject.invokeMethod(window, 'finishOsdMove', Q_ARG('QVariant', True))
         setup.stop()
-        for _ in range(20):
-            app.processEvents()
+        settle()
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
         fly.clicked.emit()
         app.processEvents()
