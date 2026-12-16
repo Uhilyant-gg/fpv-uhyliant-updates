@@ -391,7 +391,7 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    notes = (here / "TopNotes.qml").read_text(encoding="utf-8")
+    notes = (here / "FlightMessages.qml").read_text(encoding="utf-8")
     assert 'sequence: "Shift+U"' in main and "onActivated: w.swapThermal()" in main
     assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
     assert "readonly property Item bigWindow:" in main and "cameraZone.setOnSecond(bigWindow !== null)" in main

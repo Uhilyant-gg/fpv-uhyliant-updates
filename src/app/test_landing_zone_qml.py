@@ -171,18 +171,15 @@ def test_landing_zone_card_qml():
     assert "ok" in result.stdout
 
 
-def test_top_centre_notes_share_one_column():
-    """Banners and notes at the top centre are stacked in one column, the OSD's landing card goes under it."""
+def test_no_banner_over_the_video():
+    """Owner 2026-12-16 («ці вікна попередження потрібно прибрати з відео»): nothing is drawn over the video; what the
+    banners said is in the flight bar's message line (FlightMessages.qml → MessageLine.qml)."""
     main = main_qml_text()
-    column = Path(__file__).with_name("TopNotes.qml").read_text(encoding="utf-8")  # the column, in its own file
-    assert column.index('objectName: "topNotes"') < column.index('objectName: "starlinkSafetyBanner"')
-    order = [
-        column.index(f'objectName: "{n}"')
-        for n in ("starlinkSafetyBanner", "flightAlertBanner", "linkBanner", "videoHeldMark")
-    ]
-    assert order == sorted(order), "safety ban, flight alert, link, then the small notes"
-    assert "w.displayFallbackNotice" in column
-    assert "anchors.topMargin: flightAlerts.active" not in main, "no banner places itself by hand any more"
-    assert "topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : compassBottom" in main
-    # Owner 2026-12-16: the column starts under the OSD's compass strip, never over the compass or the wind.
-    assert "anchors.topMargin: Math.max(16, flightOsd.visible && flightOsd.compassBottom > 0" in main
+    here = Path(__file__).resolve().parent
+    assert not (here / "TopNotes.qml").exists() and "TopNotes {" not in main
+    messages = (here / "FlightMessages.qml").read_text(encoding="utf-8")
+    assert "visible: false" in messages and "Rectangle" not in messages, "a list, nothing drawn"
+    for key in ("starlinkBan", "flightAlert", "link", "linkWarn", "linkBack", "held", "capture", "display"):
+        assert 'key: "%s"' % key in messages, key
+    assert "messages: flightMessages.items" in main
+    assert "topInset: compassBottom" in main and "bannerWidth:" not in main

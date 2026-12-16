@@ -184,3 +184,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   remembered (extra_windows.json per camera; targetLook.zoomW/H/Locked). Data windows are never resizable; no
   double-click reset. Moving is as before (the zoom window still goes to a corner).
 
+- Flight bar, 2026-12-16 (owner): the three state tiles are one size (184×44, narrow 128×44; «(+N)» never cut, the whole
+  value at the end of the hint, #711). No banners over the video any more: TopNotes.qml is gone; FlightMessages.qml lists
+  what they said (Starlink take-off ban, flight alert incl. «Камера гаряча», link lost/worse/back, held frame, capture hint,
+  display gone) and MessageLine.qml in the bar (between the delay graph and «Зв’язок») shows the most serious one with
+  «+N»; a click lists all with times. A red message shows the bar even in «Чистий екран». Events/black box unchanged.
+  The audio and stream-picture windows open beside their sidebar tile (#708).

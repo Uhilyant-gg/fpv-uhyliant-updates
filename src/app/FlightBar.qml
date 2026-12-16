@@ -13,6 +13,8 @@ Rectangle {
  signal openHardware()
  signal openConnection()
  signal openStarlink()
+ // A message's own button in the message line's list (MessageLine.qml): its key.
+ signal messageAction(string key)
  signal openBroadcastSettings()
  signal leaveFlight()
  signal hideRequested()
@@ -107,6 +109,10 @@ Rectangle {
  // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  // What is missing, said in words (nothing when everything works).
+ // The flight screen's messages from Main.qml (FlightMessages.qml): shown in the message line, never over the video.
+ property var messages: []
+ // The bar's own windows, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
+ readonly property var menus: [messageLine.listPopup]
  function sentence() {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
   if (typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active) return ""
@@ -450,19 +456,18 @@ Rectangle {
    lineWidth: root.compact ? 100 : 180
    TapHandler { onTapped: root.openConnection() }
   }
-  Text {
-   objectName: "flightBarSentence"
-   visible: text !== ""
-   text: root.sentence()
-   color: root.linkLost ? theme.bad : theme.warn
-   font.pixelSize: 14
-   font.bold: true
-   elide: Text.ElideRight
-   horizontalAlignment: Text.AlignHCenter
+  // The message line (owner 2026-12-16): what the banners over the video said, plus what is missing (sentence()),
+  // the most serious first. It takes the room left and gives it up first on a narrow bar.
+  MessageLine {
+   id: messageLine
    Layout.fillWidth: true
-   Layout.leftMargin: 10
+   Layout.minimumWidth: 0
+   Layout.leftMargin: 6
+   Layout.rightMargin: 6
+   Layout.alignment: Qt.AlignVCenter
+   onActionRequested: function (key) { root.messageAction(key) }
+   items: (root.sentence() !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: root.sentence(), detail: ""}] : []).concat(root.messages || [])
   }
-  Item { visible: root.sentence() === ""; Layout.fillWidth: true }
 
   // The states on the right, just left of REC (owner 2026-12-10/11: «обладнання, зв’язок і старлінк перемісти в
   // правий край панелі», «лівіше від кнопки запису»): Зв’язок, Starlink, Обладнання. «Пульт» is a line in «Обладнання».

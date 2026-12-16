@@ -63,7 +63,7 @@ MAIN_QML_FILES = (
     'Main.qml',
     'PrimaryVideoWindow.qml',
     'SecondaryVideoWindow.qml',
-    'TopNotes.qml',
+    'FlightMessages.qml',
     'FlightLogsPopup.qml',
     'QuitConfirm.qml',
     'LostConfirmDialog.qml',
