@@ -176,6 +176,7 @@ def make_shutdown(rt, log=None):
     steps = (
         ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
         ('recording', lambda: rt.dvr_runtime.shutdown()),
+        ('thermal recording', lambda: rt.camera_thermal.shutdown()),
         ('event history', lambda: rt.timeline.flush()),
         ('router ports', lambda: rt.station_reach.shutdown()),  # the router's ports the station opened are given back
         ('hub ports', lambda: rt.wireguard_hub.shutdown()),  # and the group hub's port too (UPnP / PCP / NAT-PMP)

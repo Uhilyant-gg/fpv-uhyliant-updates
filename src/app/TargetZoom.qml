@@ -98,7 +98,8 @@ Item {
  // The camera's thermal picture in this area's pixels (a corner of the video frame, its size a share of the frame);
  // null without one.
  function pipRect() {
-  if (!pip || pip.available !== true || pip.enabled !== true || !video || !area) return null
+  // Its own stream (camera_thermal): nothing composed; its window is one of the obstacles instead.
+  if (!pip || pip.available !== true || pip.enabled !== true || pip.streamOn === true || !video || !area) return null
   var f = frame
   var share = Math.max(0.1, Math.min(0.6, Number(pip.size || 30) / 100))
   var w = f.width * share, h = f.height * share

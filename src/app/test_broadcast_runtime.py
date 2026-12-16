@@ -479,3 +479,12 @@ def test_a_cancelled_attempt_is_never_taken_for_a_newer_one():
     assert slow.stopped, 'the cancelled attempt closes its own transport'
     runtime._tick()
     assert runtime._transport is fresh
+
+
+def test_the_usb_cameras_window_on_air_only_when_chosen():
+    import broadcast_runtime as br
+
+    assert br.DEFAULTS['second'] == '0'
+    assert br.BroadcastRuntime._choose_mode({'content': 'clean', 'second': '0'}) == 'clean'
+    # «основне + тепловізор» with clean video: its window composed over the main video
+    assert br.BroadcastRuntime._choose_mode({'content': 'clean', 'second': '1'}) == 'composed'

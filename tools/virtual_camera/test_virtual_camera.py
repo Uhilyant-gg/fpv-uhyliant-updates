@@ -1007,3 +1007,22 @@ def test_keys_on_request_sends_a_full_frame_only_when_asked():
     streamer.stop()
     keys_after = sum(1 for d in link.sent if video.is_key([d[12:]], "h265"))
     assert keys_before == 0 and keys_after == 1, (keys_before, keys_after)
+
+
+def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tmp_path):
+    from virtual_camera import waybeam
+
+    usb = {"kind": "yuyv"}
+    pip = waybeam.Pip(tmp_path / "uhpip.conf", lambda: usb["kind"])
+    assert pip.stream_step() == 0, "not asked: composed (an older station)"
+    assert pip.apply("stream=1&pdelta=1")[1]["stream"]["on"] is True
+    assert pip.stream_step() == 1 and pip.status()["active"] is False
+    assert pip.apply("pdelta=3")[0] == 200 and pip.stream_step() == 3
+    assert pip.apply("level=0")[1]["stream"]["paused"] is True and pip.stream_step() == 0, "paused for the link"
+    assert pip.apply("level=3&preset=min")[1]["preset"] == "min" and pip.stream_step() == 3
+    st = pip.status()
+    assert st["devices"][0]["kind"] == "grabber" and st["usb"]["id"] == "534d:2109"
+    assert "preset=min" in (tmp_path / "uhpip.conf").read_text(encoding="utf-8")
+    assert "stream" not in (tmp_path / "uhpip.conf").read_text(encoding="utf-8"), "never kept on the camera"
+    usb["kind"] = "mjpg"
+    assert pip.stream_step() == 0 and pip.status()["devices"][0]["why"] == "mjpeg"

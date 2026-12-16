@@ -347,6 +347,9 @@ AUTO_REASONS = {
     # The station heard but no figures (uhagent.c AU_QUIET_WAIT): the camera steps down by itself, never stops video.
     8: "відео не доходить до станції — камера знижує крок за кроком",
     9: "станція не надсилає дані про канал — камера знижує крок за кроком",
+    # The USB device's second stream gives way first on a weak link (owner decision A, uhagent.c th_level).
+    10: "канал гірший — спершу знижено друге відео (USB), основне без змін",
+    11: "канал добрий — друге відео (USB) повертається",
 }
 # The camera eases the video for its chip's heat (uhagent.c heat_cap, the agent's «uh_heat» level), whatever «Авто» says.
 HEAT_TEXT = {1: "камера гаряча — бітрейт −25 %, до 30 к/с", 2: "камера дуже гаряча — бітрейт −50 %, до 30 к/с"}

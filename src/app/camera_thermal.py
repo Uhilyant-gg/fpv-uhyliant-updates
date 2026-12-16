@@ -1,0 +1,430 @@
+"""The thermal camera as its own stream in its own window (owner, 2026-12-16: «варіант 1»).
+
+Before (Uhiles ≤ 2.1.30) the camera composed the thermal picture into the main video on its CPU (camera_pip): about
+97 % CPU on E3822A, the thermal picture at 13–18 fps and the main video held at 30 fps. Now the camera's own hardware
+encoder sends the thermal picture as a second H.265 stream (RTP type 99, its preset; on a weak link it gives way first,
+owner decision A) on every way the video takes (LAN, IPv6, «Адреса станції», WireGuard). Nothing to set up:
+
+- camera_pip asks for it (``?stream=1``, not kept on the camera) only from a station that can show it, so an older
+  station keeps the composed picture; the camera falls back to composing by itself when its encoder cannot start.
+- The camera sends it to the video's port + 1 from a socket of its own (never the video's port: an older station took
+  it for video, 2026-12-16). The relay listens there too (rtp_relay.on_thermal, the camera's own address only) and
+  hands each type-99 packet here; it goes on over this PC's loopback to the window's player as type 97 (push_video's
+  SDP). «Адреса станції» opens that port on the router too (station_reach), IPv6 punches it (relay.punch).
+- extra_windows shows it as one more window («Кам 2»): it opens by itself where the ⚙ «Тепловізор» corner and size
+  say, moves, resizes and goes full screen like any window; closing it switches the thermal camera off (as «вимк.»).
+- The recording (dvr_runtime) gets it as its own file beside the main one: ``<main name>_thermal.mp4``, the camera's
+  own H.265 put into MP4 as it came (no re-encoding, the camera's frame times).
+
+NOT verified with the station on the real drone yet (the firmware's stream was: E3822A 2026-12-16).
+"""
+
+from __future__ import annotations
+
+import io
+import queue
+import socket
+import threading
+import time
+from fractions import Fraction
+from pathlib import Path
+
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import push_video as pv
+
+THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
+PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
+THERMAL_ID = "uh-thermal"  # the window's stream id (extra_windows)
+LIVE_S = 2.0  # a packet within this long: the stream comes
+LOOK_MS = 1000
+CLOCK = Fraction(1, 90000)
+QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
+KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
+VPS = 32
+
+
+def for_player(packet: bytes) -> bytes:
+    """The same RTP packet with the type the window's SDP names (the marker bit kept)."""
+    return packet[:1] + bytes([(packet[1] & 0x80) | PLAYER_PT]) + packet[2:]
+
+
+def recording_path(main: str | Path, label: str = "") -> Path:
+    """The second stream's file beside the main recording: ``flight.mp4`` → ``flight_thermal.mp4``, or with the USB
+    device's name (camera_pip.deviceName): ``flight — Тепловізор USB (InfiRay).mp4``."""
+    main = Path(main)
+    safe = "".join(c for c in str(label or "") if c not in '<>:"/\\|?*' and ord(c) >= 32).strip(" .")[:40]
+    return main.with_name(f"{main.stem} — {safe}.mp4" if safe else main.stem + "_thermal.mp4")
+
+
+class Depacketizer:
+    """RTP H.265 (RFC 7798: single NAL units, aggregation packets, fragmentation units) → whole access units.
+
+    feed() returns the finished ones as (RTP timestamp, [NAL units], key frame). A lost packet drops its access unit and
+    everything up to the next key frame (a recording never holds a broken picture)."""
+
+    def __init__(self):
+        self._ts = None
+        self._nals: list[bytes] = []
+        self._fu: bytearray | None = None
+        self._seq = None
+        self._broken = False
+        self._wait_key = True
+
+    def feed(self, packet: bytes) -> list[tuple[int, list[bytes], bool]]:
+        if len(packet) < 14 or packet[0] >> 6 != 2:
+            return []
+        cc = packet[0] & 0x0F
+        head = 12 + 4 * cc
+        if packet[0] & 0x10:  # an extension header
+            if len(packet) < head + 4:
+                return []
+            head += 4 + 4 * int.from_bytes(packet[head + 2 : head + 4], "big")
+        end = len(packet)
+        if packet[0] & 0x20:  # padding
+            end -= packet[-1]
+        payload = packet[head:end]
+        seq = int.from_bytes(packet[2:4], "big")
+        ts = int.from_bytes(packet[4:8], "big")
+        marker = bool(packet[1] & 0x80)
+        out = []
+        lost = self._seq is not None and seq != (self._seq + 1) & 0xFFFF
+        self._seq = seq
+        if lost:
+            self._broken = True  # the unfinished access unit may have lost it…
+            self._fu = None
+        if self._ts is not None and ts != self._ts:
+            out += self._finish()
+        if lost:
+            self._broken = True  # …and so may this one: both dropped
+        self._ts = ts
+        if len(payload) >= 3:
+            self._take(payload)
+        if marker:
+            out += self._finish()
+        return out
+
+    def _take(self, payload: bytes):
+        kind = (payload[0] >> 1) & 0x3F
+        if kind == 48:  # aggregation: 2-byte sizes and the units
+            at = 2
+            while at + 2 <= len(payload):
+                size = int.from_bytes(payload[at : at + 2], "big")
+                at += 2
+                if size and at + size <= len(payload):
+                    self._nals.append(bytes(payload[at : at + size]))
+                at += size
+        elif kind == 49:  # a fragment
+            fu = payload[2]
+            if fu & 0x80:
+                header = bytes([(payload[0] & 0x81) | ((fu & 0x3F) << 1), payload[1]])
+                self._fu = bytearray(header + payload[3:])
+            elif self._fu is not None:
+                self._fu += payload[3:]
+            if fu & 0x40 and self._fu is not None:
+                self._nals.append(bytes(self._fu))
+                self._fu = None
+        else:
+            self._nals.append(bytes(payload))
+
+    def _finish(self):
+        nals, broken, ts = self._nals, self._broken, self._ts
+        self._nals, self._broken, self._fu = [], False, None
+        if not nals:
+            return []
+        key = any(((n[0] >> 1) & 0x3F) in KEY_TYPES for n in nals)
+        if broken:
+            self._wait_key = True
+            return []
+        if self._wait_key and not key:
+            return []
+        self._wait_key = False
+        return [(ts, nals, key)]
+
+
+def annexb(nals) -> bytes:
+    return b"".join(b"\x00\x00\x00\x01" + n for n in nals)
+
+
+class ThermalRecorder:
+    """The thermal stream into its own MP4 file, on a thread of its own (the relay never waits for the disk)."""
+
+    def __init__(self, path, av_module=None):
+        self.path = Path(path)
+        self._av = av_module
+        self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
+        self.frames = 0
+        self.dropped = 0
+        self.error = ""
+        self._thread = threading.Thread(target=self._work, name="thermal-recording", daemon=True)
+        self._thread.start()
+
+    def feed(self, packet: bytes):
+        try:
+            self._queue.put_nowait(packet)
+        except queue.Full:
+            self.dropped += 1
+
+    def stop(self, wait_s: float | None = None):
+        """No more packets; the file is closed on the recorder's thread (wait_s: wait for it, e.g. at the app's end)."""
+        while True:
+            try:
+                self._queue.put(None, timeout=0.5)
+                break
+            except queue.Full:
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    pass
+        if wait_s:
+            self._thread.join(wait_s)
+
+    def _work(self):
+        av = self._av
+        if av is None:
+            import av  # noqa: PLC0415 - PyAV only when a recording runs
+        depack = Depacketizer()
+        out = stream = None
+        last_pts = None
+        unwrapped = 0
+        prev_ts = None
+        try:
+            while True:
+                packet = self._queue.get()
+                if packet is None:
+                    break
+                for ts, nals, key in depack.feed(packet):
+                    if out is None:
+                        if not key or not any(((n[0] >> 1) & 0x3F) == VPS for n in nals):
+                            continue  # the file starts at a full frame with its parameter sets
+                        template = av.open(io.BytesIO(annexb(nals)), format="hevc")
+                        try:
+                            out = av.open(str(self.path), "w", format="mp4")
+                            stream = out.add_stream_from_template(template.streams.video[0])
+                        finally:
+                            template.close()
+                        prev_ts = ts
+                    delta = (ts - prev_ts) & 0xFFFFFFFF
+                    unwrapped += delta if delta < 0x80000000 else 0
+                    prev_ts = ts
+                    pts = unwrapped
+                    if last_pts is not None and pts <= last_pts:
+                        pts = last_pts + 1
+                    last_pts = pts
+                    frame = av.Packet(annexb(nals))
+                    frame.stream = stream
+                    frame.time_base = CLOCK
+                    frame.pts = frame.dts = pts
+                    frame.is_keyframe = key
+                    out.mux(frame)
+                    self.frames += 1
+        except Exception as error:  # noqa: BLE001 - the thermal file never breaks the main recording
+            self.error = str(error) or type(error).__name__
+        finally:
+            if out is not None:
+                try:
+                    out.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+class ThermalRuntime(QObject):
+    """«cameraThermal»: the active camera's thermal stream, forwarded to its window's player and recorded."""
+
+    changed = Signal()
+
+    def __init__(
+        self, devices, connections, sdp_folder, clock=time.monotonic, look_ms=LOOK_MS, recorder=ThermalRecorder
+    ):
+        super().__init__()
+        self._devices = devices
+        self._connections = connections
+        self._folder = Path(sdp_folder) if sdp_folder else None
+        self._clock = clock
+        self._recorder_factory = recorder
+        self.pip = None  # camera_pip.CameraPip: is the stream on, its corner and size
+        self.windows = None  # extra_windows.ExtraWindowsRuntime: the window
+        self._relay = None
+        self._device = ""
+        self._sock = None
+        self._dest = None  # ("127.0.0.1", port) of the window's player
+        self._url = ""
+        self._hooked_at = None
+        self._last_at = None
+        self._packets = 0
+        self._live = False
+        self._bytes = 0  # since the last look: the station's own figures of what really arrives
+        self._frames = 0
+        self._counted_at = None
+        self._kbps = 0
+        self._fps = 0.0
+        self._breaks = 0  # times it stopped coming while it was asked for (the black box, «Обладнання»)
+        self._rec = None
+        self._dvr = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(look_ms)
+        self._timer.timeout.connect(self._look)
+        if look_ms > 0:
+            self._timer.start()
+
+    # --- what the others ask -------------------------------------------------------------------
+    @Property(bool, notify=changed)
+    def live(self):
+        """Thermal packets come now."""
+        return self._live
+
+    @Property(bool, notify=changed)
+    def available(self):
+        """The camera sends the thermal picture as its own stream (its window may be shown)."""
+        pip = self.pip
+        return bool(pip is not None and pip.streamOn)
+
+    @Property(str, notify=changed)
+    def url(self):
+        return self._url
+
+    @Property(int, notify=changed)
+    def kbps(self):
+        """What arrives of it at this station now (kbit/s)."""
+        return self._kbps if self._live else 0
+
+    @Property(float, notify=changed)
+    def fps(self):
+        return self._fps if self._live else 0.0
+
+    @Property(int, notify=changed)
+    def breaks(self):
+        return self._breaks
+
+    def state(self) -> str:
+        """For the black box: '' (not used), 'live', 'paused' (the camera holds it for the link), 'lost'."""
+        if not self.available:
+            return ""
+        pip = self.pip
+        stream = pip._stream() if pip is not None and hasattr(pip, "_stream") else None
+        if stream and stream.get("paused"):
+            return "paused"
+        return "live" if self._live else "lost"
+
+    def can_receive(self, camera) -> bool:
+        """This station shows a thermal stream of this camera: its video comes through the relay."""
+        try:
+            relay = self._connections.relay_for(camera) if camera else None
+            return relay is not None and getattr(relay, "side_port", 1) is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def port_step(self, camera) -> int:
+        """The second stream's port past the video's, as the camera must send it (connections.second_stream_step)."""
+        step = getattr(self._connections, "second_stream_step", None)
+        try:
+            return int(step(camera)) if step else 1
+        except Exception:  # noqa: BLE001
+            return 1
+
+    def silent_for(self) -> float:
+        """Seconds without a thermal packet (since the relay was hooked when none came yet)."""
+        since = self._last_at if self._last_at is not None else self._hooked_at
+        return 0.0 if since is None else max(0.0, self._clock() - since)
+
+    def full(self) -> bool:
+        windows = self.windows
+        return bool(windows is not None and windows.thermal_fullscreen())
+
+    def set_full(self, on):
+        if self.windows is not None:
+            self.windows.set_thermal_fullscreen(bool(on))
+
+    def closed_by_pilot(self):
+        """The pilot closed the thermal window: the thermal camera goes off (as «вимк.» in ⚙)."""
+        if self.pip is not None and self.pip.enabled:
+            self.pip.setEnabled(False)
+
+    # --- the relay --------------------------------------------------------------------------------
+    @Slot()
+    def _look(self):
+        device = str(getattr(self._devices, "activeId", "") or "")
+        relay = None
+        if device:
+            try:
+                relay = self._connections.relay_for(device)
+            except Exception:  # noqa: BLE001 - no relay = no thermal window
+                relay = None
+        if relay is not self._relay or device != self._device:
+            old = self._relay
+            if old is not None and getattr(old, "on_thermal", None) is not None:
+                old.on_thermal = None
+            self._relay, self._device = relay, device
+            self._hooked_at = self._clock() if relay is not None else None
+            self._last_at = None
+            if relay is not None:
+                self._open_output(device)
+                relay.on_thermal = self._see
+        now = self._clock()
+        live = self._last_at is not None and now - self._last_at < LIVE_S
+        if self._counted_at is not None and now > self._counted_at:
+            span = now - self._counted_at
+            kbps, fps = round(self._bytes * 8 / 1000 / span), round(self._frames / span, 1)
+        else:
+            kbps, fps = 0, 0.0
+        self._bytes, self._frames, self._counted_at = 0, 0, now
+        if self._live and not live and self.available:
+            self._breaks += 1
+        if live != self._live or kbps != self._kbps or fps != self._fps:
+            self._live, self._kbps, self._fps = live, kbps, fps
+            self.changed.emit()
+
+    def _open_output(self, device):
+        if self._sock is None:
+            self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        port = pv.free_loopback_port()
+        if not port or self._folder is None:
+            self._dest, self._url = None, ""
+            return
+        self._dest = ("127.0.0.1", port)
+        try:
+            url = pv.write_sdp(self._folder, f"{device}-thermal", port, "h265", PLAYER_PT).as_uri()
+        except OSError:
+            url = ""
+        if url != self._url:
+            self._url = url
+            self.changed.emit()
+
+    def _see(self, packet: bytes, now: float):
+        """In the relay's thread: never waits."""
+        self._last_at = self._clock()
+        self._packets += 1
+        self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
+        if len(packet) > 1 and packet[1] & 0x80:
+            self._frames += 1  # a picture's last packet
+        dest, sock = self._dest, self._sock
+        if dest is not None and sock is not None:
+            try:
+                sock.sendto(for_player(packet), dest)
+            except OSError:
+                pass
+        rec = self._rec
+        if rec is not None:
+            rec.feed(packet)
+
+    # --- the recording ------------------------------------------------------------------------------
+    def attach_dvr(self, dvr):
+        self._dvr = dvr
+        dvr.recordingChanged.connect(self._dvr_changed)
+
+    @Slot()
+    def _dvr_changed(self):
+        dvr = self._dvr
+        wanted = dvr is not None and (getattr(dvr, "options", None) or {}).get("second", "1") == "1"
+        path = dvr.current_path() if dvr is not None and dvr.recording and wanted else None
+        if path and self._rec is None:
+            label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
+            self._rec = self._recorder_factory(recording_path(path, label))
+        elif not path and self._rec is not None:
+            rec, self._rec = self._rec, None
+            rec.stop()
+
+    def shutdown(self):
+        rec, self._rec = self._rec, None
+        if rec is not None:
+            rec.stop(wait_s=3.0)

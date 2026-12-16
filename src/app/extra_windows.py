@@ -27,6 +27,9 @@ ZONE_ID = "zone"
 ZOOM_MAX = 8.0  # the wheel zoom of the main video and of a window
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID,)
+# The thermal camera's own stream (camera_thermal, owner 2026-12-16): a window like a camera's stream, played from this
+# PC's loopback (the relay hands its packets on), shown only while the camera sends it.
+THERMAL_ID = "uh-thermal"
 MAX_CLOSED = 16  # closed windows whose place is kept (per camera)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
 # places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
@@ -112,6 +115,68 @@ class ExtraWindowsRuntime(QObject):
             workspace.changed.connect(self.changed)
         self._camera = getattr(devices, "activeId", "")
         self.live = False  # the flight screen shows the windows (restoreSession … suspend)
+        self._thermal = None  # camera_thermal.ThermalRuntime (attach_thermal)
+        self._thermal_place_key = None  # the ⚙ corner and size the thermal window was placed by
+
+    # --- the thermal camera's own stream (camera_thermal) ---------------------------------------------
+    def attach_thermal(self, thermal):
+        self._thermal = thermal
+        thermal.windows = self
+        thermal.changed.connect(self._thermal_changed)
+        pip = getattr(thermal, "pip", None)
+        if pip is not None and hasattr(pip, "changed"):
+            pip.changed.connect(self._thermal_changed)
+
+    def _thermal_on(self) -> bool:
+        return bool(not self._demo and self._thermal is not None and self._thermal.available)
+
+    def _thermal_index(self) -> int:
+        return next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == THERMAL_ID), -1)
+
+    def thermal_place(self):
+        """Where the ⚙ «Тепловізор» corner and size put the thermal window (fractions of the flight area)."""
+        pip = getattr(self._thermal, "pip", None)
+        corner = str(getattr(pip, "corner", "tr") or "tr") if pip is not None else "tr"
+        size = int(getattr(pip, "size", 25) or 25) if pip is not None else 25
+        w = max(MIN_WIDTH, min(MAX_WIDTH, size / 100.0))
+        h = self._height(w)
+        x = layout.MARGIN if corner in ("tl", "bl") else 1.0 - w - layout.MARGIN
+        y = layout.MARGIN if corner in ("tl", "tr") else 1.0 - h - layout.MARGIN
+        return (round(max(0.0, x), 6), round(max(0.0, y), 6), w), (corner, size)
+
+    def _thermal_changed(self):
+        """The thermal stream came or went, or its ⚙ corner/size changed: its window opens, closes or moves by itself."""
+        index = self._thermal_index()
+        if not self._thermal_on():
+            if index >= 0 and not self._demo:
+                self._close(index)  # the camera stopped it (thermal off, no grabber): back with the stream
+            return
+        place, key = self.thermal_place()
+        if index < 0:
+            if not self.live:
+                return
+            entry = self._camera_data()
+            was = (entry.get("closed") or {}).get(THERMAL_ID) if isinstance(entry.get("closed"), dict) else None
+            saved = None
+            if isinstance(was, dict) and was.get("key") == list(key):
+                try:
+                    saved = (float(was["x"]), float(was["y"]), float(was["w"]))
+                except (KeyError, TypeError, ValueError):
+                    saved = None
+            self._open(THERMAL_ID, saved or place)
+        elif key != self._thermal_place_key:
+            self._thermal_place_key = key  # the pilot chose another corner or size in ⚙: the window goes there
+            self._slots[index]["fullscreen"] = False
+            self.place(index, *place)
+
+    def thermal_fullscreen(self) -> bool:
+        index = self._thermal_index()
+        return index >= 0 and bool(self._slots[index]["fullscreen"])
+
+    def set_thermal_fullscreen(self, on):
+        index = self._thermal_index()
+        if index >= 0:
+            self.setFullscreen(index, on)
 
     @staticmethod
     def _empty():
@@ -127,14 +192,20 @@ class ExtraWindowsRuntime(QObject):
         }
 
     # --- what QML shows -------------------------------------------------------
-    @staticmethod
-    def _label(stream_id):
+    def _label(self, stream_id):
+        if stream_id == THERMAL_ID:
+            # the USB device's own name (camera_pip.deviceName: the pilot's name for a grabber, «Тепловізор USB (…)»)
+            pip = getattr(self._thermal, "pip", None) if self._thermal is not None else None
+            return str(getattr(pip, "deviceName", "") or "") or "Тепловізор"
         return {MAP_ID: "Мапа"}.get(stream_id, "")
 
     def _streams(self):
         if self._demo:
             return [dict(s) for s in DEMO_STREAMS]
-        return [s for s in getattr(self._devices, "activeStreams", []) if s.get("enabled", True)]
+        streams = [s for s in getattr(self._devices, "activeStreams", []) if s.get("enabled", True)]
+        if self._thermal_on():
+            streams.append({"id": THERMAL_ID, "kind": "thermal", "device_id": getattr(self._devices, "activeId", "")})
+        return streams
 
     def _primary_id(self):
         if self._demo:
@@ -197,11 +268,15 @@ class ExtraWindowsRuntime(QObject):
     def _url(self, slot, runtime):
         if not slot["open"] or slot["streamId"] in OWN_IDS:
             return ""
+        if slot["streamId"] == THERMAL_ID:
+            return self._thermal.url if self._thermal is not None else ""
         return "" if self._demo else runtime.url
 
     def _state(self, slot, runtime):
         if not slot["open"] or slot["streamId"] in OWN_IDS:
             return "stopped"
+        if slot["streamId"] == THERMAL_ID:
+            return "playing" if self._thermal is not None and self._thermal.live else "connecting"
         return "playing" if self._demo else runtime.state
 
     @Property("QVariantList", notify=changed)
@@ -213,7 +288,7 @@ class ExtraWindowsRuntime(QObject):
         return [
             {
                 "id": s.get("id"),
-                "name": self._cam(numbers.get(s.get("id"), 0)),
+                "name": self._label(s.get("id")) or self._cam(numbers.get(s.get("id"), 0)),
                 "kind": s.get("kind", ""),
                 "slot": open_by_stream.get(s.get("id"), -1),
                 "channel": channel_for(s),
@@ -351,10 +426,19 @@ class ExtraWindowsRuntime(QObject):
         free = next((i for i, s in enumerate(self._slots) if not s["open"]), -1)
         if free < 0:
             return -1
-        if stream_id not in OWN_IDS and not self._demo and not self._runtimes[free].prepare(stream_id):
+        if stream_id == THERMAL_ID and not self._thermal_on():
+            return -1  # shown only while the camera sends it (camera_thermal opens it then)
+        if (
+            stream_id not in OWN_IDS
+            and stream_id != THERMAL_ID
+            and not self._demo
+            and not self._runtimes[free].prepare(stream_id)
+        ):
             self.changed.emit()
             return -1
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
+        if stream_id == THERMAL_ID:
+            self._thermal_place_key = self.thermal_place()[1]  # moved by itself only when ⚙ changes after this
         self._settle_new(free, place)
         self._last_used = free
         self._remember()
@@ -375,15 +459,22 @@ class ExtraWindowsRuntime(QObject):
                 "w": slot["w"],
                 "detached": bool(slot["detached"]),
             }
+            if slot["streamId"] == THERMAL_ID and self._thermal_place_key is not None:
+                closed[THERMAL_ID]["key"] = list(self._thermal_place_key)  # kept only while ⚙ says the same
             entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
             self._write_camera(entry)
+            thermal = slot["streamId"] == THERMAL_ID
+        else:
+            thermal = False
         self._close(index)
         self._remember()
+        if thermal and self._thermal is not None:
+            self._thermal.closed_by_pilot()  # closing the thermal window = the thermal camera off (as ⚙ «вимк.»)
 
     def _close(self, index):
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"]:
             return
-        if self._slots[index]["streamId"] not in OWN_IDS:
+        if self._slots[index]["streamId"] not in OWN_IDS and self._slots[index]["streamId"] != THERMAL_ID:
             self._runtimes[index].stop()
         self._slots[index] = self._empty()
         if self._last_used == index:
@@ -421,12 +512,19 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(result=int)
     def restoreSession(self):
+        opened = self._restore()
+        if self._thermal_on() and self._thermal_index() < 0:
+            self._thermal_changed()  # the thermal stream comes already: its window too
+        return opened
+
+    def _restore(self):
         """The flight screen opens (the drone connected, the station started again): the windows the pilot had open
         last time, where they stood. A place that no longer fits this screen (another display or resolution) goes to
         the nearest free one; no room: all smaller together, then tiled (window_layout), never over each other."""
         self.live = True
         if self.openCount:
             return 0
+        self._thermal_place_key = None
         session = self._camera_data().get("session")
         if not isinstance(session, list) or not session:
             return 0
@@ -558,6 +656,8 @@ class ExtraWindowsRuntime(QObject):
     # --- playback bookkeeping for QML ---------------------------------------------
     @Slot(int, result=bool)
     def reconnect(self, index):
+        if 0 <= index < MAX_WINDOWS and self._slots[index]["streamId"] == THERMAL_ID:
+            return False  # the player opens the same loopback again (ExtraVideoWindow's retry)
         return 0 <= index < MAX_WINDOWS and self._slots[index]["open"] and self._runtimes[index].reconnect()
 
     @Slot(int, int)
@@ -576,12 +676,12 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int)
     def markPlaying(self, index):
-        if 0 <= index < MAX_WINDOWS:
+        if 0 <= index < MAX_WINDOWS and self._slots[index]["streamId"] != THERMAL_ID:
             self._runtimes[index].markPlaying()
 
     @Slot(int, str)
     def playbackError(self, index, message):
-        if 0 <= index < MAX_WINDOWS:
+        if 0 <= index < MAX_WINDOWS and self._slots[index]["streamId"] != THERMAL_ID:
             self._runtimes[index].playbackError(message)
 
     # --- the store: per camera, the last session's windows ---------------------------

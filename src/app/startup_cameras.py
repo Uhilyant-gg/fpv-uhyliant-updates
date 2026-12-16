@@ -546,6 +546,18 @@ def build(rt):
     # settings (corner, size, on/off; owner 2026-12-16) kept per camera and given back when it is heard again.
     camera_pip = CameraPip(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-thermal.json')
     d.deviceForgotten.connect(camera_pip.forget)
+    from camera_thermal import ThermalRuntime
+
+    # The thermal camera as its own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside
+    # the recording; camera_pip asks the camera for it whenever this station can show it.
+    camera_thermal = ThermalRuntime(
+        d, connections, ACCOUNT_DATA / 'push-video', look_ms=0 if x.first_run_acceptance_smoke else 1000
+    )
+    camera_thermal.pip = camera_pip
+    camera_pip.thermal = camera_thermal
+    camera_thermal.changed.connect(camera_pip.changed)  # «Обладнання» / «Зв’язок»: what really arrives
+    extra_windows.attach_thermal(camera_thermal)
+    camera_thermal.attach_dvr(dvr_runtime)
     from camera_zone import CameraZone
 
     # «Захват цілі» with the camera (owner 2026-12-16): right click / the radio's switch, a followed target (the camera's
@@ -605,6 +617,7 @@ def build(rt):
     app._runtime_refs = app._runtime_refs + (
         camera_night,
         camera_pip,
+        camera_thermal,
         camera_zone,
         target_look,
         camera_picture,

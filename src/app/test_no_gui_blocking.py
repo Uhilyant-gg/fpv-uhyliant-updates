@@ -247,15 +247,16 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
             return call
 
     names = (
-        "pc_power dvr_runtime timeline station_reach wireguard_hub zone_runtime camera_agent group credentials camera_audio "
+        "pc_power dvr_runtime timeline station_reach wireguard_hub zone_runtime camera_agent group credentials camera_audio camera_thermal "
         "broadcast connections camera_features black_box map_tiles fc_link inspector video links pairing m msp_serial "
         "crsf_serial controller u"
     ).split()
     rt = type("Rt", (), {n: Step(n, fail=n in ("pc_power", "camera_agent")) for n in names})()
     failed = []
     main.make_shutdown(rt, log=lambda name, error: failed.append(name))()
-    assert done[1:5] == [
+    assert done[1:6] == [
         "dvr_runtime",
+        "camera_thermal",  # the USB camera's own file closes with the recording
         "timeline",
         "station_reach",
         "wireguard_hub",

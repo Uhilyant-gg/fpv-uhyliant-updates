@@ -181,7 +181,10 @@ Item {
   {k: "Процесор", v: cpuPct >= 0 ? Math.round(cpuPct) + " %" : "—", obj: "hardwareCameraCpu", level: cpuPct >= 90 ? "warn" : ""},
   {k: "Пам’ять / флеш", v: "—", obj: "hardwareCameraMemory"},
   {k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
-  {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}]
+  {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}].concat(
+  // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
+  usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : [])
+ readonly property bool usbShown: typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.cameraId === deviceId
 
  readonly property string fcWord: {
   if (check.setup) return "дрона немає"

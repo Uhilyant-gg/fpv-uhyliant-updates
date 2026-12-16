@@ -2,6 +2,27 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- USB VIDEO AS ITS OWN STREAM + «USB-пристрої» (owner 2026-12-16 «варіант 1» + coordinator's points 5–9, decisions
+  A/B/C; NOT released; PR station #699, firmware #64; firmware stream verified on E3822A, the rest only in tests/CI):
+  Uhiles sends the USB device's picture as a second H.265 (VENC ch2, MI_DIVP crop+NV12 in hardware, RTP type 99,
+  GOP 1 s) from ITS OWN socket to the video's address at the video's PORT + 1 (pdelta; never the main port: on
+  2026-12-16 15:12 an old station took type 99 on the video port for video → interleaved SSRC, false losses, broken
+  picture). Only when the station asks `/api/v1/pip?stream=1&pdelta=N` (not saved). rtp_relay binds push port + 1
+  (dual-stack), takes only type 99 from the camera's own address (senders.ip/expected) → on_thermal; type 99 on the
+  main port is dropped. station_reach opens port+1 too (UPnP/PCP/NAT-PMP; pdelta = external(p+1) − external(p)),
+  relay.punch punches IPv6 from both ports, WireGuard needs nothing, Windows firewall rule is per program.
+  Firmware uh_usbdev: every /dev/video* classified (VID/PID table + UVC formats): grabber (YUYV 720×576, black bands
+  cropped only there), USB thermal (Y16/GREY, stacked image+temperature rows cut, Y16→8 bit auto contrast, window
+  only), USB camera; MJPEG/H.264-only = «не підтримується» (no CPU decode, no passthrough). Presets auto/min/bal/max
+  (≈0.4 / 0.15 @10 fps / 0.4 / 1 Mbit/s, scaled to the device's pixels); agent th_level 3→2→1→0(pause) BEFORE the
+  main video steps down (decision A), back one level every 5 clean s after 10 s, main encoder gets kbps − the stream's
+  full-level kbps (≥ half). Station: «USB-пристрої» in camera ⚙ (ThermalPipBox.qml: list, pick, grabber rename,
+  «Окремим вікном»/«У кутку основного відео», preset, real numbers); window/recording named after the device;
+  «Обладнання» row (camera_pip.summary), «Зв’язок» bitrate = both; black box `thermal`/`thermalFps`/`thermalKbps`
+  + WATCHED events, extraFps without it; DVR/broadcast option `second` (default 0): DVR = own file
+  `<main> — <device>.mp4`, broadcast = its window composited (recordComposite). Capture only on the main video (B).
+  E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
+  uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
 - ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
   захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
   opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»

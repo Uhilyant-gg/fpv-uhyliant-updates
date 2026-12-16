@@ -324,6 +324,67 @@ def agent_ask(agent, h, paths):
     return waits
 
 
+def _port_pair(ip):
+    """Two sockets on ``ip``: an even port and the one after it (the station's push port and its second stream's)."""
+    import random
+
+    for _ in range(200):
+        port = random.randrange(30000, 40000, 2)
+        a, b = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            a.bind((ip, port))
+            b.bind((ip, port + 1))
+            return a, b
+        except OSError:
+            a.close()
+            b.close()
+    raise RuntimeError("no free port pair")
+
+
+def _count_type(sock, payload_type, seconds):
+    """(packets of this RTP type, all packets) read on ``sock`` for ``seconds``."""
+    end, hits, total = time.monotonic() + seconds, 0, 0
+    while time.monotonic() < end:
+        sock.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            data, _ = sock.recvfrom(65536)
+        except OSError:
+            continue
+        total += 1
+        if len(data) > 12 and data[1] & 0x7F == payload_type:
+            hits += 1
+    return hits, total
+
+
+def run_ours_second_stream(t, host, agent, receiver, side):
+    """10c++. The USB camera as its own stream (owner 2026-12-16): asked by the station (``stream=1``), sent from its
+    own socket to the video's port + 1, NEVER on the video's own port (an older station took it for video: a broken
+    picture, 2026-12-16), paused for a weak link (the agent's ``level=0``, owner decision A) and back."""
+    t.log("10c++. USB-камера окремим потоком: лише на порт відео + 1, пауза для слабкого каналу")
+    bridge = AgentBridge(agent)
+    t.admin.cmd("usb yuyv")
+    st = bridge.encoder_json(host, "/api/v1/pip?stream=1&pdelta=1") or {}
+    t.check("камера бачить граббер і шле його окремим потоком", (st.get("stream") or {}).get("on") is True, st)
+    t.check(
+        "у відповіді — список USB-пристроїв і пресет (≤ 1400 байт через агента)",
+        (st.get("devices") or [{}])[0].get("kind") == "grabber" and st.get("preset") == "auto",
+        st,
+    )
+    got, total = _count_type(side, 99, 2.0)
+    t.check("другий потік (тип 99) приходить на порт відео + 1", got >= 10 and got == total, (got, total))
+    wrong, video = _count_type(receiver, 99, 1.5)
+    t.check("на порт основного відео — жодного пакета другого потоку", wrong == 0 and video > 0, (wrong, video))
+    bridge.encoder_json(host, "/api/v1/pip?level=0")
+    _count_type(side, 99, 0.3)  # what was on its way
+    paused, _ = _count_type(side, 99, 1.0)
+    t.check("слабкий канал: другий потік на паузі, основне відео йде", paused == 0, paused)
+    bridge.encoder_json(host, "/api/v1/pip?level=3")
+    back, _ = _count_type(side, 99, 1.5)
+    t.check("канал добрий: другий потік повертається сам", back >= 5, back)
+    bridge.encoder_json(host, "/api/v1/pip?stream=0")
+    t.admin.cmd("usb")
+
+
 class AgentBridge:
     """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
 
@@ -908,8 +969,7 @@ def run_ours(t, host):
     probe.connect((host, 9))
     own_ip = probe.getsockname()[0]
     probe.close()
-    receiver = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    receiver.bind((own_ip, 0))
+    receiver, side = _port_pair(own_ip)  # the video's port and the next one (the USB camera's own stream)
     receiver.settimeout(5)
     port = receiver.getsockname()[1]
     result = camera_setup.configure_push(host, own_ip, port, passwords.logins(host), shell)
@@ -1012,7 +1072,9 @@ def run_ours(t, host):
         (t.admin.state().get("encoder") or {}).get("video0", {}).get("bitrate") == 3000,
     )
     t.check("неправильне значення Waybeam не бере", encoder("/api/v1/set?video0.bitrate=999999") == 409)
+    run_ours_second_stream(t, host, agent, receiver, side)
     receiver.close()
+    side.close()
 
     log("10d+. Intra refresh замість повних кадрів щосекунди (власник, 2026-12-07)")
     video0 = (t.admin.state().get("encoder") or {}).get("video0", {})

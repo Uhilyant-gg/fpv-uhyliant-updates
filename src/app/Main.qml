@@ -1293,7 +1293,9 @@ ApplicationWindow {
                         model: 3
                         ShaderEffectSource {
                             readonly property Item win: extraRepeater.count > index ? extraRepeater.itemAt(index) : null
-                            visible: (recordComposite.dvrWants && dvrRuntime.recordWindows && win !== null && win.visible) || (recordComposite.bWindows && win !== null && win.visible)
+                            // the USB camera's window on air only when chosen (owner decision C: «основне + тепловізор»)
+                            readonly property bool second: win !== null && (win.win || {}).streamKind === "thermal"
+                            visible: (recordComposite.dvrWants && dvrRuntime.recordWindows && win !== null && win.visible) || (recordComposite.broadcastWants && win !== null && win.visible && (second ? broadcastRuntime.withSecond : recordComposite.bWindows))
                             sourceItem: visible ? win : null
                             live: true
                             x: win ? win.x : 0

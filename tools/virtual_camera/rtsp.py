@@ -20,9 +20,20 @@ SSRC = 0x56434D30
 class Streamer:
     """Plays the recording at its frame rate for as long as the camera is on; sends each frame to every viewer."""
 
-    def __init__(self, clip: video.Clip, link, outgoing=lambda: None, settings=lambda: (False, video.MTU_PAYLOAD)):
-        """settings() → (connected, payload): how Waybeam sends the push (waybeam.Encoder.send_settings)."""
+    def __init__(
+        self,
+        clip: video.Clip,
+        link,
+        outgoing=lambda: None,
+        settings=lambda: (False, video.MTU_PAYLOAD),
+        payload_type=None,
+        ssrc=None,
+    ):
+        """settings() → (connected, payload): how Waybeam sends the push (waybeam.Encoder.send_settings).
+        payload_type / ssrc: another stream than the main video (our image's USB camera: type 99, its own source id)."""
         self.clip, self.link, self.outgoing, self.settings = clip, link, outgoing, settings
+        self.payload_type = clip.payload_type if payload_type is None else payload_type
+        self.ssrc = SSRC if ssrc is None else ssrc
         self.viewers: dict[str, callable] = {}
         self.seq = 0
         self.timestamp = 0
@@ -109,7 +120,7 @@ class Streamer:
                 pieces = [p for nal in frame for p in video.payload_pieces(nal, self.clip.codec, payload)]
                 for i, piece in enumerate(pieces):
                     packet = video.rtp_packet(
-                        piece, self.seq, int(self.timestamp), i == len(pieces) - 1, self.clip.payload_type, SSRC
+                        piece, self.seq, int(self.timestamp), i == len(pieces) - 1, self.payload_type, self.ssrc
                     )
                     self.seq = (self.seq + 1) & 0xFFFF
                     for send in viewers:
@@ -126,6 +137,8 @@ class Streamer:
 
 
 AUDIO_SSRC = 0x56434D41
+THERMAL_SSRC = 0x56434D54
+THERMAL_PT = 99  # our image's USB camera as its own stream (uh_thermal), to the video's port + pdelta
 AUDIO_PT = 98  # Waybeam's Opus
 TONE = Path(__file__).with_name("tone.opus")  # build_tone.py: Opus packets, each after its 2-byte length
 

@@ -218,7 +218,9 @@ QtObject {
    if (doctor.hasStream) {
     out.push(row("Втрати", pct(doctor.lossPct || 0)))
     out.push(row("Нерівність", Math.round(doctor.jitterMs || 0) + " мс"))
-    out.push(row("Бітрейт", mbps(doctor.kbps || 0)))
+    // with the USB camera's second stream (owner 2026-12-16): both together on the link
+    var second = typeof cameraPip !== "undefined" && cameraPip !== null ? Number(cameraPip.receivedKbps || 0) : 0
+    out.push(row("Бітрейт", second > 0 ? mbps((doctor.kbps || 0) + second) + " разом · відео " + mbps(doctor.kbps || 0) + " + друге (USB) " + mbps(second) : mbps(doctor.kbps || 0)))
     if (doctor.smoothingMs) out.push(row("Згладжування", doctor.smoothingMs + " мс"))
     if (doctor.hiddenFrames) out.push(row("Сховано битих кадрів", doctor.hiddenFrames + " (пауза " + Math.round(doctor.frozenMs || 0) + " мс)"))
    }

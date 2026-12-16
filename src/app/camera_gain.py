@@ -6,7 +6,7 @@ Pixels changing between frames 1 s apart, «Чіткість відео» off / 
 full up to FULL_GAIN (daylight, a lit room), nothing from NONE_GAIN (dark), evenly on a log scale between.
 
 The gain comes from Waybeam's own AE report (``/api/v1/ae``, through our agent's encoder bridge: Waybeam listens on
-127.0.0.1 only). The agent passes back ≤600 bytes of an answer that is longer, so it is read as text: the first
+127.0.0.1 only). The agent passes back ≤1000 bytes of an answer that is longer, so it is read as text: the first
 part holds ``exposure_info.long_sensor_gain_x1024`` and ``long_isp_gain_x1024`` (the AE's exposure now), else
 ``sensor_plane.sensor_gain_x1024`` × ``comp_gain_x1024``. Only the active camera, only Uhiles, every POLL_S; an
 image whose Waybeam has no AE report answers 404/501 and is asked again only after UNSUPPORTED_S. Unknown gain =

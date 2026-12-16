@@ -39,6 +39,7 @@ TICK_MS = 5000
 CHECK_EVERY_S = 600.0
 CHECK_IDLE_S = 1800.0  # no camera has «Адреса станції» chosen: only whether it could work
 LEASE_S = 3600
+SECOND_STREAM_STEP = 1  # rtp_relay.THERMAL_PORT_STEP: the USB camera's own stream comes to the next port
 TEST_LEASE_S = 120
 PROOF_OK_EVERY_S = 600.0
 PROOF_BAD_EVERY_S = 60.0
@@ -445,7 +446,7 @@ class StationReach(QObject):
     def bind(self, port: int) -> dict:
         """«Визначити адресу» for one camera (connections_runtime's binder, in its worker thread): the network is
         checked and ``port`` opened and kept. The old bind_this_network answer: ready / manual / grey / no-internet."""
-        ports = set(self._wanted().values()) | {int(port)}
+        ports = self._ports() | {int(port), int(port) + SECOND_STREAM_STEP}
         net = self._assess(ports)
         self._assessed.emit(net)
         state = net.get("state", "")
@@ -580,6 +581,11 @@ class StationReach(QObject):
         ports = getattr(self._connections, "static_ports", None)
         return dict(ports()) if ports else {}
 
+    def _ports(self) -> set:
+        """Every port to keep open: each camera's video port and the next one (its USB camera's own stream)."""
+        video = {int(p) for p in self._wanted().values() if p}
+        return video | {p + SECOND_STREAM_STEP for p in video}
+
     def _assess(self, ports) -> dict:
         with self._router_lock:
             if self._closed:
@@ -611,7 +617,7 @@ class StationReach(QObject):
             return True
         age = self._clock() - self._net.get("at", -1e9)
         renew = [int(m.get("lease") or 0) / 2 for m in self._maps.values() if m.get("lease")]
-        wanted = frozenset(self._wanted().values())
+        wanted = frozenset(self._ports())
         if age >= min([CHECK_EVERY_S if wanted else CHECK_IDLE_S] + renew):
             return True
         return wanted != self._assessed_ports and self._net.get("state") not in NEVER
@@ -625,7 +631,7 @@ class StationReach(QObject):
         if not self._busy and self._due():
             self._busy = True
             self._dirty = False
-            ports = set(self._wanted().values())
+            ports = self._ports()
 
             def work():
                 self._assessed.emit(self._assess(ports))

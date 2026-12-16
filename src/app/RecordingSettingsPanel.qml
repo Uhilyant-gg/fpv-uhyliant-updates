@@ -118,6 +118,10 @@ Item {
       }
      }
     }
+    // The USB camera's second stream (owner decision C): its own file beside the main one, or none.
+    Choice { key: "second"; label: "USB-відео"; values: [
+      {value: "0", text: "Лише основне", hint: "Записується тільки відео з камери."},
+      {value: "1", text: "Основне + тепловізор", hint: "Друге відео (USB-пристрій) — окремим файлом поряд з основним, як прийшло з камери."}] }
     Choice { key: "format"; label: "Формат"; values: [
       {value: "mp4", text: "MP4", hint: "Відкривається будь-де."},
       {value: "mkv", text: "MKV", hint: "Не зіпсується, якщо запис обірветься (наприклад, вимкнулось живлення)."}] }

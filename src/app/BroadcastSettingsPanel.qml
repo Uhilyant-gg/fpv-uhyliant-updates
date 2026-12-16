@@ -128,6 +128,19 @@ Item {
     }
    }
 
+   // 2b. The USB camera's second stream (owner decision C): on air as its window over the main video, or not.
+   Rectangle {
+    Layout.fillWidth: true
+    implicitHeight: secondRow.implicitHeight + 20
+    radius: 10; color: theme.winTile
+    Choice {
+     id: secondRow
+     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
+     key: "second"; label: "USB-відео"
+     values: [{value: "0", text: "Лише основне", hint: "У трансляції лише відео з камери."},
+              {value: "1", text: "Основне + тепловізор", hint: "Вікно другого відео (USB-пристрій) поверх основного, там, де воно на екрані."}]
+    }
+   }
    // 2. What goes on air.
    Rectangle {
     Layout.fillWidth: true

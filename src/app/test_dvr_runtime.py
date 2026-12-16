@@ -423,6 +423,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         'content': 'clean',
         'osd': '1',
         'overlays': '1',
+        'second': '0',  # owner decision C: the USB camera's own file only when chosen
     }
     assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
     assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
@@ -441,6 +442,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
                 'content': 'clean',
                 'osd': '1',
                 'overlays': '1',
+                'second': '0',
             }
         ]
         assert str(FakePipeline.instances[-1].path).endswith('.mkv')
