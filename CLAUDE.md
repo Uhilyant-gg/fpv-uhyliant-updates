@@ -51,12 +51,13 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-16): RELEASED 2.1.30 (run 49792273296; Uhiles v2.1.30 pinned = fw 934578f (fw#59 thermal PiP
-  21–25 fps, fw#60 grabber black bands auto-cropped, fw#61 agent sync), agent 3a2a106, md5 ce6af5c0; PRs #690, #692, #694).
-  2.1.30 = with a thermal grabber the camera video caps at 30 fps by itself («тепловізор у кадрі»), full flash backup
-  before «Прошивка з нуля» with «Відкрити папку», kbit/s instead of «0,0 Мбіт/с» (#690); compact device cards, one-line
-  subtitle, small «▶» (#692). «Тести 2.1.30» https://claude.ai/artifact/JyHnP6EQ5EeM2y3ZQ4vapE (carries all unchecked of
-  2.1.29; no owner results yet). NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
+- CURRENT STATE (2026-12-16): RELEASED 2.1.31 (run 49836319747; Uhiles v2.1.31 pinned = fw 84a0342 (fw#62 thermal PiP
+  corner, fw#63 capture without encoder ROI, fw#64 second USB video as its own H.265 stream on video port + 1), agent
+  08656827, md5 1e7423e5; PRs #693, #696–#700). 2.1.31 = thermal settings in camera ⚙ (#693); capture no longer turns on
+  ROI, older cameras get roi=0 once (#696); bench fixes from autotest 2.1.30 (#697); zoom window with target capture (#698);
+  second video as its own stream, «USB-пристрої» (#699). «Тести 2.1.31» https://claude.ai/artifact/68FCMfuEFmh5VH8sQnjDT6
+  (carries everything not «так» in autotest 2.1.30; items marked «стенд — Claude» / «для власника»). E3822A is
+  disconnected: its second-stream hardware checks wait for it. NEXT: live test — drone on Starlink, PC on wired ISP.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
