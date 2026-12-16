@@ -16,6 +16,7 @@ from PySide6.QtQuick import QQuickWindow
 
 OURS = sys.argv[1].startswith('ours')
 OLD_FIRMWARE = sys.argv[1] == 'ours-old'
+UPDATE = sys.argv[1] == 'ours-update'
 app = QGuiApplication(sys.argv)
 
 def make(cls_name, fields, slots=None):
@@ -40,13 +41,32 @@ LINKS = {'chosen': 'local',
                     'reason': 'Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.',
                     'text': 'Сіра адреса від провайдера (Starlink/SIM) — «Адреса станції» не працюватиме, виберіть WireGuard.'},
          'video': 'Локальна мережа → цей ПК ✓', 'videoWhere': '192.168.1.5:5600'}
+LINKS['local'].update(pcAddress='192.168.1.5', sameSubnet=True, latencyMs=4)
+LINKS['starlink'].update(pcAddress='')
+LINKS['cloud'].update(handshakeAt=-1)
+LINKS['static'].update(steps=['Відкрийте роутер', 'Перекиньте порт 5600'], gateway='192.168.1.1', detail='', outside='')
+PREFS = {'order': ['local', 'starlink', 'cloud', 'static'], 'allowed': {'local': True, 'starlink': True, 'cloud': True, 'static': True}}
+pref_calls = []
+def move(self, d, k, delta):
+    pref_calls.append(('move', k, delta))
+    order = PREFS['order']; i = order.index(k); j = i + delta
+    order[i], order[j] = order[j], order[i]
+    self.changed.emit()
+def allow(self, d, k, on):
+    pref_calls.append(('allow', k, on))
+    PREFS['allowed'][k] = on
+    self.changed.emit()
 Connections = make('Connections', {'statuses': 'QVariantMap', 'selected': 'QVariantMap', 'cameraFacts': 'QVariantMap',
-                                   'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap'},
+                                   'cameraSetup': 'QVariantMap', 'bindStatus': 'QVariantMap', 'ipv6': 'QVariantMap'},
                    {'oursFor': ((str,), bool, lambda self, d: OURS),
                     'linksFor': ((str,), 'QVariantMap', lambda self, d: dict(LINKS)),
                     'select': ((str, str), bool, lambda self, d, k: chosen.append(k) or True),
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
+                    'linkPrefsFor': ((str,), 'QVariantMap', lambda self, d: {'order': list(PREFS['order']), 'allowed': dict(PREFS['allowed'])}),
+                    'moveKind': ((str, str, int), None, move),
+                    'setAllowed': ((str, str, bool), None, allow),
+                    'recheckKind': ((str, str), None, lambda self, d, k: pref_calls.append(('recheck', k))),
                     'refresh': ((), None, lambda self: None)})
 watched = []
 Agent = make('Agent', {'report': 'QVariantMap'},
@@ -76,18 +96,32 @@ Picture = make('Picture', {'revision': int},
                 'watch': ((str,), None, lambda self, d: picture_calls.append(('watch', d))),
                 'unwatch': ((), None, lambda self: picture_calls.append(('unwatch',))),
                 'resetAll': ((str,), None, lambda self, d: picture_calls.append(('reset', d)))})
-Hub = make('Hub', {'state': str, 'canInstall': bool}, {'install': ((), None, lambda self: None)})
+Hub = make('Hub', {'state': str, 'canInstall': bool, 'turnKey': str, 'reach': 'QVariantMap'},
+           {'install': ((), None, lambda self: None),
+            'reconnect': ((), None, lambda self: pref_calls.append(('reconnect',))),
+            'relayFor': ((str,), 'QVariantMap', lambda self, d: {'on': False})})
+Reach = make('Reach', {'revision': int},
+             {'checkOutside': ((str,), None, lambda self, d: pref_calls.append(('outside', d))),
+              'outsideChecking': ((str,), bool, lambda self, d: False)})
+Zone = make('Zone', {'info': str},
+            {'trackerFor': ((str,), 'QVariantMap', lambda self, d: {'on': True, 'holding': True, 'cpu': 9.7, 'here': True})})
+prepared = []
+Prepare = make('Prepare', {'states': 'QVariantMap'},
+               {'blockFor': ((str,), 'QVariantMap', lambda self, d: {'state': 'update', 'update': {'label': 'Uhiles 2.1.28'}} if UPDATE else {'state': 'ready'})})
+Add = make('Add', {'updating': bool, 'deviceId': str}, {'update': ((str,), None, lambda self, d: prepared.append(d))})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
 facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6', 'firmware': 'Uhiles 0.2.6', 'freeMb': 8.5,
-                'video': {'fps': 60, 'bitrateKbps': 4096}}}
+                'video': {'fps': 60, 'bitrateKbps': 4096}, 'clockOffsetS': -37.4, 'clockSynced': True}}
 objs = dict(
     connectionsRuntime=Connections(statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
-                                   bindStatus={}),
+                                   bindStatus={}, ipv6={'c1': {'pc': '', 'camera': '', 'direct': False}}),
+    stationReach=Reach(revision=0), cameraZone=Zone(info=''),
+    cameraPrepare=Prepare(states={}), cameraAdd=Add(updating=False, deviceId=''),
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text=''), cameraGuard=Guard(busy=False, reportFor='', message=''),
     station=Station(videoSharpen=True), cameraNight=Night(busy=False, mode='day', message='День'),
-    wireguardHub=Hub(state='ready', canInstall=False), cameraPicture=Picture(revision=0))
+    wireguardHub=Hub(state='ready', canInstall=False, turnKey='missing', reach={}), cameraPicture=Picture(revision=0))
 engine = QQmlEngine()
 for name, obj in objs.items():
     engine.rootContext().setContextProperty(name, obj)
@@ -126,6 +160,13 @@ assert number_texts == [('Чип', '47'), ('Процесор', '12'), ('Флеш
 unit_texts = [o.property('text') for o in walk(item('cameraNumber-temp'), []) if o.property('text') in ('°C ↑', '°C')]
 assert unit_texts == ['°C ↑'], unit_texts  # amber heat level: the arrow beside the unit
 assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dialog.findChildren(QObject, 'cameraFactsSummary')
+if UPDATE:
+    # The camera's firmware is older than the station's: «↑ Оновити до X», the same update as the device card.
+    assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити до 2.1.28'
+    item('cameraUpdate').clicked.emit()
+    assert prepared == ['c1']
+    print('ok')
+    sys.exit(0)
 assert not item('cameraUpdate').property('visible'), 'no newer firmware: no «↑»'
 # Name and ID in one row, the placeholder just «Без назви».
 assert item('cameraNameField').property('placeholderText') == 'Без назви'
@@ -160,8 +201,6 @@ assert item('cameraLinkChoice-cloud').property('choosable'), 'configured WireGua
 assert not item('cameraLinkChoice-starlink').property('choosable'), 'IPv6 greyed: the camera has none'
 item('cameraLinkChoice-starlink').clicked.emit()
 assert chosen == [], 'a network that cannot work is not chosen'
-item('cameraLinkChoice-cloud').clicked.emit()
-assert chosen == ['cloud'], chosen
 # Fewer buttons (owner 2026-12-10): the station does these by itself; the home card keeps «Оновити».
 for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit', 'fcLinkManualToggle',
              'fcLinkManualBox', 'cameraSettingsSave', 'cameraMaintenance'):
@@ -169,10 +208,56 @@ for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit
 assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
 assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
 assert not any('Станція сама перевіряє' in t or t == 'Обслуговування' for t in shown), shown
+# «Мережі камери» (owner 2026-12-16): rows in «Авто»'s order, ↑↓, each unfolds, «Дозволено».
+def row_order():
+    rows = [o for o in walk(item('cameraOursLinks'), []) if str(o.objectName()).startswith('cameraLinkChoice-')]
+    rows.sort(key=lambda o: o.mapToScene(QPointF(0, 0)).y())
+    return [str(o.objectName()).split('-')[1] for o in rows]
+from PySide6.QtCore import QPointF
+assert row_order() == ['local', 'starlink', 'cloud', 'static'], row_order()
+item('cameraLinkMove-starlink-down').clicked.emit()
+for _ in range(5): app.processEvents()
+assert ('move', 'starlink', 1) in pref_calls and row_order() == ['local', 'cloud', 'starlink', 'static'], row_order()
+assert item('cameraLinkMove-local-up').property('opacity') < 1, 'the first row has no ↑'
+for kind in ('local', 'starlink', 'static', 'cloud'):
+    assert not item('cameraLinkDetails-' + kind).property('visible')
+    item('cameraLinkOpen-' + kind).clicked.emit()
+for _ in range(5): app.processEvents()
+for kind in ('local', 'starlink', 'static', 'cloud'):
+    assert item('cameraLinkDetails-' + kind).property('visible'), kind
+def inside(kind, name):
+    found = [o for o in walk(item('cameraLinkDetails-' + kind), []) if o.objectName() == name]
+    assert found, (kind, name)
+    return found[0]
+assert inside('local', 'cameraLocalSubnet').property('text') == 'так'
+assert item('cameraLinkWhy-starlink').property('text') == 'У провайдера ПК немає IPv6: цим шляхом відео не піде.'
+assert inside('cloud', 'cameraWgHandshake').property('text') == 'ще не було'
+assert inside('cloud', 'cameraWgRelayOff').property('visible'), 'relay off without the TURN key: said'
+assert not inside('local', 'cameraWgRelayOff').property('visible')
+assert inside('static', 'cameraStaticRouterHelp').property('visible') and inside('static', 'cameraStaticRouter').property('visible')
+assert not inside('cloud', 'cameraStaticRouter').property('visible'), 'only on «Адреса станції»'
+inside('starlink', 'cameraIpv6Check').clicked.emit(); inside('static', 'cameraStaticOutsideCheck').clicked.emit()
+inside('cloud', 'cameraWgReconnect').clicked.emit()
+assert ('recheck', 'starlink') in pref_calls and ('outside', 'c1') in pref_calls and ('reconnect',) in pref_calls
+assert not [n for n in ('cameraLocalFind', 'cameraLanSearch') if dialog.findChildren(QObject, n)], 'no «find again» (D6)'
+assert item('cameraTracker').property('text') == 'Трекер цілі: увімкнено · веде ціль · процесор камери на трекер 10 %'
+assert visible('cameraDiagnostics') and item('cameraClockOffset').property('text') == 'відставав від ПК на 37 с · виправлено'
 shot = os.environ.get('UH_SHOT')
 if shot:
     for _ in range(40): app.processEvents()
     win.grabWindow().save(shot)
+item('cameraLinkAllowed-cloud').toggle(); item('cameraLinkAllowed-cloud').toggled.emit()
+for _ in range(5): app.processEvents()
+assert ('allow', 'cloud', False) in pref_calls
+assert item('cameraLink-cloud').property('text') == 'WireGuard — вимкнено (не дозволено)'
+assert not visible('cameraAllowAsk')
+item('cameraLinkChoice-cloud').clicked.emit()
+for _ in range(5): app.processEvents()
+assert chosen == [] and visible('cameraAllowAsk'), 'a kind that is not allowed: asked once, not taken'
+item('cameraAllowYes').clicked.emit()
+for _ in range(5): app.processEvents()
+assert ('allow', 'cloud', True) in pref_calls and chosen == ['cloud'] and not visible('cameraAllowAsk')
+chosen.clear()
 # «Чіткість відео» is always on (owner 2026-12-12, «А») and «Шторка» goes by the remote only: neither is in the ⚙.
 for gone in ('videoSharpen', 'videoSharpenHint', 'videoSharpenNote', 'cameraNightRow', 'nightDay', 'nightNight', 'nightMessage'):
     assert not dialog.findChildren(QObject, gone) and not [o for o in walk(dialog.property('contentItem'), []) if o.objectName() == gone], gone
@@ -196,7 +281,7 @@ dialog.close()
 for _ in range(5): app.processEvents()
 assert renamed == [('c1', 'Розвідник')], renamed
 assert watched == ['c1', ''], 'closed: the agent no longer follows this window'
-assert chosen == ['cloud'], 'nothing switched by itself'
+assert chosen == [], 'nothing switched by itself'
 
 print('ok')
 """
@@ -219,3 +304,7 @@ def _run(kind, extra_env=None):
 
 def test_uhiles_camera_settings_are_shown_not_typed():
     _run("ours")
+
+
+def test_update_button_only_for_older_firmware():
+    _run("ours-update")

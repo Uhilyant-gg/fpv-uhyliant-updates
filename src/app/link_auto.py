@@ -13,6 +13,8 @@ Rules (owner directive «максимальна автоматизація»):
 - Never while a switch is in progress; a kind whose switch brought no video in SWITCH_TIMEOUT_S rests COOLDOWN_S; a
   «better» switch that failed goes back to the kind before it.
 - A manual chip click turns «Авто» off (ConnectionsRuntime.select).
+- The pilot's order and «Дозволено» per camera (the camera ⚙, owner 2026-12-16, LinkPrefs): «Авто» tries the kinds in
+  that order (an earlier kind wins unless a later one is clearly faster) and never takes a kind that is not «Дозволено».
 """
 
 from __future__ import annotations
@@ -41,17 +43,40 @@ def short(kind) -> str:
     return SHORT.get(kind, str(kind or "—"))
 
 
-def _rank(kind, entry):
-    latency = entry.get("latencyMs")
-    order = ORDER.index(kind) if kind in ORDER else len(ORDER)
-    return (latency if isinstance(latency, (int, float)) else 1e9, order)
+def _latency(entry):
+    latency = (entry or {}).get("latencyMs")
+    return latency if isinstance(latency, (int, float)) else None
 
 
-def best(candidates: dict) -> str:
-    """The fastest kind of {kind: status entry}; "" when there is none."""
+def clearly_faster(a: dict, b: dict) -> bool:
+    """Status entry a is clearly faster than b (≥ BETTER_RATIO and ≥ BETTER_MS): both measured."""
+    la, lb = _latency(a), _latency(b)
+    return la is not None and lb is not None and la <= lb * BETTER_RATIO and lb - la >= BETTER_MS
+
+
+def _index(kind, order) -> int:
+    order = tuple(order or ORDER)
+    return order.index(kind) if kind in order else len(order)
+
+
+def preferred(a, b, candidates: dict, order=ORDER) -> bool:
+    """Kind a is better than kind b: clearly faster, or earlier in the pilot's order and not clearly slower."""
+    ea, eb = candidates.get(a) or {}, candidates.get(b) or {}
+    if clearly_faster(ea, eb):
+        return True
+    return _index(a, order) < _index(b, order) and not clearly_faster(eb, ea)
+
+
+def best(candidates: dict, order=ORDER) -> str:
+    """The kind of {kind: status entry} «Авто» takes: the first in the pilot's order that no other one is clearly faster
+    than (equal delay or none measured: the order decides); "" when there is none."""
     if not candidates:
         return ""
-    return min(candidates, key=lambda k: _rank(k, candidates[k]))
+    ranked = sorted(candidates, key=lambda k: (_index(k, order), _latency(candidates[k]) or 1e9))
+    for kind in ranked:
+        if not any(clearly_faster(candidates[o], candidates[kind]) for o in ranked if o != kind):
+            return kind
+    return min(ranked, key=lambda k: _latency(candidates[k]) or 1e9)
 
 
 class AutoState:
@@ -75,16 +100,17 @@ class AutoState:
         """Seconds the kind still rests (0 = may be used)."""
         return max(0.0, self.cooldown.get(kind, -1e9) - now)
 
-    def decide(self, now, current, statuses, video_lost=False):
-        """(kind, reason) to switch to now, or None. reason: first | lost | better."""
+    def decide(self, now, current, statuses, video_lost=False, order=ORDER, allowed=None):
+        """(kind, reason) to switch to now, or None. reason: first | lost | better. order: the pilot's order of kinds;
+        allowed: the kinds «Авто» may take (None = all); a current kind that is not allowed is left like a lost one."""
         self.follow(current)
         candidates = {
             k: v
             for k, v in (statuses or {}).items()
-            if (v or {}).get("state") == "available" and not self.resting(k, now)
+            if (v or {}).get("state") == "available" and not self.resting(k, now) and (allowed is None or k in allowed)
         }
         if not current:
-            kind = best(candidates)
+            kind = best(candidates, order)
             return (kind, "first") if kind else None
         if current not in candidates or video_lost:
             self.better = None
@@ -94,25 +120,14 @@ class AutoState:
             # video_lost already means VIDEO_LOST_S without a packet: no second wait.
             wait = 0.0 if video_lost and current in candidates else LOST_S
             if others and now - self.lost_since >= wait:
-                return best(others), "lost"
+                return best(others, order), "lost"
             return None
         self.lost_since = None
-        latency = candidates[current].get("latencyMs")
-        if not isinstance(latency, (int, float)):
+        better = {k: v for k, v in candidates.items() if k != current and preferred(k, current, candidates, order)}
+        if not better:
             self.better = None
             return None
-        faster = {
-            k: v
-            for k, v in candidates.items()
-            if k != current
-            and isinstance(v.get("latencyMs"), (int, float))
-            and v["latencyMs"] <= latency * BETTER_RATIO
-            and latency - v["latencyMs"] >= BETTER_MS
-        }
-        if not faster:
-            self.better = None
-            return None
-        kind = best(faster)
+        kind = best(better, order)
         if self.better is None or self.better[0] != kind:
             self.better = (kind, now)
             return None
@@ -209,5 +224,90 @@ class AutoStore:
             return
         try:
             write_json_atomic(self.path, {d: False for d in sorted(self._off)})
+        except OSError:
+            pass  # kept for this run only
+
+
+KINDS = ORDER
+
+
+class LinkPrefs:
+    """The camera ⚙ «Мережі камери» per camera (owner 2026-12-16): the order «Авто» tries the kinds in and the kinds that
+    are not «Дозволено». {device id: {"order": [...], "off": [...]}} next to connections.json; default = ORDER, all on."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else None
+        raw = read_json(self.path, {}) if self.path else {}
+        self._prefs: dict[str, dict] = {}
+        for device_id, entry in raw.items() if isinstance(raw, dict) else []:
+            if isinstance(entry, dict):
+                clean = {
+                    "order": self._clean(entry.get("order")),
+                    "off": [k for k in KINDS if k in (entry.get("off") or [])],
+                }
+                self._prefs[str(device_id)] = clean
+
+    @classmethod
+    def beside(cls, store):
+        path = getattr(store, "path", None)
+        if not path:
+            return cls(None)
+        path = Path(path)
+        return cls(path.with_name(path.stem + "-prefs.json"))
+
+    @staticmethod
+    def _clean(order) -> list:
+        seen = [k for k in (order if isinstance(order, (list, tuple)) else []) if k in KINDS]
+        seen = list(dict.fromkeys(seen))
+        return seen + [k for k in KINDS if k not in seen]
+
+    def order(self, device_id) -> list:
+        return list((self._prefs.get(device_id) or {}).get("order") or KINDS)
+
+    def allowed(self, device_id, kind) -> bool:
+        return kind not in ((self._prefs.get(device_id) or {}).get("off") or [])
+
+    def allowed_set(self, device_id) -> set:
+        return {k for k in KINDS if self.allowed(device_id, k)}
+
+    def set_allowed(self, device_id, kind, on) -> bool:
+        """True when it changed."""
+        if kind not in KINDS or self.allowed(device_id, kind) == bool(on):
+            return False
+        entry = self._prefs.setdefault(device_id, {"order": list(KINDS), "off": []})
+        off = set(entry["off"])
+        if on:
+            off.discard(kind)
+        else:
+            off.add(kind)
+        entry["off"] = [k for k in KINDS if k in off]
+        self._save()
+        return True
+
+    def move(self, device_id, kind, delta) -> bool:
+        """Kind one place earlier (delta -1) or later (+1) in «Авто»'s order; True when it moved."""
+        order = self.order(device_id)
+        if kind not in order:
+            return False
+        i = order.index(kind)
+        j = i + (1 if delta > 0 else -1)
+        if not 0 <= j < len(order):
+            return False
+        order[i], order[j] = order[j], order[i]
+        entry = self._prefs.setdefault(device_id, {"order": list(KINDS), "off": []})
+        entry["order"] = order
+        self._save()
+        return True
+
+    def forget(self, device_id):
+        if self._prefs.pop(device_id, None) is not None:
+            self._save()
+
+    def _save(self):
+        if self.path is None:
+            return
+        keep = {d: e for d, e in self._prefs.items() if e.get("off") or e.get("order") != list(KINDS)}
+        try:
+            write_json_atomic(self.path, {d: keep[d] for d in sorted(keep)})
         except OSError:
             pass  # kept for this run only

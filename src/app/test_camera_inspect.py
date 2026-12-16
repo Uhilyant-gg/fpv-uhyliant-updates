@@ -199,3 +199,64 @@ def test_ircut_pins_are_read_from_the_camera_itself():
     assert ci.parse_ircut('"78"\n"79"') == [78, 79]
     for bad in ("", "78\n", "78\n78", "sh: cli: not found\n", "78\n9999"):
         assert ci.parse_ircut(bad) == []
+
+
+# --- the camera's clock: set from this PC at every connect (owner 2026-12-16, no button) ------------------------------
+
+
+def test_every_connect_sets_a_wrong_camera_clock_from_the_pc():
+    answers = full()
+    answers[ci.READ_ONLY_COMMANDS["clock"]] = "1000\n"  # the camera woke up in 1970
+
+    class Camera(Session):
+        def run(self, command):
+            self.commands.append(command)
+            if command.startswith("date -u -s"):
+                return 0, ""
+            return (0, self.answers[command]) if command in self.answers else (127, "")
+
+    camera = Camera(answers)
+
+    class Shell:
+        def __init__(self, host, user, password):
+            pass
+
+        def __enter__(self):
+            return camera
+
+        def __exit__(self, *exc):
+            return False
+
+    pool = ci.InspectorPool(lambda _host: [("root", "12345")], Shell)
+    first = pool.inspect("192.168.1.10")
+    sets = [c for c in camera.commands if c.startswith("date -u -s")]
+    assert len(sets) == 1 and sets[0].startswith("date -u -s @"), camera.commands
+    assert first["clockSynced"] is True and first["clockOffsetS"] < -1e9
+    epoch = int(sets[0].split("@")[1].split()[0])
+    import time
+
+    assert abs(epoch - time.time()) < 5, "the PC's own time"
+
+
+def test_a_clock_already_right_is_left_alone():
+    answers = full()
+    answers[ci.READ_ONLY_COMMANDS["clock"]] = "1700000000\n"
+    session = Session(answers)
+    facts = ci.read_facts(session, wall=lambda: 1700000000.4)
+    assert facts["clockOffsetS"] == -0.4 and facts["clockSynced"] is True
+    assert not any(c.startswith("date -u -s") for c in session.commands)
+    facts = ci.read_facts(Session(answers), wall=lambda: 1700000060.0)  # 60 s off; the set fails (127)
+    assert facts["clockOffsetS"] == -60.0 and facts["clockSynced"] is False
+
+
+def test_clock_set_command_has_a_busybox_fallback():
+    assert ci.clock_set_command(0) == "date -u -s @0 >/dev/null 2>&1 || date -u -s '1970-01-01 00:00:00' >/dev/null"
+
+
+def test_the_cameras_wireguard_handshake_is_read():
+    answers = full()
+    answers[ci.READ_ONLY_COMMANDS["wg"]] = "pub=abc\nstate=up\nhandshake=12\nrx=10\n"
+    assert ci.read_facts(Session(answers), wall=lambda: 1000.0)["wgHandshakeAt"] == 988.0
+    answers[ci.READ_ONLY_COMMANDS["wg"]] = "state=up\nhandshake=-1\n"
+    assert ci.read_facts(Session(answers), wall=lambda: 1000.0)["wgHandshakeAt"] == -1
+    assert "wgHandshakeAt" not in ci.read_facts(Session(full()))

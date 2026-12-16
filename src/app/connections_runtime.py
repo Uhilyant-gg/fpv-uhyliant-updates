@@ -8,6 +8,7 @@ video then uses that type's address.
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 import threading
 import time
@@ -22,6 +23,7 @@ from rtp_relay import plain_ip
 import udp_probes
 
 PUSH_FRESH_S = 3.0
+LOCAL_DETAIL_S = 10.0  # the camera ⚙ «Локальна мережа»: this PC's adapters read again at most this often
 # The path the camera's agent answered on last (camera_agent, owner 2026-12-11 «завжди відновлюватись»): the station's
 # other work (settings, SSH) goes that way while it is this fresh.
 AGENT_PATH_FRESH_S = 3.0
@@ -202,6 +204,10 @@ class ConnectionsRuntime(QObject):
         self._timer.timeout.connect(self.refresh)
         # «Авто» (link_auto): per camera, ON unless the pilot clicked a chip; the video path is picked by itself.
         self._auto_store = link_auto.AutoStore.beside(store)
+        self._adapters: list = []
+        self._adapters_at = None
+        # The camera ⚙: the order «Авто» tries the kinds in and the kinds it may take («Дозволено»), per camera.
+        self._link_prefs = link_auto.LinkPrefs.beside(store)
         self._auto_state: dict[str, link_auto.AutoState] = {}
         self._switches: dict[str, link_auto.Switch] = {}
         self._path_events: list[dict] = []
@@ -237,6 +243,9 @@ class ConnectionsRuntime(QObject):
                     "freeMb": round(facts["freeKb"] / 1024, 1) if facts.get("freeKb") else 0,
                     "starlinkFromCamera": addresses.get("starlinkSource") == "camera",
                     "video": dict(facts.get("video") or {}),
+                    # «Для діагностики»: how far the camera's clock was off before the station set it.
+                    "clockOffsetS": facts.get("clockOffsetS"),
+                    "clockSynced": facts.get("clockSynced"),
                 }
         return result
 
@@ -550,6 +559,29 @@ class ConnectionsRuntime(QObject):
             self._auto_state.pop(device_id, None)  # a fresh look: no hysteresis carried from before
             self.changed.emit()
 
+    @Slot(str, result="QVariantMap")
+    def linkPrefsFor(self, device_id):
+        """The camera ⚙: {order: [kinds, «Авто» tries the first first], allowed: {kind: bool}}."""
+        return {
+            "order": self._link_prefs.order(device_id),
+            "allowed": {k: self._link_prefs.allowed(device_id, k) for k in link_auto.KINDS},
+        }
+
+    @Slot(str, str, bool)
+    def setAllowed(self, device_id, kind, on):
+        """«Дозволено» off: «Авто» never takes this kind for this camera (the video moves off it as soon as another
+        kind carries it; nothing is cut before that)."""
+        if self._link_prefs.set_allowed(device_id, kind, bool(on)):
+            self._auto_state.pop(device_id, None)
+            self.changed.emit()
+
+    @Slot(str, str, int)
+    def moveKind(self, device_id, kind, delta):
+        """↑ (-1) / ↓ (+1): the kind earlier or later in the order «Авто» tries."""
+        if self._link_prefs.move(device_id, kind, int(delta)):
+            self._auto_state.pop(device_id, None)
+            self.changed.emit()
+
     @Slot(str, result=str)
     def switchingFor(self, device_id):
         """The kind the video is being moved to now ("" when no change is in progress)."""
@@ -577,7 +609,7 @@ class ConnectionsRuntime(QObject):
             resting = state.resting(kind, now) if state is not None else 0.0
             if available and resting:
                 reason = f"Відео цим шляхом не пішло: Авто спробує знову за {max(1, round(resting))} с"
-            out[kind] = {"available": available, "reason": reason}
+            out[kind] = {"available": available, "reason": reason, "allowed": self._link_prefs.allowed(device_id, kind)}
         return out
 
     def _why_not(self, device_id, kind, entry) -> str:
@@ -658,7 +690,14 @@ class ConnectionsRuntime(QObject):
                 state.had_video = True
             # Its video came on this kind and stopped, while somebody on this PC listens for it.
             lost = state.had_video and self.push_port_held(device_id) and (age is None or age > link_auto.VIDEO_LOST_S)
-            choice = state.decide(now, current, self._statuses[device_id], lost)
+            choice = state.decide(
+                now,
+                current,
+                self._statuses[device_id],
+                lost,
+                order=self._link_prefs.order(device_id),
+                allowed=self._link_prefs.allowed_set(device_id),
+            )
             if choice is None:
                 continue
             kind, reason = choice
@@ -831,11 +870,56 @@ class ConnectionsRuntime(QObject):
                 # Why a way does not work now; "" while it answers or is being checked.
                 "reason": "" if state in ("available", "checking", "") else str(status.get("label") or ""),
                 "label": self.labelFor(device_id, kind),
+                "latencyMs": status.get("latencyMs"),
             }
+        out["local"].update(self._local_detail(out["local"]["address"]))
+        out["starlink"]["pcAddress"] = self._pc_ipv6() or ""
+        facts = self._addresses.get(device_id, {}).get("facts") or {}
+        # The camera's own WireGuard: when its tunnel last shook hands with the hub (camera_inspect, uhwg status).
+        out["cloud"]["handshakeAt"] = facts.get("wgHandshakeAt")
         out["static"] = self._static_link(device_id, statuses.get("static") or {})
         out["video"] = self._video_text(device_id)
         out["videoWhere"] = self._video_where(device_id)
         return out
+
+    def _local_detail(self, camera) -> dict:
+        """The camera ⚙ «Локальна мережа»: this PC's LAN address toward the camera and whether both are on one
+        subnet (the PC adapter's own mask; read at most every LOCAL_DETAIL_S)."""
+        if not camera or ":" in str(camera):
+            return {"pcAddress": "", "sameSubnet": None}
+        now = self._clock()
+        if self._adapters_at is None or now - self._adapters_at > LOCAL_DETAIL_S:
+            self._adapters_at = now
+            try:
+                import pc_network
+
+                self._adapters = pc_network.read_adapters()
+            except Exception:  # noqa: BLE001 - shown as unknown
+                self._adapters = []
+        try:
+            ip = ipaddress.ip_address(camera)
+        except ValueError:
+            return {"pcAddress": "", "sameSubnet": None}
+        for adapter in self._adapters:
+            try:
+                if ip in ipaddress.ip_network(adapter["network"]):
+                    return {"pcAddress": adapter["address"], "sameSubnet": True}
+            except (KeyError, ValueError):
+                continue
+        return {
+            "pcAddress": self._lan_for(camera) if self._adapters else "",
+            "sameSubnet": False if self._adapters else None,
+        }
+
+    @Slot(str, str)
+    def recheckKind(self, device_id, kind):
+        """The camera ⚙ «Перевірити шлях»: this way probed again now (IPv6 also its direct-path check)."""
+        if device_id not in self._statuses or kind not in cp.TYPES:
+            return
+        if kind == "starlink":
+            self.checkIpv6(device_id)
+        if (self._statuses[device_id].get(kind) or {}).get("state") not in ("unconfigured", "unsupported"):
+            self._probe(device_id, kind, force=True)
 
     def _static_link(self, device_id, status) -> dict:
         """«Адреса станції» in the camera ⚙: the PC's public address and port, and why it cannot work now."""
@@ -1065,6 +1149,7 @@ class ConnectionsRuntime(QObject):
         self._switches.pop(device_id, None)
         self._auto_state.pop(device_id, None)
         self._auto_store.forget(device_id)
+        self._link_prefs.forget(device_id)
         if self._addresses.pop(device_id, None) is not None:
             self._store.save(self._addresses)
             self._sync_listeners()
@@ -1639,9 +1724,9 @@ class ConnectionsRuntime(QObject):
         self._statuses[device_id][kind] = cp.status_entry(state, latency, None)
         if state == "available":
             self._note_seen(device_id, host)
-        if state == "available" and not self._selected.get(device_id):
-            # Nothing chosen yet: the first connection that answers is chosen by itself; the pilot can
-            # pick another on the camera's card.
+        if state == "available" and not self._selected.get(device_id) and self._link_prefs.allowed(device_id, kind):
+            # Nothing chosen yet: the first connection that answers is chosen by itself (never one that is not
+            # «Дозволено» in the camera ⚙); «Авто» then moves it to the best one in the pilot's order.
             self._selected[device_id] = kind
         self.changed.emit()
         if state == "available" and kind in ("local", "cloud", "starlink"):

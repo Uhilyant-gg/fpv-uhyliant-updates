@@ -1873,6 +1873,19 @@ class WireGuardHub(QObject):
         self.networkChanged.emit()
 
     @Slot()
+    def reconnect(self):
+        """The camera ⚙ «Перепідключити тунель»: what the station does after this PC moved, without the move: this hub's
+        place published again, the silent cameras looked for every second for a minute, the router's port (or a
+        member's join) checked again and a heartbeat to every camera. Nothing is cut: a relay that carries stays."""
+        import meet as _meet
+
+        self._fast_until = self._clock() + _meet.FAST_S
+        self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
+        self.meetTick()
+        self.checkReach()
+        self.heartbeat()
+
+    @Slot()
     def heartbeat(self):
         """One small packet to each camera through the tunnel (the hub only: a member's cameras are on the group
         server PC's hub, which sends them). Nothing answers it; uhwg counts the bytes received."""

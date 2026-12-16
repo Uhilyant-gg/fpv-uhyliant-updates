@@ -346,6 +346,9 @@ class StationReach(QObject):
         self._gateway_fn = gateway
         self._outside: dict[int, dict] = {}  # external port -> {state: ok|lost|unknown, at, ip}
         self._outside_busy = False
+        self._outside_asked: set[str] = (
+            set()
+        )  # the camera ⚙ «Перевірити порт ззовні»: these cameras' ports looked at now
         self._connections = connections
         self._devices = devices
         self._send = send_probe
@@ -413,6 +416,25 @@ class StationReach(QObject):
         already opened: the same as the 10-minute look, only sooner."""
         self._dirty = True
         self.tick()
+
+    @Slot(str)
+    def checkOutside(self, device_id):
+        """The camera ⚙ «Перевірити порт ззовні»: the router looked at again and this camera's port checked from the
+        internet now (the same outside probe as every few minutes), whichever way its video goes."""
+        if not device_id:
+            return
+        port = self._port(device_id)
+        if port:
+            self._outside.pop(self.external_port(port), None)
+        self._outside_asked.add(str(device_id))
+        self._dirty = True
+        self.tick()
+        self._emit()
+
+    @Slot(str, result=bool)
+    def outsideChecking(self, device_id):
+        """«Перевірити порт ззовні» was pressed and its answer has not come yet."""
+        return str(device_id) in self._outside_asked
 
     # --- used by connections_runtime -----------------------------------------------------------------------------
     def external_port(self, port: int) -> int:
@@ -690,15 +712,22 @@ class StationReach(QObject):
         net = self._net
         ip = net.get("publicIp", "")
         if not ip or net.get("state") in NEVER:
+            if self._outside_asked:  # no public address to check: the verdict already says why
+                self._outside_asked.clear()
+                self._emit()
             return
         selected = getattr(self._connections, "selected", {}) or {}
         held = getattr(self._connections, "push_port_held", None)
-        candidates = [d for d, kind in selected.items() if kind == "static"]
+        candidates = list(self._outside_asked) + [d for d, kind in selected.items() if kind == "static"]
         active = getattr(self._devices, "activeId", "") or ""
         if active and net.get("state") in NO_PORT:  # the router refuses: only a port forwarded by hand can work
             candidates.append(active)
         for device_id in dict.fromkeys(candidates):
+            asked = device_id in self._outside_asked
+            self._outside_asked.discard(device_id)  # answered below, or it cannot be (nobody listens on its port)
             if held is not None and not held(device_id):
+                if asked:
+                    self._emit()
                 continue
             port = self._port(device_id)
             if not port:

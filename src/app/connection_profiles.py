@@ -38,6 +38,9 @@ FACT_KEYS = (
     "variant",
     "version",
     "ircutPins",  # the IR-cut filter's pins (uhircut on the camera, camera_inspect)
+    "clockOffsetS",  # the camera's clock − this PC's before the sync (camera_inspect.sync_clock), «Для діагностики»
+    "clockSynced",
+    "wgHandshakeAt",  # PC time of the camera's last WireGuard handshake with the hub (-1 never)
 )
 
 _HOSTNAME = re.compile(

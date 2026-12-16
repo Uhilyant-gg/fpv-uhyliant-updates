@@ -633,6 +633,30 @@ def test_the_video_port_checked_from_outside_and_again_by_itself(monkeypatch):
     assert len(calls) == 3, "at once after this PC changed network"
 
 
+def test_the_camera_window_checks_the_port_from_outside_now_whatever_the_type(monkeypatch):
+    # The camera ⚙ «Перевірити порт ззовні» (owner 2026-12-16): the same outside probe, at once, on any chosen way.
+    monkeypatch.setattr(sr, "PROOF_WAIT_S", 0.05)
+    calls = []
+
+    def send(ip, port, data):
+        calls.append((ip, port))
+        return True
+
+    conns = FakeConnections()
+    conns.selected = {"c1": "local"}
+    reach, conns, clock = runtime(FakeIgd(), outside=send, conns=conns)
+    reach.tick()
+    assert calls == [], "LAN chosen: not looked at by itself"
+    reach.checkOutside("c1")
+    assert calls == [("93.170.12.5", 5600)] and not reach.outsideChecking("c1")
+    assert reach.verdict("c1")["outside"] == "lost"
+    reach.checkOutside("c1")
+    assert len(calls) == 2, "pressed again: checked again at once, not in 45 s"
+    conns.held = False
+    reach.checkOutside("c1")
+    assert len(calls) == 2 and not reach.outsideChecking("c1"), "nobody listens on the port: nothing to see, not stuck"
+
+
 def test_a_port_forwarded_by_hand_turns_green_from_outside_and_the_type_is_never_switched():
     reach, conns, _ = runtime(FakeIgd(refuse=606), outside=relay())
     conns.selected = {}

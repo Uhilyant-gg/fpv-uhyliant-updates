@@ -349,6 +349,19 @@ def test_heartbeat_goes_to_each_camera_through_the_tunnel(tmp_path):
     assert sorted(sent) == sorted([h.address_of("cam-1"), h.address_of("cam-2")])
 
 
+def test_reconnect_from_the_camera_window_looks_fast_and_cuts_nothing(tmp_path):
+    """The camera ⚙ «Перепідключити тунель» (owner 2026-12-16): fast looks for a minute, a heartbeat, no relay dropped,
+    no «network changed» for the rest of the station (the cameras are not re-pointed)."""
+    sent, moved = [], []
+    h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: True)
+    h._heartbeat_send = sent.append
+    h.networkChanged.connect(lambda: moved.append(1))
+    h.camera_config("cam-1", key(7))
+    h.reconnect()
+    assert h._fast() and h._meet_timer.interval() == int(meet.FAST_EVERY_S * 1000)
+    assert sent == [h.address_of("cam-1")] and moved == [] and not h._drop_relays
+
+
 def test_the_hub_knocks_on_an_answering_camera_rarely_and_never_while_its_agent_answers(tmp_path):
     """Owner's camera, 2026-12-08: knocks on its SSH port from the hub's tunnel address too. Its agent answering there
     = alive with no packet; otherwise one knock per look (once a minute)."""

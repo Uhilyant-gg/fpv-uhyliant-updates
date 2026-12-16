@@ -330,6 +330,22 @@ class CameraZone(QObject):
             self._notice = text
             self.noticeChanged.emit()
 
+    @Slot(str, result="QVariantMap")
+    def trackerFor(self, device_id):
+        """The camera ⚙ «Трекер цілі»: {on: «Захват цілі» keeps the camera's tracker armed, holding: the camera's own
+        tracker leads a target now, cpu: its share of the camera's CPU % (the agent's uh_zone «trk» line; None when not
+        reported: only while it leads), here: this camera is the one the station follows}."""
+        here = bool(device_id) and device_id == self._camera
+        trk = (self._s("trk") or {}) if here else {}
+        cpu = trk.get("cpu") if isinstance(trk, dict) else None
+        holding = here and self._cam_live()
+        return {
+            "on": bool(self._capture_on),
+            "holding": bool(holding),
+            "cpu": float(cpu) if holding and isinstance(cpu, (int, float)) and cpu > 0 else None,
+            "here": here,
+        }
+
     @Property(str, notify=changed)
     def info(self):
         """A short line for the popup: the zoom really shown, the detail limit, the camera's cost."""
