@@ -11,6 +11,8 @@ WHY = net_priority.available()
 
 
 @pytest.mark.skipif(bool(WHY), reason=WHY or "")
+# Real queues and milliseconds on a shared runner: one rerun, said in the job summary (tools/ci/ci_pytest.py).
+@pytest.mark.flaky(reruns=1)
 def test_telemetry_and_control_keep_their_rate_and_latency_while_the_video_gives_way():
     agent = str(net_priority.AGENT_X86)
     before = net_priority.run(agent, before=True)

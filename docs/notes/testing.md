@@ -2,6 +2,22 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CI SPEED AND FLAKES (owner 2026-12-16: a release in 30-40 min, not 1.5 h). verify.yml: job `changes` decides the path;
+  the full path runs `linux-tests` (3 shards), `windows-full-suite` (3 shards, not on PRs), `virtual-camera-net`
+  (WireGuard/TURN/net_move/net_priority benches), `virtual-camera-e2e` (station vs the virtual camera), two
+  `virtual-camera-chaos` halves, `windows-pairing-secret-store`; a release commit (only VERSION.json, version.py,
+  changelog.json, firmware_pin.py) on a parent with a green FULL verify runs only `release-light` (ruff, the version/
+  changelog/pin tests, check_release_pin with the agent md5, project_doctor). The job `verify` at the end is the one
+  status (branch protection, E13). E13 (automated-ota.yml `verified-source`, tools/release_gate.py + release_policy.gate):
+  a full green verify of the release commit, OR release-only diff + full green parent + green light job. Shards:
+  tools/ci/ci_pytest.py (`-p ci_pytest`, UH_SHARD=i/N; files split by tools/ci/test_durations.json; refresh it from the
+  `test-durations-*` artifacts with `python tools/ci/ci_pytest.py merge linux|windows <files>`). Flaky safety net:
+  pytest-rerunfailures, ONLY `@pytest.mark.flaky(reruns=1)` tests (test_dvr_recording_qt mp4, test_net_priority), each
+  rerun a warning + job-summary line (tools/ci/rerun_summary.py). Flakes fixed 2026-12-16: dvr mp4 (stopped after 45
+  frames offered, not 45 taken: Media Foundation started late, nothing recorded), home_connection_qml (8-s «checking»
+  window of real time ran out on a slow runner), net_priority (2-ms socket timeout made the station's sendto time out on
+  the saturated link; now non-blocking as camera_agent), route_discovery (one test reached the real 192.168.0.x).
+
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
   list_computer_folders + request_computer_folder) and Claude runs the tests itself: the station, its logs, the

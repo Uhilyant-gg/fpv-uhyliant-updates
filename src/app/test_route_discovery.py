@@ -335,6 +335,11 @@ def test_our_firmware_is_recognised_by_its_ssh_server_and_the_stations_key(monke
     import route_discovery
 
     asked = []
+    # No real network: a camera that is not ours falls through to the HTTP pages, which went to the real 192.168.0.x
+    # with 0.65-s timeouts (2.6 s a run, slower under load, and a device answering on the build machine's network
+    # would have changed the result).
+    monkeypatch.setattr(route_discovery, "_fetch", lambda *args, **kwargs: (None, 0))
+    monkeypatch.setattr(route_discovery, "setup_pending", lambda host, timeout=None: None)
     monkeypatch.setattr(route_discovery, "_tcp_open", lambda host, port, cancel: port == 22)
     monkeypatch.setattr(route_discovery, "_ssh_banner", lambda host, cancel: "SSH-2.0-dropbear_2022.83")
     monkeypatch.setattr(route_discovery, "OURS_PROBE", lambda host: asked.append(host) or OURS_ANSWER)
