@@ -458,8 +458,9 @@ Popup {
        signal clicked()
        onClicked: root.toggleOpen(kindButton.modelData.key)
        Icon { anchors.centerIn: parent; name: kindButton.open ? "chevron-down" : "chevron-right"; size: 15; color: theme.winText2 }
-       HoverHandler { cursorShape: Qt.PointingHandCursor }
-       TapHandler { onTapped: parent.clicked() }
+       // A MouseArea, as under ↑↓: it takes the press, so «›» only unfolds and never also chooses the network (2.1.30
+       // tests: a TapHandler here let the row's own tap pick WireGuard as well).
+       MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
       }
      }
      HoverHint { text: root.linkTip(modelData.key) }

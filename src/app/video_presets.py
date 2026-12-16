@@ -1151,7 +1151,13 @@ class VideoPresetsRuntime(QObject):
             preset = self._preset(self.activeKey) if self._device_id() and self.activeKey and not self.auto else None
             if not preset:
                 return {}
-            return {**_brief(preset), "bitrateKbps": self.bitrateKbps or preset["bitrateKbps"]}
+            # Why the camera itself holds less than the preset (its heat, the thermal picture in the stream): the bar's
+            # hint says it for a fixed preset too, not only under «Авто» (owner's drone E3822A, 2.1.30 tests).
+            return {
+                **_brief(preset),
+                "bitrateKbps": self.bitrateKbps or preset["bitrateKbps"],
+                "heldWhy": heat_text(self._video()),
+            }
 
         return dict(self._on(channel, want) or {})
 

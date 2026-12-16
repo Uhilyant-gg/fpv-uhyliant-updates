@@ -306,7 +306,7 @@ Rectangle {
         + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
         + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через WireGuard)") : "")
         + "; кадри й бітрейт — як приходять зараз"
-        + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
+        + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" + (row.want.heldWhy ? " — " + row.want.heldWhy : "") : "")
         + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + ", доходить " + root.rate(modelData.kbps) + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
         + (root.readOnlyWhy !== "" ? ". Пресет змінити звідси не можна. " + root.readOnlyWhy : ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 — пресети" + (row.auto ? "" : ", − / + — бітрейт на крок") + " (цей потік на весь екран)." : "")) : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }

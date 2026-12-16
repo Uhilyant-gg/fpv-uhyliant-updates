@@ -265,6 +265,18 @@ def test_auto_on_the_camera_says_why_with_no_video_no_figures_and_heat(tmp_path)
     )
 
 
+def test_a_fixed_preset_held_lower_says_why_on_the_bar(tmp_path):
+    """Owner's drone E3822A (2.1.30 tests): «Максимум» 60 к/с, the thermal picture in the stream, the camera gives 30;
+    the bar's hint named no reason (it was said only under «Авто»)."""
+    rt, agent, _ = make(tmp_path)
+    rt.choose("0")
+    agent.answer(fps=30, usbPicFps=30)
+    want = rt.wantFor(0)
+    assert want["fps"] == 60 and want["heldWhy"] == "тепловізор у кадрі — до 30 к/с, щоб камера не перегрівалась"
+    agent.answer()
+    assert rt.wantFor(0)["heldWhy"] == "", "nothing holds it: no reason"
+
+
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():
     assert {p["size"] for p in vp.DEFAULTS.values()} == {"1280x720"}, "one size in flight (owner, 2026-12-02)"
     assert vp.DEFAULTS["2"]["fps"] == 10 and vp.DEFAULTS["2"]["bitrateKbps"] == 100, "«Мінімум» (owner «А»)"
