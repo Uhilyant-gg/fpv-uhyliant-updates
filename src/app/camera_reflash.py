@@ -55,6 +55,16 @@ UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
 # anything; the station then flashes once more with -n (our image takes the station's key from U-Boot again).
 UPGRADE_KEEP = f"sysupgrade --archive={PACKAGE} --force_ver -z"
 UPDATE = UPGRADE_KEEP  # the name main used (#388)
+# An older OpenIPC sysupgrade (v1.0.48, the owner's second drone, 2026-12-16) knows no «split» firmware.bin: given the
+# package it finds no uImage, says «not found. Aborting.» and reboots the camera with nothing written. Such a camera
+# gets the kernel and the root file system as two files instead (cut from the same checked package on the PC), each
+# only when it fits the camera's own partition; the layout in U-Boot stays as it is.
+OLD_SYSUPGRADE = (
+    "f=$(ls /usr/sbin/sysupgrad[e] 2>/dev/null); [ -n \"$f\" ] && ! grep -q firmware.bin \"$f\" && echo parts; true"
+)
+KERNEL_FILE = f"/tmp/uImage.{PLATFORM}"
+ROOTFS_FILE = f"/tmp/rootfs.squashfs.{PLATFORM}"
+UPGRADE_PARTS = f"sysupgrade --kernel={KERNEL_FILE} --rootfs={ROOTFS_FILE} -n --force_ver -z"
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
@@ -80,7 +90,15 @@ TEXT = {
     "corrupt": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз.",
     "layout": "Камера відмовилась записати прошивку, нічого не змінено: не вдалося прочитати розмітку флешки камери. "
     "Прошийте її через адаптер.",
+    "no-fit": "Прошивка Uhiles не вміщається в розділи флешки цієї камери, нічого не змінено. "
+    "Прошийте її через адаптер.",
 }
+
+
+def partition_sizes(text: str) -> dict:
+    """/proc/mtd → {name: size in bytes} («mtd2: 00200000 00010000 "kernel"»)."""
+    found = re.findall(r'(?m)^mtd\d+:\s+([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+"([^"]+)"', str(text or ""))
+    return {name: int(size, 16) for size, name in found}
 
 
 def _no_room(log: str) -> bool:
@@ -257,7 +275,7 @@ class CameraReflash(QObject):
             self._states[device_id] = state
             self.changed.emit()
 
-    def _put(self, session, device_id, package):
+    def _put(self, session, device_id, package, path=PACKAGE):
         """The package into the camera's RAM, «Передаю прошивку на камеру · N %» while it goes."""
         told = [0.0]
 
@@ -282,9 +300,9 @@ class CameraReflash(QObject):
         except (TypeError, ValueError):
             takes = False
         if takes:
-            session.put(PACKAGE, package, 0o644, progress=progress)
+            session.put(path, package, 0o644, progress=progress)
         else:
-            session.put(PACKAGE, package, 0o644)
+            session.put(path, package, 0o644)
 
     def _work(self, device_id, host, sensor, ours=False, keep=False):
         result = {"state": "failed", "text": TEXT["failed"]}
@@ -300,7 +318,7 @@ class CameraReflash(QObject):
                     package = f.read()
             else:
                 package = self._acq.fetch_own_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
-            nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
+            parts = nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
             self._say.emit(device_id, "send")
             # The person asked for it: a camera that answers with a new SSH key is flashed too (it is wiped anyway).
             self._forget_host(host)
@@ -308,7 +326,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, package, host, key_line, keep),
+                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts),
             )
             state = answer.get("state")
             if state == "rebooting":
@@ -324,7 +342,7 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, package, host="", key_line="", keep=False):
+    def _flash(self, session, device_id, package, host="", key_line="", keep=False, parts=None):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -332,16 +350,26 @@ class CameraReflash(QObject):
         # overlay (no wipe). Its token is still noted, so a camera back at another address is found by it.
         _, release = session.run(firmware_pin.RELEASE_COMMAND)
         keep = keep or (bool(key_line) and own_firmware.is_ours(firmware_pin.parse_release(release)))
+        _, old = session.run(OLD_SYSUPGRADE)
+        old = "parts" in str(old or "") and parts is not None
+        if old:
+            _, mtd = session.run("cat /proc/mtd")
+            sizes = partition_sizes(mtd)
+            if not (0 < len(parts[0]) <= sizes.get("kernel", 0) and 0 < len(parts[1]) <= sizes.get("rootfs", 0)):
+                return {"state": "failed", "text": TEXT["no-fit"]}
+            keep = False  # an older sysupgrade's camera is never ours: flashed from scratch
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
-        self._put(session, device_id, package)
-        _, out = session.run(f"md5sum {PACKAGE} 2>/dev/null | cut -d' ' -f1")
-        if str(out).strip() != _md5(package):
-            session.run(f"rm -f {PACKAGE}")
-            return {"state": "failed", "text": TEXT["corrupt"]}
+        sent = ((KERNEL_FILE, parts[0]), (ROOTFS_FILE, parts[1])) if old else ((PACKAGE, package),)
+        for path, data in sent:
+            self._put(session, device_id, data, path)
+            _, out = session.run(f"md5sum {path} 2>/dev/null | cut -d' ' -f1")
+            if str(out).strip() != _md5(data):
+                session.run("rm -f " + " ".join(p for p, _ in sent))
+                return {"state": "failed", "text": TEXT["corrupt"]}
         try:
             self._old_bootargs = spell_out_layout(session)
         except LayoutError:
-            session.run(f"rm -f {PACKAGE}")
+            session.run("rm -f " + " ".join(p for p, _ in sent))
             return {"state": "failed", "text": TEXT["layout"]}
         # A token in U-Boot's settings (the wipe keeps them) finds the camera wherever it comes back, and U-Boot
         # keeps its MAC when it has none of its own (camera_refind).
@@ -349,7 +377,7 @@ class CameraReflash(QObject):
             # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
             code, _ = session.run(own_firmware.env_command([key_line], device_id))
             if code != 0:
-                session.run(f"rm -f {PACKAGE}")
+                session.run("rm -f " + " ".join(p for p, _ in sent))
                 return {"state": "failed", "text": TEXT["env"]}
         token = camera_refind.new_token()
         kept = camera_refind.write(session, token, seen["mac"])
@@ -362,7 +390,7 @@ class CameraReflash(QObject):
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
-        answer = self._upgrade(session, device_id, UPGRADE, host)
+        answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
         return self._refused(session, device_id, answer["log"]) if answer["state"] == "refused" else answer
 
     def _upgrade(self, session, device_id, command, host=""):
@@ -379,6 +407,10 @@ class CameraReflash(QObject):
             try:
                 code, out = session.run(f"cat {LOG} 2>/dev/null | tail -n 20; pidof sysupgrade >/dev/null")
             except Exception:  # noqa: BLE001 - the camera went away: it reboots into the new firmware
+                said = "\n".join(log.splitlines()[-8:])
+                if "aborting" in said.lower():
+                    # An older sysupgrade reboots the camera after it refused («… Aborting.»): nothing was written.
+                    return {"state": "refused", "log": said}
                 self._follow(device_id, host, log, live, started)
                 return {"state": "rebooting"}
             log = str(out)
@@ -439,7 +471,7 @@ class CameraReflash(QObject):
         try:
             if self._old_bootargs:  # nothing was written: U-Boot's settings as they were
                 session.run(f"fw_setenv bootargs {shlex.quote(self._old_bootargs)}")
-            session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE}")
+            session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE} {KERNEL_FILE} {ROOTFS_FILE}")
         except Exception:  # noqa: BLE001 - the reason is what matters
             pass
         return {"state": "failed", "text": TEXT["refused"] + _reason(log)}

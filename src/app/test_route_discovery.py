@@ -368,3 +368,32 @@ def test_a_mac_seen_at_two_addresses_is_given_to_neither():
     items = [{"host": "192.168.0.2"}, {"host": "192.168.0.7"}, {"host": "192.168.0.10", "mac": "02:37:f2:00:00:01"}]
     route_discovery.attach_macs(items, read=lambda: table)
     assert [x["mac"] for x in items] == ["", "a0:b3:39:00:00:02", "02:37:f2:00:00:01"]
+
+
+class FactorySensorTests(unittest.TestCase):
+    """OpenIPC v1.48 (the owner's second drone, 2026-12-16): every page asks for a login and /metrics says only
+    «openipc-ssc30kq»; the status page with the factory login names the sensor."""
+
+    @patch("route_discovery.setup_pending", return_value=False)
+    @patch("route_discovery._tcp_open", return_value=False)
+    @patch("route_discovery._fetch")
+    def test_sensor_read_once_with_the_factory_login(self, fetch, tcp_open, setup):
+        old_metrics = b'node_uname_info{machine="armv7l",nodename="openipc-ssc30kq"} 1\nvenc0_rcvd_bytes 1\n'
+        page = b"<title>Device Status - OpenIPC</title><dt>Processor</dt><dd>ssc30kq</dd><dt>Sensor</dt><dd>imx335</dd>"
+        fetch.side_effect = [(None, 401), (None, 401), (old_metrics, 200), (page, 200)]
+        r = fingerprint("192.168.1.50", threading.Event())
+        self.assertEqual((r["identity"]["platform"], r["identity"]["sensor"]), ("ssc30kq", "imx335"))
+        self.assertEqual(fetch.call_args_list[-1].args[-2:], ("root", "12345"))
+        from camera_onboarding import camera_onboarding
+
+        self.assertTrue(camera_onboarding({**r, "identity": r["identity"]})["stageable"])
+
+    @patch("route_discovery.setup_pending", return_value=False)
+    @patch("route_discovery._tcp_open", return_value=False)
+    @patch("route_discovery._fetch")
+    def test_another_password_changes_nothing(self, fetch, tcp_open, setup):
+        old_metrics = b'node_uname_info{nodename="openipc-ssc30kq"} 1\nvenc0_rcvd_bytes 1\n'
+        fetch.side_effect = [(None, 401), (None, 401), (old_metrics, 200), (None, 401)]
+        r = fingerprint("192.168.1.50", threading.Event())
+        self.assertEqual(r["identity"]["sensor"], "")
+        self.assertTrue(r["authRequired"])
