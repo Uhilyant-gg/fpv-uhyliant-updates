@@ -18,6 +18,10 @@ One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot
   picture's width: ``metres / 2 / 40 / tan(HFOV / 2)``, HFOV the station's assumed 120° (as the OSD horizon and the
   landing area), never under ``MIN_PX``.
 - ``opacity``: 20…100 % (default 60).
+- ``zoom``: the zoom window that comes with a capture (owner 2026-12-16 «Разом із захватом»: no toggle of its own),
+  ×2…×8, default ×3; the mouse wheel over the window changes it, remembered.
+- ``zoomCorner``: where the zoom window stands: ``auto`` (default: the free corner, never over the thermal picture or
+  the OSD) or the corner the pilot dragged it to (``tl`` / ``tr`` / ``bl`` / ``br``).
 """
 
 from __future__ import annotations
@@ -45,7 +49,18 @@ MODE_HINTS = {
     "point": "Рамка стоїть там, де ви клікнули (тумблер — центр екрана). Камера нічого не відстежує, "
     "у цьому місці краща якість відео.",
 }
-DEFAULTS = {"enabled": True, "mode": "track", "colour": "green", "shape": "corners", "metres": 1.0, "opacity": 60}
+ZOOM_MIN, ZOOM_MAX = 2.0, 8.0
+ZOOM_CORNERS = ("auto", "tl", "tr", "bl", "br")
+DEFAULTS = {
+    "enabled": True,
+    "mode": "track",
+    "colour": "green",
+    "shape": "corners",
+    "metres": 1.0,
+    "opacity": 60,
+    "zoom": 3.0,
+    "zoomCorner": "auto",
+}
 
 
 def side_fraction(metres: float, hfov_deg: float = LENS_HFOV_DEG, distance: float = DISTANCE_M) -> float:
@@ -77,6 +92,16 @@ def _opacity(value) -> int | None:
     return int(round(min(OPACITY_MAX, max(OPACITY_MIN, v))))
 
 
+def _zoom(value) -> float | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    return round(min(ZOOM_MAX, max(ZOOM_MIN, v)), 2)
+
+
 class TargetLook(QObject):
     changed = Signal()
     released = Signal()  # capture switched off: the held target goes
@@ -100,6 +125,11 @@ class TargetLook(QObject):
         o = _opacity(saved.get("opacity"))
         if o is not None:
             self._v["opacity"] = o
+        z = _zoom(saved.get("zoom"))
+        if z is not None:
+            self._v["zoom"] = z
+        if saved.get("zoomCorner") in ZOOM_CORNERS:
+            self._v["zoomCorner"] = saved["zoomCorner"]
 
     def _set(self, key, value):
         if self._v.get(key) == value:
@@ -149,6 +179,24 @@ class TargetLook(QObject):
     @Property(int, notify=changed)
     def opacity(self):
         return int(self._v["opacity"])
+
+    @Property(float, notify=changed)
+    def zoom(self):
+        """The zoom window's magnification, ×2…×8."""
+        return float(self._v["zoom"])
+
+    @Property(float, constant=True)
+    def zoomMin(self):
+        return ZOOM_MIN
+
+    @Property(float, constant=True)
+    def zoomMax(self):
+        return ZOOM_MAX
+
+    @Property(str, notify=changed)
+    def zoomCorner(self):
+        """ "auto" or the corner the pilot dragged the zoom window to."""
+        return self._v["zoomCorner"]
 
     @Property(float, notify=changed)
     def sideFraction(self):
@@ -218,3 +266,14 @@ class TargetLook(QObject):
         o = _opacity(percent)
         if o is not None:
             self._set("opacity", o)
+
+    @Slot(float)
+    def setZoom(self, factor):
+        z = _zoom(factor)
+        if z is not None:
+            self._set("zoom", z)
+
+    @Slot(str)
+    def setZoomCorner(self, corner):
+        if corner in ZOOM_CORNERS:
+            self._set("zoomCorner", corner)

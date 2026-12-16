@@ -111,6 +111,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PictureEffect.qml",
                 "VideoZoom.qml",
                 "TargetFrame.qml",
+                "TargetZoom.qml",
                 "TargetMark.qml",
                 "TargetKeys.qml",
                 "FlightCatcher.qml",
