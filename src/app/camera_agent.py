@@ -276,14 +276,16 @@ def build_status_request(
     video: dict | None = None,
     hold_ms: int | None = None,
     follow_port: int = 0,
+    pause_video: bool = False,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
-    (bit 0) and, for an agent started with control=2, whether the controls are on (bit 1). With ``video`` (the presets
+    (bit 0), for an agent started with control=2, whether the controls are on (bit 1), and whether the main video may
+    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
     on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
     pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
     0xFFFF, flags: bit 0 measured, bit 1 the video is lost) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
-    flags = (1 if fc_data else 0) | (2 if control else 0)
+    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
     if follow_port and hold_ms is None:
         hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
     values = [pct, flags]
@@ -584,6 +586,15 @@ _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
 # «uh_heat <level 0|1|2> <warm 0.1 °C> <hot 0.1 °C> <rises>» (agents from 2026-12-15, audit №9): the agent eases the
 # video for the chip's heat (level 1: bitrate −25 %, ≤30 frames; level 2: −50 %), never stops it. Old agents: none.
 _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
+_PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
+
+
+def _pause_line(metrics: str) -> dict | None:
+    """«uh_pause <asked> <paused> <pauses>» (agents from 2026-12-16): the station's own pause of the main video."""
+    found = _PAUSE_LINE.search(metrics)
+    if not found:
+        return None
+    return {"asked": found.group(1) == "1", "paused": found.group(2) == "1", "count": int(found.group(3))}
 
 
 def _heat_line(metrics: str) -> dict:
@@ -766,6 +777,7 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "fps": _fps_line(metrics),
         "boot": _boot_line(metrics),
         "heat": _heat_line(metrics),
+        "videoPause": _pause_line(metrics),
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
@@ -817,6 +829,10 @@ def encoder_key(host, path) -> tuple:
 SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
 SSH_IDR_GAP_S = 1.0
 SSH_IDR_TRIES = 6
+# A full frame goes to the agent straight from the asking thread (owner's bench 2026-12-16: the first picture after
+# «▶ Політ» came at 2.5–2.8 s; the video was there at 1.1 s, but the ask waited for the station's own thread, busy
+# opening the flight screen, and then went over SSH, ≈1.3 s more). SSH only when the agent said nothing this long.
+IDR_SSH_AFTER_S = 3.0
 
 
 def agent_step(look, want) -> str:
@@ -1370,11 +1386,17 @@ class CameraAgent(QObject):
         # The camera ⚙ open on the home screen (no camera flown): its agent is started for that camera, so the window
         # shows the chip, CPU, uptime and bitrate (2.1.13: all «—», the agent ran only on the flown camera).
         self._watch = ""
+        # The camera last flown (or this station's stored agent's camera at start): its agent stays on the home screen
+        # too, so «▶ Політ» finds it answering (the picture and the flight controller at once) and the station can pause
+        # its video meanwhile (owner, bench 2.1.32: 4.7 Mbit/s, CPU 53 %, 84–85 °C on the ground for nothing).
+        self._home = ""
+        self._pause_seen = None  # the agent's last «paused» report (the journal notes each change)
         self._idr_lock = threading.Lock()
         self._idr_ssh_busy = False
         self._idr_ssh_at = -1e9
         self._idr_ssh_left = SSH_IDR_TRIES
         self.idr_over_ssh = 0  # how many full frames were asked over SSH (tests, the flight log)
+        self.idr_direct = 0  # how many were sent to the agent straight from the asking thread
         notify = getattr(devices, "changed", None)
         if notify is not None and hasattr(notify, "connect"):
             notify.connect(self._active_changed)
@@ -1383,6 +1405,8 @@ class CameraAgent(QObject):
         """The station runs: keep the agent on the connected camera (status only until the controls come on)."""
         if self._steering and not getattr(self._devices, "activeId", ""):
             self._resume = str(self._stored_session().get("device") or "")
+        elif not getattr(self._devices, "activeId", ""):
+            self._home = str(self._stored_session().get("device") or "")
         self._ensure_timer.start()
         self._state_timer.start()
 
@@ -1401,6 +1425,10 @@ class CameraAgent(QObject):
         if device == self._seen_active:
             return
         self._seen_active = device
+        if device:
+            self._home = device
+            if self._session and device == self._device and not self._reader and self._sock is not None:
+                self._ask_status()  # the video's pause ends now, not at the next status request (≤ 0.5 s)
         if device and self._hold_frames:
             if device == self._device:
                 self._release_frames()
@@ -1419,7 +1447,51 @@ class CameraAgent(QObject):
     def _wanted(self) -> str:
         """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen, else the
         one this station left steering (reopened in flight)."""
-        return getattr(self._devices, "activeId", "") or self._watch or self._resume
+        return getattr(self._devices, "activeId", "") or self._watch or self._resume or self._home_known()
+
+    def _note_pause(self, pause):
+        """The journal (and the black box) note when the camera's video paused or came back."""
+        paused = None if not pause else bool(pause.get("paused"))
+        if paused is None or paused == self._pause_seen:
+            return
+        first = self._pause_seen is None
+        self._pause_seen = paused
+        if first and not paused:
+            return
+        camera_journal.note(
+            self._host,
+            "агент: відео камери на паузі (головний екран)" if paused else "агент: відео камери знову йде",
+            "так",
+        )
+
+    def _home_known(self) -> str:
+        """The home screen's camera (see _home) while it is still one of the station's cameras."""
+        home = self._home
+        items = getattr(self._devices, "items", None)
+        if home and isinstance(items, list) and not any(isinstance(d, dict) and d.get("id") == home for d in items):
+            return ""
+        return home
+
+    def pause_video(self) -> bool:
+        """The camera's main video may pause now (status request bit 2): the home screen, no flight open, nothing that
+        needs the picture (camera ⚙), never with the controls on, never maybe armed, never a reopened station that
+        may be in flight. Owner 2026-12-16 («пауза відео на головному екрані»)."""
+        if getattr(self._devices, "activeId", "") or self._watch or self._resume or self._hold_frames:
+            return False
+        if self._reader or self._enabled or not self._session or self._device != self._home_known():
+            return False
+        return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is not True
+
+    def video_paused(self, device_id) -> bool:
+        """This station paused that camera's video (its agent says so, freshly): the home screen's chips stay green."""
+        pause = self._status.get("videoPause") or {}
+        return bool(
+            device_id
+            and device_id == self._device
+            and self._session
+            and pause.get("paused")
+            and time.monotonic() - self._status_at <= ANSWER_MAX_AGE * 2
+        )
 
     def watched(self) -> str:
         """The camera whose ⚙ is open on the home screen ("" = none): its settings blocks ask it too."""
@@ -2639,6 +2711,7 @@ class CameraAgent(QObject):
                 video=video,
                 hold_ms=self.hold_ms(),
                 follow_port=self._follow_port(self._host),
+                pause_video=self.pause_video(),
             )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
@@ -2704,6 +2777,7 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            self._note_pause(status.get("videoPause"))
             self._role_from(status)
             self._match_look()
             if self._adopting_until and not self._reader:
@@ -2824,6 +2898,7 @@ class CameraAgent(QObject):
                     control=self._enabled and self._live,
                     video=video,
                     hold_ms=self.hold_ms(),
+                    pause_video=self.pause_video(),  # never a probe that ends the pause
                 )
             try:
                 self._sock.sendto(request, (host, UDP_PORT))
@@ -3124,11 +3199,15 @@ class CameraAgent(QObject):
             and threading.current_thread() is not threading.main_thread()
             and self.ours_host(host)
         )
+        if idr and self._idr_direct(host):
+            # Sent to the agent at once, never waiting for its answer (the relay asks again until a whole full frame
+            # comes). An agent silent IDR_SSH_AFTER_S (a power cycle in flight, owner's drone 2026-12-10: the session
+            # still stood 20 s): over SSH too, in a thread of its own, so the quick asks go on meanwhile.
+            if time.monotonic() - max(self._status_at, self._started_at) >= IDR_SSH_AFTER_S:
+                threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True).start()
+            return {"state": "applied"}
         if idr and not self._answering(host):
-            # The agent went silent (a power cycle in flight, owner's drone 2026-12-10: the station's session still
-            # stood for 20 s, every ask waited for an agent that was gone and the picture came 9 s after the camera
-            # answered): the ask goes over SSH at once instead.
-            return self._idr_over_ssh(host)
+            return self._idr_over_ssh(host)  # no agent session yet (it is being started): SSH is the only way
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
             if idr:
@@ -3140,6 +3219,23 @@ class CameraAgent(QObject):
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
+
+    def _idr_direct(self, host) -> bool:
+        """A full frame asked from the agent at this address straight from this (worker) thread: no queue on the
+        station's own thread, no wait for the answer (it is read and dropped there). False when no agent session of
+        ours runs at this address (then the usual way)."""
+        sock, key, at = self._sock, self._key, self._host
+        if not (self._session and not self._reader and sock is not None and key and host and host == at):
+            return False
+        if not self._runs_ours(self._device):
+            return False
+        try:
+            sock.sendto(build_encoder_request(self._next_seq(), "/request/idr", key), (at, UDP_PORT))
+        except (OSError, ValueError, AttributeError):
+            return False
+        self.idr_direct += 1
+        camera_journal.note(host, "агент → повний кадр (напряму)", "надіслано")
+        return True
 
     def _idr_over_ssh(self, host) -> dict:
         """One full frame asked over SSH while the agent does not answer (see SSH_IDR)."""

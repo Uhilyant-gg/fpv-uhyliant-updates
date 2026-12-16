@@ -18,7 +18,7 @@ LOSS_PCT = 0.5  # the station's loss over the last seconds that counts as damage
 # A full frame costs bits: not more often than this. Owner, 2026-12-05 («А + Г»): the relay hides every broken
 # frame until a key frame comes, so it asks at once on a hidden frame (rtp_relay.DAMAGE) and again while the
 # picture still waits (the request or the key frame itself may be lost).
-MIN_GAP_S = 0.4
+MIN_GAP_S = 0.15  # the relay's own cadence decides (rtp_relay.START_ASK_S / KEY_ASK_S); this only stops a burst
 # Asked this long and still no whole full frame (owner's drone 2026-12-10: the grey haze went at once when a preset
 # change set the encoder's bitrate, nothing else changed): Waybeam is asked more firmly, its bitrate set one kbit/s
 # aside and straight back (a new rate restarts the encoder's rate control; the rate ends as it was), then the usual

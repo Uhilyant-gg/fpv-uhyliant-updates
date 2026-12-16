@@ -311,7 +311,10 @@ HELD_KEEP = 512  # how many hidden frames' timestamps the player can still ask a
 # (a camera that never answers: its own full frames come by then).
 KEY_ASK_S = 0.5
 KEY_ASK_MAX_S = 30.0
-JOIN_ASK_S = KEY_ASK_S
+# No whole full frame since the stream began or the player opened (the first picture after «▶ Політ», owner's bench
+# 2026-12-16: 2.5–2.8 s): asked this often, the picture is the only thing missing then (≈ one IDR's way there and back).
+START_ASK_S = 0.2
+JOIN_ASK_S = START_ASK_S
 # A player opened again mid-stream (FrameGate.join): the screen waits for the full frame at most this long, then
 # the picture goes on (the camera is still asked).
 JOIN_MAX_S = 3.0
@@ -325,6 +328,21 @@ PAUSE_NEEDS_PACKETS_S = 1.0
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
 # relay, from the relay's thread.
 DAMAGE = {"listener": None}
+
+
+def _note_event(kind, text):
+    """The black box: when the video's first packets and its first whole full frame came (the start's timing)."""
+    try:
+        import flight_recorder
+
+        flight_recorder.event(kind, text)
+    except Exception:  # noqa: BLE001 - a note, never a failure of the video
+        pass
+
+
+def _note_first_key(wanted, now):
+    waited = "" if wanted is None else f" (чекали {max(0.0, now - wanted):.2f} с)"
+    _note_event("video-key", "перший повний кадр дійшов" + waited)
 
 
 class FrameGate:
@@ -426,6 +444,7 @@ class FrameGate:
                 # asked. Asked from the first packet, not only when the player opens («Тести 2.1.13» item 10: 6 s
                 # of video without a picture at the first connection).
                 self._key_wanted, self._key_asked = now, None
+                _note_event("video-first", "перші пакети відео")
             if self._ssrc is not None:
                 # The camera started its stream again (restarted, power cycle in flight; owner's drone 2026-12-10):
                 # the decoder needs a full frame of it, asked at once; the player is opened again (link_monitor).
@@ -496,6 +515,8 @@ class FrameGate:
     def _ask_for_key(self, key, bad, now) -> bool:
         """True when the camera should be asked (again) for a key frame now."""
         if key and not bad:
+            if not self._clean:
+                _note_first_key(self._key_wanted, now)
             self._key_wanted = self._key_asked = self._join_until = None
             self._clean = True
             return False
@@ -508,7 +529,8 @@ class FrameGate:
         if now - self._key_wanted > KEY_ASK_MAX_S:
             self._key_wanted = self._key_asked = None
             return False
-        if self._key_asked is None or now - self._key_asked >= KEY_ASK_S:
+        every = KEY_ASK_S if self._clean else START_ASK_S
+        if self._key_asked is None or now - self._key_asked >= every:
             self._key_asked = now
             return True
         return False

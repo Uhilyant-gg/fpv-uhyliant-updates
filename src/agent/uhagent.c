@@ -255,6 +255,17 @@ static int fec_pct = 0, fec_test_port = 0;
 static char enc_host[64] = "";
 static int enc_port = 80, watch_always = 0;
 static int prio_on = 1;  /* prio=0: as before 2026-12-16 (the priority bench's «before» only) */
+/* The station's own pause of the main video (owner 2026-12-16, bench 2.1.32: after «Вийти» the camera kept sending
+ * 4.7 Mbit/s at 84–85 °C on the ground). The pilot station asks for it with bit 2 of its status request's flags while
+ * its home screen shows, no flight open; the video stops (Waybeam's outgoing off, its encoder idle) only while that
+ * station keeps asking: VP_ST_LEASE_MS without its status request (a station that died or was closed, a restarted one,
+ * another pilot) = the video back by itself. The bit cleared («▶ Політ») = back at once, with a full frame. */
+#define VP_ST_LEASE_MS 4000
+#define VP_ST_AGAIN_MS 5000 /* the pause told again this often (another thread may have turned the video on) */
+static int vp_st_want = 0;           /* the pilot station's last status request asked for the pause (vp_lock) */
+static int64_t vp_st_heard_ms = -1;  /* … and when (vp_lock) */
+static volatile int vp_st_now = 0;   /* bit 0 the pause is wanted now, bit 1 the video is paused (the station's report) */
+static uint32_t vp_st_pauses = 0;    /* how many times it paused, ever */
 /* «Зона» (type 6, owner 2026-12-10): the station's target every video frame, passed at once to Uhiles' uh_zone on
  * UDP (the same query text its HTTP API takes, one per datagram). Its own sequence (never the controls' one: a target
  * that overtakes a control frame on the way must not make that frame «old»); an older or repeated one is dropped. */
@@ -1024,6 +1035,9 @@ static void read_metrics(void) {
     /* «uh_heat <level 0|1|2> <warm 0.1 °C> <hot 0.1 °C> <rises>»: the video eased for the chip's heat (old stations skip it). */
     used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_heat %d %d %d %u\n", heat_level, heat_warm_dc,
                              heat_hot_dc, heat_rises);
+    /* «uh_pause <asked 0|1> <paused 0|1> <pauses>»: the station's own pause of the main video (old stations skip it). */
+    used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_pause %d %d %u\n", vp_st_now & 1, (vp_st_now >> 1) & 1,
+                             vp_st_pauses);
     if (used > METRICS_MAX) used = METRICS_MAX;
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
@@ -2452,6 +2466,21 @@ static void vp_pause_set(int on) {
     if (!vp_paused) unlink(vp_pause_mark);  /* back on (or never paused): no mark left */
 }
 
+/* The station's pause (see VP_ST_LEASE_MS): asked = paused, told again every VP_ST_AGAIN_MS; not asked = back at once.
+ * A refused pause is tried again in a second, never every 100 ms. */
+static void vp_station_pause(int want, int64_t now) {
+    static int64_t tried_ms = -100000;
+    int was = vp_paused;
+    if (!want && vp_paused) {
+        vp_pause_set(0);
+    } else if (want && (!vp_paused ? now - tried_ms >= 1000 : now - tried_ms >= VP_ST_AGAIN_MS)) {
+        tried_ms = now;
+        vp_pause_set(1);
+        if (vp_paused && !was) vp_st_pauses++;
+    }
+    vp_st_now = (want ? 1 : 0) | (vp_paused ? 2 : 0);
+}
+
 static void *vp_loop(void *unused) {
     (void)unused;
     au_good_load();
@@ -2473,12 +2502,14 @@ static void *vp_loop(void *unused) {
             vp_save(text);
             pthread_mutex_lock(&vp_lock);
         }
+        int st_pause = vp_st_want && vp_st_heard_ms >= 0 && now - vp_st_heard_ms <= VP_ST_LEASE_MS;
+        if (st_pause) skip_until = now + AU_PAUSE_SKIP_MS;  /* a paused video's figures say nothing of the link */
         int sel = vp_sel, out = vp_heard_ms >= 0 && now - vp_heard_ms > VP_LINK_OUT_MS;
         if (vp_heard_ms < 0 || sel == 0 || !enc_host[0]) {
             pthread_mutex_unlock(&vp_lock);
             usb_own_tick(now, 0);
             pause_until = 0;
-            if (vp_paused && enc_host[0]) vp_pause_set(0);
+            if (enc_host[0]) vp_station_pause(st_pause, now);
             continue;
         }
         pthread_mutex_unlock(&vp_lock);
@@ -2552,6 +2583,11 @@ static void *vp_loop(void *unused) {
         was_sel = sel;
         vp_out = out;
         pthread_mutex_unlock(&vp_lock);
+        if (st_pause) {
+            vp_station_pause(1, now);
+            continue;  /* nothing to the paused encoder: the preset is applied when the video is back */
+        }
+        if (vp_st_now) vp_station_pause(0, now);  /* the station's pause ended: back at once, then «Авто»'s own */
         if ((now < pause_until) != vp_paused) vp_pause_set(now < pause_until);  /* a refusal: again in 100 ms */
         if (second) fps_watch();
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
@@ -3094,6 +3130,10 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             goto answer;
         }
         if (count >= 1) fec_set(b[9] | b[10] << 8);
+        pthread_mutex_lock(&vp_lock);
+        vp_st_want = count >= 2 && (b[11] & 4);  /* the pilot's home screen: the main video may pause (VP_ST_LEASE_MS) */
+        vp_st_heard_ms = now;
+        pthread_mutex_unlock(&vp_lock);
         if (control_cap) {
             /* (v5, control=2) bit 1 of the second value: the controls on. A change starts from idle: no old
              * channels, no failsafe positions, nothing written until the station's next channels. */
