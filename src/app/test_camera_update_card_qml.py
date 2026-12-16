@@ -234,7 +234,7 @@ def single_shot(delay, callback):
             return found
         before = layout()
         assert one(window, 'cameraCodeLine').property('height') >= 18
-        assert before['card'][1] == 54 and before['card'][0] <= 402, before['card']  # compact (owner 2026-12-16)
+        assert before['card'][1] == 54 and before['card'][0] <= 362, before['card']  # compact (owner 2026-12-16)
         assert before['cameraSettings'][3] >= 32 and before['connection-local'][3] >= 32, before
         def same(state):
             assert layout() == before, (state, before, layout())

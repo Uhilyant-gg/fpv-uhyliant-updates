@@ -651,8 +651,8 @@ Item {
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
      // Narrow cards, the buttons right after the name (owner 2026-12-16: no empty stretch inside a card).
-     readonly property int columns: Math.max(1, Math.floor(width / 410))
-     readonly property int cellWidth: Math.min(410, Math.floor(width / columns))
+     readonly property int columns: Math.max(1, Math.floor(width / 370))
+     readonly property int cellWidth: Math.min(370, Math.floor(width / columns))
      ColumnLayout {
       id: cameraColumn
       width: cameraScroll.width
@@ -715,7 +715,7 @@ Item {
         RowLayout {
          anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
          anchors.leftMargin: 10; anchors.rightMargin: 8
-         spacing: 4
+         spacing: 1
          Rectangle {
           Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5
           color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
@@ -724,7 +724,7 @@ Item {
          ColumnLayout {
           spacing: 0
           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
-          Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 2
+          Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 5
           Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter }
           // Under the name one line of one height, one message at a time: who flies it now, else the update, else
           // the firewall, else the missing flight controller; with none of these the ID and the firmware, small and
@@ -826,8 +826,8 @@ Item {
            readonly property bool chosen: cameraCell.selectedKind === modelData.key
            readonly property bool answers: status.state === "available"
            objectName: "connection-" + modelData.key
-           Layout.preferredWidth: 32; Layout.preferredHeight: 32
-           Layout.minimumWidth: 32; Layout.maximumWidth: 32
+           Layout.preferredWidth: 28; Layout.preferredHeight: 32
+           Layout.minimumWidth: 28; Layout.maximumWidth: 28
            enabled: status.state !== "unsupported"
            readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
            Accessible.name: label
@@ -862,8 +862,8 @@ Item {
          }
          // The firmware update running: only a spinner; hover = what it is, click = the window with the steps.
          Item {
-          Layout.preferredWidth: 32; Layout.preferredHeight: 32
-          Layout.minimumWidth: 32; Layout.maximumWidth: 32
+          Layout.preferredWidth: 28; Layout.preferredHeight: 32
+          Layout.minimumWidth: 28; Layout.maximumWidth: 28
          BusyIndicator {
           id: updatingSpinner
           anchors.centerIn: parent
