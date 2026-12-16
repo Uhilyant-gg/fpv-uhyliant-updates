@@ -1,5 +1,5 @@
-"""Full app: a camera of ours on an older pinned-family build stays on the home card with «Оновити» and flight waits
-(owner, 2026-12-07 «Б»)."""
+"""Full app: a camera of ours on an older pinned-family build stays on the home card with an amber ⚙ and flight waits
+(owner, 2026-12-07 «Б»; the update only in the camera's settings, owner 2026-12-16)."""
 
 import os
 import subprocess
@@ -90,13 +90,19 @@ def single_shot(delay, callback):
         app.processEvents()
         state = one(window, 'cameraPrepareState')
         assert not state.property('visible'), 'no text under the name, the button says it'
-        # Owner 2026-12-15: ONE main button. An older camera: «↑ Оновити до X» in the place of «▶ Політ»; no flight.
+        # Owner 2026-12-16: the card says name, then «ID · прошивка»; an older camera gets an amber ⚙ and a grey
+        # «▶ Політ»; the update itself is ONLY in the camera's settings.
         fly = one(window, 'cameraFly')
-        assert not find_all(window.contentItem(), 'cameraUpdate', []), 'no second small «↑» button'
+        assert not find_all(window.contentItem(), 'cameraUpdate', []), 'no «↑ Оновити» on the card'
         assert not find_all(window.contentItem(), 'cameraPreflight', []), 'no ☑ on the card'
-        assert fly.property('mode') == 'update', fly.property('mode')
-        assert fly.property('text') == '↑  Оновити до 0.2.1', fly.property('text')
-        assert fly.property('height') <= 32 and fly.property('enabled'), 'the update button is live'
+        assert one(window, 'cameraNameLine').property('text') == 'Квадрик'
+        code_line = one(window, 'cameraCodeLine')
+        assert code_line.property('visible') and code_line.property('text') and code_line.property('text') != 'Квадрик'
+        assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', fly.property('text')
+        assert fly.property('waitsUpdate'), 'flight waits for the update: grey'
+        gear = one(window, 'cameraSettings')
+        assert gear.property('updatePending'), 'the ⚙ is amber'
+        assert fly.property('height') <= 32
         home = fly
         while home.metaObject().indexOfSignal('connectDevice(QString)') < 0:
             home = home.parentItem()
@@ -104,13 +110,26 @@ def single_shot(delay, callback):
         home.connectDevice.connect(flights.append)
         shot = os.environ.get('UH_SCREENSHOT')
         if shot:
-            window.resize(1100, 420)
+            window.resize(780, 420)
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
+        dialog = window.findChild(QObject, 'cameraSettingsDialog')
         fly.clicked.emit()
         app.processEvents()
         assert flights == [], 'flight is not possible with an outdated camera'
+        assert dialog.property('visible') and dialog.property('deviceId') == 'c1', 'a click opens the camera settings'
+        assert not add.property('updating'), 'nothing is updated from the card'
+        dialog.close()
+        app.processEvents()
+        gear.clicked.emit()
+        app.processEvents()
+        assert dialog.property('visible'), 'the amber ⚙ opens the settings'
+        dialog.close()
+        app.processEvents()
+        # «Оновити прошивку» in the settings: one question, then the station flashes the camera by itself.
+        add.update('c1')
+        app.processEvents()
         assert add.property('updating') and add.property('phase') == 'confirm', add.property('phase')
         assert add.property('question') == 'Оновити прошивку камери до Uhiles v0.2.1?'
         assert window.findChild(QObject, 'cameraAddDialog') is not None
@@ -144,7 +163,7 @@ def single_shot(delay, callback):
         assert fly.property('enabled'), 'flight is possible again'
         shot = os.environ.get('UH_SCREENSHOT_FLY')
         if shot:
-            window.resize(1100, 420)
+            window.resize(780, 420)
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
@@ -204,7 +223,7 @@ print('ok')
 """
 
 
-def test_an_older_firmware_of_ours_offers_one_update_and_blocks_flight():
+def test_an_older_firmware_of_ours_marks_the_gear_and_blocks_flight():
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen"), LOCALAPPDATA=temp)
         result = subprocess.run(

@@ -164,6 +164,13 @@ Popup {
   nameField.forceActiveFocus()
   // On the home screen no camera is flown: the agent is started for this one, so the status line has numbers.
   if (agentKnown) cameraAgent.watchFor(deviceId)
+  settingsScroll.contentY = 0
+  // From the card's amber ⚙ or its grey «Політ» (owner 2026-12-16): straight to «Оновити прошивку».
+  if (focusKind === "update") Qt.callLater(showUpdate)
+ }
+ function showUpdate() {
+  var y = firmwareRow.mapToItem(settingsColumn, 0, 0).y - 8
+  settingsScroll.contentY = Math.max(0, Math.min(y, settingsScroll.contentHeight - settingsScroll.height))
  }
 
  function forget() {
@@ -308,7 +315,7 @@ Popup {
     visible: firmwareRow.pinned && !firmwareRow.updating
     enabled: root.flyingBy === ""
     primary: true
-    text: firmwareRow.version ? "↑ Оновити до " + firmwareRow.version : "↑ Оновити прошивку"
+    text: firmwareRow.version ? "↑ Оновити прошивку до " + firmwareRow.version : "↑ Оновити прошивку"
     hint: "Оновити до " + firmwareRow.version + ". Станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)."
     onClicked: { var id = root.deviceId; root.close(); cameraAdd.update(id) }
    }

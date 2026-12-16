@@ -62,7 +62,7 @@ Item {
   {label: "Гарячі клавіші", detail: "Усі клавіші станції (F1)", glyph: "?", action: "hotkeys", section: "main"},
  ]
 
- // A camera with newer firmware gets «Оновити» on its card (owner, 2.0.44 tests). The station reads the
+ // A camera with newer firmware: an amber ⚙ on its card, the update in its settings (owner 2026-12-16). The station reads the
  // official catalog by itself in the background: at the start and every 6 hours.
 
 
@@ -88,14 +88,13 @@ Item {
  readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
  function prepareBlock(deviceId) { return prepareKnown && deviceId ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(deviceId)) : ({}) }
  // A camera of ours on an older build of the pinned family (owner, 2026-12-07 «Б»): stays here, flight waits,
- // one «Оновити» (cameraAdd.update: one question, then the network flash and «Підготовка»).
+ // the update only in the camera's ⚙ (cameraAdd.update: one question, then the network flash and «Підготовка»).
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
  function firmwareUpdate(deviceId) { return prepareBlock(deviceId).state === "update" }
  function updatingNow(deviceId) {
   return addKnown && deviceId !== "" && cameraAdd.updating && cameraAdd.deviceId === deviceId &&
    ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
  }
- function startUpdate(deviceId) { if (addKnown && deviceId) cameraAdd.update(deviceId) }
  function canFly(deviceId) { return !updater.updateRequired && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
@@ -742,7 +741,18 @@ Item {
           ColumnLayout {
            spacing: 0
            Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2
-           Text { text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           // Under the name (owner 2026-12-16): the ID and the firmware, small and grey («CDA2F2 · Uhiles 2.1.27»).
+           Text {
+            objectName: "cameraCodeLine"
+            readonly property string code: cameraCell.modelData.code || ""
+            readonly property string firmware: (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}).firmware || ""
+            visible: text !== ""
+            text: [code !== cameraCell.modelData.displayName ? code : "", firmware].filter(function(x) { return x !== "" }).join(" · ")
+            color: theme.textDim
+            font.pixelSize: 12
+            elide: Text.ElideRight; Layout.fillWidth: true
+           }
            // Group cameras: who added it, and who flies it now (then it is locked for the others).
            Text {
             objectName: "cameraAddedBy"
@@ -854,18 +864,22 @@ Item {
            HoverHint { delay: 400; text: "Оновлюю прошивку камери — не вимикайте її. Натисніть, щоб побачити кроки." }
            TapHandler { onTapped: cameraAdd.show() }
           }
+          // A newer firmware for this camera (owner 2026-12-16): the gear turns amber and the update is done ONLY in
+          // the camera's settings («Оновити прошивку»); the gear opens them right there.
           Button {
+           id: gearButton
            objectName: "cameraSettings"
+           readonly property bool updatePending: root.firmwareUpdate(cameraCell.cameraId) && !root.updatingNow(cameraCell.cameraId)
            flat: true
            Layout.preferredWidth: 30; Layout.preferredHeight: 32
-           onClicked: cameraSettings.show(cameraCell.modelData, "")
+           onClicked: cameraSettings.show(cameraCell.modelData, updatePending ? "update" : "")
            Accessible.name: "Налаштування камери"
-           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: "Налаштування камери"
-           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: theme.textDim } }
+           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери"
+           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
           }
-          // The ONE main button of the card (owner 2026-12-15): «▶ Політ», or — while the camera's firmware is older
-          // than the station's — «↑ Оновити до X» in its place: flying with an outdated camera is not possible.
-          // A failed update keeps its ONE action («Спробувати ще раз») here; the reason stands under the name.
+          // The ONE main button of the card: «▶ Політ». While the camera's firmware is older than the station's it is
+          // grey (no flight with an outdated camera); a click opens the settings at «Оновити прошивку» (owner 2026-12-16:
+          // the update only there). A failed update keeps its ONE action («Спробувати ще раз») here.
           PrimaryButton {
            id: mainButton
            objectName: "cameraFly"
@@ -873,32 +887,33 @@ Item {
            readonly property bool updatePending: root.firmwareUpdate(cameraCell.cameraId)
            readonly property bool updating: root.updatingNow(cameraCell.cameraId)
            readonly property bool failedUpdate: updating && cameraAdd.phase === "failed" && cameraAdd.actionText !== ""
-           // "update" = the button updates; "busy" = the update runs (spinner beside); "fly" = the flight button.
-           readonly property string mode: failedUpdate || (updatePending && !updating) ? "update" : (updating ? "busy" : "fly")
-           readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((root.prepareBlock(cameraCell.cameraId).update || {}).label || "")); return m ? m[0] : "" }
-           readonly property string fullText: version ? "Оновити до " + version : "Оновити"
-           text: failedUpdate ? cameraAdd.actionText : (mode === "update" ? "↑  " + fullText : (mode === "busy" ? "Оновлюю…" : "▶  Політ"))
+           // "update" = a failed update's retry; "busy" = the update runs (spinner beside); "fly" = the flight button.
+           readonly property string mode: failedUpdate ? "update" : (updating ? "busy" : "fly")
+           // Flight waits for the update: grey, but a click still leads to the update in the settings.
+           readonly property bool waitsUpdate: mode === "fly" && updatePending
+           readonly property bool live: waitsUpdate || mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId))
+           text: failedUpdate ? cameraAdd.actionText : (mode === "busy" ? "Оновлюю…" : "▶  Політ")
            font.pixelSize: 14
            Layout.preferredWidth: Math.max(128, contentItem.implicitWidth + 28)
            implicitHeight: 32
-           enabled: cameraCell.flyingBy === "" && (mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId)))
+           enabled: cameraCell.flyingBy === "" && live
            Accessible.name: mode === "fly" ? "Політ" : text
            // Update: one question, then the station flashes the camera by itself. Flight: the unchecked items, if any,
            // are shown first (owner 2026-12-15); the flight screen opens at once, the silent check's problems show on the bar.
-           onClicked: mode === "update" ? (failedUpdate ? cameraAdd.act() : root.startUpdate(cameraCell.cameraId)) : root.requestFlight(cameraCell.cameraId)
+           onClicked: waitsUpdate ? cameraSettings.show(cameraCell.modelData, "update") : (mode === "update" ? cameraAdd.act() : root.requestFlight(cameraCell.cameraId))
            background: Rectangle {
             radius: theme.radius
-            color: !mainButton.enabled ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
+            color: !mainButton.enabled || mainButton.waitsUpdate ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
              : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? Qt.lighter(theme.ok, 1.1) : theme.ok)))
-            border.color: mainButton.enabled ? "transparent" : theme.line
+            border.color: mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line
            }
            contentItem: Text {
             text: mainButton.text
             font: mainButton.font
-            color: !mainButton.enabled ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
+            color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
            }
-           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.mode === "update" ? (mainButton.failedUpdate ? "" : mainButton.fullText + ". Є нова прошивка " + (root.prepareBlock(cameraCell.cameraId).update || {}).label + ". Політ — після оновлення. Натисніть: станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів).") : "Політ. " + root.flyHint(cameraCell.cameraId)) }
+           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? "" : "Політ. " + root.flyHint(cameraCell.cameraId))) }
           }
          }
         }

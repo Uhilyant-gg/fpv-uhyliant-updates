@@ -125,7 +125,8 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_cameras_show_their_name_or_their_fixed_id(self):
         here = Path(__file__).parent
         settings = (here / 'CameraSettingsDialog.qml').read_text(encoding='utf-8')
-        self.assertIn('Text { text: cameraCell.modelData.displayName;', self.home)
+        self.assertIn('objectName: "cameraNameLine"; text: cameraCell.modelData.displayName;', self.home)
+        self.assertIn('objectName: "cameraCodeLine"', self.home)
         self.assertIn('objectName: "cameraCode"', settings)
         self.assertIn('не змінюється', settings)
         self.assertNotIn('Вкажіть назву камери', settings, 'the name is optional')

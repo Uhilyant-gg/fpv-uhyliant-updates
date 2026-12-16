@@ -162,7 +162,7 @@ assert unit_texts == ['°C ↑'], unit_texts  # amber heat level: the arrow besi
 assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dialog.findChildren(QObject, 'cameraFactsSummary')
 if UPDATE:
     # The camera's firmware is older than the station's: «↑ Оновити до X», the same update as the device card.
-    assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити до 2.1.28'
+    assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити прошивку до 2.1.28'
     item('cameraUpdate').clicked.emit()
     assert prepared == ['c1']
     print('ok')
