@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = r"""
 import sys, tempfile
 from pathlib import Path
@@ -27,7 +29,9 @@ def push():
     image.fill(QColor((sent[0] * 8) % 255, 90, 160))
     sink.setVideoFrame(QVideoFrame(image))
     sent[0] += 1
-    if sent[0] == 45:
+    # Frames the encoder took, not frames offered: Qt's input refuses them until the encoder runs, and Media
+    # Foundation on a busy Windows runner took longer than 45 frames (0.9 s) to start: nothing was recorded.
+    if runtime._frames >= 45:
         timer.stop()
         runtime.shutdown()
         assert not runtime.recording and runtime.canStart, "shutdown waits for the file"
@@ -49,6 +53,8 @@ print("ok", len(data))
 """
 
 
+# The OS's own encoder (Media Foundation on Windows) on a shared runner: one rerun, said in the job summary.
+@pytest.mark.flaky(reruns=1)
 def test_frames_from_a_video_sink_are_saved_as_mp4(tmp_path):
     # Qt Multimedia may start an audio daemon (PulseAudio autospawn) that outlives the
     # child and keeps inherited pipes open, so output goes to files and autospawn is off.

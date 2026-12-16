@@ -45,6 +45,9 @@ def init(self, *args, **kwargs):
     self._knocks._keep_s = 0  # every look knocks: the test turns the camera off and on between looks
     runtimes.append(self)
 connections_runtime.ConnectionsRuntime.__init__ = init
+# «Just started» is a state, not a speed: the window of real seconds a camera stays «checking» ran out before the first
+# look on a busy Windows runner (the card said «offline»). The test turns the camera on and off by itself.
+connections_runtime.PRESENCE_WINDOW_S = 600.0
 
 def find_all(item, name, found):
     if item.objectName() == name:

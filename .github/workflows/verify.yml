@@ -17,17 +17,117 @@ permissions:
 concurrency:
   group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Owner 2026-12-16: a release in 30-40 min instead of 1.5 h. The long suites run in parallel shards (tools/ci/ci_pytest.py:
+# every test file in exactly one shard, by its recorded seconds), and a release commit (only VERSION.json, version.py,
+# changelog.json, firmware_pin.py, on a parent with a green full verify) runs the light job instead of the matrix
+# (tools/release_policy.py; the release gate E13 in automated-ota.yml accepts exactly that). The job «verify» at the
+# end is the one status branch protection and E13 read: green only when everything this commit needed is green.
 jobs:
-  verify:
+  changes:
+    # light=true only for a release commit on a fully verified base; anything else (and any doubt) = the full matrix.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    permissions: {contents: read, actions: read}
+    outputs:
+      light: ${{ steps.classify.outputs.light }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 2}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Release commit on a fully verified base?
+        id: classify
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", EVENT: "${{ github.event_name }}"}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A PR's run checks its merge with main (first parent = main's tip); a push to main, the commit on its parent.
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ]; then
+            echo "light=false" >> "$GITHUB_OUTPUT"; echo "full: $EVENT runs everything"; exit 0
+          fi
+          python tools/release_gate.py classify --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)" --wait-minutes 30
+  release-light:
+    # The job name is read by tools/release_policy.py (LIGHT_JOB): keep it.
+    name: release-light
+    needs: changes
+    if: ${{ needs.changes.outputs.light == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: src/requirements.txt
+          cache-dependency-path: src/requirements*.txt
+      - name: Install Qt core runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 libfontconfig1 libpulse0
+      - name: Install dependencies
+        run: pip install -r src/requirements-dev.txt -r tools/agent-requirements.txt
+      - name: Lint and format check (ruff)
+        run: |
+          ruff check src tools
+          ruff format --check src tools
+      - name: Compile all Python sources
+        run: python -m compileall -q -f src tools
+      - name: Check project version consistency
+        shell: python
+        run: |
+          import json, runpy
+          from pathlib import Path
+          version = runpy.run_path('src/app/version.py')['VERSION']
+          root_version = json.loads(Path('VERSION.json').read_text(encoding='utf-8'))['version']
+          if version != root_version: raise SystemExit(f'version mismatch: {version} != {root_version}')
+      - name: Camera firmware pin - Uhiles of this version carrying this agent (its md5)
+        run: |
+          python tools/build_agent.py
+          python tools/check_release_pin.py
+      - name: Version, «Що нового» and firmware pin tests
+        working-directory: src/app
+        run: >-
+          python -m pytest -v -p no:cacheprovider
+          test_whats_new_qml.py test_qml_model_bindings.py test_account.py test_updater_engine.py
+          test_update_helper_refresh.py test_own_firmware.py test_firmware_download.py test_camera_features.py
+          test_camera_prepare.py test_camera_flash_backup.py test_flash_mark.py test_camera_update_card_qml.py
+          test_home_connection_qml.py
+      - name: Release tooling tests
+        working-directory: tools
+        run: python -m pytest -v -p no:cacheprovider test_check_release_pin.py test_release_policy.py test_release_gate.py
+      - name: Run Project Doctor
+        run: python tools/project_doctor.py --skip-tests
+      - name: Run application self-test
+        working-directory: src/app
+        run: python main.py --self-test
+      - name: Verify signed test channel when present
+        shell: bash
+        run: |
+          if [ -f test/release.json ]; then python tools/verify_repository.py --channel test; else echo "No signed test release yet"; fi
+  linux-tests:
+    name: linux-tests (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ needs.changes.outputs.light != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      PYTHONPATH: ${{ github.workspace }}/tools/ci
+      UH_SHARD: ${{ matrix.shard }}/3
+      UH_SHARD_LABEL: linux ${{ matrix.shard }}/3
+      UH_RERUN_LOG: ${{ github.workspace }}/.ci-reruns.txt
+      UH_DURATIONS_OUT: ${{ github.workspace }}/ci-durations.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: src/requirements*.txt
       - name: Install Linux Qt runtime libraries
         run: |
           sudo apt-get update
@@ -35,33 +135,40 @@ jobs:
       - name: Install application dependencies
         run: pip install -r src/requirements-dev.txt
       - name: Lint and format check (ruff)
+        if: ${{ matrix.shard == 1 }}
         run: |
           ruff check src tools
           ruff format --check src tools
       - name: Compile all Python sources
+        if: ${{ matrix.shard == 1 }}
         run: python -m compileall -q -f src tools
-      - name: Run application unit tests
+      - name: Run application unit tests (this shard's files)
         working-directory: src/app
-        run: python -m pytest -v -p no:cacheprovider .
+        run: python -m pytest -v -p no:cacheprovider -p ci_pytest .
+      - name: Run tooling unit tests (this shard's files)
+        working-directory: tools
+        run: python -m pytest -v -p no:cacheprovider -p ci_pytest .
       - name: Run launcher and updater boundary tests
+        if: ${{ matrix.shard == 1 }}
         working-directory: src
         run: python -m pytest -v -p no:cacheprovider test_launcher.py test_updater_handoff.py test_rollback_plan.py test_process_wait.py
-      - name: Run tooling unit tests
-        working-directory: tools
-        run: python -m pytest -v -p no:cacheprovider .
       - name: Run Project Doctor
-        # The tests ran in the steps above; without the flag the doctor runs them all a second time.
+        if: ${{ matrix.shard == 1 }}
+        # The tests ran in the steps above (all shards together); without the flag the doctor runs them all again.
         run: python tools/project_doctor.py --skip-tests
       - name: Run application self-test
+        if: ${{ matrix.shard == 1 }}
         working-directory: src/app
         run: python main.py --self-test
       - name: Run MAVLink backend self-test
+        if: ${{ matrix.shard == 1 }}
         working-directory: src/app
         env:
           QT_QPA_PLATFORM: offscreen
           QT_QUICK_BACKEND: software
         run: python main.py --mavlink-self-test
       - name: Load full QML application on virtual display
+        if: ${{ matrix.shard == 1 }}
         working-directory: src/app
         env:
           QT_QUICK_BACKEND: software
@@ -77,6 +184,7 @@ jobs:
           print('QML smoke test: OK')
           PY
       - name: Check project version consistency
+        if: ${{ matrix.shard == 1 }}
         shell: python
         run: |
           import json, runpy
@@ -85,36 +193,51 @@ jobs:
           root_version = json.loads(Path('VERSION.json').read_text(encoding='utf-8'))['version']
           if version != root_version: raise SystemExit(f'version mismatch: {version} != {root_version}')
       - name: Verify signed test channel when present
+        if: ${{ matrix.shard == 1 }}
         shell: bash
         run: |
           if [ -f test/release.json ]; then python tools/verify_repository.py --channel test; else echo "No signed test release yet"; fi
       - name: Reject committed private keys and obvious secret artifacts
+        if: ${{ matrix.shard == 1 }}
         shell: bash
         run: |
           set -euo pipefail
           if find . -type f \( -iname '*private*key*' -o -iname '*private*.pem' -o -iname '*.pfx' -o -iname '*.p12' \) | grep -q .; then
             echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
           fi
-  virtual-camera-e2e:
-    # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, the official firmware's
-    # first setup → Uhiles over the network (the station's key, its signed mark), «Підготовка камери», the agent,
-    # the flight controller, controls over IP, power off/on, «Оновити», «Втрачено», factory reset.
+      - name: Flaky tests rerun (job summary)
+        if: always()
+        shell: bash
+        run: python tools/ci/rerun_summary.py "$UH_RERUN_LOG"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-durations-linux-${{ matrix.shard }}
+          path: ${{ github.workspace }}/ci-durations.json
+          if-no-files-found: ignore
+          retention-days: 14
+  virtual-camera-net:
+    # The network benches on real namespaces, WireGuard, a TURN server and the real agent (x86): no virtual camera needed.
+    needs: changes
+    if: ${{ needs.changes.outputs.light != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    env:
+      UH_RERUN_LOG: ${{ github.workspace }}/.ci-reruns.txt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: src/requirements.txt
+          cache-dependency-path: src/requirements*.txt
       - name: Install Qt core runtime libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 libfontconfig1 libpulse0 wireguard-tools
       - name: Install dependencies
         run: pip install -r src/requirements-dev.txt -r tools/agent-requirements.txt
-      - name: Build the camera agent (ARM for the station, x86-64 for the virtual camera)
+      - name: Build the camera agent (ARM for the station, x86-64 for the benches)
         run: |
           python tools/build_agent.py
           python tools/build_agent.py --x86
@@ -144,7 +267,37 @@ jobs:
         run: sudo "$(which python)" -m pytest -v -s -p no:cacheprovider virtual_camera/test_net_move.py
       - name: Telemetry and control first on a saturated link (the real agent, its queue behind 4 Mbit/s, 8 Mbit/s of video)
         working-directory: tools
-        run: sudo "$(which python)" -m pytest -v -s -p no:cacheprovider virtual_camera/test_net_priority.py
+        # sudo drops the environment: the rerun log and the plugin's path are handed over by env.
+        run: sudo env PYTHONPATH="$GITHUB_WORKSPACE/tools/ci" UH_RERUN_LOG="$UH_RERUN_LOG" UH_SHARD_LABEL=net "$(which python)" -m pytest -v -s -p no:cacheprovider -p ci_pytest virtual_camera/test_net_priority.py
+      - name: Flaky tests rerun (job summary)
+        if: always()
+        shell: bash
+        run: python tools/ci/rerun_summary.py "$UH_RERUN_LOG"
+  virtual-camera-e2e:
+    # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, the official firmware's
+    # first setup → Uhiles over the network (the station's key, its signed mark), «Підготовка камери», the agent,
+    # the flight controller, controls over IP, power off/on, «Оновити», «Втрачено», factory reset.
+    needs: changes
+    if: ${{ needs.changes.outputs.light != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: src/requirements*.txt
+      - name: Install Qt core runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libglib2.0-0 libdbus-1-3 libxkbcommon0 libfontconfig1 libpulse0 wireguard-tools
+      - name: Install dependencies
+        run: pip install -r src/requirements-dev.txt -r tools/agent-requirements.txt
+      - name: Build the camera agent (ARM for the station, x86-64 for the virtual camera)
+        run: |
+          python tools/build_agent.py
+          python tools/build_agent.py --x86
       - name: Start the virtual camera
         run: |
           sudo systemctl stop ssh.socket ssh 2>/dev/null || true
@@ -178,16 +331,28 @@ jobs:
     # connections, agent and flight-controller modules) flies the virtual camera of ours; the station is killed and
     # opened again, the link cut 10 / 120 s, the PC's address changed, the internet and the WireGuard path dropped, the
     # camera restarted, loss bursts. Each measures how fast video, telemetry and control come back, with a limit
-    # (tools/virtual_camera/chaos.py; known failures in its EXPECTED list, reported, never skipped). ~15 min, beside e2e.
+    # (tools/virtual_camera/chaos.py; known failures in its EXPECTED list, reported, never skipped). Two halves side by
+    # side, each on its own virtual camera; together every scenario of chaos.PLAN (tools/test_ci_workflow.py checks it).
+    name: virtual-camera-chaos (${{ matrix.part }})
+    needs: changes
+    if: ${{ needs.changes.outputs.light != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: station restarts
+            only: a1 a2 a3
+          - part: link, network, camera
+            only: b0a b0b b1 b2 c d1 d2 e f1 f2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: src/requirements.txt
+          cache-dependency-path: src/requirements*.txt
       - name: Install Qt core runtime libraries
         run: |
           sudo apt-get update
@@ -208,13 +373,16 @@ jobs:
           for i in $(seq 1 90); do curl -sf "http://$host:8099/vcam/state" >/dev/null && break; sleep 1; done
       - name: Chaos — does the link come back by itself
         working-directory: tools
-        run: sudo -E "$(which python)" -u -m virtual_camera.chaos --host "$VCAM_HOST" --json "$RUNNER_TEMP/chaos.json"
+        env: {ONLY: "${{ matrix.only }}"}
+        run: sudo "$(which python)" -u -m virtual_camera.chaos --host "$VCAM_HOST" --json "$RUNNER_TEMP/chaos.json" --only $ONLY
       - name: Virtual camera log
         if: always()
         run: |
           tail -60 "$RUNNER_TEMP/vcam.log" || true
           cat "$RUNNER_TEMP/chaos.json" || true
   windows-pairing-secret-store:
+    needs: changes
+    if: ${{ needs.changes.outputs.light != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -223,7 +391,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-          cache-dependency-path: src/requirements.txt
+          cache-dependency-path: src/requirements*.txt
       - name: Install application dependencies for pairing registry
         run: pip install -r src/requirements-dev.txt
       - name: Compile pairing sources
@@ -236,10 +404,23 @@ jobs:
         run: python -m pytest -v -p no:cacheprovider test_control_handover_qml.py test_dvr_compose_qml.py test_flight_popups_close_qml.py test_home_connection_qml.py test_remember_screen_qml.py test_window_clicks_stay_qml.py test_windows_never_overlap_qml.py
   windows-full-suite:
     # The whole application + tools test suite on Windows (QML/Qt/path differences show only here: 2.1.26's first release
-    # run failed on one). Not on pull requests (they stay fast); on main's pushes, nightly and by hand - the release waits for it.
-    if: ${{ github.event_name != 'pull_request' }}
+    # run failed on one), in three shards. Not on pull requests (they stay fast); on main's pushes, nightly and by hand -
+    # the release waits for it.
+    name: windows-full-suite (${{ matrix.shard }}/3)
+    needs: changes
+    if: ${{ github.event_name != 'pull_request' && needs.changes.outputs.light != 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      PYTHONPATH: ${{ github.workspace }}\tools\ci
+      UH_SHARD: ${{ matrix.shard }}/3
+      UH_SHARD_LABEL: windows ${{ matrix.shard }}/3
+      UH_RERUN_LOG: ${{ github.workspace }}\.ci-reruns.txt
+      UH_DURATIONS_OUT: ${{ github.workspace }}\ci-durations.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -249,9 +430,50 @@ jobs:
           cache-dependency-path: src/requirements*.txt
       - name: Install dependencies
         run: pip install -r src/requirements-dev.txt
-      - name: Application tests
+      - name: Application tests (this shard's files)
         working-directory: src/app
-        run: python -m pytest -q -p no:cacheprovider .
-      - name: Tool tests
+        run: python -m pytest -q -p no:cacheprovider -p ci_pytest .
+      - name: Tool tests (this shard's files)
         working-directory: tools
-        run: python -m pytest -q -p no:cacheprovider .
+        run: python -m pytest -q -p no:cacheprovider -p ci_pytest .
+      - name: Flaky tests rerun (job summary)
+        if: always()
+        run: python tools/ci/rerun_summary.py "$env:UH_RERUN_LOG"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-durations-windows-${{ matrix.shard }}
+          path: ${{ github.workspace }}\ci-durations.json
+          if-no-files-found: ignore
+          retention-days: 14
+  verify:
+    # The one status of this workflow (branch protection requires «verify»; the release gate reads the run): green only
+    # when the light job (a release commit) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
+    needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Everything this commit needed is green
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+        shell: python
+        run: |
+          import json, os
+          needs = {name: job['result'] for name, job in json.loads(os.environ['NEEDS']).items()}
+          light = json.loads(os.environ['NEEDS'])['changes'].get('outputs', {}).get('light') == 'true'
+          if needs['changes'] != 'success':
+              raise SystemExit(f"changes: {needs['changes']}")
+          if light:
+              required = {'release-light': 'success'}
+          else:
+              required = {name: 'success' for name in needs if name not in ('changes', 'release-light')}
+              if os.environ['EVENT'] == 'pull_request':
+                  required['windows-full-suite'] = 'skipped'
+          bad = {name: needs[name] for name, want in required.items() if needs[name] != want}
+          for name, result in sorted(needs.items()):
+              print(f"{name}: {result}")
+          print('path:', 'light (release commit)' if light else 'full')
+          if bad:
+              raise SystemExit(f'not green: {bad}')

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import select
 import socket
 import struct
 import subprocess
@@ -231,8 +232,18 @@ def station_role(seconds: float, prio: bool):
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
     if prio:
         ca.mark_first(sock, socket.AF_INET)
-    sock.settimeout(0.002)
+    # Non-blocking, as the station's own socket (camera_agent._udp): a send never waits, a frame the full queue
+    # refuses is lost and counted so. A 2-ms timeout here once made sendto itself time out on the saturated link
+    # (verify 49892144292: TimeoutError in the «before» run) and stopped the bench instead of measuring it.
+    sock.setblocking(False)
     agent = (CAM_IP, AGENT_PORT)
+
+    def send(frame):
+        try:
+            sock.sendto(frame, agent)
+        except OSError:  # BlockingIOError / ENOBUFS: dropped, as the station drops it
+            pass
+
     stop = threading.Event()
     video, second, back = [0], [0], [0]
     threads = [
@@ -249,17 +260,19 @@ def station_role(seconds: float, prio: bool):
     while time.monotonic() - start < seconds:
         now = time.monotonic()
         if now >= next_status:
-            sock.sendto(ca.build_status_request(seq, 0, KEY, fc_data=True, control=True), agent)
+            send(ca.build_status_request(seq, 0, KEY, fc_data=True, control=True))
             seq += 1
             next_status += 0.5
         if now >= next_rc:
             n = len(rc_sent)
             channels = [1500] * 8
             channels[MARK_CH] = 1000 + n % 1000
-            sock.sendto(ca.build_frame(seq, channels, KEY), agent)
+            send(ca.build_frame(seq, channels, KEY))
             rc_sent[n % 1000] = time.monotonic_ns()
             seq += 1
             next_rc += RC_EVERY_S
+        if not select.select([sock], [], [], 0.002)[0]:
+            continue
         try:
             data = sock.recv(4096)
         except OSError:

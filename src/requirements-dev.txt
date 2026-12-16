@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest>=8,<10
+# only tests marked @pytest.mark.flaky(reruns=1) get their one rerun (tools/ci/ci_pytest.py reports each one)
+pytest-rerunfailures>=16,<17
 ruff==0.8.6

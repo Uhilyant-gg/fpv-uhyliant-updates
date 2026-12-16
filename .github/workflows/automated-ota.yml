@@ -17,34 +17,39 @@ env:
   SOURCE_SHA: ${{ github.sha }}
 jobs:
   verified-source:
-    # The release needs the verification of THIS commit (verify.yml on the push to main: Linux checks, e2e, Windows tests).
+    # Release gate E13: the release needs the verification of THIS commit (verify.yml on the push to main), one of
+    #  - a green full verify.yml of the commit itself, or
+    #  - the commit changes only VERSION.json, version.py, changelog.json, firmware_pin.py AND its parent has a green full
+    #    verify.yml AND the light job («release-light»: ruff, the version/changelog/pin tests, check_release_pin with the
+    #    agent's md5, project_doctor) is green on the commit (tools/release_policy.py gate, tools/test_release_gate.py).
     # It waits for a running one; a missing or failed one stops the release before the long Windows build.
     permissions: {contents: read, actions: read}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
     steps:
-      - name: verify.yml for this commit is green
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.sha }}", fetch-depth: 2}
+      - name: verify.yml for this commit is green (E13)
         shell: bash
-        run: |
-          set -euo pipefail
-          for i in $(seq 1 100); do
-            runs=$(gh run list --workflow verify.yml --commit "$SOURCE_SHA" --json status,conclusion,event --limit 20)
-            if echo "$runs" | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin) if x['event'] in ('push','workflow_dispatch','schedule')]; sys.exit(0 if any(x['conclusion']=='success' for x in r) else 1)"; then
-              echo "verify.yml is green for $SOURCE_SHA"; exit 0
-            fi
-            if echo "$runs" | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin) if x['event'] in ('push','workflow_dispatch','schedule')]; sys.exit(0 if any(x['status']!='completed' for x in r) else 1)"; then
-              echo "verify.yml still running for $SOURCE_SHA, waiting ($i)"; sleep 30; continue
-            fi
-            echo "no green verify.yml run for $SOURCE_SHA - fix main (or re-run verify) before releasing" >&2; exit 1
-          done
-          echo "verify.yml did not finish in time" >&2; exit 1
+        run: python3 tools/release_gate.py gate --sha "$SOURCE_SHA" --wait-minutes 55
   source-checks:
     needs: [verified-source]
-    timeout-minutes: 45
-    # Every test, beside the build instead of before it (≈4 min of a release); nothing is published unless both pass.
+    timeout-minutes: 30
+    # Every test, beside the build instead of before it, in three parallel shards (tools/ci/ci_pytest.py: each test
+    # file in exactly one); nothing is published unless all of them and the build pass.
+    name: source-checks (${{ matrix.shard }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     permissions: {contents: read}
     runs-on: windows-latest
+    env:
+      PYTHONPATH: ${{ github.workspace }}\tools\ci
+      UH_SHARD: ${{ matrix.shard }}/3
+      UH_SHARD_LABEL: release ${{ matrix.shard }}/3
+      UH_RERUN_LOG: ${{ github.workspace }}\.ci-reruns.txt
     steps:
       - uses: actions/checkout@v4
         with: {ref: "${{ github.sha }}", fetch-depth: 0}
@@ -60,20 +65,26 @@ jobs:
       - name: Source checks
         shell: pwsh
         run: |
-          python -m compileall -q -f src tools
-          if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed' }
+          if ($env:UH_SHARD -eq '1/3') {
+            python -m compileall -q -f src tools
+            if ($LASTEXITCODE -ne 0) { throw 'Python source compilation failed' }
+            python src/app/main.py --mavlink-self-test
+            if ($LASTEXITCODE -ne 0) { throw 'MAVLink backend self-test failed' }
+          }
           Push-Location src\app
           try {
-            python -m pytest -v -p no:cacheprovider .
+            python -m pytest -v -p no:cacheprovider -p ci_pytest .
             if ($LASTEXITCODE -ne 0) { throw 'Application unit tests failed' }
           } finally { Pop-Location }
           Push-Location tools
           try {
-            python -m pytest -v -p no:cacheprovider .
+            python -m pytest -v -p no:cacheprovider -p ci_pytest .
             if ($LASTEXITCODE -ne 0) { throw 'Tool unit tests failed' }
           } finally { Pop-Location }
-          python src/app/main.py --mavlink-self-test
-          if ($LASTEXITCODE -ne 0) { throw 'MAVLink backend self-test failed' }
+      - name: Flaky tests rerun (job summary)
+        if: always()
+        shell: pwsh
+        run: python tools/ci/rerun_summary.py "$env:UH_RERUN_LOG"
   windows:
     needs: [verified-source]
     timeout-minutes: 60
