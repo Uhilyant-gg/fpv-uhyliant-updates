@@ -211,11 +211,13 @@ Item {
   tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
   markOpacity: root.look ? root.look.opacity / 100 : 0.6
  }
- Rectangle {
+ // Locked: no outline, only a shadow. Unlocked: a thin line under the mouse (owner 2026-12-16). A lost target shows
+ // by its amber mark.
+ WindowEdge {
   anchors.fill: parent
-  color: "transparent"
-  border.width: 1
-  border.color: root.lost ? "#ccffb84d" : "#99ffffff"
+  prefix: "targetZoomEdge"
+  locked: root.look === null || root.look.zoomLocked
+  active: over.hovered || resizer.pressed || drag.active
  }
  Rectangle {
   objectName: "targetZoomFactor"

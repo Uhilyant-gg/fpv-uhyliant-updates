@@ -207,6 +207,7 @@ class ExtraWindowsRuntime(QObject):
             "y": 0.0,
             "w": DEFAULT_WIDTH,
             "h": None,  # the pilot's own height (fraction of the area); None: 16:9
+            "free": False,  # shaped with Shift: the window keeps it instead of taking its picture's shape
             "fullscreen": False,
             "detached": False,
             "zoom": None,  # a video window's wheel zoom {f, rx, ry} (remembered with the session)
@@ -456,6 +457,9 @@ class ExtraWindowsRuntime(QObject):
         item = was.get(stream_id) if isinstance(was, dict) else None
         place = _place(item) if isinstance(item, dict) else None
         index = self._open(stream_id, place)
+        if index >= 0 and isinstance(item, dict) and item.get("free") is True:
+            self._slots[index]["free"] = True
+            self._remember()
         if stream_id == THERMAL_ID and index >= 0:
             self._set_usb_off(False)  # opened by the pilot: opens by itself again, the camera sends it
         if place is not None and index >= 0 and item.get("detached") is True and not self._slots[index]["detached"]:
@@ -500,12 +504,16 @@ class ExtraWindowsRuntime(QObject):
             slot = self._slots[index]
             entry = self._camera_data()
             closed = entry.get("closed") if isinstance(entry.get("closed"), dict) else {}
-            closed[slot["streamId"]] = {
-                "x": slot["x"],
-                "y": slot["y"],
-                "w": slot["w"],
-                "detached": bool(slot["detached"]),
-            } | ({"h": slot["h"]} if slot["h"] else {})
+            closed[slot["streamId"]] = (
+                {
+                    "x": slot["x"],
+                    "y": slot["y"],
+                    "w": slot["w"],
+                    "detached": bool(slot["detached"]),
+                }
+                | ({"h": slot["h"]} if slot["h"] else {})
+                | ({"free": True} if slot["free"] else {})
+            )
             entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
             self._write_camera(entry)
             thermal = slot["streamId"] == THERMAL_ID
@@ -589,6 +597,7 @@ class ExtraWindowsRuntime(QObject):
                 if index < 0:
                     continue
                 opened += 1
+                self._slots[index]["free"] = item.get("free") is True
                 self._slots[index]["zoom"] = _zoom(item.get("zoom"))
                 if item.get("detached") is True:
                     self._slots[index]["detached"] = True
@@ -713,6 +722,39 @@ class ExtraWindowsRuntime(QObject):
         self._remember()
         self.changed.emit()
 
+    @Slot(int, float, float, float, float, float, str, bool)
+    def finishResize(self, index, x, y, w, h, ratio, sides, free):
+        """`resize`, then the picture's shape (`ratio`, 0 = a map or a filled picture: none) unless Shift was held."""
+        if not (0 <= index < MAX_WINDOWS and self._slots[index]["open"]):
+            return
+        slot = self._slots[index]
+        if slot["streamId"] not in self._unlocked() or slot["detached"]:
+            return
+        slot["free"] = bool(free)
+        self.resize(index, x, y, w, h)
+        self._fit(index, ratio, sides)
+
+    @Slot(int, float)
+    def fitPicture(self, index, ratio):
+        """A video window is never larger than its picture (no black bands inside), locked or not."""
+        self._fit(index, ratio, "")
+
+    def _fit(self, index, ratio, sides):
+        if not (0 <= index < MAX_WINDOWS and ratio > 0):
+            return
+        slot = self._slots[index]
+        if not slot["open"] or slot["free"] or slot["detached"] or slot["streamId"] in OWN_IDS:
+            return
+        rects = self._rects()
+        old = layout._box(rects[index], self._aspect)
+        rects[index] = None
+        new = layout.keep_aspect(old, ratio, sides, rects, self._aspect)
+        if max(abs(a - b) for a, b in zip(old, new)) < 0.002:  # about a pixel: nothing to do
+            return
+        slot.update(x=round(new[0], 6), y=round(new[1], 6), w=round(new[2], 6), h=round(new[3], 6))
+        self._remember()
+        self.changed.emit()
+
     @Slot(int, bool)
     def setFullscreen(self, index, on):
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
@@ -792,7 +834,9 @@ class ExtraWindowsRuntime(QObject):
 
     def _current(self):
         return [
-            {"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} | ({"h": s["h"]} if s["h"] else {})
+            {"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]}
+            | ({"h": s["h"]} if s["h"] else {})
+            | ({"free": True} if s["free"] else {})
             for s in self._slots
             if s["open"]
         ]

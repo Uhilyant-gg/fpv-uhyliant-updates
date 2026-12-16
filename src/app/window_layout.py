@@ -200,6 +200,27 @@ def resize(old, new, others, aspect, threshold=SNAP):
     return left, top, right - left, bottom - top
 
 
+def keep_aspect(rect, ratio, sides, others, aspect):
+    """A video window takes its picture's shape (`ratio`: width / height in pixels), so no black bands stay inside.
+    `sides` are the edges just dragged ("l", "rb"…, "" when nobody dragged): a dragged side edge keeps the width, a
+    top or bottom edge the height, a corner shrinks into what was dragged. A window at the screen's edge stays there,
+    else the dragged edge stays. It never goes over a neighbour (it shrinks instead). Returns (x, y, w, h)."""
+    x, y, w, h = _box(rect, aspect)
+    k = aspect / ratio  # height per width, in fractions of the area
+    inside = min(w, h / k)
+    across, down = any(s in sides for s in "lr"), any(s in sides for s in "tb")
+    first = (h / k, h) if down and not across else (inside, inside * k) if down else (w, w * k)
+    least = _least(aspect)
+    for width, tall in (first, (inside, inside * k)):
+        grow = max(1.0, least / width, height(least, aspect) / tall)
+        width, tall = width * grow, tall * grow
+        nx = x if x <= 1e-3 else x + w - width if x + w >= 1 - 1e-3 or "r" in sides else x
+        ny = y if y <= 1e-3 else y + h - tall if y + h >= 1 - 1e-3 or "b" in sides else y
+        if is_free((nx, ny, width, tall), others, aspect):
+            return nx, ny, width, tall
+    return x, y, w, h
+
+
 def flush(rect, others, aspect):
     """A saved place the station made before windows stood flush (0.01 from the edges, 0.006 apart) sticks to the
     edges and its neighbours; one the pilot put further away stays where it is."""

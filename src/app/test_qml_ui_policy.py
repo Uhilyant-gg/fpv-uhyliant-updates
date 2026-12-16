@@ -35,6 +35,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ControlHandover.qml",
                 "ReadOnlyNotice.qml",
                 "ResizeHandles.qml",
+                "WindowEdge.qml",
                 "DevicesPanel.qml",
                 "CameraAddDialog.qml",
                 "ExtraVideoWindow.qml",

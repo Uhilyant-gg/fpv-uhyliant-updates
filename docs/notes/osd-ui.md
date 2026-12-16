@@ -192,6 +192,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Edges stick ~10 px to the screen and other windows (window_layout.resize, ResizeHandles.qml); size/place/lock are
   remembered (extra_windows.json per camera; targetLook.zoomW/H/Locked). Data windows are never resizable; no
   double-click reset. Moving is as before (the zoom window still goes to a corner).
+- Window outline and shape (owner 2026-12-16, after 2.1.32): locked = no border, only a shadow; unlocked = 1 px line
+  under the mouse, fades 2 s after it (WindowEdge.qml). A video window takes its picture's shape after a resize and by
+  itself (window_layout.keep_aspect); Shift while resizing keeps a free shape (`free`, remembered). The map stays free;
+  the zoom window always fills. NOT verified on hardware: in the owner's screenshot camera 2 had black bands at the
+  bottom and right ONLY, which a window of another shape cannot make (it centres the picture); if they remain, they are
+  inside the USB camera's picture (the station draws a whole frame of another shape or size correctly, checked here).
 
 - Flight bar, 2026-12-16 (owner): the three state tiles are one size (184×44, narrow 128×44; «(+N)» never cut, the whole
   value at the end of the hint, #711). No banners over the video any more: TopNotes.qml is gone; FlightMessages.qml lists
