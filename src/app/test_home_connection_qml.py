@@ -77,8 +77,15 @@ def single_shot(delay, callback):
         window = next(w for w in app.topLevelWindows() if w.objectName() == '' and w.property('connected') is not None and w.property('primaryDetached') is not None)
         app.processEvents()
         runtime = runtimes[0]
+        # Just started (2.1.31 bug: every camera looked online): not heard yet = grey, no ▶, not folded away.
+        runtime.changed.emit()
+        app.processEvents()
+        assert runtime.presence == {'c1': 'checking'}
+        assert not one(window, 'cameraFly').property('enabled'), 'no flight before the camera answers'
+        assert one(window, 'cameraDot') and not one(window, 'homeOfflineToggle').property('visible')
         runtime.refresh()
         app.processEvents()
+        assert runtime.presence == {'c1': 'online'}
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
         no_fc = one(window, 'cameraNoFc')
@@ -117,6 +124,7 @@ def single_shot(delay, callback):
         app.processEvents()
         flies = find_all(window.contentItem(), 'cameraFly', [])
         assert not flies or not flies[0].property('enabled'), 'unreachable selection disables Fly'
+        assert runtime.presence == {'c1': 'offline'} and one(window, 'homeOfflineToggle').property('visible')
         reachable['192.168.1.10'] = 7  # back on the network: the card is live again
         runtime.refresh()
         app.processEvents()

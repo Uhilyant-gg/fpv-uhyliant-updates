@@ -222,6 +222,34 @@ def test_a_switched_off_camera_says_nothing_about_preparing():
     assert "c1" in devices.prepared and "c1" not in prep.states
 
 
+def test_preparation_is_said_only_after_the_camera_answers():
+    """Owner, 2.1.31: «нащо готую камеру, якщо вона офлайн» — nothing about preparing until the camera is reached."""
+    seen = []
+    camera = Camera()
+    prep, devices = make(camera)
+    shell = camera.shell
+
+    def slow_shell(*login):  # what the card says while the station is still connecting
+        seen.append(prep.blockFor("c1").get("text", ""))
+        return shell(*login)
+
+    prep._shell = slow_shell
+    prep.check()
+    assert seen[0] == "", "connecting: not «Готую камеру…» yet"
+    assert seen[-1] == "Готую камеру…", "it answered: the preparation really runs"
+    assert "c1" in devices.prepared
+
+
+def test_a_camera_that_does_not_answer_never_says_it_is_prepared():
+    texts = []
+    prep, devices = make(Camera(refuse="unreachable"))
+    prep.changed.connect(lambda: texts.append(prep.blockFor("c1").get("text", "")))
+    prep.check()
+    prep._next.pop("c1")
+    prep.check()
+    assert not any(texts), texts
+
+
 def test_prepare_again_by_hand():
     item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "agent": True}})
     prep, devices = make(Camera(), items=[item])
@@ -249,7 +277,7 @@ def test_start_flight_waits_only_for_a_camera_the_station_prepares():
         camera_item(id="far", host="8.8.8.8"),
     ]
     prep, devices = make(Camera(refuse=True), items=items)
-    assert prep.blockFor("c1") == {"state": "working", "text": "Готую камеру…", "problem": False}
+    assert prep.blockFor("c1") == {"state": "waiting", "text": "", "problem": False}, "flight waits, nothing said"
     assert prep.blockFor("ready") == {} and prep.blockFor("far") == {} and prep.blockFor("nope") == {}
     prep.check()
     block = prep.blockFor("c1")
