@@ -168,7 +168,7 @@ def single_shot(delay, callback):
             shot = os.environ.get('UH_SCREENSHOT_GATE')
             if shot and size[0] > 1000:
                 window.grabWindow().save(shot)
-            assert 300 <= card.width() <= min(460, size[0]), card.width()
+            assert 300 <= card.width() <= min(520, size[0]), card.width()
             for name in ('preflightCancel', 'preflightGo'):
                 inside(window.findChild(QObject, name))
         window.findChild(QObject, 'preflightCancel').clicked.emit()

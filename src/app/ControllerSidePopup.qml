@@ -5,7 +5,7 @@ SideSheet {
     id: controllerSidePopup
     objectName: "controllerSidePopup"
     designed: true
-    sheetWidth: 360
+    sheetWidth: 440
     fitHeight: controllerSideContent.item ? controllerSideContent.item.fitHeight + 26 : 0
     onAboutToShow: controllerSideContent.active = true
     onClosed: controllerSideContent.active = false

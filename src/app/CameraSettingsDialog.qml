@@ -119,7 +119,7 @@ Popup {
  focus: true
  closePolicy: confirmReboot || confirmDelete ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 13
- width: Math.min(400, parent ? parent.width - 40 : 400)
+ width: Math.min(540, parent ? parent.width - 40 : 540)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
  anchors.centerIn: parent
  // The approved window design (2026-12-15): the window colour, a thin border, radius 14.
@@ -219,7 +219,7 @@ Popup {
    visible: root.ours && root.online && !root.numbersKnown && text !== ""
    text: root.numbers.reason || ""
    color: root.sub
-   font.family: theme.font; font.pixelSize: 11
+   font.family: theme.font; font.pixelSize: 13
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
@@ -227,20 +227,20 @@ Popup {
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Назва"; color: root.sub; font.family: theme.font; font.pixelSize: 12 }
+   Text { text: "Назва"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
    TextField {
     id: nameField
     objectName: "cameraNameField"
     Layout.fillWidth: true
     maximumLength: 80
     placeholderText: "Без назви"
-    font.family: theme.font; font.pixelSize: 12
+    font.family: theme.font; font.pixelSize: 14
     color: theme.winText
     placeholderTextColor: theme.winMuted
     selectByMouse: true
     verticalAlignment: TextInput.AlignVCenter
     topPadding: 0; bottomPadding: 0; leftPadding: 9; rightPadding: 9
-    implicitHeight: 28
+    implicitHeight: 34
     background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: nameField.activeFocus ? theme.winAccentFill : theme.winBorderStrong }
    }
    Text {
@@ -248,7 +248,7 @@ Popup {
     visible: (root.camera.code || "") !== ""
     text: "ID " + (root.camera.code || "") + " · не змінюється"
     color: root.sub
-    font.family: theme.font; font.pixelSize: 11
+    font.family: theme.font; font.pixelSize: 13
     HoverHint { text: "ID дається, коли камеру додають, і не змінюється. На головному екрані без назви показується ID." }
    }
   }
@@ -258,7 +258,7 @@ Popup {
    visible: root.online && text !== ""
    text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
    color: theme.winWarnText
-   font.family: theme.font; font.pixelSize: 11
+   font.family: theme.font; font.pixelSize: 13
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
@@ -273,8 +273,8 @@ Popup {
    readonly property bool pinned: block.state === "update"
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
-   Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 12 }
-   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+   Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
+   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
    WindowButton {
     objectName: "cameraUpdate"
     visible: firmwareRow.pinned && !firmwareRow.updating
@@ -286,7 +286,7 @@ Popup {
    }
    Item { Layout.fillWidth: true }
   }
-  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
   RowLayout {
@@ -356,7 +356,7 @@ Popup {
      readonly property string toneLevel: tone === theme.ok ? "ok" : (tone === theme.bad ? "bad" : (tone === theme.warn ? "warn" : "off"))
      signal clicked()
      Layout.fillWidth: true
-     implicitHeight: 30
+     implicitHeight: 36
      radius: 8
      color: chosen ? theme.winAccentBg : (rowHover.hovered && choosable ? Qt.lighter(theme.winTile, 1.08) : theme.winTile)
      border.width: 1
@@ -373,7 +373,7 @@ Popup {
        objectName: "cameraLink-" + kindButton.modelData.key
        text: kindButton.modelData.label + " — " + kindButton.word
        color: kindButton.chosen ? theme.winAccentText : (kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
-       font.family: theme.font; font.pixelSize: 12
+       font.family: theme.font; font.pixelSize: 14
        font.weight: kindButton.chosen ? Font.DemiBold : Font.Normal
        elide: Text.ElideRight
        Layout.fillWidth: true
@@ -387,7 +387,7 @@ Popup {
     visible: root.fcKnown
     text: "Польотник: " + (root.fcLine.text || "—")
     color: root.fcLine.ok === true ? theme.winOkText : (root.fcLine.ok === false ? theme.winWarnText : root.sub)
-    font.family: theme.font; font.pixelSize: 12
+    font.family: theme.font; font.pixelSize: 14
     wrapMode: Text.WordWrap
     Layout.fillWidth: true
     Layout.topMargin: 3
@@ -399,15 +399,15 @@ Popup {
     visible: known && root.deviceId !== "" && (gpsSource.ignored, gpsSource.ignoredFor(root.deviceId))
     Layout.fillWidth: true
     spacing: 8
-    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     WindowButton { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
    }
-   Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
   // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.winBorder }
-  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    visible: !root.confirmReboot
    Layout.fillWidth: true
@@ -447,7 +447,7 @@ Popup {
    visible: mine && text !== ""
    text: mine ? cameraGuard.message : ""
    color: root.sub
-   font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap
+   font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
 

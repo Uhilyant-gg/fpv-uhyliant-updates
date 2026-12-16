@@ -27,7 +27,7 @@ Rectangle {
             objectName: card.titleName
             text: card.title
             color: card.tone
-            font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold
+            font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
@@ -36,7 +36,7 @@ Rectangle {
             visible: text !== ""
             text: card.text
             color: card.tone
-            font.family: theme.font; font.pixelSize: 12
+            font.family: theme.font; font.pixelSize: 14
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }

@@ -1019,7 +1019,7 @@ Item {
 
  // Shown by «▶ Політ» only when the station sees something not ready (owner 2026-12-15), in the approved window
  // design (docs/design/windows-concept). The width comes from the text (unwrapped, so no binding loop) within
- // 340…440 and never wider than the screen.
+ // 400…520 and never wider than the screen.
  Dialog {
   id: preflightGate
   objectName: "preflightGate"
@@ -1029,7 +1029,7 @@ Item {
   property string deviceId: ""
   property var gaps: []
   padding: 12
-  width: Math.min(Math.max(340, Math.min(440, preflightBody.implicitWidth + 2 * padding)), Overlay.overlay ? Overlay.overlay.width - 24 : 440)
+  width: Math.min(Math.max(400, Math.min(520, preflightBody.implicitWidth + 2 * padding)), Overlay.overlay ? Overlay.overlay.width - 24 : 520)
   background: Rectangle { color: theme.winBg; border.color: theme.winBorderStrong; border.width: 1; radius: 12 }
   contentItem: ColumnLayout {
    id: preflightBody
@@ -1049,13 +1049,13 @@ Item {
     Layout.topMargin: 4
     spacing: 8
     Item { Layout.fillWidth: true }
-    WindowButton { objectName: "preflightCancel"; text: "Скасувати"; implicitHeight: 32; Layout.minimumWidth: 96; onClicked: preflightGate.close() }
+    WindowButton { objectName: "preflightCancel"; text: "Скасувати"; implicitHeight: 38; Layout.minimumWidth: 112; onClicked: preflightGate.close() }
     WindowButton {
      objectName: "preflightGo"
      text: "Летіти"
      warning: true
-     implicitHeight: 32
-     Layout.minimumWidth: 96
+     implicitHeight: 38
+     Layout.minimumWidth: 112
      onClicked: { var id = preflightGate.deviceId; preflightGate.close(); root.connectDevice(id) }
     }
    }

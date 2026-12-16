@@ -49,7 +49,7 @@ Rectangle {
             Text {
                 text: fold.title
                 color: fold.heading ? theme.winText : theme.winText2
-                font.family: theme.font; font.pixelSize: 12; font.weight: fold.heading ? Font.DemiBold : Font.Normal
+                font.family: theme.font; font.pixelSize: 14; font.weight: fold.heading ? Font.DemiBold : Font.Normal
             }
         }
         HoverHandler { cursorShape: fold.foldable ? Qt.PointingHandCursor : Qt.ArrowCursor }

@@ -5,7 +5,7 @@ CenterPopup {
     id: osdSettingsPopup
     objectName: "osdSettingsPopup"
     readonly property alias content: osdSettingsLoader
-    maxWidth: 760
+    maxWidth: 880
     maxHeight: 900
     fill: theme.winBg
     edge: theme.winBorderStrong

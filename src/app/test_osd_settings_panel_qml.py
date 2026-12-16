@@ -199,7 +199,7 @@ assert item(panel, "osd-dot-battery").property("color").name() == "#2eb46e", "gr
 assert item(panel, "osd-dot-gps").property("color").name() == "#f0b428", "yellow: no data yet"
 station.setOSDElementEnabled("gps", False)
 app.processEvents()
-assert item(panel, "osd-toggle-gps").property("opacity") < 1 and item(panel, "osd-dot-gps").property("color").name() == "#6b7482"
+assert item(panel, "osd-toggle-gps").property("opacity") < 1 and item(panel, "osd-dot-gps").property("color").name() == "#88919f"
 station.setOSDElementEnabled("gps", True)
 app.processEvents()
 hint = next(c for c in item(panel, "osd-toggle-gps").childItems() if c.objectName() == "osd-hint-gps")

@@ -6,7 +6,7 @@ SideSheet {
     objectName: "starlinkPopup"
     // The approved window design (owner 2026-12-15): 640 px wide, the window colour, the panel fills the sheet.
     designed: true
-    sheetWidth: 640
+    sheetWidth: 760
     fitHeight: starlinkContent.item ? starlinkContent.item.fitHeight + 26 : 0
     onAboutToShow: starlinkContent.active = true
     onClosed: starlinkContent.active = false

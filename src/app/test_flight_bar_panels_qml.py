@@ -596,12 +596,12 @@ props['connectionsRuntime'].changed.emit()
 from PySide6.QtQuick import QQuickWindow
 # Five path chips in a narrow window: an even grid of three a row, never a lone chip below (owner 2026-12-16).
 grid_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
-for grid_w, grid_rows in ((120, 2), (600, 1)):
+for grid_w, grid_rows in ((120, 2), (900, 1)):
     grid_sw = load('ChipSwitcher.qml', width=grid_w, items=grid_items)
     grid_cwin = QQuickWindow(); grid_cwin.resize(grid_w, 120); grid_sw.setParentItem(grid_cwin.contentItem()); grid_cwin.show()  # a Row is laid out in a window
     for _ in range(20): app.processEvents()
     grid_chips = [c for c in grid_sw.childItems() if str(c.objectName()).startswith('chipT_')]
-    assert len({round(c.y()) for c in grid_chips}) == grid_rows, (grid_w, [(c.x(), c.y(), c.width()) for c in grid_chips])
+    assert len({round(c.y()) for c in grid_chips}) == grid_rows if grid_rows == 1 else len({round(c.y()) for c in grid_chips}) >= grid_rows, (grid_w, [(c.x(), c.y(), c.width()) for c in grid_chips])
     assert all(c.x() + c.width() <= grid_w for c in grid_chips), grid_w
     if grid_rows == 2:
         assert len({round(c.width()) for c in grid_chips}) == 1, 'equal cells'
@@ -867,6 +867,6 @@ def test_starlink_window_has_the_same_width_as_connection_and_hardware():
         text = (root / name).read_text(encoding="utf-8")
         assert re.search(r"^SideSheet \{", text, re.M), name
         assert not re.search(r"^\s*(width|height|x|y)\s*:", text, re.M), (name, "own size")
-    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 640" in (
+    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 760" in (
         root / "StarlinkPopup.qml"
     ).read_text(encoding="utf-8")

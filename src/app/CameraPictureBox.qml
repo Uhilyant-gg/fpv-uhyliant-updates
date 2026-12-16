@@ -58,7 +58,7 @@ ColumnLayout {
   Layout.maximumWidth: box.labelWidth
   Text {
    objectName: "pictureLabel-" + label.key
-   text: label.text; color: box.fg; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideRight
+   text: label.text; color: box.fg; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight
    Layout.fillWidth: true
    HoverHint { text: label.hint; delay: box.hintDelay }
   }
@@ -67,7 +67,7 @@ ColumnLayout {
    readonly property string why: box.failed(label.key)
    text: why !== "" ? "⚠" : (box.applying(label.key) ? "…" : "")
    color: why !== "" ? box.red : theme.winAccentText
-   font.family: theme.font; font.pixelSize: 12; font.bold: true
+   font.family: theme.font; font.pixelSize: 14; font.bold: true
    horizontalAlignment: Text.AlignHCenter
    Layout.preferredWidth: 14
    HoverHint { text: parent.why !== "" ? parent.why : "Застосовую на камері…"; delay: box.hintDelay }
@@ -80,7 +80,7 @@ ColumnLayout {
   property bool chosen: false
   property color tone: theme.winAccentFill
   property string hint: ""
-  implicitHeight: 26
+  implicitHeight: 32
   padding: 0
   Layout.fillWidth: true
   Layout.preferredWidth: 10  // equal shares of the row
@@ -93,7 +93,7 @@ ColumnLayout {
   contentItem: Text {
    text: option.text
    color: option.chosen ? "#ffffff" : box.fg
-   font.family: theme.font; font.pixelSize: 11
+   font.family: theme.font; font.pixelSize: 13
    font.weight: option.chosen ? Font.DemiBold : Font.Normal
    horizontalAlignment: Text.AlignHCenter
    verticalAlignment: Text.AlignVCenter
@@ -105,7 +105,7 @@ ColumnLayout {
  RowLayout {
   Layout.fillWidth: true
   Text {
-   text: "Камера"; color: box.fg; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true
+   text: "Камера"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true
    HoverHint { text: "Змінюється на самій камері: видно й на екрані, і в записі, і в трансляції. Лампи — завжди 50 Гц, станція ставить сама."; delay: box.hintDelay }
   }
   Choice {
@@ -124,12 +124,12 @@ ColumnLayout {
   visible: box.ready
   text: box.problem !== "" ? "⚠ " + box.problem : "Змінюється на самій камері: і на екрані, і в записі, і в трансляції."
   color: box.problem !== "" ? box.red : box.sub
-  font.family: theme.font; font.pixelSize: 11
+  font.family: theme.font; font.pixelSize: 13
   elide: Text.ElideRight
   maximumLineCount: 1
   Layout.fillWidth: true
  }
- Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
  // The picture: three levels, one group.
  Rectangle {
@@ -164,7 +164,7 @@ ColumnLayout {
       id: levelSlider
       objectName: "pictureSlider-" + levelRow.modelData.key
       from: 0; to: levelRow.modelData.max; stepSize: 1
-      implicitHeight: 28
+      implicitHeight: 34
       Layout.fillWidth: true
       // While the pilot drags, nothing the camera says moves the handle under the mouse.
       Binding on value {
@@ -179,7 +179,7 @@ ColumnLayout {
      }
      Text {
       text: levelRow.auto && !levelSlider.pressed ? "авто" : Math.round(levelSlider.pressed ? levelSlider.value : Number(levelRow.value)) + levelRow.modelData.unit
-      color: levelRow.auto && !levelSlider.pressed ? box.sub : box.fg; font.family: theme.font; font.pixelSize: 11; horizontalAlignment: Text.AlignRight
+      color: levelRow.auto && !levelSlider.pressed ? box.sub : box.fg; font.family: theme.font; font.pixelSize: 13; horizontalAlignment: Text.AlignRight
       Layout.preferredWidth: 40
      }
      Choice {
@@ -237,7 +237,7 @@ ColumnLayout {
   visible: box.ready && box.has("nr3d") && box.picture.nr3dOn === true
   text: "⚠ Шумозаглушення увімкнене: у швидкому русі може з’являтися «мозаїка» — великі квадрати застиглої картинки, що зникають за мить. «Вимк.» прибирає її, але в сутінках буде більше зерна."
   color: theme.winWarnText
-  font.family: theme.font; font.pixelSize: 11
+  font.family: theme.font; font.pixelSize: 13
   wrapMode: Text.WordWrap
   Layout.fillWidth: true
  }

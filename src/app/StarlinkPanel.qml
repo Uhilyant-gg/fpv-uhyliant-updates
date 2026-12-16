@@ -230,10 +230,10 @@ Item {
   Theme { id: ct }
   Layout.fillWidth: true
   spacing: 6
-  Icon { name: title.icon; size: 15; color: ct.winText2 }
-  Text { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+  Icon { name: title.icon; size: 18; color: ct.winText2 }
+  Text { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 14; font.weight: Font.DemiBold }
   Item { Layout.fillWidth: true }
-  Text { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 11 }
+  Text { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 13 }
  }
  component Card: Rectangle {
   id: card
@@ -417,13 +417,13 @@ Item {
           anchors.centerIn: parent
           spacing: 6
           Text {
-           objectName: "starlinkMountMinus"; text: "−"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold
+           objectName: "starlinkMountMinus"; text: "−"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 359) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
           }
-          Text { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold }
+          Text { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
           Text {
-           objectName: "starlinkMountPlus"; text: "+"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold
+           objectName: "starlinkMountPlus"; text: "+"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 1) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
           }
@@ -447,7 +447,7 @@ Item {
       visible: (skyCard.reset.state || "") !== ""
       text: skyCard.reset.text || ""
       color: skyCard.reset.state === "waiting" ? theme.winText : theme.winWarnText
-      font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true
+      font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Flow {
       Layout.fillWidth: true
@@ -458,7 +458,7 @@ Item {
         required property var modelData
         spacing: 3
         Rectangle { width: 8; height: 8; radius: 4; color: theme[modelData[0]]; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+        Text { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
        }
       }
      }
@@ -503,7 +503,7 @@ Item {
       Layout.preferredWidth: -1
       icon: "list"; title: "Події"
       EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
-      Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
     }
 

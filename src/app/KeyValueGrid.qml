@@ -19,7 +19,7 @@ Rectangle {
         id: grid
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.leftMargin: kv.boxed ? 10 : 0; anchors.rightMargin: kv.boxed ? 10 : 0; anchors.topMargin: kv.boxed ? 8 : 0
-        spacing: 3
+        spacing: 5
         Repeater {
             model: kv.rows
             RowLayout {
@@ -33,7 +33,7 @@ Rectangle {
                     visible: parent.label !== ""
                     text: parent.label
                     color: theme.winText2
-                    font.family: theme.font; font.pixelSize: 11
+                    font.family: theme.font; font.pixelSize: 13
                     wrapMode: Text.Wrap
                     Layout.maximumWidth: kv.width * 0.5
                     Layout.alignment: Qt.AlignTop
@@ -41,7 +41,7 @@ Rectangle {
                 Text {
                     text: parent.text
                     color: modelData.action === true ? theme.winAccentText : modelData.level === "warn" || modelData.level === "bad" ? theme.winTextOf(modelData.level) : (parent.label !== "" ? theme.winText : theme.winText2)
-                    font.family: theme.font; font.pixelSize: 11
+                    font.family: theme.font; font.pixelSize: 13
                     horizontalAlignment: parent.label !== "" ? Text.AlignRight : Text.AlignLeft
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true

@@ -5,7 +5,7 @@ SideSheet {
     id: hardwarePopup
     objectName: "hardwarePopup"
     designed: true
-    sheetWidth: 360
+    sheetWidth: 440
     fitHeight: hardwareContent.item ? hardwareContent.item.fitHeight + 26 : 0
     onAboutToShow: hardwareContent.active = true
     onClosed: hardwareContent.active = false

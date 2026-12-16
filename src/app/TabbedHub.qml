@@ -81,13 +81,13 @@ Item {
       }
       contentItem: RowLayout {
        spacing: 8
-       Icon { readonly property string glyph: tab.modelData.icon || root.tabIcons[tab.modelData.key] || ""; visible: glyph !== ""; name: glyph; size: 15; color: tab.checked ? theme.winAccentText : theme.winText2 }
+       Icon { readonly property string glyph: tab.modelData.icon || root.tabIcons[tab.modelData.key] || ""; visible: glyph !== ""; name: glyph; size: 18; color: tab.checked ? theme.winAccentText : theme.winText2 }
        ColumnLayout {
         id: tabLines
         spacing: 1
         Layout.fillWidth: true
-        Text { text: tab.modelData.label; color: tab.checked ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-        Text { visible: text !== ""; text: tab.modelData.detail || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
+        Text { text: tab.modelData.label; color: tab.checked ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { visible: text !== ""; text: tab.modelData.detail || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideMiddle }
        }
       }
      }

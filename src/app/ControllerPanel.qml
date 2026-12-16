@@ -118,10 +118,10 @@ Item {
   }
  }
  component Note: Text {
-  color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+  color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
  }
  component Warn: Text {
-  color: theme.winWarnText; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+  color: theme.winWarnText; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
  }
 
  // One action of the station on a switch: «Захват цілі · К9 ● ● ●»; a click unfolds the assigning.
@@ -239,7 +239,7 @@ Item {
      objectName: "controllerSummary"
      visible: root.via === "joystick" && text !== ""
      text: (controllerRuntime.controllerName ? controllerRuntime.controllerName + ". " : "") + controllerRuntime.summary
-     color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
 
@@ -292,7 +292,7 @@ Item {
     Text {
      objectName: "wizardPrompt"
      text: controllerRuntime.wizardPrompt
-     color: theme.winText; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: theme.winText; font.family: theme.font; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Flow {
      Layout.fillWidth: true
@@ -303,7 +303,7 @@ Item {
        required property var modelData
        required property int index
        width: 76; height: 26; radius: 8; color: theme.winTile
-       Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+       Text { anchors.centerIn: parent; text: "К" + (index + 1) + ": " + Math.round(modelData); color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
       }
      }
     }
@@ -367,8 +367,8 @@ Item {
        objectName: "agentHoldField"
        visible: root.hasAgent && cameraAgent.failsafe === "hold"
        text: root.holdText
-       implicitWidth: 46; implicitHeight: 26
-       font.family: theme.font; font.pixelSize: 11
+       implicitWidth: 46; implicitHeight: 32
+       font.family: theme.font; font.pixelSize: 13
        color: theme.winText
        horizontalAlignment: TextInput.AlignHCenter
        inputMethodHints: Qt.ImhFormattedNumbersOnly
@@ -377,7 +377,7 @@ Item {
        onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
       }
-      Text { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+      Text { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
       Item { Layout.fillWidth: true }
      }
      // Messages: a refusal must be seen.
@@ -425,7 +425,7 @@ Item {
        Layout.fillWidth: true
        Layout.preferredWidth: 1
        spacing: 5
-       Text { text: "К" + (index + 1); color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.preferredWidth: 24 }
+       Text { text: "К" + (index + 1); color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.preferredWidth: 24 }
        Rectangle {
         Layout.fillWidth: true; height: 14; radius: 3; color: theme.winTile
         Rectangle {
@@ -433,9 +433,9 @@ Item {
          width: Math.max(2, (parent.width - 4) * Math.max(0, Math.min(1, (root.ch[index] - 1000) / 1000)))
          color: parent.parent.fcOwn ? theme.winWarnFill : (root.roles[index] ? theme.winAccentFill : theme.winMuted)
         }
-        Text { anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter; text: root.ch[index]; color: theme.winText; font.family: theme.font; font.pixelSize: 10 }
+        Text { anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter; text: root.ch[index]; color: theme.winText; font.family: theme.font; font.pixelSize: 12 }
        }
-       Text { text: root.roles[index] || ""; color: parent.fcOwn ? theme.winWarnText : theme.winText2; font.family: theme.font; font.pixelSize: 10; elide: Text.ElideRight; Layout.preferredWidth: 60 }
+       Text { text: root.roles[index] || ""; color: parent.fcOwn ? theme.winWarnText : theme.winText2; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.preferredWidth: 60 }
       }
      }
     }

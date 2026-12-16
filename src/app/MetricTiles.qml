@@ -32,7 +32,7 @@ Item {
             readonly property string label: modelData.label || ""
             readonly property string level: modelData.level || ""
             width: grid.tileWidth
-            implicitHeight: tileCol.implicitHeight + 10
+            implicitHeight: tileCol.implicitHeight + 14
             radius: 8
             color: theme.winTile
             Column {
@@ -45,7 +45,7 @@ Item {
                     width: parent.width
                     text: tile.label
                     color: theme.winText2
-                    font.family: theme.font; font.pixelSize: 11
+                    font.family: theme.font; font.pixelSize: 13
                     elide: Text.ElideRight
                 }
                 Row {
@@ -56,7 +56,7 @@ Item {
                         objectName: tile.modelData.valueObj || "tileValue"
                         text: tile.valueText
                         color: tile.level === "bad" || tile.level === "problem" ? theme.winBadText : theme.winText
-                        font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold
+                        font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, parent.width - (unitLabel.visible ? unitLabel.implicitWidth + 3 : 0))
                     }
@@ -66,7 +66,7 @@ Item {
                         anchors.baseline: valueLabel.baseline
                         text: (tile.modelData.unit || "") + (tile.modelData.trend ? (tile.modelData.unit ? " " : "") + tile.modelData.trend : "")
                         color: tile.modelData.alert ? theme.winBadText : theme.winText2
-                        font.family: theme.font; font.pixelSize: 11
+                        font.family: theme.font; font.pixelSize: 13
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, Math.max(0, parent.width - valueLabel.implicitWidth - 3))
                     }

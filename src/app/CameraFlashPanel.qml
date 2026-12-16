@@ -92,7 +92,7 @@ Item {
   Text {
    visible: root.known && cameraFlash.way === ""
    text: "Для камери SigmaStar SSC30KQ, яка ще не в мережі, має заводську прошивку або не запускається. Станція веде крок за кроком і перед записом зберігає рідну прошивку."
-   color: theme.winText2; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
   // Choosing the way: what is plugged in is marked by itself.
@@ -115,9 +115,9 @@ Item {
     ColumnLayout {
      id: wayCol
      anchors.fill: parent; anchors.margins: 12; spacing: 4
-     Text { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
-     Text { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Text { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+     Text { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
+     Text { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Text { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 13 }
     }
    }
   }
@@ -133,7 +133,7 @@ Item {
      required property var modelData
      width: stepLabel.implicitWidth + 16; height: 24; radius: 12
      color: modelData.state === "active" ? theme.winAccentFill : (modelData.state === "done" ? theme.winOkBg : theme.winTile)
-     Text { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? "#ffffff" : theme.winText; font.family: theme.font; font.pixelSize: 11 }
+     Text { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? "#ffffff" : theme.winText; font.family: theme.font; font.pixelSize: 13 }
     }
    }
   }
@@ -147,8 +147,8 @@ Item {
    ColumnLayout {
     id: stepCol
     anchors.fill: parent; anchors.margins: 14; spacing: 10
-    Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    Text { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
+    Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    Text { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
     // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
     // drawn by tools/build_flash_art.py).
     Image {
@@ -181,7 +181,7 @@ Item {
      visible: text !== ""
      text: cameraFlash.message
      color: cameraFlash.messageOk ? theme.winOkText : theme.winBadText
-     font.family: theme.font; font.pixelSize: 12; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
+     font.family: theme.font; font.pixelSize: 14; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
      objectName: "flashSearch"
@@ -190,12 +190,12 @@ Item {
           : (root.searching ? "Шукаю камеру в мережі… (спроба " + (root.tries + 1) + " з " + root.maxTries + ")"
           : "Камеру не знайдено. Перевірте, що вона ввімкнена й у тій самій мережі, що й комп’ютер, і натисніть «Шукати ще раз».")
      color: root.foundName !== "" ? theme.winOkText : (root.searching ? theme.winText2 : theme.winWarnText)
-     font.family: theme.font; font.pixelSize: 12; font.bold: root.foundName !== ""; wrapMode: Text.Wrap; Layout.fillWidth: true
+     font.family: theme.font; font.pixelSize: 14; font.bold: root.foundName !== ""; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {
      visible: cameraFlash.backupPath !== ""
      text: "Рідна прошивка збережена на комп’ютері."
-     color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13
      MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: cameraFlash.openBackupFolder() }
     }
     RowLayout {
@@ -223,7 +223,7 @@ Item {
    visible: root.logOpen && root.known && cameraFlash.way === "uart"
    Layout.fillWidth: true
    Layout.preferredHeight: 160
-   TextArea { readOnly: true; rightPadding: theme.scrollGutter; text: cameraFlash.log; color: theme.winText2; font.family: theme.mono; font.pixelSize: 11; wrapMode: TextEdit.WrapAnywhere }
+   TextArea { readOnly: true; rightPadding: theme.scrollGutter; text: cameraFlash.log; color: theme.winText2; font.family: theme.mono; font.pixelSize: 13; wrapMode: TextEdit.WrapAnywhere }
   }
   Item { Layout.fillHeight: true }
  }

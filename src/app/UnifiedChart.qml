@@ -20,7 +20,7 @@ Rectangle {
     property int decimals: 0
     property int capacity: 0          // points in the whole span (0: just the values); fewer values start at the right
     property string spanText: "15 хв тому"
-    property int plotHeight: 60
+    property int plotHeight: 76
     readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property bool hasData: numbers.length > 0
     readonly property real minValue: hasData ? Math.min.apply(null, numbers) : 0
@@ -53,9 +53,9 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { objectName: "chartNow"; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
-            Text { text: (chart.unit !== "" ? chart.unit + " " : "") + "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+            Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+            Text { objectName: "chartNow"; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Text { text: (chart.unit !== "" ? chart.unit + " " : "") + "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
         Canvas {
             id: canvas
@@ -73,10 +73,11 @@ Rectangle {
             onPaint: {
                 var ctx = getContext("2d")
                 ctx.reset()
+                var LEFT = 38  // room for the scale numbers
                 var W = width, H = height, vals = series || [], lost = marks || []
                 var n = Math.max(chart.capacity, vals.length, 2), start = n - vals.length
                 var lo = chart.scaleLow, hi = chart.scaleHigh
-                function x(i) { return 26 + (start + i) * (W - 30) / (n - 1) }
+                function x(i) { return LEFT + (start + i) * (W - LEFT - 4) / (n - 1) }
                 function y(v) { return H - 4 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * (H - 10) }
                 function bad(v) { return isNaN(chart.threshold) ? false : (chart.inverted ? v < chart.threshold : v > chart.threshold) }
                 // Red bands: the moments without the link.
@@ -87,14 +88,14 @@ Rectangle {
                     if (!lost[i]) { i++; continue }
                     var j = i
                     while (j + 1 < lost.length && lost[j + 1]) j++
-                    var bx0 = 26 + (off + i) * (W - 30) / (n - 1), bx1 = 26 + (off + j + 1) * (W - 30) / (n - 1)
+                    var bx0 = LEFT + (off + i) * (W - LEFT - 4) / (n - 1), bx1 = LEFT + (off + j + 1) * (W - LEFT - 4) / (n - 1)
                     ctx.fillRect(bx0, 2, Math.max(2, bx1 - bx0), H - 6)
                     i = j + 1
                 }
                 // The scale.
                 ctx.fillStyle = theme.winMuted
-                ctx.font = "10px '" + theme.font + "'"
-                ctx.fillText(theme.winNum(hi, chart.decimals), 0, 10)
+                ctx.font = "13px '" + theme.font + "'"
+                ctx.fillText(theme.winNum(hi, chart.decimals), 0, 12)
                 ctx.fillText(theme.winNum(lo, chart.decimals), 0, H - 3)
                 // The threshold, dashed.
                 if (!isNaN(chart.threshold) && chart.threshold >= lo && chart.threshold <= hi) {
@@ -104,7 +105,7 @@ Rectangle {
                     ctx.setLineDash([4, 3])
                     ctx.beginPath()
                     var ty = Math.round(y(chart.threshold)) + 0.5
-                    ctx.moveTo(26, ty); ctx.lineTo(W, ty)
+                    ctx.moveTo(LEFT, ty); ctx.lineTo(W, ty)
                     ctx.stroke()
                     ctx.restore()
                 }
@@ -152,17 +153,17 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 4
             spacing: 6
-            Text { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+            Text { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
             Text {
                 objectName: "chartStats"
                 text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
                                       + " · макс " + theme.winNum(chart.maxValue, chart.decimals) : "ще немає даних"
-                color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+                color: theme.winText2; font.family: theme.font; font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
-            Text { text: "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+            Text { text: "зараз"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
     }
 }
