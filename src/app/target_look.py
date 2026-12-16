@@ -21,7 +21,10 @@ One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot
 - ``zoom``: the zoom window that comes with a capture (owner 2026-12-16 «Разом із захватом»: no toggle of its own),
   ×2…×8, default ×3; the mouse wheel over the window changes it, remembered.
 - ``zoomCorner``: where the zoom window stands: ``auto`` (default: the free corner, never over the thermal picture or
-  the OSD) or the corner the pilot dragged it to (``tl`` / ``tr`` / ``bl`` / ``br``).
+  the OSD), a corner (``tl`` / ``tr`` / ``bl`` / ``br``) or ``place``: where the pilot dropped it (``zoomX`` /
+  ``zoomY``, fractions of the flight area). Like the other windows (owner 2026-12-17 «не прилягає до країв екрану і
+  не магнітиться до інших вікон»): flush with the area's edges, stuck to the other windows' sides while dragged
+  (``zoomSpot``), never over them where it lands; its edges stick the same way while resized (``zoomResize``).
 - ``zoomW`` / ``zoomH``: the zoom window's size as fractions of the flight area (0 = its own size);
   ``zoomLocked`` (default): the size cannot be changed until the pilot unlocks it (owner 2026-12-16).
 """
@@ -34,6 +37,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import json_store
+import window_layout as layout
 
 SHAPES = ("corners", "frame", "circle", "cross", "dot")
 SHAPE_NAMES = {"corners": "Кутики", "frame": "Рамка", "circle": "Коло", "cross": "Хрестик", "dot": "Крапка"}
@@ -52,7 +56,7 @@ MODE_HINTS = {
     "у цьому місці краща якість відео.",
 }
 ZOOM_MIN, ZOOM_MAX = 2.0, 8.0
-ZOOM_CORNERS = ("auto", "tl", "tr", "bl", "br")
+ZOOM_CORNERS = ("auto", "tl", "tr", "bl", "br", "place")
 DEFAULTS = {
     "enabled": True,
     "mode": "track",
@@ -62,6 +66,8 @@ DEFAULTS = {
     "opacity": 60,
     "zoom": 3.0,
     "zoomCorner": "auto",
+    "zoomX": 0.0,
+    "zoomY": 0.0,
     "zoomW": 0.0,
     "zoomH": 0.0,
     "zoomLocked": True,
@@ -107,6 +113,19 @@ def _zoom(value) -> float | None:
     return round(min(ZOOM_MAX, max(ZOOM_MIN, v)), 2)
 
 
+def _boxes(others) -> list:
+    """[x, y, w, h] lists from QML as window_layout boxes; anything else left out."""
+    out = []
+    for o in others or []:
+        try:
+            box = tuple(float(v) for v in o)
+        except (TypeError, ValueError):
+            continue
+        if len(box) == 4 and all(math.isfinite(v) for v in box) and box[2] > 0 and box[3] > 0:
+            out.append(box)
+    return out
+
+
 def _share(value) -> float | None:
     """A window's width or height as a fraction of the flight area; 0 = its own size."""
     try:
@@ -146,6 +165,11 @@ class TargetLook(QObject):
             self._v["zoom"] = z
         if saved.get("zoomCorner") in ZOOM_CORNERS:
             self._v["zoomCorner"] = saved["zoomCorner"]
+        zx, zy = _share(saved.get("zoomX")), _share(saved.get("zoomY"))
+        if zx is not None and zy is not None:
+            self._v["zoomX"], self._v["zoomY"] = zx, zy
+        elif self._v["zoomCorner"] == "place":
+            self._v["zoomCorner"] = "auto"
         if isinstance(saved.get("zoomLocked"), bool):
             self._v["zoomLocked"] = saved["zoomLocked"]
         zw, zh = _share(saved.get("zoomW")), _share(saved.get("zoomH"))
@@ -218,6 +242,14 @@ class TargetLook(QObject):
     def zoomCorner(self):
         """ "auto" or the corner the pilot dragged the zoom window to."""
         return self._v["zoomCorner"]
+
+    @Property(float, notify=changed)
+    def zoomX(self):
+        return float(self._v["zoomX"])
+
+    @Property(float, notify=changed)
+    def zoomY(self):
+        return float(self._v["zoomY"])
 
     @Property(bool, notify=changed)
     def zoomLocked(self):
@@ -310,6 +342,35 @@ class TargetLook(QObject):
     def setZoomCorner(self, corner):
         if corner in ZOOM_CORNERS:
             self._set("zoomCorner", corner)
+
+    @Slot(float, float)
+    def setZoomPlace(self, x, y):
+        """Where the pilot dropped the zoom window (its top left corner, fractions of the flight area)."""
+        zx, zy = _share(x), _share(y)
+        if zx is not None and zy is not None:
+            self._set("zoomX", zx)
+            self._set("zoomY", zy)
+            self._set("zoomCorner", "place")
+
+    @Slot(float, float, float, float, "QVariantList", float, bool, result="QVariantMap")
+    def zoomSpot(self, x, y, w, h, others, aspect, free):
+        """The zoom window at (x, y, w, h) (fractions of its area, whose width / height is `aspect`): stuck to the
+        area's edges and to the sides of `others` (the windows and panels around it, [x, y, w, h] each) as the other
+        windows are (window_layout.snap); `free`: where it lands, moved to the nearest place over none of them."""
+        boxes = _boxes(others)
+        aspect = aspect if aspect > 0 else 16 / 9
+        rect = layout.snap((x, y, w, h), boxes, aspect)
+        if free:
+            rect = layout.nearest_free(rect, boxes, aspect) or rect
+        return {"x": rect[0], "y": rect[1]}
+
+    @Slot(float, float, float, float, float, float, float, float, "QVariantList", float, result="QVariantMap")
+    def zoomResize(self, x, y, w, h, nx, ny, nw, nh, others, aspect):
+        """While the zoom window's edges are dragged from (x, y, w, h) to (nx, ny, nw, nh): each moving edge sticks to
+        the area's edges and to `others`, and never goes past one (window_layout.resize)."""
+        aspect = aspect if aspect > 0 else 16 / 9
+        out = layout.resize((x, y, w, h), (nx, ny, nw, nh), _boxes(others), aspect)
+        return dict(zip(("x", "y", "w", "h"), out))
 
     @Slot(bool)
     def setZoomLocked(self, on):

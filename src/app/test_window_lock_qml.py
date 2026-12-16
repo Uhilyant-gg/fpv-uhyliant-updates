@@ -175,7 +175,8 @@ Item {
  id: area
  width: 1200; height: 600
  Image { id: photo; anchors.fill: parent; source: "setup-field.jpg"; fillMode: Image.PreserveAspectFit }
- TargetZoom { objectName: "targetZoom"; video: photo; area: area }
+ Rectangle { id: other; x: 800; y: 0; width: 300; height: 200; color: "gray" }
+ TargetZoom { objectName: "targetZoom"; video: photo; area: area; obstacles: [other] }
 }
 ''')
 try:
@@ -209,7 +210,7 @@ try:
 
     pump(0.6)
     x, y, w, h = geo()
-    assert look.zoomLocked and (x, y) == (12, 12), geo()
+    assert look.zoomLocked and (x, y) == (0, 0), geo()
     drag((x + w - 2, y + h / 2), (x + w + 150, y + h / 2))
     assert geo()[2:] == (w, h), ("locked: same size", geo())
     # (locked, the drag moved it: it may stand in another corner now)
@@ -222,6 +223,20 @@ try:
     drag((nx + nw / 2, ny + nh - 2), (nx + nw / 2, ny + nh + 120))
     assert geo()[3] > nh + 100 and abs(geo()[2] - nw) < 1, geo()
     assert abs(look.zoomW - geo()[2] / 1200) < 1e-3 and abs(look.zoomH - geo()[3] / 600) < 1e-3
+    # dragged near another window it sticks to its side already while moving, and stays there (owner 2026-12-17)
+    look.setZoomLocked(True)
+    x, y, w, h = geo()
+    a = (x + w / 2, y + h / 2)
+    b = (a[0] + 800 - 6 - (x + w), a[1] + 5)
+    QTest.mouseMove(view, QPoint(int(a[0]), int(a[1]))); pump(0.1)
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(int(a[0]), int(a[1]))); pump(0.05)
+    for k in range(1, 11):
+        QTest.mouseMove(view, QPoint(int(a[0] + (b[0] - a[0]) * k / 10), int(a[1] + (b[1] - a[1]) * k / 10))); pump(0.02)
+    gx, gy, gw, gh = geo()
+    assert abs(gx + gw - 800) < 0.5 and abs(gy) < 0.5, ("stuck while dragged", geo())
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(int(b[0]), int(b[1]))); pump(0.5)
+    gx, gy, gw, gh = geo()
+    assert abs(gx + gw - 800) < 0.5 and abs(gy) < 0.5 and look.zoomCorner == "place", ("stays there", geo())
     print("ok", flush=True)
 finally:
     path.unlink(missing_ok=True)

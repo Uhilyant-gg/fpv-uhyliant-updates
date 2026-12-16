@@ -102,7 +102,7 @@ Item {
  Item {
   id: osd; objectName: "osd"
   anchors.fill: parent
-  Rectangle { objectName: "osd-battery"; x: 0; y: 0; width: 1; height: 1; color: "transparent" }
+  Rectangle { objectName: "osd-battery"; x: 0; y: 0; width: 0; height: 0; color: "transparent" }
  }
  TargetFrame { video: photo; zoom: zoom }
  TargetZoom { id: targetZoom; objectName: "targetZoom"; video: photo; area: area; osd: osd }
@@ -209,8 +209,8 @@ try:
     box.pick()
     settle()
     assert box.property('corner') == 'tr', box.property('corner')
-    battery.setProperty('width', 1)
-    battery.setProperty('height', 1)
+    battery.setProperty('width', 0)
+    battery.setProperty('height', 0)
     box.pick()  # the tile gone: back to the first free corner before the drag below
     settle(0.4)
 
@@ -224,15 +224,30 @@ try:
     assert look.zoom == 2.0
     look.setZoom(3)
 
-    # --- dragged to another corner it stays there
+    # --- dropped, it stays where it landed: flush with the area's edges near it (owner 2026-12-17: no slit), remembered
     box.setProperty('x', 1000)
-    box.setProperty('y', 500)
+    box.setProperty('y', 525)
     settle(0.4)  # (moved by hand here: the glide of a dropped window)
     box.dropAt()
-    settle()
-    assert look.zoomCorner == 'br' and box.property('corner') == 'br', (look.zoomCorner, box.property('corner'), box.property('x'), box.property('y'))
+    settle(0.4)
+    w, h = box.property('width'), box.property('height')
+    assert look.zoomCorner == 'place', look.zoomCorner
+    assert abs(box.property('x') - (1280 - w)) < 0.5 and abs(box.property('y') - (720 - h)) < 0.5, (box.property('x'), box.property('y'), w, h)
     box.pick()
-    assert box.property('corner') == 'br', 'the pilot\'s corner is kept'
+    settle(0.4)
+    assert abs(box.property('x') - (1280 - w)) < 0.5, 'the pilot\'s place is kept'
+    # a free spot in the middle stays as it is
+    box.setProperty('x', 400)
+    box.setProperty('y', 200)
+    settle(0.4)
+    box.dropAt()
+    settle(0.4)
+    assert abs(box.property('x') - 400) < 0.5 and abs(box.property('y') - 200) < 0.5, (box.property('x'), box.property('y'))
+    # the auto corner: flush in the corner, no margin
+    look.setZoomCorner('auto')
+    box.pick()
+    settle(0.4)
+    assert box.property('corner') == 'tl' and box.property('x') == 0 and box.property('y') == 0, (box.property('x'), box.property('y'))
     look.setZoomCorner('auto')
 
     out = os.environ.get('TARGET_ZOOM_SHOT')

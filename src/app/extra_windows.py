@@ -702,7 +702,7 @@ class ExtraWindowsRuntime(QObject):
     @Slot(int, float, float, float, float, float, float, float, float, result="QVariantMap")
     def resized(self, index, x, y, w, h, nx, ny, nw, nh):
         """While edges are dragged from (x, y, w, h) to (nx, ny, nw, nh): where they go, stuck to the area's edges and
-        the other windows and never over one. index -1: a window that is not one of these (the target zoom window)."""
+        the other windows and never over one."""
         rects = self._rects()
         if 0 <= index < MAX_WINDOWS:
             rects[index] = None
