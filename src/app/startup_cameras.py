@@ -542,8 +542,10 @@ def build(rt):
     )
     from camera_pip import CameraPip
 
-    # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera.
-    camera_pip = CameraPip(d, connections, camera_agent)
+    # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera. Its thermal
+    # settings (corner, size, on/off; owner 2026-12-16) kept per camera and given back when it is heard again.
+    camera_pip = CameraPip(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-thermal.json')
+    d.deviceForgotten.connect(camera_pip.forget)
     from camera_zone import CameraZone
 
     # «Захват цілі» with the camera (owner 2026-12-16): right click / the radio's switch, a followed target (the camera's

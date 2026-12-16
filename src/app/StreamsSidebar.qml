@@ -210,7 +210,7 @@ Rectangle {
     muted: root.hasPip && cameraPip.available && !cameraPip.supported
     dot: root.hasPip && cameraPip.active ? root.green : (on ? root.amber : "transparent")
     hint: !root.hasPip ? "" : cameraPip.usbName + " (U)" + (cameraPip.supported
-          ? " — мала картинка в кутку відео. Клік або U — " + (cameraPip.enabled ? "сховати" : "показати") + ". ⚙ — поміняти місцями, розмір."
+          ? " — тепловізор у кутку відео. Клік або U — " + (cameraPip.enabled ? "вимкнути" : "увімкнути") + ", Shift+U — на весь екран. ⚙ — кут і розмір."
           : " — " + cameraPip.message) + root.dotWord(dot, "картинка є", "чекаю картинку з USB-камери", "картинки немає")
     onClicked: if (cameraPip.supported) cameraPip.toggle(); else pipPopup.open()
     onSettingsRequested: pipPopup.open()
@@ -461,37 +461,11 @@ Rectangle {
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
   contentItem: ColumnLayout {
    spacing: 8
-   Text { text: root.hasPip ? cameraPip.usbName : ""; color: root.fg; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-   Text { visible: text !== ""; text: root.hasPip ? cameraPip.usbInfo : ""; color: root.sub; font.pixelSize: 11 }
-   Switch {
-    objectName: "pipEnabled"
-    palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
-    text: "Мала картинка в кутку відео"
-    enabled: root.hasPip && cameraPip.supported && !cameraPip.busy
-    checked: root.hasPip && cameraPip.enabled
-    onToggled: cameraPip.setEnabled(checked)
-   }
-   Button {
-    objectName: "pipSwap"
-    text: root.hasPip && cameraPip.swapped ? "⇄ Повернути: дрон — великий" : "⇄ Поміняти місцями"
-    enabled: root.hasPip && cameraPip.supported && cameraPip.enabled && !cameraPip.busy
-    highlighted: root.hasPip && cameraPip.swapped
-    Layout.fillWidth: true
-    onClicked: cameraPip.swap()
-   }
-   Text { text: "Розмір малої картинки: " + sizeSlider.value + " %"; color: root.fg; font.pixelSize: 12 }
-   Slider {
-    id: sizeSlider
-    objectName: "pipSize"
-    from: 15; to: 50; stepSize: 5; snapMode: Slider.SnapAlways
-    value: root.hasPip ? cameraPip.size : 30
-    enabled: root.hasPip && cameraPip.supported && cameraPip.enabled && !cameraPip.busy
-    Layout.fillWidth: true
-    onPressedChanged: if (!pressed) cameraPip.setSize(value)
-   }
+   // «Тепловізор» (owner 2026-12-16): the same block as in the camera ⚙ (ThermalPipBox.qml).
+   ThermalPipBox { Layout.fillWidth: true }
    Text {
     objectName: "pipMessage"
-    visible: text !== ""
+    visible: root.hasPip && cameraPip.available && !cameraPip.supported && text !== ""
     text: root.hasPip ? cameraPip.message : ""
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }

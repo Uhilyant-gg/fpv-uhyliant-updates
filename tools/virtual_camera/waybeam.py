@@ -20,7 +20,7 @@ GET /metrics/isp                      the ISP's figures as text; «isp_fps 30» 
 GET /api/v1/intra/status              the intra refresh it runs (video0.resilience at its start: «uhyliant» = the
                                       «balanced» wave of our image 0.2.3+, else off), in Waybeam's numbers. The
                                       clip itself keeps its full frames: only the station's side is exercised.
-GET /api/v1/pip?enabled=1&swap=0&size=30   picture-in-picture with a USB camera (our module in Waybeam): state, and
+GET /api/v1/pip?enabled=1&swap=0&size=30&corner=tr   picture-in-picture with a USB camera (our module in Waybeam): state, and
                                       changes (400 for a bad key/value); the USB camera is «plugged in» from the
                                       console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
 GET /api/v1/picture?brightness=60&nr3d=auto   picture settings (our uh_picture, image 0.2.8+): state, and changes
@@ -381,15 +381,18 @@ PIP_USB = {
 }
 
 
+PIP_CORNERS = ("tl", "tr", "bl", "br")
+
+
 class Pip:
     """The camera's picture-in-picture module (uh_pip.c), as the station sees it through the agent: the same
-    answers, settings kept in /etc/uhpip.conf (default: on, not swapped, 30 %)."""
+    answers, settings kept in /etc/uhpip.conf (default: on, not swapped, 30 %, top-right; corner: Uhiles 2.1.30+)."""
 
     def __init__(self, path: Path, usb=lambda: ""):
         self.path = Path(path)
         self.usb = usb  # → "", "yuyv" or "mjpg": what is plugged into the camera's USB now
         self._lock = threading.Lock()
-        self.settings = {"enabled": True, "swap": False, "size": 30}
+        self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr"}
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
@@ -397,12 +400,14 @@ class Pip:
                     self.settings[key] = value.strip() == "1"
                 elif key == "size" and value.strip().isdigit():
                     self.settings["size"] = max(15, min(50, int(value)))
+                elif key == "corner" and value.strip() in PIP_CORNERS:
+                    self.settings["corner"] = value.strip()
         except OSError:
             pass
 
     def _save(self):
         s = self.settings
-        text = f"enabled={int(s['enabled'])}\nswap={int(s['swap'])}\nsize={s['size']}\n"
+        text = f"enabled={int(s['enabled'])}\nswap={int(s['swap'])}\nsize={s['size']}\ncorner={s['corner']}\n"
         self.path.write_text(text, encoding="utf-8")
 
     def apply(self, query: str) -> tuple[int, dict]:
@@ -415,6 +420,8 @@ class Pip:
                     new["swap"] = (not new["swap"]) if value == "toggle" else value in ("1", "true", "on")
                 elif key == "size" and value.isdigit() and 15 <= int(value) <= 50:
                     new["size"] = int(value)
+                elif key == "corner" and value in PIP_CORNERS:
+                    new["corner"] = value
                 else:
                     return 400, {"ok": False, "error": f"bad {key}"}
             if new != self.settings:
