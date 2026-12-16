@@ -8,29 +8,32 @@ actions, `mouse_free`), and every move of the switch wins over the last click.
 What a capture does is the pilot's choice (target_look.mode, «Що робить захват»):
 
 - «Стежити за ціллю» (``track``, default): the camera's own tracker finds the clicked ground on the frame the pilot saw
-  (lock, age) and follows it on its full-sensor frames; the frame on the video follows it, and the camera's encoder
-  gives that place more bits (ROI). The station's tracker (zone_tracker) runs beside it and leads when the camera
-  cannot (plain ground, the USB picture took its port, no answers for CAM_STALE_S); meanwhile the camera gets the
-  station's place for its ROI (``pt``). While the capture is on, the camera is «armed» every ARM_S: it keeps its
-  newest frames for a click to come. Lost inside the frame = «шукаю…» for as long as it takes; out of the frame
+  (lock, age) and follows it on its full-sensor frames; the frame on the video follows it. The station's tracker
+  (zone_tracker) runs beside it and leads when the camera cannot (plain ground, the USB picture took its port, no
+  answers for CAM_STALE_S). While the capture is on, the camera is «armed» every ARM_S: it keeps its newest frames for a click to come. Lost inside the frame = «шукаю…» for as long as it takes; out of the frame
   OUT_S = released; a click on plain ground captures nothing (LOST_GRACE_S).
 - «Точка на екрані» (``point``): the frame stays where the pilot clicked (the switch: the screen's centre); nothing is
-  tracked, neither here nor on the camera (no lock, no arm); the camera's encoder gives that fixed place more bits
-  (``pt=1&x&y``).
+  tracked, neither here nor on the camera (no lock, no arm); the camera is told nothing.
 
-Released: ``off=1`` — the camera forgets its tracker's target and the ROI place.
+Released: ``off=1`` — the camera forgets its tracker's target.
+
+No «more quality in the frame» (the encoder's ROI): on the owner's drone E3822A (2026-12-16, «захват робить перешкоди
+в районі цілі») every QP change in the frame (-2…-6, 100 kbit/s … 3.7 Mbit/s) made it grainy and flickering and froze
+the rest of the picture (the encoder pays for the frame with the whole picture's quality). The frame only marks the
+target, so the station no longer sends the camera the frame's place (``pt``); a camera whose firmware still has a QP
+change saved (``roi`` ≠ 0, Uhiles up to 2.1.30) gets ``roi=0`` once.
 
 The camera's old zoom window («Зона», removed by the owner 2026-12-16) is kept switched off: a camera whose firmware
 still has it on from before gets ``enabled=0`` once.
 
-NOT verified on the real SSC30KQ (test day: the ROI place on the drone, both modes, the switch's priority).
+NOT verified on the real SSC30KQ (test day: both modes, the switch's priority). The picture with the frame on: E3822A
+2026-12-16, same as without it.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-import urllib.parse
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -46,8 +49,6 @@ WORDS = {"track": "Ціль", "point": "Точка"}  # beside the frame on the 
 LOST_GRACE_S = 0.8  # nothing to search for (a click on plain ground) this long: released
 OUT_S = 2.0  # the target left the frame: «ціль за кадром» this long (back = taken up again), then released
 SHOWN = 0.1  # the part of the picture the frame stands for (only its middle is drawn: TargetFrame.qml)
-SEND_GAP_S = 0.2  # the ROI place through the agent's bridge at most this often (one HTTP request each)
-MOVE_MIN = 60  # units: a smaller move of the place is not sent again
 LEAD_S = 0.12  # the station sees the ground this much later than the camera's sensor (video delay)
 ARM_S = 1.0  # the camera's tracker is armed this often while the capture is on (it keeps its frames 3 s)
 CAM_STALE_S = 1.0  # no answer of the camera's tracker this long: the station's own tracker leads again
@@ -57,7 +58,7 @@ CAM_WAIT_S = 0.6  # a lock the camera did not take up in this time (plain ground
 class CameraZone(QObject):
     changed = Signal()
     trackingChanged = Signal()  # wants_tracking() changed (the station's tracker starts at aim_point() / stops)
-    _got = Signal(str, object, bool)  # camera id, the camera's state (or None), a place send
+    _got = Signal(str, object, bool)  # camera id, the camera's state (or None), a change (not a poll)
 
     def __init__(
         self,
@@ -83,7 +84,6 @@ class CameraZone(QObject):
         self._polling = False
         self._sending = False  # a request waits for its answer
         self._misses = 0
-        self._no_point: set[str] = set()  # cameras whose firmware refused ``pt`` (older Uhiles): no ROI place there
         self._mode = "track"  # target_look.mode
         self._aim_point = (0.5, 0.5)  # the last capture (fractions of the main picture)
         self._has_target = False
@@ -92,17 +92,13 @@ class CameraZone(QObject):
         self._lost_since: float | None = None
         self._out = False  # lost because it left the frame
         self._target: tuple[float, float] | None = None
-        self._sent: tuple[int, int] | None = None  # the ROI place the camera has
-        self._sent_at = -1e9
+        self._sent_at = -1e9  # the last request that changes the camera (its answer brings the state)
         self._capture_on = True  # «Захват цілі» (target_look.enabled): the camera's tracker is kept armed
         self._cam = False  # the camera's own tracker was asked to hold this target
         self._cam_held = False  # … and said it holds it (since the lock)
         self._cam_state = 0
         self._cam_at = -1e9  # its last answer (or the lock)
         self._got.connect(self._take)
-        self._send_timer = QTimer(self)
-        self._send_timer.setSingleShot(True)
-        self._send_timer.timeout.connect(self._send_point)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.refresh)
@@ -157,7 +153,7 @@ class CameraZone(QObject):
 
     @Property(str, notify=changed)
     def info(self):
-        """A short line for the «Захват цілі» ⚙: who leads the target and whether the encoder gives it more bits."""
+        """A short line for the «Захват цілі» ⚙: who leads the target (no ROI: the frame only marks it)."""
         parts = []
         trk = self._s("trk") or {}
         if self._cam_live():
@@ -166,13 +162,6 @@ class CameraZone(QObject):
             if isinstance(cpu, (int, float)) and cpu > 0:
                 text += f" (процесор {cpu:.0f} %)"
             parts.append(text)
-        if self._has_target and self._state is not None:
-            if self._camera in self._no_point and not self._cam_live():
-                parts.append("прошивка камери не покращує якість у рамці: оновіть Uhiles")
-            elif self._s("roiOn") is True:
-                parts.append("камера дає рамці більше якості")
-            elif self._s("roiOn") is False and self._clock() - self._sent_at > 1.0:
-                parts.append("кодер камери не дав рамці більше якості")
         return " · ".join(parts)
 
     def wants_tracking(self) -> bool:
@@ -210,7 +199,6 @@ class CameraZone(QObject):
         self._has_target = True
         self._kind = self._mode
         self._target = (x, y)
-        self._sent = None
         self._tell_tracking()
         if was and self._tracking and self._tracker is not None:
             self._tracker.aim(x, y)  # else the tracker starts there (startup_cameras, trackingChanged)
@@ -219,7 +207,6 @@ class CameraZone(QObject):
             self._lock_on_camera(x, y)
         else:
             self._cam = self._cam_held = False
-        self._schedule()
         self.changed.emit()
 
     @Slot(str)
@@ -230,14 +217,14 @@ class CameraZone(QObject):
         self._mode = mode
         if self._has_target and self._target is not None:
             if mode == "point" and self._cam:
-                self._release_on_camera()  # the camera's tracker lets go; the place below keeps the ROI there
+                self._release_on_camera()  # the camera's tracker lets go
             self.aim(*self._target)
         self.changed.emit()
 
     @Slot()
     def clearTarget(self):
         """Released (a right click, the radio's switch up, Esc, out of the frame too long, the capture switched off):
-        the camera forgets the target and the ROI place."""
+        the camera forgets the target."""
         self._lost_timer.stop()
         self._lost_since = None
         self._out = False
@@ -245,8 +232,6 @@ class CameraZone(QObject):
             return
         self._has_target = False
         self._target = None
-        self._sent = None
-        self._send_timer.stop()
         if self._tracker is not None:
             self._tracker.clearShown()
         self._tell_tracking()
@@ -287,7 +272,7 @@ class CameraZone(QObject):
             self._cam_at = self._clock()
 
     def _release_on_camera(self):
-        """The camera forgets its tracker's target and the ROI place (off=1): at once by the agent's fast path, and by
+        """The camera forgets its tracker's target (off=1): at once by the agent's fast path, and by
         the bridge (its answer brings the state)."""
         target = self._target_camera()
         if target is None:
@@ -297,6 +282,7 @@ class CameraZone(QObject):
         if fast is not None:
             fast(host, 0, 0, off=True)
         self._sending = True
+        self._sent_at = self._clock()
         self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?off=1"), True)
 
     def _cam_live(self) -> bool:
@@ -317,7 +303,6 @@ class CameraZone(QObject):
             self._camera_gone()
         elif self._cam and not self._cam_held and self._clock() - self._cam_at >= CAM_WAIT_S:
             self._cam = False  # never taken up: the station's tracker goes on alone
-            self._schedule()
         if not self._capture_on or self._mode != "track" or self._cam_live():
             return
         host = self._tracker_host()
@@ -331,7 +316,6 @@ class CameraZone(QObject):
         tr = self._tracker
         if tr is not None and self._has_target and self._target is not None and getattr(tr, "lost", False):
             tr.aim(*self._target)  # its own lost the target meanwhile: it starts where the camera last held it
-        self._schedule()
         self.changed.emit()
 
     def _camera_said(self, report):
@@ -348,7 +332,6 @@ class CameraZone(QObject):
                     self._camera_gone()
             elif now - self._cam_at >= CAM_WAIT_S:
                 self._cam = False  # refused (plain ground, its port busy): the station's tracker goes on alone
-                self._schedule()
             return
         self._cam_held = True
         self._cam_at = now
@@ -432,7 +415,6 @@ class CameraZone(QObject):
             self.changed.emit()  # «шукаю…» / «ціль за кадром» on / off
         self._target = (x, y)
         self._update_shown()
-        self._schedule()
 
     def _update_shown(self):
         """The frame on the main video stands on the target (TargetFrame.qml draws it at the middle of `shown`)."""
@@ -440,40 +422,6 @@ class CameraZone(QObject):
         if tr is None or not self._has_target or self._target is None:
             return
         tr.setShown(self._target[0] - SHOWN / 2, self._target[1] - SHOWN / 2, SHOWN, SHOWN)
-
-    # --- the ROI place: the camera's encoder gives it more bits ------------------------------------------
-    def _sends_point(self) -> bool:
-        """The camera gets the place for its ROI from the station: a fixed point, or a followed target while the
-        station's own tracker leads (the camera's tracker places its ROI itself)."""
-        if not self._has_target or self._target is None or self._camera in self._no_point:
-            return False
-        return self._kind == "point" or not self._cam
-
-    def _schedule(self):
-        if not self._sends_point() or self._sending:
-            return
-        wait = SEND_GAP_S - (self._clock() - self._sent_at)
-        if wait <= 0:
-            self._send_timer.stop()
-            self._send_point()
-        elif not self._send_timer.isActive():
-            self._send_timer.start(int(wait * 1000) + 1)
-
-    def _send_point(self):
-        if self._sending or not self._sends_point():
-            return
-        ux, uy = int(self._target[0] * UNIT), int(self._target[1] * UNIT)
-        if self._sent is not None and abs(ux - self._sent[0]) < MOVE_MIN and abs(uy - self._sent[1]) < MOVE_MIN:
-            return
-        target = self._target_camera()
-        if target is None:
-            return
-        camera, host = target
-        self._sending = True
-        self._sent = (ux, uy)
-        self._sent_at = self._clock()
-        path = PATH + "?" + urllib.parse.urlencode({"pt": 1, "x": ux, "y": uy})
-        self._run(camera, lambda: self._agent.encoder_json(host, path), True)
 
     # --- the camera's state ---------------------------------------------------------------------------
     @Slot()
@@ -487,7 +435,7 @@ class CameraZone(QObject):
         if self._clock() - self._absent.get(camera, -1e9) < NO_ZONE_S:
             return
         if self._sending and self._clock() - self._sent_at < 2.0:
-            return  # the place's answer carries the state
+            return  # its answer carries the state
         self._polling = True
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), False)
 
@@ -500,7 +448,6 @@ class CameraZone(QObject):
             if self._has_target:
                 self._has_target = False  # another camera: the old target means nothing there
                 self._target = None
-                self._sent = None
                 self._cam = self._cam_held = False
                 self._tell_tracking()
             self.changed.emit()
@@ -517,26 +464,26 @@ class CameraZone(QObject):
             self._tracking = now
             self.trackingChanged.emit()
 
-    def _run(self, camera, call, place_send):
+    def _run(self, camera, call, change):
         def work():
             try:
                 state = call()
             except Exception:
                 state = None
             if state is not None and state.get("httpStatus") in (400, 404):
-                self._got.emit(camera, {"httpStatus": state.get("httpStatus")}, place_send)
+                self._got.emit(camera, {"httpStatus": state.get("httpStatus")}, change)
             elif state is None or not state.get("ok"):
-                self._got.emit(camera, None, place_send)
+                self._got.emit(camera, None, change)
             else:
-                self._got.emit(camera, state, place_send)
+                self._got.emit(camera, state, change)
 
         if self._run_async:
             threading.Thread(target=work, name="camera-zone", daemon=True).start()
         else:
             work()
 
-    def _take(self, camera, state, place_send):
-        if place_send:
+    def _take(self, camera, state, change):
+        if change:
             self._sending = False
         else:
             self._polling = False
@@ -549,27 +496,23 @@ class CameraZone(QObject):
             self.changed.emit()
             return
         if status == 400:
-            if place_send:
-                self._no_point.add(camera)  # an Uhiles before the ROI place: refused ``pt``; the capture goes on
             self.changed.emit()
             return
         if state is not None:
             self._state = state
             self._misses = 0
-        elif place_send:
-            self._sent = None  # not delivered: sent again
-        else:
+        elif not change:
             # A poll without an answer: one lost packet keeps the state, three in a row forget it.
             self._misses += 1
             if self._misses >= 3:
                 self._state = None
-        if state is not None and (state.get("enabled") or state.get("swap")):
+        if state is not None and (state.get("enabled") or state.get("swap") or state.get("roi")):
             self._window_off(camera)
         self.changed.emit()
-        self._schedule()  # a newer place came while this one was on its way
 
     def _window_off(self, camera):
-        """The camera's old zoom window («Зона», removed 2026-12-16) on from before: switched off (kept so on flash)."""
+        """The camera's old zoom window («Зона», removed 2026-12-16) on from before, or a QP change (ROI) saved: both
+        off (kept so on flash). The ROI made the picture worse in and round the frame (module docstring)."""
         if self._sending:
             return
         target = self._target_camera()
@@ -577,4 +520,5 @@ class CameraZone(QObject):
             return
         host = target[1]
         self._sending = True
-        self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?enabled=0&swap=0"), True)
+        self._sent_at = self._clock()
+        self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?enabled=0&swap=0&roi=0"), True)

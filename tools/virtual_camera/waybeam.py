@@ -499,7 +499,7 @@ class Zone:
             "place": "br",
             "wx": 0,
             "wy": 0,
-            "roi": -6,
+            "roi": 0,  # Uhiles 2.1.31+: none (the ROI made the picture worse, uh_zone_core.h)
         }
         self.target = None  # (x, y, vx, vy) in 0..10000 of the main picture
         self.point = None  # (x, y): the capture's ROI place (pt=1)
@@ -629,7 +629,7 @@ class Zone:
             "zoomNow": zoom_now,
             "crop": crop,
             "fmt": "rgb565",
-            "roiOn": active or point is not None,
+            "roiOn": active and bool(s["roi"]),  # the window's only: the capture never asks for an ROI
             "pt": list(point) if point is not None else None,
             "error": error,
         }

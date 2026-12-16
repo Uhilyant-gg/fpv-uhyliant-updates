@@ -386,21 +386,25 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     def ask():
         return bridge.encoder_json(host, camera_zone.PATH) or {}
 
-    bridge.encoder_json(host, camera_zone.PATH + "?enabled=1")  # a camera that kept the old window on
+    bridge.encoder_json(host, camera_zone.PATH + "?enabled=1&roi=-6")  # kept the old window on and the ROI (≤ 2.1.30)
     tracker = Tracker()
     zone = camera_zone.CameraZone(devices, connections, bridge, tracker=tracker, run_async=False, poll_ms=0)
     zone.refresh()
     st = ask()
-    t.check("станція бачить API камери і вимикає старе вікно «Зони»", zone.available and st.get("enabled") is False, st)
+    t.check(
+        "станція бачить API камери і вимикає старе вікно «Зони» та ROI",
+        zone.available and st.get("enabled") is False and st.get("roi") == 0,
+        st,
+    )
     zone.setMode("point")
     zone.click(0.3, 0.7)
     st = ask()
     t.check(
-        "«Точка на екрані»: правий клік дав камері місце для кращої якості, вікна немає",
+        "«Точка на екрані»: правий клік ставить рамку, якість кадру камера не чіпає (без ROI), вікна немає",
         zone.hasTarget
         and zone.word == "Точка"
-        and st.get("pt") == [3000, 7000]
-        and st.get("roiOn") is True
+        and st.get("pt") is None
+        and st.get("roiOn") is False
         and st.get("active") is False,
         st,
     )

@@ -11,6 +11,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Ціль»/«Точка». ROI cause: the encoder refused rects reaching the partial last CTU row (720 not 32-aligned) — fixed
   in firmware; new `pt=1&x&y` place query (older firmware 400 → the station stops sending it). Test day: ROI on the
   drone (status roiOn true), both modes, switch vs mouse.
+- CAPTURE WITHOUT ROI (owner E3822A 2026-12-16, 2.1.29 «захват робить перешкоди в районі цілі і не виводить
+  зображення»): the stream recorded on the camera (Waybeam record/start into a 64 MB tmpfs), same scene, «Точка» in the
+  middle. Any ROI QP change (-2…-6) at 100 kbit/s 10 fps, 1.3 and 3.7 Mbit/s 30 fps: the 256×256 box got 2–5× more
+  grain flickering frame to frame (the IMX335's noise indoors, gain 3.6×, 3DNR off) and the rest of the frame stopped
+  updating (frame-to-frame change 1.1 → 0.03 at 1.3 Mbit/s): SigmaStar's rate control pays for the box by raising the
+  whole frame's QP ~1:1 (Waybeam HISTORY roiQp). Fix: no ROI for the capture. Station: never sends `pt`, a camera with
+  roi≠0 saved gets `roi=0` once (with enabled=0&swap=0); ⚙ info lines about «якість у рамці» gone. Firmware: capture QP
+  change UH_ZONE_CAP_ROI_QP 0, default roi 0. Verified after (roi=0 on E3822A): frame on = frame off (box grain 0.37 vs
+  0.36, rest updates). Shared notes capture-roi-before-after.png.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command

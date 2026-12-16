@@ -23,7 +23,7 @@ def state(**over):
         "ok": True,
         "enabled": False,
         "swap": False,
-        "roi": -6,
+        "roi": 0,
         "active": False,
         "target": False,
         "roiOn": False,
@@ -44,10 +44,9 @@ class Agent:
     """The camera's /api/v1/zone through the agent's bridge (as uh_zone.c answers it), the type 6 fast path and the
     camera's own tracker's lines (cameraTarget)."""
 
-    def __init__(self, ours=True, tracker=True, point=True, **over):
+    def __init__(self, ours=True, tracker=True, **over):
         self.ours = ours
         self.tracker = tracker
-        self.point = point  # the firmware takes ``pt`` (the ROI place)
         self.calls = []
         self.sent = []
         self.st = state(**over)
@@ -76,12 +75,12 @@ class Agent:
         if self.missing:
             return {"httpStatus": 404}
         query = dict(item.partition("=")[::2] for item in filter(None, path.partition("?")[2].split("&")))
-        if "pt" in query and not self.point:
-            return {"ok": False, "error": "unknown key pt", "httpStatus": 400}
         for key in ("enabled", "swap"):
             if key in query:
                 self.st[key] = query[key] == "1"
-        if query.get("pt") == "1":
+        if "roi" in query:
+            self.st["roi"] = int(query["roi"])
+        if query.get("pt") == "1" and self.st["roi"]:
             self.st["roiOn"] = True
         if "off" in query:
             self.st["roiOn"] = False
@@ -198,7 +197,7 @@ def test_the_radio_switch_holds_the_mouse_back(qapp):
 
 # --- «Стежити за ціллю» ------------------------------------------------------------------------------------------------
 def test_track_mode_the_camera_follows_the_target_itself(qapp):
-    """The click only says where; the camera follows the target on its own frames (its ROI goes with it), the station
+    """The click only says where; the camera follows the target on its own frames, the station
     shows the frame and its state; the station's own tracker does not move it meanwhile."""
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
@@ -210,7 +209,7 @@ def test_track_mode_the_camera_follows_the_target_itself(qapp):
     assert zone._cam_live() and middle(tracker) == (0.45, 0.6), "the frame on the camera's place"
     tracker.move(0.9, 0.1)  # the station's own tracker drifted off: it does not lead now
     assert middle(tracker) == (0.45, 0.6)
-    assert points(agent) == [], "the camera's tracker places its own ROI"
+    assert points(agent) == [], "no place sent: no ROI (it made the picture worse)"
     assert "ціль веде камера" in zone.info
     agent.cameraTarget.emit(camera_line(2, 0.45, 0.6))
     assert zone.searching and not zone.outside, "«шукаю…»: lost inside the frame"
@@ -228,22 +227,21 @@ def test_track_mode_the_camera_follows_the_target_itself(qapp):
     assert not zone.hasTarget and agent.sent[-1] == ("off",), "out 2 s: released here as on the camera"
 
 
-def test_track_mode_the_station_leads_and_gives_the_camera_its_roi_place(qapp):
-    """The camera refused (plain ground for it, an older firmware without its tracker): the station's tracker leads
-    and the camera gets the place for its encoder's ROI (``pt``), at most every SEND_GAP_S."""
+def test_track_mode_the_station_leads_and_the_camera_is_told_nothing(qapp):
+    """The camera refused (plain ground for it, an older firmware without its tracker): the station's tracker leads.
+    The camera gets no place for an encoder ROI (owner's E3822A 2026-12-16: the ROI made the frame grainy and froze
+    the rest of the picture), so nothing goes over the link while the frame moves."""
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
     zone.aim(0.4, 0.6)
     clock.t += 1
     agent.cameraTarget.emit(camera_line(0, 0.0, 0.0))  # refused
-    assert not zone._cam and points(agent) == ["/api/v1/zone?pt=1&x=4000&y=6000"]
-    clock.t += camera_zone.SEND_GAP_S + 0.01
+    n = len(agent.calls)
     tracker.move(0.42, 0.6)
-    assert middle(tracker) == (0.42, 0.6), "the station's tracker leads"
-    assert points(agent)[-1] == "/api/v1/zone?pt=1&x=4200&y=6000", "the ROI goes with it"
-    tracker.move(0.4205, 0.6)
-    assert len(points(agent)) == 2, "a tiny move is not sent again"
+    tracker.move(0.6, 0.3)
+    assert middle(tracker) == (0.6, 0.3), "the station's tracker leads"
+    assert not zone._cam and points(agent) == [] and len(agent.calls) == n
 
 
 def test_track_mode_a_silent_camera_hands_the_lead_back(qapp):
@@ -306,7 +304,7 @@ def test_the_camera_is_armed_only_for_a_followed_capture(qapp):
 # --- «Точка на екрані» -------------------------------------------------------------------------------------------------
 def test_point_mode_the_frame_stays_and_nothing_is_tracked(qapp):
     """Owner 2026-12-16: the frame stays where the pilot clicked; no tracker runs, here or on the camera; the camera's
-    encoder gives that fixed place more bits."""
+    encoder is not asked for more bits there (ROI: the frame got grainy and the rest froze, E3822A 2026-12-16)."""
     tracker = Tracker()
     zone, agent, clock = make(tracker=tracker)
     zone.refresh()
@@ -317,14 +315,14 @@ def test_point_mode_the_frame_stays_and_nothing_is_tracked(qapp):
     assert zone.hasTarget and zone.kind == "point" and zone.word == "Точка"
     assert not zone.wants_tracking() and tracking == [], "the station's tracker never starts"
     assert locks(agent) == [], "the camera's tracker is not asked to capture"
-    assert points(agent) == ["/api/v1/zone?pt=1&x=3000&y=7000"], "the ROI on that place"
+    assert points(agent) == [], "no ROI place: the picture stays as it is"
     tracker.move(0.8, 0.2)
     tracker.lost = True
     tracker.move(0.8, 0.2)
     assert middle(tracker) == (0.3, 0.7) and not zone.searching, "the frame never moves, never «шукаю…»"
     agent.cameraTarget.emit(camera_line(1, 0.5, 0.5))
     assert middle(tracker) == (0.3, 0.7), "no camera tracker line moves it"
-    assert "камера дає рамці більше якості" in zone.info
+    assert zone.info == "" and agent.st["roiOn"] is False
     zone.click(0.1, 0.1)
     assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1", "released: the camera forgets the place"
 
@@ -339,24 +337,25 @@ def test_the_mode_changes_in_flight_and_the_held_target_goes_on(qapp):
     zone.setMode("point")
     assert zone.hasTarget and zone.kind == "point" and middle(tracker) == (0.45, 0.4), "a point where it was"
     assert ("off",) in agent.sent and not zone.wants_tracking(), "the camera's tracker let go"
-    assert points(agent)[-1] == "/api/v1/zone?pt=1&x=4500&y=4000"
+    assert points(agent) == []
     n = len(locks(agent))
     zone.setMode("track")
     assert zone.kind == "track" and zone.wants_tracking() and len(locks(agent)) == n + 1
     assert locks(agent)[-1][:2] == (4500, 4000), "followed from the point"
 
 
-def test_an_older_firmware_without_the_roi_place_still_captures(qapp):
-    tracker = Tracker()
-    zone, agent, _ = make(Agent(point=False), tracker=tracker)
+def test_a_camera_with_a_saved_roi_gets_it_off_once(qapp):
+    """Uhiles up to 2.1.30 kept roi=-6 (the encoder's QP change round the capture frame): it made the frame grainy and
+    froze the rest of the picture on E3822A (owner 2026-12-16, «захват робить перешкоди в районі цілі»). Set to 0 once."""
+    zone, agent, _ = make(Agent(roi=-6))
+    zone.refresh()
+    assert "/api/v1/zone?enabled=0&swap=0&roi=0" in agent.calls and agent.st["roi"] == 0
+    n = len(agent.calls)
     zone.refresh()
     zone.setMode("point")
     zone.click(0.5, 0.5)
-    assert zone.hasTarget and len(points(agent)) == 1
-    assert "оновіть Uhiles" in zone.info
-    zone.clearTarget()
-    zone.click(0.6, 0.6)
-    assert len(points(agent)) == 1, "refused once: not asked again"
+    assert len(agent.calls) == n + 1, "only the poll: nothing more to fix, no place sent"
+    assert zone.hasTarget and agent.st["roiOn"] is False
 
 
 # --- the camera's old «Зона» window, the camera ⚙, the journal ---------------------------------------------------------
@@ -364,7 +363,7 @@ def test_a_camera_that_kept_its_old_zone_window_on_gets_it_switched_off(qapp):
     """Owner 2026-12-16: «Зона» removed; a camera that kept its zoom window on (its flash) gets it off once."""
     zone, agent, _ = make(Agent(enabled=True, swap=True))
     zone.refresh()
-    assert "/api/v1/zone?enabled=0&swap=0" in agent.calls
+    assert "/api/v1/zone?enabled=0&swap=0&roi=0" in agent.calls
     n = len(agent.calls)
     zone.refresh()
     assert len(agent.calls) == n + 1, "only the poll: the window is off now"
