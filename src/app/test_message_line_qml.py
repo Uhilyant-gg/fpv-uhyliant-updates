@@ -178,7 +178,11 @@ def test_the_line_shows_the_worst_message_counts_the_rest_and_lists_them():
 
 def test_the_flight_bar_carries_the_line_between_the_delay_and_the_tiles():
     bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
-    line, pulse, link = bar.index("MessageLine {"), bar.index('objectName: "flightBarLatency"'), bar.index('objectName: "flightBarLink"')
+    line, pulse, link = (
+        bar.index("MessageLine {"),
+        bar.index('objectName: "flightBarLatency"'),
+        bar.index('objectName: "flightBarLink"'),
+    )
     assert pulse < line < link
     assert "root.sentence()" in bar[line:link], "what is missing is one of the messages"
     assert 'objectName: "flightBarSentence"' not in bar
