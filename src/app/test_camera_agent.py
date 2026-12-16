@@ -4221,3 +4221,15 @@ def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_
     finally:
         proc.kill()
         server.shutdown()
+
+
+def test_the_home_screens_agent_gets_its_cameras_flight_controller_port(tmp_path):
+    """Bench 2.1.32: the agent kept on the home screen had no FC port (fc_link names it only for the flown camera), so
+    «▶ Політ» started it again and the flight controller's data came at 9.8 s. The home camera's own find is used."""
+    agent, *_ = make(tmp_path)
+    found = {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP"}
+    agent._fc_link = Obj(_link=lambda device=None: dict(found) if device == "cam" else {})
+    agent._devices.activeId = ""
+    agent._devices.items = [{"id": "cam"}]
+    agent._home = "cam"
+    assert agent._fc_link_now() == ca.fc_conf(found)

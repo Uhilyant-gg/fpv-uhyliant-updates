@@ -444,6 +444,7 @@ class FrameGate:
                 # asked. Asked from the first packet, not only when the player opens («Тести 2.1.13» item 10: 6 s
                 # of video without a picture at the first connection).
                 self._key_wanted, self._key_asked = now, None
+            if self._ssrc is None:
                 _note_event("video-first", "перші пакети відео")
             if self._ssrc is not None:
                 # The camera started its stream again (restarted, power cycle in flight; owner's drone 2026-12-10):

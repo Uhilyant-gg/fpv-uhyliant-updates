@@ -2176,7 +2176,15 @@ class CameraAgent(QObject):
     def _fc_link_now(self):
         """The flight controller's port fc_link uses for the connected camera (found or set by hand), or None."""
         get = getattr(self._fc_link, "_link", None)
+        device = self._wanted()
         try:
+            if callable(get) and device and not getattr(self._devices, "activeId", ""):
+                # The home screen's camera (not flown now): its own find, so the agent started there already has the
+                # flight controller's port and «▶ Політ» need not start it again (bench 2.1.32: FC data at 9.8 s).
+                try:
+                    return fc_conf(get(device))
+                except TypeError:  # an fc_link without the per-camera look (tests)
+                    pass
             return fc_conf(get() if callable(get) else None)
         except Exception:  # noqa: BLE001 - no flight controller known
             return None
