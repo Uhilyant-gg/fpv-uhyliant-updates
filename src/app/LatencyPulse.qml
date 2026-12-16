@@ -146,8 +146,8 @@ Item {
    color: "transparent"; border.color: theme.text; border.width: 1
   }
  }
- // Hover only: a click goes through to «Зв’язок».
- MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+ // Hover only: a click goes through to «Графіки потоків» (the hand says it can be clicked).
+ MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton; cursorShape: Qt.PointingHandCursor }
  // Compact (owner 2026-12-11 «підказка займає забагато місця»): ≤420 px, the second's numbers first, then two short
  // lines, nothing said twice.
  ToolTip {
@@ -156,11 +156,11 @@ Item {
   visible: root.hovered
   y: root.height + 6
   width: Math.min(420, tipText.implicitWidth + leftPadding + rightPadding)
-  text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
+  text: "Більше графіків — натисніть\n" + (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
       + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона · ▲ вище звичайного"
       + (root.delay.normal !== null && root.delay.normal !== undefined ? " (" + Math.round(Number(root.delay.normal)) + " мс)" : "")
       + (root.hasSecond ? "\nСиня лінія — Кам 2" : "")
-      + "\nЧервоний стовпчик — обрив, риска — втрати · Натисніть — графіки"
+      + "\nЧервоний стовпчик — обрив, риска — втрати"
   contentItem: Text {
    id: tipText
    text: tip.text

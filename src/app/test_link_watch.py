@@ -197,3 +197,41 @@ def test_camera_two_gets_its_own_lines_by_the_same_thresholds():
 
 def test_second_extra_never_makes_camera_two_faster():
     assert lw.second_extra(10, 4) == 0.0 and lw.second_extra(3, 23) == 20.0 and lw.second_extra(None, None) == 0.0
+
+
+def test_the_stream_charts_get_frames_targets_pings_and_the_temperature():
+    """«Графіки потоків» (owner 2026-12-16): 15 minutes of frames and preset targets per camera, the ping to the drone and
+    to the group server, the camera's temperature; None where there is none (that chart says «немає даних»)."""
+    watch, doctor, monitor, clock, _ = make()
+    watch._connections.statuses = {"c1": {"local": {"state": "available", "latencyMs": 40}}}
+    clock.t += 1.0
+    watch.sample()
+    hist = watch.history
+    assert set(lw.EXTRA) <= set(hist), "every chart has its line"
+    assert (
+        hist["ping"][-1] == 40 and hist["temp"][-1] is None and hist["server"][-1] is None and hist["fps"][-1] is None
+    )
+    monitor.fps = 30
+    watch.presets = SimpleNamespace(wantFor=lambda ch: {"bitrateKbps": 2560}, nowFor=lambda ch: {})
+    watch.second = SimpleNamespace(live=True, lossPct=0.0, jitterMs=3.0, kbps=400, fps=25)
+    watch.second_presets = SimpleNamespace(now=lambda: {"bitrateKbps": 420, "paused": False})
+    watch.group = SimpleNamespace(serverPingMs=0)
+    watch.camera = SimpleNamespace(features={"health": {"tempC": 84.5}})
+    for _ in range(5):
+        clock.t += 1.0
+        watch.sample()
+    hist = watch.history
+    assert (hist["fps"][-1], hist["fps2"][-1], hist["target"][-1], hist["target2"][-1]) == (30, 25, 2560, 420)
+    assert hist["server"][-1] == 0 and hist["temp"][-1] == 84.5, "the server here = 0 ms"
+    watch.presets = SimpleNamespace(wantFor=lambda ch: {}, nowFor=lambda ch: {"bitrateKbps": 1800})  # «Авто»
+    watch.group.serverPingMs = -2  # the server does not answer: a gap
+    for _ in range(5):
+        clock.t += 1.0
+        watch.sample()
+    hist = watch.history
+    assert hist["target"][-1] == 1800 and hist["server"][-1] is None
+    assert watch.tempLimit == lw.camera_temp.EASE_C, "the dashed line is the camera's own easing threshold"
+    monitor.lost = True
+    clock.t += 1.0
+    watch.sample()
+    assert watch.history["lost"][-1] is True

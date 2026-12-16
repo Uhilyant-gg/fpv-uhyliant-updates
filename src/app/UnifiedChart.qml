@@ -18,6 +18,11 @@ Rectangle {
     property var values2: []
     property color color2: theme.cam2Line
     property string label2: "Кам 2"
+    property string label1: "Кам 1"   // the first line's name beside its value, when there is a second line
+    // Dashed lines over the same span (owner 2026-12-16, «Швидкість»: each camera's preset target): in the first line's
+    // colour and in the second's; nothing drawn while empty.
+    property var targets: []
+    property var targets2: []
     readonly property var numbers2: values2.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property bool hasSecond: numbers2.length > 0
     property real threshold: NaN
@@ -34,7 +39,10 @@ Rectangle {
     readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property bool hasData: numbers.length > 0
     readonly property real minValue: hasData ? Math.min.apply(null, numbers) : 0
+    readonly property var targetNumbers: (targets || []).concat(targets2 || []).filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property real maxValue: hasData ? Math.max.apply(null, hasSecond ? numbers.concat(numbers2) : numbers) : 0
+    // The scale's top also fits the dashed targets (the stats under the chart stay the lines' own).
+    readonly property real plotMax: targetNumbers.length ? Math.max(maxValue, Math.max.apply(null, targetNumbers)) : maxValue
     readonly property real meanValue: hasData ? numbers.reduce(function(a, b) { return a + b }, 0) / numbers.length : 0
     readonly property var lastValue: hasData ? numbers[numbers.length - 1] : null
     readonly property real scaleLow: {
@@ -44,7 +52,7 @@ Rectangle {
     }
     readonly property real scaleHigh: {
         if (high !== null && high !== undefined) return Number(high)
-        var top = Math.max(maxValue, isNaN(threshold) ? maxValue : threshold) * 1.15
+        var top = Math.max(plotMax, isNaN(threshold) ? plotMax : threshold) * 1.15
         return top > scaleLow ? top : scaleLow + 1
     }
     readonly property string nowText: lastValue === null ? "—" : theme.winNum(lastValue, decimals)
@@ -64,7 +72,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
             Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? "Кам 1 " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
+            Text { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? chart.label1 + " " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
             Text { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
             Text { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
@@ -78,7 +86,9 @@ Rectangle {
             property var series: chart.values
             property var marks: chart.lost
             property var series2: chart.values2
+            property var dashes: [chart.targets, chart.targets2]
             onSeries2Changed: requestPaint()
+            onDashesChanged: requestPaint()
             onSeriesChanged: requestPaint()
             onMarksChanged: requestPaint()
             onWidthChanged: requestPaint()
@@ -122,6 +132,28 @@ Rectangle {
                     ctx.stroke()
                     ctx.restore()
                 }
+                // The targets, dashed, in each line's colour.
+                function dashed(list, colour) {
+                    list = list || []
+                    var from = n - list.length, open = false
+                    ctx.save()
+                    ctx.strokeStyle = colour
+                    ctx.globalAlpha = 0.8
+                    ctx.lineWidth = 1
+                    ctx.setLineDash([5, 4])
+                    ctx.beginPath()
+                    for (var k = 0; k < list.length; k++) {
+                        var t = list[k]
+                        if (t === null || t === undefined || isNaN(t)) { open = false; continue }
+                        var tx = LEFT + (from + k) * (W - LEFT - 4) / (n - 1)
+                        if (open) ctx.lineTo(tx, y(t)); else ctx.moveTo(tx, y(t))
+                        open = true
+                    }
+                    ctx.stroke()
+                    ctx.restore()
+                }
+                dashed(chart.targets, theme.winOkFill)
+                dashed(chart.targets2, chart.color2)
                 // The line in runs between gaps: the area under it, then the line.
                 var runs = [], run = []
                 for (i = 0; i < vals.length; i++) {
@@ -188,8 +220,9 @@ Rectangle {
             Text { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
             Text {
                 objectName: "chartStats"
+                // The first line's own figures (the second line has its value now in the title).
                 text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
-                                      + " · макс " + theme.winNum(chart.maxValue, chart.decimals) : chart.emptyText
+                                      + " · макс " + theme.winNum(Math.max.apply(null, chart.numbers), chart.decimals) : chart.emptyText
                 color: theme.winText2; font.family: theme.font; font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight

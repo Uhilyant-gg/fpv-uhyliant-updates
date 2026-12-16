@@ -199,3 +199,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   display gone) and MessageLine.qml in the bar (between the delay graph and «Зв’язок») shows the most serious one with
   «+N»; a click lists all with times. A red message shows the bar even in «Чистий екран». Events/black box unchanged.
   The audio and stream-picture windows open beside their sidebar tile (#708).
+- «Графіки потоків» (owner 2026-12-16): a click on the flight bar's delay graph (hand cursor, «Більше графіків») opens
+  StreamChartsSheet/StreamChartsPanel: Затримка, Втрати, Швидкість (+ dashed preset targets per camera), Кадри, Starlink
+  вниз/вгору (dish history), Пінг дрон/сервер, Температура камери (dashed at camera_temp.EASE_C); 15 min, outage bands.
+  link_watch.history gained fps/fps2/target/target2/ping/server/temp (EXTRA); no dish / no temperature = chart hidden.

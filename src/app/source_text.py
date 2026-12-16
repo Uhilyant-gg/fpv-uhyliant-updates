@@ -71,6 +71,7 @@ MAIN_QML_FILES = (
     'HardwareSheet.qml',
     'VideoDelayPopup.qml',
     'ConnectionSheet.qml',
+    'StreamChartsSheet.qml',
     'DevicesPopup.qml',
     'StationSettingsPopup.qml',
     'FlashPopup.qml',

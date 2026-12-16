@@ -532,6 +532,11 @@ def build(rt):
 
     link_watch = LinkWatch(link_doctor, link_monitor, d, connections, timer=not x.first_run_acceptance_smoke)
     link_watch.second = getattr(rt, 'camera_thermal', None)  # camera 2's own lines (owner 2026-12-16)
+    # «Графіки потоків» (owner 2026-12-16): presets' targets, the group server's ping, the camera's temperature.
+    link_watch.presets = getattr(rt, 'video_preset_runtime', None)
+    link_watch.second_presets = getattr(rt, 'second_presets', None)
+    link_watch.group = getattr(rt, 'group', None)
+    link_watch.camera = getattr(rt, 'camera_features', None)
     link_autofix = LinkAutoFix(
         d,
         connections,
