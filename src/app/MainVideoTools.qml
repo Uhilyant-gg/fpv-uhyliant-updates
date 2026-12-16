@@ -13,6 +13,10 @@ Item {
  property bool canFill: true
  property bool full: false
  property bool hidden: false  // while the OSD is arranged
+ // Only the buttons' row is a window over the video (VideoZoom.blockers), never this whole area: listed whole, every
+ // left click on the video was «in a window» and no target was captured (owner 2.1.27: «ліва кнопка перестала
+ // працювати для захвату цілі»). Hidden (faded out), the row blocks nothing.
+ readonly property Item buttons: tools
  signal fillToggled()
  signal fullToggled()
  anchors.fill: parent

@@ -1389,7 +1389,7 @@ ApplicationWindow {
                         enabled: !w.setupMode
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
-                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools, readOnlyNotice, videoProblemCard]
+                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard]
                         // A left click captures the target (owner 2026-12-11; was the right one): the camera lays its
                         // zoom window into the video. Not while swapped into a window, nor while the OSD is arranged,
                         // nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
