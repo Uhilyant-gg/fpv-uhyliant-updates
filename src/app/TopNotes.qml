@@ -35,10 +35,19 @@ Column {
             id: starlinkSafetyText
             objectName: "starlinkSafetyText"
             anchors.centerIn: parent
-            text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється")
+            // Owner 2026-12-16: «Starlink оновлюється: 42 % · арм заборонено» / «Starlink: потрібен перезапуск · арм
+            // заборонено»; in the air only told (nothing is changed then).
+            text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено"
             color: "white"
             font.pixelSize: 15
             font.bold: true
+        }
+        // A click: the Starlink window at «Керування антеною» (its «Перезавантажити» asks first).
+        MouseArea {
+            objectName: "starlinkSafetyOpen"
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: starlinkPopup.openAtControls()
         }
     }
     Rectangle {

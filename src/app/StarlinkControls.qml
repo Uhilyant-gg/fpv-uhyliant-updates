@@ -85,6 +85,21 @@ Rectangle {
    rows: [{k: "Команди йдуть на", v: root.ctl ? root.ctl.targetText : "", obj: "starlinkTargetCaption"},
           {k: "Дрон", v: root.droneState, obj: "starlinkControlTarget", level: root.armedKnown ? "bad" : (root.mayBeArmed ? "warn" : "")}]
   }
+  // The drone dish asks for a reboot to finish its update (owner 2026-12-16): arming is held until then. The station never
+  // reboots it by itself: «Перезавантажити» below, on the ground, asks first.
+  Text {
+   objectName: "starlinkRebootAsk"
+   readonly property var safety: typeof starlinkDish !== "undefined" && starlinkDish ? (starlinkDish.safety || ({})) : ({})
+   visible: root.mode === "main" && safety.blocked === true && (safety.rebootRequired === true || safety.updating === true)
+   text: safety.rebootRequired === true
+    ? (root.mayBeArmed ? "Антена чекає перезапуску, щоб завершити оновлення. Дрон може бути в повітрі: перезапускайте лише після посадки."
+                       : "Антена чекає перезапуску, щоб завершити оновлення: натисніть «Перезавантажити» (≈1–2 хв без зв’язку). Арм заборонено до перезапуску.")
+    : "Антена оновлюється (" + (safety.progress || 0) + " %). Арм заборонено, поки оновлення не завершиться."
+   color: theme.bad
+   font.family: theme.font; font.pixelSize: 13
+   wrapMode: Text.Wrap
+   Layout.fillWidth: true
+  }
   // The big «Дрон / ПК» switch (only with two dishes): which dish the commands go to (never a guess).
   Flow {
    visible: root.targets.length > 1

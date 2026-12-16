@@ -106,12 +106,22 @@ Item {
   var rank = function(t) { var i = order.indexOf(t.key); return i < 0 ? order.length + types.indexOf(t) : i }
   return types.slice().sort(function(a, b) { return rank(a) - rank(b) })
  }
+ // The drone dish's update ban (owner 2026-12-16): «▶» shows it greyed with the reason. The dish is read only on the
+ // flight screen, so a click still opens it (the dish is reached through the camera there: its progress, the reboot in
+ // «Керування антеною»); arming stays held by «Заборона арму» until the dish is done.
+ function starlinkBan(deviceId) {
+  if (typeof starlinkDish === "undefined" || starlinkDish === null || !deviceId) return ""
+  var s = starlinkDish.safety || ({})
+  if (s.blocked !== true || (s.deviceId || "") !== deviceId) return ""
+  return (s.message || "Starlink: арм заборонено") + (s.live === false ? " (востаннє бачили на польотному екрані)" : "")
+ }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
   if (prepareBlock(deviceId).state) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
+  if (starlinkBan(deviceId) !== "") return starlinkBan(deviceId) + ". Відкрити відео можна: там видно оновлення антени, а перезапуск — у вікні Starlink."
   return "Відкрити відео й перейти до польоту."
  }
  // «▶ Політ» starts the flight at once (owner 2026-12-16: «прибери вікно» — no «Перед польотом» window); what is
@@ -911,6 +921,9 @@ Item {
           readonly property string mode: failedUpdate ? "update" : (updating ? "busy" : "fly")
           // Flight waits for the update: grey, but a click still leads to the update in the settings.
           readonly property bool waitsUpdate: mode === "fly" && updatePending
+          // The drone dish updates or asks for a reboot: greyed with the reason (the flight screen still opens).
+          readonly property string starlinkBan: mode === "fly" ? root.starlinkBan(cameraCell.cameraId) : ""
+          readonly property bool greyed: waitsUpdate || starlinkBan !== ""
           readonly property bool live: waitsUpdate || mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId))
           text: failedUpdate ? cameraAdd.actionText : (mode === "busy" ? "Оновлюю…" : "▶  Політ")
           font.pixelSize: 14
@@ -925,14 +938,14 @@ Item {
           onClicked: waitsUpdate ? cameraSettings.show(cameraCell.modelData, "update") : (mode === "update" ? cameraAdd.act() : root.requestFlight(cameraCell.cameraId))
           background: Rectangle {
            radius: theme.radius
-           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
+           color: !mainButton.enabled || mainButton.greyed ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
             : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? Qt.lighter(theme.ok, 1.1) : theme.ok)))
-           border.color: mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line
+           border.color: mainButton.enabled && !mainButton.greyed ? "transparent" : theme.line
           }
           contentItem: Text {
            text: mainButton.mode === "update" ? "↻" : "▶"
            font: mainButton.font
-           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
+           color: !mainButton.enabled || mainButton.greyed ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
           }
           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? mainButton.text : (mainButton.mode === "busy" ? "Оновлюю…" : "Політ. " + root.flyHint(cameraCell.cameraId)))) }

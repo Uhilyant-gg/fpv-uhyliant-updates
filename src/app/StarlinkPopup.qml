@@ -8,8 +8,21 @@ SideSheet {
     designed: true
     sheetWidth: 760
     fitHeight: starlinkContent.item ? starlinkContent.item.fitHeight + 26 : 0
+    // Opened from the message «Starlink: потрібен перезапуск · арм заборонено»: scrolled to «Керування антеною».
+    property bool atControls: false
+    function openAtControls() {
+        atControls = true;
+        if (opened && starlinkContent.item)
+            starlinkContent.item.showControls();
+        else
+            open();
+    }
     onAboutToShow: starlinkContent.active = true
-    onClosed: starlinkContent.active = false
+    onOpened: if (atControls && starlinkContent.item) Qt.callLater(starlinkContent.item.showControls)
+    onClosed: {
+        starlinkContent.active = false;
+        atControls = false;
+    }
     contentItem: Loader {
         id: starlinkContent
         objectName: "starlinkContent"

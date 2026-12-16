@@ -283,6 +283,13 @@ Item {
   closeName: "closeStarlink"
   onCloseRequested: root.closeRequested()
  }
+ // «Керування антеною» brought into view (the message «Starlink: потрібен перезапуск» was clicked).
+ function showControls() {
+  var flick = scroll.contentItem
+  if (!flick || !controlsCard.visible) return
+  var y = controlsCard.mapToItem(content, 0, 0).y
+  flick.contentY = Math.max(0, Math.min(y - 8, content.height - flick.height))
+ }
  ScrollView {
   id: scroll
   objectName: "starlinkScroll"
@@ -575,7 +582,7 @@ Item {
     }
 
     // The dish's commands, each asked first (StarlinkControls).
-    StarlinkControls { }
+    StarlinkControls { id: controlsCard }
    }
 
    // Everything else the dish reports, the PC's own dish and the router's devices.
