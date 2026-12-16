@@ -12,6 +12,8 @@ Button {
     id: root
     objectName: "messageLine"
     property var items: []
+    // A message's own button in the list (its `action` text), e.g. the Starlink ban → the Starlink window.
+    signal actionRequested(string key)
     // The list, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
     readonly property Popup listPopup: list
     // When each message came (key → ms), kept while it lasts.
@@ -138,6 +140,20 @@ Button {
                         font.pixelSize: 13
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
+                    }
+                    Button {
+                        objectName: "messageAction_" + modelData.key
+                        visible: !!modelData.action
+                        text: modelData.action || ""
+                        font.pixelSize: 12
+                        flat: true
+                        Layout.alignment: Qt.AlignTop
+                        onClicked: {
+                            // The key first: closing the list removes this row.
+                            var key = modelData.key;
+                            root.actionRequested(key);
+                            list.close();
+                        }
                     }
                 }
             }

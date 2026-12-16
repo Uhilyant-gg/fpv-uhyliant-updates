@@ -20,6 +20,7 @@ import starlink_dish as sd
 import starlink_mount as sm
 from qml_safe import plain
 from starlink_safety import StarlinkUpdateGate
+from starlink_safety import message as safety_message
 
 POLL_MS = 3000
 LOCATION_EVERY_S = 30  # while the dish gives its position
@@ -76,6 +77,9 @@ class StarlinkRuntime(QObject):
     _ground_hist = Signal(object)
     _diag = Signal(str, object)
     _clients_found = Signal(object)
+    # The dish's update ban began, changed or lifted (owner 2026-12-16): {reason, text, progress}; reason "" = lifted.
+    # For the station's events and the black box (startup_flight).
+    safetyChanged = Signal("QVariantMap")
     outageSeen = Signal("QVariantMap")  # a dish's outage during the flight: {side, sideText, kind, text, agoS, seconds}
 
     def __init__(
@@ -118,6 +122,7 @@ class StarlinkRuntime(QObject):
         self._last_cause = ""
         self._gate = StarlinkUpdateGate(clock)
         self._safety = self._gate.observe(False, None)
+        self._safety_device = ""
         self._status.connect(self._apply)
         self._cause.connect(self._apply_cause)
         self._located.connect(self._apply_location)
@@ -284,7 +289,26 @@ class StarlinkRuntime(QObject):
 
     @Property("QVariantMap", notify=changed)
     def safety(self):
-        return plain(self._safety)
+        """The dish's update ban (starlink_safety) plus ``message``: the message line's text, which says the arm ban on
+        the ground and only tells in the air (nothing is changed then)."""
+        out = plain(self._safety)
+        armed = self._armed()
+        out['armed'] = armed
+        out['message'] = safety_message(out, armed)
+        out['deviceId'] = self._safety_device  # whose dish
+        out['live'] = bool(self._active)  # False: the last state seen on the flight screen (the dish is not read now)
+        return out
+
+    def _armed(self):
+        """The drone's arm state from fresh telemetry; None when not known."""
+        try:
+            tel = (getattr(self._telemetry, 'telemetry', None) or {}) if self._telemetry is not None else {}
+        except Exception:  # noqa: BLE001 - unknown
+            return None
+        if tel.get('connected') is not True or tel.get('health') == 'stale':
+            return None
+        armed = tel.get('armed')
+        return armed if isinstance(armed, bool) else None
 
     @Property("QVariantMap", notify=changed)
     def quality(self):
@@ -915,8 +939,32 @@ class StarlinkRuntime(QObject):
                 self._ask_sky_map(host)
                 self._ask_history(host)
                 self._ask_diagnostics("drone", self._drone_ask(host))
+        before = self._safety
         self._safety = self._gate.observe(self._available, self._data)
+        if self._safety.get('blocked'):
+            self._safety_device = self._device_id()
+        self._note_safety(before, self._safety)
         self.changed.emit()
+
+    def _note_safety(self, before, after):
+        """An event when the ban begins, changes its reason or lifts (the progress alone is not an event)."""
+        old, new = (before or {}).get('reason') or '', (after or {}).get('reason') or ''
+        if old == new:
+            return
+        armed = self._armed()
+        if new:
+            text = safety_message(after, armed)
+        else:
+            text = 'Starlink: оновлення завершено, заборону арму знято'
+        self.safetyChanged.emit(
+            {
+                'reason': new,
+                'was': old,
+                'text': text,
+                'progress': int((after or {}).get('progress') or 0),
+                'armed': armed,
+            }
+        )
 
     @Slot(int)
     def explainOutage(self, seconds):

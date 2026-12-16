@@ -6,7 +6,7 @@ import QtQuick
 // bar's message line (MessageLine.qml) shows the most serious one. Events and the black box log them as before
 // (flight_alerts.py, link_monitor.py): only the drawing moved.
 //
-// Each message: {key, level: "bad" | "warn" | "info" | "ok", text, detail}.
+// Each message: {key, level: "bad" | "warn" | "info" | "ok", text, detail, action (optional: a button in its row)}.
 Item {
     id: root
     objectName: "flightMessages"
@@ -23,7 +23,10 @@ Item {
     readonly property var items: {
         var out = [];
         if (root.dishBlocked)
-            out.push({ key: "starlinkBan", level: "bad", text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється"), detail: "" });
+            // «Starlink оновлюється: 42 % · арм заборонено» / «Starlink: потрібен перезапуск · арм заборонено» (#713); its row
+            // opens the Starlink window at «Керування антеною».
+            out.push({ key: "starlinkBan", level: "bad", text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
+                       detail: "", action: "Керування антеною ›" });
         else if (flightAlerts.active)
             out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
         if (!root.readOnly && linkMonitor.lost) {

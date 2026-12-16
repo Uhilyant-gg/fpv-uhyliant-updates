@@ -53,13 +53,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 ApplicationWindow {
  width: 760; height: 300; visible: true
+ property string acted: ""
  color: "#11161e"
  Theme { id: theme }
  FlightMessages { id: messages; objectName: "messages" }
  RowLayout {
   x: 0; y: 6; width: parent.width; height: 34
   Rectangle { objectName: "rows"; Layout.preferredWidth: 220; Layout.fillHeight: true; color: "#1c2530" }
-  MessageLine { id: line; Layout.fillWidth: true; Layout.minimumWidth: 0; items: messages.items }
+  MessageLine { id: line; Layout.fillWidth: true; Layout.minimumWidth: 0; items: messages.items; onActionRequested: function (key) { acted = key } }
   Rectangle { objectName: "tiles"; Layout.preferredWidth: 200; Layout.minimumWidth: 200; Layout.fillHeight: true; color: "#1c2530" }
  }
 }
@@ -131,9 +132,17 @@ if SHOT:
 popup.close()
 pump()
 
-# The Starlink take-off ban replaces the flight alert (as the banner did); resolved messages leave.
-emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється'})
+# The Starlink ban (#713) replaces the flight alert (as the banner did); its row opens the Starlink window's controls.
+emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
 assert [m['key'] for m in plain(messages.property('items'))] == ['starlinkBan', 'link']
+assert text.property('text') == 'Starlink оновлюється: 42 % · арм заборонено' or text.property('text') == 'Зв’язок втрачено'
+QMetaObject.invokeMethod(line, 'clicked')
+pump()
+button = find_all(window.contentItem().parentItem() or window.contentItem(), 'messageAction_starlinkBan')
+assert button and button[0].property('visible') and button[0].property('text') == 'Керування антеною ›'
+QMetaObject.invokeMethod(button[0], 'clicked')
+pump()
+assert window.property('acted') == 'starlinkBan' and not popup.property('opened'), 'the list closes, the Starlink window opens'
 emit(dish, safety={'blocked': False, 'text': ''})
 emit(monitor, lost=False, text='')
 assert text.property('text').startswith('Камера гаряча') and not more.property('visible')

@@ -448,6 +448,13 @@ def build(rt):
 
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
     starlink_dish.outageSeen.connect(black_box.noteStarlink)  # the dishes' outages in «Підсумок польоту» (p2)
+    # The dish's update / reboot-required ban (owner 2026-12-16): the station's events and the flight's black box.
+    starlink_dish.safetyChanged.connect(black_box.noteStarlinkSafety)
+    starlink_dish.safetyChanged.connect(
+        lambda e: diag.events.record(
+            'starlink', 'warning' if e.get('reason') else 'info', str(e.get('text') or ''), detail=dict(e)
+        )
+    )
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()
@@ -492,6 +499,7 @@ def build(rt):
         telemetry=lambda: telemetry.telemetry or {},
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
         gps=lambda: gps_source.state,
+        starlink=lambda: starlink_dish.safety,
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
     # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
