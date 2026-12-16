@@ -94,7 +94,7 @@ assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камер
 hw.setProperty('cameraSettingsWired', True); app.processEvents()
 assert find('hardwareCameraSettings').property('visible')
 find('hardwareCameraPresets').clicked.emit(); find('hardwareCameraSettings').clicked.emit()
-find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
+find('hardwareStarlinkRow').activated.emit(); find('hardwareRecord').activated.emit()
 assert opened == ['openPresets', 'openCameraSettings', 'openStarlink', 'openRecording'], opened
 # Each device row does its own thing (owner 2026-12-16: «Польотник» opened the radio's settings).
 def row_opens(name):
@@ -107,7 +107,7 @@ assert row_opens('hardwareFcRow') == [] and hw.property('fcOpen') is True, '«П
 assert find('hardwareFcProtocol') is not None and find('hardwareFcArm') is not None and find('hardwareFcData').property('text') == 'надходять'
 assert row_opens('hardwareRadioRow') == ['openController']
 assert row_opens('hardwareStarlinkRow') == ['openStarlink']
-assert row_opens('hardwarePc') == ['openRecording']
+assert row_opens('hardwareRecord') == ['openRecording']
 hw.setProperty('fcOpen', False); app.processEvents()
 # «Перезавантажити камеру»: always asks; in the air the warning is stronger, never blocked (owner 2026-12-16).
 def inside(name):
@@ -180,7 +180,7 @@ emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 61, '
 emit('controllerRuntime', health='unknown', summary='Пульт не знайдено', absent=True)
 assert find('hardwareTopText').property('text') == 'Летіти можна · пульт не підключено', find('hardwareTopText').property('text')
 assert find('hardwareTodoItem_radio').property('text').startswith('не підключено')
-assert find('hardwarePc').property('dots') is not None
+assert find('hardwareRecord').property('dots') is not None
 # All is well again.
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
 assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює', find('hardwareTopText').property('text')

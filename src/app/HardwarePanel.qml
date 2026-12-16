@@ -237,10 +237,12 @@ Item {
   {k: "Якість", v: bcKnown ? (bcOptions.size === "screen" ? "як екран" : (bcOptions.size || "720") + "p") + " · " + broadcastRuntime.bitrateText : "—", obj: "hardwareBroadcastQuality"},
   {k: "Затримка для глядачів", v: "—", obj: "hardwareBroadcastDelay", tip: "Станція не бачить, що відбувається в сервері трансляції."},
   {k: "Пропущено кадрів", v: "—", obj: "hardwareBroadcastSkipped"}]
- readonly property string pcValue: {
-  if (!pcKnown) return dvrKnown && dvrRuntime.recording ? "запис іде" : "запис вимк."
-  var word = pcPower.level === "ok" ? "не засне" : (pcPower.level === "warn" ? "може заснути" : "")
-  return [word, dvrKnown && dvrRuntime.recording ? "запис іде" : "запис вимк."].filter(function(p) { return p !== "" }).join(" · ")
+ // «Запис відео» (owner 2026-12-17: the row «ПК» gave way to it). The PC kept awake in flight is said only when Windows
+ // refused it: then the row turns amber with «ПК може заснути» (flight safety), else nothing about the PC.
+ readonly property string recordValue: {
+  var words = [dvrKnown && dvrRuntime.recording ? "іде" : "вимкнено"]
+  if (pcKnown && pcPower.level === "warn") words.push("ПК може заснути")
+  return words.join(" · ")
  }
  // The camera's other streams (not the main one, not the map), with their window's frames per second.
  function otherStreams() {
@@ -517,15 +519,15 @@ Item {
      }
     }
     ListRow {
-     objectName: "hardwarePc"
-     icon: "device-desktop"
-     name: "ПК"
-     value: root.pcValue
-     dots: [root.worst([check.radio, check.recording, check.pc])]
+     objectName: "hardwareRecord"
+     icon: "player-record"
+     name: "Запис відео"
+     value: root.recordValue
+     dots: [root.worst([check.recording, check.pc])]
      opens: true
      topLine: true
      showChevron: root.expanded
-     hint: "Цей комп’ютер: чи не засне Windows у польоті, запис польоту. Натисніть — налаштування запису."
+     hint: "Запис відео польоту на цей ПК. Натисніть — налаштування запису."
      onActivated: root.openRecording()
     }
    }
