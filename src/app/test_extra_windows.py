@@ -453,3 +453,95 @@ def test_the_main_streams_gear_asks_the_camera_not_the_stream(tmp_path):
     panel = (here / "StreamSettingsPanel.qml").read_text(encoding="utf-8")
     assert "deviceId: extraWindows.mainDeviceId" in sidebar
     assert 'deviceId: root.ours ? (root.stream.deviceId || "") : ""' in panel
+
+
+class Pip(QObject):
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.streamOn = True
+        self.enabled = True
+        self.corner = "tr"
+        self.size = 25
+        self.disabled = 0
+
+    def setEnabled(self, on):
+        self.enabled = bool(on)
+        self.disabled += 0 if on else 1
+        self.streamOn = self.streamOn and self.enabled
+        self.changed.emit()
+
+
+class Thermal(QObject):
+    changed = Signal()
+
+    def __init__(self, pip):
+        super().__init__()
+        self.pip = pip
+        self.url = "file:///C:/x/push-c1-thermal.sdp"
+        self.live = True
+        self.windows = None
+
+    @property
+    def available(self):
+        return self.pip.streamOn
+
+    def closed_by_pilot(self):
+        if self.pip.enabled:
+            self.pip.setEnabled(False)
+
+
+def thermal_rt(tmp_path, on=True):
+    from extra_windows import THERMAL_ID
+
+    rt, devices = make(tmp_path)
+    pip = Pip()
+    pip.streamOn = on
+    thermal = Thermal(pip)
+    rt.attach_thermal(thermal)
+    rt.restoreSession()
+    return rt, pip, thermal, THERMAL_ID
+
+
+def test_the_thermal_stream_opens_its_window_by_itself_where_the_gear_says(tmp_path):
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    assert thermal.windows is rt
+    win = next(w for w in rt.windows if w["open"])
+    assert win["streamId"] == tid and win["url"] == thermal.url and win["state"] == "playing"
+    assert win["streamKind"] == "thermal" and win["kind"] == "video" and win["number"] >= 2
+    assert win["w"] == 0.25 and abs(win["x"] + win["w"] - 1.0) < 1e-6 and win["y"] == 0.0  # top right, 25 %
+    assert any(s["id"] == tid for s in rt.sources)
+    # ⚙: another corner and size → the window goes there
+    pip.corner, pip.size = "bl", 40
+    pip.changed.emit()
+    win = rt.windows[rt._thermal_index()]
+    assert win["x"] == 0.0 and win["w"] == 0.4 and win["y"] > 0.3
+
+
+def test_the_thermal_window_full_screen_and_its_stream_gone(tmp_path):
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    rt.set_thermal_fullscreen(True)
+    assert rt.thermal_fullscreen()
+    thermal.live = False
+    assert rt.windows[rt._thermal_index()]["state"] == "connecting"
+    pip.streamOn = False  # the camera stopped sending it (thermal off, grabber pulled)
+    pip.changed.emit()
+    assert rt._thermal_index() == -1 and pip.disabled == 0  # closed by itself: the thermal camera stays as it was
+
+
+def test_closing_the_thermal_window_switches_the_thermal_camera_off(tmp_path):
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    index = rt._thermal_index()
+    rt.close(index)
+    assert pip.disabled == 1 and rt._thermal_index() == -1
+    assert not any(s["id"] == tid for s in rt.sources)
+    pip.enabled = pip.streamOn = True  # on again (⚙ or U): back where the pilot had it
+    pip.changed.emit()
+    assert rt._thermal_index() >= 0
+
+
+def test_no_thermal_stream_no_thermal_window(tmp_path):
+    rt, pip, thermal, tid = thermal_rt(tmp_path, on=False)
+    assert rt._thermal_index() == -1 and rt.open(tid) == -1
+    assert not any(s["id"] == tid for s in rt.sources)

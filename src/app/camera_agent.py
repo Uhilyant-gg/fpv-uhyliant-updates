@@ -3012,7 +3012,7 @@ class CameraAgent(QObject):
         return wait["status"]
 
     def encoder_json(self, host, path, wait_s: float = ENCODER_WAIT_S) -> dict | None:
-        """One request to the camera's encoder through the agent and its JSON answer (the agent passes ≤600 bytes).
+        """One request to the camera's encoder through the agent and its JSON answer (the agent passes ≤1000 bytes).
         Only from a worker thread (it waits). None = not ours / no answer / not JSON; {"httpStatus": N, ...} else."""
         if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
             return None
@@ -3037,7 +3037,7 @@ class CameraAgent(QObject):
         return data
 
     def encoder_text(self, host, path, wait_s: float = ENCODER_WAIT_S) -> tuple[int, str]:
-        """One request to the camera's encoder through the agent: (HTTP status, the answer's text, ≤600 bytes, maybe
+        """One request to the camera's encoder through the agent: (HTTP status, the answer's text, ≤1000 bytes, maybe
         cut short). (0, "") = not ours / no answer. Only from a worker thread (it waits)."""
         if not self.runs_ours_at(host) or threading.current_thread() is threading.main_thread():
             return 0, ""

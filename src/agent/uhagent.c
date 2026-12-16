@@ -109,7 +109,7 @@
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
 #define METRICS_OWN 230 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam, uh_boot, uh_lat, uh_heat, uh_usbpic) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
-#define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
+#define ENC_BODY_MAX 1000 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
 #define KEY_LEN 16
 #define MAC_LEN 16
@@ -1184,6 +1184,7 @@ static void *health_loop(void *unused) {
 #define FEC_GROUP_MS 40 /* a group with no new packet this long is closed (its spares go out) */
 #define ZT_PORT 9993    /* ZeroTier's own UDP: never taken for video */
 #define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
+#define THERMAL_PT 99   /* the thermal camera's own H.265 (in the video's own stream): never protected */
 
 static uint8_t gf_exp[512], gf_log[256], gf_mul[256][256];
 static uint32_t fec_data = 0, fec_spares = 0;
@@ -1285,7 +1286,7 @@ static void fec_packet(int v6, const uint8_t *src, const uint8_t *dst, uint16_t 
                        const uint8_t *rtp, int n, int64_t now) {
     if (n < 12 || n > FEC_SYM - 2 || (rtp[0] & 0xC0) != 0x80 || (rtp[1] & 0x7F) < 96) return;
     /* The microphone's Opus (type 98) rides the video's port: no spares for it (the station takes it apart). */
-    if ((rtp[1] & 0x7F) == AUDIO_PT) return;
+    if ((rtp[1] & 0x7F) == AUDIO_PT || (rtp[1] & 0x7F) == THERMAL_PT) return;
     int alen = v6 ? 16 : 4;
     uint16_t seq = (uint16_t)(rtp[2] << 8 | rtp[3]);
     uint32_t ts = (uint32_t)rtp[4] << 24 | rtp[5] << 16 | rtp[6] << 8 | rtp[7];

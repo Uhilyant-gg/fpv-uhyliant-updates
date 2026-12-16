@@ -351,6 +351,10 @@ class DvrRuntime(QObject):
     def recording(self):
         return self._recording
 
+    def current_path(self):
+        """The file being recorded now (camera_thermal puts its own beside it); None when nothing is."""
+        return self._path if self._recording else None
+
     @Property(bool, notify=changed)
     def canStart(self):
         return self._video_available and not self._recording and not self._finishing

@@ -163,7 +163,7 @@ def test_the_relay_hands_sound_aside_and_keeps_it_out_of_the_video():
 def test_the_agent_never_protects_the_sound():
     source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
     assert "#define AUDIO_PT 98" in source
-    assert "(rtp[1] & 0x7F) == AUDIO_PT) return;" in source
+    assert "(rtp[1] & 0x7F) == AUDIO_PT ||" in source and "== THERMAL_PT) return;" in source
 
 
 # --- the runtime (QML's cameraAudio) -------------------------------------------------------------------------

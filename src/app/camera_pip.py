@@ -14,6 +14,13 @@ down) and its agent lifts the 30-fps cap it holds while the picture is composed.
 per camera here (``camera-thermal.json``) and given back to the camera each time it is heard again (the camera
 keeps them too, in /etc/uhpip.conf); «на весь екран» is a flight-time switch and stays only on the camera.
 
+Its own stream (owner 2026-12-16, «варіант 1»; Uhiles with ``stream`` in the answer): this station asks the camera
+for the thermal picture as a separate H.265 stream (``stream=1``, never kept on the camera, so an older station keeps
+the composed picture) whenever it can show it (camera_thermal: the video comes through the relay). The camera then
+composes nothing (its CPU down, no 30-fps cap: ``active`` false) and the picture is a window of its own; the ⚙ corner
+and size are that window's place, «на весь екран» its full screen. No thermal packet for STREAM_SILENT_S while the
+camera says it sends: the station goes back to the composed picture for this camera until the station starts again.
+
 NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and capture cards).
 """
 
@@ -38,6 +45,9 @@ LARGE_FROM = 33  # a size set before (the camera's default 30, the old slider) c
 CORNERS = ("tl", "tr", "bl", "br")
 SAVED_KEYS = ("enabled", "size", "corner")  # what the station keeps per camera and gives back
 
+STREAM_SILENT_S = 15.0  # the camera sends its thermal stream but nothing comes: back to the composed picture
+
+STREAM_TEXT = "Тепловізор іде окремим потоком у своєму вікні: камера його не склеює, обмеження 30 к/с немає."
 ON_TEXT = "Камера склеює тепловізор у кадр: відео до 30 к/с, щоб не перегрівалась."
 OFF_TEXT = "Тепловізор вимкнено: камера його не читає — менше навантаження й нагріву, обмеження 30 к/с знято."
 
@@ -114,6 +124,9 @@ class CameraPip(QObject):
         self._misses = 0
         self._before: dict | None = None
         self._message = ""
+        self.thermal = None  # camera_thermal.ThermalRuntime: shows the thermal camera's own stream
+        self._stream_since: dict[str, float] = {}  # camera → since when it says it sends its own thermal stream
+        self._stream_refused: set[str] = set()  # cameras whose own stream never came (composed picture this run)
         self._got.connect(self._take)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -148,7 +161,19 @@ class CameraPip(QObject):
 
     @Property(bool, notify=changed)
     def swapped(self):
+        if self.streamOn and self.thermal is not None:
+            return self.thermal.full()
         return bool((self._state or {}).get("swap"))
+
+    def _stream(self) -> dict | None:
+        stream = (self._state or {}).get("stream")
+        return stream if isinstance(stream, dict) else None
+
+    @Property(bool, notify=changed)
+    def streamOn(self):
+        """The camera sends the thermal picture as its own stream (a window of its own, nothing composed)."""
+        stream = self._stream()
+        return bool(stream and stream.get("on") and self.enabled and self.available)
 
     @Property(int, notify=changed)
     def size(self):
@@ -177,6 +202,8 @@ class CameraPip(QObject):
         """On: the agent holds the video at 30 fps; off: the camera does not read the grabber, the cap is lifted."""
         if not self.supported:
             return ""
+        if self.streamOn:
+            return STREAM_TEXT
         return ON_TEXT if self.enabled else OFF_TEXT
 
     @Property(bool, notify=changed)
@@ -203,11 +230,19 @@ class CameraPip(QObject):
 
     @Slot()
     def swap(self):
+        if self.streamOn and self.thermal is not None:
+            self.setFull(not self.swapped)  # its own window: the radio's swap = the window full screen
+            return
         self._send({"swap": 0 if self.swapped else 1}, {"swap": not self.swapped})
 
     @Slot(bool)
     def setFull(self, on):
-        """«Тепловізор на весь екран»: the camera swaps the two (the main camera small in the chosen corner)."""
+        """«Тепловізор на весь екран»: the camera swaps the two (the main camera small in the chosen corner); its own
+        stream: its window goes full screen."""
+        if self.streamOn and self.thermal is not None:
+            self.thermal.set_full(bool(on))
+            self.changed.emit()
+            return
         if bool(on) != self.swapped:
             self._send({"swap": 1 if on else 0}, {"swap": bool(on)})
 
@@ -311,6 +346,30 @@ class CameraPip(QObject):
             optimistic = {k: (bool(v) if k == "enabled" else v) for k, v in query.items()}
             self._send(query, optimistic, fail_text="")
 
+    def _follow_stream(self, camera):
+        """Ask for the thermal camera's own stream whenever this station can show it; back to the composed picture
+        when it never comes (STREAM_SILENT_S)."""
+        stream = self._stream()
+        if stream is None or self.thermal is None:
+            return  # a firmware without it (Uhiles ≤ 2.1.30) or nothing to show it in
+        if stream.get("on"):
+            since = self._stream_since.setdefault(camera, self._clock())
+            if (
+                self._clock() - since >= STREAM_SILENT_S
+                and self.thermal.silent_for() >= STREAM_SILENT_S
+                and camera not in self._stream_refused
+            ):
+                self._stream_refused.add(camera)  # composed again for this run (an old way the packets cannot take)
+        else:
+            self._stream_since.pop(camera, None)
+        want = bool(
+            self.enabled and self.supported and camera not in self._stream_refused and self.thermal.can_receive(camera)
+        )
+        if not self.enabled:
+            return  # the camera reads no grabber: nothing to change
+        if want != bool(stream.get("wanted")):
+            self._send({"stream": 1 if want else 0}, {"stream": {**stream, "wanted": want}}, fail_text="")
+
     def _send(self, query: dict, optimistic: dict, fail_text="Камера не відповіла. Спробуйте ще раз"):
         if self._busy or not self.supported:
             return
@@ -369,6 +428,10 @@ class CameraPip(QObject):
             if camera not in self._synced and camera in self._saved:
                 self.changed.emit()
                 self._give_back(camera)
+                if self._busy:
+                    return
+            self._follow_stream(camera)
+            if self._busy:
                 return
         elif was_busy:
             self._message = message

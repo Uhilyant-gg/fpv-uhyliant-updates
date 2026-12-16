@@ -90,6 +90,8 @@ def write_sdp(folder: Path, device_id: str, port: int, codec: str = "h265", payl
 
 # The camera's microphone (Opus) in the video's own stream (Uhiles' Waybeam, rtp_relay.AUDIO_PT): never the video's type.
 AUDIO_PAYLOAD = 98
+# The thermal camera's own H.265 in the video's own stream (rtp_relay.THERMAL_PT): never the main video's type either.
+THERMAL_PAYLOAD = 99
 
 
 def rtp_payload_type(packet: bytes) -> int | None:
@@ -101,7 +103,7 @@ def rtp_payload_type(packet: bytes) -> int | None:
     if len(packet) < 12 or packet[0] >> 6 != 2:
         return None
     payload = packet[1] & 0x7F
-    return payload if 96 <= payload <= 127 and payload != AUDIO_PAYLOAD else None
+    return payload if 96 <= payload <= 127 and payload not in (AUDIO_PAYLOAD, THERMAL_PAYLOAD) else None
 
 
 def is_public_ipv4(value: str) -> bool:

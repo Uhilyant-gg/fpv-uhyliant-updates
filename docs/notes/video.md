@@ -2,6 +2,17 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THERMAL AS ITS OWN STREAM (owner 2026-12-16 «варіант 1»; NOT released; firmware stream verified on E3822A, the
+  station end-to-end NOT yet): Uhiles sends the grabber's picture as a second H.265 (VENC ch2, MI_DIVP crop+NV12 in
+  hardware, RTP type 99 in the video's own stream, 12 % of the main bitrate 64–500 kbit/s, GOP 1 s) only when the
+  station asks `/api/v1/pip?stream=1` (not saved: an old station keeps the composed PiP). camera_pip asks whenever
+  camera_thermal can show it (the video comes through the relay); no packets 15 s → stream=0 for this run (PiP again).
+  rtp_relay.on_thermal → camera_thermal forwards to a loopback SDP (type 97) → extra_windows pseudo-stream
+  `uh-thermal` («Кам 2»): opens by itself at the ⚙ corner/size, ⚙ change moves it, «на весь екран» = window full
+  screen, closing it = pip.setEnabled(False). DVR: `<main>_thermal.mp4` (camera's H.265 remuxed by PyAV, its frame
+  times). Agent: ENC_BODY_MAX 1000 (the pip answer grew), no FEC spares for type 99. E3822A CPU: PiP ~97 % busy
+  (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); the rest is uvcvideo's uncached copy (kernel patch
+  linux-uvc-cached-urbs.patch in the firmware PR).
 - ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
   захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
   opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»

@@ -1,0 +1,252 @@
+import socket
+import struct
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+import camera_thermal as ct
+import extra_windows
+import rtp_relay
+from camera_thermal import Depacketizer, ThermalRecorder, ThermalRuntime
+
+
+def rtp(seq, ts, payload, pt=99, marker=False, ssrc=0x7E57):
+    return struct.pack("!BBHII", 0x80, (0x80 if marker else 0) | pt, seq & 0xFFFF, ts & 0xFFFFFFFF, ssrc) + payload
+
+
+def nal(kind, body=b"\x01\x02\x03"):
+    return bytes([kind << 1, 1]) + body
+
+
+VPS, SPS, PPS, IDR, TRAIL = nal(32), nal(33), nal(34), nal(19, b"\xaa" * 10), nal(1, b"\xbb" * 10)
+
+
+def fu(unit, parts=3):
+    """A NAL unit cut into fragmentation units (RFC 7798 type 49)."""
+    kind = (unit[0] >> 1) & 0x3F
+    head = bytes([(unit[0] & 0x81) | (49 << 1), unit[1]])
+    body = unit[2:]
+    step = max(1, len(body) // parts)
+    pieces = [body[i : i + step] for i in range(0, len(body), step)]
+    out = []
+    for i, piece in enumerate(pieces):
+        flags = (0x80 if i == 0 else 0) | (0x40 if i == len(pieces) - 1 else 0)
+        out.append(head + bytes([flags | kind]) + piece)
+    return out
+
+
+def ap(*units):
+    return bytes([48 << 1, 1]) + b"".join(struct.pack("!H", len(u)) + u for u in units)
+
+
+def test_the_window_gets_the_packets_with_the_type_its_sdp_names():
+    packet = rtp(5, 900, TRAIL, marker=True)
+    out = ct.for_player(packet)
+    assert out[1] == 0x80 | ct.PLAYER_PT and out[2:] == packet[2:] and out[0] == packet[0]
+    assert ct.for_player(rtp(5, 900, TRAIL))[1] == ct.PLAYER_PT
+
+
+def test_the_relay_keeps_the_thermal_stream_apart_from_the_main_video():
+    assert rtp_relay.THERMAL_PT == ct.THERMAL_PT == 99
+    assert rtp_relay.is_thermal(rtp(1, 1, TRAIL)) and not rtp_relay.is_thermal(rtp(1, 1, TRAIL, pt=97))
+    assert rtp_relay.is_side(rtp(1, 1, TRAIL)) and rtp_relay.is_side(rtp(1, 1, b"opus", pt=98))
+    assert extra_windows.THERMAL_ID == ct.THERMAL_ID
+    relay = rtp_relay.RtpRelay(0, 0)
+    seen = []
+    relay.on_thermal = lambda data, now: seen.append(data)
+    packet = rtp(1, 1, TRAIL, marker=True)
+    relay._take(packet, 1.0, relay._fec, None, None, 0.0)
+    assert seen == [packet]
+    assert relay._stats._ssrc is None  # never in the main video's figures
+
+
+def test_a_thermal_packet_never_takes_the_sender_lock():
+    lock = rtp_relay.SenderLock()
+    assert lock.accept("10.0.0.5", rtp(1, 1, TRAIL, pt=97, ssrc=1), 0.0)
+    assert not lock.accept("10.0.0.9", rtp(1, 1, TRAIL, ssrc=1), 0.1)
+    assert lock.ip == "10.0.0.5"
+
+
+def test_the_player_never_learns_the_thermal_type_as_the_video_type():
+    import push_video
+
+    assert push_video.rtp_payload_type(rtp(1, 1, TRAIL)) is None
+    assert push_video.rtp_payload_type(rtp(1, 1, TRAIL, pt=97)) == 97
+
+
+def test_access_units_from_single_fragmented_and_aggregated_packets():
+    d = Depacketizer()
+    out = []
+    out += d.feed(rtp(1, 3600, ap(VPS, SPS, PPS)))
+    frags = fu(IDR)
+    for i, f in enumerate(frags):
+        out += d.feed(rtp(2 + i, 3600, f, marker=i == len(frags) - 1))
+    out += d.feed(rtp(2 + len(frags), 7200, TRAIL, marker=True))
+    assert [(ts, key) for ts, _, key in out] == [(3600, True), (7200, False)]
+    assert out[0][1] == [VPS, SPS, PPS, IDR]
+    assert out[1][1] == [TRAIL]
+
+
+def test_a_lost_packet_drops_everything_up_to_the_next_key_frame():
+    d = Depacketizer()
+    assert d.feed(rtp(1, 100, TRAIL, marker=True)) == []  # no key frame yet
+    assert [k for _, _, k in d.feed(rtp(2, 200, IDR, marker=True))] == [True]
+    assert len(d.feed(rtp(3, 300, TRAIL, marker=True))) == 1
+    assert d.feed(rtp(5, 400, TRAIL, marker=True)) == []  # 4 lost
+    assert d.feed(rtp(6, 500, TRAIL, marker=True)) == []
+    assert [k for _, _, k in d.feed(rtp(7, 600, IDR, marker=True))] == [True]
+
+
+def test_the_thermal_file_lies_beside_the_main_recording():
+    assert ct.recording_path(Path("C:/rec/2026-12-16 15-00 Кам.mp4")) == Path("C:/rec/2026-12-16 15-00 Кам_thermal.mp4")
+    assert ct.recording_path("x/a.mkv").name == "a_thermal.mp4"
+
+
+class FakeAv:
+    """PyAV as the recorder uses it: a template opened from the first key frame, packets muxed into MP4."""
+
+    def __init__(self):
+        self.muxed = []
+        self.closed = False
+        self.opened = []
+
+    def open(self, target, mode="r", format=None):  # noqa: A002 - PyAV's own name
+        av = self
+
+        class Container:
+            streams = type("S", (), {"video": ["tmpl"]})()
+
+            def add_stream_from_template(self, template):
+                return "out-stream"
+
+            def mux(self, packet):
+                av.muxed.append(packet)
+
+            def close(self):
+                if mode == "w":
+                    av.closed = True
+
+        self.opened.append((mode, format, target if isinstance(target, str) else "bytes"))
+        return Container()
+
+    class Packet:
+        def __init__(self, data):
+            self.data = data
+
+
+def test_the_recorder_starts_at_a_full_frame_and_keeps_the_cameras_frame_times(tmp_path):
+    av = FakeAv()
+    rec = ThermalRecorder(tmp_path / "a_thermal.mp4", av_module=av)
+    rec.feed(rtp(1, 0xFFFFF000, TRAIL, marker=True))  # before the first key frame: not written
+    rec.feed(rtp(2, 0xFFFFF100, ap(VPS, SPS, PPS)))
+    rec.feed(rtp(3, 0xFFFFF100, IDR, marker=True))
+    rec.feed(rtp(4, 0x00000100, TRAIL, marker=True))  # the RTP clock wrapped
+    rec.stop(wait_s=2)
+    assert av.closed and rec.error == ""
+    assert [p.pts for p in av.muxed] == [0, 0x1000]
+    assert [p.is_keyframe for p in av.muxed] == [True, False]
+    assert av.muxed[0].data.startswith(b"\x00\x00\x00\x01" + VPS)
+    assert ("w", "mp4", str(tmp_path / "a_thermal.mp4")) in av.opened
+
+
+def test_no_thermal_frames_no_file(tmp_path):
+    av = FakeAv()
+    rec = ThermalRecorder(tmp_path / "b_thermal.mp4", av_module=av)
+    rec.feed(rtp(1, 100, TRAIL, marker=True))
+    rec.stop(wait_s=2)
+    assert av.muxed == [] and not av.closed and not any(m == "w" for m, _, _ in av.opened)
+
+
+class Devices:
+    activeId = "cam"
+
+
+class Relay:
+    on_thermal = None
+
+
+class Connections:
+    def __init__(self):
+        self.relay = Relay()
+
+    def relay_for(self, device):
+        return self.relay if device == "cam" else None
+
+
+class Dvr(QObject):
+    recordingChanged = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.recording = False
+        self.path = None
+
+    def current_path(self):
+        return self.path if self.recording else None
+
+
+class Recorder:
+    made = []
+
+    def __init__(self, path):
+        self.path, self.packets, self.stopped = path, [], False
+        Recorder.made.append(self)
+
+    def feed(self, packet):
+        self.packets.append(packet)
+
+    def stop(self, wait_s=None):
+        self.stopped = True
+
+
+def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp_path):
+    clock = [100.0]
+    conn = Connections()
+    rt = ThermalRuntime(Devices(), conn, tmp_path, clock=lambda: clock[0], look_ms=0, recorder=Recorder)
+    listen = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listen.bind(("127.0.0.1", 0))
+    listen.settimeout(2)
+    import push_video
+
+    port = listen.getsockname()[1]
+    original = push_video.free_loopback_port
+    push_video.free_loopback_port = lambda: port
+    try:
+        rt._look()
+    finally:
+        push_video.free_loopback_port = original
+    assert conn.relay.on_thermal == rt._see
+    assert rt.url.endswith("push-cam-thermal.sdp")
+    assert f"m=video {port} RTP/AVP 97" in (tmp_path / "push-cam-thermal.sdp").read_text(encoding="ascii")
+    assert not rt.live and rt.silent_for() == 0.0
+    dvr = Dvr()
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "f.mp4"
+    dvr.recordingChanged.emit()
+    packet = rtp(9, 9, TRAIL, marker=True)
+    rt._see(packet, 0.0)
+    data, _ = listen.recvfrom(2048)
+    assert data == ct.for_player(packet)
+    rt._look()
+    assert rt.live
+    rec = Recorder.made[-1]
+    assert rec.path == tmp_path / "f_thermal.mp4" and rec.packets == [packet]
+    dvr.recording = False
+    dvr.recordingChanged.emit()
+    assert rec.stopped
+    clock[0] += ct.LIVE_S + 1
+    rt._look()
+    assert not rt.live and rt.silent_for() > ct.LIVE_S
+    listen.close()
+
+
+def test_no_relay_no_thermal_window():
+    rt = ThermalRuntime(Devices(), type("C", (), {"relay_for": lambda self, d: None})(), None, look_ms=0)
+    rt._look()
+    assert rt.url == "" and not rt.can_receive("cam") and not rt.available
+
+
+def test_runtime_time_source_is_monotonic_by_default():
+    rt = ThermalRuntime(Devices(), Connections(), None, look_ms=0)
+    assert rt._clock is time.monotonic

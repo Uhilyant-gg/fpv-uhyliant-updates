@@ -301,3 +301,83 @@ def test_nothing_given_back_without_a_grabber_or_to_old_firmware(tmp_path):
     pip._asked_at = -1e9
     pip.refresh()
     assert agent.calls[-1] == "/api/v1/pip?size=40", "Uhiles 2.1.29 has no corner"
+
+
+class Thermal:
+    def __init__(self, receive=True):
+        self.receive = receive
+        self.silent = 0.0
+        self.is_full = False
+
+    def can_receive(self, camera):
+        return self.receive
+
+    def silent_for(self):
+        return self.silent
+
+    def full(self):
+        return self.is_full
+
+    def set_full(self, on):
+        self.is_full = on
+
+
+def stream_pip(receive=True, clock=None):
+    agent = Agent()
+    agent.st = state(stream={"wanted": False, "on": False, "pt": 99, "kbps": 0, "error": ""})
+    pip = CameraPip(Devices(), Connections(), agent, run_async=False, poll_ms=0, clock=clock or (lambda: 0.0))
+    pip.thermal = Thermal(receive)
+    return pip, agent
+
+
+def answer_stream(agent):
+    """The camera's answer to stream=1/0: its own stream on (as Uhiles with the separate thermal stream)."""
+    real = agent.encoder_json
+
+    def call(host, path):
+        if "stream=" in path:
+            on = "stream=1" in path
+            agent.calls.append(path)
+            agent.st["stream"] = {**agent.st["stream"], "wanted": on, "on": on}
+            agent.st["active"] = not on
+            return dict(agent.st)
+        return real(host, path)
+
+    agent.encoder_json = call
+
+
+def test_this_station_asks_for_the_thermal_cameras_own_stream():
+    pip, agent = stream_pip()
+    answer_stream(agent)
+    pip.refresh()
+    assert any("stream=1" in c for c in agent.calls)
+    assert pip.streamOn and pip.fpsNote == cp.STREAM_TEXT
+    pip.setFull(True)  # its own window full screen, the camera swaps nothing
+    assert pip.thermal.is_full and pip.swapped and not any("swap=" in c for c in agent.calls)
+
+
+def test_no_way_to_show_it_no_own_stream():
+    pip, agent = stream_pip(receive=False)
+    pip.refresh()
+    assert not any("stream=" in c for c in agent.calls) and not pip.streamOn
+
+
+def test_an_older_firmware_is_never_asked_for_it():
+    pip, agent = stream_pip()
+    del agent.st["stream"]
+    pip.refresh()
+    assert not any("stream=" in c for c in agent.calls)
+
+
+def test_no_thermal_packets_back_to_the_composed_picture():
+    now = [0.0]
+    pip, agent = stream_pip(clock=lambda: now[0])
+    answer_stream(agent)
+    pip.refresh()
+    assert pip.streamOn
+    now[0] = cp.STREAM_SILENT_S + 1
+    pip.thermal.silent = cp.STREAM_SILENT_S + 1
+    pip.refresh()  # the camera says it sends, nothing came: composed again for this run
+    assert agent.calls[-1].endswith("stream=0") and not pip.streamOn
+    pip.refresh()
+    assert not agent.calls[-1].endswith("stream=1")

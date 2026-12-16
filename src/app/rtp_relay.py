@@ -37,6 +37,10 @@ KEY_ASK_S, as after a lost packet (key_frame asks Waybeam more firmly when that 
 Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's Waybeam sends Opus (RTP type 98) in
 the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
 video's figures, spares and gate.
+
+The thermal camera (owner, 2026-12-16: its own stream instead of a picture-in-picture the camera composes): our
+firmware sends its H.265 as RTP type 99 in the video's own stream; the relay hands those packets to ``on_thermal``
+(camera_thermal, its own window) and keeps them out of the main video's figures, spares and gate, like the sound.
 """
 
 from __future__ import annotations
@@ -69,6 +73,19 @@ AUDIO_PT = 98  # Opus from the camera's microphone (our firmware: Waybeam sends 
 def is_audio(data: bytes) -> bool:
     """An RTP v2 packet of the camera's microphone (type 98), not video."""
     return len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == AUDIO_PT
+
+
+THERMAL_PT = 99  # the thermal camera's own H.265 (our firmware: in the video's own stream, a source id of its own)
+
+
+def is_thermal(data: bytes) -> bool:
+    """An RTP v2 packet of the thermal camera's own stream (type 99), not the main video."""
+    return len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == THERMAL_PT
+
+
+def is_side(data: bytes) -> bool:
+    """Sound or the thermal stream: rides the video's port, never part of the main video."""
+    return len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F in (AUDIO_PT, THERMAL_PT)
 
 
 CODEC_NAMES = {"h265": "H.265", "h264": "H.264"}
@@ -663,7 +680,7 @@ class SenderLock:
     The first sender of RTP video is the camera; another address is taken only when it is one of the camera's own
     addresses (``expected``), when it carries the camera's own stream (same source id: the camera moved from the tunnel
     to the LAN or back, owner's «fast return»), or when the camera has been silent SWITCH_S (it restarted or changed
-    network). Spares and sound from another address never take the lock."""
+    network). Spares, sound and the thermal stream from another address never take the lock."""
 
     SWITCH_S = 0.3
 
@@ -677,7 +694,7 @@ class SenderLock:
     def accept(self, ip, data, now) -> bool:
         ip = plain_ip(ip)
         rtp = None if data[:2] == video_fec.MAGIC else parse_rtp(data)
-        video = rtp is not None and not is_audio(data)
+        video = rtp is not None and not is_side(data)
         if ip == self.ip or self.ip is None or now - self.at >= self.SWITCH_S or ip in self.expected:
             ok = True
         else:
@@ -711,6 +728,8 @@ class RtpRelay:
         self.on_packet = None
         # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
         self.on_audio = None
+        # Optional: the thermal camera's own stream (H.265, RTP type 99 on the video's port; camera_thermal).
+        self.on_thermal = None
         self._clock = clock
         self._stats = RtpStats(codec)
         # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
@@ -871,6 +890,15 @@ class RtpRelay:
                         hear(data, now)
                     except Exception:  # noqa: BLE001 - the sound never breaks the video
                         self.on_audio = None
+                return last_at
+            elif is_thermal(data):
+                # The thermal camera's own stream: its own window, never the main video's figures or gate.
+                see = self.on_thermal
+                if see is not None:
+                    try:
+                        see(data, now)
+                    except Exception:  # noqa: BLE001 - the thermal window never breaks the video
+                        self.on_thermal = None
                 return last_at
             elif parse_rtp(data) is None:
                 # The camera's test packet for «Адреса станції» (station_reach) is noted, never played.
