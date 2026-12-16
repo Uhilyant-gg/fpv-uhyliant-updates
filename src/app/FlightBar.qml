@@ -172,6 +172,8 @@ Rectangle {
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
  // A bitrate as it reads (E3822A 2026-12-16: «0,0 Мбіт/с» while 30 kbit/s came in looked like «nothing»): from 1 Mbit/s in Mbit/s, under it in kbit/s.
+ // A row's value by its level (link_watch's verdicts): as all is well, amber, red.
+ function levelColor(level) { return level === "bad" ? root.red : (level === "warn" ? theme.warn : root.fg) }
  function rate(kbps) { var k = Math.round(Number(kbps) || 0); return k >= 1000 ? (k / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : k + " кбіт/с" }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  // The last minute of the link (link_watch.py), the same the «Зв’язок» window draws.
@@ -238,8 +240,19 @@ Rectangle {
      flat: true
      padding: 0
      height: root.rowFont + 5
-     readonly property bool camera: modelData.channel >= 0
-     readonly property bool auto: (videoPresets.label, videoPresets.autoFor(modelData.channel))
+     // Camera 2 (the USB camera's own stream, channel 1) has its own presets (owner 2026-12-16): secondPresets.
+     readonly property bool second: modelData.channel === 1
+     readonly property bool secondKnown: typeof secondPresets !== "undefined" && secondPresets !== null
+     readonly property bool camera: modelData.channel === 0 || (row.second && row.secondKnown && secondPresets.available)
+     readonly property bool auto: row.second ? (row.secondKnown && secondPresets.auto) : (videoPresets.label, videoPresets.autoFor(modelData.channel))
+     // Its own delay now and its losses (link_watch: «ping» camera 1, «ping2» camera 2), by the chain's thresholds.
+     readonly property var delay: root.watchGraph[row.second ? "ping2" : "ping"] || ({})
+     readonly property var lossNow: root.watchGraph[row.second ? "loss2" : "loss"] || ({})
+     readonly property var delayMs: row.delay.now === null || row.delay.now === undefined ? null : Number(row.delay.now)
+     readonly property string delayLevel: row.lostNow ? "bad" : (row.delayMs === null ? "" : (row.delay.level || ""))
+     readonly property string lossLevel: row.lossNow.now === null || row.lossNow.now === undefined ? "" : (row.lossNow.level || "")
+     // Camera 2's stream asked for and not coming, or paused for the main video (decision A): its numbers amber.
+     readonly property bool secondLagging: row.second && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.lagging === true
      readonly property bool keys: row.camera && modelData.channel === root.keysChannel
      // What the camera really holds for this stream (read back by the station) and the preset it should
      // hold: what the camera did not take is yellow.
@@ -259,7 +272,7 @@ Rectangle {
      readonly property bool kbpsOff: !!row.now.bitrateKbps && !!row.want.bitrateKbps && Number(row.now.bitrateKbps) !== Number(row.want.bitrateKbps)
      background: Rectangle { radius: 4; color: row.hovered ? theme.surface2 : (row.keys && root.streamRows.length > 1 ? theme.okTint : "transparent"); border.color: row.keys && root.streamRows.length > 1 ? theme.ok : "transparent" }
      // The codec, the size, the tunnel and the delay live in the hint (owner 2026-12-10: the row is preset · frames · Mbit/s).
-     readonly property string presetName: row.camera ? ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "") : ""
+     readonly property string presetName: !row.camera ? "" : (row.second ? (secondPresets.shortLabel || "") : ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || ""))
      // The camera does not hold that preset (its agent is silent, owner 2026-12-11): amber, the reason in the hint.
      readonly property string presetOff: row.camera && typeof videoPresets.notAppliedFor === "function" ? ((videoPresets.label, videoPresets.notAppliedFor(modelData.channel)) || "") : ""
      readonly property string codec: root.codecName(row.now.codec) || (modelData.main ? (root.codecName(((typeof linkDoctor !== "undefined" && linkDoctor ? linkDoctor.details : null) || {}).codec) || root.codecName((root.video || {}).codec)) : "")
@@ -274,20 +287,41 @@ Rectangle {
        objectName: "flightBarStreamBadge" + modelData.number
        visible: root.streamRows.length > 1
        Layout.preferredWidth: 16; Layout.preferredHeight: 15; radius: 4
-       color: modelData.main ? theme.okTint : theme.hover
-       Text { anchors.centerIn: parent; text: modelData.number; color: root.fg; font.pixelSize: 10; font.bold: true }
+       // Camera 1 keeps its green, camera 2 is blue (owner 2026-12-16): the same colour as its chart lines.
+       color: row.second ? theme.cam2Tint : (modelData.main ? theme.cam1Tint : theme.hover)
+       border.color: row.second ? theme.cam2Line : "transparent"
+       Text { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : root.fg; font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
+      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
       Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
+      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
       Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
+      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
         text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : "Відео зараз не доходить")
             + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }
+      }
+      // Its own delay now (owner 2026-12-16): «30 к/с · 4,3 Мбіт/с · 45 мс», amber / red by the chain's thresholds.
+      Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      Text {
+       objectName: "flightBarStreamDelay" + modelData.number
+       readonly property string level: row.delayLevel
+       text: row.lostNow ? "обрив" : (row.delayMs === null ? "— мс" : Math.round(row.delayMs) + " мс")
+       color: root.levelColor(level)
+       font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
+       HoverHint { delay: 400; text: "Пінг до дрона для цього потоку" + (row.second ? " (той самий шлях + його власна нерівність)" : "") + ": ≤100 мс зелений · ≤200 жовтий · вище червоний." }
+      }
+      // Its losses only when they are a problem (≥3 % amber, ≥10 % red).
+      Text {
+       objectName: "flightBarStreamLoss" + modelData.number
+       readonly property string level: row.lossLevel
+       visible: level === "warn" || level === "bad"
+       text: "втрати " + String(Math.round(Number(row.lossNow.now || 0) * 10) / 10).replace(".", ",") + " %"
+       color: root.levelColor(level)
+       font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
       }
       // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
       Text {
@@ -300,7 +334,7 @@ Rectangle {
      onClicked: { if (root.readOnlyWhy !== "") return; presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
      HoverHint { z: -1; delay: 800; objectName: "flightBarStreamHint" + modelData.number
-      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + ((videoPresets.label, videoPresets.shortLabelFor(modelData.channel)) || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
+      text: "Кам " + modelData.number + (row.camera ? ": пресет «" + (row.presetName || "Як у камері") + "»" + (row.presetOff !== "" ? " — " + row.presetOff : "")
         + (row.now.size ? " · розмір " + row.now.size.replace("x", "×") : "")
         + (row.codec ? " · кодек " + row.codec : "")
         + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
@@ -320,6 +354,8 @@ Rectangle {
    background: Rectangle { implicitWidth: 470; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
    property int channel: 0
    property string streamName: ""
+   // Camera 2's own menu (owner 2026-12-16): the same ladder, its own frames and picture, its «Авто» sharing the link.
+   readonly property bool second: channel === 1 && typeof secondPresets !== "undefined" && secondPresets !== null
    property var items: []
    property bool auto: false
    property string limitsText: ""
@@ -329,6 +365,12 @@ Rectangle {
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
     if (channel < 0) { items = []; auto = false; return }
+    if (second) {
+     items = secondPresets.presets
+     auto = secondPresets.auto
+     limitsText = (secondPresets.autoShare || {}).text || ""
+     return
+    }
     items = videoPresets.presetsFor(channel)
     auto = videoPresets.autoFor(channel)
     var l = videoPresets.autoLimitsFor(channel)
@@ -336,11 +378,12 @@ Rectangle {
    }
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
+   Connections { target: typeof secondPresets !== "undefined" ? secondPresets : null; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    MenuItem {
     objectName: "flightBarPresetAuto"
     text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") + "  —  " + presetMenu.limitsText : "Прошивка камери не дає змінювати якість"
     enabled: presetMenu.channel >= 0
-    onTriggered: videoPresets.chooseFor(presetMenu.channel, "1")
+    onTriggered: presetMenu.second ? secondPresets.choose("1") : videoPresets.chooseFor(presetMenu.channel, "1")
    }
    Instantiator {
     model: presetMenu.items
@@ -357,15 +400,15 @@ Rectangle {
       font: presetItem.font; color: presetItem.off ? theme.textFaint : presetItem.palette.windowText
       verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
      }
-     HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає." }
-     onTriggered: if (!off) videoPresets.chooseFor(presetMenu.channel, modelData.key)
+     HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy || !!modelData.nearest; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : (modelData.nearest ? "Старіша прошивка камери: " + modelData.nearest + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає.") }
+     onTriggered: if (!off) { if (presetMenu.second) secondPresets.choose(modelData.key); else videoPresets.chooseFor(presetMenu.channel, modelData.key) }
     }
     onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator { visible: presetMenu.channel >= 0 }
    // At the bottom, after «0» (owner, 2026-12-02): the presets and the «Авто» limits.
-   MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel >= 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel === 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
   }
   // Right of the preset (owner 2026-12-10, in place of the two strips under «Зв’язок»): the delay's last minute as a
   // line and the delay right now, lit at once when it jumps above its normal (LatencyPulse.qml); a click = «Зв’язок».
@@ -373,12 +416,11 @@ Rectangle {
    objectName: "flightBarLatency"
    Layout.alignment: Qt.AlignVCenter
    // The bar's full height (owner 2026-12-11 «збільш його розмір»); narrow bar: the number only, a little smaller.
-   Layout.preferredWidth: implicitWidth; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
+   Layout.preferredWidth: implicitWidth; Layout.minimumWidth: 90; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
    graph: root.watchGraph
    series: "ping"
-   lineShown: !root.compact
-   lineWidth: 180
-   numberSize: root.compact ? 17 : 22
+   // Only the graph (owner 2026-12-16): each row says its own delay now; a narrow bar gets a shorter line.
+   lineWidth: root.compact ? 100 : 180
    TapHandler { onTapped: root.openConnection() }
   }
   Text {

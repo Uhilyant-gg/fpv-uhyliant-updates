@@ -2,9 +2,10 @@ import QtQuick
 import QtQuick.Controls
 
 // The flight bar's delay pulse (owner 2026-12-10, in place of the two strips): the last minute of the delay to the
-// screen as a line, one point a second, newest on the right, and the delay right now as a number beside it.
+// screen as a line, one point a second, newest on the right. Only the graph (owner 2026-12-16: no big number on its
+// right — each stream's row says its own delay now); camera 2's own line in BLUE beside camera 1's.
 //   colours — the chain's thresholds (link_watch.BANDS: delay amber over 150 ms, red over 300; ping over 100 / 200);
-//   right now clearly above the minute's own normal (link_watch.spike) — the number and the last stretch lit at once;
+//   right now clearly above the minute's own normal (link_watch.spike) — the last stretch lit at once (thicker);
 //   an outage (no video) — a red column, losses — an amber/red tick at the bottom.
 // The data are linkWatch.graph (link_watch.py), the same minute the «Зв’язок» window draws. Hover: that second's numbers.
 Item {
@@ -15,12 +16,11 @@ Item {
  // Which line: "delay" (to the screen, an estimate) or "ping" (the network's round trip alone: the flight bar, owner
  // 2026-12-11 «на верхній панелі тільки пінг мережі»).
  property string series: "delay"
- // Narrow bar: the number only.
+ // Camera 2's own line (link_watch: the same name with «2»), drawn when it has any value.
+ readonly property string series2: series + "2"
  property bool lineShown: true
- // Sizes (owner 2026-12-11 «збільш його розмір»): the flight bar gives the line ≈2× the first width and its full
- // height, the number large and bold.
+ // Sizes (owner 2026-12-11 «збільш його розмір»): the flight bar gives the line ≈2× the first width and its full height.
  property int lineWidth: 180
- property int numberSize: 22
  readonly property var lost: graph.lost || []
  readonly property var lossValues: (graph.loss || {}).values || []
  readonly property var lossLevels: (graph.loss || {}).levels || []
@@ -29,6 +29,10 @@ Item {
  readonly property var delayLevels: delay.levels || []
  readonly property var bands: delay.bands || []
  readonly property var times: graph.at || []
+ readonly property var second: graph[series2] || ({})
+ readonly property var secondValues: second.values || []
+ readonly property var secondLevels: second.levels || []
+ readonly property bool hasSecond: secondValues.some(function(v) { return v !== null && v !== undefined })
  readonly property int count: Math.max(lost.length, delayValues.length)
  readonly property int slots: 60
  readonly property int last: count - 1
@@ -44,7 +48,7 @@ Item {
   var i = count - slots + Math.floor(mouse.mouseX / (plot.width / slots))
   return i >= 0 && i < count ? i : -1
  }
- implicitWidth: (lineShown ? plot.width + 8 : 0) + value.width
+ implicitWidth: lineShown ? lineWidth : 0
  implicitHeight: 40
 
  function rank(level) { return level === "bad" ? 2 : (level === "warn" ? 1 : 0) }
@@ -56,6 +60,7 @@ Item {
   if (i < 0) return ""
   var parts = [times[i] || ""]
   parts.push(delayValues[i] !== null && delayValues[i] !== undefined ? (root.series === "ping" ? "пінг " : "до екрана ≈") + Math.round(Number(delayValues[i])) + " мс" : (root.series === "ping" ? "пінг невідомий" : "затримка невідома"))
+  if (root.hasSecond && secondValues[i] !== null && secondValues[i] !== undefined) parts.push("Кам 2 " + Math.round(Number(secondValues[i])) + " мс")
   if (lost[i] === true) parts.push("відео немає (обрив)")
   else if (lossValues[i] !== null && lossValues[i] !== undefined) parts.push("втрати " + num(Number(lossValues[i])) + " %")
   return parts.join(" · ")
@@ -65,6 +70,7 @@ Item {
  function scaleTop() {
   var most = bands.length ? Number(bands[0]) / 2 : 1
   for (var i = 0; i < delayValues.length; i++) if (delayValues[i] !== null && delayValues[i] !== undefined) most = Math.max(most, Number(delayValues[i]) * 1.25)
+  for (var k = 0; k < secondValues.length; k++) if (secondValues[k] !== null && secondValues[k] !== undefined) most = Math.max(most, Number(secondValues[k]) * 1.25)
   return most
  }
 
@@ -73,7 +79,8 @@ Item {
   id: plot
   objectName: "latencyPulseLine"
   visible: root.lineShown
-  width: root.lineShown ? root.lineWidth : 0; height: root.height
+  // The width the bar gives it (a long stream row squeezes it, never under the bar's minimum).
+  width: root.lineShown ? root.width : 0; height: root.height
   anchors.verticalCenter: parent.verticalCenter
   radius: 3; color: theme.surface2
   Canvas {
@@ -106,6 +113,21 @@ Item {
      ctx.lineWidth = newest && root.spike ? 3.5 : 2
      ctx.beginPath(); ctx.moveTo((j - 1 - start) * step + step / 2, y(Number(a))); ctx.lineTo((j - start) * step + step / 2, y(Number(c))); ctx.stroke()
     }
+    // Camera 2's own line in its blue (over camera 1's), its bad seconds as dots in their colour.
+    var s2 = root.secondValues, n2 = s2.length, start2 = n2 - root.slots
+    ctx.strokeStyle = theme.cam2Line
+    ctx.lineWidth = 2
+    for (var q = Math.max(1, start2 + 1); q < n2; q++) {
+     var a2 = s2[q - 1], c2 = s2[q]
+     if (a2 === null || a2 === undefined || c2 === null || c2 === undefined) continue
+     ctx.beginPath(); ctx.moveTo((q - 1 - start2) * step + step / 2, y(Number(a2))); ctx.lineTo((q - start2) * step + step / 2, y(Number(c2))); ctx.stroke()
+    }
+    for (q = Math.max(0, start2); q < n2; q++) {
+     var l2 = root.secondLevels[q]
+     if ((l2 !== "warn" && l2 !== "bad") || s2[q] === null || s2[q] === undefined) continue
+     ctx.fillStyle = root.colorOf(l2)
+     ctx.beginPath(); ctx.arc((q - start2) * step + step / 2, y(Number(s2[q])), 2.5, 0, 2 * Math.PI); ctx.fill()
+    }
     // Right now: a dot on the last point.
     if (root.nowMs !== null) {
      ctx.fillStyle = root.colorOf(root.nowLevel)
@@ -124,25 +146,6 @@ Item {
    color: "transparent"; border.color: theme.text; border.width: 1
   }
  }
- // The delay right now, larger than the stream row: lit when it is high or clearly above its normal.
- Rectangle {
-  id: value
-  objectName: "latencyPulseNow"
-  readonly property string text: root.nowText
-  readonly property string level: root.nowLevel
-  anchors.left: plot.right; anchors.leftMargin: root.lineShown ? 8 : 0
-  anchors.verticalCenter: parent.verticalCenter
-  width: label.implicitWidth + 12; height: Math.min(root.height, label.implicitHeight + 4); radius: 4
-  color: root.tintOf(root.nowLevel)
-  border.color: root.spike || root.lostNow ? root.colorOf(root.nowLevel) : "transparent"
-  Text {
-   id: label
-   anchors.centerIn: parent
-   text: (root.spike ? "▲ " : "") + root.nowText
-   color: root.nowLevel === "" ? theme.textDim : (root.nowLevel === "ok" ? theme.text : root.colorOf(root.nowLevel))
-   font.pixelSize: root.numberSize; font.bold: true; font.features: { "tnum": 1 }
-  }
- }
  // Hover only: a click goes through to «Зв’язок».
  MouseArea { id: mouse; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
  // Compact (owner 2026-12-11 «підказка займає забагато місця»): ≤420 px, the second's numbers first, then two short
@@ -156,6 +159,7 @@ Item {
   text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
       + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона · ▲ вище звичайного"
       + (root.delay.normal !== null && root.delay.normal !== undefined ? " (" + Math.round(Number(root.delay.normal)) + " мс)" : "")
+      + (root.hasSecond ? "\nСиня лінія — Кам 2" : "")
       + "\nЧервоний стовпчик — обрив, риска — втрати · Натисніть — графіки"
   contentItem: Text {
    id: tipText

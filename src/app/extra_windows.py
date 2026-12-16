@@ -61,10 +61,13 @@ DEMO_STREAMS = (
 DEMO_KEY = "setup-demo"  # the windows arranged while setting up are kept apart from the cameras'
 
 
+SECOND_CHANNEL = 1  # camera 2 (the USB device's own stream): its presets are second_presets', not the main video's
+
+
 def channel_for(stream) -> int:
-    """Which of the camera's own encoders sends this stream: -1 for every window (Uhiles has one stream, on the
-    main video; the station cannot set another window's quality)."""
-    return -1
+    """Which of the camera's own encoders sends this stream: 1 for camera 2 (the USB device's own stream, its own
+    presets: owner 2026-12-16), -1 for every other window (the station cannot set that window's quality)."""
+    return SECOND_CHANNEL if (stream or {}).get("id") == THERMAL_ID else -1
 
 
 def _clamp(value, low, high):

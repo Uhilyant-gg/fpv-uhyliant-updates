@@ -77,6 +77,14 @@ QtObject {
  readonly property color winAccentText: dark ? "#7db4ff" : "#0b63c9"
  readonly property color winAccentBorder: Qt.rgba(60 / 255, 140 / 255, 240 / 255, 0.5)
  readonly property color winAccentFill: "#3c8cf0"
+ // The cameras' own colours (owner 2026-12-16): camera 1 keeps its green, camera 2 (the USB camera's own stream) is
+ // BLUE — its badge, its preset row and its lines on every chart.
+ readonly property color cam1Line: winOkFill
+ readonly property color cam1Tint: okTint
+ readonly property color cam2Line: winAccentFill
+ readonly property color cam2Tint: dark ? Qt.rgba(60 / 255, 140 / 255, 240 / 255, 0.30) : "#d6e6fb"
+ readonly property color cam2Text: winAccentText
+ function camLine(number) { return number === 2 ? cam2Line : cam1Line }
  // ok / warn / bad / off (also ready / attention / problem / unknown) → the design's colours.
  function winLevel(level) {
   if (level === "ok" || level === "ready" || level === "good") return "ok"

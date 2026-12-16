@@ -557,6 +557,10 @@ def build(rt):
     camera_pip.thermal = camera_thermal
     camera_thermal.changed.connect(camera_pip.changed)  # «Обладнання» / «Зв’язок»: what really arrives
     extra_windows.attach_thermal(camera_thermal)
+    from second_presets import SecondPresets
+
+    # Camera 2's own presets (owner 2026-12-16): the same ladder as the main camera, its own «Авто», chosen from its row.
+    second_presets = SecondPresets(camera_pip, video_preset_runtime)
     camera_thermal.attach_dvr(dvr_runtime)
     from camera_zone import CameraZone
 
@@ -619,6 +623,7 @@ def build(rt):
         camera_night,
         camera_pip,
         camera_thermal,
+        second_presets,
         camera_zone,
         target_look,
         camera_picture,

@@ -366,3 +366,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «ціль за кадром» follow the camera; the PC tracker keeps running beside it and leads when the camera refuses (plain
   ground, USB picture took port1) or is silent > 1 s (CAM_STALE_S). Agent metric `uh_zone_fast fwd old trk` (3rd number =
   capability). Zone ⚙ info: «ціль веде камера (процесор N %)». Status JSON `trk {s,x,y,q,cpu,fps,m,e}`.
+- Two cameras on the flight bar (owner plan 2026-12-16, PR «Два потоки: рядки й графіки»): camera 2 = the USB device's
+  own stream (port + 1). Each camera its own preset from its own row; the SAME ladder for both «Авто · 0,1 · 0,3 · 0,6 ·
+  1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
+  each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
+  sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
+  (split_auto; on the camera th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
+  (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
+  lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
+  the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
+  NOT verified on the drone. Keys 1…0 with camera 2 on the big screen still do nothing (Main.qml, follow-up).
