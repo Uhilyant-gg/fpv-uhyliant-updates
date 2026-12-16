@@ -236,7 +236,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         at = [popup.index('key: ' + key) for key in order]
         self.assertEqual(at, sorted(at))
         self.assertIn('OsdSettingsPanel {', popup)
-        self.assertIn('VideoPresetsPanel {}', popup)
+        self.assertIn('VideoPresetsPanel {', popup)
         self.assertIn('setupScreen.start();w.startOsdMove()', self.main, 'arranging without a drone')
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
         for gone in (

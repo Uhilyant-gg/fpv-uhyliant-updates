@@ -192,6 +192,13 @@ def single_shot(delay, callback):
         everything('streamPreset1_1')[0].clicked.emit()
         settle()
         assert video.choiceOf('c1') == '1'
+        # Camera 2's «Налаштування» on the flight bar (owner 2026-12-17): «Відеопотоки» with its card marked.
+        assert not everything('streamCardFocus2')[0].property('visible')
+        QMetaObject.invokeMethod(window, 'openPresetsOf', Q_ARG('QVariant', 2))
+        settle()
+        assert hub.property('opened') and hub.property('streamsFocus') == 2
+        assert everything('streamCardFocus2')[0].property('visible') and not everything('streamCardFocus1')[0].property('visible')
+        assert everything('streamCard2')[0].property('focused') and not everything('streamCard1')[0].property('focused')
         # Every limit of «Авто» (the bitrate and ping thresholds, the reaction, the loss protection) is here.
         everything('videoPresetsAutoTitle')[0].clicked.emit()
         settle()

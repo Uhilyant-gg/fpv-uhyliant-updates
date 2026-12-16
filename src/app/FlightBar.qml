@@ -9,7 +9,8 @@ import QtQuick.Layouts
 Rectangle {
  Theme { id: theme }
  id: root
- signal openPresets(int channel, string name)
+ // stream: 1 = the main camera's presets window, 2 = «Камера 2 · USB» in «Налаштування станції» → «Відеопотоки».
+ signal openPresets(int stream, string name)
  signal openHardware()
  signal openConnection()
  signal openStarlink()
@@ -381,16 +382,76 @@ Rectangle {
     }
    }
   }
+  // One preset line of the menu (owner 2026-12-17: «модернізуй під наш стиль»): [key] name …… size · fps · Mbit/s ✓,
+  // the preset in use on its camera's tint with its colour's line, in the approved windows' look (Theme win*).
+  component PresetRow: MenuItem {
+   id: prow
+   property string key: ""
+   property string title: ""
+   property string details: ""
+   property bool chosen: false
+   property bool off: false
+   property bool heavy: false
+   readonly property color camLine: theme.camLine(presetMenu.second ? 2 : 1)
+   readonly property color camTint: presetMenu.second ? theme.cam2Tint : theme.cam1Tint
+   text: title + (details !== "" ? ": " + details : "")
+   leftPadding: 10; rightPadding: 10; topPadding: 7; bottomPadding: 7
+   font.family: theme.font; font.pixelSize: 14
+   background: Rectangle {
+    implicitHeight: 38
+    radius: 8
+    color: prow.chosen ? prow.camTint : (prow.highlighted && !prow.off ? theme.winTile : "transparent")
+    border.width: prow.chosen ? 1 : 0
+    border.color: prow.camLine
+   }
+   contentItem: RowLayout {
+    spacing: 10
+    Rectangle {
+     visible: prow.key !== ""
+     implicitWidth: 24; implicitHeight: 24; radius: 6
+     color: prow.chosen ? prow.camLine : theme.winTile
+     border.width: 1; border.color: prow.chosen ? prow.camLine : theme.winBorderStrong
+     Text { anchors.centerIn: parent; text: prow.key; color: prow.chosen ? "#ffffff" : theme.winText2; font.family: theme.mono; font.pixelSize: 13; font.bold: true }
+    }
+    Text {
+     text: prow.title
+     Layout.preferredWidth: 112
+     color: prow.off ? theme.winMuted : theme.winText
+     font.family: theme.font; font.pixelSize: 14; font.weight: prow.chosen ? Font.DemiBold : Font.Normal
+    }
+    Text {
+     objectName: "flightBarPresetDetails" + prow.key
+     text: prow.details
+     Layout.fillWidth: true
+     horizontalAlignment: Text.AlignRight
+     wrapMode: Text.WordWrap
+     color: prow.off ? theme.winMuted : theme.winText2
+     font.family: theme.font; font.pixelSize: 13; font.features: { "tnum": 1 }
+    }
+    Text {
+     visible: prow.off || prow.heavy
+     text: "⚠"; color: prow.off ? theme.caution : theme.winWarnText; font.pixelSize: 13
+    }
+    Text {
+     Layout.preferredWidth: 14
+     text: prow.chosen ? "✓" : ""; color: prow.camLine; font.pixelSize: 15; font.bold: true
+     horizontalAlignment: Text.AlignHCenter
+    }
+   }
+  }
   Menu {
    id: presetMenu
    objectName: "flightBarPresetMenu"
    // A click outside closes the list and does nothing else (owner 2.1.14).
    modal: true; dim: false
-   background: Rectangle { implicitWidth: 470; color: theme.glass; border.color: theme.lineStrong; radius: 8 }
+   padding: 6
+   background: Rectangle { implicitWidth: 540; color: theme.winBg; border.color: theme.winBorderStrong; radius: 12 }
    property int channel: 0
    property string streamName: ""
    // Camera 2's own menu (owner 2026-12-16): the same ladder, its own frames and picture, its «Авто» sharing the link.
    readonly property bool second: channel === 1 && typeof secondPresets !== "undefined" && secondPresets !== null
+   // Both cameras' menus end with their own «Налаштування пресетів» (a stream without presets has none).
+   readonly property bool hasSettings: channel === 0 || second
    property var items: []
    property bool auto: false
    property string limitsText: ""
@@ -414,36 +475,80 @@ Rectangle {
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    Connections { target: typeof secondPresets !== "undefined" ? secondPresets : null; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
+   // Whose presets these are: the stream's badge in its camera's colour (1 green, 2 blue) and its name.
    MenuItem {
+    objectName: "flightBarPresetHeader"
+    enabled: false
+    leftPadding: 10; rightPadding: 10; topPadding: 6; bottomPadding: 8
+    background: Item { implicitHeight: 34 }
+    contentItem: RowLayout {
+     spacing: 8
+     Rectangle {
+      implicitWidth: 22; implicitHeight: 22; radius: 6
+      color: presetMenu.second ? theme.cam2Tint : theme.cam1Tint
+      border.color: theme.camLine(presetMenu.second ? 2 : 1)
+      Text { anchors.centerIn: parent; text: presetMenu.second ? "2" : "1"; color: presetMenu.second ? theme.cam2Text : theme.winText; font.pixelSize: 12; font.bold: true }
+     }
+     Text {
+      objectName: "flightBarPresetTitle"
+      text: presetMenu.channel < 0 ? "Якість потоку" : (presetMenu.second ? "Камера 2 · USB" : "Камера 1")
+      color: presetMenu.second ? theme.cam2Text : theme.winText
+      font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold
+     }
+     Text { text: presetMenu.channel >= 0 ? "пресет відео" : ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true }
+    }
+   }
+   PresetRow {
     objectName: "flightBarPresetAuto"
-    text: presetMenu.channel >= 0 ? (presetMenu.auto ? "✓  1 · Авто" : "     1 · Авто") + "  —  " + presetMenu.limitsText : "Прошивка камери не дає змінювати якість"
+    key: presetMenu.channel >= 0 ? "1" : ""
+    title: presetMenu.channel >= 0 ? "Авто" : "Прошивка камери не дає змінювати якість"
+    details: presetMenu.channel >= 0 ? presetMenu.limitsText : ""
+    chosen: presetMenu.channel >= 0 && presetMenu.auto
     enabled: presetMenu.channel >= 0
     onTriggered: presetMenu.second ? secondPresets.choose("1") : videoPresets.chooseFor(presetMenu.channel, "1")
    }
    Instantiator {
     model: presetMenu.items
-    delegate: MenuItem {
+    delegate: PresetRow {
      id: presetItem
      required property var modelData
      // A preset this camera cannot take (the thermal camera: over 3 Mbit/s) is grey with ⚠ and says why.
-     readonly property bool off: !!modelData.unavailable
      objectName: "flightBarPreset" + modelData.key
-     text: (modelData.active ? "✓  " : "     ") + modelData.key + " · " + modelData.name + "  —  " + presetMenu.brief(modelData) + (modelData.heavy && !off ? "  ⚠" : "")
-     contentItem: Text {
-      text: presetItem.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/ /g, "&nbsp;") + (presetItem.off ? "  <font color=\"" + theme.caution + "\">⚠</font>" : "")
-      textFormat: Text.StyledText
-      font: presetItem.font; color: presetItem.off ? theme.textFaint : presetItem.palette.windowText
-      verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
-     }
+     key: modelData.key
+     title: modelData.name
+     details: presetMenu.brief(modelData)
+     chosen: !!modelData.active
+     off: !!modelData.unavailable
+     heavy: !!modelData.heavy
      HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy || !!modelData.nearest; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : (modelData.nearest ? "Старіша прошивка камери: " + modelData.nearest + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає.") }
      onTriggered: if (!off) { if (presetMenu.second) secondPresets.choose(modelData.key); else videoPresets.chooseFor(presetMenu.channel, modelData.key) }
     }
-    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 1, object) }
+    // After the header and «Авто».
+    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 2, object) }
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
-   MenuSeparator { visible: presetMenu.channel >= 0 }
-   // At the bottom, after «0» (owner, 2026-12-02): the presets and the «Авто» limits.
-   MenuItem { objectName: "flightBarPresetSettings"; visible: presetMenu.channel === 0; height: visible ? implicitHeight : 0; text: "⚙  Налаштування"; onTriggered: root.openPresets(presetMenu.channel, presetMenu.streamName) }
+   MenuSeparator {
+    visible: presetMenu.channel >= 0
+    contentItem: Rectangle { implicitHeight: 1; color: theme.winBorder }
+   }
+   // At the bottom, after the presets (owner, 2026-12-02): the presets and the «Авто» limits. Camera 2 has its own
+   // (owner 2026-12-17): «Налаштування станції» → «Відеопотоки» with its card marked, never camera 1's window.
+   MenuItem {
+    id: presetSettings
+    objectName: "flightBarPresetSettings"
+    visible: presetMenu.hasSettings
+    height: visible ? implicitHeight : 0
+    text: "Налаштування пресетів"
+    leftPadding: 10; rightPadding: 10; topPadding: 7; bottomPadding: 7
+    background: Rectangle { implicitHeight: 36; radius: 8; color: presetSettings.highlighted ? theme.winTile : "transparent" }
+    contentItem: RowLayout {
+     spacing: 10
+     Text { Layout.preferredWidth: 24; horizontalAlignment: Text.AlignHCenter; text: "⚙"; color: theme.winText2; font.pixelSize: 15 }
+     Text { text: presetSettings.text + (presetMenu.second ? " камери 2" : ""); color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
+     Text { text: "›"; color: theme.winMuted; font.pixelSize: 16 }
+    }
+    onTriggered: root.openPresets(presetMenu.second ? 2 : 1, presetMenu.streamName)
+   }
   }
   // Right of the preset (owner 2026-12-10, in place of the two strips under «Зв’язок»): the delay's last minute as a
   // line and the delay right now, lit at once when it jumps above its normal (LatencyPulse.qml); a click = «Зв’язок».

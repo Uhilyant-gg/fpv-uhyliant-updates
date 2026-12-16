@@ -14,6 +14,8 @@ ColumnLayout {
  readonly property var cameras: typeof devicesModel !== "undefined" && devicesModel ? (devicesModel.homeItems || []) : []
  readonly property var second: typeof secondPresets !== "undefined" ? secondPresets : null
  property string picked: ""
+ // The card opened from its stream's menu on the flight bar: a thicker line and «відкрито з меню потоку».
+ property int focusStream: 0
  // The one the pilot picked here, else the connected one, else the first on the home screen.
  readonly property string camera: {
   var wanted = picked !== "" ? picked : (typeof devicesModel !== "undefined" && devicesModel ? devicesModel.activeId || "" : "")
@@ -84,7 +86,8 @@ ColumnLayout {
    implicitHeight: lines.implicitHeight + 20
    radius: 10
    color: theme.winTile
-   border.width: 1
+   readonly property bool focused: root.focusStream === modelData
+   border.width: focused ? 2 : 1
    border.color: theme.camLine(modelData)
    ColumnLayout {
     id: lines
@@ -100,6 +103,7 @@ ColumnLayout {
      }
      Text { text: card.usb ? "Камера 2 · USB" : "Камера 1"; color: card.usb ? theme.cam2Text : theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
      Text { text: "пресет, Мбіт/с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true }
+     Text { objectName: "streamCardFocus" + card.modelData; visible: card.focused; text: "з меню потоку"; color: theme.camLine(card.modelData); font.family: theme.font; font.pixelSize: 12 }
     }
     Flow {
      Layout.fillWidth: true

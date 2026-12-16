@@ -12,6 +12,8 @@ Item {
  signal closeRequested()
  // Inside «Налаштування станції» → «Відеопотоки»: the hub has the one ×, and the cameras' presets stand on top.
  property bool inHub: false
+ // The stream whose card is marked (2: opened from camera 2's menu on the flight bar).
+ property int focusStream: 0
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -191,7 +193,7 @@ Item {
    Layout.fillWidth: true
    active: root.inHub
    visible: active
-   sourceComponent: Component { StreamCameras {} }
+   sourceComponent: Component { StreamCameras { focusStream: root.focusStream } }
   }
 
   // A good news line fades by itself after 3 s (videoPresets clears it); an error stays until the next action.
