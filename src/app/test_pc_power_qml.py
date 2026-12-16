@@ -1,4 +1,5 @@
-"""«Обладнання» → «ПК» (pc_power): the PC will not sleep during the flight; amber when Windows did not take it."""
+"""«Обладнання» → «Запис відео» (owner 2026-12-17: the row «ПК» gave way to it): the PC kept awake is said only when
+Windows refused it — «ПК може заснути», amber (pc_power)."""
 
 import os
 import subprocess
@@ -18,9 +19,10 @@ put('pcPower', Pc(level=os.environ['PC_LEVEL'], text=os.environ['PC_TEXT'], brie
 hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720},
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
-line = [o for o in hw.findChildren(QObject) if o.objectName() == 'hardwarePc'][0]
-assert line.property('name') == 'ПК', line.property('name')
-want = ('не засне' if os.environ['PC_LEVEL'] == 'ok' else 'може заснути') + ' · запис вимк.'
+line = [o for o in hw.findChildren(QObject) if o.objectName() == 'hardwareRecord'][0]
+assert line.property('name') == 'Запис відео', line.property('name')
+assert not [o for o in hw.findChildren(QObject) if o.objectName() == 'hardwarePc'], 'no row «ПК» any more'
+want = 'вимкнено' + ('' if os.environ['PC_LEVEL'] == 'ok' else ' · ПК може заснути')
 assert line.property('value') == want, line.property('value')
 assert line.property('dots') is not None
 check = [o for o in hw.findChildren(QObject) if o.property('reasons') is not None and o.property('pc') is not None][0]
