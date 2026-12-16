@@ -1148,7 +1148,7 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path != "/metrics":  # the agent's own once-a-second /metrics poll
+            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls (metrics 1 s, USB picture 2 s)
                 seen.append(self.path)
             ok = self.path.startswith("/api/v1/set") or self.path == "/request/idr"
             self.send_response(200 if ok else 404)
@@ -3461,7 +3461,7 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path != "/metrics":
+            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls
                 seen.append(self.path)
             self.send_response(200)
             self.end_headers()
