@@ -2505,6 +2505,7 @@ static void *vp_loop(void *unused) {
             /* the second stream's budget at its full level comes out of the link's (see usb_th_on) */
             if (th_sent == TH_LEVEL_TOP && !usb_th_paused && usb_th_kbps > 0) th_top_kbps = usb_th_kbps;
             enc -= th_top_kbps ? th_top_kbps : usb_th_kbps;
+            if (enc < kbps / 2) enc = kbps / 2;  /* the main video keeps at least half of the link, whatever it carries */
         }
         if (second && usb_th_on && (th_level != th_sent || now - th_sent_ms >= 5000)) {
             /* the level to Waybeam (again every 5 s: it forgets it when it starts again) */

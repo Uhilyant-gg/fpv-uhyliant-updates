@@ -376,9 +376,31 @@ class Encoder:
 
 PIP_CONFIG = "/etc/uhpip.conf"
 PIP_USB = {
-    "yuyv": {"name": "USB 2.0 Video Capture", "format": "YUYV", "width": 720, "height": 576, "fps": 25, "ok": True},
-    "mjpg": {"name": "HD Webcam", "format": "MJPG", "width": 0, "height": 0, "fps": 0, "ok": False},
+    "yuyv": {
+        "name": "USB 2.0 Video Capture",
+        "format": "YUYV",
+        "width": 720,
+        "height": 576,
+        "fps": 25,
+        "ok": True,
+        "kind": "grabber",
+        "id": "534d:2109",
+        "why": "",
+    },
+    "mjpg": {
+        "name": "HD Webcam",
+        "format": "MJPG",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "ok": False,
+        "kind": "camera",
+        "id": "046d:0825",
+        "why": "mjpeg",
+    },
 }
+PIP_PRESETS = ("auto", "min", "bal", "max")
+PIP_PRESET_KBPS = {"auto": 400, "min": 150, "bal": 400, "max": 1000}
 
 
 PIP_CORNERS = ("tl", "tr", "bl", "br")
@@ -392,7 +414,9 @@ class Pip:
         self.path = Path(path)
         self.usb = usb  # → "", "yuyv" or "mjpg": what is plugged into the camera's USB now
         self._lock = threading.Lock()
-        self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr"}
+        self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr", "preset": "auto", "dev": ""}
+        # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port.
+        self.live = {"stream": False, "level": 3, "pdelta": 1}
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
@@ -402,18 +426,41 @@ class Pip:
                     self.settings["size"] = max(15, min(50, int(value)))
                 elif key == "corner" and value.strip() in PIP_CORNERS:
                     self.settings["corner"] = value.strip()
+                elif key == "preset" and value.strip() in PIP_PRESETS:
+                    self.settings["preset"] = value.strip()
+                elif key == "dev":
+                    self.settings["dev"] = value.strip()
         except OSError:
             pass
 
     def _save(self):
         s = self.settings
-        text = f"enabled={int(s['enabled'])}\nswap={int(s['swap'])}\nsize={s['size']}\ncorner={s['corner']}\n"
+        text = (
+            f"enabled={int(s['enabled'])}\nswap={int(s['swap'])}\nsize={s['size']}\ncorner={s['corner']}\n"
+            f"preset={s['preset']}\ndev={s['dev']}\n"
+        )
         self.path.write_text(text, encoding="utf-8")
 
     def apply(self, query: str) -> tuple[int, dict]:
         with self._lock:
             new = dict(self.settings)
+            live = dict(self.live)
             for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+                if key == "stream" and value in ("0", "1"):
+                    live["stream"] = value == "1"
+                    continue
+                if key == "level" and value.isdigit() and 0 <= int(value) <= 3:
+                    live["level"] = int(value)
+                    continue
+                if key == "pdelta" and value.lstrip("-").isdigit() and int(value) != 0 and abs(int(value)) <= 1000:
+                    live["pdelta"] = int(value)
+                    continue
+                if key == "preset" and value in PIP_PRESETS:
+                    new["preset"] = value
+                    continue
+                if key == "dev" and (value == "" or len(value) == 9):
+                    new["dev"] = value
+                    continue
                 if key == "enabled" and value in ("0", "1", "true", "false", "on", "off"):
                     new["enabled"] = value in ("1", "true", "on")
                 elif key == "swap" and value in ("0", "1", "true", "false", "on", "off", "toggle"):
@@ -424,18 +471,31 @@ class Pip:
                     new["corner"] = value
                 else:
                     return 400, {"ok": False, "error": f"bad {key}"}
+            self.live = live
             if new != self.settings:
                 self.settings = new
                 self._save()
         return 200, self.status()
+
+    def stream_step(self) -> int:
+        """The port step the USB camera's own stream goes to now (0: not sent: off, not asked, paused by the link)."""
+        usb = PIP_USB.get(self.usb())
+        with self._lock:
+            s, live = dict(self.settings), dict(self.live)
+        sending = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and live["level"] > 0)
+        return live["pdelta"] if sending else 0
 
     def status(self) -> dict:
         kind = self.usb()
         usb = PIP_USB.get(kind)
         with self._lock:
             s = dict(self.settings)
-        active = bool(usb and usb["ok"] and s["enabled"])
+        with self._lock:
+            live = dict(self.live)
+        stream_on = bool(usb and usb["ok"] and s["enabled"] and live["stream"])
+        active = bool(usb and usb["ok"] and s["enabled"]) and not stream_on
         error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
+        kbps = PIP_PRESET_KBPS[s["preset"]] // (2 if live["level"] == 2 else 1)
         return {
             "ok": True,
             **s,
@@ -444,12 +504,45 @@ class Pip:
                 "supported": bool(usb and usb["ok"]),
                 **{
                     k: (usb or {}).get(k, "" if k in ("name", "format") else 0)
-                    for k in ("name", "format", "width", "height", "fps")
+                    for k in ("name", "format", "width", "height", "fps", "kind", "id")
                 },
             },
             "active": active,
             "fps": (10.0 if s["swap"] else 15.0) if active else 0.0,
             "error": error,
+            "stream": {
+                "wanted": live["stream"],
+                "on": stream_on,
+                "pt": 99,
+                "kbps": kbps if stream_on else 0,
+                "fps": (10.0 if live["level"] == 1 else 25.0) if stream_on and live["level"] else 0.0,
+                "kbpsReal": float(kbps) if stream_on and live["level"] else 0.0,
+                "errors": 0,
+                "error": "",
+                "w": 720 if stream_on else 0,
+                "h": 576 if stream_on else 0,
+                "fpsSet": 10 if live["level"] == 1 else 25,
+                "paused": stream_on and live["level"] == 0,
+                "pdelta": live["pdelta"],
+            },
+            "preset": s["preset"],
+            "dev": s["dev"],
+            "level": live["level"],
+            "devices": [
+                {
+                    "id": usb["id"],
+                    "name": usb["name"],
+                    "kind": usb["kind"],
+                    "ok": usb["ok"],
+                    "why": usb["why"],
+                    "fmt": usb["format"],
+                    "w": usb["width"],
+                    "h": usb["height"],
+                    "fps": usb["fps"],
+                }
+            ]
+            if usb
+            else [],
         }
 
 

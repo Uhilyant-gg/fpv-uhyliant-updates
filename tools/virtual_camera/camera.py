@@ -152,6 +152,7 @@ class VirtualCamera:
         self.streamer = None
         self.keys_on_request = False  # console `кадр на запит`: a full frame only when asked (Uhiles' intra refresh)
         self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
+        self.second = None  # rtsp.Streamer: our image's USB camera as its own stream (type 99, the video's port + 1)
         self.control = None
         self.boots = 0
         self.flashes = 0
@@ -286,6 +287,12 @@ class VirtualCamera:
             return self.encoder.send_settings()
         return False, video.MTU_PAYLOAD
 
+    def _second_outgoing(self):
+        """Where the USB camera's own stream goes: the video's address, its port + pdelta (None: not sent now)."""
+        step = self.pip.stream_step() if self.pip is not None else 0
+        target = self._outgoing() if step else None
+        return (target[0], target[1] + step) if target else None
+
     def _outgoing(self):
         if self.ours:  # Waybeam: outgoing.server while outgoing.enabled, as taken at its last start
             return self.encoder.target() if self.encoder else None
@@ -327,6 +334,7 @@ class VirtualCamera:
                 "viewers": len(self.streamer.viewers) if self.streamer else 0,
                 "frames": self.streamer.frames_sent if self.streamer else 0,
                 "audioPackets": self.audio.sent if self.audio else 0,
+                "secondFrames": self.second.frames_sent if self.second else 0,
                 "loss": self.video_link.loss,
                 "delayMs": self.video_link.delay_ms,
                 "jitterMs": self.video_link.jitter_ms,
@@ -535,6 +543,11 @@ class VirtualCamera:
         if self.ours:  # our image 0.2.8+: the microphone's sound beside the video (a test tone)
             self.audio = rtsp.AudioStreamer(self.video_link, self._outgoing, self.encoder.audio_on)
             self.audio.start()
+            # the USB camera's own stream (Uhiles 2.1.31+): its own socket, never the video's port
+            self.second = rtsp.Streamer(
+                self.clip, self.video_link, self._second_outgoing, payload_type=rtsp.THERMAL_PT, ssrc=rtsp.THERMAL_SSRC
+            )
+            self.second.start()
         self._servers = []
         if self.ours:
             # Our image: no web page, no RTSP; Waybeam's API on the camera itself only (our agent bridges it).
@@ -583,6 +596,9 @@ class VirtualCamera:
             if self.audio:
                 self.audio.stop()
                 self.audio = None
+            if self.second:
+                self.second.stop()
+                self.second = None
             for pid in self._camera_pids():
                 try:
                     os.kill(pid, signal.SIGKILL)
