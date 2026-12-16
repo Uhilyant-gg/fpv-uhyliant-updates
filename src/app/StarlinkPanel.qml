@@ -198,7 +198,9 @@ Item {
   {k: "Версія ПЗ", v: det.software || st.software || "—"},
   {k: "Оновлення", v: st.softwareUpdateText ? st.softwareUpdateText + (st.softwareUpdateState === 2 || st.softwareUpdateState === 3 || st.softwareUpdateState === 4 ? " · " + num(st.softwareUpdateProgress) + "%" : "") + (st.updateRequiresReboot ? " · потрібне перезавантаження" : "") : "—"},
   {k: "ID антени", v: det.dishId || "—"},
-  {k: "Підключено до роутера", v: dishUp ? "192.168.100.1" + (st.ethSpeedMbps ? " · Ethernet " + st.ethSpeedMbps + " Мбіт/с" : "") : "—"},
+  // The dish's own address (192.168.100.1 is the dish, not the router) and its cable to the router (2.1.32 bench).
+  {k: "Адреса антени", v: dishUp ? "192.168.100.1" : "—", obj: "starlinkDishAddress"},
+  {k: "Кабель до роутера", v: dishUp && st.ethSpeedMbps ? st.ethSpeedMbps + " Мбіт/с" : "—", obj: "starlinkDishCable"},
   {k: "Пристрої на роутері Starlink", v: clientList.length > 0 ? clientList.length + ": " + clientList.slice(0, 3).map(function (c) { return c.name }).join(", ") : "—", obj: "starlinkClients"},
   {k: "Антена біля ПК", v: nearPc, obj: "starlinkGroundState"}
  ]
@@ -297,6 +299,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // The wheel stops at the end: no empty band under «Скопіювати звіт» that springs back (2.1.32 bench).
+  Component.onCompleted: if (scroll.contentItem && scroll.contentItem.boundsBehavior !== undefined) scroll.contentItem.boundsBehavior = Flickable.StopAtBounds
   ColumnLayout {
    id: content
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)

@@ -705,6 +705,9 @@ props['starlinkDish'].changed.emit(); app.processEvents()
 assert len(named(child(sl, 'starlinkEvents'), 'starlinkEventRow')) == 7
 # The events stand right under the route card and inside their own card (owner 2026-12-16: an empty gap, times on the edge).
 assert [r['k'] for r in sl.property('routeRows').toVariant()] == ['Пінг до станції Starlink'], 'no rows that are always «—»'
+# 192.168.100.1 is the dish's own address, not the router's (2.1.32 bench: «Підключено до роутера: 192.168.100.1»).
+_diag_k = [r['k'] for r in sl.property('diagRows').toVariant()]
+assert 'Адреса антени' in _diag_k and 'Кабель до роутера' in _diag_k and 'Підключено до роутера' not in _diag_k, _diag_k
 from PySide6.QtCore import QPointF
 for _w in (420, 640):
     sl.setProperty('width', _w); sl.setProperty('height', 2000)
@@ -1018,3 +1021,9 @@ def test_starlink_window_has_the_same_width_as_connection_and_hardware():
     assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 760" in (
         root / "StarlinkPopup.qml"
     ).read_text(encoding="utf-8")
+
+
+def test_starlink_window_scroll_stops_at_the_end():
+    # 2.1.32 bench: the wheel ran past «Скопіювати звіт» into an empty band that sprang back.
+    text = (Path(__file__).resolve().parent / "StarlinkPanel.qml").read_text(encoding="utf-8")
+    assert "scroll.contentItem.boundsBehavior = Flickable.StopAtBounds" in text

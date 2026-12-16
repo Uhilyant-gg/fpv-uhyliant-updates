@@ -282,7 +282,10 @@ def test_one_router_for_both_router_commands_ping_and_speed_test():
     c.run("ping")
     app.processEvents()
     assert EXPECTED["ping 1.1.1.1"] in router.got
-    assert action(c, "ping")["result"] == "1.1.1.1: 28 мс, втрати 0 % · 8.8.8.8: 28 мс, втрати 0 %"
+    assert (
+        action(c, "ping")["result"]
+        == "1.1.1.1: 28\u00a0мс, втрати\u00a00\u00a0% · 8.8.8.8: 28\u00a0мс, втрати\u00a00\u00a0%"
+    )
     c.run("speed")
     app.processEvents()
     assert EXPECTED["speedtest"] in router.got and EXPECTED["speedtest status"] in router.got

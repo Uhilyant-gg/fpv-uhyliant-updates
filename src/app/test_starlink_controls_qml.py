@@ -132,6 +132,12 @@ assert find("starlinkActionNote-reboot").property("text").startswith("Коман
 find("starlinkTarget-ground").clicked.emit()
 for _ in range(10): app.processEvents()
 assert visible("starlinkAction-speed") and visible("starlinkAction-routerReboot")
+# An answer is named without the button's «(≈30 с)» (2.1.32 bench: «Тест швидкості (≈30 с): ↓ 300 Мбіт/с»).
+from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
+_name = QMetaObject.invokeMethod(item, "noteLabel", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", {"key": "speed", "title": "Тест"}))
+assert _name == "Тест швидкості", _name
+_name = QMetaObject.invokeMethod(item, "noteLabel", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", {"key": "ping", "title": "Пінг"}))
+assert _name == "Пінг з роутера", _name
 print("ok", flush=True)
 os._exit(0)
 """

@@ -35,6 +35,8 @@ Rectangle {
  readonly property var shortTitle: ({reboot: "Перезавантажити", rf: "Тиша в ефірі", gps: "Ігнорувати GPS", deferral: "Відкладати оновлення",
                                      snow: "Танення снігу", speed: "Тест швидкості (≈30 с)", ping: "Пінг з роутера", routerReboot: "Перезавантажити роутер"})
  function label(a) { return root.shortTitle[a.key] || a.title }
+ // An answer's name without the button's «(≈30 с)»: «Тест швидкості: ↓ 300 Мбіт/с» (2.1.32 bench).
+ function noteLabel(a) { return root.label(a).replace(/\s*\([^)]*\)\s*$/, "") }
  // «Сон вимк.»: a switch is a button that says its state; a click only asks, the dish's answer moves it.
  function buttonText(a) { return a.kind === "toggle" ? root.label(a) + (a.value === true ? " увімк." : " вимк.") : root.label(a) }
  readonly property string droneState: armedKnown ? "у повітрі · обережно" : (mayBeArmed ? "може бути в повітрі" : "на землі · можна")
@@ -178,7 +180,7 @@ Rectangle {
     visible: note !== ""
     Layout.fillWidth: true
     spacing: 4
-    Text { text: root.label(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+    Text { objectName: "starlinkActionNoteLabel-" + noteRow.modelData.key; text: root.noteLabel(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
     Text {
      objectName: "starlinkActionNote-" + noteRow.modelData.key
      text: noteRow.note
