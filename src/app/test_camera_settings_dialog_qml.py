@@ -103,8 +103,7 @@ Hub = make('Hub', {'state': str, 'canInstall': bool, 'turnKey': str, 'reach': 'Q
 Reach = make('Reach', {'revision': int},
              {'checkOutside': ((str,), None, lambda self, d: pref_calls.append(('outside', d))),
               'outsideChecking': ((str,), bool, lambda self, d: False)})
-Zone = make('Zone', {'info': str},
-            {'trackerFor': ((str,), 'QVariantMap', lambda self, d: {'on': True, 'holding': True, 'cpu': 9.7, 'here': True})})
+Zone = make('Zone', {'info': str}, {})
 prepared = []
 Prepare = make('Prepare', {'states': 'QVariantMap'},
                {'blockFor': ((str,), 'QVariantMap', lambda self, d: {'state': 'update', 'update': {'label': 'Uhiles 2.1.28'}} if UPDATE else {'state': 'ready'})})
@@ -261,7 +260,7 @@ inside('starlink', 'cameraIpv6Check').clicked.emit(); inside('static', 'cameraSt
 inside('cloud', 'cameraWgReconnect').clicked.emit()
 assert ('recheck', 'starlink') in pref_calls and ('outside', 'c1') in pref_calls and ('reconnect',) in pref_calls
 assert not [n for n in ('cameraLocalFind', 'cameraLanSearch') if dialog.findChildren(QObject, n)], 'no «find again» (D6)'
-assert item('cameraTracker').property('text') == 'Трекер цілі: увімкнено · веде ціль · процесор камери на трекер 10 %'
+assert not dialog.findChildren(QObject, 'cameraTracker'), 'no tracker line in ⚙ (owner 2026-12-16: «прибери це»)'
 assert visible('cameraDiagnostics') and item('cameraClockOffset').property('text') == 'відставав від ПК на 37 с · виправлено'
 shot = os.environ.get('UH_SHOT')
 if shot:

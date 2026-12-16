@@ -80,7 +80,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('devicesModel.streams.length', self.home)
         self.assertIn('enabled === true', self.home)
         self.assertIn('root.requestFlight(cameraCell.cameraId)', self.home)
-        self.assertIn('root.connectDevice(id)', self.home)
+        self.assertIn('connectDevice(deviceId)', self.home)  # «Політ» starts the flight directly, no window
 
     def test_devices_window_keeps_only_search_and_found_devices(self):
         # Owner, 2026-12-05 (option «А»): saved devices live only on the home screen (▶ / ⚙ on a card).
