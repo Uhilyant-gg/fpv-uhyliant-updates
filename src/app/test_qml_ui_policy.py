@@ -76,6 +76,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ConnectionSheet.qml",
                 "DevicesPopup.qml",
                 "StationSettingsPopup.qml",
+                "SettingCard.qml",
+                "SettingRow.qml",
                 "StreamCameras.qml",
                 "FlashPopup.qml",
                 "CameraAddPopup.qml",

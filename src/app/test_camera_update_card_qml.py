@@ -197,6 +197,9 @@ def single_shot(delay, callback):
         settle()
         for name in ('autoMaxKbps', 'autoMinKbps', 'autoMaxDelay', 'autoReaction_fast', 'autoFec_auto'):
             assert everything(name), name
+        for key, variable in (('recording', 'UH_SCREENSHOT_RECORDING'), ('broadcast', 'UH_SCREENSHOT_BROADCAST')):
+            open_settings(key, variable)
+            assert everything(key + 'Verdict'), key
         # «OSD»: the OSD settings themselves, with their warnings; «Розставити» opens the flight screen for it.
         open_settings('osd', 'UH_SCREENSHOT_OSD')
         assert everything('osdPreview') and everything('osdVerdict')
