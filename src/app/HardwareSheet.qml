@@ -23,6 +23,10 @@ SideSheet {
                 onOpenStarlink: starlinkPopup.open()
                 onOpenConnection: connectionPopup.open()
                 onOpenPresets: videoPresetsPopup.open()
+                onOpenBroadcast: {
+                    hardwarePopup.close();
+                    w.openStationSettings("broadcast");
+                }
                 onOpenRecording: {
                     hardwarePopup.close();
                     w.openStationSettings("recording");

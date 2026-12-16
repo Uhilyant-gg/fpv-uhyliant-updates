@@ -96,6 +96,12 @@ assert opened == ['openPresets', 'openCameraSettings', 'openController', 'openSt
 # The broadcast: its numbers, «Зупинити».
 assert find('hardwareBroadcast').property('value') == '18:04 · 2,5 Мбіт/с'
 find('hardwareBroadcast').toggled.emit(); app.processEvents()
+# The broadcast settings are one click from the unfolded row, and «Пульт» has its own row (owner 2026-12-16).
+_asked = []
+hw.openBroadcast.connect(lambda: _asked.append('broadcast'))
+hw.openController.connect(lambda: _asked.append('radio'))
+find('hardwareBroadcastSettings').clicked.emit(); find('hardwareRadioRow').activated.emit()
+assert _asked == ['broadcast', 'radio'], _asked
 assert find('hardwareBroadcastWhere').property('text') == 'RTMP · youtube.com/live2/…'
 assert find('hardwareBroadcastQuality').property('text') == '720p · 2,5 Мбіт/с'
 assert find('hardwareBroadcastDelay').property('text') == '—', 'viewers and their delay are not known to the station'

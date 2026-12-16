@@ -16,6 +16,7 @@ Item {
  signal openStarlink()
  signal openConnection()
  signal openRecording()  // «ПК» opens the recording settings
+ signal openBroadcast()  // «Трансляція»: its settings window
  signal openPresets()  // «Пресет» opens the video presets
  signal openCameraSettings()  // «⚙ Камера»: the camera's own window on the home screen
  property bool cameraSettingsWired: false  // the sheet says whether it can open the camera's ⚙; the button hides otherwise
@@ -193,6 +194,14 @@ Item {
   if (!parts.length) parts.push(dishD.side === "drone" ? "на дроні" : "біля ПК")
   return parts.join(" · ")
  }
+ // The radio on this PC, in a word: its own row in the list (owner 2026-12-16: «зник пункт пульт»).
+ readonly property string radioValue: {
+  if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
+  if (controllerRuntime.absent === true) return "не підключено"
+  if (controllerRuntime.health !== "ready") return controllerRuntime.summary || "немає даних"
+  var n = typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.channels ? controllerActions.channels.length : 0
+  return n > 0 ? "готовий · " + n + " каналів" : "готовий"
+ }
  readonly property bool bcActive: bcKnown && broadcastRuntime.active === true
  readonly property bool bcLive: bcKnown && broadcastRuntime.streaming === true
  readonly property string bcLevel: bcLive ? "ok" : (bcActive ? "warn" : "off")
@@ -204,7 +213,7 @@ Item {
  }
  readonly property var bcOptions: bcKnown ? (broadcastRuntime.options || ({})) : ({})
  readonly property var bcRows: [
-  {k: "Куди", v: bcKnown && broadcastRuntime.destinationSet ? [broadcastRuntime.protocol ? String(broadcastRuntime.protocol).toUpperCase() : "", broadcastRuntime.destinationMasked].filter(function(p) { return p }).join(" · ") : "адресу не задано", obj: "hardwareBroadcastWhere"},
+  {k: "Куди", v: bcKnown && broadcastRuntime.destinationSet ? [broadcastRuntime.protocol ? String(broadcastRuntime.protocol).toUpperCase() : "", broadcastRuntime.destinationMasked].filter(function(p) { return p }).join(" · ") : "адресу не задано", obj: "hardwareBroadcastWhere", action: bcKnown && !broadcastRuntime.destinationSet},
   {k: "Якість", v: bcKnown ? (bcOptions.size === "screen" ? "як екран" : (bcOptions.size || "720") + "p") + " · " + broadcastRuntime.bitrateText : "—", obj: "hardwareBroadcastQuality"},
   {k: "Затримка для глядачів", v: "—", obj: "hardwareBroadcastDelay", tip: "Станція не бачить, що відбувається в сервері трансляції."},
   {k: "Пропущено кадрів", v: "—", obj: "hardwareBroadcastSkipped"}]
@@ -432,6 +441,18 @@ Item {
      onActivated: root.openController()
     }
     ListRow {
+     objectName: "hardwareRadioRow"
+     icon: "device-gamepad-2"
+     name: "Пульт"
+     value: root.radioValue
+     dots: [root.levelOf(check.radio)]
+     opens: true
+     topLine: true
+     showChevron: root.expanded
+     hint: "Пульт на цьому ПК. Натисніть — стіки, перемикачі й керування дроном."
+     onActivated: root.openController()
+    }
+    ListRow {
      objectName: "hardwareStarlinkRow"
      icon: "satellite"
      name: "Starlink"
@@ -456,10 +477,11 @@ Item {
      showChevron: root.expanded
      onToggled: root.broadcastOpen = !root.broadcastOpen
      hint: "Пряма трансляція відео польоту. Скільки глядачів — станція не бачить."
-     KeyValueGrid { objectName: "hardwareBroadcastNumbers"; rowName: "hardwareBroadcastRow"; rows: root.broadcastOpen ? root.bcRows : [] }
+     KeyValueGrid { objectName: "hardwareBroadcastNumbers"; rowName: "hardwareBroadcastRow"; rows: root.broadcastOpen ? root.bcRows : []; onClicked: root.openBroadcast() }
      Flow {
       Layout.fillWidth: true
       spacing: 6
+      WindowButton { objectName: "hardwareBroadcastSettings"; text: "Налаштувати трансляцію ›"; onClicked: root.openBroadcast() }
       WindowButton { objectName: "hardwareBroadcastStop"; visible: root.bcActive; text: "Зупинити"; onClicked: broadcastRuntime.stop() }
      }
     }

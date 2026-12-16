@@ -2,13 +2,14 @@ import QtQuick
 import QtQuick.Layouts
 
 // Facts as «name ……… value» pairs, small (approved design 2026-12-15): the name grey at the left, the value at the right.
-// rows: [{k, v, tip, obj, level}] (level colours the value amber/red); `boxed` puts them on the grey background.
+// rows: [{k, v, tip, obj, level, action}] (level colours the value amber/red; action: the value is a link, clicked()); `boxed` puts them on the grey background.
 Rectangle {
     id: kv
     property var rows: []
     property bool boxed: false
     property int rowObjects: 0
     property string rowName: ""       // objectName of every row (tests count them)
+    signal clicked(var row)
     Theme { id: theme }
     Layout.fillWidth: true
     implicitHeight: grid.implicitHeight + (boxed ? 16 : 0)
@@ -39,12 +40,14 @@ Rectangle {
                 }
                 Text {
                     text: parent.text
-                    color: modelData.level === "warn" || modelData.level === "bad" ? theme.winTextOf(modelData.level) : (parent.label !== "" ? theme.winText : theme.winText2)
+                    color: modelData.action === true ? theme.winAccentText : modelData.level === "warn" || modelData.level === "bad" ? theme.winTextOf(modelData.level) : (parent.label !== "" ? theme.winText : theme.winText2)
                     font.family: theme.font; font.pixelSize: 11
                     horizontalAlignment: parent.label !== "" ? Text.AlignRight : Text.AlignLeft
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignTop
+                    HoverHandler { enabled: modelData.action === true; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { enabled: modelData.action === true; onTapped: kv.clicked(modelData) }
                 }
                 HoverHint { text: modelData.tip || ""; delay: 600 }
             }
