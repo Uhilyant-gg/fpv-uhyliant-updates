@@ -34,6 +34,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
                 "ReadOnlyNotice.qml",
+                "ResizeHandles.qml",
                 "DevicesPanel.qml",
                 "CameraAddDialog.qml",
                 "ExtraVideoWindow.qml",
@@ -212,7 +213,7 @@ def test_window_and_map_buttons_show_only_under_the_mouse():
     flight_map = (Path(__file__).parent / "FlightMap.qml").read_text(encoding="utf-8")
     # Owner (2026-12-02): on a map too the buttons, strip, corner and the map's own buttons hide.
     assert "visible: tools.running" in source
-    assert "visible: !root.fullscreen && tools.running" in source
+    assert "marks: tools.running || pressed" in source, "the resize corners too"
     assert "(tools.running || handleArea.pressed)" in source
     assert "FlightMap { controlsShown: tools.running" in source
     assert "visible: root.controlsShown || root.marksOpen" in flight_map
