@@ -45,13 +45,11 @@ Item {
  // «Втрачено» on the flight screen shows what was done on the archive card.
  function openArchive() { archiveDialog.open() }
  // A camera is "in the network" while any of its connections answers or is being checked.
- function cameraOnline(id) {
-  var st = connectionsRuntime.statuses[id] || {}
-  for (var k in st) if (st[k].state === "available" || st[k].state === "checking") return true
-  return false
- }
- readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraOnline(x.id) })
- readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return !root.cameraOnline(x.id) })
+ // "online" (it answers), "checking" (just started, not heard yet) or "offline" (ConnectionsRuntime.presence).
+ function cameraPresence(id) { return (connectionsRuntime.presence || {})[id] || "offline" }
+ // Not heard yet = not folded away: «Не в мережі» only for those that stayed silent.
+ readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) !== "offline" })
+ readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "offline" })
  // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
  readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion
                                          ? updater.availableVersion : updater.currentVersion
@@ -98,7 +96,7 @@ Item {
   return addKnown && deviceId !== "" && cameraAdd.updating && cameraAdd.deviceId === deviceId &&
    ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
  }
- function canFly(deviceId) { return !updater.updateRequired && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
+ function canFly(deviceId) { return !updater.updateRequired && cameraPresence(deviceId) === "online" && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
  // The kinds of connection in this camera's order («Авто» tries the first first; the ⚙ ↑↓ change it).
  function typesInOrder(deviceId) {
   var types = connectionsRuntime.types || []
@@ -108,7 +106,9 @@ Item {
  }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
-  if (prepareBlock(deviceId).state) return prepareBlock(deviceId).text
+  if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи пристрій увімкнений…"
+  if (cameraPresence(deviceId) === "offline") return "Пристрій не в мережі."
+  if (prepareBlock(deviceId).text) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
   if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
@@ -703,12 +703,14 @@ Item {
        required property var modelData
        readonly property string cameraId: modelData.id
        readonly property string selectedKind: connectionsRuntime.selected[cameraId] || ""
-       readonly property bool online: root.cameraOnline(cameraId)
+       readonly property string presence: root.cameraPresence(cameraId)
+       readonly property bool online: presence === "online"
+       readonly property bool checking: presence === "checking"
        readonly property string flyingBy: groupServer.flights[cameraId] || ""
        width: cameraScroll.cellWidth
        // A compact card of one fixed height (owner 2026-12-16 «картки займають багато місця») and an 8 px gap.
        height: 54 + 8
-       opacity: online ? 1 : 0.7
+       opacity: online || checking ? 1 : 0.7
        // Compact card in one line: dot, name, connection icons, settings and fly.
        Rectangle {
         objectName: "cameraCard"
@@ -726,7 +728,15 @@ Item {
          Rectangle {
           Layout.preferredWidth: 10; Layout.preferredHeight: 10; radius: 5
           color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
-          HoverHint { text: (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
+          objectName: "cameraDot"
+          SequentialAnimation on opacity {
+           running: cameraCell.checking
+           loops: Animation.Infinite
+           alwaysRunToEnd: true
+           NumberAnimation { to: 0.25; duration: 600 }
+           NumberAnimation { to: 1; duration: 600 }
+          }
+          HoverHint { text: cameraCell.checking ? "Перевіряю, чи пристрій увімкнений…" : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
          }
          ColumnLayout {
           spacing: 0
@@ -742,8 +752,9 @@ Item {
            Layout.preferredHeight: 18
            readonly property bool flying: cameraCell.flyingBy !== ""
            readonly property var block: root.prepareBlock(cameraCell.cameraId)
+           // A camera that does not answer says nothing about preparing (owner, 2.1.31).
            readonly property bool prepare: !flying && ((root.updatingNow(cameraCell.cameraId) && cameraAdd.phase === "failed")
-                                           || (!!block.state && block.state !== "update" && !root.updatingNow(cameraCell.cameraId)))
+                                           || (cameraCell.online && !!block.text && block.state !== "update" && !root.updatingNow(cameraCell.cameraId)))
            readonly property bool udp: !flying && !prepare && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
            readonly property bool noFc: cameraCell.online && !flying && !prepare && !udp && typeof fcLink !== "undefined" && fcLink !== null && !block.state && !(fcLink.text, fcLink.hasFcFor(cameraCell.cameraId))
@@ -831,7 +842,7 @@ Item {
            required property var modelData
            readonly property var status: (connectionsRuntime.statuses[cameraCell.cameraId] || {})[modelData.key] || ({})
            readonly property bool chosen: cameraCell.selectedKind === modelData.key
-           readonly property bool answers: status.state === "available"
+           readonly property bool answers: cameraCell.online && status.state === "available"
            objectName: "connection-" + modelData.key
            Layout.preferredWidth: 28; Layout.preferredHeight: 32
            Layout.minimumWidth: 28; Layout.maximumWidth: 28

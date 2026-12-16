@@ -86,6 +86,7 @@ def runtime(tmp_path, relay=None, sinks=None, clock=None):
         decoder_factory=fake_decoder,
         clock=clock or Clock(),
         run_async=False,
+        cleaner_factory=None,  # the fake decoder's bytes as they are
     )
     r._look()
     return r, sinks
@@ -463,4 +464,154 @@ def test_silence_costs_almost_nothing_and_the_tile_hides_and_comes_back_by_itsel
     assert hidden_at is not None and hidden_at - 2 <= ca.SILENCE_S + 1.5, "the tile hides after the silence"
     assert tile_at is not None and tile_at - 15 < 0.1, "the first real sound shows it again"
     assert r.state == "playing" and r.text == "звук грає"
+    r.shutdown()
+
+
+# --- the hiss taken out, an honest meter (2.1.31, owner: «звук є, але дуже фонить») ------------------------------
+
+
+def _pcm(x):
+    import numpy as np
+
+    return np.clip(np.rint(x), -32768, 32767).astype("<i2").tobytes()
+
+
+def _samples(pcm):
+    import numpy as np
+
+    return np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+
+
+def _rms_db(x):
+    import numpy as np
+
+    return 20 * np.log10(np.sqrt(np.mean(np.asarray(x) ** 2)) / 32768)
+
+
+def _hiss(seconds, db, seed=1):
+    """A steady hiss like E3822A's (broadband, most of it 200 Hz…2 kHz) at db dBFS RMS."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    n = int(seconds * ca.RATE)
+    white = rng.standard_normal(n + 64)
+    shaped = np.convolve(white, np.hanning(24), "same")[:n]  # gently low-passed, like the microphone's
+    return shaped / np.sqrt(np.mean(shaped**2)) * 32768 * 10 ** (db / 20)
+
+
+def _clean_all(x, piece=ca.FRAME_SAMPLES):
+    cleaner = ca.NoiseCleaner()
+    out = [cleaner.clean(_pcm(x[k : k + piece])) for k in range(0, len(x), piece)]
+    return _samples(b"".join(out))
+
+
+def test_the_cleaner_turns_a_steady_hiss_down_and_keeps_the_sound_above_it():
+    import numpy as np
+
+    hiss = _hiss(8, -19)
+    t = np.arange(len(hiss)) / ca.RATE
+    voice = sum(np.sin(2 * np.pi * 150 * h * t) / h for h in range(1, 15))
+    on = ((t % 1.0) < 0.3) & (t > 4)  # 300 ms of «voice» every second from 4 s on, 9 dB above the hiss
+    voice = voice / np.sqrt(np.mean(voice**2)) * 32768 * 10 ** (-10 / 20) * on
+    delay = ca.NoiseCleaner.HOP
+    out = _clean_all(hiss)
+    late = np.arange(len(out)) > 2 * ca.RATE
+    assert _rms_db(out[late]) < _rms_db(hiss) - 10, "the hiss is at least 10 dB quieter"
+    mixed = _clean_all(hiss + voice)[delay:]
+    on = on[: len(mixed)] & late[: len(mixed)]
+    assert abs(_rms_db(mixed[on]) - _rms_db((hiss + voice)[: len(mixed)][on])) < 3, "the voice stays"
+
+
+def test_the_cleaner_cuts_mains_hum_and_dc_and_keeps_length_and_a_10_ms_delay():
+    import numpy as np
+
+    t = np.arange(3 * ca.RATE) / ca.RATE
+    hum = 8000 * np.sin(2 * np.pi * 50 * t) + 2000  # 50 Hz hum on a DC offset
+    out = _clean_all(hum, piece=700)  # pieces of any size
+    assert len(out) == len(hum)
+    assert _rms_db(out[ca.RATE :]) < _rms_db(hum) - 20
+    tone = 8000 * np.sin(2 * np.pi * 1000 * t[: ca.RATE // 2])
+    click = np.zeros(ca.RATE // 2)
+    click[1000] = 20000
+    cleaner = ca.NoiseCleaner()
+    cleaner.clean(_pcm(tone))  # the floor learnt from a tone (nothing to learn from silence)
+    moved = _samples(cleaner.clean(_pcm(click)))
+    assert abs(int(np.argmax(np.abs(moved))) - (1000 + ca.NoiseCleaner.HOP)) <= 2
+
+
+def test_lost_pieces_stay_silent_and_teach_the_cleaner_nothing():
+    cleaner = ca.NoiseCleaner()
+    hiss = _hiss(2, -25)
+    cleaner.clean(_pcm(hiss))
+    learnt = cleaner._noise.copy()
+    tail = _samples(cleaner.clean(bytes(ca.FRAME_BYTES * 2)))  # the hiss still in the window comes out
+    learnt = cleaner._noise.copy()
+    silence = _samples(cleaner.clean(bytes(ca.FRAME_BYTES * 20)))
+    assert tail.any() and not silence.any()
+    assert (cleaner._noise == learnt).all()
+
+
+def test_the_meter_shows_how_loud_not_the_loudest_sample_and_clipping_is_said(tmp_path):
+    """2.1.31 on the owner's drone: the meter stood full green with nothing to hear (the loudest sample of a steady
+    hiss is −10 dBFS). Now it is the RMS of what is heard, and a clipped input is shown."""
+    import struct
+
+    hiss = struct.pack("<4h", 3000, -3000, 3000, -3000) * (ca.FRAME_BYTES // 8)  # −20.8 dBFS, its peak −20.8 too
+    spiky = (struct.pack("<h", 30000) + bytes(2 * 99)) * (ca.FRAME_SAMPLES // 100)  # a peak of −0.8 dBFS, RMS −21
+    clipped = struct.pack("<4h", 32767, -32768, 32767, -32768) * (ca.FRAME_BYTES // 8)
+    pieces = {b"h": hiss, b"s": spiky, b"c": clipped}
+    clock, relay = Clock(), Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=Sink,
+        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        clock=clock,
+        run_async=False,
+        cleaner_factory=None,
+    )
+    r._look()
+    seq = 0
+
+    def send(byte):
+        nonlocal seq
+        relay.on_audio(rtp(seq, byte), clock.t)
+        seq += 1
+        clock.t += 0.2  # every piece moves the meter
+
+    send(b"h")
+    send(b"s")
+    assert -22 < r.level < -19, "the RMS, not the one loud sample"
+    assert not r.clipping
+    send(b"c")
+    assert r.clipping and r.level > -1
+    send(b"h")
+    clock.t += ca.CLIP_SHOW_S
+    r.tick()
+    assert not r.clipping, "said for a moment after the last clipped piece"
+    r.shutdown()
+
+
+def test_what_is_played_recorded_and_broadcast_is_the_cleaned_sound(tmp_path):
+    hiss = _pcm(_hiss(0.02 * 200, -19))
+    pieces = [hiss[k : k + ca.FRAME_BYTES] for k in range(0, len(hiss), ca.FRAME_BYTES)]
+    relay = Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=Sink,
+        decoder_factory=lambda: (lambda payload: pieces[payload[0]]),
+        clock=Clock(),
+        run_async=False,
+    )
+    r._look()
+    handed = []
+    r.pcm.connect(lambda pcm, at: handed.append(pcm))
+    for seq in range(200):
+        relay.on_audio(rtp(seq, bytes([seq])), 1.0 + seq * 0.02)
+    assert len(handed) == 200 and all(len(p) == ca.FRAME_BYTES for p in handed)
+    assert _rms_db(_samples(b"".join(handed[100:]))) < -29, "the hiss is taken out before the recording too"
+    assert r.available, "the camera's own sound (not the cleaned one) proves the microphone"
     r.shutdown()

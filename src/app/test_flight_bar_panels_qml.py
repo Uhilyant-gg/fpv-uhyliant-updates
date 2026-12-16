@@ -45,7 +45,7 @@ Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'fre
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str, 'absent': bool})
 Audio = make('Audio', {'state': str, 'text': str, 'available': bool, 'playing': bool, 'muted': bool, 'volume': int,
-                       'level': float}, {'toggleMute': ((), None, lambda self: None)})
+                       'level': float, 'clipping': bool}, {'toggleMute': ((), None, lambda self: None)})
 watching = []
 Actions = make('Actions', {'via': str, 'channels': 'QVariantList', 'actions': 'QVariantList'},
                {'setWatching': ((bool,), None, lambda self, v: watching.append(v))})
@@ -102,7 +102,7 @@ engine = QQmlEngine()
 ctx = engine.rootContext()
 props = dict(
     cameraAudio=Audio(state='playing', text='звук грає', available=True, playing=True, muted=False, volume=80,
-                      level=-12.0),
+                      level=-12.0, clipping=False),
     devicesModel=Devices(activeId='c1', activeName='Квадрик'),
     connectionsRuntime=Connections(selected={'c1': 'local'}, statuses=statuses,
                                    cameraFacts={'c1': {'summary': 'OpenIPC fpv', 'firmware': 'OpenIPC', 'variant': 'fpv', 'version': '2.6.11.25', 'starlinkFromCamera': True, 'video': {'codec': 'h265', 'size': '1920x1080', 'fps': 60, 'bitrateKbps': 4096, 'gopS': 1}}},
