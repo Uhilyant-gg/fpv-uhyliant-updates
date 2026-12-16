@@ -11,6 +11,7 @@ ColumnLayout {
     property string name: ""
     property string value: ""
     property var dots: []             // status dots after the value: ["ok"], ["off", "ok", "off"] (a switch's positions)
+    property bool wrap: false         // a long name goes onto the next line instead of being cut
     property bool opens: false        // › : opens another window
     property bool expanded: false
     property bool topLine: true
@@ -38,7 +39,7 @@ ColumnLayout {
             spacing: 7
             Rectangle { visible: row.leadLevel !== ""; width: 8; height: 8; radius: 4; color: theme.winFill(row.leadLevel) }
             Icon { visible: row.icon !== ""; name: row.icon; size: 15; color: theme.winText2 }
-            Text { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 40 }
+            Text { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: row.wrap ? Text.ElideNone : Text.ElideRight; wrapMode: row.wrap ? Text.Wrap : Text.NoWrap; Layout.fillWidth: true; Layout.minimumWidth: 40 }
             Text {
                 objectName: row.valueName
                 visible: text !== ""

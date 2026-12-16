@@ -1017,34 +1017,45 @@ Item {
 
  ArchiveDialog { id: archiveDialog }
 
- // Shown by «▶ Політ» only when the station sees something not ready (owner 2026-12-15).
+ // Shown by «▶ Політ» only when the station sees something not ready (owner 2026-12-15), in the approved window
+ // design (docs/design/windows-concept). The width comes from the text (unwrapped, so no binding loop) within
+ // 340…440 and never wider than the screen.
  Dialog {
   id: preflightGate
   objectName: "preflightGate"
   modal: true
   anchors.centerIn: Overlay.overlay
-  title: "Перед польотом"
   closePolicy: Popup.NoAutoClose
   property string deviceId: ""
   property var gaps: []
-  ColumnLayout {
-   spacing: 12
-   width: 380
-   Text { text: "Станція бачить, що не все готове:"; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Repeater {
-    model: preflightGate.gaps
-    delegate: Text { required property string modelData; objectName: "preflightGap"; text: "•  " + modelData; color: theme.warn; font.pixelSize: 14; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  padding: 12
+  width: Math.min(Math.max(340, Math.min(440, preflightBody.implicitWidth + 2 * padding)), Overlay.overlay ? Overlay.overlay.width - 24 : 440)
+  background: Rectangle { color: theme.winBg; border.color: theme.winBorderStrong; border.width: 1; radius: 12 }
+  contentItem: ColumnLayout {
+   id: preflightBody
+   spacing: 8
+   WindowHeader { icon: "alert-triangle"; title: "Перед польотом"; closeName: "preflightClose"; onCloseRequested: preflightGate.close() }
+   VerdictCard { level: "warn"; title: "Станція бачить, що не все готове" }
+   ColumnLayout {
+    Layout.fillWidth: true
+    spacing: 0
+    Repeater {
+     model: preflightGate.gaps
+     delegate: ListRow { required property string modelData; required property int index; objectName: "preflightGap"; leadLevel: "warn"; name: modelData; wrap: true; topLine: index > 0 }
+    }
    }
    RowLayout {
     Layout.fillWidth: true
+    Layout.topMargin: 4
     spacing: 8
     Item { Layout.fillWidth: true }
-    Button { objectName: "preflightCancel"; text: "Скасувати"; onClicked: preflightGate.close() }
-    Button {
+    WindowButton { objectName: "preflightCancel"; text: "Скасувати"; implicitHeight: 32; Layout.minimumWidth: 96; onClicked: preflightGate.close() }
+    WindowButton {
      objectName: "preflightGo"
      text: "Летіти"
-     font.bold: true
-     highlighted: true
+     warning: true
+     implicitHeight: 32
+     Layout.minimumWidth: 96
      onClicked: { var id = preflightGate.deviceId; preflightGate.close(); root.connectDevice(id) }
     }
    }
