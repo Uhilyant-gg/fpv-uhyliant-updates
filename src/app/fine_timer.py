@@ -66,3 +66,23 @@ def sleep_until(
         if left <= 0:
             return False
         sleep(min(left, SLICE_S))
+
+
+THREAD_PRIORITY_HIGHEST = 2  # Windows: above every normal thread of the PC (the video's decoder, the screen), below
+#                             TIME_CRITICAL, which could starve the station's own threads on a busy PC
+
+
+def raise_this_thread(platform: str | None = None, kernel32=None) -> bool:
+    """The calling thread above the PC's normal ones (owner 2026-12-16: «телеметрія має мати максимальний пріоритет і
+    відвалюватись остання»): the control frames' thread is never held back by the video's decoder or the screen on a
+    busy PC. Windows only (elsewhere a raise needs root); True when it took."""
+    if (platform or sys.platform) != "win32":
+        return False
+    try:
+        if kernel32 is None:
+            import ctypes
+
+            kernel32 = ctypes.WinDLL("kernel32")
+        return bool(kernel32.SetThreadPriority(kernel32.GetCurrentThread(), THREAD_PRIORITY_HIGHEST))
+    except (OSError, AttributeError):
+        return False

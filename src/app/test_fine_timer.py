@@ -90,3 +90,19 @@ def test_control_frames_go_every_20_ms_and_their_copy_5_ms_later(monkeypatch):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' timer tick")
 def test_windows_timer_is_on_in_the_station():
     assert fine_timer.enable()
+
+
+def test_the_control_thread_is_raised_on_windows_only():
+    calls = []
+
+    class Kernel:
+        def GetCurrentThread(self):  # noqa: N802 - Windows' name
+            return "this"
+
+        def SetThreadPriority(self, thread, level):  # noqa: N802
+            calls.append((thread, level))
+            return 1
+
+    assert fine_timer.raise_this_thread("win32", Kernel())
+    assert calls == [("this", fine_timer.THREAD_PRIORITY_HIGHEST)]
+    assert not fine_timer.raise_this_thread("linux", Kernel()) and len(calls) == 1

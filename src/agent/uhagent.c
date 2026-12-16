@@ -70,9 +70,21 @@
  *   zone=127.0.0.1:5771       (Uhiles' uh_zone fast path for type 6; default: the encoder's host, port 5771; empty
  *                              = none)
  *   watch=0|1                 (1: watch the outgoing video even without spares, to count its bitrate)
+ *   prio=1                    (0: no priority for the telemetry and the controls: tools/virtual_camera/net_priority.py's
+ *                              «before» only)
  *   presets=/etc/uhpresets.conf  (where the station's video presets are kept on the camera; with encoder= only)
  *   fec_test=<udp port>  fec_to=<ipv4>:<port>   (tests only: the video comes to this port instead of being
  *                                                 watched, the spares go to fec_to over plain UDP)
+ *
+ * Telemetry and control first (owner, 2026-12-16, «телеметрія має мати максимальний пріоритет і відвалюватись
+ * остання»): the agent's socket (the channels in, the flight controller's data and the status out) is marked EF
+ * (DSCP 46) on the wire and gets the kernel's «interactive» priority, so on the camera's own network queue (pfifo_fast:
+ * three bands) it always leaves ahead of the main video (band 1) and the second stream (band 2, Waybeam's uh_thermal).
+ * The agent's main thread (this socket, the flight controller's port) runs at nice AGENT_NICE, above Waybeam and the
+ * USB grabber on a camera at 90 %+ CPU; its helpers (the encoder's HTTP, «Авто», the tracker) stay at 0. The spares
+ * (FEC) are read in small bursts so a key frame never holds the channels back. Inside WireGuard the kernel drops
+ * the marks (the tunnel's packets are one flow): there «Авто» keeps the video under what the link carries, and as
+ * its very last step pauses the main video for AU_PAUSE_MS (see AU_PAUSE_AFTER) so the telemetry gets through.
  *
  * Build: zig cc -target arm-linux-musleabihf -Os -static (tools/build_agent.py). Tests run it natively.
  */
@@ -96,6 +108,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -116,6 +129,9 @@
 #define TICK_MS 20
 #define IDLE_TICK_MS 50 /* the loop's clock with no controls and no spares (only the video counted) */
 #define FC_CHUNK 1200   /* bytes of the flight controller's data in one packet */
+#define PRIO_DSCP 0xB8  /* the TOS byte: DSCP 46 «EF» (expedited forwarding) on the wire */
+#define PRIO_SKB 6      /* TC_PRIO_INTERACTIVE: pfifo_fast band 0, ahead of the video's band 1 */
+#define AGENT_NICE -10  /* the main thread (telemetry and control) above Waybeam's 0 */
 #define FC_FLUSH_MS 10  /* the bytes read go out at least this often (fewer, bigger packets) */
 #define FC_IDLE_MS 3000 /* no status request asking for the data this long: the port is let go */
 #define FC_ASK_MAX 8    /* MSP questions in one request */
@@ -238,6 +254,7 @@ static uint32_t heat_rises = 0;  /* how many times a level went up, ever (the st
 static int fec_pct = 0, fec_test_port = 0;
 static char enc_host[64] = "";
 static int enc_port = 80, watch_always = 0;
+static int prio_on = 1;  /* prio=0: as before 2026-12-16 (the priority bench's «before» only) */
 /* «Зона» (type 6, owner 2026-12-10): the station's target every video frame, passed at once to Uhiles' uh_zone on
  * UDP (the same query text its HTTP API takes, one per datagram). Its own sequence (never the controls' one: a target
  * that overtakes a control frame on the way must not make that frame «old»); an older or repeated one is dropped. */
@@ -284,6 +301,15 @@ static int64_t now_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* The agent's own socket: ahead of the video on the camera's queue, EF on the wire (see «Telemetry and control first»).
+ * SO_PRIORITY after IP_TOS, which sets the priority from the TOS byte. A refused option changes nothing else. */
+static void prio_socket(int s) {
+    int tos = PRIO_DSCP, prio = PRIO_SKB;
+    setsockopt(s, IPPROTO_IP, IP_TOS, &tos, sizeof tos);
+    setsockopt(s, IPPROTO_IPV6, IPV6_TCLASS, &tos, sizeof tos);
+    setsockopt(s, SOL_SOCKET, SO_PRIORITY, &prio, sizeof prio);
 }
 
 static int64_t now_us(void) {
@@ -348,6 +374,7 @@ static void load_config(const char *path) {
         }
         else if (!strcmp(line, "fec")) fec_pct = atoi(v);
         else if (!strcmp(line, "watch")) watch_always = atoi(v) == 1;
+        else if (!strcmp(line, "prio")) prio_on = atoi(v) != 0;
         else if (!strcmp(line, "ircut")) {
             int a = -1, b = -1;
             if (sscanf(v, "%d,%d", &a, &b) == 2 && a >= 0 && a < 512 && b >= 0 && b < 512 && a != b) {
@@ -1490,9 +1517,11 @@ static void watch_drain(void) {
     }
 }
 
+/* At most FEC_BURST packets a wake: the loop turns back to the channels and the flight controller's data at once. */
+#define FEC_BURST 16
 static void fec_read(int64_t now) {
     uint8_t b[2048];
-    for (int burst = 0; burst < 64; burst++) {
+    for (int burst = 0; burst < FEC_BURST; burst++) {
         if (fec_test_port) {
             int n = (int)recv(fec_sock, b, sizeof b, MSG_DONTWAIT);
             if (n <= 0) return;
@@ -1835,8 +1864,18 @@ static int au_clean_run = 0, au_episode_short = 0;
 #define AU_QUIET_WAIT 3
 #define AU_QUIET_STEP 2
 static int au_quiet = 0, au_figs_seen = 0;
+/* The very last step (owner 2026-12-16: the second stream first, then the main video's bitrate and frames, then the
+ * main video pauses; the telemetry and the controls go last). At the lowest limits, AU_PAUSE_AFTER steps in a row that
+ * found nothing left to lower, on losses or ping (uneven arrival alone is no reason), pause the main video for
+ * AU_PAUSE_MS (Waybeam's live outgoing.enabled): what the link still carries is the telemetry and the controls. Then
+ * the video comes back by itself, its figures are skipped AU_PAUSE_SKIP_MS (the station saw the pause, not the link),
+ * and another pause needs AU_PAUSE_AFTER more such steps: never a picture gone for long. */
+#define AU_PAUSE_AFTER 3
+#define AU_PAUSE_MS 2000
+#define AU_PAUSE_SKIP_MS 2000
+static int au_lowest_run = 0, au_pause_req = 0;
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES,
-       AR_SECOND_DOWN, AR_SECOND_UP };
+       AR_SECOND_DOWN, AR_SECOND_UP, AR_PAUSE };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
     char buf[VP_TABLE_MAX + 1], *save = NULL;
@@ -2276,6 +2315,7 @@ static void au_second(int w, int h) {
         au_clean_run = 0;
     } else {
         au_bad = 0;
+        au_lowest_run = 0;
         if (good) au_clean_run++;
     }
     au_good = good ? au_good + 1 : 0;
@@ -2296,8 +2336,17 @@ static void au_second(int w, int h) {
         if (usb_th_on && th_level > 0) {
             th_level--;  /* owner decision A: the second stream gives way first, the main video stays */
             au_reason = AR_SECOND_DOWN;
+        } else if (au_step_down(w, h)) {
+            au_reason = AR_DOWN;
+            au_lowest_run = 0;
         } else {
-            au_reason = au_step_down(w, h) ? AR_DOWN : AR_LOWEST;
+            au_lowest_run = why & 3 ? au_lowest_run + 1 : 0;  /* losses or ping, in a row */
+            au_reason = AR_LOWEST;
+            if (au_lowest_run >= AU_PAUSE_AFTER) {
+                au_lowest_run = 0;
+                au_pause_req = 1;  /* the presets thread pauses the main video (see AU_PAUSE_AFTER) */
+                au_reason = AR_PAUSE;
+            }
         }
     } else if (usb_th_on && th_level < TH_LEVEL_TOP && good && au_clean_run >= AU_CLEAN_BEFORE &&
                (au_kbps >= au_good_k || au_kbps >= high || au_clean_run >= 3 * AU_CLEAN_BEFORE) &&
@@ -2381,9 +2430,33 @@ static void usb_own_tick(int64_t now, int presets) {
     }
 }
 
+/* The main video paused by «Авто» (see AU_PAUSE_AFTER). The mark outlives an agent that stops while the video is
+ * paused: the next agent finds it and gives the video back at once (a reboot starts Waybeam with it on anyway). */
+static const char *vp_pause_mark = "/tmp/uhvideo.paused";
+static int vp_paused = 0;
+
+static void vp_pause_set(int on) {
+    if (on) {
+        int fd = open(vp_pause_mark, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) close(fd);
+    }
+    if (enc_set("outgoing.enabled", on ? "false" : "true")) {
+        vp_paused = on;
+        fprintf(stderr, "uhagent: main video %s (the telemetry and the controls first)\n", on ? "paused" : "back");
+        if (!on) {  /* a full picture at once: the station's decoder never waits for the intra refresh's wave */
+            static char buf[256];
+            char *body;
+            http_get(enc_host, enc_port, "/request/idr", buf, sizeof buf, 2000, &body);
+        }
+    }
+    if (!vp_paused) unlink(vp_pause_mark);  /* back on (or never paused): no mark left */
+}
+
 static void *vp_loop(void *unused) {
     (void)unused;
     au_good_load();
+    vp_paused = access(vp_pause_mark, F_OK) == 0;  /* left paused by an agent that stopped: given back below */
+    int64_t pause_until = 0, skip_until = 0;
     int64_t next_second = 0;
     uint32_t seen = 0;
     int was_sel = 0;
@@ -2404,6 +2477,8 @@ static void *vp_loop(void *unused) {
         if (vp_heard_ms < 0 || sel == 0 || !enc_host[0]) {
             pthread_mutex_unlock(&vp_lock);
             usb_own_tick(now, 0);
+            pause_until = 0;
+            if (vp_paused && enc_host[0]) vp_pause_set(0);
             continue;
         }
         pthread_mutex_unlock(&vp_lock);
@@ -2439,7 +2514,10 @@ static void *vp_loop(void *unused) {
                 au_fast = 1;
                 au_target = au_good_k;
             }
-            if (!out && second) {
+            if (out) pause_until = 0;  /* no station: whatever gets through is the main video */
+            if (!out && second && now < skip_until) {
+                seen = rep_count;  /* paused or just back: the station's figures tell the pause, not the link */
+            } else if (!out && second) {
                 if (rep_valid && rep_count != seen) {
                     seen = rep_count;
                     au_figs_seen = 1;
@@ -2447,10 +2525,16 @@ static void *vp_loop(void *unused) {
                 } else if (au_figs_seen) {
                     au_quiet_second(AR_NO_FIGURES, ap_w, ap_h);  /* the figures stopped: see AU_QUIET_WAIT */
                 }
+                if (au_pause_req) {
+                    au_pause_req = 0;
+                    pause_until = now + AU_PAUSE_MS;
+                    skip_until = pause_until + AU_PAUSE_SKIP_MS;
+                }
             }
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
         } else {
             au_on = 0;
+            pause_until = 0;  /* a preset by hand: never paused */
             th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, paused only without the station */
             vpreset p = vp_slots[sel];
             if (p.ok) {
@@ -2468,6 +2552,7 @@ static void *vp_loop(void *unused) {
         was_sel = sel;
         vp_out = out;
         pthread_mutex_unlock(&vp_lock);
+        if ((now < pause_until) != vp_paused) vp_pause_set(now < pause_until);  /* a refusal: again in 100 ms */
         if (second) fps_watch();
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
         if (second) share_pct = vp_share();
@@ -3702,6 +3787,7 @@ int main(int argc, char **argv) {
         addr4.sin_addr.s_addr = htonl(INADDR_ANY);
         if (sock < 0 || bind(sock, (struct sockaddr *)&addr4, sizeof addr4) < 0) { perror("uhagent: udp"); return 3; }
     }
+    if (prio_on) prio_socket(sock);
     if (enc_host[0]) {
         pthread_t follow;
         pthread_create(&follow, NULL, follow_loop, NULL);
@@ -3711,6 +3797,9 @@ int main(int argc, char **argv) {
     int64_t next = now_ms(), keys_next = 0;
     slots[0].heard_ms = next;  /* the pilot's silence counts from the agent's start */
     mkdir(keys_dir, 0700);
+    /* Only this thread (Linux: a thread's own nice); the helper threads above were started at 0 and stay there. Not
+     * root (tests): refused, nothing else changes. */
+    if (prio_on) setpriority(PRIO_PROCESS, 0, AGENT_NICE);
     for (;;) {
         /* Slept to the microsecond: a wait cut to whole milliseconds woke the loop several times a tick for nothing. */
         int64_t due = next;
@@ -3733,11 +3822,15 @@ int main(int argc, char **argv) {
         }
         if (select(top + 1, &rd, NULL, NULL, &tv) > 0) {
             if (FD_ISSET(sock, &rd)) {
-                uint8_t b[9 + 2 * 255 + MAC_LEN];
-                struct sockaddr_storage from;
-                socklen_t fl = sizeof from;
-                int n = (int)recvfrom(sock, b, sizeof b, 0, (struct sockaddr *)&from, &fl);
-                if (n > 0) handle(sock, b, n, &from, fl);
+                /* Every frame waiting (channels, status requests) before the video's spares. */
+                for (int k = 0; k < 8; k++) {
+                    uint8_t b[9 + 2 * 255 + MAC_LEN];
+                    struct sockaddr_storage from;
+                    socklen_t fl = sizeof from;
+                    int n = (int)recvfrom(sock, b, sizeof b, k ? MSG_DONTWAIT : 0, (struct sockaddr *)&from, &fl);
+                    if (n <= 0) break;
+                    handle(sock, b, n, &from, fl);
+                }
             }
             if (fec_sock >= 0 && fec_pct > 0 && FD_ISSET(fec_sock, &rd)) fec_read(now_ms());
             if (zone_sock >= 0 && FD_ISSET(zone_sock, &rd)) trk_pass(sock);

@@ -102,3 +102,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   bridge writes). A FC found later → agent restarted with the port, only when disarmed. «Обладнання» FC line ends
   «· через агента камери». WSL bench at 11.5 KB/s: SSH (dropbear+cat) 2.6 % vs agent +0.9 % of one x86 core. Test
   day: CPU on the SSC30KQ with Betaflight's OSD stream, OSD smoothness, MSP polls answered.
+
+- TELEMETRY AND CONTROL FIRST (owner 2026-12-16, «телеметрія має мати максимальний пріоритет і відвалюватись остання»;
+  NOT released): agent socket DSCP EF + SO_PRIORITY 6 (pfifo_fast band 0 on the camera's eth0; main video band 1,
+  camera 2 band 2 via fw uh_thermal SO_PRIORITY 1/CS1), agent main thread nice −10 (helpers 0), control socket drained
+  before the FEC spares (burst 16). «Авто» last step: at the lowest limits 3 steps in a row on losses/ping → main video
+  paused 2 s (Waybeam live outgoing.enabled, mark /tmp/uhvideo.paused, IDR on return, reason 12). Station: control
+  thread THREAD_PRIORITY_HIGHEST, agent socket EF (Windows drops IP_TOS without a QoS policy; station→camera is only
+  RC/status). Limits: no `tc` on the camera; inside WireGuard the kernel zeroes DSCP/priority (wg0 noqueue, one flow):
+  there only «Авто» + the pause protect telemetry; the Starlink dish's own queue ignores our marks. Bench
+  tools/virtual_camera/net_priority.py (CI): 4 Mbit/s link, 8 Mbit/s video — before: telemetry p50 1648 / p95 2240 ms,
+  62 % arrived; control p95 2286 ms, 57 %; after: telemetry p95 1 ms, 100 %; control p95 19 ms (agent tick), 94 %.
+  E3822A (LAN, CPU ~85 %, 84–85 °C, status RTT, no FC): before p50 1.5 / p95 5.7 / max 11 ms, after 1.5 / 5.6 / 11 ms
+  (no CPU starvation at normal load; no stress test: chip at the 85 °C limit). NOT verified: pause on the real camera
+  in flight, a saturated Starlink uplink.
