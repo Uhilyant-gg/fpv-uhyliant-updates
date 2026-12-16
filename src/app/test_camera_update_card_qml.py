@@ -210,27 +210,22 @@ def single_shot(delay, callback):
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', (fly.property('mode'), fly.property('text'))
         assert fly.property('enabled'), 'flight is possible again'
-        # Owner 2026-12-16: the drone dish updates / asks for a reboot: «▶» greyed with the reason (synthetic state).
+        # Owner 2026-12-16 («активний!!!»): a Starlink update or a pending reboot never touches «▶» on the card — the
+        # flight screen opens as usual; only arming is blocked there (arm_block), the text is in the flight messages.
         dish = context.contextProperty('starlinkDish')
-        dish._safety = dict(dish._gate.observe(True, {'stateText': 'на зв’язку', 'softwareUpdateState': 3, 'softwareUpdateProgress': 42}))
-        dish._safety_device = 'c1'
-        dish.changed.emit()
-        app.processEvents()
-        fly = one(window, 'cameraFly')
-        assert fly.property('greyed'), 'grey while the dish updates'
-        assert fly.property('starlinkBan').startswith('Starlink оновлюється: 42 % · арм заборонено'), fly.property('starlinkBan')
-        dish._safety = dict(dish._gate.observe(True, {'stateText': 'на зв’язку', 'updateRequiresReboot': True}))
-        dish.changed.emit()
-        app.processEvents()
-        assert fly.property('starlinkBan').startswith('Starlink: потрібен перезапуск · арм заборонено'), fly.property('starlinkBan')
-        dish._safety_device = 'other'
-        dish.changed.emit()
-        app.processEvents()
-        assert not fly.property('greyed'), 'another camera’s dish does not grey this card'
+        for state in ({'stateText': 'на зв’язку', 'softwareUpdateState': 3, 'softwareUpdateProgress': 42},
+                      {'stateText': 'на зв’язку', 'updateRequiresReboot': True}):
+            dish._safety = dict(dish._gate.observe(True, state))
+            dish._safety_device = 'c1'
+            dish.changed.emit()
+            app.processEvents()
+            fly = one(window, 'cameraFly')
+            assert dish.safety['blocked'] and 'арм заборонено' in dish.safety['message']
+            assert fly.property('enabled') and fly.property('live'), 'the card’s «▶» stays active'
+            assert fly.property('text') == '▶  Політ'
         dish._safety = {'blocked': False}; dish._safety_device = ''
         dish.changed.emit()
         app.processEvents()
-        assert not fly.property('greyed')
         shot = os.environ.get('UH_SCREENSHOT_FLY')
         if shot:
             window.resize(780, 420)

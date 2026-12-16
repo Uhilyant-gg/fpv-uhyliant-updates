@@ -295,7 +295,7 @@ class StarlinkRuntime(QObject):
         armed = self._armed()
         out['armed'] = armed
         out['message'] = safety_message(out, armed)
-        out['deviceId'] = self._safety_device  # whose dish (the home card shows the ban on that camera only)
+        out['deviceId'] = self._safety_device  # whose dish
         out['live'] = bool(self._active)  # False: the last state seen on the flight screen (the dish is not read now)
         return out
 
