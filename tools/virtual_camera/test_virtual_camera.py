@@ -719,14 +719,15 @@ def test_zone_stand_in_keeps_settings_stays_put_flush_and_yields_to_the_usb_pict
     assert (old["size"], old["zoom"], old["place"]) == (20, 60, "bl")
 
 
-def test_zone_stand_in_takes_the_captures_roi_place(tmp_path):
-    """Uhiles 2.1.29+ (owner 2026-12-16): ``pt=1&x&y`` = the encoder's ROI on that place with the window off;
-    ``pt=0`` / ``off=1`` = none."""
+def test_zone_stand_in_takes_the_captures_place_without_an_roi(tmp_path):
+    """Uhiles 2.1.29+ (owner 2026-12-16): ``pt=1&x&y`` = the capture's place with the window off; ``pt=0`` / ``off=1`` =
+    none. Uhiles 2.1.31+: no encoder ROI there (it made the frame grainy and froze the rest, E3822A 2026-12-16)."""
     from virtual_camera import waybeam
 
     zone = waybeam.Zone(tmp_path / "uhzone.conf")
     code, st = zone.apply("pt=1&x=3000&y=7000")
-    assert code == 200 and st["pt"] == [3000, 7000] and st["roiOn"] is True and st["enabled"] is False
+    assert code == 200 and st["pt"] == [3000, 7000] and st["roiOn"] is False and st["enabled"] is False
+    assert st["roi"] == 0
     assert zone.target is None and zone.targets == 0, "a place is no window target"
     assert zone.apply("off=1")[1]["pt"] is None
     zone.apply("pt=1&x=100&y=200")
