@@ -7,7 +7,12 @@ CenterPopup {
     readonly property alias content: stationSettingsContent
     maxWidth: 1240
     maxHeight: 900
-    onClosed: stationSettingsContent.active = false
+    // «Відеопотоки» opened from camera 2's menu: its card is marked (0 = none).
+    property int streamsFocus: 0
+    onClosed: {
+        stationSettingsContent.active = false;
+        streamsFocus = 0;
+    }
     contentItem: Loader {
         id: stationSettingsContent
         objectName: "stationSettingsContent"
@@ -90,7 +95,9 @@ CenterPopup {
                 }
                 Component {
                     id: streamsPage
-                    VideoPresetsPanel {}
+                    VideoPresetsPanel {
+                        focusStream: stationSettingsPopup.streamsFocus
+                    }
                 }
                 Component {
                     id: recordingSettingsPage

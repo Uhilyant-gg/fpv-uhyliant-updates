@@ -300,7 +300,13 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items] == ['2', '7'] and [i['key'] for i in items if i['active']] == ['7'], items
 assert 'поступається першою' in child(bar, 'flightBarPresetAuto').property('text')
-assert not child(bar, 'flightBarPresetSettings').property('visible'), 'the main camera\'s settings only on its own menu'
+# Owner (2026-12-17): camera 2's menu has its own «Налаштування» — its card in «Відеопотоки», not camera 1's window.
+assert menu.property('hasSettings'), 'camera 2 has its settings too'
+assert child(bar, 'flightBarPresetTitle').property('text') == 'Камера 2 · USB'
+_opened2 = []
+bar.openPresets.connect(lambda stream, name: _opened2.append(stream))
+QMetaObject.invokeMethod(child(bar, 'flightBarPresetSettings'), 'triggered')
+assert _opened2 == [2], _opened2
 QMetaObject.invokeMethod(child(bar, 'flightBarPresetAuto'), 'triggered')
 assert second_chosen == ['1'] and chosen == [], 'camera 2\'s menu never chooses the main camera\'s preset'
 menu.setProperty('channel', 0)
@@ -326,7 +332,19 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
-assert child(bar, 'flightBarPresetAuto').property('text') == '     1 · Авто  —  0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'the key that picks it: 1, with its limits'
+_auto = child(bar, 'flightBarPresetAuto')
+assert _auto.property('text') == 'Авто: 0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'with its limits, no long dashes'
+assert _auto.property('key') == '1' and not _auto.property('chosen'), 'the key that picks it: 1'
+assert child(bar, 'flightBarPreset6').property('chosen') and child(bar, 'flightBarPreset6').property('title') == 'Середній'
+assert child(bar, 'flightBarPresetTitle').property('text') == 'Камера 1'
+assert menu.property('hasSettings'), 'camera 1: its settings at the bottom'
+menu.setProperty('channel', -1)
+assert not menu.property('hasSettings'), 'a stream the station cannot change: no settings'
+menu.setProperty('channel', 0)
+opened = []
+bar.openPresets.connect(lambda stream, name: opened.append(stream))
+QMetaObject.invokeMethod(child(bar, 'flightBarPresetSettings'), 'triggered')
+assert opened == [1], opened
 assert 'кодек H.265' in codec_hint()
 assert 'жовте камера тримає інакше' in child(bar, 'flightBarStreamHint1').property('text'), 'not the preset size: said in the hint'
 assert 'Мбіт/с) — тепловізор у кадрі — до 30 к/с' in child(bar, 'flightBarStreamHint1').property('text'), 'why the camera holds less, for a fixed preset too'

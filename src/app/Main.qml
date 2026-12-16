@@ -1148,7 +1148,10 @@ ApplicationWindow {
                 linkLostSeconds: linkMonitor.lostSeconds
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
-                onOpenPresets: videoPresetsPopup.open()  // one list for all the cameras: the window has no streams
+                // Camera 1: its presets window; camera 2: its own card in «Відеопотоки» (owner 2026-12-17).
+                onOpenPresets: function (stream, name) {
+                    w.openPresetsOf(stream);
+                }
                 readOnlyWhy: w.readOnlyWhy
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
@@ -1862,6 +1865,15 @@ ApplicationWindow {
         if (!w.connected && !w.setupMode)
             setupScreen.start();
         w.startOsdMove();
+    }
+    // The presets of a stream from its menu on the flight bar: camera 2 never gets camera 1's window.
+    function openPresetsOf(stream) {
+        if (stream === 2) {
+            stationSettingsPopup.streamsFocus = 2;
+            openStationSettings("streams");
+        } else {
+            videoPresetsPopup.open();
+        }
     }
     function openStationSettings(key) {
         if (key === "backup") {
