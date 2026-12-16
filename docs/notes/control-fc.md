@@ -116,3 +116,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   E3822A (LAN, CPU ~85 %, 84–85 °C, status RTT, no FC): before p50 1.5 / p95 5.7 / max 11 ms, after 1.5 / 5.6 / 11 ms
   (no CPU starvation at normal load; no stress test: chip at the 85 °C limit). NOT verified: pause on the real camera
   in flight, a saturated Starlink uplink.
+
+- Bench 2.1.32 (2026-12-16): the station's own camera update/reboot opens a window (`camera_journal.restart_begins/ends`, all addresses of the camera) in which «Камера зникла» is not told; it closes when the camera is back, or 240 s after the operation. UART/programmer flashing is not covered.
+- «5Б»: `control_notice.py` puts «Керування з пульта ввімкнено · COM19» / вимкнено / втрачено in the flight message line, events and the black box.

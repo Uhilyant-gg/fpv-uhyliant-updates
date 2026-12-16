@@ -29,6 +29,9 @@ Item {
                        detail: "", action: "Керування антеною ›" });
         else if (flightAlerts.active)
             out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
+        // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
+        if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
+            out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: "" });
         if (!root.readOnly && linkMonitor.lost) {
             var frozen = linkMonitor.lastFrameShown ? (linkMonitor.lastFramePhoto
                 ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")

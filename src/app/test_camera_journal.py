@@ -350,3 +350,66 @@ def test_camera_shell_notes_logins_and_commands(tmp_path):
     assert actions[0] == "SSH: вхід паролем"
     assert actions[1].startswith("stty -F /dev/ttyS3 115200")
     assert cj.last_heard(HOST) > 0
+
+
+def lost_reports(reports):
+    return sorted(reports.folder.glob("*camera-lost.json"))
+
+
+def run(box, clock, seconds):
+    for _ in range(int(seconds)):
+        clock.t += 1
+        box.tick()
+
+
+def test_the_stations_own_update_is_never_a_lost_camera_and_a_later_loss_is(tmp_path):
+    # Bench 2.1.32: updating E3822A from ⚙ made two «Камера зникла» (the LAN and the WireGuard address).
+    lan, wg = HOST, "10.47.1.1"
+    answers = []
+    box, reports, clock = make_box(tmp_path, FakeSession(), answers)
+    box._knock = lambda host: False
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append(kind))
+    for host in (lan, wg):
+        cj.heard(host, agent=True, device="E3822A", clock=clock)
+    box.tick()
+    cj.restart_begins("E3822A", (lan,), clock=clock)
+    run(box, clock, 40)  # flashing: silent at both addresses
+    cj.restart_ends("E3822A", clock=clock)
+    run(box, clock, 60)  # the camera boots
+    cj.heard(lan, agent=True, device="E3822A", clock=clock)  # back on the LAN only
+    run(box, clock, 1)
+    for _ in range(30):
+        cj.heard(lan, agent=True, device="E3822A", clock=clock)
+        run(box, clock, 1)
+    assert lost_reports(reports) == [] and told == []
+    run(box, clock, cj.SILENT_S + 2)  # the power pulled afterwards: a real loss
+    assert len(lost_reports(reports)) == 1 and told == ["lost"]
+
+
+def test_a_camera_that_never_comes_back_is_told_and_another_camera_is_not_covered(tmp_path):
+    other = "192.168.0.10"
+    box, reports, clock = make_box(tmp_path, FakeSession(), [])
+    box._knock = lambda host: False
+    cj.heard(HOST, agent=True, device="E3822A", clock=clock)
+    cj.heard(other, agent=True, device="CDA2F2", clock=clock)
+    box.tick()
+    cj.restart_begins("E3822A", (HOST,), clock=clock)
+    run(box, clock, cj.SILENT_S + 2)
+    assert [json.loads(p.read_text(encoding="utf-8"))["camera"]["host"] for p in lost_reports(reports)] == [other]
+    cj.restart_ends("E3822A", clock=clock)
+    run(box, clock, cj.RESTART_BACK_S - 2)
+    assert len(lost_reports(reports)) == 1
+    run(box, clock, 4)
+    assert len(lost_reports(reports)) == 2
+
+
+def test_a_reboot_that_never_reached_the_camera_covers_nothing(tmp_path):
+    box, reports, clock = make_box(tmp_path, FakeSession(), [])
+    box._knock = lambda host: False
+    agent_answers(clock)
+    box.tick()
+    cj.restart_begins("E3822A", (HOST,), clock=clock)
+    cj.restart_ends("E3822A", sent=False, clock=clock)
+    run(box, clock, cj.SILENT_S + 2)
+    assert len(lost_reports(reports)) == 1

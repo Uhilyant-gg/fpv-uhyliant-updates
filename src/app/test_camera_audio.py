@@ -185,7 +185,7 @@ def test_sound_plays_records_and_broadcasts_and_mute_is_for_the_speakers_only(tm
     r.setMuted(True)
     assert sinks[0].stopped and r.text.startswith("звук вимкнено на станції")
     relay.on_audio(rtp(2, b"\x06"), 1.04)
-    assert len(sinks) == 1  # muted: nothing to the speakers…
+    assert len(sinks) == 2 and sinks[1].data == b""  # muted: nothing to the speakers (a fresh one already open)…
     assert [p[:1] for p in handed] == [b"\x05", b"\x05", b"\x06"]  # …but the recording and the broadcast get it
     r.setMuted(False)
     r.setVolume(35)
@@ -614,4 +614,40 @@ def test_what_is_played_recorded_and_broadcast_is_the_cleaned_sound(tmp_path):
     assert len(handed) == 200 and all(len(p) == ca.FRAME_BYTES for p in handed)
     assert _rms_db(_samples(b"".join(handed[100:]))) < -29, "the hiss is taken out before the recording too"
     assert r.available, "the camera's own sound (not the cleaned one) proves the microphone"
+    r.shutdown()
+
+
+def test_the_speakers_open_at_flight_start_so_unmute_never_opens_the_device_on_the_screen_thread(tmp_path):
+    # Bench 2.1.32: the first sound-on of a session stood the station 1,1 s while the PC's sound output opened.
+    import threading
+
+    made = []
+
+    def factory():
+        made.append(threading.current_thread())
+        return Sink()
+
+    store = tmp_path / "audio.json"
+    store.write_text('{"muted": true, "volume": 60}', encoding="utf-8")
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(Relay()),
+        store_path=store,
+        sink_factory=factory,
+        decoder_factory=fake_decoder,
+        run_async=True,
+    )
+    assert r.muted and not made
+    r._look()  # the flight's start: the relay is there
+    assert pump(lambda: len(made) == 1)
+    assert made[0] is not threading.main_thread()
+    r.setMuted(False)
+    r._take("cam", b"\x05" * ca.FRAME_BYTES, 1.0)
+    time.sleep(0.05)
+    assert len(made) == 1  # unmute and the first piece opened nothing
+    r.setMuted(True)  # a fresh sink right away, in its own thread
+    assert pump(lambda: len(made) == 2) and made[1] is not threading.main_thread()
+    r.setMuted(False)
+    time.sleep(0.05)
+    assert len(made) == 2
     r.shutdown()

@@ -44,7 +44,9 @@ station = fake(alertThresholds={'showLink': 1})
 engine = QQmlApplicationEngine()
 here = os.environ['APP_DIR']
 engine.addImportPath(here)
+notice = fake(message={})
 ctx = engine.rootContext()
+ctx.setContextProperty('controlNotice', notice)
 for name, obj in (('starlinkDish', dish), ('flightAlerts', alerts), ('linkMonitor', monitor), ('linkDoctor', doctor), ('station', station)):
     ctx.setContextProperty(name, obj)
 engine.loadData(b'''
@@ -100,6 +102,14 @@ messages = window.findChild(QObject, 'messages')
 text, more = find(line, 'messageLineText'), find(line, 'messageLineMore')
 assert line is not None and not line.property('enabled') and text.property('text') == '', 'calm: an empty line'
 assert not messages.property('visible'), 'the list is drawn nowhere itself'
+
+# Control from the USB radio came on (control_notice.py): an info line.
+emit(notice, message={'level': 'info', 'text': 'Керування з пульта ввімкнено · COM19'})
+assert text.property('text') == 'Керування з пульта ввімкнено · COM19' and line.property('enabled')
+if os.environ.get('CONTROL_SHOT'):
+    window.grabWindow().save(os.environ['CONTROL_SHOT'])
+emit(notice, message={})
+assert text.property('text') == ''
 
 # One warning: amber, no counter.
 emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)')

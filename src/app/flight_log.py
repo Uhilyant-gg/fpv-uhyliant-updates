@@ -653,6 +653,12 @@ class BlackBoxRuntime(QObject):
                 text = "Камера перезапустилась"  # told only by its uptime: nobody saw it gone (no agent)
             self._log.event(f"{text}: {data.get('host', '')}", f"camera-{kind}", data)
 
+    @Slot(str, str)
+    def noteControl(self, text, level):
+        """Control from the radio started, stopped or was lost (control_notice)."""
+        if self._log is not None and text:
+            self._log.event(str(text), "control", {"level": str(level)})
+
     @Slot("QVariantMap")
     def noteStarlink(self, data):
         """An outage a Starlink dish reported (starlink_runtime.outageSeen): a cause of the summary, at its time."""
