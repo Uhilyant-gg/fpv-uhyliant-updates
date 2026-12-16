@@ -57,7 +57,8 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap',
+                    'positionState': 'QVariantMap', 'dishHeading': float, 'droneHeading': float, 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 _dishes = []
@@ -128,7 +129,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
+                     position={}, positionState={}, dishHeading=-1.0, droneHeading=-1.0, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -737,6 +738,22 @@ for _angle, _turn, _text in ((0, 0, 'Starlink дивиться по носу д�
     if _turn >= 0:
         assert round(_arrow.property('rotation')) == _turn, (_angle, _arrow.property('rotation'))
         assert child(sl, 'starlinkSkyCanvas').property('rotation') == 0, 'the map stands still'
+# «Позиція» (owner 2.1.31: «немає» over real coordinates): the header is the position's own state, not the GPS fix.
+_status = _d._v['status']
+_d._v['status'] = dict(_status, gpsValid=False, gpsSats=5, gpsInhibited=True)
+_d._v['position'] = {'lat': 48.5, 'lon': 35.0, 'alt': 120.0, 'sigmaM': 0.33, 'source': 5}
+_d._v['positionState'] = {'word': 'є · від Starlink', 'level': 'ok', 'source': 'супутники Starlink'}
+_d._v['dishHeading'] = 330.0; _d._v['droneHeading'] = 299.0
+_d.changed.emit(); app.processEvents()
+_pos = sl.property('posState')  # a QJSValue or already a dict, by the PySide version
+assert getattr(_pos, 'toVariant', lambda: _pos)()['word'] == 'є · від Starlink'
+_rows = {r['k']: r['v'] for r in sl.property('positionRows').toVariant()}
+assert _rows['Джерело'] == 'супутники Starlink' and _rows['Точність'] == '±0,3 м', _rows
+assert _rows['Супутники GPS'] == '5 · GPS вимкнено («Ігнорувати GPS»)', _rows
+_rows = {r['k']: r['v'] for r in sl.property('attitudeRows').toVariant()}
+assert _rows['Азимут'] == '330°' and _rows['Курс дрона'] == '299° · з антени', _rows
+_d._v['status'] = _status; _d._v['position'] = {}; _d._v['positionState'] = {}
+_d.changed.emit(); app.processEvents()
 import os as _os
 _d._v['mount'] = {'angle': int(_os.environ.get('STARLINK_ANGLE', '35')), 'source': 'manual'}; _d.changed.emit(); app.processEvents()
 if _os.environ.get('STARLINK_SHOT'):

@@ -523,7 +523,7 @@ def ping_result(answer: dict) -> dict:
 
 
 def location(response_fields: dict) -> dict | None:
-    """{lat, lon, alt} from a get_location answer, or None when the dish gives none."""
+    """{lat, lon, alt, sigmaM?, source?} from a get_location answer, or None when the dish gives none."""
     for answer in GET_LOCATION_ANSWERS:
         message = _message(response_fields, answer)
         lla = _message(message, 1)
@@ -533,8 +533,31 @@ def location(response_fields: dict) -> dict | None:
             sigma = _double(message, 4)
             if sigma is not None and sigma >= 0:
                 out["sigmaM"] = sigma
+            source = _int(message, 3, 0)
+            if source:
+                out["source"] = source
             return out
     return None
+
+
+# PositionSource of a get_location answer: the dish's own GPS, or the Starlink satellites.
+POSITION_GPS, POSITION_STARLINK = (4, 8), 5
+# A position this unsure (metres) is only «приблизна», whatever it comes from.
+ROUGH_SIGMA_M = 30.0
+
+
+def position_state(position: dict | None, status: dict) -> dict:
+    """{word, level ok|warn, source} for «Позиція» (owner 2.1.31: the header said «немає» over real coordinates, as
+    it showed the GPS fix). «немає» only without coordinates; the source says where they came from."""
+    if not position or position.get("lat") is None:
+        return {"word": "немає", "level": "warn", "source": ""}
+    kind, sigma = position.get("source"), position.get("sigmaM")
+    gps = kind in POSITION_GPS or (kind is None and status.get("gpsValid") is True)
+    source = "GPS антени" if gps else ("супутники Starlink" if kind == POSITION_STARLINK else "антена, без GPS")
+    if (sigma is not None and sigma > ROUGH_SIGMA_M) or (sigma is None and not gps and kind != POSITION_STARLINK):
+        return {"word": "приблизна", "level": "warn", "source": source}
+    word = "є" if gps else ("є · від Starlink" if kind == POSITION_STARLINK else "є · без GPS")
+    return {"word": word, "level": "ok", "source": source}
 
 
 def ask_location(open_channel, timeout=4.0) -> dict | None:
@@ -591,8 +614,18 @@ def dish_attitude(w: float, x: float, y: float, z: float) -> dict | None:
         "yawDeg": heading(cols_x, cols_y),
         "yawAltDeg": heading(rows_x, rows_y),
         "pitchDeg": round(pitch, 1),
-        "rollDeg": round(roll, 1),
+        "rollDeg": round(_lean(roll), 1),
     }
+
+
+def _lean(roll):
+    """The dish's z axis comes out of its face (up), so a dish lying level reads a roll near ±180°: its lean."""
+    return roll - math.copysign(180.0, roll) if abs(roll) > 90 else roll
+
+
+def _bearing(value):
+    """The dish says its azimuth in −180…180°: as a compass bearing."""
+    return None if value is None else round(value % 360, 1)
 
 
 ATTITUDE_TEXT = {0: "скидається", 1: "уточнює", 2: "впевнена", 3: "збій", 4: "недійсне"}
@@ -723,7 +756,7 @@ def status(message: dict) -> dict:
         "gpsInhibited": None if gps is None else bool(_int(gps, 4, 0)),
         "rfInhibited": message.get(1014) is not None and _int(_message(message, 1014), 1, 0) == 14,
         # Where the dish looks (degrees; None when not reported; newer firmware moved them to alignment).
-        "azimuthDeg": _present_float(message, 1011) if message.get(1011) else _present_float(alignment, 4),
+        "azimuthDeg": _bearing(_present_float(message, 1011) if message.get(1011) else _present_float(alignment, 4)),
         "elevationDeg": _present_float(message, 1012) if message.get(1012) else _present_float(alignment, 5),
         "tiltDeg": _present_float(alignment, 3),
         # The dish's own attitude (newer firmware): heading both ways, pitch, roll, and how sure it is.
