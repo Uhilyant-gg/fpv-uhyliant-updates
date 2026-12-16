@@ -312,7 +312,7 @@ class FrameGate:
     (refresh_frames set) every frame goes on and the broken ones until a whole key frame are only noted. After any
     damage the camera is asked for a key frame until a whole one came (KEY_ASK_S, KEY_ASK_MAX_S)."""
 
-    def __init__(self, codec="h265", clock=time.monotonic, max_freeze_s=FREEZE_MAX_S):
+    def __init__(self, codec="h265", clock=time.perf_counter, max_freeze_s=FREEZE_MAX_S):
         self._codec = codec if codec in CODEC_NAMES else "h265"
         self._clock = clock
         self.max_freeze_s = max_freeze_s
@@ -696,7 +696,13 @@ class RtpRelay:
     """Listens on the camera's push port and forwards every packet to the player."""
 
     def __init__(
-        self, listen_port: int, forward_port: int, codec: str = "h265", clock=time.monotonic, sock=None, smoothing=True
+        self,
+        listen_port: int,
+        forward_port: int,
+        codec: str = "h265",
+        clock=time.perf_counter,
+        sock=None,
+        smoothing=True,
     ):
         self.listen_port = listen_port
         self._given_sock = sock  # already bound (the RTSP client's port): used as it is

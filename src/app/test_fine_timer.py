@@ -46,9 +46,22 @@ def test_windows_timer_is_set_once_and_only_on_windows(monkeypatch):
     assert calls == [1, -1]
 
 
-def test_control_frames_go_every_20_ms_and_their_copy_5_ms_later():
-    """The frames' own timing (D1): Event.wait rounded 5 ms up to 15.9 ms and 20 ms to 31 ms on Windows."""
+def test_control_frames_go_every_20_ms_and_their_copy_5_ms_later(monkeypatch):
+    """The frames' own timing (D1): Event.wait rounded 5 ms up to 15.9 ms and 20 ms to 31 ms on Windows.
+
+    time.monotonic is made as coarse as on Windows before Python 3.13 (GetTickCount64, 15.6-ms steps; the station and CI
+    run 3.11): the loop must not time itself by it (verify 2026-12-16: the copy 16.2 ms after, on 3.11 only)."""
     from camera_agent import ControlLoop
+
+    real, monotonic = time.perf_counter, time.monotonic
+
+    def coarse():
+        return real() // 0.015625 * 0.015625
+
+    monkeypatch.setattr(time, "monotonic", coarse)
+    # Defaults bound at import (sleep_until's clock) are made just as coarse.
+    defaults = tuple(coarse if d is monotonic else d for d in fine_timer.sleep_until.__defaults__)
+    monkeypatch.setattr(fine_timer.sleep_until, "__defaults__", defaults)
 
     ticks, copies = [], []
 

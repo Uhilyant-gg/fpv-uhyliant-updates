@@ -1137,13 +1137,13 @@ class ControlLoop:
         # Code audit 2.1.26 (D1): stop.wait(5 ms) took 15.9 ms on Windows (its 15.6-ms tick), the frames went ~15 / 31 ms
         # apart. fine_timer.sleep_until sleeps with time.sleep (~1 ms precise); each frame is due from the loop's own
         # start (due += every), so a late wake never shifts the ones after it.
-        due = time.monotonic()
+        due = time.perf_counter()  # never time.monotonic: 15.6-ms steps on Windows before Python 3.13 (fine_timer)
         while not stop.is_set():
             tick, copy = self._tick(), self._copy()
             if tick is None or copy is None:
                 return  # the agent is gone
             try:
-                sent_at = time.monotonic()
+                sent_at = time.perf_counter()
                 tick()
                 self.ticks += 1
                 del tick
@@ -1154,7 +1154,7 @@ class ControlLoop:
             except Exception:  # noqa: BLE001 - one bad tick must not end the drone's controls
                 pass
             due += self._every_s
-            now = time.monotonic()
+            now = time.perf_counter()
             if due < now - self._every_s:
                 due = now  # fell far behind (the PC stood): no burst of old frames, the next one now
             fine_timer.sleep_until(due, stop)
