@@ -155,6 +155,7 @@ try:
     assert zone.hasTarget and zone.kind == 'track'
     assert box.property('visible'), 'a capture opens the zoom window'
     word = box.findChild(QQuickItem, 'targetZoomWord')
+    assert box.findChild(QQuickItem, 'targetZoomMark') is None, 'no frame in the zoom window (owner 2026-12-17)'
     assert word.property('visible') and word.property('text') == 'Ціль', word.property('text')
     zone.lostNow = True
     zone.changed.emit()

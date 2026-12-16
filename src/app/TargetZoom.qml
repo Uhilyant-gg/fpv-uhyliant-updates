@@ -249,18 +249,19 @@ Item {
   }
  }
  // The target in the window (off the middle only at the picture's edge).
- TargetMark {
+ // Where the target is in the window (off the middle only at the picture's edge). No frame drawn here (owner
+ // 2026-12-17 «ця рамка в центрі вікна зуму не потрібна»): only the capture's word beside it; the main video keeps its frame.
+ Item {
   id: zoomMark
-  objectName: "targetZoomMark"
-  readonly property real markSide: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
-  side: markSide
-  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - markSide / 2
-  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - markSide / 2
-  shape: root.look ? root.look.shape : "corners"
-  tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
-  markOpacity: root.look ? root.look.opacity / 100 : 0.6
+  objectName: "targetZoomSpot"
+  readonly property real side: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
+  readonly property color tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
+  readonly property real markOpacity: root.look ? root.look.opacity / 100 : 0.6
+  width: side; height: side
+  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - side / 2
+  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - side / 2
  }
- // The capture's state beside the mark, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
+ // The capture's state beside the target, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
  // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber «шукаю…» / «ціль за кадром» while it is lost.
  Text {
   objectName: "targetZoomWord"
