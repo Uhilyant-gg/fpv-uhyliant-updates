@@ -5,6 +5,9 @@ closed stream is stopped, so it spends no bitrate. The station never opens or
 moves windows by itself; it remembers the windows of the last session and opens
 them again where they stood (window_layout keeps them apart). Places and sizes
 are kept as fractions of the flight area, so they survive a window resize.
+
+A window's size is locked until the pilot unlocks that window (owner 2026-12-16); unlocked, any edge or corner resizes
+it into any shape. The lock is kept per stream and camera, with the place and size.
 """
 
 from __future__ import annotations
@@ -73,6 +76,20 @@ def channel_for(stream) -> int:
 
 def _clamp(value, low, high):
     return max(low, min(high, float(value)))
+
+
+def _place(item):
+    """A saved place (x, y, w) or (x, y, w, h); None when it is not one."""
+    try:
+        place = (float(item["x"]), float(item["y"]), float(item["w"]))
+        return place if item.get("h") is None else (*place, float(item["h"]))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _rect_of(slot):
+    place = (slot["x"], slot["y"], slot["w"])
+    return (*place, slot["h"]) if slot.get("h") else place
 
 
 def _zoom(value):
@@ -176,12 +193,7 @@ class ExtraWindowsRuntime(QObject):
         if index < 0 and self.live and not self._usb_off():
             entry = self._camera_data()
             was = (entry.get("closed") or {}).get(THERMAL_ID) if isinstance(entry.get("closed"), dict) else None
-            saved = None
-            if isinstance(was, dict):
-                try:
-                    saved = (float(was["x"]), float(was["y"]), float(was["w"]))
-                except (KeyError, TypeError, ValueError):
-                    saved = None
+            saved = _place(was) if isinstance(was, dict) else None
             self._open(THERMAL_ID, saved or self.thermal_place())
         self._tell_shown()
         self.changed.emit()  # its tile: listed, sending or not, why
@@ -194,6 +206,7 @@ class ExtraWindowsRuntime(QObject):
             "x": 0.0,
             "y": 0.0,
             "w": DEFAULT_WIDTH,
+            "h": None,  # the pilot's own height (fraction of the area); None: 16:9
             "fullscreen": False,
             "detached": False,
             "zoom": None,  # a video window's wheel zoom {f, rx, ry} (remembered with the session)
@@ -253,12 +266,14 @@ class ExtraWindowsRuntime(QObject):
         kinds = {s.get("id"): s.get("kind", "") for s in self._streams()}
         channels = {s.get("id"): channel_for(s) for s in self._streams()}
         numbers = self._numbers()
+        unlocked = self._unlocked()
         out = []
         for index, (slot, runtime) in enumerate(zip(self._slots, self._runtimes)):
             out.append(
                 {
                     **slot,
                     "index": index,
+                    "locked": slot["streamId"] not in unlocked,
                     "name": self._label(slot["streamId"]) or self._cam(numbers.get(slot["streamId"], 0)),
                     "kind": slot["streamId"] if slot["streamId"] in OWN_IDS else "video",
                     "streamKind": slot["streamId"] if slot["streamId"] in OWN_IDS else kinds.get(slot["streamId"], ""),
@@ -439,12 +454,7 @@ class ExtraWindowsRuntime(QObject):
         item 18: the map came back in the default corner), else the first free place."""
         was = self._camera_data().get("closed")
         item = was.get(stream_id) if isinstance(was, dict) else None
-        place = None
-        if isinstance(item, dict):
-            try:
-                place = (float(item["x"]), float(item["y"]), float(item["w"]))
-            except (KeyError, TypeError, ValueError):
-                place = None
+        place = _place(item) if isinstance(item, dict) else None
         index = self._open(stream_id, place)
         if stream_id == THERMAL_ID and index >= 0:
             self._set_usb_off(False)  # opened by the pilot: opens by itself again, the camera sends it
@@ -495,7 +505,7 @@ class ExtraWindowsRuntime(QObject):
                 "y": slot["y"],
                 "w": slot["w"],
                 "detached": bool(slot["detached"]),
-            }
+            } | ({"h": slot["h"]} if slot["h"] else {})
             entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
             self._write_camera(entry)
             thermal = slot["streamId"] == THERMAL_ID
@@ -572,9 +582,8 @@ class ExtraWindowsRuntime(QObject):
             for item in session[:MAX_WINDOWS]:
                 if not isinstance(item, dict):
                     continue
-                try:
-                    place = (float(item["x"]), float(item["y"]), float(item["w"]))
-                except (KeyError, TypeError, ValueError):
+                place = _place(item)
+                if place is None:
                     continue
                 index = self._open(str(item.get("streamId", "")), place)
                 if index < 0:
@@ -597,12 +606,13 @@ class ExtraWindowsRuntime(QObject):
 
     def _rects(self):
         """Every window's place on the flight screen; None: closed or in its own Windows window (takes no room)."""
-        return [(s["x"], s["y"], s["w"]) if s["open"] and not s["detached"] else None for s in self._slots]
+        return [_rect_of(s) if s["open"] and not s["detached"] else None for s in self._slots]
 
     def _apply(self, rects):
         for slot, rect in zip(self._slots, rects):
             if rect is not None:
-                slot["x"], slot["y"], slot["w"] = (round(v, 6) for v in rect)
+                slot["x"], slot["y"], slot["w"] = (round(v, 6) for v in rect[:3])
+                slot["h"] = round(rect[3], 6) if len(rect) > 3 else None
 
     def _order(self, last=-1):
         """Who keeps its place first when windows must move: the one used last, then the others; `last` at the end."""
@@ -638,13 +648,15 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int, float, float, float)
     def place(self, index, x, y, w):
-        """The pilot dropped or resized a window (fractions of the flight area): it stays there and the windows it would
+        """The pilot dropped a window (fractions of the flight area): it stays there and the windows it would
         cover move aside (window_layout.drop)."""
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             rects = self._rects()
             if rects[index] is None:
                 return
-            self._apply(layout.drop(index, (x, y, w), rects, self._aspect, old=rects[index]))
+            h = self._slots[index]["h"]
+            rect = (x, y, w, h) if h else (x, y, w)
+            self._apply(layout.drop(index, rect, rects, self._aspect, old=rects[index]))
             self._last_used = index
             self._remember()
             self.changed.emit()
@@ -655,15 +667,51 @@ class ExtraWindowsRuntime(QObject):
         rects = self._rects()
         if 0 <= index < MAX_WINDOWS:
             rects[index] = None
-        sx, sy, _ = layout.snap((x, y, w), rects, self._aspect)
+        h = self._slots[index]["h"] if 0 <= index < MAX_WINDOWS else None
+        sx, sy = layout.snap((x, y, w, h) if h else (x, y, w), rects, self._aspect)[:2]
         return {"x": sx, "y": sy}
 
-    @Slot(int, float, float, result=float)
-    def maxWidth(self, index, right, top):
-        """Resizing by the bottom-left corner: how wide the window may grow before it reaches a neighbour."""
-        if not 0 <= index < MAX_WINDOWS:
-            return MIN_WIDTH
-        return layout.max_width(index, right, top, self._rects(), self._aspect)
+    # --- the lock and the free resize (owner 2026-12-16) -----------------------------------------------------------
+    def _unlocked(self) -> list:
+        saved = self._camera_data().get("unlocked")
+        return saved if isinstance(saved, list) else []
+
+    @Slot(int, bool)
+    def setLocked(self, index, on):
+        """Locked (the default): the window cannot be resized. Moving it stays as ever."""
+        if not (0 <= index < MAX_WINDOWS and self._slots[index]["open"]):
+            return
+        stream = self._slots[index]["streamId"]
+        unlocked = [s for s in self._unlocked() if s != stream]
+        if not on:
+            unlocked.append(stream)
+        entry = self._camera_data()
+        entry["unlocked"] = unlocked[-MAX_CLOSED:]
+        self._write_camera(entry)
+        self.changed.emit()
+
+    @Slot(int, float, float, float, float, float, float, float, float, result="QVariantMap")
+    def resized(self, index, x, y, w, h, nx, ny, nw, nh):
+        """While edges are dragged from (x, y, w, h) to (nx, ny, nw, nh): where they go, stuck to the area's edges and
+        the other windows and never over one. index -1: a window that is not one of these (the target zoom window)."""
+        rects = self._rects()
+        if 0 <= index < MAX_WINDOWS:
+            rects[index] = None
+        out = layout.resize((x, y, w, h), (nx, ny, nw, nh), rects, self._aspect)
+        return dict(zip(("x", "y", "w", "h"), out))
+
+    @Slot(int, float, float, float, float)
+    def resize(self, index, x, y, w, h):
+        """The pilot let go of a resized window (values from `resized`). A locked window stays as it was."""
+        if not (0 <= index < MAX_WINDOWS and self._slots[index]["open"]):
+            return
+        slot = self._slots[index]
+        if slot["streamId"] not in self._unlocked() or slot["detached"]:
+            return
+        slot.update(x=round(x, 6), y=round(y, 6), w=round(w, 6), h=round(h, 6))
+        self._last_used = index
+        self._remember()
+        self.changed.emit()
 
     @Slot(int, bool)
     def setFullscreen(self, index, on):
@@ -680,7 +728,7 @@ class ExtraWindowsRuntime(QObject):
             self._slots[index]["fullscreen"] = False
             if not on:  # back on the flight screen: its old place, or the nearest free one
                 slot = self._slots[index]
-                self._settle_new(index, (slot["x"], slot["y"], slot["w"]))
+                self._settle_new(index, _rect_of(slot))
             self._remember()
             self.changed.emit()
 
@@ -743,7 +791,11 @@ class ExtraWindowsRuntime(QObject):
         write_json_atomic(self._path, data, ensure_ascii=False)
 
     def _current(self):
-        return [{"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} for s in self._slots if s["open"]]
+        return [
+            {"streamId": s["streamId"], "x": s["x"], "y": s["y"], "w": s["w"]} | ({"h": s["h"]} if s["h"] else {})
+            for s in self._slots
+            if s["open"]
+        ]
 
     def _camera_changed(self):
         if self._demo:

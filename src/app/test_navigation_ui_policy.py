@@ -14,6 +14,27 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.update = (here / 'UpdatePanel.qml').read_text(encoding='utf-8')
         self.hint = (here / 'HoverHint.qml').read_text(encoding='utf-8')
 
+    def test_a_camera_card_says_only_what_its_settings_window_covers(self):
+        """Owner, 2026-12-16: «на картці не писати проблеми, які не налаштовуються чи не діагностуються в налаштуваннях
+        картки». A new message under a camera's name must be listed here, and be in the camera's ⚙ too."""
+        slot = self.home[self.home.index('objectName: "cameraStatusSlot"') : self.home.index("id: chip")]
+        names = set(re.findall(r'objectName: "(camera\w+)"', slot)) - {"cameraStatusSlot"}
+        self.assertEqual(
+            names,
+            {
+                "cameraCodeLine",  # «ID · Uhiles 2.1.27»
+                "cameraFlyingBy",  # group lock: not a problem; the ⚙ is locked by it too
+                "cameraPrepareState",  # this camera's preparation / update
+                "cameraUdpBlocked",  # this camera's video path (firewall)
+                "cameraUdpAllow",
+            },
+        )
+        for elsewhere in ("Польотник", "Starlink", "Інтернет", "Пульт"):
+            self.assertNotIn(f'text: "⚠ {elsewhere}', slot)
+        dialog = (Path(__file__).parent / "CameraSettingsDialog.qml").read_text(encoding="utf-8")
+        for name in ("cameraPrepareProblem", "cameraUdpBlockedSettings", "cameraFcLine"):
+            self.assertIn(f'objectName: "{name}"', dialog)
+
     def test_home_has_single_camera_management_entry(self):
         self.assertIn('objectName: "homeAddCamera"', self.home)
         self.assertNotIn('action: "devices"', self.home, 'cameras live on the home screen, not in the menu')

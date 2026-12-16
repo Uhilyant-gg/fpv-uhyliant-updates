@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Window
 
 // The zoom window of a captured target (owner 2026-12-16: «при виборі цілі вікно зуму не з'являється», his choice
@@ -10,8 +11,9 @@ import QtQuick.Window
 // fixed point. Never in the recording or the broadcast (they copy only their own items: the clean picture).
 // Where: the free corner, by itself (`auto`): never over the other windows («Камера 2 · USB» too), the OSD's tiles, the
 // flight screen's panels (`obstacles`) or the target itself. Dragged with the left button it goes to the nearest corner
-// and stays there (targetLook.zoomCorner). A
-// right click on it releases the target, as on the video.
+// and stays there (targetLook.zoomCorner). A right click on it releases the target, as on the video. Its size is locked
+// until the pilot unlocks it (the button in its corner, owner 2026-12-16); then every edge and corner resizes it (stuck
+// to the screen's and the windows' edges), remembered (targetLook.zoomW / zoomH).
 // Put it over the video item as a sibling, never inside a layered video (the layer's own zoom would cut it).
 Item {
  id: root
@@ -43,9 +45,13 @@ Item {
  property real factor: factorWanted
  Behavior on factor { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
 
- // A video-shaped window, about a quarter of the screen's width.
- width: Math.round(Math.max(200, Math.min(520, (area ? area.width : 800) * 0.26)))
- height: Math.round(width * 9 / 16)
+ // A video-shaped window, about a quarter of the screen's width, until the pilot gives it his own shape.
+ readonly property bool ownSize: look !== null && look.zoomW > 0 && area !== null
+ readonly property real baseW: ownSize ? look.zoomW * area.width : Math.round(Math.max(200, Math.min(520, (area ? area.width : 800) * 0.26)))
+ readonly property real baseH: ownSize ? look.zoomH * area.height : Math.round(baseW * 9 / 16)
+ readonly property bool resizing: resizer.pressed
+ width: baseW
+ height: baseH
 
  // Where the whole frame lies in the video item (fit / fill / the photo).
  readonly property rect frame: {
@@ -129,7 +135,7 @@ Item {
  // The pilot's corner if he chose one; else the least covered one. The window
  // moves only for a clearly better corner (no jumping between two nearly equal ones).
  function pick() {
-  if (!active || drag.active) return
+  if (!active || drag.active || resizing) return
   if (chosen !== "auto") { corner = chosen; return }
   var cs = order(), best = cs[0], bestScore = score(cs[0])
   for (var i = 1; i < cs.length; i++) {
@@ -149,11 +155,11 @@ Item {
   onTriggered: root.pick()
  }
  readonly property rect place: cornerRect(corner)
- function settle() { if (!drag.active) { x = place.x; y = place.y } }
+ function settle() { if (!drag.active && !resizing) { x = place.x; y = place.y } }
  onPlaceChanged: settle()
  Component.onCompleted: settle()
- Behavior on x { enabled: !drag.active && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
- Behavior on y { enabled: !drag.active && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+ Behavior on x { enabled: !drag.active && !root.resizing && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+ Behavior on y { enabled: !drag.active && !root.resizing && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
  // The nearest corner to where it was dropped.
  function nearest() {
@@ -240,6 +246,7 @@ Item {
  DragHandler {
   id: drag
   objectName: "targetZoomDrag"
+  enabled: !resizer.pressed
   acceptedButtons: Qt.LeftButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
   xAxis.minimum: 0
@@ -255,6 +262,45 @@ Item {
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
   // as a right click on the video: releases (not while the radio's switch holds the capture: camera_zone.click)
   onTapped: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
+ }
+ // --- the lock and the resize (owner 2026-12-16) ----------------------------------------------------------------
+ HoverHandler { id: over }
+ ResizeHandles {
+  id: resizer
+  anchors.fill: parent
+  visible: root.look !== null && !root.look.zoomLocked
+  space: root.area
+  prefix: "targetZoomResize"
+  marks: over.hovered || pressed
+  property rect from
+  onStarted: from = Qt.rect(root.x, root.y, root.width, root.height)
+  onDragged: function(dx, dy, left, top, right, bottom) {
+   var W = root.area.width, H = root.area.height
+   var x = from.x + (left ? dx : 0), y = from.y + (top ? dy : 0)
+   var w = from.width + (right ? dx : 0) - (left ? dx : 0), h = from.height + (bottom ? dy : 0) - (top ? dy : 0)
+   var got = typeof extraWindows !== "undefined" && extraWindows
+    ? extraWindows.resized(-1, from.x / W, from.y / H, from.width / W, from.height / H, x / W, y / H, w / W, h / H)
+    : ({ x: x / W, y: y / H, w: Math.max(0.12, w / W), h: Math.max(0.12, h / H) })
+   root.x = got.x * W; root.y = got.y * H; root.width = got.w * W; root.height = got.h * H
+  }
+  onFinished: {
+   if (root.width !== from.width || root.height !== from.height)
+    root.look.setZoomSize(root.width / root.area.width, root.height / root.area.height)
+   root.width = Qt.binding(function() { return root.baseW })
+   root.height = Qt.binding(function() { return root.baseH })
+   root.settle()
+  }
+ }
+ Button {
+  objectName: "targetZoomLock"
+  readonly property bool locked: root.look === null || root.look.zoomLocked
+  visible: root.look !== null && over.hovered
+  anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
+  width: 28; height: 24; padding: 0
+  background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+  contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 15; height: 15; kind: parent.parent.locked ? "lock" : "lock-open"; color: parent.parent.locked ? "#f4f7fb" : "#ffb84d" } }
+  onClicked: root.look.setZoomLocked(!locked)
+  HoverHint { text: parent.locked ? "Розмір замкнено. Натисніть, щоб змінювати його за краї й кути." : "Розмір можна змінювати за краї й кути. Натисніть, щоб замкнути." }
  }
  HoverHint {
   text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інший кут, права кнопка — відпустити ціль."

@@ -743,11 +743,14 @@ Item {
           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 5
           Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter }
-          // Under the name one line of one height, one message at a time: who flies it now, else the update, else
-          // the firewall, else the missing flight controller; with none of these the ID and the firmware, small and
-          // grey («CDA2F2 · Uhiles 2.1.27», owner 2026-12-16), then who added a group camera.
+          // Under the name one line of one height, one message at a time: who flies it now, else the camera's
+          // preparation, else the firewall; with none of these the ID and the firmware, small and grey
+          // («CDA2F2 · Uhiles 2.1.27», owner 2026-12-16), then who added a group camera. Only what the card's ⚙ sets
+          // up or explains is said here (owner 2026-12-16): the flight controller, radio, Starlink and the internet
+          // belong to the flight screen and their own windows (test_navigation_ui_policy holds the list).
           Item {
            id: statusSlot
+           objectName: "cameraStatusSlot"
            Layout.fillWidth: true
            Layout.preferredHeight: 18
            readonly property bool flying: cameraCell.flyingBy !== ""
@@ -757,7 +760,6 @@ Item {
                                            || (cameraCell.online && !!block.text && block.state !== "update" && !root.updatingNow(cameraCell.cameraId)))
            readonly property bool udp: !flying && !prepare && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
-           readonly property bool noFc: cameraCell.online && !flying && !prepare && !udp && typeof fcLink !== "undefined" && fcLink !== null && !block.state && !(fcLink.text, fcLink.hasFcFor(cameraCell.cameraId))
            Text {
             objectName: "cameraCodeLine"
             readonly property string code: cameraCell.modelData.code || ""
@@ -765,7 +767,7 @@ Item {
             readonly property string addedBy: cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : ""
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
-            visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp || statusSlot.noFc)
+            visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp)
             // Kept while the version is not read yet: the line's place is always there.
             text: [code !== cameraCell.modelData.displayName ? code : "", firmware, addedBy].filter(function(x) { return x !== "" }).join(" · ")
             color: theme.textDim
@@ -781,17 +783,6 @@ Item {
             color: theme.warn
             font.pixelSize: 12; font.bold: true
             elide: Text.ElideRight
-           }
-           // No flight controller found for this camera: a warning only, the camera still flies (owner, 2026-12-05).
-           Text {
-            objectName: "cameraNoFc"
-            anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-            visible: statusSlot.noFc
-            text: "⚠ Польотник не видно: політ без телеметрії"
-            color: theme.warn
-            font.pixelSize: 12
-            elide: Text.ElideRight
-            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Камера шукає польотник сама під час увімкнення: підключіть його й перезапустіть камеру; чому не знайдено — ⚙ → «Польотник»." }
            }
            // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
            RowLayout {

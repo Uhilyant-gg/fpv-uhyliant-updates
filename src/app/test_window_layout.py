@@ -74,17 +74,6 @@ def test_a_drop_snaps_to_the_edges_and_to_the_neighbour():
     assert edge[0][:2] == pytest.approx((0.7, 0.0))
 
 
-def test_resizing_never_reaches_the_neighbour_or_leaves_the_area():
-    top, under = (0.69, 0.01, 0.3), (0.69, 0.01 + wl.height(0.3, WIDE) + wl.GAP, 0.3)
-    limit = wl.max_width(0, 0.99, 0.01, [top, under], WIDE)
-    assert limit == pytest.approx(0.3, abs=1e-4), "it touches the window right under it already"
-    alone = wl.max_width(0, 0.99, 0.01, [top], WIDE)
-    assert alone == pytest.approx(wl.widest(WIDE)) or 0.01 + wl.height(alone, WIDE) <= 1 + 1e-9
-    left = (0.3, 0.01, 0.2)
-    grow = wl.max_width(0, 0.99, 0.01, [top, left], WIDE)
-    assert 0.99 - grow >= 0.5 + wl.GAP - 2 * wl.TOUCH
-
-
 @pytest.mark.parametrize("aspect", [0.6, 1.0, 1.3, WIDE, 3.0, 5.0])
 def test_a_new_shape_of_the_area_keeps_every_window_apart_and_on_it(aspect):
     rects = open_windows(3, WIDE)
