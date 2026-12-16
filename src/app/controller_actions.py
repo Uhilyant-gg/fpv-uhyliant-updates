@@ -147,11 +147,16 @@ def channels_text(n: int) -> str:
     return f"{n} каналів"
 
 
-def status_line(via: str, count: int, sticks_known: bool, agent: dict, conflicts: int = 0) -> dict:
+def status_line(
+    via: str, count: int, sticks_known: bool, agent: dict, conflicts: int = 0, diagnosis: dict | None = None
+) -> dict:
     """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: present and
-    state = cameraAgent.state ({text, level}: the controls over IP, on by themselves — no switch)."""
+    state = cameraAgent.state ({text, level}: the controls over IP, on by themselves — no switch). ``diagnosis``: where
+    the radio's USB port is lost (controller_serial.diagnosis_text): the exact step for the pilot."""
     if not via:
-        problem = "підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»"
+        from controller_serial import diagnosis_text
+
+        problem = diagnosis_text(diagnosis) or "підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»"
         return {"text": "✗ Пульт не видно — " + problem, "level": "bad", "problem": problem}
     parts = ["✓ Пульт: наш скрипт" if via == "script" else "✓ Пульт: як джойстик", channels_text(count)]
     agent = agent or {}
@@ -285,6 +290,7 @@ class ControllerActions(QObject):
         self._age_state = ""
         self._failsafes = 0  # how many times the drone went into its failsafe since the station started
         self._armed = None  # the flight controller's ARM now (None: not known)
+        self._diag_shown = None  # the radio's USB diagnosis the open panel last drew
         self._offer = None  # «Призначити» found a switch another action has: {key, channel, low, high, other}
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -581,7 +587,14 @@ class ControllerActions(QObject):
 
     @Slot("QVariantMap", result="QVariantMap")
     def statusLine(self, agent):
-        return status_line(self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts))
+        find = getattr(self._source, "diagnosis", None)
+        try:
+            diagnosis = find() if callable(find) and not self.via else None
+        except Exception:  # noqa: BLE001
+            diagnosis = None
+        return status_line(
+            self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts), diagnosis
+        )
 
     @Property("QVariantList", notify=channelsChanged)
     def channels(self):
@@ -747,6 +760,8 @@ class ControllerActions(QObject):
                 self._save()
                 self.channelsChanged.emit()
         self._values = values
+        if self._watching and channels is None:
+            self._note_diagnosis()
         if self._watching and values != self._shown:
             # The open «Пульт» panel redraws ≤10×/s, not at every look (20×/s): each redraw re-reads ~10 properties
             # on the screen's thread (bench 2026-12-10: a 0.5-s screen stall in this emit while the sticks moved).
@@ -762,6 +777,17 @@ class ControllerActions(QObject):
         for key, entry in self._config.items():
             if entry["channel"] < len(values):
                 self._act(key, entry, values[entry["channel"]])
+
+    def _note_diagnosis(self):
+        """No radio: the «Пульт» card redraws when the step where it is lost changes (port found / busy / silent…)."""
+        find = getattr(self._source, "diagnosis", None)
+        try:
+            diag = find() if callable(find) else None
+        except Exception:  # noqa: BLE001
+            diag = None
+        if diag != self._diag_shown:
+            self._diag_shown = diag
+            self.channelsChanged.emit()
 
     def _note_zoom(self, entry, value, now):
         """The remote's knob moved the main video's zoom: in the flight's record, so a zoom that changed by itself
