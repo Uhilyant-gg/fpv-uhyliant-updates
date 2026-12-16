@@ -204,7 +204,7 @@ Popup {
   MetricTiles {
    objectName: "cameraNumbers"
    visible: root.ours && root.online
-   cols: 4
+   cols: width < 420 ? 2 : 4 // the dialog is narrow over the narrow home window: four labels would be cut
    items: [
     {obj: "cameraNumber-temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? String(Math.round(root.numbers.tempC)) : "—", unit: "°C",
      level: (root.numbers.heatLevel || 0) >= 2 ? "bad" : "", alert: (root.numbers.heatLevel || 0) > 0, trend: (root.numbers.heatLevel || 0) > 0 ? "↑" : "",
