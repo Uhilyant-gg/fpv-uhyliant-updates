@@ -162,8 +162,8 @@ def test_no_answer_frees_the_bridge_for_the_next_and_a_late_answer_is_ignored(qa
 
 
 def test_a_point_capture_and_its_release_go_through_the_real_queue_in_order(qapp, tmp_path):
-    """«Точка на екрані» (owner 2026-12-16): the ROI place and, right after, the release go through the agent's one-at-a-
-    time bridge (worker threads): never two at once, both applied, the release last (the camera ends with no place)."""
+    """«Точка на екрані» (owner 2026-12-16): the capture sends the camera nothing (no ROI place: the ROI made the frame
+    grainy, E3822A 2026-12-16); the release goes through the agent's one-at-a-time bridge (worker threads)."""
     sock = BridgeSock()
     agent = ours_agent(tmp_path, sock)
 
@@ -180,8 +180,8 @@ def test_a_point_capture_and_its_release_go_through_the_real_queue_in_order(qapp
     assert pump(agent, sock, lambda: zone.available)
     zone.setMode("point")
     zone.click(0.5, 0.5)
-    assert pump(agent, sock, lambda: not zone._sending)
+    assert zone.hasTarget and not zone._sending
     zone.click(0.5, 0.5)  # released at once
     assert pump(agent, sock, lambda: not zone._sending)
     assert sock.overlaps == 0
-    assert sock.applied[-2:] == ["/api/v1/zone?pt=1&x=5000&y=5000", "/api/v1/zone?off=1"], sock.applied
+    assert sock.applied[-1] == "/api/v1/zone?off=1" and not any("pt=" in a for a in sock.applied), sock.applied
