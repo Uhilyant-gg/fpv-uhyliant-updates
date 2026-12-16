@@ -57,7 +57,7 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 _dishes = []
@@ -128,7 +128,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
+                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -630,6 +630,12 @@ props['starlinkDish'].changed.emit(); app.processEvents()
 assert [round(v) for v in child(sl, 'starlinkChartQuality').property('values').toVariant()] == [100, 40, 80, 100]
 assert child(sl, 'starlinkQualityPct').property('text') == '96' and child(sl, 'starlinkBigValueLatency').property('text') == '42'
 assert child(sl, 'starlinkBigValueDown').property('text') == '85' and child(sl, 'starlinkBigValueUp').property('text') == '12'
+# A failed self-test is never «усе гаразд» (owner 2026-12-16): the card turns amber with the verdict.
+props['starlinkDish']._v['details'] = {'selfTest': 'failed'}
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert sl.property('statusLevel') == 'attention' and sl.property('stateWord') == 'є зауваження', sl.property('stateWord')
+props['starlinkDish']._v['details'] = {}
+props['starlinkDish'].changed.emit(); app.processEvents()
 # The dish's outage list: a row each (the 8 newest), the last one in «Стан».
 props['starlinkDish']._v['events'] = [{'time': f'13:0{i}:00', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
 props['starlinkDish'].changed.emit(); app.processEvents()

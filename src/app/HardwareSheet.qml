@@ -12,7 +12,6 @@ SideSheet {
     contentItem: Loader {
         id: hardwareContent
         objectName: "hardwareContent"
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             HardwarePanel {

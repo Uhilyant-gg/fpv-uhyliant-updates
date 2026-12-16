@@ -12,7 +12,6 @@ SideSheet {
     contentItem: Loader {
         id: controllerSideContent
         objectName: "controllerSideContent"
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             ControllerPanel {

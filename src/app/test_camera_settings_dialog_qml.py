@@ -123,8 +123,8 @@ assert [item('cameraNumber-' + k).property('visible') for k in ('temp', 'cpu', '
 tiles = {k: item('cameraNumber-' + k) for k in ('temp', 'cpu', 'flash', 'uptime')}
 number_texts = [(t.property('label'), t.property('valueText')) for t in tiles.values()]
 assert number_texts == [('Чип', '47'), ('Процесор', '12'), ('Флеш вільно', '8,5'), ('Працює', '2 год 5 хв')], number_texts
-unit_texts = [o.property('text') for o in walk(item('cameraNumber-temp'), []) if o.property('text') in ('↑ °C', '°C')]
-assert unit_texts == ['↑ °C'], unit_texts  # amber heat level: the arrow beside the unit
+unit_texts = [o.property('text') for o in walk(item('cameraNumber-temp'), []) if o.property('text') in ('°C ↑', '°C')]
+assert unit_texts == ['°C ↑'], unit_texts  # amber heat level: the arrow beside the unit
 assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dialog.findChildren(QObject, 'cameraFactsSummary')
 assert not item('cameraUpdate').property('visible'), 'no newer firmware: no «↑»'
 # Name and ID in one row, the placeholder just «Без назви».

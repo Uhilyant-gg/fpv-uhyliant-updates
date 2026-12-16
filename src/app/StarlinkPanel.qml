@@ -52,13 +52,14 @@ Item {
  readonly property bool water: dishAlerts.some(function (a) { return a.indexOf("вода") >= 0 })
  readonly property bool lowQuality: qual.pct !== undefined && qual.pct < 70
  readonly property bool slow: dishAlerts.some(function (a) { return a.indexOf("швидкість знижена") >= 0 })
- readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality ? "attention" : "ready")))
+ readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready")))
  // «На зв’язку · антена гаряча, швидкість знижена»: the state, then why.
  readonly property string statusText: {
   if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
   var head = pathStep === 3 ? "На зв’язку" : (st.stateText ? st.stateText.charAt(0).toUpperCase() + st.stateText.slice(1) : "Стан невідомий")
   var why = dishAlerts.slice()
   if (st.currentlyObstructed) why.push("зараз перешкода в небі")
+  if (selfFailed) why.push("самоперевірка не пройшла")
   if (lowQuality && why.length === 0) why.push("якість зв’язку низька")
   return why.length > 0 ? head + " · " + why.join(", ") : head
  }
@@ -71,6 +72,7 @@ Item {
   if (heatAlerts.length > 0) return "Летіти можна. Дайте антені охолонути: тінь, обдув, менше навантаження."
   if (st.currentlyObstructed) return "Небо закрите: змініть напрям польоту або наберіть висоту."
   if (lowQuality) return "Зв’язок слабкий: тримайтеся ближче або піднімайтеся вище."
+  if (selfFailed) return "Летіти можна. Самоперевірка антени не пройшла: огляньте антену на землі."
   return "Усе гаразд, летіти можна."
  }
 
@@ -304,8 +306,8 @@ Item {
     UnifiedChart { objectName: "starlinkChartLatency"; Layout.preferredWidth: 10; title: "Затримка антени"; unit: "мс"; values: root.hist.latency || []; lost: root.lostValues; threshold: 60; low: 0; capacity: 180 }
     // No threshold on the download: it is what is being received, little by nature (the video goes up).
     UnifiedChart { objectName: "starlinkChartDown"; Layout.preferredWidth: 10; title: "Швидкість вниз"; unit: "Мбіт/с"; values: root.hist.down || []; lost: root.lostValues; low: 0; decimals: 1; capacity: 180 }
-    // The upload carries the video: under 1 Мбіт/с the picture is weak.
-    UnifiedChart { objectName: "starlinkChartUp"; Layout.preferredWidth: 10; title: "Швидкість вгору"; unit: "Мбіт/с"; values: root.hist.up || []; lost: root.lostValues; threshold: 1; inverted: true; low: 0; decimals: 1; capacity: 180 }
+    // The drone's upload carries the video: under 1 Мбіт/с the picture is weak. The PC's own dish sends only control.
+    UnifiedChart { objectName: "starlinkChartUp"; Layout.preferredWidth: 10; title: "Швидкість вгору"; unit: "Мбіт/с"; values: root.hist.up || []; lost: root.lostValues; threshold: root.sideName === "антена на дроні" ? 1 : NaN; inverted: true; low: 0; decimals: 1; capacity: 180 }
    }
 
    GridLayout {
@@ -513,6 +515,7 @@ Item {
    FoldSection {
     id: diag
     objectName: "starlinkFacts"
+    framed: true
     headerName: "starlinkFactsToggle"
     title: "Для діагностики"
     heading: true

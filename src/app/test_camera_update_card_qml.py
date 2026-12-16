@@ -179,6 +179,19 @@ def single_shot(delay, callback):
         window.findChild(QObject, 'preflightGo').clicked.emit()
         app.processEvents()
         assert flights == ['c1'], flights
+        # The side windows keep their 12 px: nothing lies on the window's edge (owner 2026-12-16).
+        for popup in ('hardwarePopup', 'connectionPopup', 'controllerSidePopup', 'starlinkPopup'):
+            sheet = window.findChild(QObject, popup)
+            assert sheet is not None, popup
+            sheet.open()
+            for _ in range(10):
+                app.processEvents(); time.sleep(0.02)
+            inner, outer = sheet.property('contentItem'), sheet.property('background')
+            at = inner.mapToItem(outer, QPointF(0, 0))
+            assert at.x() >= 12 and at.y() >= 12, (popup, at)
+            assert at.x() + inner.width() <= outer.width() - 12, (popup, at.x(), inner.width(), outer.width())
+            sheet.close()
+            app.processEvents()
         (root / 'home-connection-tested').write_text('ok')
         app.quit()
     return original_single_shot(delay, verify)

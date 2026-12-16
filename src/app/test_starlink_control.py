@@ -275,7 +275,7 @@ def test_one_router_for_both_router_commands_ping_and_speed_test():
     rt = runtime(ground=ground, router=router, drone_dish=drone)
     c = rt.control
     c._sleep = lambda s: None
-    assert [t["side"] for t in c.targets] == ["same"] and c.targetText.startswith("антена Starlink")
+    assert [t["side"] for t in c.targets] == ["same"] and c.targetText.startswith("одна")
     rt.setMenuOpen(True)
     app.processEvents()
     assert {"speed", "ping", "routerReboot"} <= set(keys(c))

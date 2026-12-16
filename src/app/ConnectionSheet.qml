@@ -11,7 +11,6 @@ SideSheet {
     onClosed: connectionContent.active = false
     contentItem: Loader {
         id: connectionContent
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             ConnectionPanel {

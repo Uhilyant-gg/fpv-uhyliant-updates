@@ -86,13 +86,14 @@ sky_node = find("starlinkAction-skyMap", find("starlinkControls-sky"))
 assert sky_node is not None and sky_node.isVisible(), "«Скинути мапу неба» by the map"
 assert find("starlinkAction-skyMap", item) is None, "not among the commands"
 assert visible("starlinkAction-reboot")
-assert visible("starlinkAction-deferral") and visible("starlinkAction-rf") and visible("starlinkAction-gps")
+assert visible("starlinkAction-rf") and visible("starlinkAction-gps")
 assert find("starlinkTargetCaption").property("text") == "антена на дроні"
 assert find("starlinkControlTarget").property("text") == "у повітрі · обережно", "armed: the card says so"
 assert visible("starlinkTarget-drone") and visible("starlinkTarget-ground"), "two dishes: the pilot picks"
 assert find("starlinkTarget-drone").property("checked") is True
-assert find("starlinkActionNote-deferral").property("text").startswith("Антена не дає це змінити"), "learnt by itself"
-assert not find("starlinkActionSwitch-deferral").property("enabled")
+assert find("starlinkAction-deferral") is None, "what the dish will not change has no button"
+assert visible("starlinkReadOnly-deferral"), "it is shown to read"
+assert find("starlinkReadOnlyHint").property("text") == "Змінюються лише в застосунку Starlink."
 reboot = find("starlinkActionButton-reboot")
 reboot.clicked.emit()
 for _ in range(5): app.processEvents()

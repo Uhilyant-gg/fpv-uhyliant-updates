@@ -316,11 +316,13 @@ Item {
    Warn { objectName: "stepError"; visible: controllerRuntime.stepError !== ""; text: controllerRuntime.stepError }
 
    // 4. What the switches do in flight: capture, zone, zoom, the controller's mode, what happens when the link is gone.
-   ColumnLayout {
+   FoldSection {
     objectName: "controllerTable"
-    Layout.fillWidth: true
-    spacing: 0
-    ActionRow { key: "target"; three: true }
+    framed: true
+    foldable: false
+    showTitle: false
+    bodySpacing: 0
+    ActionRow { key: "target"; three: true; topLine: false }
     ActionRow { key: "zone" }
     ActionRow { key: "zoom" }
     ListRow {
@@ -388,6 +390,7 @@ Item {
    FoldSection {
     id: more
     objectName: "controllerMore"
+    framed: true
     title: "Усі канали · Налаштувати стіки"
     headerName: "controllerChannelsToggle"
     onOpenChanged: root.channelsOpen = open

@@ -3,7 +3,7 @@ import QtQuick.Layouts
 
 // The key numbers of a window (approved design 2026-12-15): a grid of 3 (or 4) small grey tiles, each a label, the
 // value and its unit, e.g. «Затримка / 42 мс». items: [{obj, valueObj, label, value, unit, trend, alert, level, hint}]
-// - trend: "↑" / "↓" next to the unit; alert: true paints the unit and the arrow red (the mockup's «79 ↑ °C»);
+// - trend: "↑" / "↓" next to the unit; alert: true paints the unit and the arrow red (the mockup's «79 °C ↑»);
 // - level: bad paints the value red (the mockup keeps every other value white).
 // «—» for a value the station does not know.
 Item {
@@ -64,7 +64,7 @@ Item {
                         id: unitLabel
                         visible: text !== ""
                         anchors.baseline: valueLabel.baseline
-                        text: (tile.modelData.trend ? tile.modelData.trend + (tile.modelData.unit ? " " : "") : "") + (tile.modelData.unit || "")
+                        text: (tile.modelData.unit || "") + (tile.modelData.trend ? (tile.modelData.unit ? " " : "") + tile.modelData.trend : "")
                         color: tile.modelData.alert ? theme.winBadText : theme.winText2
                         font.family: theme.font; font.pixelSize: 11
                         elide: Text.ElideRight

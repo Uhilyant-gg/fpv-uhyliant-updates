@@ -13,7 +13,6 @@ SideSheet {
     contentItem: Loader {
         id: starlinkContent
         objectName: "starlinkContent"
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             StarlinkPanel {

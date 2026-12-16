@@ -375,10 +375,12 @@ Item {
     low: 3.3
    }
    // One row per part: a click unfolds its numbers or opens its window.
-   ColumnLayout {
+   FoldSection {
     objectName: "hardwareRows"
-    Layout.fillWidth: true
-    spacing: 0
+    framed: true
+    foldable: false
+    showTitle: false
+    bodySpacing: 0
     ListRow {
      id: cameraRow
      objectName: "hardwareCamera"
@@ -387,7 +389,7 @@ Item {
      name: "Камера"
      value: root.cameraValue
      dots: [level]
-     topLine: root.expanded
+     topLine: false
      expanded: root.cameraOpen
      selfToggle: false
      showChevron: root.expanded
@@ -476,6 +478,7 @@ Item {
    FoldSection {
     id: diag
     objectName: "hardwareDiag"
+    framed: true
     title: "Для діагностики"
     headerName: "hardwareDiagToggle"
     heading: root.expanded

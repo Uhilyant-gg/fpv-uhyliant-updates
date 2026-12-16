@@ -348,6 +348,7 @@ Item {
    // The signal path: one row per link, a click unfolds its numbers and the buttons that need the pilot.
    FoldSection {
     objectName: "connectionChain"
+    framed: true
     title: "Шлях сигналу"
     heading: true
     foldable: false
@@ -366,7 +367,7 @@ Item {
       leadLevel: modelData.level === "unknown" ? "off" : modelData.level
       name: root.segmentName(modelData.key)
       value: root.boxWord(modelData)
-      topLine: index > 0 || root.expanded
+      topLine: index > 0
       expanded: open
       selfToggle: false
       showChevron: open
@@ -409,6 +410,7 @@ Item {
    // This flight's events.
    FoldSection {
     objectName: "connectionOutages"
+    framed: true
     visible: root.events.length > 0 && !check.setup
     title: "Події за політ"
     heading: true
@@ -420,6 +422,7 @@ Item {
    FoldSection {
     id: diag
     objectName: "connectionCharts"
+    framed: true
     title: "Для діагностики"
     headerName: "connectionMoreCharts"
     heading: root.expanded

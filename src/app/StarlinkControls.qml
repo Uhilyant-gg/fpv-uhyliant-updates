@@ -39,6 +39,15 @@ Rectangle {
  function buttonText(a) { return a.kind === "toggle" ? root.label(a) + (a.value === true ? " увімк." : " вимк.") : root.label(a) }
  readonly property string droneState: armedKnown ? "у повітрі · обережно" : (mayBeArmed ? "може бути в повітрі" : "на землі · можна")
 
+ readonly property var shown: root.mode === "main" && ctl ? ctl.actions.filter(function (a) { return a.key !== "skyMap" }) : []
+ // What the dish lets us only read (its settings need a Starlink login): no button that cannot work.
+ readonly property var readOnly: shown.filter(function (a) { return a.locked === true })
+ function readValue(a) {
+  if (a.kind === "toggle") return a.value === true ? "увімкнено" : "вимкнено"
+  var found = (a.choices || []).filter(function (c) { return c.value === a.value })
+  return found.length ? found[0].text : "—"
+ }
+
  function ask(key, value) {
   var q = ctl.question(key, value)
   if (!q || !q.title) { ctl.run(key, value); return }
@@ -107,7 +116,7 @@ Rectangle {
    Layout.topMargin: 2
    spacing: 6
    Repeater {
-    model: root.mode === "main" && root.ctl ? root.ctl.actions.filter(function (a) { return a.key !== "skyMap" }) : []
+    model: root.shown.filter(function (a) { return a.locked !== true })
     Row {
      id: row
      required property var modelData
@@ -153,9 +162,21 @@ Rectangle {
     }
    }
   }
+  KeyValueGrid {
+   objectName: "starlinkReadOnly"
+   visible: root.readOnly.length > 0
+   rows: root.readOnly.map(function (a) { return {k: root.label(a), v: root.readValue(a), obj: "starlinkReadOnly-" + a.key} })
+  }
+  Text {
+   objectName: "starlinkReadOnlyHint"
+   visible: root.readOnly.length > 0
+   text: "Змінюються лише в застосунку Starlink."
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+   wrapMode: Text.Wrap; Layout.fillWidth: true
+  }
   // What a command answered, or why the dish does not take it.
   Repeater {
-   model: root.mode === "main" && root.ctl ? root.ctl.actions.filter(function (a) { return a.key !== "skyMap" }) : []
+   model: root.shown.filter(function (a) { return a.locked !== true })
    RowLayout {
     id: noteRow
     required property var modelData
