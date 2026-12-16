@@ -13,7 +13,7 @@ Item {
  property string title: ""
  property string icon: "settings"
  // Tab icons by key when a tab brings none (the tab list in the popup stays plain data).
- readonly property var tabIcons: ({controller: "keyboard", recording: "movie", broadcast: "broadcast", station: "device-floppy"})
+ readonly property var tabIcons: ({controller: "device-gamepad-2", osd: "layout-grid", streams: "video", recording: "movie", broadcast: "broadcast", station: "device-floppy"})
  property string subtitle: ""   // one line under the title: what this section is for
  property var tabs: []          // [{key, label, detail}]
  property var pages: ({})       // key -> Component

@@ -10,6 +10,8 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
+ // Inside «Налаштування станції» → «Відеопотоки»: the hub has the one ×, and the cameras' presets stand on top.
+ property bool inHub: false
  property color fg: theme.text
  property color sub: theme.textDim
  property color green: theme.ok
@@ -139,7 +141,7 @@ Item {
   id: header
   objectName: "videoPresetsHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-  Text { text: "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
+  Text { text: root.inHub ? "Відеопотоки" : "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
   Text {
    text: "ⓘ"; color: root.sub; font.pixelSize: 16
    HoverHint { delay: 300; text: "«Авто» — головний режим: камера сама підбирає бітрейт і кадри/с за каналом. Або один із 9 пресетів (клавіші 2…9, 0): кожен наступний — помітно чіткіша або плавніша картинка й ≈1,7 раза більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
@@ -172,7 +174,7 @@ Item {
     }
    }
   }
-  Button { objectName: "closeVideoPresets"; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
+  Button { objectName: "closeVideoPresets"; visible: !root.inHub; flat: true; text: "Закрити"; onClicked: root.closeRequested() }
  }
  ScrollView {
   id: scroll
@@ -185,6 +187,12 @@ Item {
   width: scroll.availableWidth - theme.scrollGutter
   spacing: 10
 
+  Loader {
+   Layout.fillWidth: true
+   active: root.inHub
+   visible: active
+   sourceComponent: Component { StreamCameras {} }
+  }
 
   // A good news line fades by itself after 3 s (videoPresets clears it); an error stays until the next action.
   Text {
@@ -218,7 +226,7 @@ Item {
      Item { Layout.fillWidth: true }
      Button {
       objectName: "videoPresetsAutoOn"
-      visible: !parent.parent.parent.card.on
+      visible: !parent.parent.parent.card.on && !root.inHub  // in the hub the cameras' chips do it
       text: "Увімкнути Авто"
       onClicked: videoPresets.choose("1")
      }
@@ -232,7 +240,8 @@ Item {
     }
     Text {
      objectName: "videoPresetsAutoHead"
-     text: parent.parent.card.head
+     // «Відеопотоки» with no camera connected: this card holds the limits, one set for all the cameras.
+     text: root.inHub && !devicesModel.activeName ? "Межі «Авто» — одні для всіх камер" : parent.parent.card.head
      color: root.fg; font.pixelSize: 18; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Text {

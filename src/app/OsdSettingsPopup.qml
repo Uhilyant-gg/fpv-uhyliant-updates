@@ -28,9 +28,7 @@ CenterPopup {
                 onCloseRequested: osdSettingsPopup.close()
                 onArrangeOnScreen: {
                     osdSettingsPopup.close();
-                    if (!w.connected && !w.setupMode)
-                        setupScreen.start();
-                    w.startOsdMove();
+                    w.arrangeOsdOnScreen();
                 }
             }
         }

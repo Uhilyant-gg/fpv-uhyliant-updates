@@ -11,6 +11,8 @@ Item {
  id: root
  signal closeRequested()
  signal arrangeOnScreen()
+ // Inside «Налаштування станції» → «OSD» the hub has the one ×.
+ property bool inHub: false
 
  // What the flight screen shows, for the preview (Main.qml gives them; a test may leave them empty).
  property Item videoSource: null      // the main video item: its live picture under the preview's OSD
@@ -102,6 +104,7 @@ Item {
    subtitle: "пресет «" + osdPresets.activeName + "»"
    titleName: "osdTitle"
    closeName: "osdClose"
+   closable: !root.inHub
    onCloseRequested: root.closeRequested()
   }
   Text {
