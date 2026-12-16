@@ -5,8 +5,8 @@ import QtMultimedia
 import Uhyliant.Video
 
 // One additional video window over the flight video, placed by the pilot.
-// A click on the picture swaps it with the main video; dragging moves it; the corner
-// handle resizes it. Small buttons appear while the mouse is over it and hide again.
+// A click on the picture swaps it with the main video; dragging moves it. Its size is locked until the pilot
+// unlocks it; then every edge and corner resizes it. Small buttons appear while the mouse is over it and hide again.
 Item {
  id: root
  property int slot: 0
@@ -43,7 +43,7 @@ Item {
  readonly property real boxX: (win.x || 0) * width
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
- readonly property real boxH: boxW * 9 / 16
+ readonly property real boxH: win.h ? win.h * height : boxW * 9 / 16  // 16:9 until the pilot shapes it
  // A camera's stream goes through the station's own low-delay player. Setting up the flight screen there is no
  // stream: the window shows a still picture (setup-field.jpg, the thermal look for a thermal stream).
  readonly property bool live: !extraWindows.demo
@@ -291,38 +291,32 @@ Item {
    }
   }
 
-  Rectangle { // resize handle in the corner
-   objectName: "extraWindowResize" + root.slot
-   // Only under the mouse, on a map too (owner, 2026-12-02).
-   visible: !root.fullscreen && tools.running
-   width: 18; height: 18; radius: 4
-   anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 2
-   color: "#cc22364b"; border.color: "#7897b5"
-   Text { anchors.centerIn: parent; text: "◣"; color: root.fg; font.pixelSize: 11 }
-   MouseArea {
-    // Bottom-left corner: the window grows to the left and down, its top-right corner stays.
-    anchors.fill: parent
-    cursorShape: Qt.SizeBDiagCursor
-    preventStealing: true
-    property real startW
-    property real startX
-    property real rightEdge
-    property real limit
-    onPressed: function(mouse) {
-     startW = root.boxW; startX = mapToItem(root, mouse.x, mouse.y).x; rightEdge = root.boxX + root.boxW
-     limit = extraWindows.maxWidth(root.slot, rightEdge / root.width, root.boxY / root.height) * root.width
-    }
-    onPositionChanged: function(mouse) {
-     // Never past a neighbour or the area's edge (the station knows where the others stand).
-     var w = Math.max(Math.min(root.width * 0.12, limit), Math.min(limit, startW - (mapToItem(root, mouse.x, mouse.y).x - startX)))
-     frame.width = w; frame.height = w * 9 / 16; frame.x = rightEdge - w
-    }
-    onReleased: {
-     extraWindows.place(root.slot, frame.x / root.width, root.boxY / root.height, frame.width / root.width)
-     frame.x = Qt.binding(function() { return root.fullscreen ? 0 : root.boxX })
-     frame.width = Qt.binding(function() { return root.fullscreen ? root.width : root.boxW })
-     frame.height = Qt.binding(function() { return root.fullscreen ? root.height : root.boxH })
-    }
+  // Unlocked (the 🔒 button): any edge or corner resizes into any shape; the picture fits inside (owner 2026-12-16).
+  // A moving edge sticks to the screen's edges and the other windows and never goes over one (window_layout.resize).
+  ResizeHandles {
+   id: resizer
+   objectName: "extraResizers" + root.slot
+   anchors.fill: parent
+   visible: !root.fullscreen && root.win.locked === false
+   space: root
+   prefix: "extraResize" + root.slot
+   marks: tools.running || pressed
+   property rect from
+   onStarted: from = Qt.rect(frame.x, frame.y, frame.width, frame.height)
+   onDragged: function(dx, dy, left, top, right, bottom) {
+    var W = root.width, H = root.height
+    var got = extraWindows.resized(root.slot, from.x / W, from.y / H, from.width / W, from.height / H,
+     (from.x + (left ? dx : 0)) / W, (from.y + (top ? dy : 0)) / H,
+     (from.width + (right ? dx : 0) - (left ? dx : 0)) / W, (from.height + (bottom ? dy : 0) - (top ? dy : 0)) / H)
+    frame.x = got.x * W; frame.y = got.y * H; frame.width = got.w * W; frame.height = got.h * H
+   }
+   onFinished: {
+    if (frame.width !== from.width || frame.height !== from.height)
+     extraWindows.resize(root.slot, frame.x / root.width, frame.y / root.height, frame.width / root.width, frame.height / root.height)
+    frame.x = Qt.binding(function() { return root.fullscreen ? 0 : root.boxX })
+    frame.y = Qt.binding(function() { return root.fullscreen ? 0 : root.boxY })
+    frame.width = Qt.binding(function() { return root.fullscreen ? root.width : root.boxW })
+    frame.height = Qt.binding(function() { return root.fullscreen ? root.height : root.boxH })
    }
   }
 
@@ -364,6 +358,11 @@ Item {
     width: 28; height: 24; padding: 0; font.pixelSize: 13
     background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
    }
+   Tool { objectName: "extraLock" + root.slot; visible: !root.fullscreen
+    readonly property bool locked: root.win.locked !== false
+    contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 15; height: 15; kind: parent.parent.locked ? "lock" : "lock-open"; color: parent.parent.locked ? root.fg : root.amber } }
+    onClicked: extraWindows.setLocked(root.slot, !locked)
+    HoverHint { text: parent.locked ? "Розмір замкнено. Натисніть, щоб змінювати його за краї й кути." : "Розмір можна змінювати за краї й кути. Натисніть, щоб замкнути." } }
    Tool { objectName: "extraSwap" + root.slot; visible: !root.fullscreen; text: "⇄"; onClicked: root.swapRequested(root.slot); HoverHint { text: "Поміняти з основним відео (Tab)." } }
    Tool { objectName: "extraFullscreen" + root.slot; text: "⤢"; onClicked: extraWindows.setFullscreen(root.slot, !root.fullscreen); HoverHint { text: root.fullscreen ? "Повернути у вікно (Esc)." : "На весь екран." } }
    // A separate Windows window, also with one display (owner, 2026-12-02): move it anywhere, any size.

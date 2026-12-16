@@ -177,3 +177,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   what the window shows is flight_journal.py; summary.json has `v` (older ones are recounted from seconds.jsonl once).
 - «Відео» and «Звіти» (2026-12-16): video_library.py (first frames cached in <account data>/video-thumbs, disk estimate from the chosen quality);
   station_reports.details()/copyForClaude() (bundle redaction + Windows user name hidden).
+- Window resize (owner 2026-12-16): ONLY the video windows, the map and the target zoom window resize, by any edge or
+  corner into any shape (the picture fits inside), and only when unlocked (🔒 button, locked by default, per window).
+  Edges stick ~10 px to the screen and other windows (window_layout.resize, ResizeHandles.qml); size/place/lock are
+  remembered (extra_windows.json per camera; targetLook.zoomW/H/Locked). Data windows are never resizable; no
+  double-click reset. Moving is as before (the zoom window still goes to a corner).
+
