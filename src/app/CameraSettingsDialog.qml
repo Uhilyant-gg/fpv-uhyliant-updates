@@ -21,12 +21,8 @@ Popup {
  property string error: ""
  property bool confirmReboot: false
  property bool confirmDelete: false
- // Online = the home screen's rule: any of its connections answers or is being checked.
- readonly property bool online: {
-  var st = connectionsRuntime.statuses[deviceId] || {}
-  for (var k in st) if (st[k].state === "available" || st[k].state === "checking") return true
-  return false
- }
+ // Online = the home screen's rule: it answers, or the station has only just started and not heard it yet.
+ readonly property bool online: ((connectionsRuntime.presence || {})[deviceId] || "offline") !== "offline"
  readonly property string seenText: !online && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
  // Someone in the group flies this camera now: nothing is done to it from here.
  readonly property string flyingBy: typeof groupServer !== "undefined" && groupServer ? (groupServer.flights[deviceId] || "") : ""
@@ -355,17 +351,6 @@ Popup {
    Layout.fillWidth: true
    spacing: 8
    readonly property var facts: settingsColumn.facts
-
-  // «USB-пристрої» (owner 2026-12-16): a grabber (thermal or day camera), a USB thermal core, a USB camera on this
-  // camera; only while one is plugged in. The microphone has its own button, never here.
-  FoldSection {
-   objectName: "cameraThermal"
-   visible: root.ours && thermalBox.shown
-   title: "USB-пристрої"
-   heading: true
-   foldable: false
-   ThermalPipBox { id: thermalBox; deviceId: root.deviceId }
-  }
 
   // Uhiles: the type the pilot chose + what the station knows, read-only (owner «Б», 2026-12-08).
   FoldSection {

@@ -2,6 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- Home cards (2026-12-16, owner on 2.1.31): `ConnectionsRuntime.presence` = online / checking (≤8 s after start: grey pulsing dot, not folded) / offline; only a real answer (SSH/agent or video) counts, not a port proven open. «Готую камеру…» shows only after the camera answered (`blockFor` «waiting» = no text, flight still waits). Not run in the real app window.
 - «Налаштування польотного екрана» replaces the simulation (owner, 2026-12-05, option «А»: plan «так»,
   Starlink = fake dish on the virtual camera, background = a real drone photo «Поле з дрона», public domain USDA,
   tools/build_setup_background.py → setup-field*.jpg; NOT released): PR 1 done — sample values stand still (no

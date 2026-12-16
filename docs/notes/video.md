@@ -2,6 +2,16 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,
+  corner/size/swap/enabled, the 30-fps cap and the agent's uh_usbpic removed; auto-crop kept, the stream uses it). The
+  USB device = the drone's second camera in the side panel («Камера 2 · USB» / «<name> · USB»); no «USB» tile, no
+  «Показ». Green tile = the camera SENDS it; window closed / «Вийти» = hold=1 (closed by the pilot is remembered, not
+  reopened by itself), opened in flight = hold=0. The main camera always sends in flight. Its ⚙ = the stream window
+  (UsbCameraBox: sending/why, «Назва», preset; «Антитуман»), device list only with several. Stream cannot start =
+  «не надсилає: <reason>», never composed; an older firmware still composing gets enabled=0 once. Capture follows
+  the BIG view: Shift+U swaps, the right click / switch / zoom act on the big camera; on camera 2 the station's own
+  tracker (zone_tracker fed by the big view's player, `tracked`), the camera's tracker not asked; a swap releases a
+  held target with a line. Right click works in ANY switch position; every switch MOVE wins (mouseMayCapture gone).
 - USB VIDEO AS ITS OWN STREAM + «USB-пристрої» (owner 2026-12-16 «варіант 1» + coordinator's points 5–9, decisions
   A/B/C; NOT released; PR station #699, firmware #64; firmware stream verified on E3822A, the rest only in tests/CI):
   Uhiles sends the USB device's picture as a second H.265 (VENC ch2, MI_DIVP crop+NV12 in hardware, RTP type 99,
@@ -175,6 +185,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Test day: is a microphone soldered on the owner's board, CPU of Opus on the SSC30KQ, lip sync. Changelog line (add with
   the version bump): «Звук з мікрофона камери: чути на ПК (M — увімкнути/вимкнути, гучність біля значка звуку), він
   є в записі польоту й у трансляції.»
+- CAMERA SOUND HISS (owner on 2.1.31, 2026-12-16: «звук є, але дуже фонить», meter full green at 0 %): measured on
+  E3822A (raw RTP Opus caught on the camera): a steady broadband hiss −19 dBFS RMS (70 Hz…2 kHz, a 430 Hz hump, no
+  50/100 Hz hum, no DC, 48 kHz mono as expected), Waybeam's audio.volume 80 = +12 dB digital, mi_ai VQE off and
+  impossible (no libAPC_LINUX.so in OpenIPC/our image; camera CPU 85–98 %). Station: camera_audio.NoiseCleaner (STFT
+  20/10 ms, 60–140 Hz high-pass, learnt noise floor, ≤18 dB down) before speakers/DVR/broadcast: hiss −19 → −32.6
+  dBFS, voice 9 dB above it kept within 2 dB, ≈1 % CPU, +10 ms. Meter = RMS of the cleaned sound (was the peak:
+  −10 dBFS for the hiss), «перевантаження» when the raw input clips. Firmware: audio.volume 67 (0 dB, +12 dB headroom
+  for motors). Electrical vs acoustic NOT told apart (needs the owner: battery vs bench power, motors off).
 - PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
   verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
   lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the

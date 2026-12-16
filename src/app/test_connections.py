@@ -5,7 +5,7 @@ from PySide6.QtCore import QObject, Signal
 
 import connection_profiles as cp
 import connections_runtime as cr
-from connections_runtime import ConnectionsRuntime
+from connections_runtime import ConnectionsRuntime, PRESENCE_WINDOW_S
 
 
 @pytest.mark.parametrize(
@@ -109,6 +109,54 @@ def test_initial_statuses(runtime):
     assert statuses["starlink"]["state"] == "unconfigured"
     assert statuses["cloud"] == cp.status_entry("unsupported", None, "WireGuard не запущено")
     assert not runtime.canFly("c1"), "nothing is selected yet"
+
+
+def test_at_start_a_camera_is_neither_online_nor_offline_until_it_is_heard(push_runtime):
+    """Owner, 2.1.31: «при запуску всі камери відразу показуються онлайн, хоча не всі насправді онлайн»."""
+    rt = push_runtime
+    assert rt.presence == {"c1": "checking"}
+    rt._prober.reachable = {}
+    rt.start()
+    assert rt.presence == {"c1": "checking"}, "no answer yet, the window is still open"
+    rt.clock.now += PRESENCE_WINDOW_S + 0.1
+    assert rt.presence == {"c1": "offline"}
+    rt._prober.reachable = {"192.168.1.10": 4}
+    rt._knocks._keep_s = 0
+    rt.refresh()
+    assert rt.presence == {"c1": "online"}
+    rt.stop()
+
+
+def test_a_real_answer_makes_a_camera_online_at_once_and_its_silence_offline(push_runtime):
+    rt = push_runtime
+    rt._knocks._keep_s = 0
+    rt.start()
+    assert rt.presence == {"c1": "online"}
+    rt._prober.reachable = {}
+    rt.refresh()
+    assert rt.presence == {"c1": "offline"}, "it was heard: no second «checking»"
+    rt.stop()
+
+
+def test_video_from_the_camera_is_an_answer_a_port_checked_from_outside_is_not(push_runtime):
+    class Reach:
+        def verdict(self, device_id):
+            return {"outside": "ok"}
+
+        def external_port(self, port):
+            return port
+
+    rt = push_runtime
+    rt._prober.reachable = {}
+    rt.setAddress("c1", "static", "93.170.12.5")
+    rt._reach = Reach()
+    rt.select("c1", "static")
+    rt.clock.now += PRESENCE_WINDOW_S + 0.1
+    rt.refresh()
+    assert rt.statuses["c1"]["static"]["state"] == "available", "the port is open"
+    assert rt.presence == {"c1": "offline"}, "which says nothing about the camera being switched on"
+    rt._note_packet(rt.pushPortFor("c1"))
+    assert rt.presence == {"c1": "online"}
 
 
 def test_refresh_knocks_on_ssh_and_chooses_the_answering_connection(runtime):

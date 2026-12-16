@@ -361,3 +361,17 @@ def test_a_network_failure_is_not_blamed_on_the_video_card(monkeypatch):
     with pytest.raises(OSError):
         llp.av_open("rtsp://camera")
     assert not llp.HW_DECODE["failed"]
+
+
+def test_the_big_view_feeds_the_station_tracker(app):
+    """Owner 2026-12-16: the capture follows the camera that is big. `tracked` follows `primary` until QML sets it; the
+    main player swapped into a window stops feeding zone_tracker and the window's player swapped in starts."""
+    player = llp.LowLatencyPlayer()
+    assert player.tracked is False
+    player.primary = True
+    assert player.tracked is True, "the main video by default"
+    player.tracked = False
+    assert player.tracked is False and player.primary is True
+    other = llp.LowLatencyPlayer()
+    other.tracked = True
+    assert other.tracked is True and other.primary is False

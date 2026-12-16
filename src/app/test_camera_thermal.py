@@ -383,20 +383,24 @@ def test_capture_is_only_on_the_main_video():
     assert "property bool pickEnabled: false" in (here / "VideoZoom.qml").read_text(encoding="utf-8")
 
 
-def test_shift_u_swaps_the_thermal_window_and_the_main_video():
-    """Owner 2026-12-16 («Автоперевірка 2.1.31»): in «окремим вікном» Shift+U is a real swap (the main video in the small
-    window, never gone); the right click on the swapped thermal picture captures nothing and says so; the recording keeps
-    the main video full size and the thermal picture in its window's place."""
+def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
+    """Owner 2026-12-16: Shift+U is the generic swap of «Камера 2 · USB» with the main video (the main video in the small
+    window, never gone); «основна камера — це та, яка розгорнута на весь екран»: the right click captures on the camera
+    that is big, its player feeds the station's tracker, the target's frame and zoom draw over it, a held target is let go
+    on the swap with a line; the recording keeps the main video full size and camera 2 in its window's place."""
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
     notes = (here / "FlightMessages.qml").read_text(encoding="utf-8")
-    assert "function onSwapWindowRequested()" in main and "w.swapThermal();" in main
+    assert 'sequence: "Shift+U"' in main and "onActivated: w.swapThermal()" in main
     assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
-    assert "cameraPip.setThermalShownAsMain(" in main
-    assert "onCaptureRefused: flightMessages.showCaptureHint()" in main
-    assert "pickEnabled: root.shownAsMain && !root.fullscreen" in window and "root.captureRefused()" in window
-    assert "function showCaptureHint()" in notes and "лише на основному відео" in notes
+    assert "readonly property Item bigWindow:" in main and "cameraZone.setOnSecond(bigWindow !== null)" in main
+    assert "tracked: w.bigWindow === null" in main and "tracked: root.shownAsMain" in window
+    assert "video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)" in main
+    assert "pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen" in window
+    assert "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "cameraZone.click(fx, fy);" in main
+    assert "function showCaptureHint(text)" in notes and "Ціль відпущено" in main
+    assert "лише на основному відео" not in notes + main
     assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main
     assert "sourceItem: visible ? parent.win.videoItem : null" in main
 
