@@ -44,6 +44,21 @@ Item {
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
  readonly property real boxH: win.h ? win.h * height : boxW * 9 / 16  // 16:9 until the pilot shapes it
+ // The picture's width / height: an unlocked or locked window takes this shape, so no black bands stay inside. 0: a map,
+ // a filled (cropped) picture, the main video swapped in, or no frame yet.
+ readonly property real pictureRatio: {
+  if (isMap || shownAsMain || picture.fill === true) return 0
+  if (!live) return still.implicitHeight > 0 ? still.implicitWidth / still.implicitHeight : 0
+  return out.sourceRect.height > 0 ? out.sourceRect.width / out.sourceRect.height : 0
+ }
+ function fitToPicture() {
+  if (opened && !fullscreen && !detached && !resizer.pressed && width > 0 && height > 0 && pictureRatio > 0)
+   extraWindows.fitPicture(slot, pictureRatio)
+ }
+ onPictureRatioChanged: Qt.callLater(fitToPicture)
+ onWidthChanged: Qt.callLater(fitToPicture)
+ onHeightChanged: Qt.callLater(fitToPicture)
+ onFullscreenChanged: Qt.callLater(fitToPicture)
  // A camera's stream goes through the station's own low-delay player. Setting up the flight screen there is no
  // stream: the window shows a still picture (setup-field.jpg, the thermal look for a thermal stream).
  readonly property bool live: !extraWindows.demo
@@ -54,7 +69,7 @@ Item {
  readonly property rect windowRect: Qt.rect(frame.x, frame.y, frame.width, frame.height)
  // A window opens: a stream's remembered zoom (restoreSession), else 1×.
  readonly property bool opened: win.open === true
- onOpenedChanged: if (opened && !isMap) { if (win.zoom) outZoom.showView(win.zoom); else outZoom.reset() }
+ onOpenedChanged: { if (opened && !isMap) { if (win.zoom) outZoom.showView(win.zoom); else outZoom.reset() } Qt.callLater(fitToPicture) }
  LowLatencyPlayer {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
@@ -76,7 +91,7 @@ Item {
   onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { livePlayer.stop(); livePlayer.play() } else if (root.win.open) restart()
  }
  // Moving the picture to another display: the player is re-opened there once.
- onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play() }
+ onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play(); Qt.callLater(fitToPicture) }
 
  Rectangle { // backdrop behind the small picture
   visible: !root.detached && !root.fullscreen && !root.shownAsMain
@@ -152,6 +167,7 @@ Item {
   }
  }
  Image { // setting up the flight screen: the still picture in place of the stream
+  id: still
   objectName: "extraSetupPicture" + root.slot
   parent: out.parent
   visible: extraWindows.demo && !root.isMap && !root.detached && root.win.open === true
@@ -226,8 +242,14 @@ Item {
   z: root.fullscreen ? 62 : root.baseZ + 3
   color: "transparent"
   radius: 0
-  border.width: root.fullscreen ? 0 : 2
-  border.color: root.isMap || root.playing || root.shownAsMain ? root.green : root.amber
+  // Locked: no outline, only a shadow. Unlocked: a thin line under the mouse (owner 2026-12-16).
+  WindowEdge {
+   anchors.fill: parent
+   visible: !root.fullscreen
+   prefix: "extraEdge" + root.slot
+   locked: root.win.locked !== false
+   active: tools.running || resizer.pressed || drag.pressed || handleArea.pressed
+  }
 
   // The buttons show while the mouse is over the window and hide the moment it leaves (owner,
   // 2026-12-02). A mouse resting still on the window hides them after 6 s, a move brings them back
@@ -312,7 +334,7 @@ Item {
    }
    onFinished: {
     if (frame.width !== from.width || frame.height !== from.height)
-     extraWindows.resize(root.slot, frame.x / root.width, frame.y / root.height, frame.width / root.width, frame.height / root.height)
+     extraWindows.finishResize(root.slot, frame.x / root.width, frame.y / root.height, frame.width / root.width, frame.height / root.height, root.pictureRatio, resizer.side, resizer.shift)
     frame.x = Qt.binding(function() { return root.fullscreen ? 0 : root.boxX })
     frame.y = Qt.binding(function() { return root.fullscreen ? 0 : root.boxY })
     frame.width = Qt.binding(function() { return root.fullscreen ? root.width : root.boxW })

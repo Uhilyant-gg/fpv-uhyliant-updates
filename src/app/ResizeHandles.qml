@@ -12,11 +12,13 @@ Item {
  property int thickness: 8
  property int corner: 18
  readonly property alias pressed: mem.pressed
+ readonly property alias side: mem.side   // the edges being dragged ("l", "br"…)
+ property bool shift: false               // Shift held: keep the free shape
  signal started()
  signal dragged(real dx, real dy, bool left, bool top, bool right, bool bottom)
  signal finished()
 
- QtObject { id: mem; property bool pressed: false; property point grab }
+ QtObject { id: mem; property bool pressed: false; property point grab; property string side: "" }
 
  component Handle: MouseArea {
   property string side: ""
@@ -25,13 +27,18 @@ Item {
   cursorShape: side === "l" || side === "r" ? Qt.SizeHorCursor
              : side === "t" || side === "b" ? Qt.SizeVerCursor
              : side === "tl" || side === "br" ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
-  onPressed: function(mouse) { mem.grab = mapToItem(root.space, mouse.x, mouse.y); mem.pressed = true; root.started() }
+  onPressed: function(mouse) {
+   mem.grab = mapToItem(root.space, mouse.x, mouse.y); mem.side = side
+   root.shift = (mouse.modifiers & Qt.ShiftModifier) !== 0
+   mem.pressed = true; root.started()
+  }
   onPositionChanged: function(mouse) {
    var p = mapToItem(root.space, mouse.x, mouse.y)
+   root.shift = (mouse.modifiers & Qt.ShiftModifier) !== 0
    root.dragged(p.x - mem.grab.x, p.y - mem.grab.y,
                 side.indexOf("l") >= 0, side.indexOf("t") >= 0, side.indexOf("r") >= 0, side.indexOf("b") >= 0)
   }
-  onReleased: { mem.pressed = false; root.finished() }
+  onReleased: function(mouse) { root.shift = (mouse.modifiers & Qt.ShiftModifier) !== 0; mem.pressed = false; root.finished() }
   onCanceled: { mem.pressed = false; root.finished() }
  }
 

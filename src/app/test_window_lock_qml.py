@@ -74,13 +74,13 @@ def box(i):
     f = find("extraWindowFrame%d" % i)
     return f.x(), f.y(), f.width(), f.height()
 
-def drag(a, b):
+def drag(a, b, held=Qt.NoModifier):
     a, b = QPoint(int(a[0]), int(a[1])), QPoint(int(b[0]), int(b[1]))
     QTest.mouseMove(window, a); pump(0.1)
-    QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, a); pump(0.05)
+    QTest.mousePress(window, Qt.LeftButton, held, a); pump(0.05)
     for k in range(1, 11):
         QTest.mouseMove(window, QPoint(a.x() + (b.x() - a.x()) * k // 10, a.y() + (b.y() - a.y()) * k // 10)); pump(0.02)
-    QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, b); pump(0.3)
+    QTest.mouseRelease(window, Qt.LeftButton, held, b); pump(0.3)
 
 def click(name):
     item = find(name)
@@ -104,19 +104,19 @@ QTest.mouseMove(window, QPoint(int(x + w / 2), int(y + h / 2))); pump(0.2)
 click("extraLock%d" % a)
 assert rt.windows[a]["locked"] is False
 
-# The left edge alone: wider, not taller.
+# With Shift (a free shape): the left edge alone makes it wider, not taller.
 x, y, w, h = box(a)
-drag((x + 2, y + h / 2), (x - 148, y + h / 2))
+drag((x + 2, y + h / 2), (x - 148, y + h / 2), Qt.ShiftModifier)
 nx, ny, nw, nh = box(a)
 assert nw > w + 130 and abs(nh - h) < 1 and abs((nx + nw) - (x + w)) < 1, (box(a), (x, y, w, h))
 # The bottom edge alone: taller, not wider.
 x, y, w, h = box(a)
-drag((x + w / 2, y + h - 2), (x + w / 2, y + h + 118))
+drag((x + w / 2, y + h - 2), (x + w / 2, y + h + 118), Qt.ShiftModifier)
 assert abs(box(a)[2] - w) < 1 and box(a)[3] > h + 100, box(a)
 assert rt.windows[a]["h"] is not None
 # The corner: to within a few pixels of the area's left and bottom edge, it sticks.
 x, y, w, h = box(a)
-drag((x + 2, y + h - 2), (7, 594))
+drag((x + 2, y + h - 2), (7, 594), Qt.ShiftModifier)
 nx, ny, nw, nh = box(a)
 assert abs(nx) < 0.5 and abs(ny + nh - 600) < 0.5, box(a)
 
