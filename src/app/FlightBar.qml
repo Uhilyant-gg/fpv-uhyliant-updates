@@ -171,6 +171,8 @@ Rectangle {
  HardwareCheck { id: hardwareCheck; video: root.video; telemetry: root.telemetry }
  // The group server's delay: looked at every 5 s while the bar is shown.
  Timer { interval: 5000; repeat: true; triggeredOnStart: true; running: root.visible && typeof groupServer !== "undefined" && groupServer !== null; onTriggered: groupServer.measurePing() }
+ // A bitrate as it reads (E3822A 2026-12-16: «0,0 Мбіт/с» while 30 kbit/s came in looked like «nothing»): from 1 Mbit/s in Mbit/s, under it in kbit/s.
+ function rate(kbps) { var k = Math.round(Number(kbps) || 0); return k >= 1000 ? (k / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : k + " кбіт/с" }
  readonly property real bitrateKbps: typeof linkDoctor !== "undefined" && linkDoctor && linkDoctor.details ? Number(linkDoctor.details.kbps || 0) : 0
  // The last minute of the link (link_watch.py), the same the «Зв’язок» window draws.
  readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
@@ -279,11 +281,11 @@ Rectangle {
       Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
       Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
       Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
+      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
-        text: (modelData.kbps > 0 ? "До станції доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" : "Відео зараз не доходить")
-            + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с" + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
+        text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : "Відео зараз не доходить")
+            + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }
       }
@@ -305,7 +307,7 @@ Rectangle {
         + (root.linkKind !== "" ? (row.tunnel !== "" ? " · канал зашифровано (" + row.tunnel + ")" : " · канал не зашифровано (зашифрований — через WireGuard)") : "")
         + "; кадри й бітрейт — як приходять зараз"
         + (row.sizeOff || row.fpsOff || row.kbpsOff ? "; жовте камера тримає інакше, ніж у пресеті («" + (row.want.name || "") + "»: " + (row.want.size || "").replace("x", "×") + " · " + (row.want.fps || "") + " к/с · " + ((row.want.bitrateKbps || 0) / 1024).toFixed(1).replace(".", ",") + " Мбіт/с)" : "")
-        + (row.sentKbps > 0 ? "; камера шле " + (row.sentKbps / 1000).toFixed(1).replace(".", ",") + " Мбіт/с, доходить " + (modelData.kbps / 1000).toFixed(1).replace(".", ",") + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
+        + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + ", доходить " + root.rate(modelData.kbps) + (row.kbpsLost ? " (втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "% — дивіться «Зв’язок»)" : "") : "")
         + (root.readOnlyWhy !== "" ? ". Пресет змінити звідси не можна. " + root.readOnlyWhy : ". Натисніть, щоб вибрати пресет." + (row.keys ? " Клавіші 1…0 — пресети" + (row.auto ? "" : ", − / + — бітрейт на крок") + " (цей потік на весь екран)." : "")) : ": якість цього потоку станція змінювати не може (прошивка камери не дає).") }
     }
    }

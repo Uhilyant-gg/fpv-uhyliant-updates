@@ -457,6 +457,11 @@ assert 'канал зашифровано (WireGuard)' in child(bar, 'flightBarS
 # 2.0.45: the camera sends 4,0 Mbit/s, 3,2 arrive → the received number turns amber.
 kbps = child(bar, 'flightBarStreamKbps1')
 assert kbps.property('text') == '3,2 Мбіт/с'
+# E3822A 2026-12-16: 30 kbit/s arrived and the row said «0,0 Мбіт/с» (read as «nothing»): under 1 Mbit/s in kbit/s.
+for _value, _text in ((30, '30 кбіт/с'), (999.6, '1,0 Мбіт/с'), (4963, '5,0 Мбіт/с'), (3200, '3,2 Мбіт/с')):
+    props['linkDoctor']._v['details'] = dict(props['linkDoctor']._v['details'], kbps=_value)
+    props['linkDoctor'].changed.emit(); app.processEvents()
+    assert kbps.property('text') == _text, (_value, kbps.property('text'))
 ok_color = kbps.property('color').name()
 for _ in range(3):  # short in 3 readings in a row
     props['cameraMetrics'].changed.emit()
