@@ -198,6 +198,42 @@ def single_shot(delay, callback):
         window.findChild(QObject, 'preflightGo').clicked.emit()
         app.processEvents()
         assert flights == ['c1'], flights
+        # Owner 2026-12-16: the card never changes size, nothing on it moves, whatever its words and states are.
+        def layout():
+            for _ in range(10):
+                app.processEvents()
+            window.grabWindow()
+            card = one(window, 'cameraCard')
+            found = {'card': (card.width(), card.height())}
+            for name in ('cameraSettings', 'cameraFly', 'connection-local', 'connection-starlink', 'connection-static', 'connection-cloud'):
+                part = one(window, name)
+                at = part.mapToItem(card, QPointF(0, 0))
+                found[name] = (round(at.x()), round(at.y()), part.width(), part.height())
+            return found
+        before = layout()
+        assert one(window, 'cameraCodeLine').property('height') >= 18
+        def same(state):
+            assert layout() == before, (state, before, layout())
+        runtime._addresses['c1']['facts'] = {'firmware': 'Uhiles 2.1.28 довга назва прошивки камери'}
+        runtime.changed.emit()
+        same('a long version')
+        runtime._addresses['c1'].pop('facts'); runtime.changed.emit()
+        same('no version yet')
+        for kind in ('local', 'starlink', 'static', 'cloud'):
+            runtime._selected['c1'] = kind; runtime.changed.emit()
+            same('chosen ' + kind)
+        add._updating = True; add._phase = 'flash'; add.changed.emit()
+        same('updating')
+        add._phase = 'failed'; add._action = 'retry'; add._reason = 'Дуже довгий текст причини ' * 5; add.changed.emit()
+        same('update failed')
+        add._phase = ''; add._updating = False; add._action = ''; add.changed.emit()
+        one(window, 'cameraSettings').clicked.emit()
+        app.processEvents()
+        window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик з дуже довгою назвою для перевірки ширини картки')
+        window.findChild(QObject, 'cameraSettingsDialog').close()
+        app.processEvents()
+        assert one(window, 'cameraNameLine').property('text').startswith('Квадрик з дуже'), 'the name is kept'
+        same('a long name')
         # The side windows keep their 12 px: nothing lies on the window's edge (owner 2026-12-16).
         for popup in ('hardwarePopup', 'connectionPopup', 'controllerSidePopup', 'starlinkPopup'):
             sheet = window.findChild(QObject, popup)
