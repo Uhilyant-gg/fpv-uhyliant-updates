@@ -1,8 +1,10 @@
 """The flight video's own player (low_latency_player.py): opens the stream without buffering, shows only the
 newest frame, behaves like Qt's MediaPlayer for Main.qml."""
 
+import struct
 import sys
 import threading
+from fractions import Fraction
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -375,3 +377,31 @@ def test_the_big_view_feeds_the_station_tracker(app):
     other = llp.LowLatencyPlayer()
     other.tracked = True
     assert other.tracked is True and other.primary is False
+
+
+def test_a_flushed_stream_is_paced_by_the_camera_s_real_frame_times_and_kept_in_step(monkeypatch):
+    """FFmpeg calls each frame by the delimiter before it (frame_flush); the pacing and the two streams' sync get the
+    camera's own time of the frame back."""
+    import frame_flush
+    import stream_sync
+
+    flush = frame_flush.FrameFlush("h265", "second")
+    for seq, ts in ((0, 9000), (1, 12600)):
+        flush.out(struct.pack("!BBHII", 0x80, 0x80 | 97, seq, ts, 1) + b"\x02\x01")
+    frame_flush.register(54321, flush)
+    asked = []
+    monkeypatch.setattr(stream_sync.SYNC, "delay", lambda role, real, due: asked.append((role, real)) or 0.004)
+    try:
+        player = llp.LowLatencyPlayer()
+        player._flush_port = 54321
+        seen, shown = [], []
+        player._pacer.due = lambda media: seen.append(media) or 10.0
+        player._presenter = type("P", (), {"push": lambda self, due, item: shown.append(due)})()
+        frame = av.VideoFrame(64, 48, "yuv420p")
+        frame.pts, frame.time_base = 1, Fraction(1, 90000)  # FFmpeg: 9000 + 1 = the delimiter after 9000 = 12600
+        player._put(player._generation, frame)
+        assert asked == [("second", 12600)]
+        assert abs(seen[0] - 3600 / 90000) < 1e-9  # the real frame's time, not the delimiter's
+        assert shown == [10.004]
+    finally:
+        frame_flush.register(54321, None)

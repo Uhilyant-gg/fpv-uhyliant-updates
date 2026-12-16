@@ -26,6 +26,8 @@ from PySide6.QtCore import Property, QObject, QSize, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
+import frame_flush
+import stream_sync
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
 import zone_tracker
@@ -268,6 +270,10 @@ class LowLatencyPlayer(QObject):
         self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
         self._pacer = FramePacer()
         self._hold = None  # rtp_relay.DisplayHold of the main flight video
+        # The stream's loopback port (its SDP): the station's FrameFlush there maps FFmpeg's frame times to the camera's
+        # and puts the two streams in step (stream_sync).
+        self._flush_port = 0
+        self._ts_base = frame_flush.TsBase()
         self._heals = False  # the decoder hands out frames FFmpeg calls corrupt (intra refresh heals them)
         self._presenter = None  # the pacing thread, while a live stream plays
         self._direct_sink = None
@@ -368,6 +374,8 @@ class LowLatencyPlayer(QObject):
         generation = self._generation
         self._stop_presenter()
         target, fmt = media_target(self._source)
+        self._flush_port = frame_flush.sdp_port(target) if fmt == "sdp" else 0
+        self._ts_base.reset()
         if self.pacing and (fmt == "sdp" or "://" in target):  # live video; a recorded file plays as before
             self._pacer = FramePacer()
             # The paced frame goes into the video output from the pacing thread itself, as Qt's own players do:
@@ -507,6 +515,7 @@ class LowLatencyPlayer(QObject):
         probe = None  # {"cancel": Event, "result": session or None, "done": Event}
         next_try = time.monotonic() + self.udp_retry_s
         self._pacer.reset()  # a new stream: its clock starts anew
+        self._ts_base.reset()
         self._heals = False  # a new decoder: FFmpeg's default
         if self._hold is not None:
             self._hold.reset()
@@ -530,6 +539,7 @@ class LowLatencyPlayer(QObject):
                             _close(container)
                             container, packets, transport, frame = probe["result"]
                             self._pacer.reset()
+                            self._ts_base.reset()
                             self._heals = False
                             if self._hold is not None:
                                 self._hold.reset()
@@ -585,7 +595,17 @@ class LowLatencyPlayer(QObject):
             qt_frame.setStartTime(int(frame.time * 1_000_000))
         presenter = self._presenter
         if presenter is not None:
-            due = self._pacer.due(frame.time)
+            media, real, flush = frame.time, None, None
+            if self._flush_port and frame.time is not None:
+                flush = frame_flush.for_port(self._flush_port)
+                called = self._ts_base.called(flush.sent_ts, frame.time) if flush is not None else None
+                if called is not None:
+                    real = flush.real_ts(called)
+                    # FFmpeg calls a frame by the delimiter before it: its pacing uses the camera's real time
+                    media = frame.time + frame_flush.signed(real - called) / frame_flush.HZ
+            due = self._pacer.due(media)
+            if flush is not None:
+                due += stream_sync.SYNC.delay(flush.role, real, due)  # the other stream may need it to wait
             if self._primary and due <= time.monotonic():
                 PRIMARY_STATS.came_late()  # after its moment: shown at once (the network or decoding held it)
             presenter.push(due, (generation, qt_frame))
