@@ -17,6 +17,7 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.28 (2026-12-16): the same fw commit 2e307ba and agent 4bb2d0f as v2.1.27, the station's number 2.1.28.
     # v2.1.27 (2026-12-16): the tracker uses much less camera CPU (99 % -> ~70 %, frame ~5x/s) (fw#56), the station
     # agent of 4bb2d0f (separate control frame counter, audit pack 1) (fw#57).
     # v2.1.26 (2026-12-15): the camera tracker re-landed (the camera keeps the target itself, the capture hits what was
@@ -76,12 +77,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.27",
-        "version": "2.1.27",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.27/"
+        "build": "v2.1.28",
+        "version": "2.1.28",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.28/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "6f3ecec54018c4d2bebe18693539d410e13a29c01dfe9c72d4103cac01cae920",
-        "size": 7087954,
+        "sha256": "557396ef9d8e817b37212c3065c14e31b9c2aab526457f55ca51373d0b9fef48",
+        "size": 7086974,
         "agent_md5": "269de94b58b09298048b9dbd06edb56a",
     },
 }

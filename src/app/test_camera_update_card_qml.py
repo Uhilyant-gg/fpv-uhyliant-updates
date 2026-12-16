@@ -219,7 +219,9 @@ import main
 sys.argv = ['main.py', '--first-run-acceptance-smoke']
 main.main()
 assert (root / 'home-connection-tested').is_file(), 'interaction did not complete'
-print('ok')
+print('ok', flush=True)
+# Skip Qt's teardown: on Linux CI it sometimes segfaults (-11) after «ok» (verify 49728436609, 49721803167).
+import os; os._exit(0)
 """
 
 

@@ -2414,12 +2414,16 @@ def test_a_young_camera_gets_the_agent_without_the_fc_port_and_the_port_later(tm
         return next(answers) if "start-stop-daemon" in command else (0, "")
 
     shell.run = run
+    before = time.monotonic()
     agent._ensure()
+    after = time.monotonic()
     start = next(c for c in shell.ran if "start-stop-daemon" in c)
     assert ca.NO_FC in start and start.index(ca.NO_FC) < start.index("start-stop-daemon")
     assert agent._fc_conf is None, "the agent runs without the port"
-    left = agent._fc_wait_until - time.monotonic()
-    assert fl.SETTLE_S - 46 + 5 - 2 < left <= fl.SETTLE_S - 46 + 5
+    # Bounded by the clock read around the call, not a later read: on Windows time.monotonic steps 15.6 ms, so
+    # (t + 79) - t may come out as 79.00000000000006 in floats (verify 49739439750); a tiny epsilon absorbs it.
+    wait = fl.SETTLE_S - 46 + 5
+    assert before + wait - 1e-6 <= agent._fc_wait_until <= after + wait + 1e-6
     agent._status_at = time.monotonic()  # it answers
     count = len(shell.ran)
     agent._ensure()
