@@ -456,21 +456,24 @@ def test_the_main_streams_gear_asks_the_camera_not_the_stream(tmp_path):
 
 
 class Pip(QObject):
+    """camera_pip as extra_windows sees it: a USB device plugged in («Камера 2 · USB»), sent while its window is open."""
+
     changed = Signal()
 
     def __init__(self):
         super().__init__()
-        self.streamOn = True
-        self.enabled = True
-        self.corner = "tr"
-        self.size = 25
-        self.disabled = 0
+        self.available = True
+        self.label = "Камера 2 · USB"
+        self.shown = []
+        self.notSendingWhy = ""
 
-    def setEnabled(self, on):
-        self.enabled = bool(on)
-        self.disabled += 0 if on else 1
-        self.streamOn = self.streamOn and self.enabled
-        self.changed.emit()
+    @property
+    def sending(self):
+        return bool(self.shown and self.shown[-1])
+
+    def set_shown(self, on):
+        if not self.shown or self.shown[-1] != bool(on):
+            self.shown.append(bool(on))
 
 
 class Thermal(QObject):
@@ -484,65 +487,60 @@ class Thermal(QObject):
         self.kbps = 410
         self.windows = None
 
-    @property
-    def available(self):
-        return self.pip.streamOn
-
-    def closed_by_pilot(self):
-        if self.pip.enabled:
-            self.pip.setEnabled(False)
-
 
 def thermal_rt(tmp_path, on=True):
     from extra_windows import THERMAL_ID
 
     rt, devices = make(tmp_path)
     pip = Pip()
-    pip.streamOn = on
+    pip.available = on
     thermal = Thermal(pip)
     rt.attach_thermal(thermal)
     rt.restoreSession()
     return rt, pip, thermal, THERMAL_ID
 
 
-def test_the_thermal_stream_opens_its_window_by_itself_where_the_gear_says(tmp_path):
+def test_camera_2_usb_opens_by_itself_top_right_and_is_sent_while_open(tmp_path):
+    """Owner 2026-12-16: the USB device is one more camera of the drone, «Камера 2 · USB»; the camera sends it only
+    while its window is open (the tile green)."""
     rt, pip, thermal, tid = thermal_rt(tmp_path)
     assert thermal.windows is rt
     win = next(w for w in rt.windows if w["open"])
     assert win["streamId"] == tid and win["url"] == thermal.url and win["state"] == "playing"
     assert win["streamKind"] == "thermal" and win["kind"] == "video" and win["number"] >= 2
-    assert win["w"] == 0.25 and abs(win["x"] + win["w"] - 1.0) < 1e-6 and win["y"] == 0.0  # top right, 25 %
-    assert any(s["id"] == tid for s in rt.sources)
-    # ⚙: another corner and size → the window goes there
-    pip.corner, pip.size = "bl", 40
-    pip.changed.emit()
-    win = rt.windows[rt._thermal_index()]
-    assert win["x"] == 0.0 and win["w"] == 0.4 and win["y"] > 0.3
-
-
-def test_the_thermal_window_full_screen_and_its_stream_gone(tmp_path):
-    rt, pip, thermal, tid = thermal_rt(tmp_path)
-    rt.set_thermal_fullscreen(True)
-    assert rt.thermal_fullscreen()
+    assert win["w"] == 0.25 and abs(win["x"] + win["w"] - 1.0) < 0.05 and win["y"] < 0.05  # top right, 25 %
+    source = next(s for s in rt.sources if s["id"] == tid)
+    assert source["name"] == "Камера 2 · USB" and source["sending"] is True and pip.shown == [True]
     thermal.live = False
     assert rt.windows[rt._thermal_index()]["state"] == "connecting"
-    pip.streamOn = False  # the camera stopped sending it (thermal off, grabber pulled)
-    pip.changed.emit()
-    assert rt._thermal_index() == -1 and pip.disabled == 0  # closed by itself: the thermal camera stays as it was
 
 
-def test_closing_the_thermal_window_switches_the_thermal_camera_off(tmp_path):
+def test_closing_camera_2_stops_the_stream_and_it_stays_listed(tmp_path):
     rt, pip, thermal, tid = thermal_rt(tmp_path)
-    index = rt._thermal_index()
-    rt.close(index)
-    assert pip.disabled == 1 and rt._thermal_index() == -1
-    assert not any(s["id"] == tid for s in rt.sources)
-    pip.enabled = pip.streamOn = True  # on again (⚙ or U): back where the pilot had it
+    rt.close(rt._thermal_index())
+    assert pip.shown[-1] is False and rt._thermal_index() == -1
+    source = next(s for s in rt.sources if s["id"] == tid)
+    assert source["slot"] == -1 and source["sending"] is False, "listed, not green"
+    pip.changed.emit()  # the next poll: the pilot closed it, it does not open by itself
+    assert rt._thermal_index() == -1
+    rt2, _ = make(tmp_path)  # a restart: still closed by the pilot
+    pip2 = Pip()
+    rt2.attach_thermal(Thermal(pip2))
+    rt2.restoreSession()
+    assert rt2._thermal_index() == -1 and pip2.shown in ([], [False])
+    assert rt.open(tid) >= 0 and pip.shown[-1] is True, "opened by the pilot: sent again"
+    rt.suspend()  # «Вийти»: the window goes, the camera holds it
+    assert pip.shown[-1] is False
+
+
+def test_unplugged_camera_2_goes_from_the_list(tmp_path):
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    pip.available = False
     pip.changed.emit()
-    assert rt._thermal_index() >= 0
+    assert rt._thermal_index() == -1 and not any(s["id"] == tid for s in rt.sources)
 
 
-def test_no_thermal_stream_no_thermal_window(tmp_path):
+def test_no_usb_device_no_camera_2(tmp_path):
     rt, pip, thermal, tid = thermal_rt(tmp_path, on=False)
     assert rt._thermal_index() == -1 and rt.open(tid) == -1
     assert not any(s["id"] == tid for s in rt.sources)

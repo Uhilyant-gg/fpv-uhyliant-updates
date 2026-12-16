@@ -27,8 +27,9 @@ ZONE_ID = "zone"
 ZOOM_MAX = 8.0  # the wheel zoom of the main video and of a window
 # Pseudo-streams: windows of the station's own, nothing to play for them.
 OWN_IDS = (MAP_ID,)
-# The thermal camera's own stream (camera_thermal, owner 2026-12-16): a window like a camera's stream, played from this
-# PC's loopback (the relay hands its packets on), shown only while the camera sends it.
+# The drone camera's USB camera, «Камера 2 · USB» (camera_pip / camera_thermal, owner 2026-12-16): a window like a
+# camera's stream, played from this PC's loopback (the relay hands its packets on). Listed while a USB device is plugged
+# in; the camera sends it only while its window is open (closed = hold, to save traffic).
 THERMAL_ID = "uh-thermal"
 MAX_CLOSED = 16  # closed windows whose place is kept (per camera)
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
@@ -116,7 +117,6 @@ class ExtraWindowsRuntime(QObject):
         self._camera = getattr(devices, "activeId", "")
         self.live = False  # the flight screen shows the windows (restoreSession … suspend)
         self._thermal = None  # camera_thermal.ThermalRuntime (attach_thermal)
-        self._thermal_place_key = None  # the ⚙ corner and size the thermal window was placed by
 
     # --- the thermal camera's own stream (camera_thermal) ---------------------------------------------
     def attach_thermal(self, thermal):
@@ -127,56 +127,61 @@ class ExtraWindowsRuntime(QObject):
         if pip is not None and hasattr(pip, "changed"):
             pip.changed.connect(self._thermal_changed)
 
+    def _pip(self):
+        return getattr(self._thermal, "pip", None) if self._thermal is not None else None
+
     def _thermal_on(self) -> bool:
-        return bool(not self._demo and self._thermal is not None and self._thermal.available)
+        """«Камера 2 · USB» is listed: a USB video device is plugged into the flown camera."""
+        pip = self._pip()
+        return bool(not self._demo and pip is not None and pip.available)
+
+    def _usb_off(self) -> bool:
+        """The pilot closed «Камера 2 · USB» (kept per camera): it does not open by itself, the camera does not send."""
+        return self._camera_data().get("usbOff") is True
+
+    def _set_usb_off(self, off: bool):
+        entry = self._camera_data()
+        if bool(entry.get("usbOff")) != off:
+            if off:
+                entry["usbOff"] = True
+            else:
+                entry.pop("usbOff", None)
+            self._write_camera(entry)
+
+    def _tell_shown(self):
+        pip = self._pip()
+        if pip is not None and hasattr(pip, "set_shown"):
+            pip.set_shown(self._thermal_index() >= 0)
 
     def _thermal_index(self) -> int:
         return next((i for i, s in enumerate(self._slots) if s["open"] and s["streamId"] == THERMAL_ID), -1)
 
     def thermal_place(self):
-        """Where the ⚙ «Тепловізор» corner and size put the thermal window (fractions of the flight area)."""
-        pip = getattr(self._thermal, "pip", None)
-        corner = str(getattr(pip, "corner", "tr") or "tr") if pip is not None else "tr"
-        size = int(getattr(pip, "size", 25) or 25) if pip is not None else 25
-        w = max(MIN_WIDTH, min(MAX_WIDTH, size / 100.0))
-        h = self._height(w)
-        x = layout.MARGIN if corner in ("tl", "bl") else 1.0 - w - layout.MARGIN
-        y = layout.MARGIN if corner in ("tl", "tr") else 1.0 - h - layout.MARGIN
-        return (round(max(0.0, x), 6), round(max(0.0, y), 6), w), (corner, size)
+        """Where «Камера 2 · USB» opens the first time: the top-right corner, a quarter of the width."""
+        w = max(MIN_WIDTH, min(MAX_WIDTH, 0.25))
+        return (round(max(0.0, 1.0 - w - layout.MARGIN), 6), round(layout.MARGIN, 6), w)
 
     def _thermal_changed(self):
-        """The thermal stream came or went, or its ⚙ corner/size changed: its window opens, closes or moves by itself."""
+        """A USB device was plugged in or out: «Камера 2 · USB» is listed or not; its window opens by itself in flight
+        unless the pilot closed it (then the camera does not send it until the pilot opens it again)."""
         index = self._thermal_index()
         if not self._thermal_on():
             if index >= 0 and not self._demo:
-                self._close(index)  # the camera stopped it (thermal off, no grabber): back with the stream
+                self._close(index)  # unplugged (or another camera): the window goes, the pilot's choice stays
+            self._tell_shown()
             return
-        place, key = self.thermal_place()
-        if index < 0:
-            if not self.live:
-                return
+        if index < 0 and self.live and not self._usb_off():
             entry = self._camera_data()
             was = (entry.get("closed") or {}).get(THERMAL_ID) if isinstance(entry.get("closed"), dict) else None
             saved = None
-            if isinstance(was, dict) and was.get("key") == list(key):
+            if isinstance(was, dict):
                 try:
                     saved = (float(was["x"]), float(was["y"]), float(was["w"]))
                 except (KeyError, TypeError, ValueError):
                     saved = None
-            self._open(THERMAL_ID, saved or place)
-        elif key != self._thermal_place_key:
-            self._thermal_place_key = key  # the pilot chose another corner or size in ⚙: the window goes there
-            self._slots[index]["fullscreen"] = False
-            self.place(index, *place)
-
-    def thermal_fullscreen(self) -> bool:
-        index = self._thermal_index()
-        return index >= 0 and bool(self._slots[index]["fullscreen"])
-
-    def set_thermal_fullscreen(self, on):
-        index = self._thermal_index()
-        if index >= 0:
-            self.setFullscreen(index, on)
+            self._open(THERMAL_ID, saved or self.thermal_place())
+        self._tell_shown()
+        self.changed.emit()  # its tile: listed, sending or not, why
 
     @staticmethod
     def _empty():
@@ -194,9 +199,9 @@ class ExtraWindowsRuntime(QObject):
     # --- what QML shows -------------------------------------------------------
     def _label(self, stream_id):
         if stream_id == THERMAL_ID:
-            # the USB device's own name (camera_pip.deviceName: the pilot's name for a grabber, «Тепловізор USB (…)»)
-            pip = getattr(self._thermal, "pip", None) if self._thermal is not None else None
-            return str(getattr(pip, "deviceName", "") or "") or "Тепловізор"
+            # «Камера 2 · USB», or the device's name with «· USB» (camera_pip.label)
+            pip = self._pip()
+            return str(getattr(pip, "label", "") or "") or "Камера 2 · USB"
         return {MAP_ID: "Мапа"}.get(stream_id, "")
 
     def _streams(self):
@@ -305,6 +310,10 @@ class ExtraWindowsRuntime(QObject):
                 "channel": channel_for(s),
                 "number": numbers.get(s.get("id"), 0),
                 "deviceId": s.get("device_id") or "",
+                # the camera sends this stream now (the tile green, owner 2026-12-16): a pulled stream while its
+                # window is open, «Камера 2 · USB» while the camera says so
+                "sending": self._sending(s.get("id"), open_by_stream),
+                "why": self._why(s.get("id")),
             }
             for s in self._streams()
             if s.get("id") != primary
@@ -319,6 +328,18 @@ class ExtraWindowsRuntime(QObject):
             }
             for own in OWN_IDS
         ]
+
+    def _sending(self, stream_id, open_by_stream) -> bool:
+        if stream_id == THERMAL_ID:
+            pip = self._pip()
+            return bool(pip is not None and pip.sending and stream_id in open_by_stream)
+        return stream_id in open_by_stream
+
+    def _why(self, stream_id) -> str:
+        pip = self._pip()
+        if stream_id != THERMAL_ID or pip is None:
+            return ""
+        return str(getattr(pip, "notSendingWhy", "") or "")
 
     @Property(str, notify=changed)
     def mainId(self):
@@ -422,6 +443,8 @@ class ExtraWindowsRuntime(QObject):
             except (KeyError, TypeError, ValueError):
                 place = None
         index = self._open(stream_id, place)
+        if stream_id == THERMAL_ID and index >= 0:
+            self._set_usb_off(False)  # opened by the pilot: opens by itself again, the camera sends it
         if place is not None and index >= 0 and item.get("detached") is True and not self._slots[index]["detached"]:
             self._slots[index]["detached"] = True
             self._remember()
@@ -438,7 +461,7 @@ class ExtraWindowsRuntime(QObject):
         if free < 0:
             return -1
         if stream_id == THERMAL_ID and not self._thermal_on():
-            return -1  # shown only while the camera sends it (camera_thermal opens it then)
+            return -1  # listed only while a USB device is plugged in
         if (
             stream_id not in OWN_IDS
             and stream_id != THERMAL_ID
@@ -448,11 +471,11 @@ class ExtraWindowsRuntime(QObject):
             self.changed.emit()
             return -1
         self._slots[free] = {**self._empty(), "open": True, "streamId": stream_id}
-        if stream_id == THERMAL_ID:
-            self._thermal_place_key = self.thermal_place()[1]  # moved by itself only when ⚙ changes after this
         self._settle_new(free, place)
         self._last_used = free
         self._remember()
+        if stream_id == THERMAL_ID:
+            self._tell_shown()  # opened: the camera sends it again (hold=0)
         if not self._restoring:  # restoreSession tells QML once, after all its windows (each «changed» re-reads all)
             self.changed.emit()
         return free
@@ -470,8 +493,6 @@ class ExtraWindowsRuntime(QObject):
                 "w": slot["w"],
                 "detached": bool(slot["detached"]),
             }
-            if slot["streamId"] == THERMAL_ID and self._thermal_place_key is not None:
-                closed[THERMAL_ID]["key"] = list(self._thermal_place_key)  # kept only while ⚙ says the same
             entry["closed"] = dict(list(closed.items())[-MAX_CLOSED:])
             self._write_camera(entry)
             thermal = slot["streamId"] == THERMAL_ID
@@ -479,15 +500,18 @@ class ExtraWindowsRuntime(QObject):
             thermal = False
         self._close(index)
         self._remember()
-        if thermal and self._thermal is not None:
-            self._thermal.closed_by_pilot()  # closing the thermal window = the thermal camera off (as ⚙ «вимк.»)
+        if thermal:
+            self._set_usb_off(True)  # closed by the pilot: the camera stops sending it; not opened by itself again
 
     def _close(self, index):
         if not 0 <= index < MAX_WINDOWS or not self._slots[index]["open"]:
             return
         if self._slots[index]["streamId"] not in OWN_IDS and self._slots[index]["streamId"] != THERMAL_ID:
             self._runtimes[index].stop()
+        thermal = self._slots[index]["streamId"] == THERMAL_ID
         self._slots[index] = self._empty()
+        if thermal:
+            self._tell_shown()  # closed: the camera holds it (hold=1)
         if self._last_used == index:
             self._last_used = next((i for i, s in enumerate(self._slots) if s["open"]), -1)
         self.changed.emit()
@@ -502,6 +526,7 @@ class ExtraWindowsRuntime(QObject):
                 self._runtimes[index].stop()
                 self._slots[index] = self._empty()
         self._last_used = -1
+        self._tell_shown()  # «Камера 2 · USB» not shown: the camera holds it
         self.changed.emit()
 
     # --- the last session (owner, 2026-12-08: «станція має пам'ятати, як вікна були розташовані в останній сесії») ---
@@ -535,7 +560,6 @@ class ExtraWindowsRuntime(QObject):
         self.live = True
         if self.openCount:
             return 0
-        self._thermal_place_key = None
         session = self._camera_data().get("session")
         if not isinstance(session, list) or not session:
             return 0

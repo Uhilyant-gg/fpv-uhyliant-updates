@@ -355,21 +355,13 @@ AUTO_REASONS = {
 HEAT_TEXT = {1: "камера гаряча — бітрейт −25 %, до 30 к/с", 2: "камера дуже гаряча — бітрейт −50 %, до 30 к/с"}
 
 
-# A USB camera's picture (the thermal grabber) in the stream: the camera holds the main video at this many frames itself
-# (uhagent.c USB_PIC_FPS, «uh_usbpic»), so it does not overheat.
-USB_PIC_TEXT = "тепловізор у кадрі — до {fps} к/с, щоб камера не перегрівалась"
-
-
 def heat_text(video: dict) -> str:
-    """Why the camera itself holds the video lower than asked: its heat and/or the thermal picture in the stream."""
+    """Why the camera itself holds the video lower than asked: its heat (the USB camera's composed picture and its
+    30-fps cap are gone, owner 2026-12-16)."""
     try:
-        parts = [HEAT_TEXT.get(int(video.get("heatLevel") or 0), "")]
-        fps = int(video.get("usbPicFps") or 0)
+        return HEAT_TEXT.get(int(video.get("heatLevel") or 0), "")
     except (TypeError, ValueError):
         return ""
-    if fps > 0:
-        parts.append(USB_PIC_TEXT.format(fps=fps))
-    return ", ".join(x for x in parts if x)
 
 
 APPLY_WAIT_S = 4.0  # the camera shows the chosen preset within this, else «Камера не прийняла зміну»

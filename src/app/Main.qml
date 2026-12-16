@@ -192,8 +192,8 @@ ApplicationWindow {
         if (i >= 0)
             swapWithWindow(i);
     }
-    // Shift+U / «На весь екран» / the radio's swap with the thermal camera in its own window (owner 2026-12-16): the
-    // thermal window and the main video change places; again = back. The capture stays on the main video only.
+    // Shift+U: «Камера 2 · USB» and the main video change places (owner 2026-12-16, the generic swap with the main
+    // camera); again = back. The capture follows the camera that is big (bigWindow).
     function thermalWindowIndex() {
         for (var i = 0; i < extraWindows.windows.length; i++) {
             var win = extraWindows.windows[i] || {};
@@ -210,14 +210,25 @@ ApplicationWindow {
             extraWindows.setFullscreen(i, false);
         swapWithWindow(i);
     }
-    onMainSourceChanged: if (typeof cameraPip !== "undefined" && cameraPip !== null)
-        cameraPip.setThermalShownAsMain(mainSource >= 0 && (extraWindows.windows[mainSource] || {}).streamKind === "thermal")
-    Connections {
-        target: typeof cameraPip !== "undefined" ? cameraPip : null
-        ignoreUnknownSignals: true
-        function onSwapWindowRequested() {
-            w.swapThermal();
-        }
+    // The window whose camera is the big view now (swapped), or null: the main camera is big. The capture, the target's
+    // frame and its zoom window follow the big view (owner 2026-12-16).
+    readonly property Item bigWindow: mainSource >= 0 && extraRepeater.itemAt(mainSource) && (extraWindows.windows[mainSource] || {}).kind !== "map" ? extraRepeater.itemAt(mainSource) : null
+    onMainSourceChanged: {
+        // Another camera is big: a held target is let go (its place belongs to the other picture), said in a line.
+        if (typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.setOnSecond(bigWindow !== null))
+            topNotes.showCaptureHint("Ціль відпущено: захват тепер на камері " + (bigWindow !== null ? "«" + ((extraWindows.windows[mainSource] || {}).name || "2") + "»" : "1") + ", права кнопка — захопити");
+    }
+    // U: «Камера 2 · USB» shown or closed (closed = the camera does not send it).
+    function toggleUsbCamera() {
+        var src = (extraWindows.sources || []).filter(function (s) {
+            return s.kind === "thermal";
+        })[0];
+        if (!src)
+            return;
+        if (src.slot >= 0)
+            extraWindows.close(src.slot);
+        else
+            extraWindows.open(src.id);
     }
     Connections {
         target: extraWindows
@@ -360,6 +371,7 @@ ApplicationWindow {
     LowLatencyPlayer {
         id: player
         primary: true  // its pulled video gives the link figures and the spares for the video
+        tracked: w.bigWindow === null  // the big view feeds the station's tracker (zone_tracker)
         videoOutput: primaryDetached ? primaryStreamWindow.videoOut : videoOut
         onPlayingChanged: {
             timelineRuntime.observe("primary-video", player.playing ? "playing" : "stopped");
@@ -479,13 +491,10 @@ ApplicationWindow {
     Connections {
         target: controllerActions
         function onSwapRequested() {
-            // A USB camera's small picture on the drone's camera (our firmware): the camera swaps the two.
+            // The window used last (e.g. «Камера 2 · USB») and the main video change places.
             if (w.readOnly)
                 return;  // the camera is the pilot station's
-            if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported && cameraPip.enabled)
-                cameraPip.swap();
-            else
-                w.swapWindows();
+            w.swapWindows();
         }
         function onActionRequested(key, pos) {
             w.controllerAction(key, pos);
@@ -521,14 +530,13 @@ ApplicationWindow {
         if (w.readOnly && (key === "pip" || key === "ircut" || key === "preset"))
             return;
         if (key === "pip") {
-            // A USB camera on the drone's camera (our firmware): the switch shows/hides its small picture.
-            if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.supported) {
-                cameraPip.setEnabled(pos > 0);
-                return;
-            }
-            var src = (extraWindows.sources || []).filter(function (s) {
+            // The switch shows / hides the drone's second camera («Камера 2 · USB» first): closed = not sent.
+            var videos = (extraWindows.sources || []).filter(function (s) {
                 return s.kind !== "map";
-            })[0];
+            });
+            var src = videos.filter(function (s) {
+                return s.kind === "thermal";
+            })[0] || videos[0];
             if (!src)
                 return;
             if (pos > 0 && src.slot < 0)
@@ -877,16 +885,15 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyUsbPip"
         sequence: "U"
-        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported
-        onActivated: cameraPip.toggle()
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available
+        onActivated: w.toggleUsbCamera()
     }
     Shortcut {
-        // «Тепловізор на весь екран» and back (owner 2026-12-16): the camera swaps the two pictures; its own window
-        // and the main video change places (cameraPip.swapWindowRequested → w.swapThermal).
+        // «Камера 2 · USB» and the main video change places and back (owner 2026-12-16): the generic swap with camera 1.
         objectName: "keyUsbPipFull"
         sequence: "Shift+U"
-        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.supported && cameraPip.enabled
-        onActivated: cameraPip.toggleFull()
+        enabled: pages.currentIndex === 1 && !w.readOnly && w.thermalWindowIndex() >= 0
+        onActivated: w.swapThermal()
     }
     Shortcut {
         objectName: "keyArrangeOsd"
@@ -1435,8 +1442,8 @@ ApplicationWindow {
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
                         blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom]
                         // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
-                        // button captures nothing); not while the radio's switch holds the capture (camera_zone.click).
-                        // Not while swapped into a window, nor while the OSD is arranged, nor with «Захват цілі»
+                        // button captures nothing), in any position of the radio's switch (camera_zone.click).
+                        // Not while swapped into a window (the camera that is big then captures), nor while the OSD is arranged, nor with «Захват цілі»
                         // switched off (owner 2026-12-11, its tile / T).
                         pickEnabled: !w.readOnly && !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
@@ -1469,21 +1476,22 @@ ApplicationWindow {
                 // The held target's frame with «Ціль» / «Точка» beside it, over the main video, never inside its layer.
                 TargetFrame {
                     objectName: "mainTargetFrame"
-                    video: w.setupMode ? setupPicture : videoOut
-                    zoom: w.setupMode ? null : mainZoom
+                    // Over the camera that is big now (the main one or a window's swapped in).
+                    video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
+                    zoom: w.setupMode ? null : (w.bigWindow ? w.bigWindow.zoomItem : mainZoom)
                     enabled: false
-                    z: (w.setupMode ? setupPicture.z : videoOut.z) + 0.5
-                    opacity: (w.setupMode ? setupPicture.box : videoOut.box) ? 0 : 1
+                    z: w.setupMode ? setupPicture.z + 0.5 : (w.bigWindow ? 2.5 : videoOut.z + 0.5)
+                    opacity: w.setupMode ? (setupPicture.box ? 0 : 1) : 1
                 }
                 // The zoom window of the held target (owner 2026-12-16 «Разом із захватом»): opens with a capture (mouse or
                 // switch), closes with the release; the free corner, never over the thermal picture or the OSD. Not in
                 // the recording or the broadcast (recordComposite copies only its own items).
                 TargetZoom {
                     id: targetZoom
-                    video: w.setupMode ? setupPicture : videoOut
+                    video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
                     area: flightArea
                     osd: flightOsd
-                    pictureSettings: extraWindows.mainDisplay
+                    pictureSettings: w.bigWindow ? (w.bigWindow.win.display || null) : extraWindows.mainDisplay
                     visible: active && frame.width > 0 && !primaryDetached && !w.osdMoving
                     z: 6
                     obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
@@ -1510,9 +1518,12 @@ ApplicationWindow {
                         onSwapRequested: function (s) {
                             w.swapWithWindow(s);
                         }
-                        // A right click on the thermal picture swapped onto the big screen: the capture is on the main
-                        // video only (owner 2026-12-16) — said, nothing captured.
-                        onCaptureRefused: topNotes.showCaptureHint()
+                        // A right click on a camera swapped onto the big screen captures on it (owner 2026-12-16).
+                        pickAllowed: !w.readOnly && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
+                        onPicked: function (fx, fy) {
+                            if (typeof cameraZone !== "undefined" && cameraZone)
+                                cameraZone.click(fx, fy);
+                        }
                     }
                 }
                 TopNotes {

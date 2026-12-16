@@ -240,6 +240,7 @@ class LowLatencyPlayer(QObject):
     errorOccurred = Signal(int, str)
     transportChanged = Signal()
     primaryChanged = Signal()
+    trackedChanged = Signal()
     decoderChanged = Signal()
     _frameReady = Signal(int)
     _ended = Signal(int, str, bool)
@@ -260,6 +261,9 @@ class LowLatencyPlayer(QObject):
         # The last run that showed a picture ended by itself (the video stopped in flight): race next time.
         self._race_next = False
         self._primary = False  # the main flight video (Main.qml): its decoding feeds the flight figures
+        # Its frames feed the station's tracker (zone_tracker): the camera that is the big view now (owner 2026-12-16:
+        # the capture follows it). None = as `primary` (no QML says otherwise).
+        self._tracked: bool | None = None
         self.udp_retry_s = UDP_RETRY_S
         self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
         self._pacer = FramePacer()
@@ -334,6 +338,17 @@ class LowLatencyPlayer(QObject):
         self._primary = bool(value)
 
     primary = Property(bool, _get_primary, _set_primary, notify=primaryChanged)
+
+    def _get_tracked(self):
+        return self._primary if self._tracked is None else self._tracked
+
+    def _set_tracked(self, value):
+        value = bool(value)
+        if value != self._tracked:
+            self._tracked = value
+            self.trackedChanged.emit()
+
+    tracked = Property(bool, _get_tracked, _set_tracked, notify=trackedChanged)
 
     @Property(str, notify=decoderChanged)
     def decoder(self):
@@ -561,7 +576,7 @@ class LowLatencyPlayer(QObject):
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
-        if self._primary:  # the zone window follows the ground in the main video (zone_tracker, its own thread)
+        if self._get_tracked():  # the zone follows the ground in the big view (zone_tracker, its own thread)
             zone_tracker.offer(frame)
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
