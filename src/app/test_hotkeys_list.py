@@ -48,7 +48,8 @@ def test_every_key_the_station_handles_is_in_the_list_and_back():
     assert not missing, f"keys handled but not in HotkeyList.qml (add a line there): {missing}"
     stale = listed - set(handled)
     assert not stale, f"keys in HotkeyList.qml that nothing handles: {sorted(stale)}"
-    for key in ("M", "O", "R", "Z", "H", "S", "Esc", "F1", "?"):
+    for key in ("M", "O", "R", "T", "H", "S", "Esc", "F1", "?"):
+    assert "Z" not in listed, "«Зона» is gone (owner 2026-12-16)"
         assert key in listed, key
 
 
