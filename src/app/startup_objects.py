@@ -33,7 +33,7 @@ from telemetry_provider import CrsfProvider, MavlinkProvider, MspProvider, Telem
 from timeline_runtime import TimelineRuntime
 from updater_engine import Updater
 from vehicle import VehicleRuntime
-from version import VERSION
+from version import DEV_STATION, VERSION
 from video import VideoWorkspaceRuntime
 from windows_secret_store import WindowsCredentialSecretStore
 
@@ -136,7 +136,8 @@ def build(rt):
     u = Updater(
         x.install_root,
         update_guard,
-        network=not x.first_run_acceptance_smoke,
+        # The dev copy never checks, downloads or installs updates: the shared folder is the installed one's.
+        network=not x.first_run_acceptance_smoke and not DEV_STATION,
         settings=_paths.settings(_paths.MAIN),  # the station-wide «must update» stays known offline
     )
     diag_events = DiagnosticEvents()

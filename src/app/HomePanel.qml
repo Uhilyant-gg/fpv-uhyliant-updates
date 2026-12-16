@@ -188,7 +188,9 @@ Item {
    ColumnLayout {
     spacing: 0
     Text { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
-    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  v" + updater.currentVersion; color: theme.textDim; font.pixelSize: 12 }
+    // «Станція (розробка)»: the window has no system title bar, so the header says which code runs.
+    readonly property string devStation: typeof appDevStation !== "undefined" ? appDevStation : ""
+    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? "#ff8c00" : theme.textDim; font.pixelSize: 12 }
    }
    // A new version downloads by itself, never in flight (owner 2026-12-10): the progress, then one button
    // «Перезапустити й оновити» + «Що нового». The bar under the words (owner, 2026-12-04).

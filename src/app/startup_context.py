@@ -1,6 +1,6 @@
 """The station's start, part 4: what QML sees (context properties and the flight controller's OSD picture)."""
 
-from version import WINDOW_TITLE
+from version import DEV_STATION, WINDOW_TITLE
 
 
 def expose(rt):
@@ -107,6 +107,7 @@ def expose(rt):
     ]:
         ctx.setContextProperty(name, obj)
     ctx.setContextProperty('appWindowTitle', WINDOW_TITLE)
+    ctx.setContextProperty('appDevStation', DEV_STATION)
     ctx.setContextProperty('mapTilesDir', str(rt.DATA / 'map-cache'))
     # The flight controller's OSD as one picture, drawn in Qt's image-loading thread (owner, 2026-12-07, «А»).
     # Its look (owner, 2026-12-08): real OSD font sheets (osd_fonts), read in that thread when first needed.
