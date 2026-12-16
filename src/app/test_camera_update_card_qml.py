@@ -114,6 +114,56 @@ def single_shot(delay, callback):
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
+        # The home menu (owner 2026-12-16): no flight-screen item; «нове» on «Що нового» until it is opened.
+        def menu():
+            home.setProperty('menuOpen', True)
+            for _ in range(10):
+                app.processEvents()
+            window.grabWindow()
+        menu()
+        assert not find_all(window.contentItem(), 'menu-flightscreen', [])
+        assert one(window, 'menuBadge-whatsnew').property('visible'), 'never opened: «нове»'
+        assert not one(window, 'menuBadge-flights').property('visible')
+        for name in ('whatsnew', 'flights', 'station', 'instructions', 'hotkeys'):
+            assert one(window, 'menu-' + name).property('height') >= 40, name
+        shot = os.environ.get('UH_SCREENSHOT_MENU')
+        if shot:
+            grabbed = one(window, 'menu-whatsnew').parentItem().grabToImage()
+            for _ in range(20):
+                app.processEvents(); time.sleep(0.02)
+            grabbed.saveToFile(shot)
+        one(window, 'menu-whatsnew').clicked.emit()
+        app.processEvents()
+        window.findChild(QObject, 'whatsNewPopup').close()
+        menu()
+        assert not one(window, 'menuBadge-whatsnew').property('visible'), 'opened: the badge is gone'
+        prefs = QQmlEngine.contextForObject(fly).contextProperty('uiPreferences')
+        seen = prefs.property('ui')
+        seen = seen.toVariant() if hasattr(seen, 'toVariant') else seen
+        assert seen['whatsNewSeen'] == home.property('newestVersion'), seen
+        prefs.remember('whatsNewSeen', '0.0.1')
+        menu()
+        assert one(window, 'menuBadge-whatsnew').property('visible'), 'a release not opened yet'
+        home.setProperty('menuOpen', False)
+        app.processEvents()
+        # The flight screen without a drone (OSD, presets, thresholds) is still reached: «Налаштування станції».
+        from PySide6.QtCore import Q_ARG, QMetaObject
+        setup = QQmlEngine.contextForObject(fly).contextProperty('setupScreen')
+        QMetaObject.invokeMethod(window, 'openStationSettings', Q_ARG('QVariant', 'screen'))
+        for _ in range(20):
+            app.processEvents()
+        window.grabWindow()
+        button = window.findChild(QObject, 'openFlightScreenSettings') or one(window, 'openFlightScreenSettings')
+        shot = os.environ.get('UH_SCREENSHOT_TAB')
+        if shot:
+            window.grabWindow().save(shot)
+        button.clicked.emit()
+        for _ in range(20):
+            app.processEvents()
+        assert setup.property('active') is True, 'the flight screen without a drone'
+        setup.stop()
+        for _ in range(20):
+            app.processEvents()
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
         fly.clicked.emit()
         app.processEvents()
@@ -170,6 +220,42 @@ def single_shot(delay, callback):
         app.processEvents()
         assert flights == ['c1'], flights
         assert window.findChild(QObject, 'preflightGate') is None, 'no «Перед польотом» window (owner 2026-12-16)'
+        # Owner 2026-12-16: the card never changes size, nothing on it moves, whatever its words and states are.
+        def layout():
+            for _ in range(10):
+                app.processEvents()
+            window.grabWindow()
+            card = one(window, 'cameraCard')
+            found = {'card': (card.width(), card.height())}
+            for name in ('cameraSettings', 'cameraFly', 'connection-local', 'connection-starlink', 'connection-static', 'connection-cloud'):
+                part = one(window, name)
+                at = part.mapToItem(card, QPointF(0, 0))
+                found[name] = (round(at.x()), round(at.y()), part.width(), part.height())
+            return found
+        before = layout()
+        assert one(window, 'cameraCodeLine').property('height') >= 18
+        def same(state):
+            assert layout() == before, (state, before, layout())
+        runtime._addresses['c1']['facts'] = {'firmware': 'Uhiles 2.1.28 довга назва прошивки камери'}
+        runtime.changed.emit()
+        same('a long version')
+        runtime._addresses['c1'].pop('facts'); runtime.changed.emit()
+        same('no version yet')
+        for kind in ('local', 'starlink', 'static', 'cloud'):
+            runtime._selected['c1'] = kind; runtime.changed.emit()
+            same('chosen ' + kind)
+        add._updating = True; add._phase = 'flash'; add.changed.emit()
+        same('updating')
+        add._phase = 'failed'; add._action = 'retry'; add._reason = 'Дуже довгий текст причини ' * 5; add.changed.emit()
+        same('update failed')
+        add._phase = ''; add._updating = False; add._action = ''; add.changed.emit()
+        one(window, 'cameraSettings').clicked.emit()
+        app.processEvents()
+        window.findChild(QObject, 'cameraNameField').setProperty('text', 'Квадрик з дуже довгою назвою для перевірки ширини картки')
+        window.findChild(QObject, 'cameraSettingsDialog').close()
+        app.processEvents()
+        assert one(window, 'cameraNameLine').property('text').startswith('Квадрик з дуже'), 'the name is kept'
+        same('a long name')
         # The side windows keep their 12 px: nothing lies on the window's edge (owner 2026-12-16).
         for popup in ('hardwarePopup', 'connectionPopup', 'controllerSidePopup', 'starlinkPopup'):
             sheet = window.findChild(QObject, popup)

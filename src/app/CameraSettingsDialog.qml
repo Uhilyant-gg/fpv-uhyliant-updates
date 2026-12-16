@@ -397,7 +397,7 @@ Popup {
      readonly property string toneLevel: tone === theme.ok ? "ok" : (tone === theme.bad ? "bad" : (tone === theme.warn ? "warn" : "off"))
      signal clicked()
      Layout.fillWidth: true
-     implicitHeight: 36
+     implicitHeight: 44
      radius: 8
      color: chosen ? theme.winAccentBg : (rowHover.hovered && choosable ? Qt.lighter(theme.winTile, 1.08) : theme.winTile)
      border.width: 1
@@ -409,6 +409,7 @@ Popup {
       anchors.fill: parent
       anchors.leftMargin: 10; anchors.rightMargin: 10
       spacing: 8
+      Text { objectName: "cameraLinkNumber-" + kindButton.modelData.key; text: (kindItem.index + 1) + "."; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
       Rectangle { width: 8; height: 8; radius: 4; color: theme.winFill(kindButton.toneLevel) }
       Text {
        objectName: "cameraLink-" + kindButton.modelData.key
@@ -416,23 +417,29 @@ Popup {
        color: kindButton.chosen ? theme.winAccentText : (!kindButton.allowed || kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
        font.family: theme.font; font.pixelSize: 14
        font.weight: kindButton.chosen ? Font.DemiBold : Font.Normal
-       elide: Text.ElideRight
+       wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
        Layout.fillWidth: true
       }
-      // ↑↓: the order «Авто» tries; › unfolds the path, the state and «Дозволено».
-      Repeater {
-       model: [{d: -1, t: "↑", on: kindItem.index > 0}, {d: 1, t: "↓", on: kindItem.index < 3}]
-       Text {
-        required property var modelData
-        objectName: "cameraLinkMove-" + kindButton.modelData.key + (modelData.d < 0 ? "-up" : "-down")
-        text: modelData.t
-        opacity: modelData.on ? 1 : 0.25
-        color: moveHover.hovered && modelData.on ? theme.winText : theme.winText2
-        font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold
-        signal clicked()
-        onClicked: if (modelData.on) connectionsRuntime.moveKind(root.deviceId, kindButton.modelData.key, modelData.d)
-        HoverHandler { id: moveHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: parent.clicked() }
+      // ↑↓: the order «Авто» tries; › unfolds the path, the state and «Дозволено». The area under the two buttons
+      // swallows the press, so a click on them (a greyed one too) never chooses the network.
+      Item {
+       implicitWidth: moveRow.implicitWidth; implicitHeight: moveRow.implicitHeight
+       MouseArea { anchors.fill: parent }
+       Row {
+        id: moveRow
+        spacing: 8
+        Repeater {
+         model: [{d: -1, i: "arrow-up", t: "Вище в черзі Авто", on: kindItem.index > 0}, {d: 1, i: "arrow-down", t: "Нижче в черзі Авто", on: kindItem.index < 3}]
+         WindowButton {
+          required property var modelData
+          objectName: "cameraLinkMove-" + kindButton.modelData.key + (modelData.d < 0 ? "-up" : "-down")
+          width: 34; height: 34
+          enabled: modelData.on
+          hint: modelData.t
+          onClicked: if (modelData.on) connectionsRuntime.moveKind(root.deviceId, kindButton.modelData.key, modelData.d)
+          Icon { anchors.centerIn: parent; name: parent.modelData.i; size: 18; color: parent.modelData.on ? theme.winText : theme.winMuted }
+         }
+        }
        }
       }
       Item {

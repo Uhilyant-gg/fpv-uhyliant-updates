@@ -24,8 +24,7 @@ Item {
  signal openWhatsNew()
  signal openInstructions()
  signal openHotkeys()
- signal openFlightScreenSettings()
- signal openAccount()
+  signal openAccount()
  signal addServer()
  signal addAccount()
  signal openServerSettings()
@@ -53,13 +52,17 @@ Item {
  }
  readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraOnline(x.id) })
  readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return !root.cameraOnline(x.id) })
+ // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
+ readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion
+                                         ? updater.availableVersion : updater.currentVersion
+ readonly property bool notesUnread: typeof uiPreferences !== "undefined" && uiPreferences !== null && (uiPreferences.ui.whatsNewSeen || "") !== newestVersion
+ onOpenWhatsNew: if (typeof uiPreferences !== "undefined" && uiPreferences !== null) uiPreferences.remember("whatsNewSeen", newestVersion)
  readonly property var menuItems: [
-  {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
-  {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
-  {label: "Налаштування польотного екрана", detail: "Без дрона: OSD, пресети, пороги попереджень, кнопки", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних, діагностика", glyph: "⚙", action: "station", section: "main"},
-  {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
-  {label: "Гарячі клавіші", detail: "Усі клавіші станції (F1)", glyph: "?", action: "hotkeys", section: "main"},
+  {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія версій", icon: "sparkles", action: "whatsnew", section: "main", badge: root.notesUnread},
+  {label: "Польотні логи", detail: "Польоти, відео, звіти", icon: "list", action: "flights", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, запис, трансляція, перенесення", icon: "settings", action: "station", section: "main"},
+  {label: "Інструкції", detail: "Крок за кроком", icon: "book", action: "instructions", section: "main"},
+  {label: "Гарячі клавіші", detail: "Усі клавіші (F1)", icon: "keyboard", action: "hotkeys", section: "main"},
  ]
 
  // A camera with newer firmware: an amber ⚙ on its card, the update in its settings (owner 2026-12-16). The station reads the
@@ -144,7 +147,6 @@ Item {
   menuOpen = false
   if (action === "whatsnew") openWhatsNew()
   else if (action === "flights") openFlights()
-  else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
   else if (action === "hotkeys") openHotkeys()
@@ -648,7 +650,7 @@ Item {
      contentHeight: cameraColumn.implicitHeight
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-     readonly property int columns: Math.max(1, Math.floor(width / 460))
+     readonly property int columns: Math.max(1, Math.floor(width / 540))
      readonly property int cellWidth: Math.floor(width / columns)
      ColumnLayout {
       id: cameraColumn
@@ -723,74 +725,92 @@ Item {
           }
           ColumnLayout {
            spacing: 0
-           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.leftMargin: 2
-           Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true }
+           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
+           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 2
+           Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 22 }
            // Under the name (owner 2026-12-16): the ID and the firmware, small and grey («CDA2F2 · Uhiles 2.1.27»).
            Text {
             objectName: "cameraCodeLine"
             readonly property string code: cameraCell.modelData.code || ""
             readonly property string firmware: (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}).firmware || ""
-            visible: text !== ""
+            // Kept while the version is not read yet: the line's place is always there.
             text: [code !== cameraCell.modelData.displayName ? code : "", firmware].filter(function(x) { return x !== "" }).join(" · ")
             color: theme.textDim
-            font.pixelSize: 12
-            elide: Text.ElideRight; Layout.fillWidth: true
+            font.pixelSize: 13
+            elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 18
            }
-           // Group cameras: who added it, and who flies it now (then it is locked for the others).
-           Text {
-            objectName: "cameraAddedBy"
-            visible: text !== ""
-            text: cameraCell.flyingBy ? "Летить: " + cameraCell.flyingBy : (cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : "")
-            color: cameraCell.flyingBy ? theme.warn : theme.textFaint
-            font.pixelSize: 11; font.bold: cameraCell.flyingBy !== ""
-            elide: Text.ElideRight; Layout.fillWidth: true
-           }
-           // No flight controller found for this camera: a warning only, the camera still flies (owner, 2026-12-05).
-           Text {
-            objectName: "cameraNoFc"
-            readonly property bool known: typeof fcLink !== "undefined" && fcLink !== null
-            visible: known && !root.prepareBlock(cameraCell.cameraId).state && !(fcLink.text, fcLink.hasFcFor(cameraCell.cameraId))
-            text: "⚠ Польотник не видно: політ без телеметрії"
-            color: theme.warn
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap; Layout.fillWidth: true
-            HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Камера шукає польотник сама під час увімкнення: підключіть його й перезапустіть камеру; чому не знайдено — ⚙ → «Польотник»." }
-           }
-           // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
-           RowLayout {
-            objectName: "cameraUdpBlocked"
-            readonly property bool known: typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
-            visible: known && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
+           // The third line: a slot of one height, one message at a time (owner 2026-12-16: the card never changes size).
+           // Who flies it now, else the update, else the firewall, else the missing flight controller, else who added it.
+           Item {
+            id: statusSlot
             Layout.fillWidth: true
-            spacing: 6
-            Text {
-             text: "⚠ Брандмауер не пропускає відео по UDP"
-             color: theme.bad; font.pixelSize: 11; font.bold: true
-             wrapMode: Text.WordWrap; Layout.fillWidth: true
-             HoverHint { text: parent.parent.known ? videoFirewall.text : "" }
-            }
-            Button {
-             objectName: "cameraUdpAllow"
-             text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
-             enabled: videoFirewall && videoFirewall.state !== "busy"
-             font.pixelSize: 11; implicitHeight: 26
-             onClicked: videoFirewall.allow()
-             HoverHint { text: "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
-            }
-           }
-           // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
-           Text {
-            objectName: "cameraPrepareState"
+            Layout.preferredHeight: 22
+            readonly property bool flying: cameraCell.flyingBy !== ""
             readonly property var block: root.prepareBlock(cameraCell.cameraId)
-            readonly property bool updating: root.updatingNow(cameraCell.cameraId)
-            readonly property bool failed: updating && cameraAdd.phase === "failed"
-            // While the update runs the card shows only a spinner (owner 2026-12-09 «Б»); a failure keeps its reason.
-            // A firmware update is offered by the blue button alone (owner 2026-12-15): no text under the name.
-            visible: failed || (!!block.state && block.state !== "update" && !updating)
-            text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
-            color: block.problem ? theme.bad : theme.warn
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap; Layout.fillWidth: true
+            readonly property bool prepare: !flying && ((root.updatingNow(cameraCell.cameraId) && cameraAdd.phase === "failed")
+                                            || (!!block.state && block.state !== "update" && !root.updatingNow(cameraCell.cameraId)))
+            readonly property bool udp: !flying && !prepare && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
+                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
+            readonly property bool noFc: !flying && !prepare && !udp && typeof fcLink !== "undefined" && fcLink !== null && !block.state && !(fcLink.text, fcLink.hasFcFor(cameraCell.cameraId))
+            // Group cameras: who added it, and who flies it now (then it is locked for the others).
+            Text {
+             objectName: "cameraAddedBy"
+             anchors.left: parent.left; anchors.right: parent.right
+             visible: text !== "" && (statusSlot.flying || !(statusSlot.prepare || statusSlot.udp || statusSlot.noFc))
+             text: cameraCell.flyingBy ? "Летить: " + cameraCell.flyingBy : (cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : "")
+             color: cameraCell.flyingBy ? theme.warn : theme.textFaint
+             font.pixelSize: 12; font.bold: cameraCell.flyingBy !== ""
+             elide: Text.ElideRight
+            }
+            // No flight controller found for this camera: a warning only, the camera still flies (owner, 2026-12-05).
+            Text {
+             objectName: "cameraNoFc"
+             anchors.left: parent.left; anchors.right: parent.right
+             visible: statusSlot.noFc
+             text: "⚠ Польотник не видно: політ без телеметрії"
+             color: theme.warn
+             font.pixelSize: 12
+             elide: Text.ElideRight
+             HoverHint { text: "Станція ще не знайшла польотник цієї камери. Летіти можна, але без батареї, GPS і висоти на екрані. Камера шукає польотник сама під час увімкнення: підключіть його й перезапустіть камеру; чому не знайдено — ⚙ → «Польотник»." }
+            }
+            // ★8 (owner, 2026-12-05): the camera's test UDP packet did not reach this PC — allowed here, on the ground.
+            RowLayout {
+             objectName: "cameraUdpBlocked"
+             readonly property bool known: typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
+             anchors.left: parent.left; anchors.right: parent.right
+             visible: statusSlot.udp
+             spacing: 6
+             Text {
+              text: "⚠ Брандмауер не пропускає відео по UDP"
+              color: theme.bad; font.pixelSize: 12; font.bold: true
+              elide: Text.ElideRight; Layout.fillWidth: true
+              HoverHint { text: parent.parent.known ? videoFirewall.text : "" }
+             }
+             Button {
+              objectName: "cameraUdpAllow"
+              text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
+              enabled: videoFirewall && videoFirewall.state !== "busy"
+              font.pixelSize: 11; implicitHeight: 22; topPadding: 0; bottomPadding: 0
+              onClicked: videoFirewall.allow()
+              HoverHint { text: "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
+             }
+            }
+            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
+            Text {
+             objectName: "cameraPrepareState"
+             anchors.left: parent.left; anchors.right: parent.right
+             readonly property var block: statusSlot.block
+             readonly property bool updating: root.updatingNow(cameraCell.cameraId)
+             readonly property bool failed: updating && cameraAdd.phase === "failed"
+             // While the update runs the card shows only a spinner (owner 2026-12-09 «Б»); a failure keeps its reason.
+             // A firmware update is offered by the blue button alone (owner 2026-12-15): no text under the name.
+             visible: statusSlot.prepare
+             text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
+             color: block.problem ? theme.bad : theme.warn
+             font.pixelSize: 12
+             elide: Text.ElideRight
+             HoverHint { text: parent.text }
+            }
            }
           }
           // Every kind of connection is always shown; only the ones that answer are lit (green),
@@ -804,7 +824,8 @@ Item {
             readonly property bool chosen: cameraCell.selectedKind === modelData.key
             readonly property bool answers: status.state === "available"
             objectName: "connection-" + modelData.key
-            Layout.preferredWidth: 30; Layout.preferredHeight: 32
+            Layout.preferredWidth: 32; Layout.preferredHeight: 32
+            Layout.minimumWidth: 32; Layout.maximumWidth: 32
             enabled: status.state !== "unsupported"
             readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
             Accessible.name: label
@@ -838,12 +859,17 @@ Item {
            }
           }
           // The firmware update running: only a spinner; hover = what it is, click = the window with the steps.
+          Item {
+           Layout.preferredWidth: 32; Layout.preferredHeight: 32
+           Layout.minimumWidth: 32; Layout.maximumWidth: 32
           BusyIndicator {
+           id: updatingSpinner
+           anchors.centerIn: parent
+           width: 30; height: 30
            objectName: "cameraUpdating"
            palette.dark: theme.warn
            visible: root.updatingNow(cameraCell.cameraId) && cameraAdd.phase !== "failed" && cameraAdd.phase !== "confirm"
            running: visible
-           Layout.preferredWidth: 28; Layout.preferredHeight: 28
            HoverHint { delay: 400; text: "Оновлюю прошивку камери — не вимикайте її. Натисніть, щоб побачити кроки." }
            TapHandler { onTapped: cameraAdd.show() }
           }
@@ -854,11 +880,13 @@ Item {
            objectName: "cameraSettings"
            readonly property bool updatePending: root.firmwareUpdate(cameraCell.cameraId) && !root.updatingNow(cameraCell.cameraId)
            flat: true
-           Layout.preferredWidth: 30; Layout.preferredHeight: 32
+           anchors.fill: parent
+           visible: !updatingSpinner.visible
            onClicked: cameraSettings.show(cameraCell.modelData, updatePending ? "update" : "")
            Accessible.name: "Налаштування камери"
            ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери"
            contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
+          }
           }
           // The ONE main button of the card: «▶ Політ». While the camera's firmware is older than the station's it is
           // grey (no flight with an outdated camera); a click opens the settings at «Оновити прошивку» (owner 2026-12-16:
@@ -877,7 +905,8 @@ Item {
            readonly property bool live: waitsUpdate || mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId))
            text: failedUpdate ? cameraAdd.actionText : (mode === "busy" ? "Оновлюю…" : "▶  Політ")
            font.pixelSize: 14
-           Layout.preferredWidth: Math.max(128, contentItem.implicitWidth + 28)
+           // One width for all its words («▶ Політ», «Оновлюю…», «Спробувати ще раз»).
+           Layout.preferredWidth: 164; Layout.minimumWidth: 164; Layout.maximumWidth: 164
            implicitHeight: 32
            enabled: cameraCell.flyingBy === "" && live
            Accessible.name: mode === "fly" ? "Політ" : text
@@ -978,7 +1007,7 @@ Item {
    ColumnLayout {
     id: drawerContent
     width: drawerScroll.width - theme.scrollGutter
-    spacing: 6
+    spacing: 2
     Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
     Repeater {
      model: root.menuItems
@@ -986,24 +1015,29 @@ Item {
       required property var modelData
       objectName: "menu-" + modelData.action
       Layout.fillWidth: true
-      Layout.preferredHeight: 62
+      Layout.preferredHeight: 48
       flat: true
       onClicked: root.activateMenuItem(modelData.action)
       background: Rectangle { radius: 10; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : "transparent") }
       contentItem: RowLayout {
-       spacing: 14
+       spacing: 12
        Rectangle {
-        Layout.preferredWidth: 36; Layout.preferredHeight: 36; radius: 9
+        Layout.preferredWidth: 32; Layout.preferredHeight: 32; radius: 8
         color: theme.surface2
         border.color: theme.line
-        Text { anchors.centerIn: parent; text: modelData.glyph; color: theme.text; font.pixelSize: 17; font.bold: true }
-        Rectangle { visible: modelData.badge === true; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: -3; width: 12; height: 12; radius: 6; color: theme.ok; border.color: theme.surface; border.width: 2 }
+        Icon { anchors.centerIn: parent; name: modelData.icon; size: 18; color: theme.text }
        }
        ColumnLayout {
         Layout.fillWidth: true
         spacing: 1
-        Text { text: modelData.label; color: theme.text; font.pixelSize: 16; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-        Text { text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { text: modelData.label; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { objectName: "menuDetail-" + modelData.action; text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+       }
+       Rectangle {
+        objectName: "menuBadge-" + modelData.action
+        visible: modelData.badge === true
+        implicitWidth: badgeWord.implicitWidth + 12; implicitHeight: 18; radius: 9; color: theme.ok
+        Text { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: "#101418"; font.pixelSize: 11; font.bold: true }
        }
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }

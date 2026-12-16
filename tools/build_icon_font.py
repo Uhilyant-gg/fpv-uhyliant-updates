@@ -29,6 +29,7 @@ network world server router plug battery battery-2 temperature photo device-flop
 typography layout-grid user users shield lock key cloud download upload microphone volume volume-off sun moon map
 target focus-2 zoom-in zoom-out gauge clock history file-text folder trash plus minus pencil dots arrow-up arrow-down
 arrow-right arrow-left point cast receipt badge-hd movie stack-2 adjustments-horizontal help-circle external-link
+sparkles book
 """.split()
 
 
