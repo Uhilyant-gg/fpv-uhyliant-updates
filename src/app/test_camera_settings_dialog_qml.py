@@ -219,6 +219,27 @@ item('cameraLinkMove-starlink-down').clicked.emit()
 for _ in range(5): app.processEvents()
 assert ('move', 'starlink', 1) in pref_calls and row_order() == ['local', 'cloud', 'starlink', 'static'], row_order()
 assert item('cameraLinkMove-local-up').property('opacity') < 1, 'the first row has no ↑'
+def move_enabled(name):
+    return item('cameraLinkMove-' + name).property('enabled')
+assert not move_enabled('local-up') and not move_enabled('static-down'), 'greyed at the edges'
+assert move_enabled('local-down') and move_enabled('static-up') and move_enabled('cloud-up') and move_enabled('cloud-down')
+assert item('cameraLinkMove-local-up').property('width') >= 32 and item('cameraLinkMove-local-up').property('height') >= 32
+assert item('cameraLinkNumber-cloud').property('text') == '2.'
+# A real click on an arrow (a greyed one too) never chooses the network under it.
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+for _ in range(10): app.processEvents()
+win.grabWindow()
+moves = len([c for c in pref_calls if c[0] == 'move'])
+for name in ('cloud-down', 'local-up'):
+    button = item('cameraLinkMove-' + name)
+    at = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
+    QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, QPoint(round(at.x()), round(at.y())))
+    for _ in range(5): app.processEvents()
+assert len([c for c in pref_calls if c[0] == 'move']) == moves + 1 and row_order() == ['local', 'starlink', 'cloud', 'static'], (row_order(), pref_calls)
+assert chosen == [] and not visible('cameraAllowAsk'), chosen
+item('cameraLinkMove-starlink-down').clicked.emit()
+for _ in range(5): app.processEvents()
 for kind in ('local', 'starlink', 'static', 'cloud'):
     assert not item('cameraLinkDetails-' + kind).property('visible')
     item('cameraLinkOpen-' + kind).clicked.emit()
