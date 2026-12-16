@@ -439,7 +439,8 @@ class StarlinkControl(QObject):
                     else:
                         ms = f"{found['latencyMs']:g}".replace(".", ",")
                         lost = f"{found['dropPct'] or 0:g}".replace(".", ",")
-                        parts.append(f"{address}: {ms} мс, втрати {lost} %")
+                        # no-break spaces: «38,8 мс» never splits over two lines (2.1.32 bench)
+                        parts.append(f"{address}: {ms}\u00a0мс, втрати\u00a0{lost}\u00a0%")
                 text = " · ".join(parts)
             elif key == "speed":
                 text = self._speed(side)
