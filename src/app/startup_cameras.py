@@ -543,29 +543,25 @@ def build(rt):
     camera_pip = CameraPip(d, connections, camera_agent)
     from camera_zone import CameraZone
 
-    # «Зона» composed on the camera (owner, 2026-12-10): a window into the same stream, cut from the sensor at full
-    # resolution. The ONLY zoom window (owner, 2026-12-10): when the camera cannot show it, its ⚙ says why.
-    camera_zone = CameraZone(
-        d, connections, camera_agent, tracker=zone_runtime, store_path=ACCOUNT_DATA / 'camera-zone.json'
-    )
+    # «Захват цілі» with the camera (owner 2026-12-16): right click / the radio's switch, a followed target (the camera's
+    # tracker, the station's beside it) or a fixed point; the camera's encoder gives the frame more bits (ROI).
+    camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
+    camera_zone.mouse_free = controller_actions.mouseMayCapture  # the radio's switch has priority over the mouse
 
     def _zone_mode(_mode=''):
-        # the tracker follows the ground only while there is a target (a left click) and the camera shows the zone
+        # the station's tracker follows the ground only while a followed target is held
         zone_runtime.set_active(camera_zone.wants_tracking(), *camera_zone.aim_point())
 
     camera_zone.trackingChanged.connect(_zone_mode)
     _zone_mode()
-    camera_zone.changed.connect(lambda: zone_runtime.set_mask(camera_zone.window if camera_zone.showing else None))
     from target_look import TargetLook
 
-    # «Захват цілі» on/off and the held target's box look (owner 2026-12-11): the pilot's, kept station-wide.
+    # «Захват цілі» on/off, what it does and the held target's frame (owner 2026-12-11/16): the pilot's, station-wide.
     target_look = TargetLook(ACCOUNT_DATA / 'target-look.json')
     target_look.released.connect(lambda: camera_zone.clearTarget() if camera_zone.hasTarget else None)
 
     def _look_to_zone():
-        # «Показувати зону (збільшення) при захваті» and the mark's size (a click on the mark releases the target)
-        camera_zone.setZoneWanted(target_look.zone)
-        camera_zone.setMarkSize(target_look.sideFraction)
+        camera_zone.setMode(target_look.mode)  # «Що робить захват»: a held target goes on in the new mode
         camera_zone.setCaptureOn(target_look.enabled)  # the camera's own tracker kept armed while a click may come
 
     target_look.changed.connect(_look_to_zone)

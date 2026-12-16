@@ -1,7 +1,7 @@
 """A window over the flight screen closes on a click outside it or on Esc, and that click does nothing else (owner
 2.1.14: «Обладнання» scrolled down could not be closed; a click on the flight screen should close it).
 
-The real SideSheet, FlightCatcher and ZoneKeys, laid out like Main.qml: the flight bar on top, the video under it."""
+The real SideSheet, FlightCatcher and TargetKeys, laid out like Main.qml: the flight bar on top, the video under it."""
 
 import os
 import subprocess
@@ -57,7 +57,7 @@ ApplicationWindow {
    passThrough: [leave]
   }
  }
- ZoneKeys { active: !catcher.anyOpen; onEscaped: w.flightEscapes++ }
+ TargetKeys { active: !catcher.anyOpen; onEscaped: w.flightEscapes++ }
  SideSheet {
   id: sheet
   objectName: "sheet"

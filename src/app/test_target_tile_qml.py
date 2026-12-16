@@ -1,6 +1,6 @@
 """«Захват цілі» on the flight screen's side panel (owner 2026-12-11): ONE tile switches capture on/off (T), its ⚙ sets
-the zone at a capture and the mark's shape, colour, size (a slider: «ящик N м з 40 м» → px) and opacity (no preview: the
-video shows it); kept by the station."""
+what a capture does («Стежити за ціллю» / «Точка на екрані», owner 2026-12-16; no «Зона» any more) and the mark's shape,
+colour, size (a slider: «ящик N м з 40 м» → px) and opacity (no preview: the video shows it); kept by the station."""
 
 import os
 import subprocess
@@ -27,58 +27,15 @@ def prop(kind, name, notify):
 
 class Zone(QObject):
     changed = Signal()
-    values = {'available': MODE != 'old', 'enabled': True, 'active': True, 'zoom': 4.0, 'size': 30,
-              'place': 'br', 'busy': False, 'mode': 'camera', 'showing': True, 'autoZoom': True, 'autoZoomNow': False,
-              'info': 'зараз ×4,0 · без втрати чіткості до ×6,7 · процесор камери 7 %',
-              'message': {'usb': 'Камері не вистачає ресурсу на дві картинки: USB-камера в пріоритеті. Вимкніть USB-картинку',
-                          'old': 'Прошивка камери не має зони: оновіть Uhiles'}.get(MODE, ''), 'window': {'valid': False}}
+    values = {'available': True, 'hasTarget': True, 'searching': False, 'info': 'камера дає рамці більше якості'}
     available = prop(bool, 'available', changed)
-    enabled = prop(bool, 'enabled', changed)
-    active = prop(bool, 'active', changed)
-    zoom = prop(float, 'zoom', changed)
-    size = prop(int, 'size', changed)
-    place = prop(str, 'place', changed)
-    busy = prop(bool, 'busy', changed)
-    mode = prop(str, 'mode', changed)
-    showing = prop(bool, 'showing', changed)
+    hasTarget = prop(bool, 'hasTarget', changed)
+    searching = prop(bool, 'searching', changed)
     info = prop(str, 'info', changed)
-    message = prop(str, 'message', changed)
-    window = prop('QVariantMap', 'window', changed)
-    hasTarget = prop(bool, 'active', changed)
-    autoZoom = prop(bool, 'autoZoom', changed)
-    autoZoomNow = prop(bool, 'autoZoomNow', changed)
-
-    @Slot(bool)
-    def setAutoZoom(self, on):
-        calls.append(('auto', on))
-
-    @Slot()
-    def toggle(self):
-        calls.append('toggle')
-
-    @Slot(bool)
-    def setEnabled(self, on):
-        calls.append(('enabled', on))
-
-    @Slot(float)
-    def setZoom(self, f):
-        calls.append(('zoom', f))
-
-    @Slot(int)
-    def setSize(self, s):
-        calls.append(('size', s))
-
-    @Slot(str)
-    def setPlace(self, p):
-        calls.append(('place', p))
 
     @Slot()
     def clearTarget(self):
         calls.append('clear')
-
-    @Slot(float)
-    def zoomBy(self, s):
-        calls.append(('zoomBy', s))
 
 
 class Windows(QObject):
@@ -213,6 +170,24 @@ size = find(content, 'targetSizeText')
 assert 'ящик 1 м з 40 м' in size.property('text') and '≈14 px' in size.property('text'), size.property('text')
 if SHOT:  # as it opens: the owner's defaults
     window.grabWindow().save(SHOT)
+# «Що робить захват» (owner 2026-12-16): two choices, «Стежити за ціллю» by default; no zone settings any more.
+track, point = find(content, 'targetMode_track'), find(content, 'targetMode_point')
+assert track.property('checked') and not point.property('checked')
+assert track.property('text') == 'Стежити за ціллю' and point.property('text') == 'Точка на екрані'
+assert 'рамка рухається' in find(content, 'targetModeHint').property('text')
+assert find(content, 'targetInfo').property('text') == 'камера дає рамці більше якості'
+for gone in ('targetZone', 'targetZoneBlock', 'zoneZoom', 'zoneSize', 'zoneAutoZoom', 'zonePlace_br', 'zoneInfo'):
+    assert find(content, gone) is None, gone
+assert 'Права кнопка' in find(content, 'targetHelp').property('text')
+point.setProperty('checked', True)
+QMetaObject.invokeMethod(point, 'toggled')
+pump()
+assert look.mode == 'point' and 'нічого не відстежує' in find(content, 'targetModeHint').property('text')
+if SHOT:  # the choice made: «Точка на екрані»
+    window.grabWindow().save(SHOT.replace('.png', '-point.png'))
+look.setMode('track')
+pump()
+assert track.property('checked') and not point.property('checked')
 assert find(content, 'targetPreviewMark1') is None, 'no live preview (owner 2026-12-11): the video shows it'
 assert find(content, 'targetPreset_2') is None and find(content, 'targetReset') is None, 'a slider only, no «Як із заводу»'
 look.setMetres(2)

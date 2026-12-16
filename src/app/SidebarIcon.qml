@@ -1,7 +1,7 @@
 import QtQuick
 
 // Small line icons of the side panel, drawn so they stay sharp at any size and in any color:
-// camera, USB camera, thermal camera, map, sound, zone.
+// camera, USB camera, thermal camera, map, sound, target.
 Canvas {
  id: icon
  property string kind: "main"
@@ -202,16 +202,6 @@ Canvas {
    for (var d = 0; d < 3; d++) { ctx.beginPath(); ctx.arc(0.5 * s, (0.44 + d * 0.1) * s, 0.025 * s, 0, Math.PI * 2); ctx.fill() }
    ctx.beginPath(); ctx.ellipse(0.14 * s, 0.7 * s, 0.72 * s, 0.24 * s); ctx.stroke()
    ctx.beginPath(); ctx.ellipse(0.38 * s, 0.77 * s, 0.24 * s, 0.1 * s); ctx.fill()
-  } else if (kind === "zone") {
-   // The zone (owner 2026-12-10: the magnifier was not understood): the video's frame with the enlarged target in
-   // its corner — the small window with a crosshair, as the camera lays it into the video.
-   ctx.beginPath(); ctx.roundedRect(0.06 * s, 0.16 * s, 0.88 * s, 0.68 * s, 0.06 * s, 0.06 * s); ctx.stroke()
-   ctx.beginPath(); ctx.arc(0.3 * s, 0.4 * s, 0.07 * s, 0, Math.PI * 2); ctx.stroke()
-   ctx.beginPath(); ctx.rect(0.48 * s, 0.44 * s, 0.4 * s, 0.34 * s); ctx.fill()
-   ctx.save(); ctx.strokeStyle = "#000000"; ctx.globalCompositeOperation = "destination-out"
-   ctx.beginPath(); ctx.arc(0.68 * s, 0.61 * s, 0.09 * s, 0, Math.PI * 2); ctx.stroke()
-   ctx.beginPath(); ctx.moveTo(0.68 * s, 0.47 * s); ctx.lineTo(0.68 * s, 0.75 * s); ctx.moveTo(0.53 * s, 0.61 * s); ctx.lineTo(0.83 * s, 0.61 * s); ctx.stroke()
-   ctx.restore()
   } else if (kind === "target") {
    // Target capture (owner 2026-12-11): the held target's four corner marks round a dot.
    var c = [[0.14, 0.14, 1, 1], [0.86, 0.14, -1, 1], [0.14, 0.86, 1, -1], [0.86, 0.86, -1, -1]]

@@ -22,8 +22,7 @@ from json_store import read_json_dict, write_json_atomic
 MAX_WINDOWS = 3
 # The map is a window like a video stream, but it spends no bitrate of the link.
 MAP_ID = "map"
-# «Зона»: only the tile of the camera's own zone window (camera_zone; owner 2026-12-10: one zoom window, the
-# camera's). The station has no zone window of its own any more: it never opens in a window here.
+# «Зона» (removed 2026-12-16): a window a session remembered from before never opens again.
 ZONE_ID = "zone"
 ZOOM_MAX = 8.0  # the wheel zoom of the main video and of a window
 # Pseudo-streams: windows of the station's own, nothing to play for them.
@@ -130,7 +129,7 @@ class ExtraWindowsRuntime(QObject):
     # --- what QML shows -------------------------------------------------------
     @staticmethod
     def _label(stream_id):
-        return {MAP_ID: "Мапа", ZONE_ID: "Зона"}.get(stream_id, "")
+        return {MAP_ID: "Мапа"}.get(stream_id, "")
 
     def _streams(self):
         if self._demo:
@@ -233,7 +232,7 @@ class ExtraWindowsRuntime(QObject):
                 "number": 0,
             }
             for own in OWN_IDS
-        ]  # the zone is not here: its tile (bottom of the side panel) switches the camera's window (camera_zone)
+        ]
 
     @Property(str, notify=changed)
     def mainId(self):
@@ -345,7 +344,7 @@ class ExtraWindowsRuntime(QObject):
 
     def _open(self, stream_id, place):
         if not stream_id or stream_id == ZONE_ID or stream_id == self._primary_id():
-            return -1  # the zone is the camera's own window, in the video itself
+            return -1  # the old «Зона» window (removed) or the main video itself
         for index, slot in enumerate(self._slots):
             if slot["open"] and slot["streamId"] == stream_id:
                 return index

@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
+  coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
+  firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag
+  stay), right = capture / release. Channel-9 switch wins: middle = capture at the centre, up = release, down = mouse
+  (ControllerActions.mouseMayCapture; no radio = mouse). Setting «Що робить захват» (target-look.json `mode`):
+  «Стежити за ціллю» (camera tracker + ROI on it) / «Точка на екрані» (fixed frame, no tracker, ROI there); OSD word
+  «Ціль»/«Точка». ROI cause: the encoder refused rects reaching the partial last CTU row (720 not 32-aligned) — fixed
+  in firmware; new `pt=1&x&y` place query (older firmware 400 → the station stops sending it). Test day: ROI on the
+  drone (status roiOn true), both modes, switch vs mouse.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command

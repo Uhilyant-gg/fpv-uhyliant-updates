@@ -1,13 +1,14 @@
 import QtQuick
 
-// The held target on the main video (owner 2026-12-11: «малозамітна і не мішає обзору», «розмір рамки не великий»):
+// The held target's frame on the main video (owner 2026-12-11: «малозамітна і не мішає обзору», «розмір рамки не великий»):
 // four short thin corner marks by default (or the pilot's shape: TargetMark), semi-transparent with a faint dark edge
 // (readable on bright and dark ground). A FIXED size, never the object's: the square an N-metre box (1 m by default)
 // makes 40 m away through the lens (lensHfovDeg; 1 m ≈ 0.72 % of the picture's width at 120°, ≈14 px of a 1920 px wide
 // video), never under minSide px; the
 // main video's own wheel zoom enlarges it with the picture. Its middle is the target (zoneTracker.shown's middle, set by
-// camera_zone). Green = held; amber = lost: «шукаю…» inside the frame, «ціль за кадром» out of it, a small label beside
-// it (never on it). Put it over the video item (a sibling, never inside a layered video: the layer's zoom would cut
+// camera_zone). Beside it a short word says what the capture does (owner 2026-12-16): «Ціль» (followed) or «Точка» (a
+// fixed place on the screen). Green = held; amber = lost: «шукаю…» inside the frame, «ціль за кадром» out of it, in
+// place of the word (never on the frame). Put it over the video item (a sibling, never inside a layered video: the layer's zoom would cut
 // it); `video` is a VideoOutput (fit or fill: its contentRect) or the setup screen's photo, `zoom` its wheel zoom
 // (VideoZoom) or null.
 Item {
@@ -17,7 +18,9 @@ Item {
  readonly property var tracker: typeof zoneTracker !== "undefined" && zoneTracker ? zoneTracker : null
  readonly property var zoneModel: typeof cameraZone !== "undefined" && cameraZone ? cameraZone : null
  readonly property var shown: tracker ? tracker.shown : ({})
- readonly property bool lost: (tracker !== null && tracker.lost === true) || (zoneModel !== null && zoneModel.searching === true)
+ // only a followed target is ever lost (a fixed point stays where it was put)
+ readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
+                              && ((tracker !== null && tracker.lost === true) || zoneModel.searching === true)
  readonly property bool outside: zoneModel !== null && zoneModel.outside === true
  // The pilot's look (targetLook, the «Захват цілі» ⚙, owner 2026-12-11): shape, colour, size as «N m at 40 m», opacity.
  readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
@@ -36,11 +39,10 @@ Item {
  width: video ? video.width : 0
  height: video ? video.height : 0
  clip: true
- // the camera lays the zone into the video (camera_zone)
- readonly property bool cameraShows: typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.showing === true
- // the zone switched off in the «Захват цілі» ⚙: only this mark shows the held target (camera_zone.markOnly)
- readonly property bool markOnly: zoneModel !== null && zoneModel.markOnly === true
- visible: video !== null && video.visible && (cameraShows || markOnly) && shown.valid === true && box.width > 0
+ readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
+ // «Ціль» / «Точка» (camera_zone.word)
+ readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
+ visible: video !== null && video.visible && held && shown.valid === true && box.width > 0
 
  // Where the whole frame lies in the video item, before the wheel zoom.
  readonly property rect frame: {
@@ -70,20 +72,20 @@ Item {
  readonly property color tint: root.lost ? root.lostColour : root.colour
 
  TargetMark {
-  objectName: "zoneMark"
+  objectName: "targetMark"
   x: root.box.x; y: root.box.y
   side: root.box.width
   shape: root.shape
   tint: root.tint
   markOpacity: root.markOpacity
  }
- // Lost: a small label beside the box (never over it), kept inside the picture.
+ // A small label beside the box (never over it), kept inside the picture: what the capture does, or why it is amber.
  Text {
-  objectName: "zoneBracketsState"
-  visible: root.lost
-  text: root.outside ? "ціль за кадром" : "шукаю…"
-  color: root.lostColour
-  opacity: 0.85
+  objectName: "targetFrameWord"
+  visible: text !== ""
+  text: root.lost ? (root.outside ? "ціль за кадром" : "шукаю…") : root.word
+  color: root.tint
+  opacity: root.lost ? 0.85 : Math.max(0.7, root.markOpacity)
   font.pixelSize: 11
   style: Text.Outline; styleColor: "#99000000"
   readonly property real rightX: root.box.x + root.box.width + 4

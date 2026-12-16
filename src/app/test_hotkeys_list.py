@@ -48,8 +48,9 @@ def test_every_key_the_station_handles_is_in_the_list_and_back():
     assert not missing, f"keys handled but not in HotkeyList.qml (add a line there): {missing}"
     stale = listed - set(handled)
     assert not stale, f"keys in HotkeyList.qml that nothing handles: {sorted(stale)}"
-    for key in ("M", "O", "R", "Z", "H", "S", "Esc", "F1", "?"):
+    for key in ("M", "O", "R", "T", "H", "S", "Esc", "F1", "?"):
         assert key in listed, key
+    assert "Z" not in listed, "«Зона» is gone (owner 2026-12-16)"
 
 
 SCRIPT = r"""
@@ -83,7 +84,7 @@ def titles():
     return [g['title'] for g in panel.property('ordered').toVariant()]
 
 
-assert titles()[:2] == ['Політ', 'Відео і зона'], titles()
+assert titles()[:2] == ['Політ', 'Відео і ціль'], titles()
 panel.setProperty('flight', False)
 assert titles()[0] == 'Головний екран', titles()
 panel.setProperty('flight', True)

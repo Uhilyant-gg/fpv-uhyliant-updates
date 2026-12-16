@@ -1,8 +1,6 @@
-"""A left click on the bare main video captures the target again (owner 2.1.27: «ліва кнопка мишки перестала працювати для
-захвату цілі»). Since #641 the main video's own buttons (MainVideoTools) were listed among the windows over the video
-whole, and that item fills the video: every click was «in a window» and went nowhere (the radio's switch, which picks
-the centre directly, still worked). Only the buttons' row blocks now, and only while it is shown; a click on a window
-over the video still stays in that window (#641), and the wheel zooms the bare video again."""
+"""The capture is the RIGHT mouse button on the main video; the LEFT one captures nothing (owner 2026-12-16; it still
+drags a zoomed picture). The main video's own buttons (MainVideoTools) block only their row (#678), a window over the
+video keeps its clicks (#641), the OSD's hover areas let the click through, and the wheel zooms the bare video."""
 
 import os
 import subprocess
@@ -40,6 +38,8 @@ Window {
     onPicked: function (fx, fy) { w.picks = w.picks.concat([[Math.round(fx * 100) / 100, Math.round(fy * 100) / 100]]) }
    }
   }
+  // the OSD's elements over the video: hover hints only (no button of its own)
+  MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
   // laid out as in Main.qml: over the video area, under the small windows
   MainVideoTools { id: mainVideoTools; z: 29; onFillToggled: w.fills++ }
  }
@@ -67,8 +67,8 @@ def find(name, item=None):
             return found
     return None
 
-def click(x, y):
-    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier, QPoint(int(x), int(y))); pump(0.15)
+def click(x, y, button=Qt.RightButton):
+    QTest.mouseClick(window, button, Qt.NoModifier, QPoint(int(x), int(y))); pump(0.15)
 
 def picks():
     return [tuple(p) for p in window.property("picks").toVariant()]
@@ -77,9 +77,12 @@ pump(0.3)
 zoom = find("mainZoom")
 assert zoom.property("blockers").toVariant() == [find("mainVideoTools")], "the buttons' row is the one blocker"
 
-# The bare video: a left click captures the object under it (a quarter across, three quarters down).
+# The left button captures nothing (owner 2026-12-16).
+click(300, 525, Qt.LeftButton)
+assert picks() == [], ("a left click on the video captures nothing", picks())
+# The bare video: a right click captures the object under it (a quarter across, three quarters down).
 click(300, 525)
-assert picks() == [(0.25, 0.75)], ("a left click on the bare video captures", picks())
+assert picks() == [(0.25, 0.75)], ("a right click on the bare video captures", picks())
 # Just beside the buttons' corner too (the mouse moving there shows the buttons: only they keep their clicks).
 click(30, 120)
 assert len(picks()) == 2, ("the video beside its buttons captures", picks())
@@ -90,8 +93,9 @@ QTest.mouseMove(window, QPoint(610, 355)); pump(0.4)
 fit = find("mainVideoFit")
 assert find("mainVideoTools").property("visible"), "the buttons show while the mouse moves over the video"
 p = fit.mapToScene(QPointF(fit.width() / 2, fit.height() / 2))
-click(p.x(), p.y())
+click(p.x(), p.y(), Qt.LeftButton)
 assert window.property("fills") == 1, "the button is pressed"
+click(p.x(), p.y())
 assert len(picks()) == 2, ("a click on the video's button captures nothing", picks())
 
 # A window over the video keeps its clicks (#641).
@@ -109,12 +113,20 @@ ev = QWheelEvent(at, QPointF(window.mapToGlobal(QPoint(800, 500))), QPoint(0, 0)
                  Qt.NoModifier, Qt.NoScrollPhase, False)
 QGuiApplication.sendEvent(window, ev); pump(0.4)
 assert zoom.property("targetFactor") > 1.2, ("the wheel zooms the bare video", zoom.property("targetFactor"))
+# Zoomed, the left button drags the picture (no capture); the right one still captures.
+zoom.setProperty("targetFactor", 2.0); zoom.setProperty("factor", 2.0); pump(0.1)
+rx = zoom.property("rx")
+QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, QPoint(700, 400)); pump(0.05)
+for step in range(1, 9):
+    QTest.mouseMove(window, QPoint(700 - step * 20, 400)); pump(0.03)
+QTest.mouseRelease(window, Qt.LeftButton, Qt.NoModifier, QPoint(540, 400)); pump(0.15)
+assert zoom.property("rx") > rx and len(picks()) == 3, ("a left drag pans, never captures", zoom.property("rx"), picks())
 print("ok", flush=True)
 import os; os._exit(0)
 """
 
 
-def test_a_left_click_on_the_bare_video_captures_and_a_window_over_it_keeps_its_click():
+def test_a_right_click_on_the_bare_video_captures_the_left_one_does_not_and_a_window_keeps_its_click():
     env = dict(os.environ, QT_QUICK_BACKEND="software")
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
     result = subprocess.run(
@@ -136,3 +148,16 @@ def test_main_lists_only_the_buttons_of_the_main_video_as_a_window_over_it():
     assert "mainVideoTools.buttons" in line, line
     names = [n.strip() for n in line[len("blockers: [") :].split(",")]
     assert "mainVideoTools" not in names, line
+
+
+def test_main_and_the_detached_video_give_the_right_click_to_the_capture_toggle():
+    """Main.qml and PrimaryVideoWindow.qml: a pick goes to cameraZone.click (capture / release, the switch's priority);
+    the radio's switch captures at the centre with cameraZone.aim (never through the mouse's gate)."""
+    here = Path(__file__).resolve().parent
+    zoom = (here / "VideoZoom.qml").read_text(encoding="utf-8")
+    assert "acceptedButtons: Qt.RightButton" in zoom and "pickCentre" not in zoom
+    for name in ("Main.qml", "PrimaryVideoWindow.qml"):
+        text = (here / name).read_text(encoding="utf-8")
+        assert "cameraZone.click(fx, fy)" in text and "cameraZone.aim(fx, fy)" not in text, name
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    assert "var p = mainZoom.centreFrame();" in main and "cameraZone.aim(p.x, p.y);" in main

@@ -123,13 +123,13 @@ main_zoom = find("mainZoom")
 def picks():
     return window.property("picks")
 
-# Outside every window the main video takes the left click (the zone's target, owner 2026-12-11) and the wheel; a right
-# click there does nothing.
+# Outside every window the main video takes the right click (the target capture, owner 2026-12-16) and the wheel; a
+# left click there captures nothing.
 outside = QPoint(30, 560)
-right_click(outside)
-assert picks() == 0, ("a right click on the main video does nothing", picks())
 left_click(outside)
-assert picks() == 1, ("a left click on the main video captures the zone's target", picks())
+assert picks() == 0, ("a left click on the main video captures nothing", picks())
+right_click(outside)
+assert picks() == 1, ("a right click on the main video captures the target", picks())
 
 m = rt.open("map"); pump(0.6)
 assert find("extraMap%d" % m).property("item") is not None, "the map is there"

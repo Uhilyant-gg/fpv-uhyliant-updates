@@ -1,5 +1,6 @@
-"""ZoneBrackets.qml: the held target's small box on the main video (owner 2026-12-07; 2026-12-11: a fixed size, 1 × 1 m
-at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom."""
+"""TargetFrame.qml: the held target's small frame on the main video (owner 2026-12-07; 2026-12-11: a fixed size, 1 × 1 m
+at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom; beside it the word «Ціль» or
+«Точка» (owner 2026-12-16), «шукаю…» / «ціль за кадром» in its place while a followed target is lost."""
 
 import os
 import subprocess
@@ -20,16 +21,19 @@ app = QGuiApplication(sys.argv)
 
 
 class Zone(QObject):
-    # the camera lays its zone window into the video (camera_zone): the only zoom window (owner 2026-12-10)
+    # camera_zone as the frame reads it
     changed = Signal()
+    v = {'hasTarget': True, 'kind': 'track', 'word': 'Ціль', 'searching': False, 'outside': False}
 
-    @Property(bool, notify=changed)
-    def showing(self):
-        return True
+    def set(self, **values):
+        self.v.update(values)
+        self.changed.emit()
 
-    @Property(bool, notify=changed)
-    def swapped(self):
-        return False
+    hasTarget = Property(bool, lambda self: self.v['hasTarget'], notify=changed)
+    kind = Property(str, lambda self: self.v['kind'], notify=changed)
+    word = Property(str, lambda self: self.v['word'], notify=changed)
+    searching = Property(bool, lambda self: self.v['searching'], notify=changed)
+    outside = Property(bool, lambda self: self.v['outside'], notify=changed)
 
 
 qml = b'''
@@ -43,7 +47,7 @@ Item {
   layer.effect: PictureEffect { zoom: zoom.rect }
   VideoZoom { id: zoom; objectName: "zoom" }
  }
- ZoneBrackets { objectName: "marks"; video: photo; zoom: zoom }
+ TargetFrame { objectName: "marks"; video: photo; zoom: zoom }
 }
 '''
 path = Path('_zone_marks_scene.qml')
@@ -64,10 +68,19 @@ try:
         app.processEvents()
         if photo.property('sourceSize').width() > 0:
             break
-    assert not marks.property('visible'), 'nothing before the zone window says what it shows'
+    assert not marks.property('visible'), 'nothing before the capture says where the target is'
     tracker.setShown(0.4, 0.3, 0.2, 0.2)
     app.processEvents()
     assert marks.property('visible')
+
+    def find(it, name):
+        if it.objectName() == name:
+            return it
+        for c in it.childItems():
+            hit = find(c, name)
+            if hit is not None:
+                return hit
+        return None
 
     def corner(i):
         def find(it, name):
@@ -79,7 +92,7 @@ try:
                     return hit
             return None
 
-        item = find(marks, 'zoneBracket%d' % i)
+        item = find(marks, 'targetCorner%d' % i)
         p = item.mapToItem(marks, 0, 0)
         return p.x(), p.y(), item.property('width')
 
@@ -110,6 +123,21 @@ try:
     tracker.setShown(0.1, 0.5, 0.2, 0.2)
     x, y, _ = corner(0)
     assert abs(x - (160 - 6)) < 0.5 and abs(y - (75 + 270 - 6)) < 0.5, (x, y)
+    # The word beside the frame (owner 2026-12-16): «Ціль» followed, «Точка» a fixed place; amber words when lost.
+    word = find(marks, 'targetFrameWord')
+    assert word.property('visible') and word.property('text') == 'Ціль'
+    wx = word.mapToItem(marks, 0, 0).x()
+    assert wx > 160 + 6, ('beside the frame, never on it', wx)
+    zone.set(kind='point', word='Точка')
+    assert word.property('text') == 'Точка'
+    zone.set(kind='track', word='Ціль', searching=True)
+    assert word.property('text') == 'шукаю…'
+    zone.set(outside=True)
+    assert word.property('text') == 'ціль за кадром'
+    zone.set(kind='point', word='Точка', searching=False, outside=False)
+    zone.set(hasTarget=False, word='')
+    assert not marks.property('visible'), 'nothing held: no frame'
+    zone.set(hasTarget=True, kind='track', word='Ціль')
     tracker.clearShown()
     assert not marks.property('visible')
     out = os.environ.get('ZONE_MARKS_SHOT')
@@ -127,7 +155,7 @@ finally:
 """
 
 
-def test_zone_brackets_follow_the_shown_part_in_fit_fill_and_zoom():
+def test_the_target_frame_follows_the_target_in_fit_fill_and_zoom_and_says_what_it_is():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],

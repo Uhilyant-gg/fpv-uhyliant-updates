@@ -109,11 +109,9 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
                 "VideoZoom.qml",
-                "ZoneBrackets.qml",
+                "TargetFrame.qml",
                 "TargetMark.qml",
-                "ZoneNotice.qml",
-                "CameraZoneFrame.qml",
-                "ZoneKeys.qml",
+                "TargetKeys.qml",
                 "FlightCatcher.qml",
                 "RecordingPanel.qml",
                 "RecordingSettingsPanel.qml",
@@ -312,23 +310,32 @@ def test_the_horizon_is_not_cut_by_a_box():
     assert "for (var deg = -80; deg <= 80; deg += 5)" in painter
 
 
-def test_the_zone_follows_the_tracked_ground_and_says_when_it_lost_it():
-    """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік» (2026-12-11: лівою кнопкою)."""
+def test_the_frame_follows_the_tracked_ground_and_says_when_it_lost_it():
+    """Owner (2026-12-07): «зона має слідкувати за точкою, на якій був клік» (2026-12-16: правою кнопкою)."""
     zone = (Path(__file__).parent / "camera_zone.py").read_text(encoding="utf-8")
-    assert "x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)" in zone, "the crop follows the tracker"
+    assert (
+        "x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)" in zone
+    ), "the frame follows the tracker"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
     assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
 
 
-def test_the_main_video_marks_where_the_zone_is():
-    """Owner (2026-12-07): four corner marks on the main video, pinned to the zone's part of the frame."""
+def test_the_main_video_marks_the_held_target():
+    """Owner (2026-12-07): four corner marks on the main video, pinned to the target; «Ціль» / «Точка» beside them."""
     here = Path(__file__).parent
-    marks = (here / "ZoneBrackets.qml").read_text(encoding="utf-8")
+    marks = (here / "TargetFrame.qml").read_text(encoding="utf-8")
     assert "TargetMark {" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
     mark = (here / "TargetMark.qml").read_text(encoding="utf-8")
     assert 'root.shape === "corners" ? 4 : 0' in mark, "four corner marks by default (owner 2026-12-11: or his shape)"
     assert "zoom.factor" in marks, "the main video's own wheel zoom moves them too"
     assert "root.lost ? root.lostColour" in marks
     main = main_qml_text(here)
-    assert 'objectName: "mainZoneBrackets"' in main and 'objectName: "detachedZoneBrackets"' in main
-    assert "cameraZone.showing === true" in marks, "only the camera's window (the station has no zone window)"
+    assert 'objectName: "mainTargetFrame"' in main
+    assert 'objectName: "detachedTargetFrame"' in (here / "PrimaryVideoWindow.qml").read_text(encoding="utf-8")
+    assert "zoneModel.hasTarget === true" in marks and "zoneModel.word" in marks, "only a held target, with its word"
+    for gone in ("ZoneBrackets.qml", "ZoneNotice.qml", "CameraZoneFrame.qml", "ZoneKeys.qml", "zone_autozoom.py"):
+        assert not (here / gone).exists(), f"«Зона» removed (owner 2026-12-16): {gone}"
+    for name in ("Main.qml", "PrimaryVideoWindow.qml", "StreamsSidebar.qml", "ControllerPanel.qml"):
+        text = (here / name).read_text(encoding="utf-8")
+        for gone in ("ZoneBrackets", "ZoneNotice", "CameraZoneFrame", "setZoneWanted", "targetZone", "zoneZoom"):
+            assert gone not in text, (name, gone)
