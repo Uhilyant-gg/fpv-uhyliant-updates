@@ -142,11 +142,14 @@ def _event_clock(event: dict, started: str) -> str:
 def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
     """The seconds without video: (outages that count, the outage at the very end or None, video ever seen).
 
-    Before the first picture the video is only starting: not an outage."""
-    runs, current, seen = [], None, False
+    A video the station had not yet called lost is only starting; once it says «зникло», that is an outage even before
+    the first full frame (owner 2026-12-16: «Без відео 0 с» next to «Відео зникло → повернулося»)."""
+    runs, current, seen, watched = [], None, False, False
     for sample in samples:
+        if sample.get("lost") is False:
+            watched = True
         if sample.get("lost"):
-            if seen:
+            if watched:
                 if current is None:
                     current = {"start": _number(sample.get("t")) or 0.0, "samples": []}
                 current["samples"].append(sample)
@@ -351,9 +354,22 @@ def _secs(value) -> str:
     return f"{round(value):g} с" if value >= 10 else f"{round(value, 1):g} с".replace(".", ",")
 
 
-def recovery(samples: list[dict], started: str) -> dict:
+def breaks(samples: list[dict], events: list[dict] = ()) -> list[dict]:
+    """THE list of a flight's link breaks (owner 2026-12-16): the list's badge, the «Обриви» tile and the «зв’язок
+    зникав» lines all count this one. The link_outages of this station's own seconds, without the one at the very end
+    with the drone known disarmed (the battery was unplugged after landing)."""
+    own = [s for s in samples if not s.get("reader")]
+    found = link_outages(own)
+    armed = [s["armed"] for s in own if isinstance(s.get("armed"), bool)]
+    if found and armed and armed[-1] is False and not _camera_events(list(events)):
+        if all(value is None for value in found[-1]["back"].values()):
+            found = found[:-1]
+    return found
+
+
+def recovery(samples: list[dict], started: str, events: list[dict] = ()) -> dict:
     """{text: «Зв’язок зникав 2 рази: повернувся за 3 с і 5 с», lines: one per outage with each part, outages}."""
-    outages = link_outages(samples)
+    outages = breaks(samples, events)
     if not outages:
         return {"text": "", "lines": [], "outages": []}
     whole = []
@@ -444,7 +460,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     for run in runs:
         add_run(run, camera_for(run))
         counted.append(run["seconds"])
-    if trailing is not None:
+    if trailing is not None and seen:  # never any video: told as a whole below
         lost = camera_for(trailing)
         if last_armed is True or lost is not None:
             # In the air, or the camera itself vanished (a hang is a failure whether the drone flew or stood).
@@ -516,8 +532,9 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
             line += " (" + ", ".join(details) + ")"
         causes.append({"time": group["time"], "text": line, "level": group["level"]})
     no_video = (len(video_samples) if read_only else round(float(duration))) if never else sum(counted)
+    back = recovery(samples, started, events)
     level = LEVEL_OK
-    if causes:
+    if causes or back["outages"]:
         level = LEVEL_WARN
     if any(c["level"] == LEVEL_BAD for c in causes) or no_video > RED_NO_VIDEO_S:
         level = LEVEL_BAD
@@ -533,7 +550,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         "videoNever": never,
         "outages": len(counted),
         "longestOutageS": max(counted) if counted else 0,
-        "recovery": recovery(samples, started),
+        "recovery": back,
     }
 
 
@@ -557,8 +574,8 @@ def tiles(summary: dict) -> list[dict]:
         },
         {
             "label": "Кадри",
-            "value": "—" if fps_avg is None else f"{fps_avg:g} / {fps_min:g}".replace(".", ","),
-            "hint": "середнє / найменше",
+            "value": "—" if fps_avg is None else f"{fps_avg:g} к/с".replace(".", ","),
+            "hint": "" if fps_avg is None else f"середнє · найменше {fps_min:g} к/с".replace(".", ","),
         },
         {
             "label": "Затримка",

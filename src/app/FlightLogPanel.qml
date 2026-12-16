@@ -19,6 +19,7 @@ Item {
  property color amber: theme.warn
  property string selected: ""
  property var details: ({})
+ property var videos: []
  property bool confirmDelete: false
  // «Точно видалити?» waits: only its button or a click on the list (owner 2.1.14).
  readonly property bool closeBlocked: confirmDelete
@@ -27,40 +28,222 @@ Item {
   selected = path
   confirmDelete = false
   details = path ? blackBox.flightDetails(path) : ({})
+  videos = path && typeof dvrRuntime !== "undefined" && dvrRuntime ? blackBox.flightVideos(path, dvrRuntime.folder) : []
+ }
+ function chooseFirst() {
+  if (selected === "" && blackBox.flights.length > 0) choose(blackBox.flights[0].path)
+ }
+ function removeSelected() {
+  if (!confirmDelete) { confirmDelete = true; return }
+  blackBox.deleteFlight(selected)
+  choose("")
+  chooseFirst()
  }
  Component.onCompleted: {
-  blackBox.refresh()
-  if (blackBox.flights.length > 0) choose(blackBox.flights[0].path)
+  blackBox.reload()
+  chooseFirst()
  }
+ Connections { target: blackBox; function onChanged() { root.chooseFirst() } }
 
  ColumnLayout {
   anchors.fill: parent
   spacing: 12
 
+  // The hub's header already says «Польотні логи»: this heading is only for the panel on its own.
   RowLayout {
+   visible: !root.inHub
    Layout.fillWidth: true
-   Text { text: "Польотні логи"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "flightLogWhatIsKept"; flat: true; Layout.preferredHeight: theme.target; text: root.keptOpen ? "Що записується ▾" : "Що записується ▸"; onClicked: root.keptOpen = !root.keptOpen }
-   Button { objectName: "flightLogClose"; visible: !root.inHub; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Text { text: "Польоти"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+  }
+  Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  Text {
+   visible: blackBox.flights.length === 0
+   text: "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
+   color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  }
+  Item { visible: blackBox.flights.length === 0; Layout.fillHeight: true }
+
+  RowLayout {
+   visible: blackBox.flights.length > 0
+   Layout.fillWidth: true
+   Layout.fillHeight: true
+   spacing: 12
+
+   Rectangle {
+    Layout.preferredWidth: 310
+    Layout.fillHeight: true
+    radius: 10
+    color: "transparent"
+    border.color: theme.winBorder
+    ListView {
+     id: list
+     objectName: "flightLogList"
+     anchors.fill: parent
+     anchors.margins: 8
+     clip: true
+     spacing: 4
+     model: blackBox.flights
+     ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+     section.property: "day"
+     section.delegate: Text {
+      required property string section
+      text: section
+      color: theme.winText2; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
+      topPadding: 8; bottomPadding: 4; leftPadding: 6
+     }
+     delegate: Button {
+      id: row
+      required property var modelData
+      objectName: "flightLogItem"
+      width: list.width - theme.scrollGutter
+      height: Math.max(58, rowLine.implicitHeight + 18)
+      padding: 9
+      background: Rectangle {
+       radius: 8
+       color: root.selected === row.modelData.path ? theme.winAccentBg : (row.hovered ? theme.winTile : "transparent")
+       border.width: 1
+       border.color: root.selected === row.modelData.path ? theme.winAccentBorder : theme.winBorder
+      }
+      contentItem: RowLayout {
+       id: rowLine
+       spacing: 9
+       Text { text: row.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+       ColumnLayout {
+        spacing: 2
+        Layout.fillWidth: true
+        RowLayout {
+         Layout.fillWidth: true
+         spacing: 6
+         Text { text: row.modelData.camera || "Камера"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+         Rectangle { // the breaks at a glance: the same count the details show
+          visible: row.modelData.finished
+          radius: 6
+          implicitWidth: badge.implicitWidth + 12
+          implicitHeight: badge.implicitHeight + 4
+          color: row.modelData.breaks > 0 ? theme.winWarnBg : theme.winOkBg
+          Text {
+           id: badge
+           objectName: "flightLogBadge"
+           anchors.centerIn: parent
+           text: row.modelData.breaks > 0 ? "обривів: " + row.modelData.breaks : "без обривів"
+           color: row.modelData.breaks > 0 ? theme.winWarnText : theme.winOkText
+           font.family: theme.font; font.pixelSize: 13
+          }
+         }
+        }
+        Text {
+         objectName: "flightLogItemLine"
+         text: row.modelData.finished ? [row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ") : "станцію закрито під час польоту"
+         color: row.modelData.finished ? theme.winText2 : theme.winWarnText
+         font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+        }
+       }
+      }
+      onClicked: root.choose(modelData.path)
+     }
+    }
+   }
+
+   ColumnLayout {
+    Layout.fillWidth: true
+    Layout.fillHeight: true
+    spacing: 8
+    Flickable {
+     id: scroll
+     objectName: "flightLogDetails"
+     Layout.fillWidth: true
+     Layout.fillHeight: true
+     clip: true
+     contentWidth: width
+     contentHeight: column.implicitHeight
+     boundsBehavior: Flickable.StopAtBounds
+     ScrollBar.vertical: ScrollBar { policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+     ColumnLayout {
+      id: column
+      width: scroll.width - theme.scrollGutter
+      spacing: 8
+      Text {
+       objectName: "flightLogTitle"
+       text: [root.details.camera, root.details.started, root.details.link].filter(function(x) { return !!x }).join(" · ")
+       color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+      }
+      VerdictCard {
+       objectName: "flightLogVerdict"
+       titleName: "flightLogVerdictTitle"
+       textName: "flightLogVerdictText"
+       level: (root.details.card || {}).level || "off"
+       title: (root.details.card || {}).title || ""
+       text: (root.details.card || {}).text || ""
+      }
+      MetricTiles { objectName: "flightLogTiles"; items: root.details.tiles || [] }
+      Text {
+       objectName: "flightLogRecovery"
+       visible: text !== ""
+       text: root.details.recovery || ""
+       color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+      }
+      RowLayout {
+       Layout.fillWidth: true
+       spacing: 8
+       UnifiedChart {
+        objectName: "flightLogLatencyChart"; Layout.preferredWidth: 10
+        title: "Затримка, мс"; low: 0; showNow: false; spanText: "початок"; endText: "кінець"; emptyText: "немає даних для цього польоту"
+        values: (root.details.latency || {}).values || []; lost: (root.details.latency || {}).lost || []
+       }
+       UnifiedChart {
+        objectName: "flightLogLossChart"; Layout.preferredWidth: 10
+        title: "Втрати пакетів, %"; low: 0; decimals: 1; showNow: false; spanText: "початок"; endText: "кінець"; emptyText: "немає даних для цього польоту"
+        values: (root.details.loss || {}).values || []; lost: (root.details.loss || {}).lost || []
+       }
+      }
+      Text { visible: (root.details.events || []).length > 0; text: "Події"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 2 }
+      EventsList { objectName: "flightLogEvents"; rowName: "flightLogEvent"; rows: root.details.events || []; limit: 200; timeLength: 8 }
+     }
+    }
+    RowLayout {
+     Layout.fillWidth: true
+     spacing: 8
+     WindowButton {
+      objectName: "flightLogVideo"
+      visible: root.videos.length > 0 && !root.confirmDelete
+      primary: true
+      text: "Переглянути відео цього польоту"
+      hint: root.videos.length > 1 ? "Записів за цей політ: " + root.videos.length + ". Відкриється перший, решта — у вкладці «Відео»." : "Відкрити в програвачі, вибраному у Windows."
+      onClicked: dvrRuntime.playRecording(root.videos[0].path)
+     }
+     WindowButton { objectName: "flightLogOpen"; visible: !root.confirmDelete; text: "Папка польоту"; onClicked: blackBox.openFlight(root.selected) }
+     Item { Layout.fillWidth: true }
+     Text { visible: root.confirmDelete; text: "Видалити цей політ назавжди?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
+     WindowButton { objectName: "flightLogDeleteCancel"; visible: root.confirmDelete; text: "Ні, залишити"; onClicked: root.confirmDelete = false }
+     WindowButton {
+      objectName: "flightLogDelete"
+      danger: true
+      text: root.confirmDelete ? "Так, видалити" : "Видалити"
+      enabled: root.selected !== ""
+      onClicked: root.removeSelected()
+     }
+    }
+   }
   }
 
-  // Where the flight log is kept: set here, in the flight log itself.
+  // Where the flight log is kept: a quiet settings line under everything.
   RowLayout {
    objectName: "flightLogFolderRow"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Папка журналу:"; color: root.sub; font.pixelSize: 13 }
+   Text { text: "Папка журналу:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
    Text {
     objectName: "blackBoxFolderText"
     text: blackBox.folder + (blackBox.folderIsDefault ? "  (типова)" : "")
-    color: root.fg; font.pixelSize: 13; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true
+    color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true
    }
-   Button { objectName: "chooseBlackBoxFolder"; flat: true; text: "Змінити…"; enabled: !blackBox.active; onClicked: boxDialog.open()
-    HoverHint { text: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Зберігаються останні 200 польотів." } }
-   Button { objectName: "flightLogFolder"; flat: true; text: "Відкрити"; onClicked: blackBox.openFolder() }
-   Button { objectName: "resetBlackBoxFolder"; flat: true; text: "Типова"; visible: !blackBox.folderIsDefault; enabled: !blackBox.active; onClicked: blackBox.resetFolder() }
+   WindowButton { objectName: "chooseBlackBoxFolder"; text: "Змінити…"; enabled: !blackBox.active; onClicked: boxDialog.open()
+    hint: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Зберігаються останні 200 польотів." }
+   WindowButton { objectName: "flightLogFolder"; text: "Відкрити"; onClicked: blackBox.openFolder() }
+   WindowButton { objectName: "resetBlackBoxFolder"; text: "Типова"; visible: !blackBox.folderIsDefault; enabled: !blackBox.active; onClicked: blackBox.resetFolder() }
+   WindowButton { objectName: "flightLogWhatIsKept"; text: root.keptOpen ? "Що записується ▾" : "Що записується ▸"; onClicked: root.keptOpen = !root.keptOpen }
   }
-  Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   // Everything a flight log keeps, in plain words (owner decision: a full list, no GPS position).
   Rectangle {
    objectName: "flightLogKeptList"
@@ -84,130 +267,6 @@ Item {
    }
   }
 
-  Text {
-   visible: blackBox.flights.length === 0
-   text: "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
-   color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
-  }
-  Item { visible: blackBox.flights.length === 0; Layout.fillHeight: true }
-
-  RowLayout {
-   visible: blackBox.flights.length > 0
-   Layout.fillWidth: true
-   Layout.fillHeight: true
-   spacing: 12
-
-   Rectangle {
-    Layout.preferredWidth: 330
-    Layout.fillHeight: true
-    radius: 10
-    color: theme.surface2
-    border.color: root.line
-    ListView {
-     id: list
-     objectName: "flightLogList"
-     anchors.fill: parent
-     anchors.margins: 6
-     clip: true
-     spacing: 4
-     model: blackBox.flights
-     section.property: "day"
-     section.delegate: Text {
-      required property string section
-      text: section
-      color: root.sub; font.pixelSize: 12; font.bold: true
-      topPadding: 8; bottomPadding: 4; leftPadding: 6
-     }
-     delegate: Button {
-      id: row
-      required property var modelData
-      objectName: "flightLogItem"
-      width: list.width
-      height: 56
-      padding: 8
-      background: Rectangle {
-       radius: 8
-       color: root.selected === row.modelData.path ? theme.okTint : (row.hovered ? theme.surface2 : theme.surface2)
-       border.color: root.selected === row.modelData.path ? root.green : theme.hover
-      }
-      contentItem: RowLayout {
-       spacing: 10
-       Text { text: row.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true; font.family: theme.mono }
-       ColumnLayout {
-        spacing: 0
-        Layout.fillWidth: true
-        Text { text: row.modelData.camera || "Камера"; color: root.fg; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { text: row.modelData.finished ? row.modelData.duration : "не завершено"; color: root.sub; font.pixelSize: 11 }
-       }
-       Rectangle { // dropouts at a glance
-        radius: 6
-        implicitWidth: badge.implicitWidth + 12
-        implicitHeight: 20
-        color: !row.modelData.finished ? theme.warnTint : (row.modelData.outages > 0 ? theme.badTint : theme.okTint)
-        Text {
-         id: badge
-         anchors.centerIn: parent
-         text: !row.modelData.finished ? "?" : (row.modelData.outages > 0 ? "обривів: " + row.modelData.outages : "без обривів")
-         color: !row.modelData.finished ? root.amber : (row.modelData.outages > 0 ? root.red : root.green)
-         font.pixelSize: 11
-        }
-       }
-      }
-      onClicked: root.choose(modelData.path)
-     }
-    }
-   }
-
-   Rectangle {
-    Layout.fillWidth: true
-    Layout.fillHeight: true
-    radius: 10
-    color: theme.surface2
-    border.color: root.line
-    ColumnLayout {
-     anchors.fill: parent
-     anchors.margins: 14
-     spacing: 6
-     Text { objectName: "flightLogTitle"; text: (root.details.camera || "") + (root.details.started ? " · " + root.details.started : ""); color: root.fg; font.pixelSize: 17; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Text { visible: !!root.details.link; text: "Зв’язок: " + (root.details.link || ""); color: root.sub; font.pixelSize: 12 }
-     Repeater {
-      model: root.details.lines || []
-      delegate: Text { required property string modelData; text: "• " + modelData; color: root.fg; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     }
-     Text { visible: (root.details.events || []).length > 0; text: "Події"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.topMargin: 6 }
-     ListView {
-      objectName: "flightLogEvents"
-      Layout.fillWidth: true
-      Layout.fillHeight: true
-      clip: true
-      model: root.details.events || []
-      delegate: RowLayout {
-       required property var modelData
-       width: ListView.view.width
-       spacing: 10
-       Text { text: modelData.time; color: root.sub; font.pixelSize: 12; font.family: theme.mono }
-       Text { text: modelData.text; color: root.fg; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
-      }
-     }
-     Item { visible: (root.details.events || []).length === 0; Layout.fillHeight: true }
-     RowLayout {
-      Layout.fillWidth: true
-      Button { objectName: "flightLogOpen"; text: "Відкрити папку польоту"; enabled: root.selected !== ""; onClicked: blackBox.openFlight(root.selected) }
-      Item { Layout.fillWidth: true }
-      Button {
-       objectName: "flightLogDelete"
-       text: root.confirmDelete ? "Точно видалити?" : "Видалити"
-       enabled: root.selected !== ""
-       onClicked: {
-        if (!root.confirmDelete) { root.confirmDelete = true; return }
-        blackBox.deleteFlight(root.selected)
-        root.choose(blackBox.flights.length > 0 ? blackBox.flights[0].path : "")
-       }
-      }
-     }
-    }
-   }
-  }
  }
  FolderDialog {
   id: boxDialog

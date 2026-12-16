@@ -1,0 +1,88 @@
+"""The «Польоти» page: the badge, and «Видалити» only after «Так, видалити» (owner 2026-12-16).
+
+The real FlightLogPanel.qml with the real BlackBoxRuntime, in a child process (a Qt window of its own)."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import QObject, QSettings, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - gives the root object its Quick type
+from PySide6.QtTest import QTest
+
+import flight_log as fl
+
+app = QGuiApplication(sys.argv)
+from test_flight_journal import old_flight  # after the application: it uses the one there is
+tmp = Path(tempfile.mkdtemp())
+folder = old_flight(tmp / "box")
+box = fl.BlackBoxRuntime(
+    lambda: {}, lambda: {}, settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat),
+    default_folder=str(tmp / "box"), run_async=False,
+)
+engine = QQmlApplicationEngine()
+engine.rootContext().setContextProperty("blackBox", box)
+engine.loadData('''
+import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ width: 1200; height: 800; visible: true
+ FlightLogPanel { anchors.fill: parent; objectName: "panel" }
+}
+'''.encode(), QUrl.fromLocalFile(str(Path("Main.qml").resolve())))
+w = engine.rootObjects()[0]
+QTest.qWait(300)
+
+def find(item, name):
+    if item.objectName() == name:
+        return item
+    for child in item.childItems():
+        hit = find(child, name)
+        if hit is not None:
+            return hit
+
+def get(name):
+    return find(w.contentItem(), name)
+
+def click(name):
+    get(name).clicked.emit()
+    QTest.qWait(100)
+
+panel = get("panel")
+assert get("flightLogBadge").property("text") == "обривів: 1"
+assert get("flightTileBreaks") is not None
+assert not get("flightLogDeleteCancel").isVisible()
+click("flightLogDelete")
+assert folder.exists() and panel.property("closeBlocked"), "the first click only asks"
+assert get("flightLogDelete").property("text") == "Так, видалити"
+click("flightLogDeleteCancel")
+assert folder.exists() and not panel.property("closeBlocked")
+click("flightLogDelete")
+click("flightLogDelete")
+assert not folder.exists() and box.flights == []
+print("OK")
+sys.stdout.flush()
+os._exit(0)
+"""
+
+
+def test_the_flights_page_badge_and_delete_confirm():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    run = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert run.returncode == 0 and "OK" in run.stdout, run.stdout + run.stderr
+    assert "TypeError" not in run.stderr and "ReferenceError" not in run.stderr, run.stderr

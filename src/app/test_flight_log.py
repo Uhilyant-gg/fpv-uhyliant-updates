@@ -164,16 +164,17 @@ def test_the_journal_lists_flights_newest_first_grouped_by_day(tmp_path):
     rt.refresh()
     flights = rt.flights
     assert [f["day"] for f in flights] == ["Сьогодні", "Вчора", "26 листопада 2026"]
-    assert [(f["time"], f["duration"], f["outages"]) for f in flights] == [
+    assert [(f["time"], f["duration"], f["breaks"]) for f in flights] == [
         ("08:05", "", 0),
         ("18:40", "2 хв 05 с", 0),
         ("09:15", "10 хв 00 с", 2),
     ]
     assert not flights[0]["finished"]
     details = rt.flightDetails(flights[1]["path"])
-    assert details["events"] == [{"time": "18:41:02", "text": "Відео зникло"}]
-    assert details["lines"][0] == "Тривалість: 2 хв 05 с"
-    assert "не завершився" in rt.flightDetails(flights[0]["path"])["lines"][0]
+    assert [e["text"] for e in details["events"]] == ["відео зникло"]
+    assert details["tiles"][0]["value"] == "2 хв 5 с"
+    assert details["latency"] == {"values": [], "lost": []}, "no seconds file: «немає даних»"
+    assert rt.flightDetails(flights[0]["path"])["card"]["title"] == "Станцію закрито під час польоту"
     assert rt.flightDetails(str(tmp_path)) == {}, "only folders of this black box"
     assert not rt.deleteFlight(str(root / "not a flight"))
     assert rt.deleteFlight(flights[2]["path"])
