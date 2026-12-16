@@ -88,8 +88,8 @@ def single_shot(delay, callback):
         assert runtime.presence == {'c1': 'online'}
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
-        no_fc = one(window, 'cameraNoFc')
-        assert no_fc.property('visible') and no_fc.property('text').startswith('⚠ Польотник не видно'), 'a warning, not a block'
+        assert not find_all(window.contentItem(), 'cameraNoFc', []), 'the flight controller is not the card’s matter'
+        assert one(window, 'cameraCodeLine').property('visible'), 'nothing of the ⚙ to say: the ID line'
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
         assert fly.property('enabled')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'

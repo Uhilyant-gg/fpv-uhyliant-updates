@@ -141,6 +141,21 @@ Item {
               {value: "1", text: "Основне + тепловізор", hint: "Вікно другого відео (USB-пристрій) поверх основного, там, де воно на екрані."}]
     }
    }
+   // 2c. The camera's sound on air (owner 2026-12-16): on by default, may change while on air.
+   Rectangle {
+    Layout.fillWidth: true
+    implicitHeight: soundCheck.implicitHeight + 16
+    radius: 10; color: theme.winTile
+    WinCheckBox {
+     id: soundCheck
+     objectName: "broadcastOption-sound"
+     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 10
+     text: "Передавати звук"
+     checked: root.opts.sound !== "0"
+     onToggled: broadcastRuntime.setOption("sound", checked ? "1" : "0")
+     hint: "Звук з мікрофона камери — у трансляцію. Можна змінити й під час трансляції. Вимкнено: глядачі чують тишу."
+    }
+   }
    // 2. What goes on air.
    Rectangle {
     Layout.fillWidth: true

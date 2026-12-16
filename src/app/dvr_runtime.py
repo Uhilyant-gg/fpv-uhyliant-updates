@@ -85,6 +85,8 @@ OPTIONS = {
     # The USB camera's second stream (owner decision C, 2026-12-16): «лише основне» / «основне + тепловізор» = its
     # own file beside the main one (camera_thermal.ThermalRecorder, the camera's H.265 as it came).
     'second': ('0', '1'),
+    # The camera's sound in the file (owner 2026-12-16: «галочки записувати звук чи ні»): '0' = no sound track at all.
+    'sound': ('1', '0'),
 }
 DEFAULTS = {
     'format': 'mp4',
@@ -95,6 +97,7 @@ DEFAULTS = {
     'osd': '1',
     'overlays': '1',
     'second': '0',
+    'sound': '1',
 }
 
 
@@ -169,6 +172,9 @@ class QtRecorderPipeline:
             }[quality]
         )
         self.recorder.setVideoBitRate(BITRATES[quality])
+        if options.get('sound') == '0':  # no sound track at all (the pilot's choice): the input is taken away
+            self.session.setAudioBufferInput(None)
+            self.audio = None
         size = SIZES.get(options.get('size'))
         if size:
             from PySide6.QtCore import QSize
@@ -185,6 +191,8 @@ class QtRecorderPipeline:
 
     def send_audio(self, pcm: bytes, start_us: int) -> bool:
         """48 kHz mono 16-bit sound that starts start_us after the first video frame."""
+        if self.audio is None:
+            return False
         return bool(self.audio.sendAudioBuffer(QAudioBuffer(pcm, self._audio_format, int(start_us))))
 
     @property
@@ -257,6 +265,7 @@ class DvrRuntime(QObject):
         self._min_frame_us = 0
         self._last_sent_us = None
         self._audio_samples = 0  # sound written so far (samples from the first video frame)
+        self._sound = True  # this file carries the camera's sound (options['sound'] when it started)
         self._composing = False
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
@@ -557,6 +566,7 @@ class DvrRuntime(QObject):
         self._composing = any(layers(options))
         self._last_sent_us = None
         self._audio_samples = 0
+        self._sound = options['sound'] == '1'  # a change while recording counts from the next file
         self._recording = True
         self._started = self._clock()
         self._first_frame_us = None
@@ -641,7 +651,7 @@ class DvrRuntime(QObject):
     @Slot(bytes, float)
     def pushAudio(self, pcm, _came_at=0.0):
         """A piece of the camera's sound (camera_audio.pcm): into the recording at the moment it came."""
-        if not self._recording or self._pipeline is None or self._first_frame_us is None or not pcm:
+        if not self._recording or not self._sound or self._pipeline is None or self._first_frame_us is None or not pcm:
             return
         if not hasattr(self._pipeline, "send_audio"):
             return
@@ -657,7 +667,7 @@ class DvrRuntime(QObject):
         self._audio_send(bytes(pcm))
 
     def _audio_silence_until(self, samples):
-        if self._pipeline is None or not hasattr(self._pipeline, "send_audio"):
+        if not self._sound or self._pipeline is None or not hasattr(self._pipeline, "send_audio"):
             return
         while self._audio_samples < samples:
             n = min(samples - self._audio_samples, SILENCE_MAX_SAMPLES)

@@ -283,6 +283,19 @@ Popup {
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }
+  // What the home card says under the name about preparing this camera, in full (owner 2026-12-16: a card message
+  // is explained here).
+  Text {
+   objectName: "cameraPrepareProblem"
+   readonly property var block: firmwareRow.block
+   readonly property bool failed: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId && cameraAdd.phase === "failed"
+   visible: root.online && text !== ""
+   text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.state !== "update" && block.text ? [block.text, block.reason || ""].filter(function(x) { return x !== "" }).join(" ") : "")
+   color: failed || block.problem ? root.red : theme.winWarnText
+   font.family: theme.font; font.pixelSize: 13
+   wrapMode: Text.WordWrap
+   Layout.fillWidth: true
+  }
   // The firmware: «Uhiles 2.1.25» and, when a newer one is pinned, the card's compact «↑ 2.1.26» (HomePanel, #638).
   RowLayout {
    id: firmwareRow
@@ -362,6 +375,22 @@ Popup {
    bodySpacing: 5
    // The networks ONCE: a row per network, the active one says «відео йде тут»; a click chooses it. A network that does
    // not work while another one does is grey (the reason is in the hint); red only when none works.
+   // The same warning as on the home card: Windows' firewall keeps this camera's UDP video out.
+   RowLayout {
+    objectName: "cameraUdpBlockedSettings"
+    visible: typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
+             && root.deviceId === devicesModel.activeId
+             && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
+    Layout.fillWidth: true
+    spacing: 8
+    Text { text: "⚠ Брандмауер не пропускає відео по UDP"; color: root.red; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    WindowButton {
+     text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
+     enabled: videoFirewall && videoFirewall.state !== "busy"
+     hint: videoFirewall ? videoFirewall.text : ""
+     onClicked: videoFirewall.allow()
+    }
+   }
    Text {
     objectName: "cameraLinkOrderNote"
     text: "«Авто» пробує згори вниз; ↑↓ змінюють порядок. Клік по рядку вибирає мережу, › — подробиці."

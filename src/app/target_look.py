@@ -22,6 +22,8 @@ One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot
   ×2…×8, default ×3; the mouse wheel over the window changes it, remembered.
 - ``zoomCorner``: where the zoom window stands: ``auto`` (default: the free corner, never over the thermal picture or
   the OSD) or the corner the pilot dragged it to (``tl`` / ``tr`` / ``bl`` / ``br``).
+- ``zoomW`` / ``zoomH``: the zoom window's size as fractions of the flight area (0 = its own size);
+  ``zoomLocked`` (default): the size cannot be changed until the pilot unlocks it (owner 2026-12-16).
 """
 
 from __future__ import annotations
@@ -60,6 +62,9 @@ DEFAULTS = {
     "opacity": 60,
     "zoom": 3.0,
     "zoomCorner": "auto",
+    "zoomW": 0.0,
+    "zoomH": 0.0,
+    "zoomLocked": True,
 }
 
 
@@ -102,6 +107,17 @@ def _zoom(value) -> float | None:
     return round(min(ZOOM_MAX, max(ZOOM_MIN, v)), 2)
 
 
+def _share(value) -> float | None:
+    """A window's width or height as a fraction of the flight area; 0 = its own size."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(v):
+        return None
+    return round(min(1.0, max(0.0, v)), 6)
+
+
 class TargetLook(QObject):
     changed = Signal()
     released = Signal()  # capture switched off: the held target goes
@@ -130,6 +146,11 @@ class TargetLook(QObject):
             self._v["zoom"] = z
         if saved.get("zoomCorner") in ZOOM_CORNERS:
             self._v["zoomCorner"] = saved["zoomCorner"]
+        if isinstance(saved.get("zoomLocked"), bool):
+            self._v["zoomLocked"] = saved["zoomLocked"]
+        zw, zh = _share(saved.get("zoomW")), _share(saved.get("zoomH"))
+        if zw and zh:
+            self._v["zoomW"], self._v["zoomH"] = zw, zh
 
     def _set(self, key, value):
         if self._v.get(key) == value:
@@ -197,6 +218,18 @@ class TargetLook(QObject):
     def zoomCorner(self):
         """ "auto" or the corner the pilot dragged the zoom window to."""
         return self._v["zoomCorner"]
+
+    @Property(bool, notify=changed)
+    def zoomLocked(self):
+        return bool(self._v["zoomLocked"])
+
+    @Property(float, notify=changed)
+    def zoomW(self):
+        return float(self._v["zoomW"])
+
+    @Property(float, notify=changed)
+    def zoomH(self):
+        return float(self._v["zoomH"])
 
     @Property(float, notify=changed)
     def sideFraction(self):
@@ -277,3 +310,15 @@ class TargetLook(QObject):
     def setZoomCorner(self, corner):
         if corner in ZOOM_CORNERS:
             self._set("zoomCorner", corner)
+
+    @Slot(bool)
+    def setZoomLocked(self, on):
+        self._set("zoomLocked", bool(on))
+
+    @Slot(float, float)
+    def setZoomSize(self, width, height):
+        """The zoom window's size (fractions of the flight area), only while it is unlocked."""
+        w, h = _share(width), _share(height)
+        if not self.zoomLocked and w and h:
+            self._set("zoomW", w)
+            self._set("zoomH", h)

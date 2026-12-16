@@ -122,6 +122,15 @@ Item {
     Choice { key: "second"; label: "USB-відео"; values: [
       {value: "0", text: "Лише основне", hint: "Записується тільки відео з камери."},
       {value: "1", text: "Основне + тепловізор", hint: "Друге відео (USB-пристрій) — окремим файлом поряд з основним, як прийшло з камери."}] }
+    // The camera's sound in the file (owner 2026-12-16), on by default; off = no sound track at all.
+    WinCheckBox {
+     objectName: "dvrOption-sound"
+     text: "Записувати звук"
+     checked: root.opts.sound !== "0"
+     enabled: !dvrRuntime.recording
+     onToggled: dvrRuntime.setOption("sound", checked ? "1" : "0")
+     hint: "Звук з мікрофона камери — у файл відео. Вимкнено: файл без звукової доріжки. Не залежить від гучності на ПК."
+    }
     Choice { key: "format"; label: "Формат"; values: [
       {value: "mp4", text: "MP4", hint: "Відкривається будь-де."},
       {value: "mkv", text: "MKV", hint: "Не зіпсується, якщо запис обірветься (наприклад, вимкнулось живлення)."}] }

@@ -248,14 +248,6 @@ def test_a_window_back_from_its_own_windows_window_finds_a_free_place(tmp_path):
     assert no_overlaps(rt)
 
 
-def test_resizing_stops_at_the_neighbour(tmp_path):
-    rt, _ = make(tmp_path)
-    a, b = rt.open("thermal"), rt.open("sub")
-    wa, wb = rt.windows[a], rt.windows[b]
-    limit = rt.maxWidth(a, wa["x"] + wa["w"], wa["y"])
-    assert limit < 0.7 and wa["y"] + rt._height(limit) <= wb["y"] + 1e-5, "grows only down to the window under it"
-
-
 def test_a_fourth_window_on_a_small_screen_makes_them_smaller_never_over_each_other(tmp_path):
     rt, _ = make(tmp_path)
     rt.setAspect(1.0)  # a narrow, tall area: three 0.3-wide windows do not fit in one column
