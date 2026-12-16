@@ -192,6 +192,11 @@ Rectangle {
   Layout.minimumWidth: 34
   background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
+ // The three state tiles (Зв’язок, Starlink, Обладнання) are one size whatever they say (owner 2026-12-16: «зменш
+ // розміри плиток, зроби їх однаковими по розміру»): the caption above, the value under it cut with «…» inside the
+ // tile — the whole text in the tile's hint — and a «(+N)» of more problems always seen.
+ readonly property int tileWidth: compact ? 128 : 184
+ readonly property int tileHeight: theme.target
  component Info: Button {
   id: info
   property string caption: ""
@@ -201,17 +206,39 @@ Rectangle {
   // Narrow screens: the word of what it is beside its coloured state, the value in the hint and the panel.
   property bool compactCaption: true
   default property alias extra: extraSlot.data
-  Layout.preferredHeight: theme.target
+  // «(+N)» / « · N с» at the end of the value: never cut away.
+  readonly property var parts: {
+   var m = /^(.*?)((?: \(\+\d+\))|(?: · \d+ с))$/.exec(info.value)
+   return m ? [m[1], m[2]] : [info.value, ""]
+  }
+  readonly property string shown: root.compact && info.compactCaption ? info.caption : info.parts[0]
+  // What did not fit, said whole at the end of the tile's hint (the hints below end with it).
+  readonly property string cutText: captionText.truncated || valueText.truncated ? " Повністю: " + info.caption + " — " + info.value + "." : ""
+  implicitWidth: root.tileWidth
+  implicitHeight: root.tileHeight
+  Layout.preferredWidth: root.tileWidth
+  Layout.preferredHeight: root.tileHeight
+  Layout.maximumWidth: root.tileWidth
+  Layout.minimumWidth: root.tileWidth
+  leftPadding: 6; rightPadding: 6; topPadding: 2; bottomPadding: 2
   flat: true
   background: Rectangle { radius: 7; color: info.hovered ? theme.surface2 : "transparent"; border.color: info.hovered ? theme.line : "transparent" }
   contentItem: RowLayout {
-   spacing: 7
-   Text { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 15; font.bold: true }
+   spacing: 5
+   Text { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 14; font.bold: true }
    ColumnLayout {
     spacing: 0
-    Text { visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 11 }
-    // A warning gets more room than a plain value (owner 2026-12-09: the red text was cut after 200 px).
-    Text { text: root.compact && info.compactCaption ? info.caption : info.value; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.maximumWidth: root.compact ? 104 : (info.level === "problem" || info.level === "attention" ? 340 : 200) }
+    Layout.fillWidth: true
+    Text { id: captionText; visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+    RowLayout {
+     spacing: 0
+     Layout.fillWidth: true
+     Text { id: valueText; objectName: "infoValue"; text: info.shown; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(valueFull.advanceWidth) + 1 }
+     // The value's whole width (a Text's own implicit width follows its elided width): «(+N)» right after it.
+     TextMetrics { id: valueFull; font: valueText.font; text: valueText.text }
+     Text { objectName: "infoTail"; visible: text !== "" && info.shown === info.parts[0]; text: info.parts[1]; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 } }
+     Item { Layout.fillWidth: true }
+    }
    }
    Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
   }
@@ -440,13 +467,14 @@ Rectangle {
   // The states on the right, just left of REC (owner 2026-12-10/11: «обладнання, зв’язок і старлінк перемісти в
   // правий край панелі», «лівіше від кнопки запису»): Зв’язок, Starlink, Обладнання. «Пульт» is a line in «Обладнання».
   Info {
+   id: linkInfo
    objectName: "flightBarLink"
    compactCaption: false
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
    level: root.linkLevel()
    onClicked: root.openConnection()
-   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." }
+   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." + linkInfo.cutText }
   }
   Info {
    id: starlinkStatus
@@ -463,16 +491,17 @@ Rectangle {
    onClicked: root.openStarlink()
    // The hint is a child of the block, not the block itself: its own properties are named through its id
    // (2.1.2: «ReferenceError: safety is not defined»).
-   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." + starlinkStatus.cutText }
   }
   // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
   Info {
+   id: hardwareInfo
    objectName: "flightBarHardware"
    caption: "Обладнання"
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
