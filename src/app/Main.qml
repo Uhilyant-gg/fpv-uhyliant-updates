@@ -738,7 +738,8 @@ ApplicationWindow {
     // «Чистий екран» (H / F10, owner 2026-12-10): the bar and the side panel hidden, only the video and the OSD. The
     // mouse at the screen's top or left edge shows both OVER the video (the video does not move) until it leaves them.
     property bool chromePeek: false
-    readonly property bool chromeShown: !flightBarHidden || chromePeek
+    // A red message (link lost, take-off banned…) shows the bar even in «Чистий екран»: it is said only there now.
+    readonly property bool chromeShown: !flightBarHidden || chromePeek || flightMessages.hasBad
     // The main video on the flight screen (owner, 2026-12-07): fit or fill, and on the whole screen.
     readonly property bool videoFill: typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFill === true
     readonly property bool canFillVideo: !videoOut.box && !primaryDetached
@@ -1117,6 +1118,7 @@ ApplicationWindow {
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"
+                messages: flightMessages.items
                 mainTransport: player.transport
                 visible: w.chromeShown
                 z: 40  // shown by the screen's edge in «Чистий екран»: over the video, which does not move
@@ -1512,13 +1514,16 @@ ApplicationWindow {
                         }
                         // A right click on the thermal picture swapped onto the big screen: the capture is on the main
                         // video only (owner 2026-12-16) — said, nothing captured.
-                        onCaptureRefused: topNotes.showCaptureHint()
+                        onCaptureRefused: flightMessages.showCaptureHint()
                     }
                 }
-                TopNotes {
-                    id: topNotes
-                    // Under the OSD's compass strip when it is at the top (owner 2026-12-16): never over it or the wind.
-                    anchors.topMargin: Math.max(16, flightOsd.visible && flightOsd.compassBottom > 0 ? flightOsd.compassBottom + 8 : 0)
+                // Nothing over the video (owner 2026-12-16: «ці вікна попередження потрібно прибрати з відео»): the banners'
+                // messages are listed here and shown in the flight bar's message line (MessageLine.qml).
+                FlightMessages {
+                    id: flightMessages
+                    readOnly: w.readOnly
+                    displayNotice: w.displayFallbackNotice
+                    lostSeconds: flightBar.linkLostSeconds
                 }
                 // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
                 ReadOnlyNotice {
@@ -1581,8 +1586,8 @@ ApplicationWindow {
                 OsdOverlay {
                     id: flightOsd
                     objectName: "flightOsdOverlay"
-                    topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : compassBottom
-                    bannerWidth: topNotes.widest
+                    // No banners over the video any more (FlightMessages.qml): the landing card goes under the compass only.
+                    topInset: compassBottom
                     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
                     // above the windows while it is being arranged.
                     z: w.osdMoving ? 70 : 2
@@ -1797,7 +1802,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
                 keys: pages.currentIndex === 1 && !w.osdMoving
-                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus)
+                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus).concat(flightBar.menus)
                 passThrough: [flightBar.leaveButton]
             }
         }

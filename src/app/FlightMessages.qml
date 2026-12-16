@@ -1,0 +1,78 @@
+import QtQuick
+
+// The flight screen's messages (owner 2026-12-16: «ці вікна попередження потрібно прибрати з відео»): nothing is drawn
+// over the video any more. What the banners said — the Starlink take-off ban, the flight alert (a hot camera too), the
+// link lost / getting worse / back, the held frame, the capture hint, the display gone — is a list here, and the flight
+// bar's message line (MessageLine.qml) shows the most serious one. Events and the black box log them as before
+// (flight_alerts.py, link_monitor.py): only the drawing moved.
+//
+// Each message: {key, level: "bad" | "warn" | "info" | "ok", text, detail}.
+Item {
+    id: root
+    objectName: "flightMessages"
+    visible: false
+    // A station that only looks (another station flies the camera): no video notes there.
+    property bool readOnly: false
+    property string displayNotice: ""
+    property int lostSeconds: 0
+
+    readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
+    readonly property bool dishBlocked: dishKnown && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
+    readonly property bool linkWarning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
+
+    readonly property var items: {
+        var out = [];
+        if (root.dishBlocked)
+            out.push({ key: "starlinkBan", level: "bad", text: "ЗЛІТ ЗАБОРОНЕНО: " + ((starlinkDish.safety && starlinkDish.safety.text) || "Starlink оновлюється"), detail: "" });
+        else if (flightAlerts.active)
+            out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
+        if (!root.readOnly && linkMonitor.lost) {
+            var frozen = linkMonitor.lastFrameShown ? (linkMonitor.lastFramePhoto
+                ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")
+                : "На екрані — останній кадр перед втратою" + (root.lostSeconds > 0 ? " · " + root.lostSeconds + " с тому" : "")) : "";
+            out.push({ key: "link", level: "bad", text: linkMonitor.text, detail: [frozen, linkDoctor.text].filter(function (s) { return s !== "" }).join(". ") });
+        } else if (!root.readOnly && root.linkWarning) {
+            out.push({ key: "linkWarn", level: "warn", text: linkDoctor.text, detail: "" });
+        } else if (!root.readOnly && linkMonitor.text !== "") {
+            out.push({ key: "linkBack", level: "ok", text: linkMonitor.text,
+                       detail: linkMonitor.justRestored && root.dishKnown && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : "" });
+        }
+        if (!root.readOnly && videoHeld.longHold && linkMonitor.held === true && !linkMonitor.lost)
+            out.push({ key: "held", level: "info", text: "⏸ втрати: на екрані останній чистий кадр", detail: "Частина пакетів загубилась: станція вже попросила в камери повний кадр." });
+        if (captureHint.shown)
+            out.push({ key: "capture", level: "info", text: "Захват цілі — лише на основному відео. Shift+U — повернути його на весь екран", detail: "" });
+        if (root.displayNotice !== "")
+            out.push({ key: "display", level: "info", text: root.displayNotice, detail: "" });
+        return out.filter(function (m) { return m.text !== "" });
+    }
+
+    readonly property bool hasBad: items.some(function (m) { return m.level === "bad" })
+
+    // Owner, 2026-12-08 («Б»): the held frame is said only when the picture stands for over a second.
+    Timer {
+        id: videoHeldTimer
+        interval: 1000
+        running: linkMonitor.held === true
+        onRunningChanged: if (!running) videoHeld.longHold = false
+        onTriggered: videoHeld.longHold = true
+    }
+    QtObject {
+        id: videoHeld
+        property bool longHold: false
+    }
+    // A right click on a window's picture swapped onto the big screen (owner 2026-12-16): the capture works on the main
+    // video only — said for a few seconds, with the way back.
+    function showCaptureHint() {
+        captureHint.shown = true;
+        captureHintTimer.restart();
+    }
+    Timer {
+        id: captureHintTimer
+        interval: 4000
+        onTriggered: captureHint.shown = false
+    }
+    QtObject {
+        id: captureHint
+        property bool shown: false
+    }
+}

@@ -390,11 +390,11 @@ def test_shift_u_swaps_the_thermal_window_and_the_main_video():
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
-    notes = (here / "TopNotes.qml").read_text(encoding="utf-8")
+    notes = (here / "FlightMessages.qml").read_text(encoding="utf-8")
     assert "function onSwapWindowRequested()" in main and "w.swapThermal();" in main
     assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
     assert "cameraPip.setThermalShownAsMain(" in main
-    assert "onCaptureRefused: topNotes.showCaptureHint()" in main
+    assert "onCaptureRefused: flightMessages.showCaptureHint()" in main
     assert "pickEnabled: root.shownAsMain && !root.fullscreen" in window and "root.captureRefused()" in window
     assert "function showCaptureHint()" in notes and "лише на основному відео" in notes
     assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main

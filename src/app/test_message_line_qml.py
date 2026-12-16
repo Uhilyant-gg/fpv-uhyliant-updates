@@ -1,0 +1,184 @@
+"""The flight bar's message line (owner 2026-12-16: «ці вікна попередження потрібно прибрати з відео», «в зоні між
+затримкою і плиткою зв'язку додамо строку повідомлень»): the most serious message with «+N», a click lists them all
+with times, the text cut to the room left; FlightMessages.qml turns what the banners said into that list."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+SCRIPT = r"""
+import os, sys
+from PySide6.QtCore import Property, QMetaObject, QObject, QUrl, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 — the root is a QQuickWindow
+
+SHOT = sys.argv[1] if len(sys.argv) > 1 else ''
+app = QGuiApplication(sys.argv)
+
+
+def fake(**values):
+    attrs = {'changed': Signal()}
+    for k, v in values.items():
+        kind = 'QVariantMap' if isinstance(v, dict) else type(v)
+        attrs[k] = Property(kind, (lambda n: lambda self: self.v[n])(k), notify=attrs['changed'])
+    obj = type('Fake_' + '_'.join(values), (QObject,), attrs)()
+    obj.v = dict(values)
+    return obj
+
+
+def emit(obj, **values):
+    obj.v.update(values)
+    obj.changed.emit()
+    pump()
+
+
+dish = fake(safety={'blocked': False, 'text': ''}, lastOutageCause='')
+alerts = fake(active=False, level='warning', text='')
+monitor = fake(lost=False, justRestored=False, text='', held=False, lastFrameShown=False, lastFramePhoto=False, photoSeconds=0)
+doctor = fake(level='ok', text='')
+station = fake(alertThresholds={'showLink': 1})
+engine = QQmlApplicationEngine()
+here = os.environ['APP_DIR']
+engine.addImportPath(here)
+ctx = engine.rootContext()
+for name, obj in (('starlinkDish', dish), ('flightAlerts', alerts), ('linkMonitor', monitor), ('linkDoctor', doctor), ('station', station)):
+    ctx.setContextProperty(name, obj)
+engine.loadData(b'''
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+ApplicationWindow {
+ width: 760; height: 300; visible: true
+ color: "#11161e"
+ Theme { id: theme }
+ FlightMessages { id: messages; objectName: "messages" }
+ RowLayout {
+  x: 0; y: 6; width: parent.width; height: 34
+  Rectangle { objectName: "rows"; Layout.preferredWidth: 220; Layout.fillHeight: true; color: "#1c2530" }
+  MessageLine { id: line; Layout.fillWidth: true; Layout.minimumWidth: 0; items: messages.items }
+  Rectangle { objectName: "tiles"; Layout.preferredWidth: 200; Layout.minimumWidth: 200; Layout.fillHeight: true; color: "#1c2530" }
+ }
+}
+''', QUrl.fromLocalFile(here + '/'))
+assert engine.rootObjects(), 'QML did not load'
+window = engine.rootObjects()[0]
+
+
+def find_all(item, name, out=None):
+    out = [] if out is None else out
+    if item.objectName() == name:
+        out.append(item)
+    for child in item.childItems():
+        find_all(child, name, out)
+    return out
+
+
+def pump(n=15):
+    for _ in range(n):
+        app.processEvents()
+
+
+def find(item, name):
+    if item.objectName() == name:
+        return item
+    for child in item.childItems():
+        hit = find(child, name)
+        if hit is not None:
+            return hit
+    return None
+
+
+pump()
+root = window.contentItem()
+line = find(root, 'messageLine')
+messages = window.findChild(QObject, 'messages')
+text, more = find(line, 'messageLineText'), find(line, 'messageLineMore')
+assert line is not None and not line.property('enabled') and text.property('text') == '', 'calm: an empty line'
+assert not messages.property('visible'), 'the list is drawn nowhere itself'
+
+# One warning: amber, no counter.
+emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)')
+assert text.property('text').startswith('Камера гаряча: 85 °C') and not more.property('visible')
+def plain(v):
+    return v.toVariant() if hasattr(v, 'toVariant') else v
+assert plain(line.property('first'))['level'] == 'warn'
+
+# The link lost on top of it: the red one first, «+1».
+emit(monitor, lost=True, text='Зв’язок втрачено')
+emit(doctor, text='Starlink: перешкода')
+assert text.property('text') == 'Зв’язок втрачено', text.property('text')
+assert more.property('visible')
+assert '+1' in [c.property('text') for c in more.childItems()], 'the counter'
+assert messages.property('hasBad'), 'red: the bar is shown even in «Чистий екран»'
+
+# A click lists them all, the most serious first, with times; under the line.
+QMetaObject.invokeMethod(line, 'clicked')
+pump()
+popup = window.findChild(QObject, 'messageList')
+assert popup.property('visible') and popup.property('y') >= line.property('height')
+rows = find_all(window.contentItem().parentItem() or window.contentItem(), 'messageListRow')
+assert len(rows) == 2, len(rows)
+texts = [[c.property('text') for c in r.childItems()] for r in rows]
+assert texts[0][0] == '✕' and texts[0][2].startswith('Зв’язок втрачено\nStarlink: перешкода'), texts[0]
+assert texts[1][0] == '!' and texts[1][2].startswith('Камера гаряча'), texts[1]
+assert all(len(t[1]) == 8 and t[1][2] == ':' for t in texts), 'hh:mm:ss'
+if SHOT:
+    window.grabWindow().save(SHOT)
+popup.close()
+pump()
+
+# The Starlink take-off ban replaces the flight alert (as the banner did); resolved messages leave.
+emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється'})
+assert [m['key'] for m in plain(messages.property('items'))] == ['starlinkBan', 'link']
+emit(dish, safety={'blocked': False, 'text': ''})
+emit(monitor, lost=False, text='')
+assert text.property('text').startswith('Камера гаряча') and not more.property('visible')
+emit(alerts, active=False, text='')
+assert text.property('text') == '' and not line.property('enabled') and not messages.property('hasBad')
+
+# Elide: a long message is cut in the room left, the whole of it in the hint; the line gives way first.
+long_text = 'Зв’язок погіршується: ' + 'дуже довгий опис причини, ' * 8
+emit(doctor, level='warning', text=long_text)
+assert text.property('text') == long_text
+assert line.property('width') <= 760 - 420, 'the rows and the tiles keep their room'
+hint = [o.property('text') for o in line.findChildren(QObject) if 'HoverHint' in o.metaObject().className()]
+assert hint and hint[0].startswith(long_text), 'the whole text in the hint'
+if text.property('implicitWidth') > 20:  # real fonts (a test machine without them gives every text 1 px)
+    assert text.property('truncated') and text.property('width') < text.property('implicitWidth')
+window.setProperty('width', 430)
+pump()
+assert find(root, 'tiles').property('width') == 200, 'the tiles keep their size, the line shrinks'
+print('ok')
+"""
+
+
+def run(shot=""):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8", APP_DIR=str(HERE))
+    env.setdefault("QT_QUICK_BACKEND", "software")
+    return subprocess.run(
+        [sys.executable, "-", shot],
+        input=SCRIPT,
+        cwd=HERE,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+
+def test_the_line_shows_the_worst_message_counts_the_rest_and_lists_them():
+    result = run(os.environ.get("MESSAGE_LINE_SHOT", ""))
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
+
+
+def test_the_flight_bar_carries_the_line_between_the_delay_and_the_tiles():
+    bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
+    line, pulse, link = bar.index("MessageLine {"), bar.index('objectName: "flightBarLatency"'), bar.index('objectName: "flightBarLink"')
+    assert pulse < line < link
+    assert "root.sentence()" in bar[line:link], "what is missing is one of the messages"
+    assert 'objectName: "flightBarSentence"' not in bar
