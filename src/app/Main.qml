@@ -1187,7 +1187,8 @@ ApplicationWindow {
                 // Closed by a click outside or Esc through flightCatcher (FlightCatcher.qml, owner 2.1.14).
                 closePolicy: Popup.NoAutoClose
                 x: streamsSidebar.width + 6
-                y: (flightBar.visible ? flightBar.height : 0) + 6
+                // Beside the stream whose ⚙ opened it, kept above the video's bottom 60 px (the OSD there).
+                y: streamsSidebar.y + Math.max(6, Math.min(streamsSidebar.anchorTop, streamsSidebar.height - 54 - height))
                 padding: 0
                 // Half see-through: the video under it stays visible while the picture is set (owner, 2026-12-02).
                 background: Rectangle {
@@ -1198,7 +1199,7 @@ ApplicationWindow {
                 contentItem: StreamSettingsPanel {
                     id: streamSettingsContent
                     // Never over the bottom of the video and the OSD there (owner's recording of 2.1.5): scrolls inside.
-                    maxHeight: Math.max(240, (streamSettingsPopup.parent ? streamSettingsPopup.parent.height : 800) - streamSettingsPopup.y - 60)
+                    maxHeight: Math.max(240, (streamSettingsPopup.parent ? streamSettingsPopup.parent.height : 800) - streamsSidebar.y - 66)
                     onCloseRequested: streamSettingsPopup.close()
                 }
             }
@@ -1208,7 +1209,9 @@ ApplicationWindow {
                 // Closed by a click outside or Esc through flightCatcher (FlightCatcher.qml, owner 2.1.14).
                 closePolicy: Popup.NoAutoClose
                 x: streamsSidebar.width + 6
-                y: (flightBar.visible ? flightBar.height : 0) + 6
+                // Beside the sound tile at the bottom of the side panel, its bottom level with the tile's, whole on
+                // the screen (owner 2026-12-16: it opened at the top, by the camera buttons).
+                y: streamsSidebar.y + streamsSidebar.popupY(streamsSidebar.anchorBottom - height, height)
                 padding: 0
                 background: Rectangle {
                     color: theme.glass
