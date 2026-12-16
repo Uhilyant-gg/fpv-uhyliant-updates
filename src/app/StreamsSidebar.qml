@@ -68,6 +68,7 @@ Rectangle {
   property string iconKind: "main"
   property string label: ""  // a short word instead of the icon (owner: «OSD» as text, not an eye)
   property int number: 0
+  property string mark: ""  // a small word beside the number: «USB» on camera 2 (owner 2026-12-16)
   property bool on: false
   property bool muted: false
   property bool settings: true
@@ -105,11 +106,20 @@ Rectangle {
     color: tile.on ? root.green : (tile.hovered ? root.fg : root.sub)
    }
    Rectangle { // the source's number, the same as on its window
+    id: numberBadge
     visible: tile.number > 0
     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3
     width: 15; height: 15; radius: 5
     color: tile.on ? root.green : theme.hover
     Text { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
+   }
+   Rectangle {
+    objectName: "tileMark"
+    visible: tile.mark !== ""
+    anchors.right: numberBadge.left; anchors.rightMargin: 2; anchors.verticalCenter: numberBadge.verticalCenter
+    width: markText.implicitWidth + 6; height: 13; radius: 4
+    color: theme.cam2Line
+    Text { id: markText; anchors.centerIn: parent; text: tile.mark; color: "#ffffff"; font.pixelSize: 8; font.bold: true }
    }
    Text {
     objectName: "tileBadge"
@@ -147,6 +157,7 @@ Rectangle {
   property var source: ({})
   iconKind: root.iconFor(source.kind)
   number: source.number || 0
+  mark: source.id === "uh-thermal" ? "USB" : ""
   // Green = the camera sends this stream now (owner 2026-12-16, «якщо значок не зелений, то потік камера не надсилає»):
   // a closed window's stream is not sent, to save traffic; «Камера 2 · USB» also says why it does not.
   on: source.kind === "map" ? source.slot >= 0 : source.sending === true

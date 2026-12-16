@@ -6,6 +6,7 @@ import QtQuick.Layouts
 RowLayout {
     id: header
     property string icon: ""
+    property color iconColor: theme.winText2
     property string title: ""
     property string subtitle: ""
     // The × (objectName for tests and the window's own close); hidden when the window has no close of its own.
@@ -17,7 +18,7 @@ RowLayout {
     Theme { id: theme }
     spacing: 8
     Layout.fillWidth: true
-    Icon { name: header.icon; size: 22; color: theme.winText2; visible: header.icon !== ""; Layout.preferredWidth: 22 }
+    Icon { name: header.icon; size: 22; color: header.iconColor; visible: header.icon !== ""; Layout.preferredWidth: 22 }
     Text {
         objectName: header.titleName
         text: header.title

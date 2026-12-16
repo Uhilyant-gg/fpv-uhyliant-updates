@@ -18,8 +18,8 @@ Item {
  signal closeRequested()
  property var stream: ({})
  property real maxHeight: 100000  // the popup's room on the flight screen
- property color fg: theme.text
- property color sub: theme.textDim
+ property color fg: theme.winText
+ property color sub: theme.winText2
  property int revision: 0  // «Антитуман» re-read after a change
  function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
  // A stream of an Uhiles camera: its own picture (owner, 2026-12-09: «ці налаштування мають бути на польотному
@@ -30,16 +30,15 @@ Item {
  implicitWidth: 460  // the same for every state: nothing jumps
  implicitHeight: Math.min(head.implicitHeight + body.implicitHeight + 30, maxHeight)
 
- RowLayout {
+ WindowHeader {
   id: head
+  objectName: "streamSettingsHeader"
   anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
-  Text { text: root.stream.name || "Потік"; color: root.fg; font.pixelSize: 16; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-  Button {
-   objectName: "streamSettingsClose"
-   text: "Закрити"; flat: true; implicitHeight: 28
-   onClicked: root.closeRequested()
-   contentItem: Text { text: parent.text; color: root.fg; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-  }
+  icon: "camera"
+  iconColor: root.usb ? theme.cam2Line : theme.cam1Line
+  title: root.stream.name || "Потік"
+  closeName: "streamSettingsClose"
+  onCloseRequested: root.closeRequested()
  }
  Flickable {
   id: scroller
@@ -65,21 +64,21 @@ Item {
     watching: root.visible && root.ours
    }
    // «Антитуман»: this PC's video card, for this stream's window (any camera).
-   Rectangle { visible: cameraBox.visible || root.usb; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
+   Rectangle { visible: cameraBox.visible || root.usb; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.winBorder }
    RowLayout {
     Layout.fillWidth: true
     spacing: 8
     Switch {
      id: antifog
      objectName: "pictureAntifog"
-     palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
+     palette.dark: root.usb ? theme.cam2Line : theme.winAccentFill  // on looked like off (Basic style, our theme's greys)
      checked: root.value("antifog") === true
      onToggled: { extraWindows.setDisplay(root.stream.id || "", "antifog", checked); root.revision++ }
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
     Text {
      objectName: "antifogLabel"
-     text: "Антитуман"; color: root.fg; font.pixelSize: 13; Layout.fillWidth: true
+     text: "Антитуман"; color: root.fg; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
    }
