@@ -358,19 +358,16 @@ class StarlinkControl(QObject):
                 "button": "Так",
             }
         if key == "speed":
+            # Owner 2026-12-17: on the ground it starts at once; asked only while the drone is or may be in the air
+            # («airOnly»: the window knows the arming, StarlinkControls.ask).
             return {
                 "title": "Почати тест швидкості?",
                 "text": "Триває ≈30 с і займає весь канал: відео й керування на цей час можуть гальмувати.",
                 "risky": False,
+                "airOnly": True,
                 "button": "Почати",
             }
-        if key == "ping":
-            return {
-                "title": "Пінг в інтернет з роутера?",
-                "text": "Кілька секунд, канал майже не навантажується. Зв’язок не зникне.",
-                "risky": False,
-                "button": "Пінг",
-            }
+        # «ping»: a few seconds, the channel barely used, the link stays: no question (owner 2026-12-17).
         return {}
 
     # --- running a command ---------------------------------------------------------------------------------------

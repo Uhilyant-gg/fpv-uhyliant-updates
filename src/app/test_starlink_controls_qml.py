@@ -30,7 +30,9 @@ class Telemetry(QObject):
 
     @Property("QVariantMap", notify=changed)
     def fields(self):
-        return {"connected": True, "health": "ok", "armed": True}
+        return {"connected": True, "health": "ok", "armed": self.armed}
+
+    armed = True
 
 
 tel = Telemetry()
@@ -132,6 +134,22 @@ assert find("starlinkActionNote-reboot").property("text").startswith("Коман
 find("starlinkTarget-ground").clicked.emit()
 for _ in range(10): app.processEvents()
 assert visible("starlinkAction-speed") and visible("starlinkAction-routerReboot")
+# Owner 2026-12-17: «Тест швидкості» asks only in the air; «Пінг з роутера» never asks.
+find("starlinkActionButton-speed").clicked.emit()
+for _ in range(5): app.processEvents()
+assert confirm.property("visible") and confirm.property("title") == "Почати тест швидкості?", "armed: asked first"
+assert visible("starlinkConfirmArmed"), "and told the drone is in the air"
+find("starlinkConfirmCancel").clicked.emit()
+for _ in range(5): app.processEvents()
+tel.armed = False
+tel.changed.emit()
+for _ in range(5): app.processEvents()
+find("starlinkActionButton-ping").clicked.emit()
+for _ in range(10): app.processEvents()
+assert not confirm.property("visible"), "the ping never asks"
+find("starlinkActionButton-speed").clicked.emit()
+for _ in range(10): app.processEvents()
+assert not confirm.property("visible"), "on the ground the speed test starts at once"
 # An answer is named without the button's «(≈30 с)» (2.1.32 bench: «Тест швидкості (≈30 с): ↓ 300 Мбіт/с»).
 from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
 _name = QMetaObject.invokeMethod(item, "noteLabel", Q_RETURN_ARG("QVariant"), Q_ARG("QVariant", {"key": "speed", "title": "Тест"}))
