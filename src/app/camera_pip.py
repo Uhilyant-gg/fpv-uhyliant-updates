@@ -367,8 +367,13 @@ class CameraPip(QObject):
         )
         if not self.enabled:
             return  # the camera reads no grabber: nothing to change
-        if want != bool(stream.get("wanted")):
-            self._send({"stream": 1 if want else 0}, {"stream": {**stream, "wanted": want}}, fail_text="")
+        step = self.thermal.port_step(camera) if want else int(stream.get("pdelta") or 1)
+        if want != bool(stream.get("wanted")) or step != int(stream.get("pdelta") or 1):
+            self._send(
+                {"stream": 1 if want else 0, "pdelta": step},
+                {"stream": {**stream, "wanted": want, "pdelta": step}},
+                fail_text="",
+            )
 
     def _send(self, query: dict, optimistic: dict, fail_text="Камера не відповіла. Спробуйте ще раз"):
         if self._busy or not self.supported:

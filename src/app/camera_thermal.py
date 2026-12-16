@@ -2,13 +2,15 @@
 
 Before (Uhiles ≤ 2.1.30) the camera composed the thermal picture into the main video on its CPU (camera_pip): about
 97 % CPU on E3822A, the thermal picture at 13–18 fps and the main video held at 30 fps. Now the camera's own hardware
-encoder sends the thermal picture as a second H.265 stream (RTP type 99, about 0.3–0.5 Mbit/s, following the link) in
-the main video's own stream, on every way the video takes (LAN, Starlink, the group's tunnel). Nothing to set up:
+encoder sends the thermal picture as a second H.265 stream (RTP type 99, its preset; on a weak link it gives way first,
+owner decision A) on every way the video takes (LAN, IPv6, «Адреса станції», WireGuard). Nothing to set up:
 
 - camera_pip asks for it (``?stream=1``, not kept on the camera) only from a station that can show it, so an older
   station keeps the composed picture; the camera falls back to composing by itself when its encoder cannot start.
-- The relay (rtp_relay.on_thermal) hands each type-99 packet here; it goes on over this PC's loopback to the window's
-  player as type 97 (push_video's SDP), never into the main video's figures, spares or gate.
+- The camera sends it to the video's port + 1 from a socket of its own (never the video's port: an older station took
+  it for video, 2026-12-16). The relay listens there too (rtp_relay.on_thermal, the camera's own address only) and
+  hands each type-99 packet here; it goes on over this PC's loopback to the window's player as type 97 (push_video's
+  SDP). «Адреса станції» opens that port on the router too (station_reach), IPv6 punches it (relay.punch).
 - extra_windows shows it as one more window («Кам 2»): it opens by itself where the ⚙ «Тепловізор» corner and size
   say, moves, resizes and goes full screen like any window; closing it switches the thermal camera off (as «вимк.»).
 - The recording (dvr_runtime) gets it as its own file beside the main one: ``<main name>_thermal.mp4``, the camera's
@@ -276,9 +278,18 @@ class ThermalRuntime(QObject):
     def can_receive(self, camera) -> bool:
         """This station shows a thermal stream of this camera: its video comes through the relay."""
         try:
-            return bool(camera) and self._connections.relay_for(camera) is not None
+            relay = self._connections.relay_for(camera) if camera else None
+            return relay is not None and getattr(relay, "side_port", 1) is not None
         except Exception:  # noqa: BLE001
             return False
+
+    def port_step(self, camera) -> int:
+        """The second stream's port past the video's, as the camera must send it (connections.second_stream_step)."""
+        step = getattr(self._connections, "second_stream_step", None)
+        try:
+            return int(step(camera)) if step else 1
+        except Exception:  # noqa: BLE001
+            return 1
 
     def silent_for(self) -> float:
         """Seconds without a thermal packet (since the relay was hooked when none came yet)."""

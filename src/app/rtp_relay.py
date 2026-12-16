@@ -38,9 +38,11 @@ Sound (owner, 2026-12-09: the camera's microphone is mandatory): our firmware's 
 the video's own stream; the relay hands those packets to ``on_audio`` (camera_audio) at once and keeps them out of the
 video's figures, spares and gate.
 
-The thermal camera (owner, 2026-12-16: its own stream instead of a picture-in-picture the camera composes): our
-firmware sends its H.265 as RTP type 99 in the video's own stream; the relay hands those packets to ``on_thermal``
-(camera_thermal, its own window) and keeps them out of the main video's figures, spares and gate, like the sound.
+The USB camera's second stream (owner, 2026-12-16: its own window instead of a picture-in-picture the camera
+composes): our firmware sends its H.265 as RTP type 99 to the NEXT port (the video's + 1, ``THERMAL_PORT_STEP``) from a
+socket of its own. The relay listens there too and hands those packets, from the camera's own address only, to
+``on_thermal`` (camera_thermal). On the video's own port a type-99 packet is dropped: it was there once (a test camera
+2026-12-16) and an older station took it for video — interleaved source ids, false losses, a broken picture.
 """
 
 from __future__ import annotations
@@ -75,7 +77,8 @@ def is_audio(data: bytes) -> bool:
     return len(data) > 12 and data[0] >> 6 == 2 and data[1] & 0x7F == AUDIO_PT
 
 
-THERMAL_PT = 99  # the thermal camera's own H.265 (our firmware: in the video's own stream, a source id of its own)
+THERMAL_PT = 99  # the USB camera's own H.265 (our firmware: on the video's port + THERMAL_PORT_STEP)
+THERMAL_PORT_STEP = 1  # push ports go in steps of 2 (connections.BASE_PORT): the odd one after it is free
 
 
 def is_thermal(data: bytes) -> bool:
@@ -728,8 +731,11 @@ class RtpRelay:
         self.on_packet = None
         # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
         self.on_audio = None
-        # Optional: the thermal camera's own stream (H.265, RTP type 99 on the video's port; camera_thermal).
+        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal).
         self.on_thermal = None
+        self._side = None  # the socket on the next port (the second stream)
+        self._side_thread = None
+        self.side_refused = 0  # packets on the next port not from the camera or not its stream
         self._clock = clock
         self._stats = RtpStats(codec)
         # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
@@ -787,9 +793,14 @@ class RtpRelay:
         self._sock = sock
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
         self._thread.start()
+        side = self._bind(self.listen_port + THERMAL_PORT_STEP)
+        if side is not None:  # no second stream without it; the video never waits for it
+            self._side = side
+            self._side_thread = threading.Thread(target=self._run_side, args=(side,), name="rtp-side", daemon=True)
+            self._side_thread.start()
         return True
 
-    def _bind(self):
+    def _bind(self, port=None):
         """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only."""
         for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
             try:
@@ -803,7 +814,7 @@ class RtpRelay:
             except OSError:
                 pass
             try:
-                sock.bind((address, self.listen_port))
+                sock.bind((address, self.listen_port if port is None else port))
                 return sock
             except OSError as error:
                 sock.close()
@@ -816,14 +827,40 @@ class RtpRelay:
         return self._thread is not None and self._thread.is_alive()
 
     def punch(self, host, port=9):
-        """A tiny packet from the video port toward the camera: opens the routers' IPv6 firewalls for its video."""
-        sock = self._sock
-        if sock is None or sock.family != socket.AF_INET6:
-            return
-        try:
-            sock.sendto(b"\0", (host, port))
-        except OSError:
-            pass
+        """A tiny packet from the video port (and the second stream's) toward the camera: opens the routers' IPv6
+        firewalls for both."""
+        for sock in (self._sock, self._side):
+            if sock is None or sock.family != socket.AF_INET6:
+                continue
+            try:
+                sock.sendto(b"\0", (host, port))
+            except OSError:
+                pass
+
+    @property
+    def side_port(self):
+        """The port the second stream comes to (None: not open)."""
+        return self.listen_port + THERMAL_PORT_STEP if self._side is not None else None
+
+    def _run_side(self, sock):
+        """The next port: the camera's second stream only (from the address its video comes from, or one of its own)."""
+        senders = self.senders
+        while True:
+            try:
+                data, sender = sock.recvfrom(65536)
+            except OSError:
+                return
+            ip = plain_ip(sender[0])
+            if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
+                self.side_refused += 1
+                continue
+            see = self.on_thermal
+            if see is None:
+                continue
+            try:
+                see(data, self._clock())
+            except Exception:  # noqa: BLE001 - the second stream never breaks the video
+                self.on_thermal = None
 
     def _run(self):
         sock = self._sock
@@ -892,13 +929,7 @@ class RtpRelay:
                         self.on_audio = None
                 return last_at
             elif is_thermal(data):
-                # The thermal camera's own stream: its own window, never the main video's figures or gate.
-                see = self.on_thermal
-                if see is not None:
-                    try:
-                        see(data, now)
-                    except Exception:  # noqa: BLE001 - the thermal window never breaks the video
-                        self.on_thermal = None
+                # The second stream belongs on the next port: here never the video, never shown (see the top).
                 return last_at
             elif parse_rtp(data) is None:
                 # The camera's test packet for «Адреса станції» (station_reach) is noted, never played.
@@ -1052,6 +1083,16 @@ class RtpRelay:
             return result
 
     def stop(self):
+        side, self._side = self._side, None
+        if side is not None:
+            try:
+                side.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            side.close()
+            if self._side_thread is not None:
+                self._side_thread.join(timeout=1)
+                self._side_thread = None
         sock, self._sock = self._sock, None
         if sock is not None:
             try:

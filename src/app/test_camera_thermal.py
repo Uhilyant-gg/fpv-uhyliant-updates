@@ -57,8 +57,64 @@ def test_the_relay_keeps_the_thermal_stream_apart_from_the_main_video():
     relay.on_thermal = lambda data, now: seen.append(data)
     packet = rtp(1, 1, TRAIL, marker=True)
     relay._take(packet, 1.0, relay._fec, None, None, 0.0)
-    assert seen == [packet]
+    assert seen == []  # on the video's own port: dropped (an older station's broken picture, 2026-12-16)
     assert relay._stats._ssrc is None  # never in the main video's figures
+
+
+def _free_pair():
+    """A free even port whose next one is free too (the video's and the second stream's), below the system's own
+    random ports (as the station's 5600+: a random port taken by another socket would get the packets)."""
+    import random
+
+    for _ in range(100):
+        port = random.randrange(30000, 40000, 2)
+        socks = []
+        try:
+            for p in (port, port + 1):
+                try:  # as the relay binds: IPv4 and IPv6 on one socket
+                    sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    host = "::"
+                except OSError:
+                    sock, host = socket.socket(socket.AF_INET, socket.SOCK_DGRAM), "0.0.0.0"
+                socks.append(sock)
+                sock.bind((host, p))
+            return port
+        except OSError:
+            continue
+        finally:
+            for sock in socks:
+                sock.close()
+    raise RuntimeError("no free port pair")
+
+
+def _wait(cond, s=2.0):
+    end = time.monotonic() + s
+    while time.monotonic() < end and not cond():
+        time.sleep(0.01)
+    return cond()
+
+
+def test_the_second_stream_comes_on_the_next_port_from_the_camera_only():
+    port = _free_pair()
+    relay = rtp_relay.RtpRelay(port, 0)
+    seen = []
+    relay.on_thermal = lambda data, now: seen.append(data)
+    assert relay.start()
+    try:
+        assert relay.side_port == port + 1
+        cam = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        packet = rtp(1, 1, TRAIL, marker=True)
+        cam.sendto(packet, ("127.0.0.1", port + 1))
+        assert _wait(lambda: relay.side_refused == 1)  # the camera's video not seen yet: whose is it?
+        relay.senders.ip = "127.0.0.1"
+        cam.sendto(rtp(1, 1, TRAIL, pt=97), ("127.0.0.1", port + 1))  # main video on the side port: never
+        cam.sendto(packet, ("127.0.0.1", port + 1))
+        assert _wait(lambda: seen == [packet]) and relay.side_refused == 2
+        cam.close()
+    finally:
+        relay.stop()
+    assert relay.side_port is None
 
 
 def test_a_thermal_packet_never_takes_the_sender_lock():

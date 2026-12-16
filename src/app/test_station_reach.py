@@ -399,6 +399,7 @@ def test_runtime_opens_renews_and_gives_the_port_back_at_exit():
     reach, conns, clock = runtime(igd)
     reach.tick()
     assert igd.mappings[5600]["lease"] == 3600 and conns.adopted == [("93.170.12.5", "192.168.1.20")]
+    assert igd.mappings[5601]["lease"] == 3600, "the next port too: the USB camera's own stream"
     verdict = reach.verdict("c1")
     assert verdict["level"] == "ok" and not verdict["blocked"]
     assert verdict["text"].startswith("Роутер сам відкрив порт 5600 (UPnP)")
@@ -409,7 +410,7 @@ def test_runtime_opens_renews_and_gives_the_port_back_at_exit():
     assert igd.actions.count("AddPortMapping") == adds, "not renewed yet"
     clock.now += 200
     reach.tick()
-    assert igd.actions.count("AddPortMapping") == adds + 1, "renewed (and the router looked at again) every 10 min"
+    assert igd.actions.count("AddPortMapping") == adds + 2, "renewed (and the router looked at again) every 10 min"
     reach.shutdown()
     assert igd.mappings == {}, "given back at exit"
 

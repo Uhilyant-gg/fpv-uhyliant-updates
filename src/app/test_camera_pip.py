@@ -307,6 +307,7 @@ class Thermal:
     def __init__(self, receive=True):
         self.receive = receive
         self.silent = 0.0
+        self.step = 1
         self.is_full = False
 
     def can_receive(self, camera):
@@ -314,6 +315,9 @@ class Thermal:
 
     def silent_for(self):
         return self.silent
+
+    def port_step(self, camera):
+        return self.step
 
     def full(self):
         return self.is_full
@@ -356,6 +360,14 @@ def test_this_station_asks_for_the_thermal_cameras_own_stream():
     assert pip.thermal.is_full and pip.swapped and not any("swap=" in c for c in agent.calls)
 
 
+def test_the_router_mapped_the_next_port_elsewhere_the_camera_is_told():
+    pip, agent = stream_pip()
+    pip.thermal.step = 7
+    answer_stream(agent)
+    pip.refresh()
+    assert any("stream=1" in c and "pdelta=7" in c for c in agent.calls)
+
+
 def test_no_way_to_show_it_no_own_stream():
     pip, agent = stream_pip(receive=False)
     pip.refresh()
@@ -378,6 +390,6 @@ def test_no_thermal_packets_back_to_the_composed_picture():
     now[0] = cp.STREAM_SILENT_S + 1
     pip.thermal.silent = cp.STREAM_SILENT_S + 1
     pip.refresh()  # the camera says it sends, nothing came: composed again for this run
-    assert agent.calls[-1].endswith("stream=0") and not pip.streamOn
+    assert "stream=0" in agent.calls[-1] and not pip.streamOn
     pip.refresh()
-    assert not agent.calls[-1].endswith("stream=1")
+    assert "stream=1" not in agent.calls[-1]

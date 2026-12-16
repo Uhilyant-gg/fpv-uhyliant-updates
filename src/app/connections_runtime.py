@@ -1037,6 +1037,15 @@ class ConnectionsRuntime(QObject):
     def _external_port(self, port) -> int:
         return self._reach.external_port(port) if self._reach is not None and port else int(port or 0)
 
+    def second_stream_step(self, device_id) -> int:
+        """How far the camera's second stream (its USB camera) goes past its video's port: 1 at home, another step
+        when the router mapped «Адреса станції»'s two ports to others (PCP / NAT-PMP)."""
+        port = int(self._addresses.get(device_id, {}).get("pushPort") or 0)
+        if not port or self._selected.get(device_id) != "static":
+            return 1
+        step = self._external_port(port + 1) - self._external_port(port)
+        return step if 0 < abs(step) <= 1000 else 1  # Waybeam takes -1000..1000
+
     def static_ports(self) -> dict:
         """{device id: video port} of the cameras with «Адреса станції» chosen: the ports kept open on the router."""
         return {
