@@ -946,7 +946,8 @@ def power(hist: dict, step: int = 10) -> dict:
 
 def chart_series(hist: dict, seconds: int = 900, step: int = 5) -> dict:
     """The four charts of the Starlink window (15 min, one point per ``step`` s, oldest first, None = no reading):
-    quality %, latency ms, speed down Mbit/s, power W, and ``lost`` (the dish was cut off: nearly every ping lost)."""
+    quality %, latency ms, speed down and up Mbit/s, power W
+    (the power only feeds the number; its chart gave way to the upload, owner 2026-12-16), and ``lost`` (the dish was cut off: nearly every ping lost)."""
     current = hist.get("current", 0)
     drop = last_seconds(hist.get("drop", []), current, seconds)
     n = len(drop)
@@ -958,12 +959,12 @@ def chart_series(hist: dict, seconds: int = 900, step: int = 5) -> dict:
         return [None] * (n - len(values)) + list(values) if len(values) < n else list(values[-n:])
 
     blocked, latency = ring("obstructed"), ring("latency")
-    down, watts = ring("down"), ring("powerW")
+    down, up, watts = ring("down"), ring("up"), ring("powerW")
 
     def good(chunk, floor=0.0):
         return [v for v in chunk if v is not None and v == v and v >= floor]
 
-    out = {"quality": [], "latency": [], "down": [], "power": [], "lost": [], "step": step, "span": n}
+    out = {"quality": [], "latency": [], "down": [], "up": [], "power": [], "lost": [], "step": step, "span": n}
     for start in range(0, n, step):
         end = start + step
         d, b = drop[start:end], blocked[start:end]
@@ -973,6 +974,8 @@ def chart_series(hist: dict, seconds: int = 900, step: int = 5) -> dict:
         out["latency"].append(round(sum(ms) / len(ms)) if ms else None)
         dn = good(down[start:end])
         out["down"].append(round(sum(dn) / len(dn) / 1e6, 1) if dn else None)
+        upload = good(up[start:end])
+        out["up"].append(round(sum(upload) / len(upload) / 1e6, 1) if upload else None)
         w = good(watts[start:end])
         out["power"].append(round(sum(w) / len(w), 1) if w else None)
         out["lost"].append(sum(d) / len(d) >= 0.9)

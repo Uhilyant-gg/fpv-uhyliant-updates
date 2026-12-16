@@ -379,6 +379,7 @@ def test_chart_series_is_fifteen_minutes_in_five_second_points():
         "obstructed": [False] * 900,
         "latency": [30.0] * 900,
         "down": [4e7] * 900,
+        "up": [4.2e6] * 900,
         "powerW": [30.0] * 900,
     }
     for k in range(1000 - 10, 1000):  # the last 10 s: cut off
@@ -388,7 +389,13 @@ def test_chart_series_is_fifteen_minutes_in_five_second_points():
     c = sd.chart_series(hist)
     assert len(c["quality"]) == len(c["latency"]) == len(c["lost"]) == 180
     assert c["quality"][0] == 100 and c["quality"][-1] == 0 and c["lost"][-1] and not c["lost"][0]
-    assert c["latency"][0] == 30 and c["latency"][-1] is None and c["down"][0] == 40.0 and c["power"][0] == 30.0
+    assert (
+        c["latency"][0] == 30
+        and c["latency"][-1] is None
+        and c["down"][0] == 40.0
+        and c["up"][0] == 4.2
+        and c["power"][0] == 30.0
+    )
     assert sd.chart_series({"current": 0, "drop": []}) == {}
 
 

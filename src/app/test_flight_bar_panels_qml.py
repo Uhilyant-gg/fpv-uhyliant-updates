@@ -622,7 +622,7 @@ assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and contro
 assert not [t for t in tree_texts(sl) if '2001:db8' in str(t)], 'no raw address in Starlink: it is in «Зв’язок» → «IPv6 камери» (2026-12-12)'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
-for _chart in ('starlinkChartQuality', 'starlinkChartLatency', 'starlinkChartDown', 'starlinkChartPower'):
+for _chart in ('starlinkChartQuality', 'starlinkChartLatency', 'starlinkChartDown', 'starlinkChartUp'):
     assert child(sl, _chart).property('capacity') == 180, _chart
 # The quality line falls back to the 5-minute series until the dish's 15-minute history comes.
 props['starlinkDish']._v['quality'] = {'pct': 96, 'series': [{'q': 100}, {'q': 40, 'blocked': True}, {'q': 80}, {'q': 100}], 'downMbps': 3.37, 'upMbps': 0.22, 'mb': 134.6}
