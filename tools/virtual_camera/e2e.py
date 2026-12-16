@@ -673,10 +673,10 @@ def run_ours_presets(t, devices, connections, agent):
     def encoder():
         return (t.admin.state().get("encoder") or {}).get("video0", {})
 
-    # The station's ladder (nine even steps, 2026-12-10): a 30-frame preset of ~2 Mbit/s and the 60-frame top one.
-    mid = "8"
+    # The station's ladder (the same for both cameras, owner 2026-12-16): the 30-frame 2,5 Mbit/s step and the 60-frame top.
+    mid = "6"
     mid_kbps = video_presets.DEFAULTS[mid]["bitrateKbps"]
-    top = "0"
+    top = "8"
     top_kbps = video_presets.DEFAULTS[top]["bitrateKbps"]
     t.check("камера тримає таблицю пресетів станції", t.wait(lambda: pump(0.5).get("tableOk"), 6, 0.1), pump(0))
     presets.choose(mid)
@@ -748,10 +748,10 @@ def run_ours_presets(t, devices, connections, agent):
     presets.choose(mid)
     t.wait(lambda: pump(0.5) and encoder().get("bitrate") == mid_kbps, 6, 0.1)
     # The owner's SSC30KQ (2026-12-09): its sensor mode gives 30 frames, Waybeam clamps more to 30 and keeps the
-    # number asked; «Авто» said 60. Preset 0 asks 60 frames: the camera must ask, keep and report only 30.
+    # number asked; «Авто» said 60. The top preset asks 60 frames: the camera must ask, keep and report only 30.
     t.admin.cmd("сенсор 30")
     presets.choose(top)
-    t.wait(lambda: pump(0.5).get("number") == 10 and encoder().get("bitrate") == top_kbps, 8, 0.1)
+    t.wait(lambda: pump(0.5).get("number") == int(top) and encoder().get("bitrate") == top_kbps, 8, 0.1)
     held = t.wait(lambda: pump(0.5).get("fps") == 30 and encoder().get("fps") == 30, 6, 0.1)
     t.check(
         f"сенсор дає 30 к/с: пресет {top} (60 к/с) — камера тримає й показує 30, а не 60",
