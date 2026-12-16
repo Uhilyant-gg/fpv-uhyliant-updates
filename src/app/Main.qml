@@ -1206,10 +1206,10 @@ ApplicationWindow {
                 // Beside the stream whose ⚙ opened it, kept above the video's bottom 60 px (the OSD there).
                 y: streamsSidebar.y + Math.max(6, Math.min(streamsSidebar.anchorTop, streamsSidebar.height - 54 - height))
                 padding: 0
-                // Half see-through: the video under it stays visible while the picture is set (owner, 2026-12-02).
+                // The concept window (owner 2026-12-15), slightly see-through: the video stays visible while the picture is set.
                 background: Rectangle {
-                    color: theme.glass
-                    border.color: theme.lineStrong
+                    color: Qt.rgba(theme.winBg.r, theme.winBg.g, theme.winBg.b, 0.93)
+                    border.color: theme.winBorder
                     radius: 12
                 }
                 contentItem: StreamSettingsPanel {

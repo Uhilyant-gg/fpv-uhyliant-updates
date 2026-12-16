@@ -26,7 +26,7 @@ class Pip(QObject):
     def __init__(self):
         super().__init__()
         self.v = {'available': True, 'supported': True, 'busy': False, 'sending': False, 'hasPreset': True,
-                  'notSendingWhy': 'не надсилає — вікно закрите, трафік зберігається', 'streamInfo': '',
+                  'notSendingWhy': 'не надсилає: вікно закрите, трафік зберігається', 'streamInfo': '',
                   'preset': 'auto', 'ownName': '', 'usbName': 'USB Video', 'usbInfo': '720×576 · 25 к/с · YUYV',
                   'message': '', 'devices': [{'id': '534d:2109', 'name': 'Аналогова камера (граббер)', 'ok': True,
                   'why': '', 'info': '', 'active': True}]}
@@ -145,7 +145,9 @@ picture = find(panel, 'cameraPicture')
 assert picture is None or not picture.property('visible'), 'the sensor picture does not apply'
 assert not find(panel, 'streamSettingsNotOurs').property('visible')
 assert find(panel, 'pictureAntifog').property('visible'), '«Антитуман» as for the main camera'
-assert 'вікно закрите' in find(panel, 'usbSending').property('text')
+assert find(panel, 'usbSending').property('text').startswith('не надсилає: вікно закрите')
+assert find(panel, 'usbDevice').property('text') == 'USB Video · YUYV'
+assert find(panel, 'streamSettingsHeader') is not None, 'the concept window header'
 for gone in ('thermalCorners', 'thermalSmall', 'thermalLarge', 'thermalFull', 'usbDisplay', 'usbCorner', 'thermalEnabled'):
     assert find(panel, gone) is None, gone
 assert find(panel, 'usbPreset').property('visible') and find(panel, 'usbPreset-auto').property('chosen')
@@ -155,7 +157,7 @@ assert not find(panel, 'usbDevices').property('visible'), 'one device: picked by
 pip.set(sending=True, notSendingWhy='', streamInfo='25 к/с · 400 кбіт/с · 720×576')
 for _ in range(5):
     app.processEvents()
-assert find(panel, 'usbSending').property('text') == 'Камера надсилає: 25 к/с · 400 кбіт/с · 720×576'
+assert find(panel, 'usbSending').property('text') == 'надсилає · 25 к/с · 400 кбіт/с · 720×576'
 pip.set(devices=pip.v['devices'] + [{'id': '0bda:5830', 'name': 'USB-камера (HD)', 'ok': True, 'why': '', 'info': '',
                                      'active': False}])
 for _ in range(5):
@@ -195,3 +197,10 @@ def test_the_side_panel_has_no_usb_tile_and_green_means_sending():
     assert "onActivated: w.toggleUsbCamera()" in main and "cameraPip.toggle" not in main
     assert "cameraPip.setEnabled" not in main and "cameraPip.swap" not in main
     assert not (here / "ThermalPipBox.qml").exists()
+
+
+def test_the_camera_2_tile_says_usb():
+    """Owner 2026-12-16: «USB» on the camera 2 icon instead of suggesting a name."""
+    side = (Path(__file__).parent / "StreamsSidebar.qml").read_text(encoding="utf-8")
+    assert 'mark: source.id === "uh-thermal" ? "USB" : ""' in side
+    assert 'objectName: "tileMark"' in side

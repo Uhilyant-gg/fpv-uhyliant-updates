@@ -321,7 +321,7 @@ class CameraPip(QObject):
         if (self._stream() or {}).get("paused"):
             return "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
         if self.held or not self._shown:
-            return "не надсилає — вікно закрите, трафік зберігається"
+            return "не надсилає: вікно закрите, трафік зберігається"
         return "не надсилає: камера ще запускає друге відео"
 
     @Property(str, notify=changed)
