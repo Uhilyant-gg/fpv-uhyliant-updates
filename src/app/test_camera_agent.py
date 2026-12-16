@@ -714,6 +714,7 @@ def test_status_parse_roundtrip():
         "fps": {},
         "boot": {},
         "heat": {},
+        "usbPic": {},
         "latency": {},
         "zoneFast": False,
         "cameraTracker": False,
@@ -765,6 +766,9 @@ def test_status_parse_roundtrip():
     heat = ca.parse_status(status_bytes(11, metrics=b"venc0_bitrate_kbps 2000\nuh_heat 1 900 1000 3\n"), KEY)
     assert heat["heat"] == {"level": 1, "warmC": 90.0, "hotC": 100.0, "rises": 3} and heat["sent"] == {"0": 2000}
     assert older["heat"] == {}, "an older agent"
+    # The thermal grabber's picture in the stream (agents from 2026-12-16): the main video held at 30 frames.
+    usb = ca.parse_status(status_bytes(11, metrics=b"uh_heat 0 900 1000 0\nuh_usbpic 1 30\n"), KEY)
+    assert usb["usbPic"] == {"on": True, "fps": 30} and heat["usbPic"] == {} and older["usbPic"] == {}
     # «Обладнання» → «Камера»: the frames really delivered, not the setting.
     line = ca.health_line(True, {}, {"fps": 30, "realFps": 4.99})
     assert line.endswith("· 5 к/с"), line
@@ -1144,7 +1148,7 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path != "/metrics":  # the agent's own once-a-second /metrics poll
+            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls (metrics 1 s, USB picture 2 s)
                 seen.append(self.path)
             ok = self.path.startswith("/api/v1/set") or self.path == "/request/idr"
             self.send_response(200 if ok else 404)
@@ -1764,6 +1768,8 @@ class FakeWaybeam:
         # and writes /tmp/uhvenc-floor (here seen_file) before it answers; the config keeps the number asked for.
         self.refuse_below, self.seen_file = refuse_below, seen_file
         self.log = []
+        # Our Waybeam's picture-in-picture (/api/v1/pip): None = an image without it (404), else «active» now.
+        self.pip = None
         # Waybeam starting (its API not up yet, or starting itself again): every request answered 503 until then.
         self.down_until = 0.0
         # video0.size is not one of Waybeam's live keys: setting it makes Waybeam start itself again (this long down).
@@ -1795,6 +1801,8 @@ class FakeWaybeam:
                     body = json.dumps({"ok": True, "key": query, "value": value}).encode()
                 elif path == "/request/idr":
                     outer.log.append(("idr", 1))
+                elif path == "/api/v1/pip" and outer.pip is not None:
+                    body = json.dumps({"ok": True, "usb": {"present": True}, "active": outer.pip}).encode()
                 elif path == "/api/v1/fps/live":
                     fps = int(outer.values["video0.fps"])
                     fps = min(fps, outer.sensor_fps) if outer.sensor_fps else fps
@@ -1829,7 +1837,7 @@ def presets_agent(tmp_path, binary, waybeam, floor=None, extra=""):
         control=False,
         extra=f"encoder=127.0.0.1:{waybeam.port}\npresets={tmp_path / 'uhpresets.conf'}\n"
         f"encfloor={tmp_path / 'venc-min-kbps'}\nencfloor_seen={tmp_path / 'uhvenc-floor'}\n"
-        f"auto_good={tmp_path / 'uhauto.good'}\n" + extra,
+        f"auto_good={tmp_path / 'uhauto.good'}\nusbfps={tmp_path / 'uhusbfps'}\n" + extra,
     )
 
 
@@ -3453,7 +3461,7 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path != "/metrics":
+            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls
                 seen.append(self.path)
             self.send_response(200)
             self.end_headers()
@@ -3956,3 +3964,72 @@ def test_a_resume_after_the_wall_clock_went_back_still_gives_new_numbers(tmp_pat
     third._mono = lambda: 50.0
     third._ensure()
     assert third.enabled and third._seq >= 4_201_000, "a later boot: the wall clock alone (5200 - 1000 s), as before"
+
+
+def test_a_usb_picture_in_the_stream_holds_the_video_at_30_frames(tmp_path, agent_binary):
+    """Owner 2026-12-16 (E3822A: the thermal grabber's picture in the stream, the chip at 88 °C, CPU 96–100 % at 60 fps):
+    while Waybeam composes a USB picture the main video runs at most 30 frames, by itself, and gets its 60 back after.
+    With presets: capped like the heat. Without («Як у камері»): Waybeam's own video0.fps, the old value noted on the
+    flash so it comes back even after a reboot."""
+    import zlib
+
+    waybeam = FakeWaybeam()
+    note = tmp_path / "uhusbfps"
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    seq = [0]
+
+    def ask(number=None):
+        seq[0] += 1
+        video = None if number is None else {"number": number, "report": {}, "own": None}
+        sock.sendto(ca.build_status_request(seq[0], 0, KEY, video=video), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    def until(check, number=None, timeout=8.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            status = ask(number)
+            if check(status):
+                return status
+            time.sleep(0.2)
+        return status
+
+    try:
+        # «Як у камері»: no preset driven; the grabber's picture comes, Waybeam's own 60 goes down to 30 and is noted.
+        waybeam.pip = True
+        on = until(lambda s: waybeam.values["video0.fps"] == 30 and s["usbPic"].get("on"))
+        assert on["usbPic"] == {"on": True, "fps": 30} and note.read_text().strip() == "60", waybeam.values
+        waybeam.pip = False
+        off = until(lambda s: waybeam.values["video0.fps"] == 60 and not s["usbPic"])
+        assert not note.exists() and off["usbPic"] == {}, "given back, the note gone"
+        # A preset of 60 frames: capped while the picture is there, 60 again once it is gone.
+        table_id = zlib.crc32(TABLE.encode())
+        seq[0] += 1
+        sock.sendto(ca.build_presets_table(seq[0], f"id={table_id:08x}\n{TABLE}", KEY), addr)
+        until(lambda s: waybeam.values["video0.bitrate"] == 4096 and waybeam.values["video0.fps"] == 60, number=9)
+        waybeam.pip = True
+        until(lambda s: waybeam.values["video0.fps"] == 30, number=9)
+        assert waybeam.values["video0.fps"] == 30 and waybeam.values["video0.bitrate"] == 4096, "only the frames"
+        assert not note.exists(), "presets drive the encoder: nothing to give back on the flash"
+        waybeam.pip = False
+        until(lambda s: waybeam.values["video0.fps"] == 60, number=9)
+        assert waybeam.values["video0.fps"] == 60
+    finally:
+        proc.kill()
+        waybeam.close()
+
+
+def test_frames_lowered_before_a_reboot_come_back_without_the_grabber(tmp_path, agent_binary):
+    """The camera switched off with the grabber's cap on: next start without the grabber, the noted 60 comes back."""
+    waybeam = FakeWaybeam()
+    waybeam.values["video0.fps"] = 30
+    waybeam.pip = False
+    (tmp_path / "uhusbfps").write_text("60\n")
+    proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
+    try:
+        end = time.monotonic() + 8
+        while time.monotonic() < end and waybeam.values["video0.fps"] != 60:
+            time.sleep(0.2)
+        assert waybeam.values["video0.fps"] == 60 and not (tmp_path / "uhusbfps").exists()
+    finally:
+        proc.kill()
+        waybeam.close()

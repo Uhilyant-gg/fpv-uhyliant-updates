@@ -61,11 +61,11 @@ class Reflash(QObject):
 
     def __init__(self):
         super().__init__()
-        self.job, self.started, self.keep = {}, [], False
+        self.job, self.started, self.keep, self.no_backup = {}, [], False, False
 
-    def start(self, did, keep=False):
+    def start(self, did, keep=False, no_backup=False):
         self.started.append(did)
-        self.keep = keep
+        self.keep, self.no_backup = keep, no_backup
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}
         self.changed.emit()
 
@@ -668,3 +668,45 @@ def test_the_camera_looked_for_elsewhere_says_so_and_where_it_was_found():
     read["192.168.0.2"] = {"state": "ok", "token": "00112233aabbccdd"}
     add.tick()
     assert add.phase == "prepare" and add.detail == "Камеру знайдено за адресою 192.168.0.2"
+
+
+def test_the_old_flash_is_saved_first_and_its_folder_is_shown():
+    """Owner, 2026-12-16: before «Прошивка з нуля» the whole old flash goes to the PC; the window says where."""
+    add, devices, prepare, reflash, now = make()
+    opened = []
+    add._open_url = opened.append
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert "копію" in add.text, "the question says the copy is made first"
+    add.confirm()
+    assert reflash.started == ["c1"] and not reflash.no_backup
+    reflash.finish(state="done", text="Камеру прошито", backupFolder=r"C:\Docs\FPV Uhyliant\Копії камер\c1 x")
+    assert add.phase == "reboot" and add.backupFolder.endswith("c1 x")
+    assert "Копії камер" in add.backupText
+    add.openBackup()
+    assert opened and opened[0].toLocalFile().endswith("c1 x")
+
+
+def test_a_failed_copy_writes_nothing_and_asks():
+    """The copy could not be read: never flashed silently; «Спробувати ще раз» or «Прошити без копії»."""
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="failed", text="Копію флешки камери не збережено (…)", backup=True)
+    assert add.phase == "failed" and add.backupFailed and add.actionText == "Спробувати ще раз"
+    assert "Копію" in add.text
+    add.flashWithoutBackup()
+    assert add.phase == "flash" and reflash.started == ["c1", "c1"] and reflash.no_backup
+    assert not add.backupFailed
+
+
+def test_an_other_failure_offers_no_flash_without_a_copy():
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    add.confirm()
+    reflash.finish(state="failed", text="Камера відмовилась записати прошивку")
+    assert add.phase == "failed" and not add.backupFailed
+    add.flashWithoutBackup()
+    assert reflash.started == ["c1"], "only after a failed copy"

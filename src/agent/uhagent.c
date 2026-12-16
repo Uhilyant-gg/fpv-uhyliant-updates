@@ -107,7 +107,7 @@
 
 #define VERSION 5
 #define METRICS_MAX 700 /* bytes of /metrics lines in one status answer */
-#define METRICS_OWN 230 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam, uh_boot, uh_lat, uh_heat) */
+#define METRICS_OWN 230 /* room kept at the end for the agent's own lines (uh_cpu_busy_pct, uh_fps, uh_zone_fast, uh_roam, uh_boot, uh_lat, uh_heat, uh_usbpic) */
 #define ENC_PATH_MAX 64  /* bytes of an encoder request's path */
 #define ENC_BODY_MAX 600 /* bytes of the encoder's answer passed back */
 #define MAX_CH 16
@@ -156,6 +156,13 @@ static char tape_path[96] = "/tmp/uhtape";
 #define HEAT_HOT_PCT 50
 #define HEAT_FPS 30
 #define HEARD_EVERY_MS 5000
+/* A USB camera's picture in the stream (owner 2026-12-16, E3822A: the analog thermal core through a USB grabber, the
+ * chip at 88 °C and 96–100 % CPU at 60 fps): while Waybeam composes it (/api/v1/pip «active»), the main video runs at
+ * most USB_PIC_FPS frames, by itself, no setting. Presets/«Авто»: capped like the heat (never above what was asked).
+ * Without presets («Як у камері»): the encoder's own video0.fps is lowered and the old value kept on the flash
+ * (usbfps_path: Waybeam saves the config, so a reboot without the grabber still gets it back), given back once the
+ * picture goes. */
+#define USB_PIC_FPS 30
 /* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
  * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
 #define HOLD_MAX_MS 10000
@@ -218,6 +225,9 @@ static char temp_cmd[128] = "ipcinfo --temp";
 static int heat_warm_dc = HEAT_WARM_DC, heat_hot_dc = HEAT_HOT_DC;
 /* 0 none, 1 warm, 2 hot: written by the health thread only, read by the presets thread (an int: no lock needed). */
 static volatile int heat_level = 0;
+static volatile int usb_pic = 0;  /* 1 = Waybeam composes a USB camera's picture into the stream (see USB_PIC_FPS) */
+static volatile int usb_pic_known = 0;  /* Waybeam answered about it at least once (nothing is changed before) */
+static char usbfps_path[128] = "/etc/uhusbfps";
 static uint32_t heat_rises = 0;  /* how many times a level went up, ever (the station's report) */
 static int fec_pct = 0, fec_test_port = 0;
 static char enc_host[64] = "";
@@ -352,6 +362,7 @@ static void load_config(const char *path) {
         }
         else if (!strcmp(line, "presets")) snprintf(vp_path_conf, sizeof vp_path_conf, "%s", v);
         else if (!strcmp(line, "auto_good")) snprintf(au_good_path, sizeof au_good_path, "%s", v);
+        else if (!strcmp(line, "usbfps")) snprintf(usbfps_path, sizeof usbfps_path, "%s", v);
         else if (!strcmp(line, "encfloor")) snprintf(floor_path, sizeof floor_path, "%s", v);
         else if (!strcmp(line, "encfloor_seen")) snprintf(floor_seen_path, sizeof floor_seen_path, "%s", v);
         else if (!strcmp(line, "mi_proc")) snprintf(mi_proc, sizeof mi_proc, "%s", v);
@@ -980,6 +991,11 @@ static void read_metrics(void) {
     /* «uh_heat <level 0|1|2> <warm 0.1 °C> <hot 0.1 °C> <rises>»: the video eased for the chip's heat (old stations skip it). */
     used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_heat %d %d %d %u\n", heat_level, heat_warm_dc,
                              heat_hot_dc, heat_rises);
+    /* «uh_usbpic 1 <fps cap>»: a USB camera's picture is in the stream, the main video at most that many frames (see
+     * USB_PIC_FPS; no line = none; old stations skip it). */
+    if (usb_pic && used < sizeof kept)
+        used += (size_t)snprintf(kept + used, sizeof kept - used, "uh_usbpic 1 %d\n", USB_PIC_FPS);
+    if (used > METRICS_MAX) used = METRICS_MAX;
     metrics_ok = ok;
     memcpy(metrics_text, kept, used + 1);
     pthread_mutex_unlock(&health_lock);
@@ -1128,6 +1144,23 @@ static void tape_note(void) {
     if (fclose(f) == 0) rename(tmp, tape_path);
 }
 
+/* Is a USB camera's picture composed into the stream now (see USB_PIC_FPS)? An image without /api/v1/pip (404): no.
+ * No answer (Waybeam starting again): unchanged, so the cap does not flap. */
+static void read_usb_pic(void) {
+    static char buf[1024];
+    char *body;
+    if (!enc_host[0]) return;
+    int status = http_get(enc_host, enc_port, "/api/v1/pip", buf, sizeof buf, 1000, &body);
+    if (status == 200) {
+        const char *v = strstr(body, "\"active\"");
+        if (v) v = strchr(v, ':');
+        if (v) do v++; while (*v == ' ');
+        usb_pic = v && !strncmp(v, "true", 4);
+    }
+    else if (status == 404) usb_pic = 0;
+    if (status == 200 || status == 404) usb_pic_known = 1;
+}
+
 static void *health_loop(void *unused) {
     (void)unused;
     for (int i = 0;; i++) {
@@ -1135,6 +1168,7 @@ static void *health_loop(void *unused) {
         read_metrics();
         if (i % 10 == 5) tape_note();
         if (i % 5 == 0) read_temp();  /* ipcinfo starts a process: every 5 s is enough for a temperature */
+        if (i % 2 == 0) read_usb_pic();
         sleep(1);
     }
     return NULL;
@@ -2297,6 +2331,41 @@ static int vp_share(void) {
     return share;
 }
 
+/* Without presets (see USB_PIC_FPS): the encoder's own frames lowered while a USB picture is composed, given back
+ * after. presets = the station's presets drive the encoder now (vp_loop caps them): our note is dropped. Once a second. */
+static void usb_own_tick(int64_t now, int presets) {
+    static int64_t next = 0;
+    char v[32];
+    if (now < next) return;
+    next = now + 1000;
+    int was = read_int_file(usbfps_path);  /* > 0: lowered by us, the frames to give back */
+    if (presets) {
+        if (was > 0) unlink(usbfps_path);
+        return;
+    }
+    if (!enc_host[0] || !usb_pic_known) return;
+    if (usb_pic && was <= 0) {
+        if (enc_get("video0.fps", v, sizeof v)) return;
+        int fps = atoi(v);
+        if (fps <= USB_PIC_FPS) return;
+        char tmp[140];
+        snprintf(tmp, sizeof tmp, "%s.t", usbfps_path);
+        FILE *f = fopen(tmp, "w");
+        if (!f) return;
+        fprintf(f, "%d\n", fps);
+        if (fclose(f) != 0 || rename(tmp, usbfps_path) != 0) return;  /* never lowered without the note to give it back */
+        snprintf(v, sizeof v, "%d", USB_PIC_FPS);
+        if (enc_set("video0.fps", v)) fprintf(stderr, "uhagent: USB picture: %d -> %d fps\n", fps, USB_PIC_FPS);
+        else unlink(usbfps_path);
+    } else if (!usb_pic && was > 0) {
+        snprintf(v, sizeof v, "%d", was);
+        if (enc_set("video0.fps", v)) {
+            unlink(usbfps_path);
+            fprintf(stderr, "uhagent: USB picture gone: %d fps back\n", was);
+        }
+    }
+}
+
 static void *vp_loop(void *unused) {
     (void)unused;
     au_good_load();
@@ -2319,9 +2388,11 @@ static void *vp_loop(void *unused) {
         int sel = vp_sel, out = vp_heard_ms >= 0 && now - vp_heard_ms > VP_LINK_OUT_MS;
         if (vp_heard_ms < 0 || sel == 0 || !enc_host[0]) {
             pthread_mutex_unlock(&vp_lock);
+            usb_own_tick(now, 0);
             continue;
         }
         pthread_mutex_unlock(&vp_lock);
+        usb_own_tick(now, 1);
         if ((!ap_known || !ap_size_known) && now - read_ms > 5000) { read_ms = now; vp_read_encoder(); }
         pthread_mutex_lock(&vp_lock);
         int second = now >= next_second;
@@ -2377,6 +2448,7 @@ static void *vp_loop(void *unused) {
             }
         }
         heat_cap(heat_level, lim_min_k, &kbps, &fps);  /* the chip is hot: eased, never stopped (see HEAT_WARM_DC) */
+        if (usb_pic && fps > USB_PIC_FPS) fps = USB_PIC_FPS;  /* a USB camera's picture in the stream (see USB_PIC_FPS) */
         was_sel = sel;
         vp_out = out;
         pthread_mutex_unlock(&vp_lock);

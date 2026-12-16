@@ -406,6 +406,25 @@ class CameraShell:
         if exit_status(stdout.channel, self.timeout * 6) != 0:
             raise OSError(f"could not write {path}")
 
+    def get(self, path: str, size: int, progress=None) -> bytes:
+        """Reads a file (or a flash partition, /dev/mtdN) from the camera through the shell: at most size bytes.
+        progress(got) is told after every piece (camera_flash_backup: «Зберігаю копію флешки · N %»)."""
+        camera_journal.note(self.host, f"читання {path} ({size} Б)", "")
+        with camera_pace.turn(self.host):
+            _stdin, stdout, _stderr = self.client.exec_command(f"cat {path}", timeout=self.timeout * 6)
+            out = bytearray()
+            while len(out) < size:
+                piece = stdout.read(min(PUT_PIECE, size - len(out)))
+                if not piece:
+                    break
+                out += piece
+                if progress is not None:
+                    progress(len(out))
+            code = exit_status(stdout.channel, self.timeout * 6)
+        if code != 0:
+            raise OSError(f"could not read {path}")
+        return bytes(out)
+
     def open_tcp(self, host: str, port: int, timeout=5.0):
         """A TCP channel from the camera to a device next to it (the Starlink dish)."""
         transport = self.client.get_transport()

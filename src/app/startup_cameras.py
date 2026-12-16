@@ -183,6 +183,7 @@ def build(rt):
     import route_discovery
     import virtual_camera_link
     from camera_prepare import CameraPreparation
+    import camera_flash_backup
     from camera_reflash import CameraReflash
 
     def forget_camera_key(host):
@@ -206,6 +207,8 @@ def build(rt):
             else ''
         ),
         ssh_key=station_ssh,
+        # The whole old flash on the PC before «Прошивка з нуля», next to the black box (camera_flash_backup).
+        backup_root=lambda: camera_flash_backup.default_root(getattr(getattr(rt, 'black_box', None), 'folder', None)),
     )
 
     # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.

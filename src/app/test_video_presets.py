@@ -258,6 +258,11 @@ def test_auto_on_the_camera_says_why_with_no_video_no_figures_and_heat(tmp_path)
     agent.answer(bitrateKbps=1024, fps=30, reason=1, heatLevel=2)
     assert rt.autoStateFor(0)["reason"] == "увімкнено, камера дуже гаряча — бітрейт −50 %, до 30 к/с"
     assert vp.heat_text({"heatLevel": None}) == "" and vp.heat_text({"heatLevel": "x"}) == ""
+    # The thermal grabber's picture in the stream: the camera says why it holds 30 frames, with the heat or alone.
+    assert vp.heat_text({"usbPicFps": 30}) == "тепловізор у кадрі — до 30 к/с, щоб камера не перегрівалась"
+    assert vp.heat_text({"heatLevel": 1, "usbPicFps": 30}).startswith("камера гаряча") and "тепловізор" in vp.heat_text(
+        {"heatLevel": 1, "usbPicFps": 30}
+    )
 
 
 def test_the_ladder_keeps_720p_so_switching_never_pauses_the_picture():

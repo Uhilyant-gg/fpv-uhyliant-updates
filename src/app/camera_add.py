@@ -68,7 +68,8 @@ LOG_LINES = 200  # camera-updates.log keeps the newest lines only
 RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
 
 TEXT = {
-    "confirm": "Камеру прошила не ця станція (і не станція вашої групи). Щоб їй довіряти, станція прошиє її сама.",
+    "confirm": "Камеру прошила не ця станція (і не станція вашої групи). Щоб їй довіряти, станція прошиє її сама. "
+    "Спершу вона збереже повну копію старої флешки камери на цей ПК.",
     "confirm-adapter": "По мережі цю камеру прошити не можна. Станція покаже, як прошити її через адаптер або програматор.",
     "done": "✓ Камера на головному екрані",
     "adapter": "Прошийте камеру через адаптер або програматор. Після прошивки станція знайде її й продовжить сама.",
@@ -99,6 +100,7 @@ STEP_LOG = {
     "offline": "не відповідає",
     "failed": "не відповідає",
     "elsewhere": "шукаю за іншою адресою",
+    "backup": "копію флешки збережено",
     "checked": "відповіла",
     "video": "перевірка відео",
     "done": "готово",
@@ -153,6 +155,8 @@ NOT_BACK = (
 )
 ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
+# Before «Прошивка з нуля» the station saves the whole old flash on the PC (camera_flash_backup, owner 2026-12-16).
+BACKUP_SAVED = "Копію старої флешки камери збережено на ПК: {folder}"
 
 
 class CameraAdd(QObject):
@@ -221,6 +225,8 @@ class CameraAdd(QObject):
         self._adapter_way = False  # the question leads to the adapter, not to the network flash
         self._skipped_flash = False
         self._flashed = False
+        self._backup_failed = False  # the copy of the old flash could not be made: the window asks what to do
+        self._backup_folder = ""  # where that copy was saved (said in the window, «Відкрити папку»)
         self._updating = False  # «Оновити»: a camera on the home screen gets the pinned build of its family
         self._update_label = ""
         self._failed_at = ""  # the step that failed
@@ -386,6 +392,32 @@ class CameraAdd(QObject):
     def actionText(self):
         return ACTION.get(self.action, "")
 
+    @Property(bool, notify=changed)
+    def backupFailed(self):
+        """The copy of the old flash failed and nothing was written: «Прошити без копії» beside «Спробувати ще раз»."""
+        return self._phase == "failed" and self._backup_failed
+
+    @Property(str, notify=changed)
+    def backupFolder(self):
+        """Where the copy of this camera's old flash was saved in this add ("" = none)."""
+        return self._backup_folder
+
+    @Property(str, notify=changed)
+    def backupText(self):
+        return BACKUP_SAVED.format(folder=self._backup_folder) if self._backup_folder else ""
+
+    @Slot()
+    def openBackup(self):
+        """«Відкрити папку»: the copy's folder in Explorer."""
+        if self._backup_folder and self._open_url is not None:
+            self._open_url(QUrl.fromLocalFile(self._backup_folder))
+
+    @Slot()
+    def flashWithoutBackup(self):
+        """«Прошити без копії»: the person chose it after the copy failed (said why in the window)."""
+        if self._phase == "failed" and self._backup_failed and not self._flashed:
+            self._flash(no_backup=True)
+
     def _flash_step(self) -> str:
         """Which of send / write / reboot runs now (the network flash): from camera_reflash's step and the camera's
         own stage (it says «rebooting» while the station still reads its log)."""
@@ -530,6 +562,7 @@ class CameraAdd(QObject):
         self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
+        self._backup_failed, self._backup_folder = False, ""
         if self._added(item):
             self._set("done")
             return
@@ -556,6 +589,7 @@ class CameraAdd(QObject):
         self._found_host = ""
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
+        self._backup_failed, self._backup_folder = False, ""
         if self._armed():
             self._fail("flash", ARMED, "close")
             return
@@ -758,8 +792,9 @@ class CameraAdd(QObject):
         if self._item().get("onboardingState") == "adding":
             self._devices.set_onboarding(self._id, "found")
 
-    def _flash(self):
+    def _flash(self, no_backup=False):
         self._flashed = False
+        self._backup_failed = False
         self._net_flash, self._took = True, {}
         self._found_host = ""
         self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
@@ -767,7 +802,7 @@ class CameraAdd(QObject):
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
             self._reflash.start(self._id, True)
         else:
-            self._reflash.start(self._id)
+            self._reflash.start(self._id, False, bool(no_backup))
         self._update()
 
     def _prepare_now(self):
@@ -869,6 +904,9 @@ class CameraAdd(QObject):
             job = self._reflash.stateFor(self._id) or {}
             if job.get("state") == "done":
                 self._flashed = True
+                if job.get("backupFolder"):
+                    self._backup_folder = str(job["backupFolder"])
+                    self._note("backup")
                 self._note("flashed")
                 self._prepare_now()
             elif job.get("state") == "failed":
@@ -876,6 +914,7 @@ class CameraAdd(QObject):
                     self._adapter_way = True
                     self._set("adapter")
                 else:
+                    self._backup_failed = bool(job.get("backup"))
                     self._fail("flash", str(job.get("text") or FAIL["failed"]), "retry")
             else:
                 self.changed.emit()  # the flash's own progress text
