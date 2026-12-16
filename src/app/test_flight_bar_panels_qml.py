@@ -594,16 +594,16 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 from PySide6.QtQuick import QQuickWindow
 # Five path chips in a narrow window: an even grid of three a row, never a lone chip below (owner 2026-12-16).
-_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
-for _w, _rows in ((120, 2), (600, 1)):
-    _sw = load('ChipSwitcher.qml', width=_w, items=_items)
-    _cwin = QQuickWindow(); _cwin.resize(_w, 120); _sw.setParentItem(_cwin.contentItem()); _cwin.show()  # a Row is laid out in a window
+grid_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
+for grid_w, grid_rows in ((120, 2), (600, 1)):
+    grid_sw = load('ChipSwitcher.qml', width=grid_w, items=grid_items)
+    grid_cwin = QQuickWindow(); grid_cwin.resize(grid_w, 120); grid_sw.setParentItem(grid_cwin.contentItem()); grid_cwin.show()  # a Row is laid out in a window
     for _ in range(20): app.processEvents()
-    _chips = [c for c in _sw.childItems() if str(c.objectName()).startswith('chipT_')]
-    assert len({round(c.y()) for c in _chips}) == _rows, (_w, [(c.x(), c.y(), c.width()) for c in _chips])
-    assert all(c.x() + c.width() <= _w for c in _chips), _w
-    if _rows == 2:
-        assert len({round(c.width()) for c in _chips}) == 1, 'equal cells'
+    grid_chips = [c for c in grid_sw.childItems() if str(c.objectName()).startswith('chipT_')]
+    assert len({round(c.y()) for c in grid_chips}) == grid_rows, (grid_w, [(c.x(), c.y(), c.width()) for c in grid_chips])
+    assert all(c.x() + c.width() <= grid_w for c in grid_chips), grid_w
+    if grid_rows == 2:
+        assert len({round(c.width()) for c in grid_chips}) == 1, 'equal cells'
 sl = load('StarlinkPanel.qml')
 app.processEvents()
 from PySide6.QtQuick import QQuickItem
