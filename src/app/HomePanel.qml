@@ -650,8 +650,9 @@ Item {
      contentHeight: cameraColumn.implicitHeight
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-     readonly property int columns: Math.max(1, Math.floor(width / 540))
-     readonly property int cellWidth: Math.floor(width / columns)
+     // Narrow cards, the buttons right after the name (owner 2026-12-16: no empty stretch inside a card).
+     readonly property int columns: Math.max(1, Math.floor(width / 410))
+     readonly property int cellWidth: Math.min(410, Math.floor(width / columns))
      ColumnLayout {
       id: cameraColumn
       width: cameraScroll.width
@@ -889,7 +890,7 @@ Item {
           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
          }
          }
-         // The ONE main button of the card: «▶ Політ». While the camera's firmware is older than the station's it is
+         // The ONE main button of the card: a small «▶», no words (owner 2026-12-16). While the camera's firmware is older than the station's it is
          // grey (no flight with an outdated camera); a click opens the settings at «Оновити прошивку» (owner 2026-12-16:
          // the update only there). A failed update keeps its ONE action («Спробувати ще раз») here.
          PrimaryButton {
@@ -906,10 +907,10 @@ Item {
           readonly property bool live: waitsUpdate || mode === "update" || (mode === "fly" && root.canFly(cameraCell.cameraId))
           text: failedUpdate ? cameraAdd.actionText : (mode === "busy" ? "Оновлюю…" : "▶  Політ")
           font.pixelSize: 14
-          // One width for all its words («▶ Політ», «Оновлюю…», «Спробувати ще раз»); the card's inner height.
-          Layout.preferredWidth: 156; Layout.minimumWidth: 156; Layout.maximumWidth: 156
-          Layout.preferredHeight: 38; Layout.maximumHeight: 38
-          implicitHeight: 38
+          // A picture only: its words stay in ``text`` for the hover and the screen reader.
+          Layout.preferredWidth: 36; Layout.minimumWidth: 36; Layout.maximumWidth: 36
+          Layout.preferredHeight: 32; Layout.maximumHeight: 32
+          implicitHeight: 32; padding: 0
           enabled: cameraCell.flyingBy === "" && live
           Accessible.name: mode === "fly" ? "Політ" : text
           // Update: one question, then the station flashes the camera by itself. Flight: the unchecked items, if any,
@@ -922,12 +923,12 @@ Item {
            border.color: mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line
           }
           contentItem: Text {
-           text: mainButton.text
+           text: mainButton.mode === "update" ? "↻" : "▶"
            font: mainButton.font
            color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
           }
-          HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? "" : "Політ. " + root.flyHint(cameraCell.cameraId))) }
+          HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? mainButton.text : (mainButton.mode === "busy" ? "Оновлюю…" : "Політ. " + root.flyHint(cameraCell.cameraId)))) }
          }
         }
        }
