@@ -57,7 +57,7 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 _dishes = []
@@ -128,7 +128,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
+                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -717,7 +717,22 @@ assert 'ще віддає стару мапу' in child(sl, 'starlinkSkyResetTex
 _d._v['skyReset'] = {}; _d._v['skyMap'] = {'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}
 _d.changed.emit(); app.processEvents()
 assert not child(sl, 'starlinkSkyResetText').property('visible')
+# The dish on the drone (owner 2026-12-16): the arrow and the words follow «Кут до носа», clockwise = to the right.
+# The map and the drone stand still; with no angle yet there is no arrow.
+_arrow, _words = child(sl, 'starlinkDishArrow'), child(sl, 'starlinkDishWords')
+assert _arrow.property('visible') is False and _words.property('text') == 'Поворот Starlink ще не визначено'
+for _angle, _turn, _text in ((0, 0, 'Starlink дивиться по носу дрона'),
+                             (35, 35, 'Starlink повернутий на 35° праворуч від носа'),
+                             (325, 325, 'Starlink повернутий на 35° ліворуч від носа'),  # −35°: the station keeps it as 325
+                             (180, 180, 'Starlink повернутий на 180° — назад, до хвоста')):
+    _d._v['mount'] = {'angle': _angle, 'source': 'manual'}; _d.changed.emit(); app.processEvents()
+    assert _words.property('text') == _text, (_angle, _words.property('text'))
+    assert _arrow.property('visible') is (_turn >= 0), _angle
+    if _turn >= 0:
+        assert round(_arrow.property('rotation')) == _turn, (_angle, _arrow.property('rotation'))
+        assert child(sl, 'starlinkSkyCanvas').property('rotation') == 0, 'the map stands still'
 import os as _os
+_d._v['mount'] = {'angle': int(_os.environ.get('STARLINK_ANGLE', '35')), 'source': 'manual'}; _d.changed.emit(); app.processEvents()
 if _os.environ.get('STARLINK_SHOT'):
     sl.setProperty('width', 608); sl.setProperty('height', 1260); _win.resize(640, 1292)
     for _ in range(30): app.processEvents()
