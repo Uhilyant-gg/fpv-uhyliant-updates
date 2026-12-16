@@ -51,15 +51,13 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-16): RELEASED 2.1.32 (run 49897344302; Uhiles v2.1.32 pinned = fw 4a4c439 (fw#65 camera 2
-  ladder presets, fw#66 thermal pause after flight + 87 °C step-down, fw#67 USB PiP removed, fw#68 mic gain 0 dB, fw#69
-  telemetry first), agent 17141ede, md5 01b8568a; PRs #703–#723). 2.1.32 = «Камера 2 · USB» as a normal camera, per-camera
-  presets, camera 2 blue, per-stream latency, «Графіки потоків»; no banners over video, top-bar message line, equal tiles;
-  window lock/resize/snap; Starlink update/reboot blocks arming on the ground; mic noise suppression + sound checkboxes;
-  honest card states at start, card shows only ⚙ issues; «OSD»/«Відеопотоки» settings, new «Пульт»/«Запис»/«Трансляція»
-  pages, radio step diagnosis; telemetry/control first (DSCP EF, band 0). «Тести 2.1.32»
-  https://claude.ai/artifact/R73XZBM2XHK2geoecRXgKR. Faster releases in progress (#724: flaky tests, light release
-  verify, sharded CI). NEXT: live test — drone on Starlink, PC on wired ISP.
+- CURRENT STATE (2026-12-17): RELEASED 2.1.33 (run 49929704479; Uhiles v2.1.33 pinned = fw 6c869db (fw#70 camera video
+  paused on the home screen + key frame at once, fw#71 camera 2 frame time from the USB driver), agent cad38683, md5 308fdb9b;
+  PRs #726–#739). 2.1.33 = first picture 0.2–0.3 s, home-screen video pause, camera 2 in step with the main video (capture-time
+  sync), window frames/aspect, camera 2 window remembers size, zoom window snaps, new preset menus, sound start without stall,
+  radio-control message, Starlink window fixes, «Станція (розробка)» desktop shortcut (fresh main, no release). «Тести 2.1.33»
+  https://claude.ai/artifact/YZD8P1d7FpjqVnJAcw42dT. Deferred: sharper zoom stream from the camera until camera load/heat is
+  optimised. NEXT: live test — drone on Starlink, PC on wired ISP.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
