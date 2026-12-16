@@ -53,6 +53,7 @@ SWITCH_FOR = {
 FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
 CAMERA_WARM_C = camera_temp.WARM_C  # owner, 2026-12-06: amber from 80 °C
 CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
+CAMERA_EASE_C = camera_temp.EASE_C  # the camera eases its video from 87 °C (owner 2026-12-16)
 DEFAULT_THRESHOLDS = {name: spec[0] for name, spec in THRESHOLD_SPEC.items()}
 # The thresholds the flight controller itself knows (owner 2026-12-10: «пороги з польотника»): taken from it unless
 # the pilot typed his own (station.Station keeps which ones, per OSD preset).
@@ -162,14 +163,17 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
     heat = _number(station.get("cameraHeatLevel")) or 0
     if heat >= 1:
         # The agent eased the video itself (audit №9): what it did, in words. Never stopped: the picture stays.
-        eased = "бітрейт −50 %" if heat >= 2 else "бітрейт −25 %"
+        # Level 1 (from 87 °C) is «гаряча», amber; level 2 (from 100 °C) «перегріта», red.
+        hot = heat >= 2
+        eased = "бітрейт −50 %" if hot else "бітрейт −25 %"
+        degrees = f": {temp:.0f} °C" if temp is not None else ""
         alerts.append(
             {
                 "code": "camera-hot",
-                "level": "critical" if heat >= 2 else "warning",
+                "level": "critical" if hot else "warning",
                 "text": (
-                    f"Камера перегріта{f': {temp:.0f} °C' if temp is not None else ''}"
-                    f" · відео полегшено ({eased}, ≤30 к/с), дайте їй охолонути"
+                    f"Камера {'перегріта' if hot else 'гаряча'}{degrees}"
+                    f" · відео полегшено ({eased}, ≤30 к/с){', дайте їй охолонути' if hot else ''}"
                 ),
             }
         )
@@ -183,7 +187,7 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
                 "text": (
                     f"Камера перегріта: {temp:.0f} °C · вона пригальмовує, дайте їй охолонути"
                     if hot
-                    else f"Камера гаряча: {temp:.0f} °C · стежте, від 90 °C вона пригальмовує"
+                    else f"Камера гаряча: {temp:.0f} °C · стежте, від {CAMERA_EASE_C} °C вона полегшує відео"
                 ),
             }
         )

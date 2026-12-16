@@ -183,4 +183,6 @@ def test_top_centre_notes_share_one_column():
     assert order == sorted(order), "safety ban, flight alert, link, then the small notes"
     assert "w.displayFallbackNotice" in column
     assert "anchors.topMargin: flightAlerts.active" not in main, "no banner places itself by hand any more"
-    assert "topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : 0" in main
+    assert "topInset: topNotes.height > 0 ? topNotes.y + topNotes.height : compassBottom" in main
+    # Owner 2026-12-16: the column starts under the OSD's compass strip, never over the compass or the wind.
+    assert "anchors.topMargin: Math.max(16, flightOsd.visible && flightOsd.compassBottom > 0" in main

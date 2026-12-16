@@ -564,6 +564,7 @@ def build(rt):
     # tracker, the station's beside it) or a fixed point; the camera's encoder gives the frame more bits (ROI).
     camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
     camera_zone.mouse_free = controller_actions.mouseMayCapture  # the radio's switch has priority over the mouse
+    camera_zone.switch_holds = controller_actions.switchHoldsCapture  # a stale target: kept only if the switch says so
 
     def _zone_mode(_mode=''):
         # the station's tracker follows the ground only while a followed target is held

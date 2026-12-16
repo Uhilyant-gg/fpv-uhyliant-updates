@@ -17,6 +17,12 @@ What a capture does is the pilot's choice (target_look.mode, «Що робить
 
 Released: ``off=1`` — the camera forgets its tracker's target.
 
+A stale target (owner 2026-12-16, «Автоперевірка 2.1.31»: the camera kept tracking a target of an earlier flight while
+the station showed none): whenever the camera says it holds a target the station does not, the station releases it —
+checked on the first answer at flight start and after every reconnect, and on every poll after. The radio's switch
+has priority: standing in the middle («захват») at flight start / a reconnect, the camera's target is the switch's —
+kept and shown where the camera holds it.
+
 No «more quality in the frame» (the encoder's ROI): on the owner's drone E3822A (2026-12-16, «захват робить перешкоди
 в районі цілі») every QP change in the frame (-2…-6, 100 kbit/s … 3.7 Mbit/s) made it grainy and flickering and froze
 the rest of the picture (the encoder pays for the frame with the whole picture's quality). The frame only marks the
@@ -78,6 +84,8 @@ class CameraZone(QObject):
         self._tracker = tracker
         self._run_async = run_async
         self.mouse_free = lambda: True  # the radio's switch lets the mouse capture (controller_actions)
+        self.switch_holds = lambda: False  # the radio's switch stands in «захват» (controller_actions)
+        self._fresh = True  # the next answer is the first one of this camera / since it was gone: reconcile
         self._camera = ""
         self._state: dict | None = None
         self._absent: dict[str, float] = {}
@@ -445,6 +453,7 @@ class CameraZone(QObject):
         if camera != self._camera:
             self._camera = camera
             self._state = None
+            self._fresh = True
             if self._has_target:
                 self._has_target = False  # another camera: the old target means nothing there
                 self._target = None
@@ -452,6 +461,7 @@ class CameraZone(QObject):
                 self._tell_tracking()
             self.changed.emit()
         if not host or not self._agent.runs_ours_at(host):
+            self._fresh = True  # gone (the link, the agent): its first answer back is a reconnect
             if self._state is not None:
                 self._state = None
                 self.changed.emit()
@@ -506,9 +516,37 @@ class CameraZone(QObject):
             self._misses += 1
             if self._misses >= 3:
                 self._state = None
+                self._fresh = True
         if state is not None and (state.get("enabled") or state.get("swap") or state.get("roi")):
             self._window_off(camera)
+        elif state is not None and not change:
+            self._reconcile(state)
         self.changed.emit()
+
+    def _reconcile(self, state):
+        """The camera's own tracker holds a target the station does not show (a stale one): released — unless, at
+        flight start / a reconnect, the radio's switch stands in «захват»: then it is the switch's target, shown."""
+        fresh, self._fresh = self._fresh, False
+        trk = state.get("trk") if isinstance(state.get("trk"), dict) else {}
+        try:
+            held = int(trk.get("s") or 0)
+        except (TypeError, ValueError):
+            held = 0
+        if self._has_target and self._kind == "track":
+            return  # the station holds one too: the camera's is it
+        if not held and not state.get("target"):
+            return
+        if fresh and not self._has_target and held and self.switch_holds():
+            try:
+                x, y = float(trk.get("x", 0)) / UNIT, float(trk.get("y", 0)) / UNIT
+            except (TypeError, ValueError):
+                x, y = 0.5, 0.5
+            self.aim(x, y)  # the switch's: shown where the camera holds it
+            return
+        if self._sending:
+            return
+        self._cam = self._cam_held = False
+        self._release_on_camera()
 
     def _window_off(self, camera):
         """The camera's old zoom window («Зона», removed 2026-12-16) on from before, or a QP change (ROI) saved: both

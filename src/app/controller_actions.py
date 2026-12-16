@@ -495,6 +495,15 @@ class ControllerActions(QObject):
             return True
         return self._target_pos == 0
 
+    @Slot(result=bool)
+    def switchHoldsCapture(self):
+        """The radio's capture switch stands in the middle («захват») and the radio is heard: a target the camera still
+        holds at flight start / a reconnect is the switch's, kept and shown (camera_zone reconcile)."""
+        if "target" not in self._config or self._target_pos != 1:
+            return False
+        age = self.channelsAge()
+        return age is not None and age <= RADIO_GONE_S
+
     def _set_target_pos(self, pos):
         if pos != self._target_pos:
             self._target_pos = pos

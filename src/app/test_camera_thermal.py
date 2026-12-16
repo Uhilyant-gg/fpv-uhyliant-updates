@@ -381,3 +381,21 @@ def test_capture_is_only_on_the_main_video():
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
     assert "pickEnabled: true" not in window and "cameraZone" not in window
     assert "property bool pickEnabled: false" in (here / "VideoZoom.qml").read_text(encoding="utf-8")
+
+
+def test_shift_u_swaps_the_thermal_window_and_the_main_video():
+    """Owner 2026-12-16 («Автоперевірка 2.1.31»): in «окремим вікном» Shift+U is a real swap (the main video in the small
+    window, never gone); the right click on the swapped thermal picture captures nothing and says so; the recording keeps
+    the main video full size and the thermal picture in its window's place."""
+    here = Path(__file__).parent
+    main = (here / "Main.qml").read_text(encoding="utf-8")
+    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    notes = (here / "TopNotes.qml").read_text(encoding="utf-8")
+    assert "function onSwapWindowRequested()" in main and "w.swapThermal();" in main
+    assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
+    assert "cameraPip.setThermalShownAsMain(" in main
+    assert "onCaptureRefused: topNotes.showCaptureHint()" in main
+    assert "pickEnabled: root.shownAsMain && !root.fullscreen" in window and "root.captureRefused()" in window
+    assert "function showCaptureHint()" in notes and "лише на основному відео" in notes
+    assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main
+    assert "sourceItem: visible ? parent.win.videoItem : null" in main
