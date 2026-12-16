@@ -1399,6 +1399,10 @@ class CameraAgent(QObject):
         one this station left steering (reopened in flight)."""
         return getattr(self._devices, "activeId", "") or self._watch or self._resume
 
+    def watched(self) -> str:
+        """The camera whose ⚙ is open on the home screen ("" = none): its settings blocks ask it too."""
+        return self._watch
+
     def holding(self) -> bool:
         """The controls are on but no frames go: reopened, the flight screen of that camera not shown yet."""
         return self._hold_frames and self._enabled

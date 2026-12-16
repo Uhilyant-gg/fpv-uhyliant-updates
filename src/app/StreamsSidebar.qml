@@ -470,6 +470,8 @@ Rectangle {
     color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
+    // Only when the camera composes it (bench 2.1.31: shown under «Окремим вікном» too, saying the opposite).
+    visible: root.hasPip && cameraPip.available && (!cameraPip.canStream || cameraPip.display === "corner")
     text: "Картинку склеює сама камера: у відео один потік."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }

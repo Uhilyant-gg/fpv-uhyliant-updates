@@ -52,6 +52,8 @@ Item {
  readonly property real lossNow: hasStream && !videoLost ? Number(check.doctor.lossPct || 0) : -1
  readonly property real jitterNow: hasStream && !videoLost ? Number(check.doctor.jitterMs || 0) : -1
  readonly property real kbpsNow: hasStream && !videoLost ? Number(check.doctor.kbps || 0) : -1
+ // The USB camera's second stream (owner 2026-12-16: «бітрейт обох потоків разом»), bench 2.1.31: the tile had only the video.
+ readonly property real secondKbps: typeof cameraPip !== "undefined" && cameraPip !== null ? Number(cameraPip.receivedKbps || 0) : 0
  readonly property bool presetsKnown: typeof videoPresets !== "undefined" && videoPresets !== null
  // The sheet is as tall as its content (the sheet adds its own margins).
  readonly property real fitHeight: header.height + 8 + content.implicitHeight
@@ -314,8 +316,10 @@ Item {
       level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 1.5 ? "warn" : "ok"))},
      {obj: "tileOutages", label: "Обриви", value: String(root.outageCount), unit: "за політ",
       level: !root.known ? "" : (root.outageCount === 0 ? "ok" : (root.outageCount >= 3 ? "bad" : "warn"))},
-     {obj: "tileSpeed", label: "Швидкість", value: root.kbpsNow >= 0 ? root.num(root.kbpsNow / 1000, 1) : "—", unit: "Мбіт/с",
-      hint: "Скільки відео зараз приходить від камери."},
+     {obj: "tileSpeed", label: "Швидкість", value: root.kbpsNow >= 0 ? root.num((root.kbpsNow + root.secondKbps) / 1000, 1) : "—", unit: "Мбіт/с",
+      hint: root.secondKbps > 0 && root.kbpsNow >= 0
+            ? "Скільки зараз приходить від камери, обидва потоки разом: відео " + root.num(root.kbpsNow / 1000, 1) + " + друге (USB) " + root.num(root.secondKbps / 1000, 1) + " Мбіт/с."
+            : "Скільки відео зараз приходить від камери."},
      {obj: "tileJitter", label: "Тремтіння", value: root.num(root.jitterNow), unit: "мс",
       level: root.jitterNow < 0 ? "" : (root.jitterNow >= 60 ? "bad" : (root.jitterNow >= 30 ? "warn" : "ok")),
       hint: "Наскільки нерівно приходять пакети відео; станція згладжує до 30 мс."},
