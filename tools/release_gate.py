@@ -43,8 +43,15 @@ def changed(base: str, head: str) -> list[str]:
     return out.stdout.splitlines()
 
 
+def full_sha(ref: str) -> str:
+    """The full commit id (``gh run list --commit`` finds nothing for a short one or for ``HEAD^``)."""
+    return subprocess.run(
+        ["git", "rev-parse", f"{ref}^{{commit}}"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
 def parent_of(sha: str) -> str:
-    return subprocess.run(["git", "rev-parse", f"{sha}^"], check=True, capture_output=True, text=True).stdout.strip()
+    return full_sha(f"{sha}^")
 
 
 def _output(**values):
@@ -108,11 +115,16 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "classify":
         try:
-            classify(a.base, a.head, a.wait_minutes)
+            classify(full_sha(a.base), full_sha(a.head), a.wait_minutes)
         except (subprocess.CalledProcessError, OSError, ValueError) as error:  # unsure = the full matrix, never less
             _output(light="false", reason=f"full: could not tell ({type(error).__name__})")
         return 0
-    return 0 if gate(a.sha, a.wait_minutes) else 1
+    try:
+        sha = full_sha(a.sha)
+    except subprocess.CalledProcessError:
+        print(f"E13 refused: {a.sha} is not a commit here", file=sys.stderr)
+        return 1
+    return 0 if gate(sha, a.wait_minutes) else 1
 
 
 if __name__ == "__main__":

@@ -120,7 +120,7 @@ jobs:
       UH_SHARD: ${{ matrix.shard }}/3
       UH_SHARD_LABEL: linux ${{ matrix.shard }}/3
       UH_RERUN_LOG: ${{ github.workspace }}/.ci-reruns.txt
-      UH_DURATIONS_OUT: ${{ github.workspace }}/.ci-durations.json
+      UH_DURATIONS_OUT: ${{ github.workspace }}/ci-durations.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -213,7 +213,7 @@ jobs:
         if: always()
         with:
           name: test-durations-linux-${{ matrix.shard }}
-          path: ${{ github.workspace }}/.ci-durations.json
+          path: ${{ github.workspace }}/ci-durations.json
           if-no-files-found: ignore
           retention-days: 14
   virtual-camera-net:
@@ -420,7 +420,7 @@ jobs:
       UH_SHARD: ${{ matrix.shard }}/3
       UH_SHARD_LABEL: windows ${{ matrix.shard }}/3
       UH_RERUN_LOG: ${{ github.workspace }}\.ci-reruns.txt
-      UH_DURATIONS_OUT: ${{ github.workspace }}\.ci-durations.json
+      UH_DURATIONS_OUT: ${{ github.workspace }}\ci-durations.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -443,7 +443,7 @@ jobs:
         if: always()
         with:
           name: test-durations-windows-${{ matrix.shard }}
-          path: ${{ github.workspace }}\.ci-durations.json
+          path: ${{ github.workspace }}\ci-durations.json
           if-no-files-found: ignore
           retention-days: 14
   verify:
