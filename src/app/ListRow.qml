@@ -11,6 +11,7 @@ ColumnLayout {
     property string name: ""
     property string value: ""
     property var dots: []             // status dots after the value: ["ok"], ["off", "ok", "off"] (a switch's positions)
+    property bool wrap: false         // a long name goes onto the next line instead of being cut
     property bool opens: false        // › : opens another window
     property bool expanded: false
     property bool topLine: true
@@ -30,33 +31,33 @@ ColumnLayout {
     Rectangle { visible: row.topLine; color: theme.winBorder; implicitHeight: 1; Layout.fillWidth: true }
     Item {
         Layout.fillWidth: true
-        implicitHeight: line.implicitHeight + 10
+        implicitHeight: Math.max(36, line.implicitHeight + 14)
         RowLayout {
             id: line
             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: 1; anchors.rightMargin: 1
             spacing: 7
-            Rectangle { visible: row.leadLevel !== ""; width: 8; height: 8; radius: 4; color: theme.winFill(row.leadLevel) }
-            Icon { visible: row.icon !== ""; name: row.icon; size: 15; color: theme.winText2 }
-            Text { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 40 }
+            Rectangle { visible: row.leadLevel !== ""; width: 10; height: 10; radius: 5; color: theme.winFill(row.leadLevel) }
+            Icon { visible: row.icon !== ""; name: row.icon; size: 18; color: theme.winText2 }
+            Text { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: row.wrap ? Text.ElideNone : Text.ElideRight; wrapMode: row.wrap ? Text.Wrap : Text.NoWrap; Layout.fillWidth: true; Layout.minimumWidth: 48 }
             Text {
                 objectName: row.valueName
                 visible: text !== ""
                 text: row.value
                 color: theme.winText2
-                font.family: theme.font; font.pixelSize: 11
+                font.family: theme.font; font.pixelSize: 13
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideLeft
                 Layout.maximumWidth: Math.max(60, row.width * 0.62)
             }
             Repeater {
                 model: row.dots
-                Rectangle { required property var modelData; width: 8; height: 8; radius: 4; color: theme.winFill(modelData) }
+                Rectangle { required property var modelData; width: 10; height: 10; radius: 5; color: theme.winFill(modelData) }
             }
             Icon {
                 visible: (row.opens || row.expandable) && row.showChevron
                 name: row.opens ? "chevron-right" : (row.expanded ? "chevron-down" : "chevron-right")
-                size: 15
+                size: 18
                 color: theme.winText2
             }
         }

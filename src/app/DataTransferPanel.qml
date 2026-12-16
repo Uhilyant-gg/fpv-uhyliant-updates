@@ -31,7 +31,7 @@ Item {
    width: scroll.width - theme.scrollGutter
    spacing: 10
    WindowHeader { icon: "device-floppy"; title: "Перенесення даних"; closable: false }
-   Text { text: "Щоб перенести станцію на інший комп’ютер: тут натисніть «Зберегти у файл», там — «Перенести з файлу»."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { text: "Щоб перенести станцію на інший комп’ютер: тут натисніть «Зберегти у файл», там — «Перенести з файлу»."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
    // 1. Save.
    Rectangle {
@@ -42,19 +42,19 @@ Item {
      id: saveBox
      anchors.fill: parent; anchors.margins: 10
      spacing: 8
-     Text { text: "Зберегти у файл"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
-     Text { objectName: "transferOverview"; text: root.capital(dataTransfer.overview) + ". На флешку, якщо вона вставлена."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Зберегти у файл"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+     Text { objectName: "transferOverview"; text: root.capital(dataTransfer.overview) + ". На флешку, якщо вона вставлена."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       visible: dataTransfer.needsPassword
       Layout.fillWidth: true
-      Text { text: "Введіть пароль свого акаунта (один раз на цьому комп’ютері):"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-      TextField { id: accountPassword; objectName: "transferAccountPassword"; echoMode: TextInput.Password; placeholderText: "Пароль акаунта"; Layout.preferredWidth: 220; Layout.preferredHeight: 28; font.family: theme.font; font.pixelSize: 12; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: saveLocked.clicked() }
-      WindowButton { id: saveLocked; text: "Зберегти"; primary: true; Layout.preferredHeight: 28; onClicked: { dataTransfer.saveWithPassword(accountPassword.text); accountPassword.text = "" } }
+      Text { text: "Введіть пароль свого акаунта (один раз на цьому комп’ютері):"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      TextField { id: accountPassword; objectName: "transferAccountPassword"; echoMode: TextInput.Password; placeholderText: "Пароль акаунта"; Layout.preferredWidth: 220; Layout.preferredHeight: 34; font.family: theme.font; font.pixelSize: 14; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: saveLocked.clicked() }
+      WindowButton { id: saveLocked; text: "Зберегти"; primary: true; Layout.preferredHeight: 34; onClicked: { dataTransfer.saveWithPassword(accountPassword.text); accountPassword.text = "" } }
      }
      RowLayout {
       Layout.fillWidth: true
       WindowButton { objectName: "transferSave"; text: "Зберегти у файл"; primary: true; visible: !dataTransfer.needsPassword; onClicked: dataTransfer.save() }
-      Text { visible: dataTransfer.message !== "" && !dataTransfer.plan.title; objectName: "transferMessage"; text: dataTransfer.message; color: dataTransfer.ok ? theme.winOkText : theme.winBadText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
+      Text { visible: dataTransfer.message !== "" && !dataTransfer.plan.title; objectName: "transferMessage"; text: dataTransfer.message; color: dataTransfer.ok ? theme.winOkText : theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true }
       Item { visible: dataTransfer.message === "" || !!dataTransfer.plan.title; Layout.fillWidth: true }
       WindowButton { visible: dataTransfer.ok && dataTransfer.savedFolder !== ""; text: "Відкрити папку"; onClicked: dataTransfer.openFolder() }
      }
@@ -70,33 +70,33 @@ Item {
      id: loadBox
      anchors.fill: parent; anchors.margins: 10
      spacing: 8
-     Text { text: "Перенести з файлу"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold }
-     Text { visible: !dataTransfer.plan.title && !dataTransfer.locked; text: "Виберіть файл, збережений на іншому комп’ютері."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { text: "Перенести з файлу"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+     Text { visible: !dataTransfer.plan.title && !dataTransfer.locked; text: "Виберіть файл, збережений на іншому комп’ютері."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      WindowButton { objectName: "transferRestore"; visible: !dataTransfer.plan.title && !dataTransfer.locked; text: "Вибрати файл"; primary: true; Layout.alignment: Qt.AlignLeft; onClicked: openDialog.open() }
 
      // An older copy made with its own password.
-     Text { visible: dataTransfer.locked; text: "Цей файл захищено паролем. Введіть його."; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: dataTransfer.locked; text: "Цей файл захищено паролем. Введіть його."; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       visible: dataTransfer.locked
       Layout.fillWidth: true
-      TextField { id: oldPassword; echoMode: TextInput.Password; placeholderText: "Пароль"; Layout.fillWidth: true; Layout.preferredHeight: 28; font.family: theme.font; font.pixelSize: 12; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openOld.clicked() }
-      WindowButton { id: openOld; text: "Відкрити"; primary: true; Layout.preferredHeight: 28; onClicked: { dataTransfer.unlock(oldPassword.text); oldPassword.text = "" } }
+      TextField { id: oldPassword; echoMode: TextInput.Password; placeholderText: "Пароль"; Layout.fillWidth: true; Layout.preferredHeight: 34; font.family: theme.font; font.pixelSize: 14; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openOld.clicked() }
+      WindowButton { id: openOld; text: "Відкрити"; primary: true; Layout.preferredHeight: 34; onClicked: { dataTransfer.unlock(oldPassword.text); oldPassword.text = "" } }
       WindowButton { text: "Скасувати"; onClicked: dataTransfer.cancel() }
      }
 
      // What the file holds, before anything changes.
-     Text { visible: !!dataTransfer.plan.title; text: "У файлі: " + (dataTransfer.plan.text || "") + "."; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     Text { visible: !!dataTransfer.plan.title; text: dataTransfer.plan.title || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: !!dataTransfer.plan.title; text: "У файлі: " + (dataTransfer.plan.text || "") + "."; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: !!dataTransfer.plan.title; text: dataTransfer.plan.title || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      // Another account's file: its password brings the devices and groups too.
-     Text { visible: dataTransfer.plan.lock === "closed"; text: "Пристрої й групи з цього файлу відкриваються паролем акаунта " + (dataTransfer.plan.email || "") + ". Без пароля перенесуться лише налаштування."; color: theme.winText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: dataTransfer.plan.lock === "closed"; text: "Пристрої й групи з цього файлу відкриваються паролем акаунта " + (dataTransfer.plan.email || "") + ". Без пароля перенесуться лише налаштування."; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       visible: dataTransfer.plan.lock === "closed"
       Layout.fillWidth: true
-      TextField { id: lockPassword; objectName: "transferPassword"; echoMode: TextInput.Password; placeholderText: "Пароль того акаунта"; Layout.fillWidth: true; Layout.preferredHeight: 28; font.family: theme.font; font.pixelSize: 12; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openLock.clicked() }
-      WindowButton { id: openLock; text: "Відкрити"; primary: true; Layout.preferredHeight: 28; onClicked: { dataTransfer.unlock(lockPassword.text); lockPassword.text = "" } }
+      TextField { id: lockPassword; objectName: "transferPassword"; echoMode: TextInput.Password; placeholderText: "Пароль того акаунта"; Layout.fillWidth: true; Layout.preferredHeight: 34; font.family: theme.font; font.pixelSize: 14; color: theme.winText; placeholderTextColor: theme.winMuted; selectionColor: theme.winAccentFill; leftPadding: 10; rightPadding: 10; topPadding: 0; bottomPadding: 0; background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: parent.activeFocus ? theme.winAccentFill : theme.winBorderStrong } inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText; onAccepted: openLock.clicked() }
+      WindowButton { id: openLock; text: "Відкрити"; primary: true; Layout.preferredHeight: 34; onClicked: { dataTransfer.unlock(lockPassword.text); lockPassword.text = "" } }
      }
-     Text { visible: !!dataTransfer.plan.title; text: "Поточні дані буде замінено, і станція перезапуститься."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     Text { visible: dataTransfer.message !== "" && (!!dataTransfer.plan.title || dataTransfer.locked); text: dataTransfer.message; color: dataTransfer.ok ? theme.winOkText : theme.winBadText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: !!dataTransfer.plan.title; text: "Поточні дані буде замінено, і станція перезапуститься."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     Text { visible: dataTransfer.message !== "" && (!!dataTransfer.plan.title || dataTransfer.locked); text: dataTransfer.message; color: dataTransfer.ok ? theme.winOkText : theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      RowLayout {
       visible: !!dataTransfer.plan.title
       Layout.fillWidth: true
@@ -113,7 +113,7 @@ Item {
     spacing: 10
     Text {
      text: dataTransfer.undoAvailable ? "Щось пішло не так після перенесення?" : (dataTransfer.lastAuto.when ? "Станція сама робить копію щодня. Остання: " + dataTransfer.lastAuto.when + "." : "Станція сама робить копію щодня.")
-     color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
     WindowButton { visible: dataTransfer.undoAvailable; objectName: "transferUndo"; text: "Повернути як було"; onClicked: dataTransfer.chooseUndo() }
     WindowButton { visible: !dataTransfer.undoAvailable && !!dataTransfer.lastAuto.when; objectName: "transferAuto"; text: "Повернути цю копію"; onClicked: dataTransfer.chooseLastAuto() }

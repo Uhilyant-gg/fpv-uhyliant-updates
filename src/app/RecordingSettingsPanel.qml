@@ -22,7 +22,7 @@ Item {
   property string label
   property var values: []   // [{value, text}]
   spacing: 4
-  Text { text: choice.label; color: theme.winText2; font.family: theme.font; font.pixelSize: 11; Layout.preferredWidth: 60 }
+  Text { text: choice.label; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.preferredWidth: 60 }
   Repeater {
    model: choice.values
    delegate: Button {
@@ -31,8 +31,8 @@ Item {
     readonly property bool on: root.opts[choice.key] === modelData.value
     text: modelData.text
     enabled: !dvrRuntime.recording
-    font.family: theme.font; font.pixelSize: 12
-    implicitHeight: 28
+    font.family: theme.font; font.pixelSize: 14
+    implicitHeight: 34
     onClicked: dvrRuntime.setOption(choice.key, modelData.value)
     HoverHint { text: modelData.hint || "" }
     background: Rectangle { radius: 14; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winAccentBg : (parent.hovered ? theme.winBg : "transparent"); border.width: 1; border.color: parent.on ? theme.winAccentBorder : theme.winBorderStrong }
@@ -48,7 +48,7 @@ Item {
   WindowHeader { icon: "movie"; title: "Запис відео"; closable: false }
   Text {
    text: "Запис вмикає кнопка «● REC» на польотному екрані або клавіша F9. Записи — у «Польотні логи» → «Відео». Поки йде запис, налаштування змінити не можна."
-   color: theme.winText2; font.family: theme.font; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 
   // Where the videos are kept: the same row as the flight log's folder.
@@ -63,12 +63,12 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
     anchors.margins: 10
     spacing: 8
-    Icon { name: "folder"; size: 15; color: theme.winText2 }
-    Text { text: "Папка відео"; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+    Icon { name: "folder"; size: 18; color: theme.winText2 }
+    Text { text: "Папка відео"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
     Text {
      objectName: "recordingFolderText"
      text: dvrRuntime.folder + (dvrRuntime.folderIsDefault ? "  (типова)" : "")
-     color: theme.winText; font.family: theme.font; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true
+     color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideMiddle; Layout.fillWidth: true
     }
     WindowButton { objectName: "chooseRecordingFolder"; text: "Змінити…"; enabled: !dvrRuntime.recording; onClicked: folderDialog.open()
      hint: "Куди зберігаються відео польотів. Запис: кнопка «● REC» на екрані польоту або клавіша F9." }
@@ -109,8 +109,8 @@ Item {
        objectName: "dvrOption-" + modelData.key
        text: (on ? "✓ " : "") + modelData.text
        enabled: !dvrRuntime.recording
-       implicitHeight: 28
-       font.family: theme.font; font.pixelSize: 12
+       implicitHeight: 34
+       font.family: theme.font; font.pixelSize: 14
        onClicked: dvrRuntime.setOption(modelData.key, on ? "0" : "1")
        HoverHint { text: modelData.hint }
        background: Rectangle { radius: 14; opacity: parent.enabled ? 1 : 0.5; color: parent.on ? theme.winOkBg : "transparent"; border.width: 1; border.color: parent.on ? theme.winOkText : theme.winBorderStrong }
@@ -132,7 +132,7 @@ Item {
    visible: dvrRuntime.recording || dvrRuntime.status !== ""
    text: dvrRuntime.recording ? "● Іде запис: " + dvrRuntime.elapsedText : dvrRuntime.status
    color: dvrRuntime.recording || dvrRuntime.statusLevel === "error" ? theme.winBadText : theme.winOkText
-   font.family: theme.font; font.pixelSize: 12; font.weight: dvrRuntime.recording ? Font.DemiBold : Font.Normal
+   font.family: theme.font; font.pixelSize: 14; font.weight: dvrRuntime.recording ? Font.DemiBold : Font.Normal
    wrapMode: Text.WordWrap
    Layout.fillWidth: true
   }

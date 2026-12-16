@@ -60,8 +60,8 @@ QtObject {
  readonly property color winBg: dark ? "#1b2027" : "#ffffff"           // --surface-2: the window
  readonly property color winTile: dark ? "#252b34" : "#eef1f5"         // --bg-neutral: tiles, unfolded details
  readonly property color winText: dark ? "#e8ecf1" : "#111a24"         // --text-primary
- readonly property color winText2: dark ? "#9aa4b2" : "#4b5a6a"        // --text-secondary
- readonly property color winMuted: dark ? "#6b7482" : "#7a8796"        // --text-muted
+ readonly property color winText2: dark ? "#b3bdca" : "#3e4b5a"        // --text-secondary
+ readonly property color winMuted: dark ? "#88919f" : "#687482"        // --text-muted
  readonly property color winBorder: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(0, 0, 0, 0.10)
  readonly property color winBorderStrong: dark ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(0, 0, 0, 0.22)
  readonly property color winOkBg: dark ? Qt.rgba(46 / 255, 180 / 255, 110 / 255, 0.16) : "#e3f4ea"

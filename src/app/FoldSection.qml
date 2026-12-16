@@ -4,7 +4,7 @@ import QtQuick.Layouts
 // A folded part of a window (approved design 2026-12-15): «› Для діагностики»; a click unfolds what is inside.
 // `heading`: the bold section title of the unfolded window («⌄ Шлях сигналу»), otherwise the small grey link.
 // `foldable: false` keeps the content always shown (a plain section title).
-ColumnLayout {
+Rectangle {
     id: fold
     property string title: ""
     property bool open: false
@@ -12,12 +12,23 @@ ColumnLayout {
     property bool foldable: true
     property bool showTitle: true
     property string headerName: ""
+    // A card around the section (owner 2026-12-16: nothing lies loose in a window).
+    property bool framed: false
     property int bodySpacing: 8      // 0 for a list of ListRows (their own lines part them)
     readonly property string text: (open || !foldable ? "▾ " : "▸ ") + title
     default property alias content: body.data
     Theme { id: theme }
-    spacing: 8
     Layout.fillWidth: true
+    implicitHeight: column.implicitHeight + (framed ? 16 : 0)
+    radius: 10
+    color: "transparent"
+    border.width: framed ? 1 : 0
+    border.color: theme.winBorder
+    ColumnLayout {
+    id: column
+    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+    anchors.leftMargin: fold.framed ? 10 : 0; anchors.rightMargin: fold.framed ? 10 : 0; anchors.topMargin: fold.framed ? 8 : 0
+    spacing: 8
     Item {
         objectName: fold.headerName
         readonly property string text: fold.text
@@ -38,7 +49,7 @@ ColumnLayout {
             Text {
                 text: fold.title
                 color: fold.heading ? theme.winText : theme.winText2
-                font.family: theme.font; font.pixelSize: 12; font.weight: fold.heading ? Font.DemiBold : Font.Normal
+                font.family: theme.font; font.pixelSize: 14; font.weight: fold.heading ? Font.DemiBold : Font.Normal
             }
         }
         HoverHandler { cursorShape: fold.foldable ? Qt.PointingHandCursor : Qt.ArrowCursor }
@@ -49,5 +60,6 @@ ColumnLayout {
         visible: (fold.open || !fold.foldable) && children.length > 0
         Layout.fillWidth: true
         spacing: fold.bodySpacing
+    }
     }
 }

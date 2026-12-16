@@ -152,6 +152,7 @@ class LinkDoctor(QObject):
         self._decode_probe = decode_probe  # this PC's own share, timed once by the station
         self._split = None
         self._advice: list[str] = []
+        self._camera_advice: list[str] = []
         self._fc_link = fc_link  # the flight controller's data through the camera: proves the path is up
         self._starlink = starlink
         self._camera = camera  # the camera's own health (temperature, load, video service)
@@ -225,6 +226,11 @@ class LinkDoctor(QObject):
         return list(self._advice)
 
     @Property("QVariantList", notify=changed)
+    def cameraAdvice(self):
+        """Tips about the camera itself, for «Обладнання»."""
+        return list(self._camera_advice)
+
+    @Property("QVariantList", notify=changed)
     def outages(self):
         """This flight's outages, newest last: {time, seconds, side, cause}."""
         return list(self._outages)
@@ -280,7 +286,7 @@ class LinkDoctor(QObject):
         self._internet_at = None
         self._probe_at = None
         self._stream = None
-        self._split, self._advice = None, []
+        self._split, self._advice, self._camera_advice = None, [], []
         self._verdict = diagnose("", False)
         if active:
             self._timer.start()
@@ -386,6 +392,7 @@ class LinkDoctor(QObject):
         self._split = (
             None if lost else link_advice.delay_split(latency, stream.get("smoothingMs", 0), measured or 0, decode or 0)
         )
+        self._camera_advice = link_advice.camera_advice(self._verdict["code"], stream, self._outages)
         self._advice = link_advice.advice(
             self._verdict["code"],
             stream,

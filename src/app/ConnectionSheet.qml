@@ -5,13 +5,12 @@ SideSheet {
     id: connectionPopup
     objectName: "connectionPopup"
     designed: true
-    sheetWidth: 360
+    sheetWidth: 440
     fitHeight: connectionContent.item ? connectionContent.item.fitHeight + 26 : 0
     onAboutToShow: connectionContent.active = true
     onClosed: connectionContent.active = false
     contentItem: Loader {
         id: connectionContent
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             ConnectionPanel {

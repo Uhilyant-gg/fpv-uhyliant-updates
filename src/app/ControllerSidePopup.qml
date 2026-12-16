@@ -5,14 +5,13 @@ SideSheet {
     id: controllerSidePopup
     objectName: "controllerSidePopup"
     designed: true
-    sheetWidth: 360
+    sheetWidth: 440
     fitHeight: controllerSideContent.item ? controllerSideContent.item.fitHeight + 26 : 0
     onAboutToShow: controllerSideContent.active = true
     onClosed: controllerSideContent.active = false
     contentItem: Loader {
         id: controllerSideContent
         objectName: "controllerSideContent"
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             ControllerPanel {

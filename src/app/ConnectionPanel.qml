@@ -255,20 +255,20 @@ Item {
     textName: "connectionVerdictLine"
     Repeater {
      model: root.advice.slice(0, 1).filter(function() { return !check.setup })
-     Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
     Text {
      objectName: "connectionAdminNotice"
      visible: root.fixKnown && linkAutoFix.notice !== ""
      text: root.fixKnown ? linkAutoFix.notice : ""
-     color: theme.winWarnText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     // Another area's problem (#657): one small link, never the verdict or its colour.
     Text {
      objectName: "connectionOtherArea"
      visible: !!check.otherArea.text
      text: (check.otherArea.text || "") + " → Обладнання ›"
-     color: theme.winAccentText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
+     color: theme.winAccentText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
      TapHandler { onTapped: root.openHardware() }
      HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
@@ -292,7 +292,7 @@ Item {
       + (typeof armBlock !== "undefined" && armBlock !== null && armBlock.reason !== "" ? " Доти ARM заборонено." : "")
     Repeater {
      model: root.preflightLink
-     Text { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     Text { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
    }
    // The video path: Авто or one way by hand; a dimmed chip says on hover why it cannot be used now.
@@ -348,6 +348,7 @@ Item {
    // The signal path: one row per link, a click unfolds its numbers and the buttons that need the pilot.
    FoldSection {
     objectName: "connectionChain"
+    framed: true
     title: "Шлях сигналу"
     heading: true
     foldable: false
@@ -366,7 +367,7 @@ Item {
       leadLevel: modelData.level === "unknown" ? "off" : modelData.level
       name: root.segmentName(modelData.key)
       value: root.boxWord(modelData)
-      topLine: index > 0 || root.expanded
+      topLine: index > 0
       expanded: open
       selfToggle: false
       showChevron: open
@@ -409,6 +410,7 @@ Item {
    // This flight's events.
    FoldSection {
     objectName: "connectionOutages"
+    framed: true
     visible: root.events.length > 0 && !check.setup
     title: "Події за політ"
     heading: true
@@ -420,6 +422,7 @@ Item {
    FoldSection {
     id: diag
     objectName: "connectionCharts"
+    framed: true
     title: "Для діагностики"
     headerName: "connectionMoreCharts"
     heading: root.expanded

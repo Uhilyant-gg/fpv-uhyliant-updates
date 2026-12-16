@@ -78,8 +78,8 @@ Rectangle {
   RowLayout {
    Layout.fillWidth: true
    spacing: 6
-   Icon { name: "settings"; size: 15; color: theme.winText2 }
-   Text { text: "Керування антеною"; color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
+   Icon { name: "settings"; size: 18; color: theme.winText2 }
+   Text { text: "Керування антеною"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true }
   }
   KeyValueGrid {
    rows: [{k: "Команди йдуть на", v: root.ctl ? root.ctl.targetText : "", obj: "starlinkTargetCaption"},
@@ -136,7 +136,7 @@ Rectangle {
      Text {
       visible: row.modelData.kind === "choice"
       text: root.label(row.modelData) + ":"
-      color: theme.winText2; font.family: theme.font; font.pixelSize: 11
+      color: theme.winText2; font.family: theme.font; font.pixelSize: 13
       height: 22; verticalAlignment: Text.AlignVCenter
      }
      Repeater {
@@ -159,25 +159,33 @@ Rectangle {
    RowLayout {
     id: noteRow
     required property var modelData
-    readonly property string note: modelData.busy ? (modelData.key === "speed" ? "Іде тест… (≈30 с)" : "Надсилаю…") : (modelData.result || modelData.reason || "")
+    readonly property string note: modelData.busy ? (modelData.key === "speed" ? "Іде тест… (≈30 с)" : "Надсилаю…") : (modelData.result || (modelData.locked === true ? "" : modelData.reason) || "")
     visible: note !== ""
     Layout.fillWidth: true
     spacing: 4
-    Text { text: root.label(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+    Text { text: root.label(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
     Text {
      objectName: "starlinkActionNote-" + noteRow.modelData.key
      text: noteRow.note
      color: noteRow.modelData.busy ? theme.winText2 : (noteRow.modelData.result ? (noteRow.modelData.ok ? theme.winOkText : theme.winBadText) : theme.winText2)
-     font.family: theme.font; font.pixelSize: 11
+     font.family: theme.font; font.pixelSize: 13
      wrapMode: Text.Wrap; Layout.fillWidth: true
     }
    }
+  }
+  // Settings the dish keeps behind a Starlink account stay in sight with their values, greyed (owner 2026-12-16).
+  Text {
+   objectName: "starlinkControlsLocked"
+   visible: root.mode === "main" && !!root.ctl && root.ctl.actions.some(function (a) { return a.locked === true })
+   text: "Неактивні налаштування: щоб змінити, потрібен доступ до акаунта Starlink."
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 13
+   wrapMode: Text.Wrap; Layout.fillWidth: true
   }
   Text {
    objectName: "starlinkControlsAir"
    text: "У повітрі команди — лише після підтвердження"
    color: root.mayBeArmed ? theme.winWarnText : theme.winText2
-   font.family: theme.font; font.pixelSize: 11
+   font.family: theme.font; font.pixelSize: 13
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }
@@ -200,7 +208,7 @@ Rectangle {
   background: Rectangle { color: theme.glass; border.color: confirm.q.risky ? theme.bad : theme.accent; radius: 12 }
   header: Text {
    text: confirm.title
-   color: theme.text; font.pixelSize: 17; font.bold: true
+   color: theme.text; font.pixelSize: 20; font.bold: true
    wrapMode: Text.Wrap
    leftPadding: 20; rightPadding: 20; topPadding: 20
   }
@@ -210,12 +218,12 @@ Rectangle {
     objectName: "starlinkConfirmArmed"
     visible: root.mayBeArmed && confirm.q.risky === true
     text: root.armedKnown ? "ДРОН У ПОВІТРІ!" : "Дрон може бути в повітрі!"
-    color: theme.bad; font.pixelSize: 20; font.bold: true
+    color: theme.bad; font.pixelSize: 22; font.bold: true
    }
    Text {
     objectName: "starlinkConfirmText"
     text: confirm.q.text || ""
-    color: theme.text; font.pixelSize: 15; wrapMode: Text.Wrap; Layout.fillWidth: true
+    color: theme.text; font.pixelSize: 18; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    RowLayout {
     Layout.fillWidth: true

@@ -21,7 +21,7 @@
 <div class="hd"><i class="ti ti-satellite"></i><b>Starlink</b><span class="u">антена на дроні · Mini</span><i class="ti ti-x"></i></div>
 <div class="v"><div class="t">Антена на зв'язку · летіти можна</div><div class="s">Небо чисте · кут до носа 35° · самоперевірка пройдена</div></div>
 <div class="m"><div><small>Якість</small><span>100</span><em>%</em></div><div><small>Затримка антени</small><span>26</span><em>мс</em></div><div><small>Втрати</small><span>0,1</span><em>%</em></div><div><small>Обриви</small><span>0</span><em>за політ</em></div><div><small>Вниз</small><span>48</span><em>Мбіт/с</em></div><div><small>Вгору</small><span>9</span><em>Мбіт/с</em></div><div><small>Температура</small><span>38</span><em>°C</em></div><div><small>Живлення</small><span>32</span><em>Вт</em></div></div>
-<div class="grid2"><div class="ch" data-c="sq"></div><div class="ch" data-c="lat"></div><div class="ch" data-c="bw"></div><div class="ch" data-c="pw"></div></div>
+<div class="grid2"><div class="ch" data-c="sq"></div><div class="ch" data-c="lat"></div><div class="ch" data-c="bw"></div><div class="ch" data-c="up"></div></div>
 <div class="grid2">
 <div class="card"><div class="ct"><i class="ti ti-radar"></i>Мапа неба<span class="st">небо чисте</span></div>
 <div style="display:flex;gap:10px;align-items:center"><svg width="120" height="120" viewBox="0 0 120 120"><circle cx="60" cy="60" r="55" fill="var(--bg-neutral)" stroke="var(--border-strong)"/><circle cx="60" cy="60" r="36" fill="none" stroke="var(--border)"/><circle cx="60" cy="60" r="18" fill="none" stroke="var(--border)"/><path d="M60 60 L60 10 A50 50 0 1 1 20 30 Z" fill="var(--fill-success)" opacity=".4"/><circle cx="88" cy="92" r="3" fill="var(--fill-warning)"/><circle cx="94" cy="86" r="3" fill="var(--fill-danger)"/><line x1="60" y1="60" x2="95" y2="25" stroke="var(--fill-warning)" stroke-dasharray="3 3"/><circle cx="60" cy="60" r="4" fill="var(--fill-accent)"/><text x="54" y="9" font-size="9" fill="var(--text-muted)">ніс</text><text x="2" y="63" font-size="9" fill="var(--text-muted)">ліво</text><text x="100" y="63" font-size="9" fill="var(--text-muted)">право</text></svg>
@@ -45,6 +45,6 @@
 drawCharts({sq:{t:'Якість',u:'%',d:wave(30,98,2,3).map(function(v){return Math.min(100,v)}),th:80,lo:0,hi:100,inv:1},
 lat:{t:'Затримка антени',u:'мс',d:wave(30,26,4,1),th:60,lo:0},
 bw:{t:'Швидкість вниз',u:'Мбіт/с',d:wave(30,48,8,4),th:5,lo:0,inv:1},
-pw:{t:'Живлення',u:'Вт',d:wave(30,32,3,2),th:45,lo:0}});
+up:{t:'Швидкість вгору',u:'Мбіт/с',d:wave(30,4,1,2),th:1,lo:0,dec:1,inv:1}});
 </script>
 </body></html>

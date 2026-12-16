@@ -12,10 +12,11 @@ Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
- signal openController()  // the flight controller's row and «Пульт»: the sticks, the switches, the flight mode
+ signal openController()  // the «Пульт» row: the sticks, the switches, the flight mode
  signal openStarlink()
  signal openConnection()
  signal openRecording()  // «ПК» opens the recording settings
+ signal openBroadcast()  // «Трансляція»: its settings window
  signal openPresets()  // «Пресет» opens the video presets
  signal openCameraSettings()  // «⚙ Камера»: the camera's own window on the home screen
  property bool cameraSettingsWired: false  // the sheet says whether it can open the camera's ⚙; the button hides otherwise
@@ -24,10 +25,11 @@ Item {
  property var telemetry: ({})
  // The rows unfolded and «Для діагностики» (the unfolded mockup has the camera and the broadcast open together).
  property bool cameraOpen: false
+ property bool fcOpen: false
  property bool broadcastOpen: false
  property alias diagOpen: diag.open
  // The unfolded look (2-windows-expanded.html): the rows show their ⌄/› and the diagnostics a heading.
- readonly property bool expanded: diagOpen || cameraOpen || broadcastOpen
+ readonly property bool expanded: diagOpen || cameraOpen || fcOpen || broadcastOpen
  // The same verdicts as the flight bar's «Обладнання» (owner, 2026-12-05: the bar said «усе працює» over a red line).
  HardwareCheck { id: check; video: root.video; telemetry: root.telemetry }
  function levelOf(l) { return l && l.level ? l.level : "off" }
@@ -57,6 +59,13 @@ Item {
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
  readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
+ // «Перезавантажити камеру» (owner 2026-12-16: in the air too). In the air = as «Вийти» and Starlink ask it: armed,
+ // or the flight controller was seen and its data are gone.
+ readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
+ readonly property bool cameraRebooting: guardKnown && cameraGuard.rebooting === true
+ readonly property bool mayBeInAir: fcLive ? telemetry.armed !== false : fcSeen
+ // The station steers the drone through the camera: a reboot takes the control away as well.
+ readonly property bool steering: agentKnown && cameraAgent.enabled === true
  // The sheet is as tall as its content (the sheet adds its own margins).
  readonly property real fitHeight: header.height + 8 + content.implicitHeight
 
@@ -181,6 +190,15 @@ Item {
   var text = parts.filter(function(p) { return p !== "" }).join(" · ")
   return text !== "" ? text : "дані надходять"
  }
+ // What «Польотник» unfolds to: the flight controller itself (the radio has its own row, owner 2026-12-16).
+ readonly property var fcRows: [
+  {k: "Дані", v: fcLive ? "надходять" : (fcSeen ? "застаріли" : "немає"), obj: "hardwareFcData", level: fcLive ? "" : "warn"},
+  {k: "Протокол", v: fcLive && telemetry.provider && telemetry.provider !== "setup" ? telemetry.provider : "—", obj: "hardwareFcProtocol"},
+  {k: "Режим", v: fcLive ? (telemetry.flightMode || "—") : "—", obj: "hardwareFcMode"},
+  {k: "ARM", v: !fcLive || telemetry.armed === undefined || telemetry.armed === null ? "—" : (telemetry.armed === true ? "увімкнено" : "вимкнено"), obj: "hardwareFcArm"},
+  {k: "Порт", v: typeof fcLink !== "undefined" && fcLink !== null && fcLink.text ? fcLink.text : "—", obj: "hardwareFcPort"},
+  {k: "Батарея", v: fcLive ? powerValue() : "—", obj: "hardwareFcPower"},
+  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}]
  readonly property real skyOpen: {
   var st = dishD.side === "ground" ? ((typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.ground || {}) : {}).status || ({})) : (dishD.side === "drone" ? starlinkDish.status || ({}) : ({}))
   return st.obstructedPct !== undefined && st.obstructedPct !== null ? 100 - Number(st.obstructedPct) : -1
@@ -193,6 +211,14 @@ Item {
   if (!parts.length) parts.push(dishD.side === "drone" ? "на дроні" : "біля ПК")
   return parts.join(" · ")
  }
+ // The radio on this PC, in a word: its own row in the list (owner 2026-12-16: «зник пункт пульт»).
+ readonly property string radioValue: {
+  if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
+  if (controllerRuntime.absent === true) return "не підключено"
+  if (controllerRuntime.health !== "ready") return controllerRuntime.summary || "немає даних"
+  var n = typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.channels ? controllerActions.channels.length : 0
+  return n > 0 ? "готовий · " + n + " каналів" : "готовий"
+ }
  readonly property bool bcActive: bcKnown && broadcastRuntime.active === true
  readonly property bool bcLive: bcKnown && broadcastRuntime.streaming === true
  readonly property string bcLevel: bcLive ? "ok" : (bcActive ? "warn" : "off")
@@ -204,7 +230,7 @@ Item {
  }
  readonly property var bcOptions: bcKnown ? (broadcastRuntime.options || ({})) : ({})
  readonly property var bcRows: [
-  {k: "Куди", v: bcKnown && broadcastRuntime.destinationSet ? [broadcastRuntime.protocol ? String(broadcastRuntime.protocol).toUpperCase() : "", broadcastRuntime.destinationMasked].filter(function(p) { return p }).join(" · ") : "адресу не задано", obj: "hardwareBroadcastWhere"},
+  {k: "Куди", v: bcKnown && broadcastRuntime.destinationSet ? [broadcastRuntime.protocol ? String(broadcastRuntime.protocol).toUpperCase() : "", broadcastRuntime.destinationMasked].filter(function(p) { return p }).join(" · ") : "адресу не задано", obj: "hardwareBroadcastWhere", action: bcKnown && !broadcastRuntime.destinationSet},
   {k: "Якість", v: bcKnown ? (bcOptions.size === "screen" ? "як екран" : (bcOptions.size || "720") + "p") + " · " + broadcastRuntime.bitrateText : "—", obj: "hardwareBroadcastQuality"},
   {k: "Затримка для глядачів", v: "—", obj: "hardwareBroadcastDelay", tip: "Станція не бачить, що відбувається в сервері трансляції."},
   {k: "Пропущено кадрів", v: "—", obj: "hardwareBroadcastSkipped"}]
@@ -279,6 +305,8 @@ Item {
   var feat = featuresKnown ? (cameraFeatures.features || {}) : {}
   if (featuresKnown && !(feat.usb || {}).enabled && !!(feat.usb || {}).device) out.push({k: "USB-відео", v: cameraFeatures.usbText, obj: "hardwareUsbVideo", level: "warn"})
   if (featuresKnown) out.push({k: "Стан камери", v: cameraFeatures.healthText || "—", obj: "hardwareCameraHealth", level: check.cameraHealth.level === "warn" || check.cameraHealth.level === "bad" ? check.cameraHealth.level : ""})
+  var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
+  for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})
   if (preparedText !== "") out.push({k: "Підготовка камери", v: preparedText, obj: "hardwareCameraPrepare", level: check.prepare.level === "warn" ? "warn" : ""})
   var streams = otherStreams()
   for (var i = 0; i < streams.length; i++) {
@@ -375,19 +403,21 @@ Item {
     low: 3.3
    }
    // One row per part: a click unfolds its numbers or opens its window.
-   ColumnLayout {
+   FoldSection {
     objectName: "hardwareRows"
-    Layout.fillWidth: true
-    spacing: 0
+    framed: true
+    foldable: false
+    showTitle: false
+    bodySpacing: 0
     ListRow {
      id: cameraRow
      objectName: "hardwareCamera"
      readonly property string level: root.worst(check.cameraLines)
      icon: "cpu"
      name: "Камера"
-     value: root.cameraValue
+     value: root.cameraRebooting ? "перезавантажується…" : root.cameraValue
      dots: [level]
-     topLine: root.expanded
+     topLine: false
      expanded: root.cameraOpen
      selfToggle: false
      showChevron: root.expanded
@@ -399,6 +429,15 @@ Item {
       spacing: 6
       WindowButton { objectName: "hardwareCameraPresets"; text: "Пресет"; hint: "Відкрити пресети відео камери."; onClicked: root.openPresets() }
       WindowButton { objectName: "hardwareCameraSettings"; visible: root.cameraSettingsWired; text: "⚙ Камера"; hint: "Налаштування, обслуговування і підготовка цієї камери."; onClicked: root.openCameraSettings() }
+      WindowButton {
+       objectName: "hardwareCameraReboot"
+       visible: root.guardKnown && !check.setup
+       enabled: !root.cameraRebooting
+       danger: true
+       text: "Перезавантажити камеру"
+       hint: "Станція спитає ще раз і скаже, що зникне на цей час."
+       onClicked: rebootDialog.open()
+      }
      }
     }
     Repeater {
@@ -421,10 +460,24 @@ Item {
      name: "Польотник"
      value: root.fcWord
      dots: [root.worst([check.fcLinkState, check.fc, check.power, check.gps])]
+     topLine: true
+     expanded: root.fcOpen
+     selfToggle: false
+     showChevron: root.expanded
+     onToggled: root.fcOpen = !root.fcOpen
+     hint: "Польотник дрона: його дані, режим, батарея, GPS."
+     KeyValueGrid { objectName: "hardwareFcNumbers"; rowName: "hardwareFcDetail"; rows: root.fcOpen ? root.fcRows : [] }
+    }
+    ListRow {
+     objectName: "hardwareRadioRow"
+     icon: "device-gamepad-2"
+     name: "Пульт"
+     value: root.radioValue
+     dots: [root.levelOf(check.radio)]
      opens: true
      topLine: true
      showChevron: root.expanded
-     hint: "Польотник дрона: його дані, батарея, GPS. Натисніть — режим польотника й перемикачі в «Пульт»."
+     hint: "Пульт на цьому ПК. Натисніть — стіки, перемикачі й керування дроном."
      onActivated: root.openController()
     }
     ListRow {
@@ -452,10 +505,11 @@ Item {
      showChevron: root.expanded
      onToggled: root.broadcastOpen = !root.broadcastOpen
      hint: "Пряма трансляція відео польоту. Скільки глядачів — станція не бачить."
-     KeyValueGrid { objectName: "hardwareBroadcastNumbers"; rowName: "hardwareBroadcastRow"; rows: root.broadcastOpen ? root.bcRows : [] }
+     KeyValueGrid { objectName: "hardwareBroadcastNumbers"; rowName: "hardwareBroadcastRow"; rows: root.broadcastOpen ? root.bcRows : []; onClicked: root.openBroadcast() }
      Flow {
       Layout.fillWidth: true
       spacing: 6
+      WindowButton { objectName: "hardwareBroadcastSettings"; text: "Налаштувати трансляцію ›"; onClicked: root.openBroadcast() }
       WindowButton { objectName: "hardwareBroadcastStop"; visible: root.bcActive; text: "Зупинити"; onClicked: broadcastRuntime.stop() }
      }
     }
@@ -476,6 +530,7 @@ Item {
    FoldSection {
     id: diag
     objectName: "hardwareDiag"
+    framed: true
     title: "Для діагностики"
     headerName: "hardwareDiagToggle"
     heading: root.expanded
@@ -493,6 +548,48 @@ Item {
      WindowButton { objectName: "hardwareControllerSetup"; text: "Налаштувати пульт"; hint: "Стіки, перемикачі й керування дроном через станцію."; onClicked: root.openController() }
      WindowButton { objectName: "hardwareOpenConnection"; text: "Зв’язок ›"; hint: "Відкрити вікно «Зв’язок»."; onClicked: root.openConnection() }
     }
+   }
+  }
+ }
+
+ Dialog {
+  id: rebootDialog
+  objectName: "hardwareRebootDialog"
+  parent: Overlay.overlay
+  anchors.centerIn: parent
+  modal: true
+  closePolicy: Popup.NoAutoClose // a question: only its buttons answer it
+  width: Math.min(440, parent ? parent.width - 24 : 440)
+  padding: 14
+  background: Rectangle { color: theme.winBg; border.color: root.mayBeInAir ? theme.winBadText : theme.winBorderStrong; border.width: root.mayBeInAir ? 2 : 1; radius: 14 }
+  contentItem: ColumnLayout {
+   spacing: 10
+   Text {
+    text: "Перезавантажити камеру?"
+    color: theme.winText; font.family: theme.font; font.pixelSize: 18; font.weight: Font.DemiBold
+    Layout.fillWidth: true; wrapMode: Text.WordWrap
+   }
+   Text {
+    objectName: "hardwareRebootText"
+    text: root.mayBeInAir
+     ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезавантажується."
+       + (root.steering ? " Керування з пульта через станцію теж зникне — польотник увімкне failsafe." : "")
+     : "Відео зникне приблизно на 60 с, поки камера перезавантажується."
+    color: root.mayBeInAir ? theme.winBadText : theme.winText2
+    font.family: theme.font; font.pixelSize: 15; font.weight: root.mayBeInAir ? Font.DemiBold : Font.Normal
+    Layout.fillWidth: true; wrapMode: Text.WordWrap
+   }
+   Flow {
+    Layout.fillWidth: true
+    layoutDirection: Qt.RightToLeft
+    spacing: 8
+    WindowButton {
+     objectName: "hardwareRebootYes"
+     danger: true
+     text: root.mayBeInAir ? "Перезавантажити в польоті" : "Перезавантажити"
+     onClicked: { rebootDialog.close(); cameraGuard.rebootConfirmed() }
+    }
+    WindowButton { objectName: "hardwareRebootCancel"; text: "Скасувати"; onClicked: rebootDialog.close() }
    }
   }
  }

@@ -23,6 +23,7 @@ Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap'
              {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
 Arm = make('Arm', {'reason': str, 'checklist': 'QVariantList'})
 stops = []
+reboots = []
 kept = []
 def put(name, obj):
     kept.append(obj); props[name] = obj; ctx.setContextProperty(name, obj)
@@ -35,6 +36,8 @@ put('broadcastRuntime', Bc(streaming=True, active=True, elapsedText='18:04', bit
                            destinationMasked='youtube.com/live2/…', protocol='rtmp', options={'size': '720'}))
 put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText=''))
 put('armBlock', Arm(reason='', checklist=[]))
+Guard = make('Guard', {'rebooting': bool}, {'rebootConfirmed': ((), None, lambda self: reboots.append(1))})
+put('cameraGuard', Guard(rebooting=False))
 props['extraWindows']._v.update(windows=[], sources=[]); props['extraWindows'].changed.emit()
 emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 80, 'cpuBusy': 96}, 'usb': {}}, healthText='чип 80 °C')
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
@@ -91,11 +94,54 @@ assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камер
 hw.setProperty('cameraSettingsWired', True); app.processEvents()
 assert find('hardwareCameraSettings').property('visible')
 find('hardwareCameraPresets').clicked.emit(); find('hardwareCameraSettings').clicked.emit()
-find('hardwareFcRow').activated.emit(); find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
-assert opened == ['openPresets', 'openCameraSettings', 'openController', 'openStarlink', 'openRecording'], opened
+find('hardwareStarlinkRow').activated.emit(); find('hardwarePc').activated.emit()
+assert opened == ['openPresets', 'openCameraSettings', 'openStarlink', 'openRecording'], opened
+# Each device row does its own thing (owner 2026-12-16: «Польотник» opened the radio's settings).
+def row_opens(name):
+    del opened[:]
+    row = find(name)
+    (row.activated if row.property('opens') else row.toggled).emit()
+    app.processEvents()
+    return list(opened)
+assert row_opens('hardwareFcRow') == [] and hw.property('fcOpen') is True, '«Польотник» unfolds, never the radio'
+assert find('hardwareFcProtocol') is not None and find('hardwareFcArm') is not None and find('hardwareFcData').property('text') == 'надходять'
+assert row_opens('hardwareRadioRow') == ['openController']
+assert row_opens('hardwareStarlinkRow') == ['openStarlink']
+assert row_opens('hardwarePc') == ['openRecording']
+hw.setProperty('fcOpen', False); app.processEvents()
+# «Перезавантажити камеру»: always asks; in the air the warning is stronger, never blocked (owner 2026-12-16).
+def inside(name):
+    found = hw.findChild(QObject, name) or [o for o in items(win.contentItem()) if o.objectName() == name][0]
+    keep.append(found)
+    return found
+hw.setProperty('cameraOpen', True); app.processEvents()
+for armed, button in ((False, 'Перезавантажити'), (True, 'Перезавантажити в польоті')):
+    hw.setProperty('telemetry', dict(tele, armed=armed)); app.processEvents()
+    find('hardwareCameraReboot').clicked.emit(); app.processEvents()
+    assert inside('hardwareRebootDialog').property('visible') and reboots == ([] if not armed else [])
+    assert inside('hardwareRebootYes').property('text') == button, inside('hardwareRebootYes').property('text')
+    said = inside('hardwareRebootText').property('text')
+    assert said.startswith('Дрон у повітрі') == armed and '~60 с' in said or not armed and 'на 60 с' in said, said
+    inside('hardwareRebootCancel').clicked.emit(); app.processEvents()
+    assert reboots == []
+assert find('hardwareCameraReboot').property('enabled'), 'never blocked in the air'
+find('hardwareCameraReboot').clicked.emit(); app.processEvents()
+inside('hardwareRebootYes').clicked.emit(); app.processEvents()
+assert reboots == [1]
+emit('cameraGuard', rebooting=True)
+assert find('hardwareCamera').property('value') == 'перезавантажується…' and not find('hardwareCameraReboot').property('enabled')
+emit('cameraGuard', rebooting=False)
+assert find('hardwareCamera').property('value') != 'перезавантажується…'
+hw.setProperty('telemetry', tele); app.processEvents()
 # The broadcast: its numbers, «Зупинити».
 assert find('hardwareBroadcast').property('value') == '18:04 · 2,5 Мбіт/с'
 find('hardwareBroadcast').toggled.emit(); app.processEvents()
+# The broadcast settings are one click from the unfolded row, and «Пульт» has its own row (owner 2026-12-16).
+_asked = []
+hw.openBroadcast.connect(lambda: _asked.append('broadcast'))
+hw.openController.connect(lambda: _asked.append('radio'))
+find('hardwareBroadcastSettings').clicked.emit(); find('hardwareRadioRow').activated.emit()
+assert _asked == ['broadcast', 'radio'], _asked
 assert find('hardwareBroadcastWhere').property('text') == 'RTMP · youtube.com/live2/…'
 assert find('hardwareBroadcastQuality').property('text') == '720p · 2,5 Мбіт/с'
 assert find('hardwareBroadcastDelay').property('text') == '—', 'viewers and their delay are not known to the station'

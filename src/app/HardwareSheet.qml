@@ -5,14 +5,13 @@ SideSheet {
     id: hardwarePopup
     objectName: "hardwarePopup"
     designed: true
-    sheetWidth: 360
+    sheetWidth: 440
     fitHeight: hardwareContent.item ? hardwareContent.item.fitHeight + 26 : 0
     onAboutToShow: hardwareContent.active = true
     onClosed: hardwareContent.active = false
     contentItem: Loader {
         id: hardwareContent
         objectName: "hardwareContent"
-        anchors.fill: parent
         active: false
         sourceComponent: Component {
             HardwarePanel {
@@ -24,6 +23,10 @@ SideSheet {
                 onOpenStarlink: starlinkPopup.open()
                 onOpenConnection: connectionPopup.open()
                 onOpenPresets: videoPresetsPopup.open()
+                onOpenBroadcast: {
+                    hardwarePopup.close();
+                    w.openStationSettings("broadcast");
+                }
                 onOpenRecording: {
                     hardwarePopup.close();
                     w.openStationSettings("recording");

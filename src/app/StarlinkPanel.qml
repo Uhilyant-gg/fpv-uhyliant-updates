@@ -52,13 +52,14 @@ Item {
  readonly property bool water: dishAlerts.some(function (a) { return a.indexOf("вода") >= 0 })
  readonly property bool lowQuality: qual.pct !== undefined && qual.pct < 70
  readonly property bool slow: dishAlerts.some(function (a) { return a.indexOf("швидкість знижена") >= 0 })
- readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality ? "attention" : "ready")))
+ readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready")))
  // «На зв’язку · антена гаряча, швидкість знижена»: the state, then why.
  readonly property string statusText: {
   if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
   var head = pathStep === 3 ? "На зв’язку" : (st.stateText ? st.stateText.charAt(0).toUpperCase() + st.stateText.slice(1) : "Стан невідомий")
   var why = dishAlerts.slice()
   if (st.currentlyObstructed) why.push("зараз перешкода в небі")
+  if (selfFailed) why.push("самоперевірка не пройшла")
   if (lowQuality && why.length === 0) why.push("якість зв’язку низька")
   return why.length > 0 ? head + " · " + why.join(", ") : head
  }
@@ -71,6 +72,7 @@ Item {
   if (heatAlerts.length > 0) return "Летіти можна. Дайте антені охолонути: тінь, обдув, менше навантаження."
   if (st.currentlyObstructed) return "Небо закрите: змініть напрям польоту або наберіть висоту."
   if (lowQuality) return "Зв’язок слабкий: тримайтеся ближче або піднімайтеся вище."
+  if (selfFailed) return "Летіти можна. Самоперевірка антени не пройшла: огляньте антену на землі."
   return "Усе гаразд, летіти можна."
  }
 
@@ -172,13 +174,10 @@ Item {
   {k: "Танення снігу", v: cfg.snowMelt || "—"},
   {k: "Година оновлення ПЗ", v: cfg.updateHour === undefined ? "—" : String(cfg.updateHour).padStart(2, "0") + ":00"}
  ]
- // What the dish tells of the way to the internet: only the ping to Starlink's own station; the hops are not in its status.
+ // What the dish tells of the way to the internet: only the ping to Starlink's own station. The hops and the public
+ // address are not in its status, so no rows for them (owner 2026-12-16).
  readonly property var routeRows: [
-  {k: "Пінг до станції Starlink", v: dishUp && st.latencyMs !== undefined ? "~" + st.latencyMs + " мс" : "—"},
-  {k: "Антена → супутник", v: "—"},
-  {k: "Супутник → станція Starlink", v: "—"},
-  {k: "→ інтернет", v: "—"},
-  {k: "Публічна адреса", v: "—"}
+  {k: "Пінг до станції Starlink", v: dishUp && st.latencyMs !== undefined ? "~" + st.latencyMs + " мс" : "—"}
  ]
  readonly property var clientList: starlinkDish.clients || []
  readonly property string nearPc: ground.read === true && !ground.same
@@ -231,10 +230,10 @@ Item {
   Theme { id: ct }
   Layout.fillWidth: true
   spacing: 6
-  Icon { name: title.icon; size: 15; color: ct.winText2 }
-  Text { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 12; font.weight: Font.DemiBold }
+  Icon { name: title.icon; size: 18; color: ct.winText2 }
+  Text { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 14; font.weight: Font.DemiBold }
   Item { Layout.fillWidth: true }
-  Text { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 11 }
+  Text { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 13 }
  }
  component Card: Rectangle {
   id: card
@@ -305,8 +304,10 @@ Item {
     Layout.fillWidth: true
     UnifiedChart { objectName: "starlinkChartQuality"; Layout.preferredWidth: 10; title: "Якість"; unit: "%"; values: root.qualityValues; lost: root.lostValues; threshold: 80; inverted: true; low: 0; high: 100; capacity: 180 }
     UnifiedChart { objectName: "starlinkChartLatency"; Layout.preferredWidth: 10; title: "Затримка антени"; unit: "мс"; values: root.hist.latency || []; lost: root.lostValues; threshold: 60; low: 0; capacity: 180 }
-    UnifiedChart { objectName: "starlinkChartDown"; Layout.preferredWidth: 10; title: "Швидкість вниз"; unit: "Мбіт/с"; values: root.hist.down || []; lost: root.lostValues; threshold: 5; inverted: true; low: 0; capacity: 180 }
-    UnifiedChart { objectName: "starlinkChartPower"; Layout.preferredWidth: 10; title: "Живлення"; unit: "Вт"; values: root.hist.power || []; lost: root.lostValues; threshold: 45; low: 0; capacity: 180 }
+    // No threshold on the download: it is what is being received, little by nature (the video goes up).
+    UnifiedChart { objectName: "starlinkChartDown"; Layout.preferredWidth: 10; title: "Швидкість вниз"; unit: "Мбіт/с"; values: root.hist.down || []; lost: root.lostValues; low: 0; decimals: 1; capacity: 180 }
+    // The drone's upload carries the video: under 1 Мбіт/с the picture is weak. The PC's own dish sends only control.
+    UnifiedChart { objectName: "starlinkChartUp"; Layout.preferredWidth: 10; title: "Швидкість вгору"; unit: "Мбіт/с"; values: root.hist.up || []; lost: root.lostValues; threshold: root.sideName === "антена на дроні" ? 1 : NaN; inverted: true; low: 0; decimals: 1; capacity: 180 }
    }
 
    GridLayout {
@@ -416,13 +417,13 @@ Item {
           anchors.centerIn: parent
           spacing: 6
           Text {
-           objectName: "starlinkMountMinus"; text: "−"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold
+           objectName: "starlinkMountMinus"; text: "−"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 359) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
           }
-          Text { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold }
+          Text { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
           Text {
-           objectName: "starlinkMountPlus"; text: "+"; color: theme.winText; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold
+           objectName: "starlinkMountPlus"; text: "+"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 1) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
           }
@@ -446,7 +447,7 @@ Item {
       visible: (skyCard.reset.state || "") !== ""
       text: skyCard.reset.text || ""
       color: skyCard.reset.state === "waiting" ? theme.winText : theme.winWarnText
-      font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true
+      font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true
      }
      Flow {
       Layout.fillWidth: true
@@ -457,7 +458,7 @@ Item {
         required property var modelData
         spacing: 3
         Rectangle { width: 8; height: 8; radius: 4; color: theme[modelData[0]]; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
+        Text { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
        }
       }
      }
@@ -481,30 +482,40 @@ Item {
      KeyValueGrid { objectName: "starlinkEnergy"; rows: root.energyRows }
     }
 
-    Card {
-     icon: "route"; title: "Маршрут інтернету"
-     KeyValueGrid { objectName: "starlinkRoute"; rows: root.routeRows }
+    // The route and under it what happened: beside the tall commands, so no empty room opens between them (owner
+    // 2026-12-16). Both cards are as tall as what they hold.
+    ColumnLayout {
+     Layout.fillWidth: true
+     Layout.preferredWidth: 10
+     Layout.alignment: Qt.AlignTop
+     spacing: 10
+     Card {
+      objectName: "starlinkRouteCard"
+      Layout.fillHeight: false
+      Layout.preferredWidth: -1
+      icon: "route"; title: "Маршрут інтернету"
+      KeyValueGrid { objectName: "starlinkRoute"; rows: root.routeRows }
+     }
+     // What the dishes reported during the flight.
+     Card {
+      objectName: "starlinkEvents"
+      Layout.fillHeight: false
+      Layout.preferredWidth: -1
+      icon: "list"; title: "Події"
+      EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
+      Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     }
     }
 
     // The dish's commands, each asked first (StarlinkControls).
     StarlinkControls { }
    }
 
-   // What the dishes reported during the flight.
-   FoldSection {
-    objectName: "starlinkEvents"
-    title: "Події"
-    foldable: false
-    showTitle: false
-    CardTitle { icon: "list"; title: "Події" }
-    EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
-    Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 11 }
-   }
-
    // Everything else the dish reports, the PC's own dish and the router's devices.
    FoldSection {
     id: diag
     objectName: "starlinkFacts"
+    framed: true
     headerName: "starlinkFactsToggle"
     title: "Для діагностики"
     heading: true

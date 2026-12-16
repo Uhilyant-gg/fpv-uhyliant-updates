@@ -91,7 +91,7 @@ assert find("starlinkTargetCaption").property("text") == "антена на др
 assert find("starlinkControlTarget").property("text") == "у повітрі · обережно", "armed: the card says so"
 assert visible("starlinkTarget-drone") and visible("starlinkTarget-ground"), "two dishes: the pilot picks"
 assert find("starlinkTarget-drone").property("checked") is True
-assert find("starlinkActionNote-deferral").property("text").startswith("Антена не дає це змінити"), "learnt by itself"
+assert visible("starlinkControlsLocked") and "акаунта Starlink" in find("starlinkControlsLocked").property("text"), "learnt by itself"
 assert not find("starlinkActionSwitch-deferral").property("enabled")
 reboot = find("starlinkActionButton-reboot")
 reboot.clicked.emit()

@@ -57,7 +57,7 @@ SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariant
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
 Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
-                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList'},
+                    'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'quality': 'QVariantMap', 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
 polled = []
 _dishes = []
@@ -128,7 +128,7 @@ props = dict(
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
     starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
-                     position={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
+                     position={}, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
     fcLink=FcLink(text='дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot', streaming=True, manual={}, bauds=[115200, 57600], ports=['/dev/ttyS2'], auditBusy=False, uartAuditText=''),
@@ -492,7 +492,8 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 # Owner (2026-12-05, «менше кнопок»): «Обладнання» is state only; the actions are in the camera's ⚙ on the home screen.
-for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
+# Except «Перезавантажити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
+for gone in ('cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
              'fcUartAudit', 'fcLinkManualToggle', 'fcLinkApply', 'hardwarePreflight'):
     assert hw.findChild(QObject, gone) is None, gone
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})
@@ -535,8 +536,9 @@ setup_btn = child(hw, 'hardwareControllerSetup')
 assert setup_btn.property('text') == 'Налаштувати пульт'
 setup_btn.clicked.emit()
 assert opened == [1]
-child(hw, 'hardwareFcRow').activated.emit()
-assert opened == [1, 1]
+child(hw, 'hardwareFcRow').toggled.emit(); app.processEvents()
+assert opened == [1] and hw.property('fcOpen') is True, '«Польотник» unfolds its own data, not the radio'
+hw.setProperty('fcOpen', False); app.processEvents()
 assert child(hw, 'hardwareController').property('text') == 'Пульт готовий', child(hw, 'hardwareController').property('text')
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
@@ -592,6 +594,18 @@ cp.setProperty('openKey', '')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
+from PySide6.QtQuick import QQuickWindow
+# Five path chips in a narrow window: an even grid of three a row, never a lone chip below (owner 2026-12-16).
+grid_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
+for grid_w, grid_rows in ((120, 2), (900, 1)):
+    grid_sw = load('ChipSwitcher.qml', width=grid_w, items=grid_items)
+    grid_cwin = QQuickWindow(); grid_cwin.resize(grid_w, 120); grid_sw.setParentItem(grid_cwin.contentItem()); grid_cwin.show()  # a Row is laid out in a window
+    for _ in range(20): app.processEvents()
+    grid_chips = [c for c in grid_sw.childItems() if str(c.objectName()).startswith('chipT_')]
+    assert len({round(c.y()) for c in grid_chips}) == grid_rows if grid_rows == 1 else len({round(c.y()) for c in grid_chips}) >= grid_rows, (grid_w, [(c.x(), c.y(), c.width()) for c in grid_chips])
+    assert all(c.x() + c.width() <= grid_w for c in grid_chips), grid_w
+    if grid_rows == 2:
+        assert len({round(c.width()) for c in grid_chips}) == 1, 'equal cells'
 sl = load('StarlinkPanel.qml')
 app.processEvents()
 from PySide6.QtQuick import QQuickItem
@@ -622,7 +636,7 @@ assert sl.findChild(QObject, 'starlinkRow') is None, 'the link, video and contro
 assert not [t for t in tree_texts(sl) if '2001:db8' in str(t)], 'no raw address in Starlink: it is in «Зв’язок» → «IPv6 камери» (2026-12-12)'
 assert child(sl, 'starlinkFacts').property('visible') is True, 'every reading the dish gives, «—» for the rest'
 assert child(sl, 'starlinkSkyMap').property('visible') is True, 'the sky map from the dish'
-for _chart in ('starlinkChartQuality', 'starlinkChartLatency', 'starlinkChartDown', 'starlinkChartPower'):
+for _chart in ('starlinkChartQuality', 'starlinkChartLatency', 'starlinkChartDown', 'starlinkChartUp'):
     assert child(sl, _chart).property('capacity') == 180, _chart
 # The quality line falls back to the 5-minute series until the dish's 15-minute history comes.
 props['starlinkDish']._v['quality'] = {'pct': 96, 'series': [{'q': 100}, {'q': 40, 'blocked': True}, {'q': 80}, {'q': 100}], 'downMbps': 3.37, 'upMbps': 0.22, 'mb': 134.6}
@@ -630,10 +644,30 @@ props['starlinkDish'].changed.emit(); app.processEvents()
 assert [round(v) for v in child(sl, 'starlinkChartQuality').property('values').toVariant()] == [100, 40, 80, 100]
 assert child(sl, 'starlinkQualityPct').property('text') == '96' and child(sl, 'starlinkBigValueLatency').property('text') == '42'
 assert child(sl, 'starlinkBigValueDown').property('text') == '85' and child(sl, 'starlinkBigValueUp').property('text') == '12'
+# A failed self-test is never «усе гаразд» (owner 2026-12-16): the card turns amber with the verdict.
+props['starlinkDish']._v['details'] = {'selfTest': 'failed'}
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert sl.property('statusLevel') == 'attention' and sl.property('stateWord') == 'є зауваження', sl.property('stateWord')
+props['starlinkDish']._v['details'] = {}
+props['starlinkDish'].changed.emit(); app.processEvents()
 # The dish's outage list: a row each (the 8 newest), the last one in «Стан».
 props['starlinkDish']._v['events'] = [{'time': f'13:0{i}:00', 'text': f'обрив {i}', 'kind': 'outage', 'seconds': 0.5, 'side': 'Starlink'} for i in range(7)]
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert len(named(child(sl, 'starlinkEvents'), 'starlinkEventRow')) == 7
+# The events stand right under the route card and inside their own card (owner 2026-12-16: an empty gap, times on the edge).
+assert [r['k'] for r in sl.property('routeRows').toVariant()] == ['Пінг до станції Starlink'], 'no rows that are always «—»'
+from PySide6.QtCore import QPointF
+for _w in (420, 640):
+    sl.setProperty('width', _w); sl.setProperty('height', 2000)
+    for _ in range(5): app.processEvents()
+    _route, _events = child(sl, 'starlinkRouteCard'), child(sl, 'starlinkEvents')
+    _gap = _events.mapToItem(sl, QPointF(0, 0)).y() - _route.mapToItem(sl, QPointF(0, 0)).y() - _route.height()
+    assert 0 <= _gap <= 10, (_w, _gap)
+    assert _route.height() < 90, (_w, _route.height())
+    for _row in named(_events, 'starlinkEventRow'):
+        _at = _row.mapToItem(_events, QPointF(0, 0))
+        assert _at.x() >= 10 and _at.x() + _row.width() <= _events.width() - 9, (_w, _at.x(), _row.width(), _events.width())
+        assert _at.y() + _row.height() <= _events.height(), (_w, _at.y(), _events.height())
 assert sl.property('stateRows').toVariant()[-1] == {'k': 'Останній обрив', 'v': '13:00 · 0,5 с'}, sl.property('stateRows').toVariant()[-1]
 # The sky map is always shown (no fold); its numbers and the angle are rows.
 assert child(sl, 'starlinkSkyBody').property('visible') and child(sl, 'starlinkMountText').property('text') == 'не визначено · 0 з 40'
@@ -834,6 +868,6 @@ def test_starlink_window_has_the_same_width_as_connection_and_hardware():
         text = (root / name).read_text(encoding="utf-8")
         assert re.search(r"^SideSheet \{", text, re.M), name
         assert not re.search(r"^\s*(width|height|x|y)\s*:", text, re.M), (name, "own size")
-    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 640" in (
+    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 760" in (
         root / "StarlinkPopup.qml"
     ).read_text(encoding="utf-8")

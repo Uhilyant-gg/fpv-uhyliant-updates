@@ -101,6 +101,26 @@ def starved_keyframes(stream) -> bool:
     return bool(key and frame and frame >= 2 and key < STARVED_KEYFRAME * frame)
 
 
+def camera_advice(code="", stream=None, outages=()) -> list[str]:
+    """Tips about the camera itself: «Обладнання»'s, never «Зв’язок»'s (owner 2026-12-15, again 2026-12-16)."""
+    stream = stream or {}
+    tips: list[str] = []
+    sides = [o.get("side", "") for o in outages or ()]
+    if starved_keyframes(stream):
+        tips.append(
+            f"Повний кадр ({kb(stream['keyframeKb'])} КБ) набагато менший за звичайний ({kb(stream['frameKb'])} КБ) "
+            f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері "
+            "(qpDelta), не зв’язок."
+        )
+    if code == "no-picture" or sides.count("камера") >= 2:
+        # Not the PC's internet: packets arrive, the camera's full frames do not come out whole.
+        tips.append(
+            "Відео приходить, але повні кадри з камери не доходять цілими → причина на боці камери: стиснення "
+            "(qpDelta) або рідкі повні кадри, не інтернет ПК."
+        )
+    return tips
+
+
 def advice(code="", stream=None, outages=(), kind="", split=None, cpu=None) -> list[str]:
     """Up to three short tips «що бачимо → що зробити»."""
     stream = stream or {}
@@ -123,18 +143,6 @@ def advice(code="", stream=None, outages=(), kind="", split=None, cpu=None) -> l
         )
     elif jitter >= JITTER_ADVICE_MS:
         tips.append("Відео приходить нерівно → знизьте пресет або виберіть швидший спосіб зв’язку.")
-    if starved_keyframes(stream):
-        tips.append(
-            f"Повний кадр ({kb(stream['keyframeKb'])} КБ) набагато менший за звичайний ({kb(stream['frameKb'])} КБ) "
-            f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері "
-            "(qpDelta), не зв’язок."
-        )
-    if code == "no-picture" or sides.count("камера") >= 2:
-        # Not the PC's internet: packets arrive, the camera's full frames do not come out whole.
-        tips.append(
-            "Відео приходить, але повні кадри з камери не доходять цілими → причина на боці камери: стиснення "
-            "(qpDelta) або рідкі повні кадри, не інтернет ПК."
-        )
     if sides.count("дрон") >= 2:
         tips.append("Кілька обривів на боці дрона → знизьте пресет; на землі перевірте антену і живлення камери.")
     if sides.count("тарілка") >= 2 or code == "starlink":
