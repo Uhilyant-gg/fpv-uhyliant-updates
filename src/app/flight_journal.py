@@ -214,6 +214,18 @@ def details(header, summary, samples, events, finished: bool, running: bool) -> 
     }
 
 
+def recording_span(path: Path, written: datetime) -> tuple[datetime, datetime] | None:
+    """(start from the file's name, end = its last write); None for a file the station did not name."""
+    match = _VIDEO_NAME.search(path.name)
+    if not match:
+        return None
+    try:
+        start = datetime.strptime(match.group(1), "%Y-%m-%d_%H-%M-%S")
+    except ValueError:
+        return None
+    return start, max(start, written)
+
+
 def videos(folder: str, started: str, ended: str) -> list[dict]:
     """[{path, name}]: recordings that overlap the flight (the start from the file's name, the end = its last write)."""
     try:
@@ -227,14 +239,10 @@ def videos(folder: str, started: str, ended: str) -> list[dict]:
         end = begin + timedelta(hours=3)  # the station was closed in flight
     found = []
     for path in files:
-        match = _VIDEO_NAME.search(path.name)
-        if not match:
-            continue
         try:
-            record_start = datetime.strptime(match.group(1), "%Y-%m-%d_%H-%M-%S")
-            record_end = max(record_start, datetime.fromtimestamp(path.stat().st_mtime))
+            span = recording_span(path, datetime.fromtimestamp(path.stat().st_mtime))
         except (OSError, ValueError, OverflowError):
             continue
-        if record_start <= end and record_end >= begin:
+        if span and span[0] <= end and span[1] >= begin:
             found.append({"path": str(path), "name": path.name})
     return found

@@ -364,6 +364,9 @@ def build(rt):
         flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
+    from video_library import VideoLibrary
+
+    video_library = VideoLibrary(dvr_runtime, black_box)
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')

@@ -13,13 +13,17 @@ Every report is a sanitised JSON file (diagnostics_bundle.export_bundle): passwo
 
 from __future__ import annotations
 
+import json
+import re
 import time
+from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from diagnostics_bundle import export_bundle
+from diagnostics_bundle import _sanitize, export_bundle
+from flight_log import day_label
 from json_store import read_json_dict
 
 KEEP = 100  # station reports kept, newest first (crash reports keep their own 50)
@@ -31,7 +35,20 @@ TITLES = {
     "group-create": "Не вдалося створити групу",
     "camera-lost": "Камера зникла",
     "camera-restart": "Камера перезапустилась",
+    "control": "Керування дроном між станціями",
 }
+# The row's icon (Icon.qml) by what the report is about.
+ICONS = {
+    "camera-before-flash": "cpu",
+    "camera-after-flash": "cpu",
+    "link-problems": "wifi",
+    "crash": "alert-triangle",
+    "group-create": "users",
+    "control": "users",
+    "camera-lost": "camera",
+    "camera-restart": "camera",
+}
+COPY_LIMIT = 40_000  # what fits a chat message
 CRASH_KINDS = {
     "error": "помилка в програмі",
     "thread-error": "помилка у фоновому потоці",
@@ -46,11 +63,86 @@ CRASH_KINDS = {
 _read_json = read_json_dict
 
 
+def day_of(text: str, today: date) -> str:
+    """«Сьогодні», «Вчора» or «28 листопада 2026» of a report's «YYYY-MM-DD HH:MM:SS»."""
+    try:
+        return day_label(datetime.strptime(str(text)[:10], "%Y-%m-%d").date(), today)
+    except ValueError:
+        return "Без дати"
+
+
+def what_happened(data: dict, kind: str) -> list[str]:
+    """The report in plain lines."""
+    if kind == "crash":
+        lines = [CRASH_KINDS.get(str(data.get("kind") or ""), "збій програми")]
+        if data.get("version"):
+            lines.append("Версія станції " + str(data["version"]))
+        text = str(data.get("text") or "").strip().splitlines()
+        if text:
+            lines.append("Технічний рядок: " + text[-1][:200])
+        return lines
+    lines = [str(data.get("summary") or "")]
+    lines += [str(line) for line in data.get("lines") or []]
+    state = data.get("lastState") or {}
+    if isinstance(state, dict) and state.get("text"):
+        lines.append("Перед тим камера: " + str(state["text"]))
+    return [line for line in lines if line]
+
+
+def handled(data: dict, kind: str) -> dict:
+    """{level, title, text}: did the station deal with it by itself."""
+
+    def answer(level, title, text=""):
+        return {"level": level, "title": title, "text": text}
+
+    if data.get("expected"):
+        return answer("ok", "Так було задумано", "Станція сама перезапускала камеру.")
+    if kind == "crash":
+        return answer("warn", "Станція лише записала збій", "Якщо повториться, скопіюйте звіт для Claude.")
+    if kind == "link-problems":
+        back = [o.get("back") or {} for o in data.get("recovery") or []]
+        if back and all(value is not None for parts in back for value in parts.values()):
+            return answer("ok", "Так: зв’язок повернувся сам")
+        return answer("warn", "Не все: перевірте, що заважало", "Повного повернення зв’язку у звіті немає.")
+    if kind == "camera-lost":
+        returned = data.get("returned") or {}
+        if returned.get("gapSeconds") is not None:
+            return answer("ok", "Так: камера повернулась сама")
+        return answer("bad", "Ні: камера не повернулась", "Перевірте живлення дрона і його зв’язок.")
+    if kind == "camera-restart":
+        if data.get("problem"):
+            return answer("warn", "Камера піднялась сама, але причину варто перевірити")
+        return answer("ok", "Так: камера піднялась сама")
+    if kind == "camera-after-flash":
+        if data.get("problem"):
+            return answer("bad", "Ні: прошивка зупинилась", "Запустіть прошивку ще раз.")
+        return answer("ok", "Так: прошивка записана")
+    if kind == "camera-before-flash":
+        return answer("ok", "Це запис перед прошивкою", "Нічого робити не треба.")
+    if kind == "group-create":
+        return answer("bad", "Ні: групу не створено", "Спробуйте створити її ще раз.")
+    if data.get("problem"):
+        return answer("warn", "Станція лише записала це")
+    return answer("ok", "Нічого робити не треба")
+
+
+def copy_text(title: str, data: dict, lines: list[str]) -> str:
+    """The report for a chat: plain lines, then the whole record; passwords and keys never (the bundle's redaction)."""
+    record = _sanitize(data)
+    said = [f"Звіт станції FPV Uhyliant: {title}", f"Коли: {data.get('time', '')}", ""]
+    said += [_sanitize(line) for line in lines]
+    body = json.dumps(record, ensure_ascii=False, indent=1, default=str)
+    text = "\n".join(said) + "\n\nПовний запис:\n" + body
+    text = re.sub(r'(?i)([\\/]Users[\\/]+)[^\\/"]+', r"\1…", text)  # the Windows account's name stays on the PC
+    return text if len(text) <= COPY_LIMIT else text[:COPY_LIMIT] + "\n… (обрізано)"
+
+
 class StationReports(QObject):
     changed = Signal()
 
-    def __init__(self, folder, crash_folder, diagnostics=None, version="", wall=time.time):
+    def __init__(self, folder, crash_folder, diagnostics=None, version="", wall=time.time, clipboard=None):
         super().__init__()
+        self._clipboard = clipboard or (lambda text: QGuiApplication.clipboard().setText(text))
         self.folder = Path(folder)
         self.crash_folder = Path(crash_folder)
         self._diagnostics = diagnostics
@@ -110,6 +202,11 @@ class StationReports(QObject):
                 }
             )
         rows.sort(key=lambda r: (r["time"], Path(r["path"]).name), reverse=True)
+        today = date.fromtimestamp(self._wall())
+        for row in rows:
+            row["day"] = day_of(row["time"], today)
+            row["clock"] = row["time"][11:16]
+            row["icon"] = ICONS.get(row["kind"], "file-text")
         self._items = rows
         self.changed.emit()
 
@@ -117,6 +214,32 @@ class StationReports(QObject):
     def openReport(self, path):
         if any(r["path"] == path for r in self._items):
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _report(self, path):
+        row = next((r for r in self._items if r["path"] == path), None)
+        if row is None:
+            return None, {}
+        return row, _read_json(Path(path))
+
+    @Slot(str, result="QVariantMap")
+    def details(self, path):
+        row, data = self._report(path)
+        if row is None:
+            return {}
+        return {
+            "title": row["title"],
+            "when": f"{row['day']}, {row['clock']}",
+            "what": [_sanitize(line) for line in what_happened(data, row["kind"])],
+            "handled": handled(data, row["kind"]),
+        }
+
+    @Slot(str, result=bool)
+    def copyForClaude(self, path):
+        row, data = self._report(path)
+        if row is None:
+            return False
+        self._clipboard(copy_text(row["title"], data, what_happened(data, row["kind"])))
+        return True
 
     @Slot()
     def openFolder(self):

@@ -174,3 +174,5 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
 - «Польоти» window (2026-12-16): one count of breaks — flight_verdict.breaks() — for the badge, tiles and recovery lines;
   what the window shows is flight_journal.py; summary.json has `v` (older ones are recounted from seconds.jsonl once).
+- «Відео» and «Звіти» (2026-12-16): video_library.py (first frames cached in <account data>/video-thumbs, disk estimate from the chosen quality);
+  station_reports.details()/copyForClaude() (bundle redaction + Windows user name hidden).

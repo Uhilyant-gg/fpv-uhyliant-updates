@@ -61,6 +61,7 @@ def expose(rt):
         ('cameraAudio', rt.camera_audio),
         ('blackBox', rt.black_box),
         ('linkTest', rt.link_test),
+        ('videoLibrary', rt.video_library),
         ('stationReports', rt.station_reports),
         ('preflightCheck', rt.preflight_check),
         ('gpsSource', rt.gps_source),
