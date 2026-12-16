@@ -1496,7 +1496,8 @@ ApplicationWindow {
                     opacity: w.setupMode ? (setupPicture.box ? 0 : 1) : 1
                 }
                 // The zoom window of the held target (owner 2026-12-16 «Разом із захватом»): opens with a capture (mouse or
-                // switch), closes with the release; the free corner, never over the thermal picture or the OSD. Not in
+                // switch), closes with the release; the free corner, never over the thermal picture or the OSD; it sticks to the
+                // windows' frames (`box`) and the panels, flush, as the other windows. Not in
                 // the recording or the broadcast (recordComposite copies only its own items).
                 TargetZoom {
                     id: targetZoom
@@ -1507,9 +1508,9 @@ ApplicationWindow {
                     visible: active && frame.width > 0 && !primaryDetached && !w.osdMoving
                     z: 6
                     obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
-                        extraRepeater.count > 0 && extraRepeater.itemAt(0) && extraRepeater.itemAt(0).visible ? extraRepeater.itemAt(0) : null,
-                        extraRepeater.count > 1 && extraRepeater.itemAt(1) && extraRepeater.itemAt(1).visible ? extraRepeater.itemAt(1) : null,
-                        extraRepeater.count > 2 && extraRepeater.itemAt(2) && extraRepeater.itemAt(2).visible ? extraRepeater.itemAt(2) : null]
+                        extraRepeater.count > 0 && extraRepeater.itemAt(0) ? extraRepeater.itemAt(0).box : null,
+                        extraRepeater.count > 1 && extraRepeater.itemAt(1) ? extraRepeater.itemAt(1).box : null,
+                        extraRepeater.count > 2 && extraRepeater.itemAt(2) ? extraRepeater.itemAt(2).box : null]
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {

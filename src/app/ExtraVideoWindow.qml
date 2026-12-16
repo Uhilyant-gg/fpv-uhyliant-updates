@@ -30,6 +30,8 @@ Item {
  // the target's frame and zoom window draw over it while it is the big view) and its wheel zoom.
  readonly property Item videoItem: out
  readonly property Item zoomItem: outZoom
+ // The window itself on the flight screen (this item fills the whole area): what the zoom window sticks to.
+ readonly property Item box: frame
  anchors.fill: parent
  visible: win.open === true
  // The whole window lies above the OSD; full screen covers everything but the banners.

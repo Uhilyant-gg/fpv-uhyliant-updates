@@ -108,3 +108,27 @@ def test_the_zoom_window_is_x3_in_a_free_corner_and_both_are_kept(tmp_path):
     path.write_text(json.dumps({"zoom": "x", "zoomCorner": 3}), encoding="utf-8")
     bad = TargetLook(path)
     assert bad.zoom == 3.0 and bad.zoomCorner == "auto"
+
+
+def test_the_zoom_window_place_sticks_like_the_other_windows(tmp_path):
+    """Owner 2026-12-17 «вікно зуму не прилягає до країв екрану і не магнітиться до інших вікон»."""
+    look = TargetLook(tmp_path / "look.json")
+    win = [0.5, 0.0, 0.3, 0.4]  # another window at the top
+    # near the area's edge: flush with it
+    got = look.zoomSpot(0.004, 0.6, 0.25, 0.3, [], 2.0, False)
+    assert (got["x"], got["y"]) == (0.0, 0.6)
+    # near the other window's left side: stuck to it
+    got = look.zoomSpot(0.245, 0.003, 0.25, 0.3, [win], 2.0, False)
+    assert abs(got["x"] - 0.25) < 1e-9 and got["y"] == 0.0
+    # dropped over it: the nearest place beside it, never over it
+    got = look.zoomSpot(0.45, 0.0, 0.25, 0.3, [win], 2.0, True)
+    assert got["x"] + 0.25 <= 0.5 + 1e-9 or got["x"] >= 0.8 - 1e-9 or got["y"] >= 0.4 - 1e-9, got
+    # resized: the moving edge stops at the window
+    out = look.zoomResize(0.0, 0.0, 0.25, 0.3, 0.0, 0.0, 0.6, 0.3, [win], 2.0)
+    assert abs(out["w"] - 0.5) < 1e-9
+    # rubbish from QML is left out
+    assert look.zoomSpot(0.3, 0.3, 0.2, 0.2, [["a"], None, [0, 0, 0, 0]], 2.0, True) == {"x": 0.3, "y": 0.3}
+    # the pilot's place is remembered
+    look.setZoomPlace(0.75, 0.7)
+    again = TargetLook(tmp_path / "look.json")
+    assert (again.zoomCorner, again.zoomX, again.zoomY) == ("place", 0.75, 0.7)

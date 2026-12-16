@@ -10,10 +10,13 @@ import QtQuick.Window
 // camera). «Стежити за ціллю»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
 // fixed point. Never in the recording or the broadcast (they copy only their own items: the clean picture).
 // Where: the free corner, by itself (`auto`): never over the other windows («Камера 2 · USB» too), the OSD's tiles, the
-// flight screen's panels (`obstacles`) or the target itself. Dragged with the left button it goes to the nearest corner
-// and stays there (targetLook.zoomCorner). A right click on it releases the target, as on the video. Its size is locked
-// until the pilot unlocks it (the button in its corner, owner 2026-12-16); then every edge and corner resizes it (stuck
-// to the screen's and the windows' edges), remembered (targetLook.zoomW / zoomH).
+// flight screen's panels (`obstacles`) or the target itself; flush with the area's edges and the windows next to it (no
+// slit, as the other windows: owner 2026-12-17 «не прилягає до країв екрану і не магнітиться до інших вікон»). Dragged
+// with the left button it sticks to the area's edges and the windows' and panels' sides already while it moves
+// (targetLook.zoomSpot, window_layout.snap) and stays where it lands, never over one of them (targetLook.zoomPlace). A
+// right click on it releases the target, as on the video. Its size is locked until the pilot unlocks it (the button in
+// its corner, owner 2026-12-16); then every edge and corner resizes it (stuck to the area's edges and the windows'),
+// remembered (targetLook.zoomW / zoomH).
 // Put it over the video item as a sibling, never inside a layered video (the layer's own zoom would cut it).
 Item {
  id: root
@@ -28,7 +31,7 @@ Item {
  property Item osd: null
  // «Антитуман» / «Чіткість відео» as on the main video (extraWindows.mainDisplay); none in the tests.
  property var pictureSettings: null
- property real margin: 12
+ property real margin: 0  // flush with the area's edges, as the other windows (window_layout.MARGIN)
  readonly property var tracker: typeof zoneTracker !== "undefined" && zoneTracker ? zoneTracker : null
  readonly property var zoneModel: typeof cameraZone !== "undefined" && cameraZone ? cameraZone : null
  readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
@@ -36,6 +39,9 @@ Item {
  readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
  readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
                               && ((tracker !== null && tracker.lost === true) || zoneModel.searching === true)
+ readonly property bool outside: zoneModel !== null && zoneModel.outside === true
+ // «Ціль» / «Точка» (camera_zone.word), as beside the frame on the main video
+ readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
  readonly property bool active: video !== null && video.visible && area !== null && held && shown.valid === true
  visible: active && frame.width > 0
  z: 5
@@ -132,11 +138,33 @@ Item {
   }
   return s
  }
+ // The obstacles that take room (the windows' frames, the panels) as [x, y, w, h] fractions of the area.
+ function boxes() {
+  var a = area, out = [], obs = obstacles || []
+  if (!a || a.width <= 0 || a.height <= 0) return out
+  for (var i = 0; i < obs.length; i++) {
+   var o = obs[i]
+   if (!o || !o.visible || o.opacity <= 0 || o.width <= 0 || o.height <= 0 || o === root) continue
+   var q = o.mapToItem(a, 0, 0)
+   out.push([q.x / a.width, q.y / a.height, o.width / a.width, o.height / a.height])
+  }
+  return out
+ }
+ // Where its top left corner goes for (x, y): stuck to the area's edges and the obstacles' sides; `free`: never over one.
+ function spot(px, py, free) {
+  var a = area
+  if (!a || a.width <= 0 || a.height <= 0) return Qt.point(px, py)
+  var W = a.width, H = a.height
+  if (!look || look.zoomSpot === undefined)
+   return Qt.point(Math.max(0, Math.min(W - width, px)), Math.max(0, Math.min(H - height, py)))
+  var got = look.zoomSpot(px / W, py / H, width / W, height / H, boxes(), W / H, free)
+  return Qt.point(got.x * W, got.y * H)
+ }
  // The pilot's corner if he chose one; else the least covered one. The window
  // moves only for a clearly better corner (no jumping between two nearly equal ones).
  function pick() {
   if (!active || drag.active || resizing) return
-  if (chosen !== "auto") { corner = chosen; return }
+  if (chosen !== "auto") { if (chosen !== "place") corner = chosen; refit(); return }
   var cs = order(), best = cs[0], bestScore = score(cs[0])
   for (var i = 1; i < cs.length; i++) {
    var s = score(cs[i])
@@ -144,6 +172,7 @@ Item {
   }
   var now = score(corner)
   if (best !== corner && (bestScore === 0 || bestScore < now * 0.5)) corner = best
+  refit()
  }
  onActiveChanged: if (active) { corner = order()[0]; pick() }
  onChosenChanged: pick()
@@ -154,10 +183,21 @@ Item {
   running: root.active
   onTriggered: root.pick()
  }
- readonly property rect place: cornerRect(corner)
+ // Where it wants to stand: the pilot's place, else the corner; `place`: that, moved flush to the windows and panels
+ // around it and off them (refit: on a change and every second, as the windows around it move).
+ readonly property rect wanted: chosen === "place" && look !== null && area !== null
+                                ? Qt.rect(look.zoomX * area.width, look.zoomY * area.height, width, height) : cornerRect(corner)
+ property rect place: wanted
+ function refit() {
+  if (drag.active || resizing) return
+  var p = spot(wanted.x, wanted.y, true)
+  var r = Qt.rect(p.x, p.y, width, height)
+  if (Math.abs(r.x - place.x) > 0.5 || Math.abs(r.y - place.y) > 0.5 || r.width !== place.width || r.height !== place.height) place = r
+ }
+ onWantedChanged: refit()
  function settle() { if (!drag.active && !resizing) { x = place.x; y = place.y } }
  onPlaceChanged: settle()
- Component.onCompleted: settle()
+ Component.onCompleted: { refit(); settle() }
  Behavior on x { enabled: !drag.active && !root.resizing && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
  Behavior on y { enabled: !drag.active && !root.resizing && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
@@ -167,10 +207,18 @@ Item {
   var cx = x + width / 2, cy = y + height / 2
   return (cy > (a ? a.height : 0) / 2 ? "b" : "t") + (cx > (a ? a.width : 0) / 2 ? "r" : "l")
  }
+ // Dropped: it stays where it landed (stuck to the edges and the windows, never over one), remembered.
  function dropAt() {
-  var c = nearest()
-  corner = c
-  if (look) look.setZoomCorner(c)
+  var a = area
+  if (!look || look.setZoomPlace === undefined || !a || a.width <= 0 || a.height <= 0) {
+   corner = nearest()
+   if (look) look.setZoomCorner(corner)
+   return
+  }
+  var p = spot(x, y, true)
+  look.setZoomPlace(p.x / a.width, p.y / a.height)
+  refit()
+  settle()
  }
  // The wheel over the window: ×1.25 a step, ×2…×8.
  function zoomBy(steps) {
@@ -201,15 +249,31 @@ Item {
   }
  }
  // The target in the window (off the middle only at the picture's edge).
- TargetMark {
-  objectName: "targetZoomMark"
-  readonly property real markSide: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
-  side: markSide
-  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - markSide / 2
-  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - markSide / 2
-  shape: root.look ? root.look.shape : "corners"
-  tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
-  markOpacity: root.look ? root.look.opacity / 100 : 0.6
+ // Where the target is in the window (off the middle only at the picture's edge). No frame drawn here (owner
+ // 2026-12-17 «ця рамка в центрі вікна зуму не потрібна»): only the capture's word beside it; the main video keeps its frame.
+ Item {
+  id: zoomMark
+  objectName: "targetZoomSpot"
+  readonly property real side: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
+  readonly property color tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
+  readonly property real markOpacity: root.look ? root.look.opacity / 100 : 0.6
+  width: side; height: side
+  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - side / 2
+  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - side / 2
+ }
+ // The capture's state beside the target, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
+ // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber «шукаю…» / «ціль за кадром» while it is lost.
+ Text {
+  objectName: "targetZoomWord"
+  visible: text !== ""
+  text: root.lost ? (root.outside ? "ціль за кадром" : "шукаю…") : root.word
+  color: zoomMark.tint
+  opacity: root.lost ? 0.85 : Math.max(0.7, zoomMark.markOpacity)
+  font.pixelSize: 12
+  style: Text.Outline; styleColor: "#99000000"
+  readonly property real rightX: zoomMark.x + zoomMark.side + 4
+  x: Math.max(4, Math.min(root.width - implicitWidth - 4, rightX + implicitWidth + 4 <= root.width ? rightX : zoomMark.x - implicitWidth - 4))
+  y: Math.max(4, Math.min(root.height - implicitHeight - 4, zoomMark.y + (zoomMark.side - implicitHeight) / 2))
  }
  // Locked: no outline, only a shadow. Unlocked: a thin line under the mouse (owner 2026-12-16). A lost target shows
  // by its amber mark.
@@ -249,14 +313,16 @@ Item {
   id: drag
   objectName: "targetZoomDrag"
   enabled: !resizer.pressed
+  target: null  // moved here: stuck to the edges and the windows while it moves, as the other windows
   acceptedButtons: Qt.LeftButton
   acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-  xAxis.minimum: 0
-  xAxis.maximum: root.area ? root.area.width - root.width : 0
-  yAxis.minimum: 0
-  yAxis.maximum: root.area ? root.area.height - root.height : 0
   cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-  onActiveChanged: if (!active) { root.dropAt(); root.settle() }
+  property point from
+  onActiveChanged: if (active) from = Qt.point(root.x, root.y); else root.dropAt()
+  onTranslationChanged: if (active) {
+   var p = root.spot(from.x + translation.x, from.y + translation.y, false)
+   root.x = p.x; root.y = p.y
+  }
  }
  TapHandler {
   objectName: "targetZoomRelease"
@@ -280,14 +346,16 @@ Item {
    var W = root.area.width, H = root.area.height
    var x = from.x + (left ? dx : 0), y = from.y + (top ? dy : 0)
    var w = from.width + (right ? dx : 0) - (left ? dx : 0), h = from.height + (bottom ? dy : 0) - (top ? dy : 0)
-   var got = typeof extraWindows !== "undefined" && extraWindows
-    ? extraWindows.resized(-1, from.x / W, from.y / H, from.width / W, from.height / H, x / W, y / H, w / W, h / H)
+   var got = root.look && root.look.zoomResize !== undefined
+    ? root.look.zoomResize(from.x / W, from.y / H, from.width / W, from.height / H, x / W, y / H, w / W, h / H, root.boxes(), W / H)
     : ({ x: x / W, y: y / H, w: Math.max(0.12, w / W), h: Math.max(0.12, h / H) })
    root.x = got.x * W; root.y = got.y * H; root.width = got.w * W; root.height = got.h * H
   }
   onFinished: {
    if (root.width !== from.width || root.height !== from.height)
     root.look.setZoomSize(root.width / root.area.width, root.height / root.area.height)
+   if (root.x !== from.x || root.y !== from.y)  // a left or top edge moved it: it stays there
+    root.look.setZoomPlace(root.x / root.area.width, root.y / root.area.height)
    root.width = Qt.binding(function() { return root.baseW })
    root.height = Qt.binding(function() { return root.baseH })
    root.settle()
@@ -305,7 +373,7 @@ Item {
   HoverHint { text: parent.locked ? "Розмір замкнено. Натисніть, щоб змінювати його за краї й кути." : "Розмір можна змінювати за краї й кути. Натисніть, щоб замкнути." }
  }
  HoverHint {
-  text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інший кут, права кнопка — відпустити ціль."
+  text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інше місце (прилипає до країв і вікон), права кнопка — відпустити ціль."
   delay: 800
  }
 }
