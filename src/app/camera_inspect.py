@@ -1,14 +1,16 @@
 """Read from the camera what a technician would otherwise type: the
 Starlink IPv6 address, firmware variant, flash size and free space.
 
-Only a fixed set of read-only commands is sent. Every parser tolerates a missing
-command or an unexpected answer: the value then stays unknown.
+Only a fixed set of read-only commands is sent, and one write: the camera's clock is set from this PC's when it is
+CLOCK_SYNC_S or more off (owner 2026-12-16: always synced, no button; every read, so every connect). Every parser
+tolerates a missing command or an unexpected answer: the value then stays unknown.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import re
+import time
 
 import camera_outgoing
 import camera_setup as cs
@@ -30,7 +32,48 @@ READ_ONLY_COMMANDS = {
     # The IR-cut filter's two pins: Uhiles v0.2.8 knows them (uhircut: U-Boot uh_ircut or the board's own; there is
     # no majestic to read nightMode from). camera_agent passes them to the agent.
     "ircut": "uhircut",
+    # The camera's clock (UTC seconds): set from this PC's when it is off (sync_clock).
+    "clock": "date -u +%s",
+    # The camera's own WireGuard (Uhiles): when its tunnel last shook hands with the hub («handshake=<s ago>», -1 never).
+    "wg": "/usr/bin/uhwg status 2>/dev/null",
 }
+CLOCK_SYNC_S = 2.0  # `date` counts whole seconds: a smaller difference is its rounding
+
+
+def clock_set_command(epoch: float) -> str:
+    """Set the camera's clock to ``epoch`` (UTC): BusyBox `date -s @N`, else its «YYYY-MM-DD hh:mm:ss» form."""
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(epoch)))
+    return f"date -u -s @{int(epoch)} >/dev/null 2>&1 || date -u -s '{stamp}' >/dev/null"
+
+
+def sync_clock(session, clock_text: str, read_at: float, wall=time.time) -> dict:
+    """{clockOffsetS: camera − PC in seconds before the sync, clockSynced} from the camera's ``date -u +%s`` answer read
+    at PC time ``read_at``; the camera's clock is set when it is CLOCK_SYNC_S or more off. {} when unknown."""
+    try:
+        camera = int(str(clock_text or "").strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        return {}
+    offset = round(camera - read_at, 1)
+    if abs(offset) < CLOCK_SYNC_S:
+        return {"clockOffsetS": offset, "clockSynced": True}
+    try:
+        code, _ = session.run(clock_set_command(wall()))
+    except Exception:  # noqa: BLE001 - tried again at the next read
+        code = 1
+    return {"clockOffsetS": offset, "clockSynced": code == 0}
+
+
+def parse_wg(text: str, wall: float) -> dict:
+    """«uhwg status» → {wgHandshakeAt: PC time of the camera's last handshake with the hub, -1 never}; {} unknown."""
+    for line in str(text or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "handshake":
+            try:
+                age = int(value.strip())
+            except ValueError:
+                return {}
+            return {"wgHandshakeAt": round(wall - age, 1) if age >= 0 else -1}
+    return {}
 
 
 def parse_ircut(text: str) -> list:
@@ -86,7 +129,7 @@ def parse_free_kb(text: str) -> int:
     return 0
 
 
-def read_facts(session) -> dict:
+def read_facts(session, wall=time.time) -> dict:
     def run(key):
         code, output = session.run(READ_ONLY_COMMANDS[key])
         return output if code == 0 else ""
@@ -102,6 +145,11 @@ def read_facts(session) -> dict:
     facts["sensor"] = parse_token(run("sensor"))
     # "" = the camera sends to nobody (no «outgoing:» section: it forgot at power-off).
     facts["push"] = camera_outgoing.parse(run("outgoing"))["target"]
+    facts.update(parse_wg(run("wg"), wall()))
+    before = wall()
+    clock = run("clock")
+    after = wall()
+    facts.update(sync_clock(session, clock, (before + after) / 2, wall))
     return facts
 
 

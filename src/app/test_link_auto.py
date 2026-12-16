@@ -66,20 +66,25 @@ def test_clearly_better_only_after_it_stays_better():
     assert state.decide(la.BETTER_STEADY_S, "cloud", statuses) == ("local", "better")
 
 
+# The pilot put WireGuard first: only a clearly faster LAN takes over.
+CLOUD_FIRST = ("cloud", "local", "starlink", "static")
+
+
 def test_a_better_spell_broken_once_starts_again():
     state = la.AutoState()
-    assert state.decide(0, "cloud", {"cloud": av(80), "local": av(10)}) is None
-    assert state.decide(10, "cloud", {"cloud": av(80), "local": av(75)}) is None, "not better for a moment"
-    assert state.decide(20, "cloud", {"cloud": av(80), "local": av(10)}) is None
-    assert state.decide(39, "cloud", {"cloud": av(80), "local": av(10)}) is None
-    assert state.decide(40, "cloud", {"cloud": av(80), "local": av(10)}) == ("local", "better")
+    o = CLOUD_FIRST
+    assert state.decide(0, "cloud", {"cloud": av(80), "local": av(10)}, order=o) is None
+    assert state.decide(10, "cloud", {"cloud": av(80), "local": av(75)}, order=o) is None, "not better for a moment"
+    assert state.decide(20, "cloud", {"cloud": av(80), "local": av(10)}, order=o) is None
+    assert state.decide(39, "cloud", {"cloud": av(80), "local": av(10)}, order=o) is None
+    assert state.decide(40, "cloud", {"cloud": av(80), "local": av(10)}, order=o) == ("local", "better")
 
 
 @pytest.mark.parametrize("current,other", [(80, 60), (40, 26)])  # only 25 % lower; 35 % lower but only 14 ms
 def test_small_gains_never_switch(current, other):
     state = la.AutoState()
     for t in range(0, 100, 5):
-        assert state.decide(t, "cloud", {"cloud": av(current), "local": av(other)}) is None
+        assert state.decide(t, "cloud", {"cloud": av(current), "local": av(other)}, order=CLOUD_FIRST) is None
 
 
 def test_a_resting_kind_is_not_taken():
@@ -88,6 +93,72 @@ def test_a_resting_kind_is_not_taken():
     assert state.decide(10, "local", {"local": down(), "cloud": av(5)}) is None
     assert state.decide(14, "local", {"local": down(), "cloud": av(5)}) is None
     assert state.decide(la.COOLDOWN_S + 1, "local", {"local": down(), "cloud": av(5)}) == ("cloud", "lost")
+
+
+# --- the pilot's order and «Дозволено» (the camera ⚙, owner 2026-12-16) -----------------------------------------
+
+
+def test_the_pilots_order_decides_unless_another_is_clearly_faster():
+    assert la.best({"local": av(30), "cloud": av(25)}, ("cloud", "local")) == "cloud"
+    assert la.best({"local": av(30), "cloud": av(25)}) == "local", "LAN first by default; 25 vs 30 is no clear gain"
+    assert la.best({"local": av(60), "cloud": av(20)}) == "cloud", "clearly faster wins over the order"
+    assert la.best({"static": av(None), "starlink": av(None)}, ("static", "starlink", "local", "cloud")) == "static"
+    state = la.AutoState()
+    assert state.decide(0, "", {"local": av(30), "cloud": av(25)}, order=("cloud", "local")) == ("cloud", "first")
+
+
+def test_auto_goes_back_to_the_first_kind_when_it_works_again():
+    state = la.AutoState()
+    statuses = {"cloud": av(30), "local": av(28)}
+    assert state.decide(0, "cloud", statuses) is None
+    assert state.decide(la.BETTER_STEADY_S, "cloud", statuses) == ("local", "better")
+    # And never back the other way: the first kind is not left for a merely equal one.
+    state = la.AutoState()
+    for t in range(0, 100, 5):
+        assert state.decide(t, "local", statuses) is None
+
+
+def test_a_kind_not_allowed_is_never_taken():
+    state = la.AutoState()
+    statuses = {"local": av(40), "cloud": av(5), "static": av(10)}
+    assert state.decide(0, "", statuses, allowed={"local", "static"}) == ("static", "first")
+    assert state.decide(0, "", {"cloud": av(5)}, allowed={"local"}) is None, "nothing allowed works: nothing taken"
+    state = la.AutoState()
+    for t in range(0, 200, 5):
+        assert state.decide(t, "local", statuses, allowed={"local"}) is None, "the faster one is not allowed"
+
+
+def test_the_current_kind_switched_off_moves_only_when_another_carries():
+    state = la.AutoState()
+    statuses = {"local": av(5), "cloud": av(50)}
+    assert state.decide(0, "local", statuses, allowed={"cloud"}) is None, "the video is not cut at once"
+    assert state.decide(la.LOST_S, "local", statuses, allowed={"cloud"}) == ("cloud", "lost")
+    state = la.AutoState()
+    for t in range(0, 30, 5):
+        assert (
+            state.decide(t, "local", {"local": av(5), "cloud": down()}, allowed={"cloud"}) is None
+        ), "none other: stays"
+
+
+def test_link_prefs_are_kept_per_camera(tmp_path):
+    path = tmp_path / "c-prefs.json"
+    prefs = la.LinkPrefs(path)
+    assert prefs.order("c1") == list(la.ORDER) and prefs.allowed_set("c1") == set(la.ORDER)
+    assert prefs.move("c1", "static", -1) and prefs.order("c1") == ["local", "starlink", "static", "cloud"]
+    assert not prefs.move("c1", "local", -1), "the first one has no ↑"
+    assert prefs.set_allowed("c1", "local", False) and not prefs.set_allowed("c1", "local", False)
+    again = la.LinkPrefs(path)
+    assert again.order("c1") == ["local", "starlink", "static", "cloud"] and not again.allowed("c1", "local")
+    assert again.order("c2") == list(la.ORDER) and again.allowed("c2", "local"), "another camera keeps the default"
+    again.forget("c1")
+    assert json.loads(path.read_text()) == {}
+    path.write_text('{"c3": {"order": ["cloud", "bogus"], "off": ["x", "static"]}}')
+    odd = la.LinkPrefs(path)
+    assert odd.order("c3") == ["cloud", "local", "starlink", "static"] and odd.allowed_set("c3") == {
+        "local",
+        "starlink",
+        "cloud",
+    }
 
 
 def test_switch_texts():
@@ -272,6 +343,34 @@ def test_auto_never_moves_another_stations_camera(rt):
     assert rt.selected["c1"] == "cloud"
 
 
+def test_auto_never_takes_a_kind_the_pilot_did_not_allow(rt, tmp_path):
+    assert rt.selected.get("c1") == "local"  # LAN answers (5 ms), WireGuard too (60 ms)
+    rt.setAllowed("c1", "local", False)
+    assert rt.linkPrefsFor("c1")["allowed"]["local"] is False
+    assert rt.availableKinds("c1")["local"]["allowed"] is False
+    rt.relay.packet()
+    rt.auto_tick()
+    assert rt.selected.get("c1") == "local", "the video is never cut at once"
+    run_until_switch(rt)
+    assert rt.selected.get("c1") == "cloud", "LAN is faster but not allowed"
+    for _ in range(60):
+        rt.clock.t += 1
+        rt.relay.packet()
+        rt.auto_tick()
+    assert rt.selected.get("c1") == "cloud", "never back to LAN by itself"
+    assert json.loads((tmp_path / "c-prefs.json").read_text()) == {"c1": {"order": list(la.ORDER), "off": ["local"]}}
+
+
+def test_the_order_set_in_the_camera_window_is_what_auto_takes_first(rt):
+    rt._statuses["c1"]["local"] = av(30)
+    rt._statuses["c1"]["cloud"] = av(25)
+    rt.moveKind("c1", "cloud", -1)
+    rt.moveKind("c1", "cloud", -1)
+    assert rt.linkPrefsFor("c1")["order"][0] == "cloud"
+    run_until_switch(rt)
+    assert rt.selected.get("c1") == "cloud", "the pilot's first kind, as fast as LAN"
+
+
 def test_path_events_are_this_flights(rt):
     rt._path_event("Авто: LAN → WireGuard без зупинки")
     rt.pauseListening()
@@ -282,9 +381,9 @@ def test_available_kinds_say_why_not(rt):
     rt._statuses["c1"]["local"] = down()
     kinds = rt.availableKinds("c1")
     assert set(kinds) == {"local", "cloud", "static", "starlink"}
-    assert kinds["cloud"] == {"available": True, "reason": ""}
-    assert kinds["local"] == {"available": False, "reason": "Камера не в цій мережі"}
-    assert kinds["starlink"] == {"available": False, "reason": "У камери немає IPv6"}
+    assert kinds["cloud"] == {"available": True, "reason": "", "allowed": True}
+    assert kinds["local"] == {"available": False, "reason": "Камера не в цій мережі", "allowed": True}
+    assert kinds["starlink"] == {"available": False, "reason": "У камери немає IPv6", "allowed": True}
     assert kinds["static"]["available"] is False and kinds["static"]["reason"]
 
 

@@ -30,6 +30,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "Theme.qml",
                 "BroadcastSettingsPanel.qml",
                 "CameraSettingsDialog.qml",
+                "CameraLinkDetails.qml",
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
                 "ReadOnlyNotice.qml",

@@ -62,6 +62,32 @@ Popup {
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)
  }
+ // «Мережі камери» (owner 2026-12-16): the order «Авто» tries the kinds in and «Дозволено», per camera.
+ readonly property var prefs: ours && typeof connectionsRuntime.linkPrefsFor === "function" ? (connectionsRuntime.statuses, connectionsRuntime.linkPrefsFor(deviceId)) : ({order: ["local", "starlink", "cloud", "static"], allowed: {}})
+ function allowedKind(kind) { return !prefs.allowed || prefs.allowed[kind] !== false }
+ // A click on a kind that is not «Дозволено» asks once: «Так» allows it again and takes it.
+ property string confirmAllow: ""
+ property var openKinds: []  // the unfolded rows
+ function toggleOpen(kind) {
+  var list = openKinds.slice()
+  var i = list.indexOf(kind)
+  if (i >= 0) list.splice(i, 1); else list.push(kind)
+  openKinds = list
+ }
+ function pick(kind) {
+  if (!allowedKind(kind)) { confirmAllow = kind; return }
+  choose(kind)
+ }
+ // «Трекер цілі»: on / off and its share of the camera's CPU (camera_zone, the agent's uh_zone «trk» line).
+ readonly property bool zoneKnown: typeof cameraZone !== "undefined" && cameraZone !== null && typeof cameraZone.trackerFor === "function"
+ readonly property var tracker: ours && zoneKnown ? (cameraZone.info, cameraZone.trackerFor(deviceId)) : ({})
+ readonly property string trackerText: {
+  if (!zoneKnown) return ""
+  if (!tracker.on) return "вимкнено"
+  var parts = ["увімкнено", tracker.holding ? "веде ціль" : "ціль не взята"]
+  if (tracker.cpu !== null && tracker.cpu !== undefined) parts.push("процесор камери на трекер " + Math.round(tracker.cpu) + " %")
+  return parts.join(" · ")
+ }
  // What a connection-kind button shows by itself (owner 2026-12-10): "ok" ✓ green, "bad" ✗ red, "off" grey (not
  // possible here), "checking". Only shown: the station never switches the video to another way by itself.
  function linkMark(kind) {
@@ -132,10 +158,19 @@ Popup {
   error = ""
   confirmReboot = false
   confirmDelete = false
+  confirmAllow = ""
+  openKinds = []
   open()
   nameField.forceActiveFocus()
   // On the home screen no camera is flown: the agent is started for this one, so the status line has numbers.
   if (agentKnown) cameraAgent.watchFor(deviceId)
+  settingsScroll.contentY = 0
+  // From the card's amber ⚙ or its grey «Політ» (owner 2026-12-16): straight to «Оновити прошивку».
+  if (focusKind === "update") Qt.callLater(showUpdate)
+ }
+ function showUpdate() {
+  var y = firmwareRow.mapToItem(settingsColumn, 0, 0).y - 8
+  settingsScroll.contentY = Math.max(0, Math.min(y, settingsScroll.contentHeight - settingsScroll.height))
  }
 
  function forget() {
@@ -280,7 +315,7 @@ Popup {
     visible: firmwareRow.pinned && !firmwareRow.updating
     enabled: root.flyingBy === ""
     primary: true
-    text: firmwareRow.version ? "↑ " + firmwareRow.version : "↑"
+    text: firmwareRow.version ? "↑ Оновити прошивку до " + firmwareRow.version : "↑ Оновити прошивку"
     hint: "Оновити до " + firmwareRow.version + ". Станція спитає один раз і сама оновить камеру по мережі (≈5 хв, лише на землі, без пропелерів)."
     onClicked: { var id = root.deviceId; root.close(); cameraAdd.update(id) }
    }
@@ -341,17 +376,33 @@ Popup {
    bodySpacing: 5
    // The networks ONCE: a row per network, the active one says «відео йде тут»; a click chooses it. A network that does
    // not work while another one does is grey (the reason is in the hint); red only when none works.
+   Text {
+    objectName: "cameraLinkOrderNote"
+    text: "«Авто» пробує згори вниз; ↑↓ змінюють порядок. Клік по рядку вибирає мережу, › — подробиці."
+    color: root.sub
+    font.family: theme.font; font.pixelSize: 13
+    wrapMode: Text.WordWrap
+    Layout.fillWidth: true
+   }
    Repeater {
-    model: [{key: "local", label: "Локальна мережа"}, {key: "starlink", label: "IPv6"}, {key: "static", label: "Адреса станції"}, {key: "cloud", label: "WireGuard"}]
+    model: (root.prefs.order || ["local", "starlink", "cloud", "static"]).map(function(k) { return {key: k, label: root.kindName(k)} })
+    ColumnLayout {
+     id: kindItem
+     required property var modelData
+     required property int index
+     Layout.fillWidth: true
+     spacing: 4
     Rectangle {
      id: kindButton
-     required property var modelData
+     readonly property var modelData: kindItem.modelData
      objectName: "cameraLinkChoice-" + modelData.key
      readonly property bool chosen: root.links.chosen === modelData.key
      readonly property bool highlighted: chosen
      readonly property string mark: root.linkMark(modelData.key)
      readonly property bool choosable: chosen || root.canChoose(modelData.key)
-     readonly property string word: root.linkWord(modelData.key)
+     readonly property bool allowed: root.allowedKind(modelData.key)
+     readonly property bool open: root.openKinds.indexOf(modelData.key) >= 0
+     readonly property string word: allowed ? root.linkWord(modelData.key) : "вимкнено (не дозволено)"
      readonly property color tone: root.linkTone(modelData.key)
      readonly property string toneLevel: tone === theme.ok ? "ok" : (tone === theme.bad ? "bad" : (tone === theme.warn ? "warn" : "off"))
      signal clicked()
@@ -363,7 +414,7 @@ Popup {
      border.color: chosen ? theme.winAccentBorder : theme.winBorder
      HoverHandler { id: rowHover; cursorShape: kindButton.choosable ? Qt.PointingHandCursor : Qt.ArrowCursor }
      TapHandler { onTapped: kindButton.clicked() }
-     onClicked: if (choosable) root.choose(modelData.key)
+     onClicked: if (choosable) root.pick(modelData.key)
      RowLayout {
       anchors.fill: parent
       anchors.leftMargin: 10; anchors.rightMargin: 10
@@ -372,14 +423,59 @@ Popup {
       Text {
        objectName: "cameraLink-" + kindButton.modelData.key
        text: kindButton.modelData.label + " — " + kindButton.word
-       color: kindButton.chosen ? theme.winAccentText : (kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
+       color: kindButton.chosen ? theme.winAccentText : (!kindButton.allowed || kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
        font.family: theme.font; font.pixelSize: 14
        font.weight: kindButton.chosen ? Font.DemiBold : Font.Normal
        elide: Text.ElideRight
        Layout.fillWidth: true
       }
+      // ↑↓: the order «Авто» tries; › unfolds the path, the state and «Дозволено».
+      Repeater {
+       model: [{d: -1, t: "↑", on: kindItem.index > 0}, {d: 1, t: "↓", on: kindItem.index < 3}]
+       Text {
+        required property var modelData
+        objectName: "cameraLinkMove-" + kindButton.modelData.key + (modelData.d < 0 ? "-up" : "-down")
+        text: modelData.t
+        opacity: modelData.on ? 1 : 0.25
+        color: moveHover.hovered && modelData.on ? theme.winText : theme.winText2
+        font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold
+        signal clicked()
+        onClicked: if (modelData.on) connectionsRuntime.moveKind(root.deviceId, kindButton.modelData.key, modelData.d)
+        HoverHandler { id: moveHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: parent.clicked() }
+       }
+      }
+      Item {
+       objectName: "cameraLinkOpen-" + kindButton.modelData.key
+       implicitWidth: 20; implicitHeight: 20
+       signal clicked()
+       onClicked: root.toggleOpen(kindButton.modelData.key)
+       Icon { anchors.centerIn: parent; name: kindButton.open ? "chevron-down" : "chevron-right"; size: 15; color: theme.winText2 }
+       HoverHandler { cursorShape: Qt.PointingHandCursor }
+       TapHandler { onTapped: parent.clicked() }
+      }
      }
      HoverHint { text: root.linkTip(modelData.key) }
+    }
+    CameraLinkDetails {
+     visible: kindButton.open
+     deviceId: root.deviceId
+     kind: kindButton.modelData.key
+     link: root.links[kindButton.modelData.key] || ({})
+     allowed: kindButton.allowed
+    }
+    }
+   }
+   VerdictCard {
+    objectName: "cameraAllowAsk"
+    visible: root.confirmAllow !== ""
+    level: "warn"
+    title: "«" + root.kindName(root.confirmAllow) + "» не дозволено для цієї камери. Дозволити й перейти на цю мережу?"
+    RowLayout {
+     spacing: 6
+     WindowButton { objectName: "cameraAllowYes"; text: "Так"; primary: true; onClicked: { var k = root.confirmAllow; root.confirmAllow = ""; connectionsRuntime.setAllowed(root.deviceId, k, true); root.choose(k) } }
+     WindowButton { objectName: "cameraAllowNo"; text: "Скасувати"; onClicked: root.confirmAllow = "" }
+     Item { Layout.fillWidth: true }
     }
    }
    Text {
@@ -392,6 +488,16 @@ Popup {
     Layout.fillWidth: true
     Layout.topMargin: 3
    }
+   Text {
+    objectName: "cameraTracker"
+    visible: root.trackerText !== ""
+    text: "Трекер цілі: " + root.trackerText
+    color: root.tracker.holding ? theme.winOkText : root.sub
+    font.family: theme.font; font.pixelSize: 14
+    wrapMode: Text.WordWrap
+    Layout.fillWidth: true
+    HoverHint { text: "Трекер на камері вмикає «Захват цілі». Його частку процесора камера повідомляє, лише коли веде ціль." }
+   }
    // «Не вважати за проблему» of the GPS warning (owner 2026-12-10, Б) is given back here, for this drone.
    RowLayout {
     objectName: "cameraGpsIgnored"
@@ -403,6 +509,23 @@ Popup {
     WindowButton { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
    }
    Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  }
+
+  // The camera's clock is set from this PC by itself at every connect (owner 2026-12-16): only shown here.
+  FoldSection {
+   objectName: "cameraDiagnostics"
+   visible: root.ours && settingsColumn.facts.clockOffsetS !== undefined && settingsColumn.facts.clockOffsetS !== null
+   title: "Для діагностики"
+   KeyValueGrid {
+    boxed: true
+    rows: [{k: "Годинник камери", obj: "cameraClockOffset",
+            v: (function(o, ok) {
+             var d = Math.abs(o) < 1 ? "збігається з ПК" : "відставав від ПК на " + Math.round(Math.abs(o)) + " с"
+             if (o >= 1) d = "поспішав на " + Math.round(o) + " с"
+             return d + (Math.abs(o) >= 2 ? (ok ? " · виправлено" : " · виправити не вдалося") : "")
+            })(Number(settingsColumn.facts.clockOffsetS || 0), settingsColumn.facts.clockSynced === true),
+            level: settingsColumn.facts.clockSynced === false ? "warn" : ""}]
+   }
   }
 
   // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
