@@ -354,3 +354,30 @@ def test_the_black_box_tells_the_second_streams_breaks_apart():
     assert tell("live", "lost") == "Друге відео (USB) зникло"
     assert tell("live", "paused").startswith("Друге відео (USB) на паузі")
     assert tell("live", "") == "Друге відео (USB) вимкнено" and tell("", "") == ""
+
+
+def test_the_second_file_only_when_the_pilot_chose_it(tmp_path):
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, look_ms=0, recorder=Recorder)
+    dvr = Dvr()
+    dvr.options = {"second": "0"}  # the default: «лише основне»
+    rt.attach_dvr(dvr)
+    made = len(Recorder.made)
+    dvr.recording, dvr.path = True, tmp_path / "h.mp4"
+    dvr.recordingChanged.emit()
+    assert len(Recorder.made) == made
+    dvr.recording = False
+    dvr.recordingChanged.emit()
+    dvr.options = {"second": "1"}
+    dvr.recording = True
+    dvr.recordingChanged.emit()
+    assert len(Recorder.made) == made + 1
+
+
+def test_capture_is_only_on_the_main_video():
+    """Owner decision B: a right click in the USB camera's window never captures a target."""
+    from pathlib import Path as P
+
+    here = P(__file__).parent
+    window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
+    assert "pickEnabled: true" not in window and "cameraZone" not in window
+    assert "property bool pickEnabled: false" in (here / "VideoZoom.qml").read_text(encoding="utf-8")

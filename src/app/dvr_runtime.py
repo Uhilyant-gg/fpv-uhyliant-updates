@@ -82,6 +82,9 @@ OPTIONS = {
     'content': ('clean', 'screen', 'custom'),
     'osd': ('0', '1'),
     'overlays': ('0', '1'),
+    # The USB camera's second stream (owner decision C, 2026-12-16): «лише основне» / «основне + тепловізор» = its
+    # own file beside the main one (camera_thermal.ThermalRecorder, the camera's H.265 as it came).
+    'second': ('0', '1'),
 }
 DEFAULTS = {
     'format': 'mp4',
@@ -91,6 +94,7 @@ DEFAULTS = {
     'content': 'clean',
     'osd': '1',
     'overlays': '1',
+    'second': '0',
 }
 
 

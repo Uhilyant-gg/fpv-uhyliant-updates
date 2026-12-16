@@ -48,8 +48,11 @@ OPTIONS = {
     'size': ('screen', '1080', '720', '480'),
     'fps': ('60', '30', '25'),
     'quality': ('high', 'normal', 'low'),
+    # The USB camera's second stream (owner decision C, 2026-12-16): «лише основне» / «основне + тепловізор». On air it
+    # goes as its window composed over the main video (the broadcast carries one picture: no second stream on air).
+    'second': ('0', '1'),
 }
-DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal'}
+DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal', 'second': '0'}
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
 RETRY_SECONDS = 5  # owner decision: retry every 5 s for as long as LIVE is on
 # A failure that waiting cannot fix: the pilot has to change something first.
@@ -255,7 +258,12 @@ class BroadcastRuntime(QObject):
 
     @Property(bool, notify=changed)
     def composed(self):
-        return self.options['content'] != 'clean'
+        return self._choose_mode(self.options) == 'composed'
+
+    @Property(bool, notify=changed)
+    def withSecond(self):
+        """The USB camera's window goes on air (only when the pilot chose «основне + тепловізор»)."""
+        return self.options['second'] == '1'
 
     @Property(bool, notify=changed)
     def needsFrames(self):
@@ -404,7 +412,7 @@ class BroadcastRuntime(QObject):
     # --- start and stop ------------------------------------------------------------------
     @staticmethod
     def _choose_mode(options):
-        return 'clean' if options['content'] == 'clean' else 'composed'
+        return 'clean' if options['content'] == 'clean' and options.get('second') != '1' else 'composed'
 
     @Slot()
     def toggle(self):

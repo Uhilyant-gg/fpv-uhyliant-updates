@@ -415,7 +415,8 @@ class ThermalRuntime(QObject):
     @Slot()
     def _dvr_changed(self):
         dvr = self._dvr
-        path = dvr.current_path() if dvr is not None and dvr.recording else None
+        wanted = dvr is not None and (getattr(dvr, "options", None) or {}).get("second", "1") == "1"
+        path = dvr.current_path() if dvr is not None and dvr.recording and wanted else None
         if path and self._rec is None:
             label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
             self._rec = self._recorder_factory(recording_path(path, label))
