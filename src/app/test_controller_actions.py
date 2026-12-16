@@ -462,32 +462,6 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     assert actions.targetPosition == ""
 
 
-def test_the_switch_has_priority_over_the_mouse(tmp_path):
-    """Owner 2026-12-16: the right click captures / releases only while the capture switch is down («нічого») or no
-    radio gives channels; in the middle (held by the switch) or up (released by it) the mouse changes nothing."""
-    source, clock = Source(), Clock()
-    actions = ControllerActions(source, tmp_path / "a.json", clock=clock)
-    assert actions.mouseMayCapture(), "no capture switch: the mouse is free"
-    actions._config = {"target": {"channel": 2, "low": -1.0, "high": 1.0}}
-    actions.setActive(True)
-    source.channels[2] = 1.0  # down
-    actions.poll()
-    assert actions.mouseMayCapture(), "down = nothing: the mouse is free"
-    for value, free in ((0.0, False), (-1.0, False), (1.0, True)):  # middle, up, down
-        for _ in range(2):
-            source.channels[2] = value
-            actions.poll()
-        assert actions.mouseMayCapture() is free, (value, free)
-    for _ in range(2):
-        source.channels[2] = 0.0
-        actions.poll()
-    assert not actions.mouseMayCapture()
-    clock.now += 5.0  # the radio stopped giving channels (unplugged): its switch holds nothing back
-    assert actions.mouseMayCapture()
-    actions.setActive(False)
-    assert actions.mouseMayCapture(), "not read at all: the mouse is free"
-
-
 def test_the_zone_actions_are_gone(tmp_path):
     """Owner 2026-12-16: «Зона» removed: no «Зона» switch, no «Зум зони» knob; an old assignment is dropped."""
     from controller_actions import KEYS

@@ -48,7 +48,7 @@ def test_every_tile_hint_names_its_key():
         '"OSD (O): "',
         '"Розставити OSD (P): "',
         '"Імовірна зона приземлення (L): "',
-        '" (U)"',
+        '" або U"',
         "F11 — на весь екран",
     ):
         assert part in side, part
@@ -59,7 +59,7 @@ def test_one_meaning_of_the_dots():
     side = text("StreamsSidebar.qml")
     assert "linkMonitor.lost ? root.red" in side, "no video = red"
     assert 'win.state === "error" ? root.red : root.amber' in side
-    assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 5
+    assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 4
 
 
 def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video():

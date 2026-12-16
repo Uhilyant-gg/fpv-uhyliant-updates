@@ -31,7 +31,7 @@ Window {
             id: detachedPrimaryZoom
             blockers: [detachedTargetZoom]
             // A RIGHT click captures the target or releases the held one (owner 2026-12-16; the left button captures
-            // nothing; the radio's switch has priority: camera_zone.click). Not with «Захват цілі» switched off.
+            // nothing; any switch position, its next move wins: camera_zone.click). Not with «Захват цілі» switched off.
             pickEnabled: (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
             onPicked: function (fx, fy) {
                 if (typeof cameraZone !== "undefined" && cameraZone)

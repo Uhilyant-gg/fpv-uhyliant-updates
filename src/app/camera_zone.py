@@ -2,8 +2,10 @@
 
 The pilot captures with the RIGHT mouse button on the main video (a click with a target held releases it; the left
 button does nothing) or with the radio's «Захват цілі» switch (middle = capture at the screen's centre, up = release,
-down = nothing). The switch has priority: while it stands in the middle or up the mouse changes nothing (controller
-actions, `mouse_free`), and every move of the switch wins over the last click.
+down = nothing). The mouse works in ANY steady position of the switch; the switch's priority is that every MOVE of it
+wins over the last click (owner 2026-12-16, «тумблер в верхньому положенні, а права кнопка все одно не робить
+захват»): into the middle = capture at the centre, up = release, down = nothing. A target the mouse captured with the
+switch up stays until a right click releases it or the switch moves.
 
 What a capture does is the pilot's choice (target_look.mode, «Що робить захват»):
 
@@ -16,6 +18,12 @@ What a capture does is the pilot's choice (target_look.mode, «Що робить
   tracked, neither here nor on the camera (no lock, no arm); the camera is told nothing.
 
 Released: ``off=1`` — the camera forgets its tracker's target.
+
+The big view (owner 2026-12-16, «основна камера — це та, яка розгорнута на весь екран»): the right click, the radio's
+switch and the zoom window act on the camera that is big now. With a second camera swapped onto the big screen
+(«Камера 2 · USB», Shift+U) the station's own tracker follows the target on that picture (its player feeds
+zone_tracker); the camera's tracker is not asked (it sees only its own sensor). Swapping lets a held target go
+(setOnSecond), with a line saying so.
 
 A stale target (owner 2026-12-16, «Автоперевірка 2.1.31»: the camera kept tracking a target of an earlier flight while
 the station showed none): whenever the camera says it holds a target the station does not, the station releases it —
@@ -83,8 +91,8 @@ class CameraZone(QObject):
         self._agent = agent
         self._tracker = tracker
         self._run_async = run_async
-        self.mouse_free = lambda: True  # the radio's switch lets the mouse capture (controller_actions)
         self.switch_holds = lambda: False  # the radio's switch stands in «захват» (controller_actions)
+        self._on_second = False  # another camera's picture is the big view (a window swapped in): the station tracks
         self._fresh = True  # the next answer is the first one of this camera / since it was gone: reconcile
         self._camera = ""
         self._state: dict | None = None
@@ -183,9 +191,7 @@ class CameraZone(QObject):
     @Slot(float, float)
     def click(self, x, y):
         """A RIGHT click on the main video (fractions of its frame): nothing held = capture there; held = release.
-        Nothing while the radio's switch holds the capture (middle) or the release (up)."""
-        if not self.mouse_free():
-            return
+        In any position of the radio's switch (only its next move wins over the click)."""
         if self._has_target:
             self.clearTarget()
         else:
@@ -249,8 +255,31 @@ class CameraZone(QObject):
         self.changed.emit()
 
     # --- the camera's own tracker -------------------------------------------------------------------
+    @Slot(bool, result=bool)
+    def setOnSecond(self, on):
+        """The big view is another camera's picture (on = a window swapped onto the big screen, e.g. «Камера 2 · USB»)
+        or the main camera again (owner 2026-12-16: «основна камера — це та, яка розгорнута на весь екран»). The capture
+        follows it: on the second picture the station's own tracker follows the target (the camera's tracker sees only
+        its sensor; on E3822A at 87–88 °C a second tracker on the camera was not an option). A held target is let go
+        (its place belongs to the other picture); True when one was, for the line saying so."""
+        on = bool(on)
+        if on == self._on_second:
+            return False
+        self._on_second = on
+        held = self._has_target
+        if held:
+            self.clearTarget()
+        self.changed.emit()
+        return held
+
+    @Property(bool, notify=changed)
+    def onSecond(self):
+        return self._on_second
+
     def _tracker_host(self) -> str | None:
-        """The camera's address when its agent passes the camera's own tracker."""
+        """The camera's address when its agent passes the camera's own tracker (never for a second camera's picture)."""
+        if self._on_second:
+            return None
         target = self._target_camera()
         if target is None:
             return None
@@ -532,11 +561,11 @@ class CameraZone(QObject):
             held = int(trk.get("s") or 0)
         except (TypeError, ValueError):
             held = 0
-        if self._has_target and self._kind == "track":
+        if self._has_target and self._kind == "track" and not self._on_second:
             return  # the station holds one too: the camera's is it
         if not held and not state.get("target"):
             return
-        if fresh and not self._has_target and held and self.switch_holds():
+        if fresh and not self._has_target and held and self.switch_holds() and not self._on_second:
             try:
                 x, y = float(trk.get("x", 0)) / UNIT, float(trk.get("y", 0)) / UNIT
             except (TypeError, ValueError):

@@ -159,7 +159,7 @@ def camera_line(state, x, y):
     return {"state": state, "x": x, "y": y, "score": 0.9, "n": 1}
 
 
-# --- the mouse: right click toggles, the radio's switch has priority -------------------------------------------------
+# --- the mouse: right click toggles in any switch position, every switch move wins -------------------------------------------------
 def test_a_right_click_captures_and_the_next_one_releases(qapp):
     """Owner 2026-12-16: nothing held → the right click captures at the click point; held → it releases."""
     tracker = Tracker()
@@ -175,26 +175,23 @@ def test_a_right_click_captures_and_the_next_one_releases(qapp):
     assert zone.hasTarget and middle(tracker) == (0.6, 0.4)
 
 
-def test_the_radio_switch_holds_the_mouse_back(qapp):
-    """Owner 2026-12-16: while the switch is in the middle (captured) or up (released) a click changes nothing; the
-    switch's capture always takes a fresh target, whatever the mouse held."""
+def test_the_mouse_works_in_any_switch_position_and_every_move_wins(qapp):
+    """Owner 2026-12-16 (second decision): the right click captures / releases whatever position the switch stands
+    in; every MOVE of the switch wins over the last click (middle = capture at the centre, up = release)."""
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)
     zone.refresh()
-    free = {"now": False}
-    zone.mouse_free = lambda: free["now"]
-    zone.aim(0.5, 0.5)  # the switch into the middle: the screen's centre
-    zone.click(0.5, 0.5)
-    zone.click(0.2, 0.2)
-    assert zone.hasTarget and middle(tracker) == (0.5, 0.5), "held by the switch: the mouse cannot release it"
-    zone.clearTarget()  # the switch up
-    zone.click(0.3, 0.3)
-    assert not zone.hasTarget, "released by the switch: the mouse cannot capture"
-    free["now"] = True  # the switch down («нічого») or no radio: the mouse toggles
-    zone.click(0.3, 0.3)
-    assert zone.hasTarget and middle(tracker) == (0.3, 0.3)
-    zone.aim(0.5, 0.5)  # the switch moved into the middle again: it wins over the last click
+    zone.clearTarget()  # the switch moved up: released
+    zone.click(0.3, 0.3)  # it stays up: the mouse still captures
+    assert zone.hasTarget and middle(tracker) == (0.3, 0.3), "the switch up does not block the mouse"
+    zone.aim(0.5, 0.5)  # the switch moved into the middle: it wins over the click
     assert zone.hasTarget and middle(tracker) == (0.5, 0.5) and locks(agent)[-1][:2] == (5000, 5000)
+    zone.click(0.2, 0.2)  # it stays in the middle: a right click releases the switch's target
+    assert not zone.hasTarget
+    zone.click(0.7, 0.6)  # … and the next one points it again
+    assert zone.hasTarget and middle(tracker) == (0.7, 0.6)
+    zone.clearTarget()  # the switch moved up: it wins again
+    assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
 
 
 # --- «Стежити за ціллю» ------------------------------------------------------------------------------------------------
@@ -445,3 +442,25 @@ def test_a_reconnect_reconciles_again(qapp):
     zone._sending = False
     zone.refresh()
     assert not zone.hasTarget and agent.sent[-1] == ("off",)
+
+
+# --- the capture follows the big view (owner 2026-12-16) ------------------------------------------------------------
+def test_a_second_camera_on_the_big_screen_is_tracked_by_the_station(qapp):
+    """«основна камера — це та, яка розгорнута на весь екран»: with «Камера 2 · USB» swapped onto the big screen the
+    right click captures on it, the station's tracker follows it and the camera's own tracker is not asked; swapping
+    lets the held target go (True: the line says so); swapping back gives the capture to the camera again."""
+    tracker = Tracker()
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.4)
+    assert locks(agent), "the main camera's tracker takes the target"
+    assert zone.setOnSecond(True) is True and not zone.hasTarget, "the swap lets the target go"
+    assert agent.calls[-1] == "/api/v1/zone?off=1"
+    assert zone.setOnSecond(True) is False, "no change, nothing said"
+    before = len(locks(agent))
+    zone.click(0.3, 0.6)
+    assert zone.hasTarget and zone.kind == "track" and zone.wants_tracking()
+    assert middle(tracker) == (0.3, 0.6) and len(locks(agent)) == before, "the station tracks, the camera is not asked"
+    assert zone.setOnSecond(False) is True and not zone.hasTarget
+    zone.click(0.5, 0.5)
+    assert len(locks(agent)) == before + 1, "back on the main camera: its tracker again"

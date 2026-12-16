@@ -9,6 +9,8 @@ import QtQuick.Layouts
 // his recording of 2.1.5: «приберай, але потрібно щоб був антитуман»): they doubled the camera's and a forgotten −95
 // darkened his picture. «Антитуман» stays as one switch (the video card of this PC); «Чіткість відео» is in the camera ⚙ on the home screen (owner 2026-12-10).
 // The window never runs past the space it is given (``maxHeight``): what does not fit scrolls inside.
+// «Камера 2 · USB» (owner 2026-12-16): the same window with what applies to it (UsbCameraBox: name, preset, sending or
+// not; «Антитуман»); the main camera's «Картинка» (brightness, exposure…) is the sensor's and does not apply.
 Item {
  Theme { id: theme }
  id: root
@@ -22,7 +24,8 @@ Item {
  function value(key) { root.revision; return (extraWindows.display(stream.id || "") || {})[key] }
  // A stream of an Uhiles camera: its own picture (owner, 2026-12-09: «ці налаштування мають бути на польотному
  // екрані в значку налаштування біля потоку»).
- readonly property bool ours: (stream.deviceId || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
+ readonly property bool usb: stream.kind === "thermal"
+ readonly property bool ours: !usb && (stream.deviceId || "") !== "" && typeof connectionsRuntime !== "undefined" && connectionsRuntime !== null
                               ? (connectionsRuntime.statuses, connectionsRuntime.oursFor(stream.deviceId)) : false
  implicitWidth: 460  // the same for every state: nothing jumps
  implicitHeight: Math.min(head.implicitHeight + body.implicitHeight + 30, maxHeight)
@@ -52,6 +55,9 @@ Item {
    id: body
    width: scroller.width - 10  // room for the scroll bar
    spacing: 6
+   UsbCameraBox {
+    visible: root.usb && shown
+   }
    CameraPictureBox {
     id: cameraBox
     // The CAMERA's id, never the stream's («Тести 2.1.3»: the stream's id has no camera, the block never showed).
@@ -59,7 +65,7 @@ Item {
     watching: root.visible && root.ours
    }
    // «Антитуман»: this PC's video card, for this stream's window (any camera).
-   Rectangle { visible: cameraBox.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
+   Rectangle { visible: cameraBox.visible || root.usb; Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 4; color: theme.line }
    RowLayout {
     Layout.fillWidth: true
     spacing: 8
@@ -79,7 +85,7 @@ Item {
    }
    Text {
     objectName: "streamSettingsNotOurs"
-    visible: !cameraBox.visible
+    visible: !cameraBox.visible && !root.usb
     text: "Яскравість, витримку й інше можна змінювати лише на камері з прошивкою Uhiles: тоді вони з’являться тут."
     color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }

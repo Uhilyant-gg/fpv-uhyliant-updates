@@ -352,17 +352,6 @@ Popup {
    spacing: 8
    readonly property var facts: settingsColumn.facts
 
-  // «USB-пристрої» (owner 2026-12-16): a grabber (thermal or day camera), a USB thermal core, a USB camera on this
-  // camera; only while one is plugged in. The microphone has its own button, never here.
-  FoldSection {
-   objectName: "cameraThermal"
-   visible: root.ours && thermalBox.shown
-   title: "USB-пристрої"
-   heading: true
-   foldable: false
-   ThermalPipBox { id: thermalBox; deviceId: root.deviceId }
-  }
-
   // Uhiles: the type the pilot chose + what the station knows, read-only (owner «Б», 2026-12-08).
   FoldSection {
    objectName: "cameraOursLinks"

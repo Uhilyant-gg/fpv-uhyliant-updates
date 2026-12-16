@@ -8,9 +8,9 @@ import QtQuick.Window
 // (a ShaderEffectSource of the video item: the decoded frame's own pixels, no second stream, nothing asked from the
 // camera). «Стежити за ціллю»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
 // fixed point. Never in the recording or the broadcast (they copy only their own items: the clean picture).
-// Where: the free corner, by itself (`auto`): never over the camera's thermal picture (cameraPip: the opposite top corner
-// first), the OSD's tiles, the flight screen's panels (`obstacles`) or the target itself. Dragged with the left button it
-// goes to the nearest corner and stays there (targetLook.zoomCorner) unless the thermal picture is moved under it. A
+// Where: the free corner, by itself (`auto`): never over the other windows («Камера 2 · USB» too), the OSD's tiles, the
+// flight screen's panels (`obstacles`) or the target itself. Dragged with the left button it goes to the nearest corner
+// and stays there (targetLook.zoomCorner). A
 // right click on it releases the target, as on the video.
 // Put it over the video item as a sibling, never inside a layered video (the layer's own zoom would cut it).
 Item {
@@ -30,7 +30,6 @@ Item {
  readonly property var tracker: typeof zoneTracker !== "undefined" && zoneTracker ? zoneTracker : null
  readonly property var zoneModel: typeof cameraZone !== "undefined" && cameraZone ? cameraZone : null
  readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
- readonly property var pip: typeof cameraPip !== "undefined" && cameraPip ? cameraPip : null
  readonly property var shown: tracker ? tracker.shown : ({})
  readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
  readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
@@ -95,33 +94,16 @@ Item {
   var oy = Math.min(r.y + r.height, y + h) - Math.max(r.y, y)
   return ox > 0 && oy > 0 ? ox * oy : 0
  }
- // The camera's thermal picture in this area's pixels (a corner of the video frame, its size a share of the frame);
- // null without one.
- function pipRect() {
-  // Its own stream (camera_thermal): nothing composed; its window is one of the obstacles instead.
-  if (!pip || pip.available !== true || pip.enabled !== true || pip.streamOn === true || !video || !area) return null
-  var f = frame
-  var share = Math.max(0.1, Math.min(0.6, Number(pip.size || 30) / 100))
-  var w = f.width * share, h = f.height * share
-  var c = pip.corner || "tr"
-  var x = c === "tr" || c === "br" ? f.x + f.width - w : f.x
-  var y = c === "bl" || c === "br" ? f.y + f.height - h : f.y
-  var p = video.mapToItem(area, x, y)
-  return Qt.rect(p.x, p.y, w, h)
- }
- // The corners in the order tried: the top one opposite the thermal picture first (owner's default: thermal top right
- // → zoom top left), then the other top one, then the bottom ones.
+ // The corners in the order tried: top left first (opposite «Камера 2 · USB», which opens top right), then top right,
+ // then the bottom ones.
  function order() {
-  var c = pip && pip.available === true && pip.enabled === true ? (pip.corner || "tr") : "tr"
-  var first = c === "tr" || c === "br" ? "tl" : "tr"
+  var first = "tl"
   var second = first === "tl" ? "tr" : "tl"
   return [first, second, first === "tl" ? "bl" : "br", first === "tl" ? "br" : "bl"]
  }
- // How bad a corner is: the thermal picture (never), the target, the panels and the OSD tiles it would cover.
+ // How bad a corner is: the target, the windows and panels and the OSD tiles it would cover.
  function score(c) {
   var r = cornerRect(c), s = 0, i
-  var p = pipRect()
-  if (p) s += 100 * overlap(r, p.x, p.y, p.width, p.height)
   if (video && area && shown.valid === true) {
    var t = video.mapToItem(area, target.x, target.y)
    s += 20 * overlap(r, t.x - 30, t.y - 30, 60, 60)
@@ -144,14 +126,11 @@ Item {
   }
   return s
  }
- // The pilot's corner if he chose one and the thermal picture is not there; else the least covered one. The window
+ // The pilot's corner if he chose one; else the least covered one. The window
  // moves only for a clearly better corner (no jumping between two nearly equal ones).
  function pick() {
   if (!active || drag.active) return
-  if (chosen !== "auto") {
-   var p = pipRect(), r = cornerRect(chosen)
-   if (!p || overlap(r, p.x, p.y, p.width, p.height) <= 0) { corner = chosen; return }
-  }
+  if (chosen !== "auto") { corner = chosen; return }
   var cs = order(), best = cs[0], bestScore = score(cs[0])
   for (var i = 1; i < cs.length; i++) {
    var s = score(cs[i])
@@ -162,11 +141,6 @@ Item {
  }
  onActiveChanged: if (active) { corner = order()[0]; pick() }
  onChosenChanged: pick()
- Connections {
-  target: root.pip
-  ignoreUnknownSignals: true
-  function onChanged() { root.pick() }
- }
  Timer {
   objectName: "targetZoomPlace"
   interval: 1000

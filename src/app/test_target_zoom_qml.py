@@ -1,7 +1,7 @@
 """TargetZoom.qml: the zoom window of a captured target (owner 2026-12-16 «Разом із захватом»). It opens with a capture
 (the right mouse button or the radio's switch) and closes with the release; it shows the target's part of the main
 video enlarged, follows a followed target («Стежити за ціллю»), stays on a fixed point («Точка на екрані»), never
-stands over the camera's thermal picture or the OSD, the wheel changes and remembers its zoom, a drag puts it in
+stands over the other windows or the OSD, the wheel changes and remembers its zoom, a drag puts it in
 another corner."""
 
 import os
@@ -157,7 +157,7 @@ try:
     assert abs(mx - 500) < 1 and abs(my - 400) < 1, (mx, my)
     c = box.property('crop')
     assert abs(c.width() - box.property('width') / 3) < 1, ('×3 by default', c.width(), box.property('width'))
-    # thermal top right → the zoom window top left
+    # top left first (opposite «Камера 2 · USB», which opens top right)
     assert box.property('corner') == 'tl', box.property('corner')
     assert box.property('x') < 100 and box.property('y') < 100
     # «Стежити за ціллю»: the tracker moves the target, the window goes with it
@@ -195,24 +195,24 @@ try:
     look.setMode('track')
     zone.setMode('track')
 
-    # --- the thermal picture: never under it, whichever corner it is in
+    # --- no composed thermal picture any more (owner 2026-12-16): its old corner moves nothing
     zone.aim(0.5, 0.5)
     settle()
-    for thermal, free in (('tl', 'tr'), ('tr', 'tl'), ('bl', 'tr'), ('br', 'tl')):
-        pip.set(corner=thermal)
-        settle()
-        assert box.property('corner') == free, (thermal, box.property('corner'))
+    pip.set(corner='tl')
+    settle()
+    assert box.property('corner') == 'tl', box.property('corner')
     pip.set(corner='tr')
     settle()
-    assert box.property('corner') == 'tl'
     # an OSD tile in its corner: the next free corner
     battery.setProperty('width', 300)
     battery.setProperty('height', 120)
     box.pick()
     settle()
-    assert box.property('corner') == 'bl', box.property('corner')
+    assert box.property('corner') == 'tr', box.property('corner')
     battery.setProperty('width', 1)
     battery.setProperty('height', 1)
+    box.pick()  # the tile gone: back to the first free corner before the drag below
+    settle(0.4)
 
     # --- the wheel over the window: its zoom, remembered (×1.25 a step); the main video's zoom is untouched
     box.zoomBy(1.0)
@@ -224,21 +224,15 @@ try:
     assert look.zoom == 2.0
     look.setZoom(3)
 
-    # --- dragged to another corner it stays there (but never over the thermal picture)
+    # --- dragged to another corner it stays there
     box.setProperty('x', 1000)
     box.setProperty('y', 500)
     settle(0.4)  # (moved by hand here: the glide of a dropped window)
     box.dropAt()
     settle()
-    assert look.zoomCorner == 'br' and box.property('corner') == 'br'
+    assert look.zoomCorner == 'br' and box.property('corner') == 'br', (look.zoomCorner, box.property('corner'), box.property('x'), box.property('y'))
     box.pick()
     assert box.property('corner') == 'br', 'the pilot\'s corner is kept'
-    pip.set(corner='br')
-    settle()
-    assert box.property('corner') != 'br', 'the thermal picture moved under it: it goes aside'
-    pip.set(corner='tr')
-    settle()
-    assert box.property('corner') == 'br'
     look.setZoomCorner('auto')
 
     out = os.environ.get('TARGET_ZOOM_SHOT')
@@ -254,7 +248,7 @@ finally:
 """
 
 
-def test_the_zoom_window_comes_with_the_capture_follows_it_and_avoids_the_thermal_picture():
+def test_the_zoom_window_comes_with_the_capture_and_follows_it():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],

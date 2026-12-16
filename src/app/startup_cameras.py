@@ -542,14 +542,14 @@ def build(rt):
     )
     from camera_pip import CameraPip
 
-    # Picture-in-picture from a USB camera on our own firmware (owner, 2026-12-07): composed on the camera. Its thermal
-    # settings (corner, size, on/off; owner 2026-12-16) kept per camera and given back when it is heard again.
+    # The drone camera's USB camera as its second camera, «Камера 2 · USB» (owner 2026-12-16): its own stream, sent only
+    # while its window is open in flight; its preset, device and name kept per camera and given back when heard again.
     camera_pip = CameraPip(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-thermal.json')
     d.deviceForgotten.connect(camera_pip.forget)
     from camera_thermal import ThermalRuntime
 
-    # The thermal camera as its own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside
-    # the recording; camera_pip asks the camera for it whenever this station can show it.
+    # The USB camera's own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside the
+    # recording; camera_pip asks the camera for it whenever this station can show it.
     camera_thermal = ThermalRuntime(
         d, connections, ACCOUNT_DATA / 'push-video', look_ms=0 if x.first_run_acceptance_smoke else 1000
     )
@@ -567,7 +567,6 @@ def build(rt):
     # «Захват цілі» with the camera (owner 2026-12-16): right click / the radio's switch, a followed target (the camera's
     # tracker, the station's beside it) or a fixed point; the camera's encoder gives the frame more bits (ROI).
     camera_zone = CameraZone(d, connections, camera_agent, tracker=zone_runtime)
-    camera_zone.mouse_free = controller_actions.mouseMayCapture  # the radio's switch has priority over the mouse
     camera_zone.switch_holds = controller_actions.switchHoldsCapture  # a stale target: kept only if the switch says so
 
     def _zone_mode(_mode=''):

@@ -147,14 +147,18 @@ Rectangle {
   property var source: ({})
   iconKind: root.iconFor(source.kind)
   number: source.number || 0
-  on: source.slot >= 0
-  enabled: on || extraWindows.openCount < 3
+  // Green = the camera sends this stream now (owner 2026-12-16, «якщо значок не зелений, то потік камера не надсилає»):
+  // a closed window's stream is not sent, to save traffic; «Камера 2 · USB» also says why it does not.
+  on: source.kind === "map" ? source.slot >= 0 : source.sending === true
+  enabled: source.slot >= 0 || extraWindows.openCount < 3
   dot: root.dotFor(source, source.slot)
   // The map's ⚙ (owner 2026-12-10): its look — the base, layers over it, the dimming.
   settings: source.kind !== "map" || root.hasMapLook
   hint: (source.kind === "map" ? "Мапа (M). " : (source.number ? source.number + " · " : "") + (source.name || "") + ". ")
-        + (source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : "") + " закриває" + (source.kind !== "map" ? ", потік стане на паузу." : ".")
-                            : (enabled ? "Клік" + (source.kind === "map" ? " або M" : "") + " показує у вікні." : "Вже відкрито три вікна."))
+        + (source.why ? source.why.charAt(0).toUpperCase() + source.why.slice(1) + ". " : "")
+        + (source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " закриває" + (source.kind !== "map" ? ", камера перестане його надсилати." : ".")
+                            : (enabled ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " показує у вікні" + (source.kind !== "map" ? ", камера почне надсилати." : ".") : "Вже відкрито три вікна."))
+        + (source.kind === "thermal" ? " Shift+U — поміняти з камерою 1. ⚙ — пресет, назва." : "")
         + (source.kind === "map" && root.hasMapLook ? " ⚙ — вигляд мапи: супутник чи схема, дороги, назви, затемнення." : "")
         + root.dotWord(dot, source.kind === "map" ? "мапу показано" : "відео йде", "чекаю відео", "відео немає")
   onClicked: source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id)
@@ -206,22 +210,6 @@ Rectangle {
      source: modelData
     }
    }
-   // A USB camera plugged into the drone's camera (our firmware): its picture small in the corner of the same
-   // stream, composed on the camera. Shown only while one is plugged in (owner, 2026-12-07).
-   Tile {
-    id: usbTile
-    objectName: "sideUsbPip"
-    visible: root.hasPip && cameraPip.available && root.readOnlyWhy === ""
-    label: "USB"
-    on: root.hasPip && cameraPip.supported && cameraPip.enabled
-    muted: root.hasPip && cameraPip.available && !cameraPip.supported
-    dot: root.hasPip && cameraPip.active ? root.green : (on ? root.amber : "transparent")
-    hint: !root.hasPip ? "" : cameraPip.usbName + " (U)" + (cameraPip.supported
-          ? " — тепловізор у кутку відео. Клік або U — " + (cameraPip.enabled ? "вимкнути" : "увімкнути") + ", Shift+U — на весь екран. ⚙ — кут і розмір."
-          : " — " + cameraPip.message) + root.dotWord(dot, "картинка є", "чекаю картинку з USB-камери", "картинки немає")
-    onClicked: if (cameraPip.supported) cameraPip.toggle(); else pipPopup.open()
-    onSettingsRequested: pipPopup.open()
-   }
   }
  }
 
@@ -239,10 +227,9 @@ Rectangle {
   root.anchorTop = at
   root.anchorBottom = at + item.height
  }
- readonly property bool hasPip: typeof cameraPip !== "undefined" && cameraPip !== null
  readonly property bool hasZone: typeof cameraZone !== "undefined" && cameraZone !== null
  // The tiles' menus, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
- readonly property var menus: [pipPopup, mapPopup, targetPopup]
+ readonly property var menus: [mapPopup, targetPopup]
 
  // The map's look (owner 2026-12-10): the base, what is drawn over it (each layer by itself), the dimming.
  // Kept by the station; every open map window follows it at once.
@@ -358,7 +345,7 @@ Rectangle {
    Text {
     objectName: "targetHelp"
     text: root.hasLook && targetLook.enabled
-          ? "Права кнопка миші на відео — захопити; ще раз права кнопка або Esc — відпустити. Тумблер на пульті головніший за мишу. T — вимкнути."
+          ? "Права кнопка миші на відео — захопити; ще раз права кнопка або Esc — відпустити. Рух тумблера на пульті перемагає мишу. T — вимкнути."
           : "Вимкнено: клік на відео нічого не захоплює. T — увімкнути."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
@@ -464,36 +451,6 @@ Rectangle {
   }
  }
 
- Popup {
-  id: pipPopup
-  objectName: "pipPopup"
-  // Closed by a click outside or Esc through Main.qml's flightCatcher (FlightCatcher.qml; owner 2.1.14).
-  closePolicy: Popup.NoAutoClose
-  x: root.width + 6
-  y: root.popupY(usbTile.mapToItem(root, 0, 0).y, height)
-  margins: 6
-  padding: 12
-  width: 300
-  background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
-  contentItem: ColumnLayout {
-   spacing: 8
-   // «Тепловізор» (owner 2026-12-16): the same block as in the camera ⚙ (ThermalPipBox.qml).
-   ThermalPipBox { Layout.fillWidth: true }
-   Text {
-    objectName: "pipMessage"
-    visible: root.hasPip && cameraPip.available && !cameraPip.supported && text !== ""
-    text: root.hasPip ? cameraPip.message : ""
-    color: root.amber; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-   Text {
-    // Only when the camera composes it (bench 2.1.31: shown under «Окремим вікном» too, saying the opposite).
-    visible: root.hasPip && cameraPip.available && (!cameraPip.canStream || cameraPip.display === "corner")
-    text: "Картинку склеює сама камера: у відео один потік."
-    color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-  }
- }
-
  // Bottom: sound, map, OSD.
  ColumnLayout {
   id: bottomGroup
@@ -534,7 +491,7 @@ Rectangle {
    badge: radioShort
    hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Захват цілі (T): " + (on ? "увімкнено — права кнопка миші на відео захоплює ціль, ще раз — відпускає. Клік або T — вимкнути."
                                     : "вимкнено — клік на відео нічого не захоплює. Клік або T — увімкнути.")
-         + " Тумблер на пульті (три положення, «Пульт»): середина — захопити ціль під прицілом, вгору — відпустити (захват вимкнено), вниз — нічого не змінює; посередині й угорі миша не діє."
+         + " Тумблер на пульті (три положення, «Пульт»): середина — захопити ціль під прицілом, вгору — відпустити (захват вимкнено), вниз — нічого не змінює. Права кнопка миші працює в будь-якому положенні; кожен рух тумблера перемагає останній клік."
          + " ⚙ — що робить захват (стежити за ціллю чи точка на екрані), рамка цілі: форма, колір, розмір, прозорість."
          + root.dotWord(dot, "ціль тримається", "ціль загубилась, шукаю", "")
    onClicked: targetLook.toggle()

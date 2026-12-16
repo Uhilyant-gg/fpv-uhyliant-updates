@@ -11,8 +11,9 @@ owner decision A) on every way the video takes (LAN, IPv6, «Адреса ста
   it for video, 2026-12-16). The relay listens there too (rtp_relay.on_thermal, the camera's own address only) and
   hands each type-99 packet here; it goes on over this PC's loopback to the window's player as type 97 (push_video's
   SDP). «Адреса станції» opens that port on the router too (station_reach), IPv6 punches it (relay.punch).
-- extra_windows shows it as one more window («Кам 2»): it opens by itself where the ⚙ «Тепловізор» corner and size
-  say, moves, resizes and goes full screen like any window; closing it switches the thermal camera off (as «вимк.»).
+- extra_windows shows it as one more camera, «Камера 2 · USB» (owner 2026-12-16): it opens by itself in flight, moves,
+  resizes, goes full screen and swaps with the main video like any window; closing it makes the camera stop sending it
+  (camera_pip: hold=1) until the pilot opens it again.
 - The recording (dvr_runtime) gets it as its own file beside the main one: ``<main name>_thermal.mp4``, the camera's
   own H.265 put into MP4 as it came (no re-encoding, the camera's frame times).
 
@@ -242,7 +243,7 @@ class ThermalRuntime(QObject):
         self._folder = Path(sdp_folder) if sdp_folder else None
         self._clock = clock
         self._recorder_factory = recorder
-        self.pip = None  # camera_pip.CameraPip: is the stream on, its corner and size
+        self.pip = None  # camera_pip.CameraPip: the USB camera, is its stream on
         self.windows = None  # extra_windows.ExtraWindowsRuntime: the window
         self._relay = None
         self._device = ""
@@ -344,19 +345,6 @@ class ThermalRuntime(QObject):
         """Seconds without a thermal packet (since the relay was hooked when none came yet)."""
         since = self._last_at if self._last_at is not None else self._hooked_at
         return 0.0 if since is None else max(0.0, self._clock() - since)
-
-    def full(self) -> bool:
-        windows = self.windows
-        return bool(windows is not None and windows.thermal_fullscreen())
-
-    def set_full(self, on):
-        if self.windows is not None:
-            self.windows.set_thermal_fullscreen(bool(on))
-
-    def closed_by_pilot(self):
-        """The pilot closed the thermal window: the thermal camera goes off (as «вимк.» in ⚙)."""
-        if self.pip is not None and self.pip.enabled:
-            self.pip.setEnabled(False)
 
     # --- the relay --------------------------------------------------------------------------------
     @Slot()

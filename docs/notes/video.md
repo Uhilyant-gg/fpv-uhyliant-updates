@@ -2,6 +2,16 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,
+  corner/size/swap/enabled, the 30-fps cap and the agent's uh_usbpic removed; auto-crop kept, the stream uses it). The
+  USB device = the drone's second camera in the side panel («Камера 2 · USB» / «<name> · USB»); no «USB» tile, no
+  «Показ». Green tile = the camera SENDS it; window closed / «Вийти» = hold=1 (closed by the pilot is remembered, not
+  reopened by itself), opened in flight = hold=0. The main camera always sends in flight. Its ⚙ = the stream window
+  (UsbCameraBox: sending/why, «Назва», preset; «Антитуман»), device list only with several. Stream cannot start =
+  «не надсилає: <reason>», never composed; an older firmware still composing gets enabled=0 once. Capture follows
+  the BIG view: Shift+U swaps, the right click / switch / zoom act on the big camera; on camera 2 the station's own
+  tracker (zone_tracker fed by the big view's player, `tracked`), the camera's tracker not asked; a swap releases a
+  held target with a line. Right click works in ANY switch position; every switch MOVE wins (mouseMayCapture gone).
 - USB VIDEO AS ITS OWN STREAM + «USB-пристрої» (owner 2026-12-16 «варіант 1» + coordinator's points 5–9, decisions
   A/B/C; NOT released; PR station #699, firmware #64; firmware stream verified on E3822A, the rest only in tests/CI):
   Uhiles sends the USB device's picture as a second H.265 (VENC ch2, MI_DIVP crop+NV12 in hardware, RTP type 99,

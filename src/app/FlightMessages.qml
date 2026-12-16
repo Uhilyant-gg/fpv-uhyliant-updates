@@ -39,8 +39,8 @@ Item {
         }
         if (!root.readOnly && videoHeld.longHold && linkMonitor.held === true && !linkMonitor.lost)
             out.push({ key: "held", level: "info", text: "⏸ втрати: на екрані останній чистий кадр", detail: "Частина пакетів загубилась: станція вже попросила в камери повний кадр." });
-        if (captureHint.shown)
-            out.push({ key: "capture", level: "info", text: "Захват цілі — лише на основному відео. Shift+U — повернути його на весь екран", detail: "" });
+        if (captureHint.shown && captureHint.text !== "")
+            out.push({ key: "capture", level: "info", text: captureHint.text, detail: "" });
         if (root.displayNotice !== "")
             out.push({ key: "display", level: "info", text: root.displayNotice, detail: "" });
         return out.filter(function (m) { return m.text !== "" });
@@ -60,9 +60,10 @@ Item {
         id: videoHeld
         property bool longHold: false
     }
-    // A right click on a window's picture swapped onto the big screen (owner 2026-12-16): the capture works on the main
-    // video only — said for a few seconds, with the way back.
-    function showCaptureHint() {
+    // A short line about the capture for a few seconds (owner 2026-12-16): the big view changed and a held target was let
+    // go, so the pilot knows why the frame went away.
+    function showCaptureHint(text) {
+        captureHint.text = text;
         captureHint.shown = true;
         captureHintTimer.restart();
     }
@@ -74,5 +75,6 @@ Item {
     QtObject {
         id: captureHint
         property bool shown: false
+        property string text: ""
     }
 }
