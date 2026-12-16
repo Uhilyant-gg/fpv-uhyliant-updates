@@ -54,8 +54,20 @@ def spike(values) -> dict:
     return {"now": now, "normal": normal, "spike": now - normal >= max(RISE["delay"][0], normal * 0.5)}
 
 
+# The second camera's own lines (owner 2026-12-16: camera 2 = the USB camera's own stream on the video's port + 1): the
+# same names with «2», judged by the same thresholds.
+SECOND = {"loss2": "loss", "delay2": "delay", "ping2": "ping", "kbps2": "kbps"}
+
+
+def second_extra(jitter_main, jitter_second) -> float:
+    """How much later the second stream reaches the screen than the main one (ms): the same path and the same
+    camera, so only its own unevenness beyond the main video's — the player waits that much more for it."""
+    return max(0.0, float(jitter_second or 0) - float(jitter_main or 0))
+
+
 def level_of(name: str, value) -> str:
     """'ok' / 'warn' / 'bad' by the chain's thresholds; '' when the value is unknown or has no thresholds."""
+    name = SECOND.get(name, name)
     if value is None or name not in BANDS:
         return ""
     warn, bad = BANDS[name]
@@ -122,12 +134,13 @@ def bucketed(samples: dict, step: int, total: int | None = None) -> dict:
     lost = samples.get("lost", [])
     n = len(lost)
     total = n if total is None else total
-    out = {"lost": [], "delay": [], "loss": [], "step": step, "span": HISTORY_S}
+    names = [k for k in ("delay", "loss", "kbps", "delay2", "loss2", "kbps2") if k in samples]
+    out = {"lost": [], "step": step, "span": HISTORY_S} | {k: [] for k in names}
     a = 0
     while a < n:
         b = min(n, a + step - (total - n + a) % step)
         out["lost"].append(any(lost[a:b]))
-        for name in ("delay", "loss"):
+        for name in names:
             part = [v for v in samples.get(name, [])[a:b] if v is not None]
             out[name].append(round(sum(part) / len(part), 2) if part else None)
         a = b
@@ -157,6 +170,7 @@ class LinkWatch(QObject):
         self._wall = wall_clock or (lambda: time.strftime("%H:%M:%S"))
         self._record = record
         self._last_at = None
+        self.second = None  # camera_thermal.ThermalRuntime: camera 2's own stream (its lines), None = none
         self._series: dict[str, list] = {}
         self._clear()
         self._trend = None
@@ -168,19 +182,20 @@ class LinkWatch(QObject):
             self._timer.start()
 
     def _clear(self):
-        self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at")}
+        self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at", *SECOND)}
         self._long = {k: [] for k in ("delay", "lost", "at")}
-        self._hist = {k: [] for k in ("delay", "loss", "lost")}
+        self._hist = {k: [] for k in ("delay", "loss", "kbps", "lost", "delay2", "loss2", "kbps2")}
         self._hist_total = 0
         self._hist_cache = None
 
     # --- QML ---------------------------------------------------------------------------------------------------
     @Property("QVariantMap", notify=changed)
     def graph(self):
-        """{loss|delay|ping|kbps: {values, levels, now, level, worseAt}, lost: [bool], at: [HH:MM:SS]} for the last 60 s."""
+        """{loss|delay|ping|kbps (and loss2|delay2|ping2|kbps2, camera 2's own): {values, levels, now, level, worseAt},
+        lost: [bool], at: [HH:MM:SS]} for the last 60 s."""
         s = self._series
         out = {"lost": list(s["lost"]), "at": list(s["at"])}
-        for name in ("loss", "delay", "ping", "kbps"):
+        for name in ("loss", "delay", "ping", "kbps", *SECOND):
             values = list(s[name])
             levels = [level_of(name, v) for v in values]
             now = next((v for v in reversed(values) if v is not None), None)
@@ -190,9 +205,9 @@ class LinkWatch(QObject):
                 "now": now,
                 "level": level_of(name, now) if now is not None else "",
                 "worseAt": worse_at(levels, s["at"]),
-                "bands": list(BANDS.get(name, ())),
+                "bands": list(BANDS.get(SECOND.get(name, name), ())),
             }
-        for name in ("delay", "ping"):
+        for name in ("delay", "ping", "delay2", "ping2"):
             jump = spike(s[name])
             out[name].update(normal=jump["normal"], spike=jump["spike"])
         return out
@@ -263,6 +278,7 @@ class LinkWatch(QObject):
             "lost": lost,
             "at": self._wall(),
         }
+        values.update(self._second_values(values, lost))
         for name, value in values.items():
             series = self._series[name]
             series.append(value)
@@ -278,6 +294,19 @@ class LinkWatch(QObject):
         self._update_trend(now, lost)
         self.changed.emit()
         return True
+
+    def _second_values(self, main: dict, lost: bool) -> dict:
+        """Camera 2's own figures this second; None each while its stream does not come (a gap in its lines)."""
+        second = self.second
+        if lost or second is None or not getattr(second, "live", False):
+            return dict.fromkeys(SECOND)
+        extra = second_extra(main["jitter"], getattr(second, "jitterMs", 0.0))
+        return {
+            "loss2": float(getattr(second, "lossPct", 0.0) or 0.0),
+            "kbps2": float(getattr(second, "kbps", 0) or 0),
+            "delay2": None if main["delay"] is None else round(main["delay"] + extra, 1),
+            "ping2": None if main["ping"] is None else round(main["ping"] + extra, 1),
+        }
 
     def _update_trend(self, now, lost):
         found = None if lost else worsening(self._series)

@@ -58,6 +58,19 @@ CORNERS = ("tl", "tr", "bl", "br")
 SAVED_KEYS = ("enabled", "size", "corner", "preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
 PRESET_TEXT = {"auto": "Авто", "min": "Мінімум", "bal": "Баланс", "max": "Максимум"}
+# Camera 2's ladder (owner 2026-12-16: the same steps as the main camera, second_presets.py): «k<kbit/s>», taken only
+# by a firmware that says "ladder" (Uhiles fw#65); an older one gets the nearest of its own four.
+LADDER = ("k100", "k300", "k600", "k1200", "k2560", "k4096", "k6144")
+
+
+def older_preset(preset: str) -> str:
+    """A ladder step as a firmware without the ladder takes it: the nearest of «Мінімум / Баланс / Максимум»."""
+    if preset not in LADDER:
+        return preset
+    kbps = int(preset[1:])
+    return "min" if kbps <= 300 else ("bal" if kbps <= 600 else "max")
+
+
 DISPLAYS = ("window", "corner")  # its own window (the second stream) / composed into the main video's corner
 KIND_TEXT = {"grabber": "Аналогова камера (граббер)", "thermal": "Тепловізор USB", "camera": "USB-камера"}
 WHY_TEXT = {
@@ -98,7 +111,7 @@ def clean(saved: dict) -> dict:
         out["size"] = max(SIZE_MIN, min(SIZE_MAX, saved["size"]))
     if saved.get("corner") in CORNERS:
         out["corner"] = saved["corner"]
-    if saved.get("preset") in PRESETS:
+    if saved.get("preset") in PRESETS + LADDER:
         out["preset"] = saved["preset"]
     if isinstance(saved.get("dev"), str) and dev_id_ok(saved["dev"]):
         out["dev"] = saved["dev"]
@@ -298,11 +311,21 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def preset(self):
         state = self._state or {}
-        return state.get("preset") if state.get("preset") in PRESETS else "auto"
+        return state.get("preset") if state.get("preset") in PRESETS + LADDER else "auto"
 
     @Property(bool, notify=changed)
     def hasPreset(self):
         return "preset" in (self._state or {})
+
+    @Property(bool, notify=changed)
+    def ladder(self):
+        """This firmware takes camera 2's ladder steps (k100…k6144)."""
+        return (self._state or {}).get("ladder") is True
+
+    @Property(str, notify=changed)
+    def wantedPreset(self):
+        """The pilot's choice for camera 2 (a ladder step even where the firmware holds its nearest one)."""
+        return str((self._saved.get(self._camera) or {}).get("preset") or self.preset)
 
     @Property(str, notify=changed)
     def display(self):
@@ -488,9 +511,10 @@ class CameraPip(QObject):
 
     @Slot(str)
     def setPreset(self, preset):
-        if preset in PRESETS and self.hasPreset:
+        if preset in PRESETS + LADDER and self.hasPreset:
             self._keep(preset=preset)
-            self._send({"preset": preset}, {"preset": preset})
+            held = preset if self.ladder else older_preset(preset)
+            self._send({"preset": held}, {"preset": held})
 
     @Slot(str)
     def setDevice(self, dev):
@@ -601,6 +625,8 @@ class CameraPip(QObject):
         for key, value in (self._saved.get(camera) or {}).items():
             if key == "corner" and "corner" not in state:
                 continue  # a firmware without corners (Uhiles ≤ 2.1.29)
+            if key == "preset" and state.get("ladder") is not True:
+                value = older_preset(value)  # a firmware without the ladder: its nearest preset
             if key in state and state.get(key) != value:
                 query[key] = (1 if value else 0) if key == "enabled" else value
         if query:

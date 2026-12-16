@@ -523,6 +523,7 @@ def build(rt):
     from link_watch import LinkWatch
 
     link_watch = LinkWatch(link_doctor, link_monitor, d, connections, timer=not x.first_run_acceptance_smoke)
+    link_watch.second = getattr(rt, 'camera_thermal', None)  # camera 2's own lines (owner 2026-12-16)
     link_autofix = LinkAutoFix(
         d,
         connections,

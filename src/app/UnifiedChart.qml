@@ -6,6 +6,8 @@ import QtQuick.Layouts
 // lost, amber points worse than the threshold, a filled green line, a dot on the last point, and under it
 // «15 хв тому · мін … · сер … · макс … · зараз».
 // values: oldest first, null = no reading (a gap); lost: the same length, true = no link that moment (a red band).
+// values2 (owner 2026-12-16): camera 2's own line over the same span, in its BLUE (line only, no fill), with its value
+// now beside camera 1's; nothing changes while it has no data.
 // The history comes from the runtimes (Python, off the GUI thread); this only paints when it changes.
 Rectangle {
     id: chart
@@ -13,6 +15,11 @@ Rectangle {
     property string unit: ""
     property var values: []
     property var lost: []
+    property var values2: []
+    property color color2: theme.cam2Line
+    property string label2: "Кам 2"
+    readonly property var numbers2: values2.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
+    readonly property bool hasSecond: numbers2.length > 0
     property real threshold: NaN
     property bool inverted: false     // worse BELOW the threshold (battery, quality, speed)
     property var low: null            // the bottom of the scale (null: the lowest value)
@@ -27,7 +34,7 @@ Rectangle {
     readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
     readonly property bool hasData: numbers.length > 0
     readonly property real minValue: hasData ? Math.min.apply(null, numbers) : 0
-    readonly property real maxValue: hasData ? Math.max.apply(null, numbers) : 0
+    readonly property real maxValue: hasData ? Math.max.apply(null, hasSecond ? numbers.concat(numbers2) : numbers) : 0
     readonly property real meanValue: hasData ? numbers.reduce(function(a, b) { return a + b }, 0) / numbers.length : 0
     readonly property var lastValue: hasData ? numbers[numbers.length - 1] : null
     readonly property real scaleLow: {
@@ -57,7 +64,8 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
             Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { objectName: "chartNow"; visible: chart.showNow; text: chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+            Text { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? "Кам 1 " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
+            Text { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
             Text { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
         Canvas {
@@ -69,6 +77,8 @@ Rectangle {
             renderStrategy: Canvas.Cooperative
             property var series: chart.values
             property var marks: chart.lost
+            property var series2: chart.values2
+            onSeries2Changed: requestPaint()
             onSeriesChanged: requestPaint()
             onMarksChanged: requestPaint()
             onWidthChanged: requestPaint()
@@ -150,6 +160,25 @@ Rectangle {
                     ctx.fillStyle = theme.winOkFill
                     ctx.beginPath(); ctx.arc(last[0], last[1], 3, 0, 2 * Math.PI); ctx.fill()
                 }
+                // Camera 2's own line: its blue, no fill; its points worse than the threshold amber; a dot on its last.
+                var v2 = series2 || [], start2 = n - v2.length, last2 = null
+                function x2(k) { return LEFT + (start2 + k) * (W - LEFT - 4) / (n - 1) }
+                ctx.strokeStyle = chart.color2
+                ctx.lineWidth = 1.5
+                var open2 = false
+                ctx.beginPath()
+                for (i = 0; i < v2.length; i++) {
+                    var w2 = v2[i]
+                    if (w2 === null || w2 === undefined || isNaN(w2)) { open2 = false; continue }
+                    if (open2) ctx.lineTo(x2(i), y(w2)); else ctx.moveTo(x2(i), y(w2))
+                    open2 = true
+                    last2 = [x2(i), y(w2)]
+                }
+                ctx.stroke()
+                ctx.fillStyle = theme.winWarnFill
+                for (i = 0; i < v2.length; i++)
+                    if (v2[i] !== null && v2[i] !== undefined && !isNaN(v2[i]) && bad(v2[i])) { ctx.beginPath(); ctx.arc(x2(i), y(v2[i]), 2.5, 0, 2 * Math.PI); ctx.fill() }
+                if (last2) { ctx.fillStyle = chart.color2; ctx.beginPath(); ctx.arc(last2[0], last2[1], 3, 0, 2 * Math.PI); ctx.fill() }
             }
         }
         RowLayout {
