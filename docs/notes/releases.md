@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- PREVIOUS STATE (2026-12-16): RELEASED 2.1.27 (run 49725281202; Uhiles v2.1.27 pinned = fw 2e307ba, agent 4bb2d0f, md5
+  269de94b; PRs #653–#675, fw #56/#57). 2.1.27 = tracker ~70 % camera CPU (was 99 %), windows concept (#660/#664/#665),
+  camera overload in «Обладнання», one card button «Політ»/«Оновити до X», radio switch up = «вгору», no side-window hang,
+  audit 2.1.26 batches #661–#674. #675 also fixed control-frame timing: on Python 3.11/Windows `time.monotonic` steps 15.6 ms,
+  the copy frame went ~16 ms late, now `perf_counter`. Open: one-off Linux segfault at Qt exit in
+  test_camera_update_card_qml (verify 49721803167, passed on re-run). «Тести 2.1.27» https://claude.ai/artifact/QZdw1kEq44Y54UakaGB7by (no owner results; all carried to 2.1.28). NEXT: live test —
+  drone on Starlink, PC on wired ISP (owner powers the drone).
 - PREVIOUS STATE (2026-12-15): RELEASED 2.1.26 (run 49596451799; first run 49590995770 failed on a Windows-only QML width test, fixed in #651; Uhiles v2.1.26 pinned = fw 8b38d14, agent 8685800, md5
   6042136b; PRs #637–#651, fw #52/#55). 2.1.26 = camera target tracker re-landed (camera keeps the target, capture hits
   what was on screen), capture switch fixes, agent restarts after update, compact «Зв’язок»/Starlink/«Обладнання»/radio/
