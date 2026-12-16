@@ -316,6 +316,25 @@ def _metrics_into(host, identity, result, cancel):
         result["evidence"].append("Majestic /metrics: " + chip + (" · " + sensor if sensor else ""))
 
 
+# OpenIPC's documented factory login (camera_setup.DEFAULT_CREDENTIALS; not imported: camera_setup pulls in much more).
+FACTORY_LOGIN = ("root", "12345")
+
+
+def _factory_sensor_into(status_url, identity, result, cancel):
+    """The sensor of an OpenIPC camera whose pages all ask for a login and whose /metrics names only the chip
+    («openipc-ssc30kq»: OpenIPC v1.48 builds, found on the owner's second drone, 2026-12-16): one read-only GET of its
+    status page with OpenIPC's factory login, which the station uses for such a camera anyway. Nothing changes when
+    the camera has another password."""
+    if not identity["platform"] or identity["sensor"] or cancel.is_set():
+        return
+    status, code = _fetch(status_url, "text/html", 262144, cancel, *FACTORY_LOGIN)
+    text = status.decode("utf-8", "ignore") if status and code == 200 else ""
+    sensor = _status_value(text, ("sensor",), CHIP_LOOKS) if "openipc" in text.lower() else ""
+    if sensor:
+        identity["sensor"] = sensor
+        result["evidence"].append("OpenIPC status.cgi (заводський вхід): " + sensor)
+
+
 # Our own firmware «Uhiles» has no web page and no RTSP: only SSH (dropbear, the station's key only). The station sets
 # this to a function host -> the text of OURS_COMMAND read with its own key (or None): a read-only login.
 OURS_PROBE = None
@@ -486,6 +505,8 @@ def fingerprint(host, cancel, username="", password=""):
         # SSC30KQ, 2026-12-06): /metrics (no login) has it in the host name — also before the login, for the
         # found camera's description (owner, «А»).
         _metrics_into(host, identity, result, cancel)
+    if result["openipc"] and result["authRequired"] and not (username or password):
+        _factory_sensor_into(status_url, identity, result, cancel)
     if result["openipc"]:
         identity["verified"] = True
         identity["evidence"] = list(result["evidence"])

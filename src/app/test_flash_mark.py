@@ -11,6 +11,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 import camera_identity
 import camera_prepare
 import camera_refind
+import camera_reflash
 import camera_setup
 import firmware_pin
 import flash_mark
@@ -898,3 +899,106 @@ def test_a_camera_back_from_an_update_with_its_mark_is_prepared_and_the_pending_
     prep, devices, _ = prepare(binary, camera, marks)
     prep.check()
     assert devices.prepared["c1"]["flash"]["trust"] == "own" and marks.pending_for("c1", [MAC]) == {}
+
+
+class OldCamera(Camera):
+    """OpenIPC's sysupgrade v1.0.48 (the owner's second drone, 2026-12-16): no «split» firmware.bin, so the kernel
+    and the root file system go as two files; /proc/mtd gives the partitions they must fit."""
+
+    MTD = (
+        'dev:    size   erasesize  name\nmtd0: 00040000 00010000 "boot"\nmtd1: 00010000 00010000 "env"\n'
+        'mtd2: {kernel:08x} 00010000 "kernel"\nmtd3: {rootfs:08x} 00010000 "rootfs"\n'
+        'mtd4: 005b0000 00010000 "rootfs_data"\n'
+    )
+
+    def __init__(self, kernel=0x200000, rootfs=0x800000, **kw):
+        super().__init__(release=OFFICIAL_RELEASE, **kw)
+        self.sizes = {"kernel": kernel, "rootfs": rootfs}
+
+    def shell(self, host, user, password):
+        session = super().shell(host, user, password)
+        run, camera = session.run, self
+
+        def old_run(command):
+            if command == camera_reflash.OLD_SYSUPGRADE:
+                camera.ran.append(command)
+                return 0, "parts"
+            if command == "cat /proc/mtd":
+                camera.ran.append(command)
+                return 0, OldCamera.MTD.format(**camera.sizes)
+            return run(command)
+
+        session.run = old_run
+        return session
+
+
+def _reflash(tmp_path, camera, marks):
+    devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    return CameraReflash(
+        devices,
+        Passwords(),
+        camera.shell,
+        Acquisition(package(tmp_path)),
+        marks,
+        ssh_key=Key(),
+        run_async=False,
+        sleep=lambda s: None,
+    )
+
+
+def test_an_older_sysupgrade_gets_the_kernel_and_the_file_system_apart(tmp_path):
+    marks = registry(tmp_path)
+    camera = OldCamera()
+    reflash = _reflash(tmp_path, camera, marks)
+    reflash.start("c1")
+    assert camera.files[camera_reflash.KERNEL_FILE] == b"K" * 1000
+    assert camera.files[camera_reflash.ROOTFS_FILE] == b"R" * 2000
+    assert PACKAGE not in camera.files
+    upgrade = next(c for c in camera.ran if "sysupgrade --" in c)
+    assert camera_reflash.UPGRADE_PARTS in upgrade and "--archive" not in upgrade
+    assert reflash.stateFor("c1")["state"] == "done" and marks.pending_for("c1", [MAC])
+
+
+def test_an_older_sysupgrade_camera_too_small_for_uhiles_is_not_touched(tmp_path):
+    marks = registry(tmp_path)
+    camera = OldCamera(kernel=512)
+    reflash = _reflash(tmp_path, camera, marks)
+    reflash.start("c1")
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["no-fit"]
+    assert not camera.files and not any("sysupgrade --" in c for c in camera.ran)
+    assert not marks.pending_for("c1") and not camera.env
+
+
+def test_an_older_sysupgrade_that_aborts_and_reboots_did_not_flash(tmp_path):
+    """v1.0.48 reboots the camera after «File … not found. Aborting.»: no «done» for that."""
+    marks = registry(tmp_path)
+    logs = iter(["Update kernel from /tmp/uImage.ssc30kq\nFile /tmp/uImage.ssc30kq not found. Aborting.\n", None])
+    camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=lambda: next(logs))
+    reflash = _reflash(tmp_path, camera, marks)
+    now = [0.0]
+    reflash._clock = lambda: now[0]
+    reflash._sleep = lambda s: now.__setitem__(0, now[0] + s)
+    camera.upgrade_log = lambda: next(logs)
+    original = camera.shell
+
+    def shell(host, user, password):
+        session = original(host, user, password)
+        run = session.run
+
+        def still_running(command):
+            if "pidof sysupgrade" in command:
+                log = camera.upgrade_log()
+                if log is None:
+                    raise ConnectionError("rebooted")
+                return 0, log
+            return run(command)
+
+        session.run = still_running
+        return session
+
+    reflash._shell = shell
+    reflash.start("c1")
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and "Aborting" in state["text"]
+    assert not marks.pending_for("c1")
