@@ -177,3 +177,33 @@ def test_battery_and_gps_only_when_the_flight_controller_sends_them():
     assert pc.problems({}, {"connected": True, "batteryRemaining": 55, "gpsFix": 3}, {}) == []
     assert [p["label"] for p in pc.problems({}, {"connected": True, "batteryRemaining": 12}, {})] == ["Батарея"]
     assert pc.problems({"level": "warning"}, {"connected": False, "cellVoltage": 3.0}, {}) == []
+
+
+def test_the_copy_for_claude_has_no_passwords_or_keys(tmp_path):
+    copied = []
+    r = reports(tmp_path, clipboard=copied.append)
+    path = r.write(
+        "link-problems",
+        "Проблем: 1",
+        {
+            "lines": ["wg: PrivateKey = aaaKEY= password=hunter2"],
+            "cameraPassword": "hunter2",
+            "file": r"C:\Users\Someone\x.log",
+            "url": "file:///C:/Users/Someone/y.qml",
+        },
+        problem=True,
+    )
+    assert r.copyForClaude(path)
+    text = copied[0]
+    assert "Проблеми зі зв’язком у польоті" in text and "PrivateKey = [redacted]" in text
+    assert "hunter2" not in text and "aaaKEY" not in text and "Someone" not in text
+    assert r.details(path)["what"][1] == "wg: PrivateKey = [redacted] password=[redacted]"
+    assert not r.copyForClaude(str(tmp_path / "other.json"))
+
+
+def test_reports_are_listed_by_day(tmp_path):
+    r = reports(tmp_path)
+    r.write("camera-lost", "камера не відповідає", {"returned": {"gapSeconds": 12}}, problem=True)
+    row = r.items[0]
+    assert (row["day"], row["icon"]) == ("Сьогодні", "camera")
+    assert r.details(row["path"])["handled"]["title"] == "Так: камера повернулась сама"

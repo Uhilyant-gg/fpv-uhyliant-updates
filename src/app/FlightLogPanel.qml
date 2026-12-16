@@ -20,6 +20,8 @@ Item {
  property string selected: ""
  property var details: ({})
  property var videos: []
+ property string wanted: ""     // a flight another tab asked for
+ signal wantedShown()
  property bool confirmDelete: false
  // «Точно видалити?» waits: only its button or a click on the list (owner 2.1.14).
  readonly property bool closeBlocked: confirmDelete
@@ -31,7 +33,17 @@ Item {
   videos = path && typeof dvrRuntime !== "undefined" && dvrRuntime ? blackBox.flightVideos(path, dvrRuntime.folder) : []
  }
  function chooseFirst() {
-  if (selected === "" && blackBox.flights.length > 0) choose(blackBox.flights[0].path)
+  var list = blackBox.flights
+  if (wanted !== "") {
+   for (var i = 0; i < list.length; i++) {
+    if (list[i].path !== wanted) continue
+    choose(wanted)
+    wanted = ""
+    wantedShown()
+    return
+   }
+  }
+  if (selected === "" && list.length > 0) choose(list[0].path)
  }
  function removeSelected() {
   if (!confirmDelete) { confirmDelete = true; return }

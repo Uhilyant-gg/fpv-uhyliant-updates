@@ -34,6 +34,8 @@ _SECRET_KEY_PARTS = (
 _SECRET_VALUE_PATTERNS = (
     re.compile(r'(?i)\b(authorization\s*:\s*(?:basic|bearer)\s+)[^\s,;]+'),
     re.compile(r'(?i)\b((?:password|passwd|secret|token|api[_-]?key|credential)\s*[=:]\s*)[^\s,;]+'),
+    # WireGuard's own lines (PrivateKey = …, PresharedKey = …) inside a copied log.
+    re.compile(r'(?i)\b((?:private|preshared)[_-]?key\s*[=:]\s*)[^\s,;]+'),
 )
 
 

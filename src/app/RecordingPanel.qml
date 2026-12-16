@@ -2,129 +2,203 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Flight videos: the folder, then the recordings by day. How they are recorded is set in
-// «Налаштування станції» → «Запис відео» (RecordingSettingsPanel.qml).
+// Flight videos (owner 2026-12-16): the disk on top, the recordings by day with their first frame and their flight,
+// the folder at the bottom. How they are recorded is set in «Налаштування станції» → «Запис відео»
+// (RecordingSettingsPanel.qml).
 Item {
  Theme { id: theme }
  id: root
  signal closeRequested()
  property bool inHub: false  // in a hub the hub's one «Закрити» serves
  signal settingsRequested()
- property color fg: theme.text
- property color sub: theme.textDim
- property color line: theme.line
- property color green: theme.ok
- property color red: theme.bad
+ signal flightRequested(string path)
+ readonly property var library: typeof videoLibrary !== "undefined" && videoLibrary ? videoLibrary : null
+ readonly property var items: library ? library.items : []
+ readonly property var previews: library ? library.previews : ({})
+ readonly property var disk: library ? library.disk : ({})
+ property string confirmPath: ""
+ // «Точно?» waits for its button: a click outside does not close the window.
+ readonly property bool closeBlocked: confirmPath !== ""
 
- Component.onCompleted: dvrRuntime.refreshRecordings()
+ Component.onCompleted: {
+  dvrRuntime.refreshRecordings()
+  if (library) library.reload()
+ }
+
+ function remove(path) {
+  if (confirmPath !== path) { confirmPath = path; return }
+  if (library) library.release(path)
+  dvrRuntime.deleteRecording(path)
+  confirmPath = ""
+ }
 
  ColumnLayout {
   anchors.fill: parent
-  spacing: 12
+  spacing: 10
 
   RowLayout {
+   visible: !root.inHub
    Layout.fillWidth: true
-   Text { text: "Записи відео"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "recordingClose"; visible: !root.inHub; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Text { text: "Записи відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
-  // Where the videos are; how they are recorded is set in «Налаштування станції» → «Запис відео».
-  RowLayout {
-   objectName: "recordingFolderRow"
+  Rectangle {
+   objectName: "recordingDisk"
+   visible: !!root.disk.text
    Layout.fillWidth: true
-   spacing: 8
-   Text { text: "Папка відео:"; color: root.sub; font.pixelSize: 13 }
-   Text {
-    objectName: "recordingFolderText"
-    text: dvrRuntime.folder
-    color: root.fg; font.pixelSize: 13; font.bold: true; elide: Text.ElideMiddle; Layout.fillWidth: true
+   implicitHeight: diskColumn.implicitHeight + 16
+   radius: 10
+   color: root.disk.low ? theme.winWarnBg : theme.winTile
+   ColumnLayout {
+    id: diskColumn
+    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+    anchors.leftMargin: 11; anchors.rightMargin: 11; anchors.topMargin: 8
+    spacing: 6
+    Text {
+     objectName: "recordingDiskText"
+     text: root.disk.text || ""
+     color: root.disk.low ? theme.winWarnText : theme.winText
+     font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Rectangle { // how full the whole disk is
+     Layout.fillWidth: true
+     implicitHeight: 6
+     radius: 3
+     color: theme.winBorderStrong
+     Rectangle { width: parent.width * (root.disk.filled || 0); height: parent.height; radius: 3; color: root.disk.low ? theme.winWarnFill : theme.winAccentFill }
+    }
    }
-   Button { objectName: "openRecordingFolder"; flat: true; text: "Відкрити"; onClicked: dvrRuntime.openFolder() }
-   Button { objectName: "recordingSettings"; flat: true; text: "Налаштування запису…"; onClicked: root.settingsRequested()
-    HoverHint { text: "Папка, вміст, формат, розмір, кадри, якість — у «Налаштування станції» → «Запис відео»." } }
   }
 
   Text {
    objectName: "recordingState"
    visible: dvrRuntime.recording
    text: "● Іде запис: " + dvrRuntime.elapsedText
-   color: root.red; font.bold: true
+   color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold
    Layout.fillWidth: true
   }
 
   Text {
-   visible: dvrRuntime.recordings.length === 0
+   visible: root.items.length === 0
    text: "Записів ще немає. Під час польоту натисніть «● REC» або F9."
-   color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
   }
-  Item { visible: dvrRuntime.recordings.length === 0; Layout.fillHeight: true }
+  Item { visible: root.items.length === 0; Layout.fillHeight: true }
 
-  // The recordings by day: each card says everything, ▶ opens it in the player chosen in Windows.
-  Rectangle {
-   visible: dvrRuntime.recordings.length > 0
+  ListView {
+   id: list
+   objectName: "recordingList"
+   visible: root.items.length > 0
    Layout.fillWidth: true
    Layout.fillHeight: true
-   radius: 10
-   color: theme.surface2
-   border.color: root.line
-   ListView {
-    id: list
-    objectName: "recordingList"
-    anchors.fill: parent
-    anchors.margins: 6
-    clip: true
-    spacing: 4
-    model: dvrRuntime.recordings
-    ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-    section.property: "day"
-    section.delegate: Text {
-     required property string section
-     text: section
-     color: root.sub; font.pixelSize: 12; font.bold: true
-     topPadding: 8; bottomPadding: 4; leftPadding: 6
-    }
-    delegate: Rectangle {
-     id: card
-     required property var modelData
-     objectName: "recordingItem"
-     width: list.width - theme.scrollGutter
-     height: 56
-     radius: 8
-     color: cardHover.hovered ? theme.hover : theme.surface
-     border.color: theme.line
-     property bool confirmDelete: false
-     HoverHandler { id: cardHover }
-     RowLayout {
-      anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-      spacing: 12
-      Button {
-       objectName: "recordingPlay"
-       Layout.preferredWidth: 40; Layout.preferredHeight: 40
-       Accessible.name: "Переглянути"
-       onClicked: dvrRuntime.playRecording(card.modelData.path)
-       HoverHint { text: "Відкрити в програвачі, вибраному у Windows." }
-       background: Rectangle { radius: 20; color: parent.hovered ? theme.accentHover : theme.accent }
-       contentItem: Item { SidebarIcon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; width: 18; height: 18; kind: "play"; color: theme.onAccent } }
-      }
-      Text { text: card.modelData.time; color: root.fg; font.pixelSize: 16; font.bold: true; font.family: theme.mono }
-      ColumnLayout {
-       spacing: 0
+   clip: true
+   spacing: 6
+   model: root.items
+   ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+   section.property: "day"
+   section.delegate: Text {
+    required property string section
+    text: section
+    color: theme.winText2; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
+    topPadding: 6; bottomPadding: 6; leftPadding: 2
+   }
+   delegate: Rectangle {
+    id: card
+    required property var modelData
+    objectName: "recordingItem"
+    readonly property var preview: root.previews[modelData.key] || ({})
+    readonly property bool confirming: root.confirmPath === modelData.path
+    width: list.width - theme.scrollGutter
+    height: Math.max(88, cardRow.implicitHeight + 16)
+    radius: 10
+    color: "transparent"
+    border.width: 1
+    border.color: theme.winBorder
+    RowLayout {
+     id: cardRow
+     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+     anchors.leftMargin: 8; anchors.rightMargin: 8
+     spacing: 10
+     Rectangle {
+      Layout.preferredWidth: 128; Layout.preferredHeight: 72
+      radius: 6
+      color: theme.winTile
+      clip: true
+      Icon { anchors.centerIn: parent; name: "movie"; size: 24; color: theme.winMuted; visible: thumb.status !== Image.Ready }
+      Image { id: thumb; objectName: "recordingThumb"; anchors.fill: parent; fillMode: Image.PreserveAspectCrop; asynchronous: true; source: card.preview.picture || "" }
+     }
+     ColumnLayout {
+      spacing: 3
+      Layout.fillWidth: true
+      RowLayout {
        Layout.fillWidth: true
-       Text { text: card.modelData.name; color: root.fg; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true }
-       Text { text: card.modelData.size + " · " + card.modelData.format; color: root.sub; font.pixelSize: 11 }
+       spacing: 8
+       Text { text: card.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+       Text { text: card.modelData.camera; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
       }
-      Button {
-       objectName: "recordingDelete"
-       flat: true
-       text: card.confirmDelete ? "Точно видалити?" : "Видалити"
-       visible: cardHover.hovered || card.confirmDelete
-       font.pixelSize: 12
-       onClicked: { if (!card.confirmDelete) { card.confirmDelete = true; return } dvrRuntime.deleteRecording(card.modelData.path) }
-       HoverHint { text: "Запис піде в Кошик Windows — його можна відновити." }
+      Text {
+       objectName: "recordingFacts"
+       text: [card.preview.duration, card.modelData.size].filter(function(x) { return !!x }).join(" · ")
+       color: theme.winText2; font.family: theme.font; font.pixelSize: 13
       }
+      Rectangle {
+       visible: card.modelData.breaks >= 0
+       radius: 6
+       implicitWidth: badge.implicitWidth + 12
+       implicitHeight: badge.implicitHeight + 4
+       color: card.modelData.breaks > 0 ? theme.winWarnBg : theme.winOkBg
+       Text {
+        id: badge
+        objectName: "recordingBadge"
+        anchors.centerIn: parent
+        text: card.modelData.breaks > 0 ? "обривів: " + card.modelData.breaks : "без обривів"
+        color: card.modelData.breaks > 0 ? theme.winWarnText : theme.winOkText
+        font.family: theme.font; font.pixelSize: 13
+       }
+      }
+     }
+     WindowButton {
+      objectName: "recordingFlight"
+      visible: card.modelData.flight !== "" && !card.confirming
+      text: "Відкрити політ"
+      onClicked: root.flightRequested(card.modelData.flight)
+     }
+     WindowButton {
+      objectName: "recordingPlay"
+      visible: !card.confirming
+      primary: true
+      text: "Переглянути"
+      hint: "Відкрити в програвачі, вибраному у Windows."
+      onClicked: dvrRuntime.playRecording(card.modelData.path)
+     }
+     Text { visible: card.confirming; text: "Видалити в Кошик?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
+     WindowButton { objectName: "recordingDeleteCancel"; visible: card.confirming; text: "Ні"; onClicked: root.confirmPath = "" }
+     WindowButton {
+      objectName: "recordingDelete"
+      danger: true
+      text: card.confirming ? "Так, у Кошик" : "Видалити"
+      hint: "Запис піде в Кошик Windows — його можна відновити."
+      onClicked: root.remove(card.modelData.path)
      }
     }
    }
+  }
+
+  // Where the videos are: a quiet line under everything.
+  RowLayout {
+   objectName: "recordingFolderRow"
+   Layout.fillWidth: true
+   spacing: 8
+   Text { text: "Папка відео:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+   Text {
+    objectName: "recordingFolderText"
+    text: dvrRuntime.folder
+    color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true
+   }
+   WindowButton { objectName: "openRecordingFolder"; text: "Відкрити"; onClicked: dvrRuntime.openFolder() }
+   WindowButton { objectName: "recordingSettings"; text: "Налаштування запису…"; onClicked: root.settingsRequested()
+    hint: "Папка, вміст, формат, розмір, кадри, якість — у «Налаштування станції» → «Запис відео»." }
   }
  }
 }

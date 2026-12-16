@@ -68,6 +68,7 @@ MODELS = {
     "starlinkDish": ("starlink_runtime", "StarlinkRuntime"),
     "cameraFeatures": ("camera_features", "CameraFeaturesRuntime"),
     "blackBox": ("flight_log", "BlackBoxRuntime"),
+    "videoLibrary": ("video_library", "VideoLibrary"),
     "linkTest": ("link_test", "LinkTestRuntime"),
     "mapMarks": ("map_marks", "MapMarksRuntime"),
     "windRuntime": ("wind", "WindRuntime"),

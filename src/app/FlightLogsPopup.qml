@@ -16,6 +16,8 @@ CenterPopup {
         active: false
         sourceComponent: Component {
             TabbedHub {
+                id: hub
+                property string wantedFlight: ""   // «Відкрити політ» in «Відео»: chosen when «Польоти» opens
                 anchors.fill: parent
                 anchors.margins: 16
                 title: "Польотні логи"
@@ -45,6 +47,8 @@ CenterPopup {
                 Component {
                     id: flightsPage
                     FlightLogPanel {
+                        wanted: hub.wantedFlight
+                        onWantedShown: hub.wantedFlight = ""
                         onCloseRequested: flightsPopup.close()
                     }
                 }
@@ -55,6 +59,10 @@ CenterPopup {
                 Component {
                     id: videoRecordingPage
                     RecordingPanel {
+                        onFlightRequested: path => {
+                            hub.wantedFlight = path;
+                            hub.select("flights");
+                        }
                         onSettingsRequested: {
                             flightsPopup.close();
                             w.openStationSettings("recording");
