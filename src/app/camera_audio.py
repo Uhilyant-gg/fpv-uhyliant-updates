@@ -520,6 +520,10 @@ class AudioRuntime(QObject):
             self._loud_run = 0
             if relay is not None:
                 relay.on_audio = self._hear
+        if relay is not None:
+            # The speakers opened now, at the flight's start, whether muted or not (bench 2.1.32: the first unmute
+            # stood the whole station 1,1 s while the PC's sound output opened). Sound on/off then only writes or not.
+            self._ensure_sink()
         self._update()
 
     def _hear(self, packet: bytes, now: float):
@@ -731,6 +735,8 @@ class AudioRuntime(QObject):
         self._muted = bool(muted)
         if self._muted:
             self._drop_sink()  # nothing waits in the speakers: on again = the newest sound at once
+            if self._relay is not None:
+                self._ensure_sink()  # a fresh one right away (the PC's output may have changed): unmute opens nothing
         self._save()
         self._update(force=True)
 

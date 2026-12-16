@@ -502,6 +502,16 @@ def build(rt):
         starlink=lambda: starlink_dish.safety,
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
+    # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).
+    from control_notice import ControlNotice
+
+    control_notice = ControlNotice(
+        camera_agent,
+        controller_actions.radio_port,
+        record=lambda level, text: diag.events.record('control', level, text),
+        black_box=black_box.noteControl,
+        timer=not x.first_run_acceptance_smoke,
+    )
     # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
     from hardware_autofix import HardwareAutoFix
     from hardware_trends import HardwareTrends
@@ -561,6 +571,7 @@ def build(rt):
         link_test,
         station_reports,
         camera_black_box,
+        control_notice,
         preflight_check,
         gps_source,
         map_marks,

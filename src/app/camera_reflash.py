@@ -37,6 +37,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import camera_flash_backup
 import camera_identity
+import camera_journal
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -260,6 +261,10 @@ class CameraReflash(QObject):
             self.changed.emit()
             return
         self._states[device_id] = {"state": "working", "text": TEXT["download-own"], "step": "send"}
+        identity_wg = ((identity.get("prepared") or {}).get("wireguard") or {}).get("address")
+        camera_journal.restart_begins(
+            device_id, (host, item.get("host"), item.get("lastSeenAddress"), identity_wg), clock=self._clock
+        )
         self.changed.emit()
         if self._run_async:
             threading.Thread(
@@ -528,6 +533,7 @@ class CameraReflash(QObject):
 
     def _finish(self, device_id, result):
         self._states[device_id] = dict(result)
+        camera_journal.restart_ends(device_id, clock=self._clock)
         if result.get("state") == "done":
             self._prepare_again(device_id)
         self.changed.emit()

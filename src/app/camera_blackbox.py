@@ -37,6 +37,7 @@ from camera_journal import (
     note,
     parse_lastboot,
     recent,
+    restarting,
 )
 
 RESTART_SLACK_S = 10.0  # a boot time later than the one known by more than this = the camera restarted
@@ -94,6 +95,7 @@ class CameraBlackBox(QObject):
         self._clock = clock
         self._watch: dict[str, dict] = {}  # host -> {"agent": last agent answer seen, "busy": bool, lost...}
         self._boots: dict[str, float] = {}  # host -> its boot time (camera_pace clock) last looked at
+        self._restarting: set[str] = set()  # addresses the station itself is updating or rebooting now
         self._told: list[float] = []  # boot times already told (one camera has a LAN and a WireGuard address)
         self._restart_found.connect(self._tell_restart)
         self._probed.connect(self._after_probe)
@@ -122,12 +124,20 @@ class CameraBlackBox(QObject):
             w = self._watch.setdefault(host, {"agent": 0.0, "armed": False, "busy": False, "lost": None})
             if at > w["agent"]:
                 w["agent"], w["armed"] = at, True
+        expected, over = restarting(clock=self._clock)
+        self._restarting = expected
+        for host in over:
+            # Back after the station's own restart (maybe at another of its addresses): an address still silent is
+            # watched again when its agent answers there. Never back (given up): still armed, the loss is told now.
+            w = self._watch.get(host)
+            if w is not None and any(last_heard(h) > last_heard(host) + SILENT_S for h in over):
+                w["armed"] = False
         for host, w in self._watch.items():
             if w["busy"]:
                 continue
             lost = w["lost"]
             if lost is None:
-                if w["armed"] and now - last_heard(host) >= SILENT_S:
+                if host not in expected and w["armed"] and now - last_heard(host) >= SILENT_S:
                     self._probe(host)
             elif last_heard(host) > lost["at"]:
                 self._back(host)
@@ -197,7 +207,7 @@ class CameraBlackBox(QObject):
 
     def _restarted(self, host, boot, unwatched=False):
         uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
-        expected = any(
+        expected = host in self._restarting or any(
             re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120 for a in recent(host)
         )
 
@@ -285,6 +295,8 @@ class CameraBlackBox(QObject):
             if answered:
                 self._back(host)
             return
+        if not answered and host in self._restarting:
+            return  # the station's own update or reboot began while the knock was on its way
         if answered:
             # Only the agent went quiet (stopped, restarted, another camera picked): watched again when it answers.
             w["armed"] = False

@@ -1867,6 +1867,20 @@ class CameraAgent(QObject):
         """Maybe armed: True unless the flight controller says it is disarmed (no telemetry = maybe)."""
         return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is not False
 
+    def control_health(self) -> tuple[str, str]:
+        """Is this station's radio steering the drone now (control_notice): ("off" | "waiting" | "ok" | "lost", why)."""
+        if not self._enabled or self._hold_frames or self._adopting_until:
+            return "off", ""
+        if getattr(self._actions, "via", "") != "script":
+            return "lost", "пульт не відповідає"
+        st = self._status
+        if not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
+            return "lost", "камера не відповідає"
+        state = st.get("state")
+        if state in ("hold", "failsafe"):
+            return "lost", "зв’язок зник, " + ("дрон тримає останні команди" if state == "hold" else "failsafe")
+        return ("ok" if state == "active" else "waiting"), ""
+
     def _refuse(self, text):
         self._message = text
         self.changed.emit()

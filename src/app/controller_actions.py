@@ -641,6 +641,12 @@ class ControllerActions(QObject):
         """How the channels come: "script" (all, as the radio has them), "joystick" (6 axes) or ""."""
         return self._via if self._values else ""
 
+    def radio_port(self) -> str:
+        """The radio's USB port while its channels come through our script («COM19»), else ""."""
+        find = getattr(self._source, "diagnosis", None)
+        diag = find() if callable(find) and self.via == "script" else None
+        return str(diag.get("port") or "") if diag and diag.get("stage") == "ok" else ""
+
     @Property("QVariantList", notify=channelsChanged)
     def channelRoles(self):
         """What each channel is for: a stick's name, an action's name, or ""."""

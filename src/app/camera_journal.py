@@ -44,6 +44,13 @@ _heard: dict[str, float] = {}  # host -> when anything last answered (monotonic)
 _agent: dict[str, float] = {}  # host -> when the agent last answered
 _state: dict[str, dict] = {}  # host -> the camera's last known state (from the agent)
 _device: dict[str, tuple[float, str]] = {}  # camera id -> (when its agent last answered, at which address)
+_device_hosts: dict[str, set[str]] = {}  # camera id -> every address its agent answered at (LAN, WireGuard, IPv6)
+# The station's own update or reboot of a camera (bench 2.1.32: «Камера зникла» twice while the station itself was
+# updating it): camera id -> {"hosts", "started", "ended" (None while the operation runs), "gone"}.
+_restarts: dict[str, dict] = {}
+RESTART_MAX_S = 900.0  # an operation that never said it ended
+RESTART_BACK_S = 240.0  # after it ended: this long for the camera to come back, then silence is a loss again
+GONE_S = 5.0  # silent this long = the camera went down (the agent answers 2×/s)
 
 
 _ZONE_TARGET = re.compile(r"/api/v1/zone\?(?:pt|x|y|vx|vy)=[-0-9]+(?:&(?:pt|x|y|vx|vy)=[-0-9]+)*")
@@ -97,6 +104,7 @@ def heard(host: str, agent: bool = False, state: dict | None = None, clock=time.
             _agent[host] = now
             if device:
                 _device[str(device)] = (now, host)
+                _device_hosts.setdefault(str(device), set()).add(host)
         if state:
             _state[host] = dict(state, at=now)
 
@@ -120,6 +128,50 @@ def device_agent_heard(device_id: str) -> float:
     """When the camera's agent last answered at any of its addresses (time.monotonic), 0.0 never."""
     with _lock:
         return _device.get(str(device_id or ""), (0.0, ""))[0]
+
+
+def restart_begins(device: str, hosts=(), clock=time.monotonic):
+    """The station starts an update, flash or reboot of this camera: its silence is expected until it is back."""
+    with _lock:
+        _restarts[str(device)] = {
+            "hosts": {str(h).strip() for h in hosts if str(h or "").strip()},
+            "started": clock(),
+            "ended": None,
+            "gone": False,
+        }
+
+
+def restart_ends(device: str, sent: bool = True, clock=time.monotonic):
+    """The operation is over: the camera has RESTART_BACK_S to come back. sent=False: nothing reached the camera."""
+    with _lock:
+        if not sent:
+            _restarts.pop(str(device), None)
+        elif str(device) in _restarts:
+            _restarts[str(device)]["ended"] = clock()
+
+
+def restarting(clock=time.monotonic) -> tuple[set[str], set[str]]:
+    """(the addresses of the cameras the station is restarting now, the addresses of those just back or given up).
+    A camera is back when it went silent and, the operation over, answers again."""
+    now = clock()
+    expected: set[str] = set()
+    over: set[str] = set()
+    with _lock:
+        for device, r in list(_restarts.items()):
+            hosts = r["hosts"] | _device_hosts.get(device, set())
+            heard_at = max((_heard.get(h, 0.0) for h in hosts), default=0.0)
+            silent = now - max(heard_at, r["started"]) >= GONE_S
+            ended = r["ended"]
+            if silent:
+                r["gone"] = True
+            late = now - r["started"] >= RESTART_MAX_S if ended is None else now - ended >= RESTART_BACK_S
+            back = ended is not None and r["gone"] and not silent and heard_at > ended
+            if back or late:
+                del _restarts[device]
+                over |= hosts
+            else:
+                expected |= hosts
+    return expected, over - expected
 
 
 def agent_heard_all() -> dict[str, float]:

@@ -99,6 +99,7 @@ class CameraGuard(QObject):
         self._noted_at = -1e9  # when (time.monotonic) it got it
         self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
         self._message = ""
+        self._restarting = ""  # camera_journal's window of the reboot the station sent
         self._done.connect(self._finish)
         self._timer = QTimer(self)
         self._timer.setInterval(every_ms)
@@ -262,6 +263,8 @@ class CameraGuard(QObject):
             self._busy = True
             self._reboot_at = time.monotonic() if confirmed else None
             self._message = "Перезавантажую камеру…"
+            self._restarting = device or host
+            camera_journal.restart_begins(self._restarting, (host,))
             self.changed.emit()
 
             def work():
@@ -306,6 +309,7 @@ class CameraGuard(QObject):
                 QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
             self._installed_on = ""  # the guard is checked again once the camera is back
+            camera_journal.restart_ends(self._restarting, sent=bool(result))
             if not result:
                 self._reboot_at = None
             self._message = (

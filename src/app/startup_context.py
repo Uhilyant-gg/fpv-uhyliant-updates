@@ -39,6 +39,7 @@ def expose(rt):
         ('diagnosticsRuntime', rt.diag),
         ('controllerRuntime', rt.controller),
         ('flightAlerts', rt.flight_alerts),
+        ('controlNotice', rt.control_notice),
         ('dvrRuntime', rt.dvr_runtime),
         ('broadcastRuntime', rt.broadcast),
         ('linkMonitor', rt.link_monitor),
