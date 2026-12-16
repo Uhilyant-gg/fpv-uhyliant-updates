@@ -51,8 +51,12 @@ OPTIONS = {
     # The USB camera's second stream (owner decision C, 2026-12-16): «лише основне» / «основне + тепловізор». On air it
     # goes as its window composed over the main video (the broadcast carries one picture: no second stream on air).
     'second': ('0', '1'),
+    # The camera's sound on air (owner 2026-12-16: «галочки … звук чи ні»). '0': the track stays (RTMP servers expect
+    # one) but carries silence. Changes live: it only lets the sound through or not.
+    'sound': ('1', '0'),
 }
-DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal', 'second': '0'}
+DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal', 'second': '0', 'sound': '1'}
+LIVE_OPTIONS = {'sound'}  # may change while on air
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
 RETRY_SECONDS = 5  # owner decision: retry every 5 s for as long as LIVE is on
 # A failure that waiting cannot fix: the pilot has to change something first.
@@ -207,7 +211,7 @@ class BroadcastRuntime(QObject):
 
     @Slot(str, str, result=bool)
     def setOption(self, key, value):
-        if key not in OPTIONS or str(value) not in OPTIONS[key] or self._wanted:
+        if key not in OPTIONS or str(value) not in OPTIONS[key] or (self._wanted and key not in LIVE_OPTIONS):
             return False
         self._settings.setValue(PREFIX + key, str(value))
         self.changed.emit()
@@ -354,7 +358,7 @@ class BroadcastRuntime(QObject):
         """A piece of the camera's sound (camera_audio.pcm): into the broadcast beside the picture."""
         transport = self._transport
         push = getattr(transport, 'push_audio', None) if transport is not None else None
-        if push is None:
+        if push is None or self._value('sound', '1') == '0':  # off: the encoder fills the track with silence
             return
         try:
             push(bytes(pcm))

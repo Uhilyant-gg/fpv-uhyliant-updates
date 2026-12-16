@@ -90,6 +90,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FoldSection.qml",
                 "ChipSwitcher.qml",
                 "WindowButton.qml",
+                "WinCheckBox.qml",
                 "HotkeysPopup.qml",
                 "AccountSettingsPopup.qml",
                 "ServerSettingsPopup.qml",
