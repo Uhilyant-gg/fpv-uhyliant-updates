@@ -17,7 +17,7 @@ Item {
 
  readonly property bool muted: cameraAudio.muted
  readonly property int volume: cameraAudio.volume
- // −60 … 0 dB → 0 … 1
+ // How loud the camera's sound is (RMS, the hiss already taken out by the station): −60 … 0 dBFS → 0 … 1
  readonly property real meter: Math.max(0, Math.min(1, (cameraAudio.level + 60) / 60))
 
  component IconButton: Button {
@@ -59,12 +59,18 @@ Item {
     width: parent.width * root.meter
     height: parent.height
     radius: 3
-    color: root.meter > 0.9 ? theme.warn : root.green
+    color: cameraAudio.clipping ? theme.warn : root.green
     Behavior on width { NumberAnimation { duration: 90 } }
    }
   }
+  Text { // the camera's input ran out of room: the loudest part of the sound is cut
+   objectName: "audioClipping"
+   visible: cameraAudio.clipping
+   text: "Звук гучніший, ніж витримує мікрофон камери — найгучніше обрізається."
+   color: theme.warn; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
+  }
   Text {
-   text: "Звук завжди йде в запис і трансляцію."
+   text: "Шум мікрофона станція приглушує сама. Звук завжди йде в запис і трансляцію."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }
