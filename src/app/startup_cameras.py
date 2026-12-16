@@ -555,6 +555,7 @@ def build(rt):
     )
     camera_thermal.pip = camera_pip
     camera_pip.thermal = camera_thermal
+    camera_thermal.changed.connect(camera_pip.changed)  # «Обладнання» / «Зв’язок»: what really arrives
     extra_windows.attach_thermal(camera_thermal)
     camera_thermal.attach_dvr(dvr_runtime)
     from camera_zone import CameraZone

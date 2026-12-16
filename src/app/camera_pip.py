@@ -21,6 +21,14 @@ composes nothing (its CPU down, no 30-fps cap: ``active`` false) and the picture
 and size are that window's place, «на весь екран» its full screen. No thermal packet for STREAM_SILENT_S while the
 camera says it sends: the station goes back to the composed picture for this camera until the station starts again.
 
+«USB-пристрої» (owner 2026-12-16): any USB video device — an analogue grabber (with a thermal or a day camera
+behind it), a digital USB thermal core (InfiRay / Topdon / HIKMICRO, Y16), a USB camera. The camera finds and names
+them itself (``devices`` in the answer); the station shows the list (unsupported ones with the reason), lets the
+pilot pick which one is used (``dev``, one at a time), the preset (``preset``: Авто / Мінімум / Баланс / Максимум,
+kept on the camera and here) and how it is shown (``display``: its own window — the second stream — or the corner of
+the main video, composed; kept here only). A grabber cannot tell a thermal camera from a day one: the pilot may name
+it (``names``, kept here); the window and the recording use that name.
+
 NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and capture cards).
 """
 
@@ -43,7 +51,18 @@ SIZE_MIN, SIZE_MAX = 15, 50
 SIZE_SMALL, SIZE_LARGE = 25, 40  # «Мала» / «Велика» (% of the frame's width; «Велика» = about half its height)
 LARGE_FROM = 33  # a size set before (the camera's default 30, the old slider) counts as «Велика» from here
 CORNERS = ("tl", "tr", "bl", "br")
-SAVED_KEYS = ("enabled", "size", "corner")  # what the station keeps per camera and gives back
+SAVED_KEYS = ("enabled", "size", "corner", "preset", "dev")  # what the station keeps per camera and gives back
+PRESETS = ("auto", "min", "bal", "max")
+PRESET_TEXT = {"auto": "Авто", "min": "Мінімум", "bal": "Баланс", "max": "Максимум"}
+DISPLAYS = ("window", "corner")  # its own window (the second stream) / composed into the main video's corner
+KIND_TEXT = {"grabber": "Аналогова камера (граббер)", "thermal": "Тепловізор USB", "camera": "USB-камера"}
+WHY_TEXT = {
+    "mjpeg": "дає лише MJPEG — камера не розпаковує його, не перевантажуючи процесор",
+    "h264": "дає лише H.264 — передати його як є камера не вміє",
+    "format": "невідомий формат картинки",
+}
+RAW_ONLY = ("Y16", "GREY")  # a digital thermal core's raw picture: only its own window (never composed)
+NAME_MAX = 24
 
 STREAM_SILENT_S = 15.0  # the camera sends its thermal stream but nothing comes: back to the composed picture
 
@@ -75,7 +94,41 @@ def clean(saved: dict) -> dict:
         out["size"] = max(SIZE_MIN, min(SIZE_MAX, saved["size"]))
     if saved.get("corner") in CORNERS:
         out["corner"] = saved["corner"]
+    if saved.get("preset") in PRESETS:
+        out["preset"] = saved["preset"]
+    if isinstance(saved.get("dev"), str) and dev_id_ok(saved["dev"]):
+        out["dev"] = saved["dev"]
+    if saved.get("display") in DISPLAYS:
+        out["display"] = saved["display"]
+    names = saved.get("names")
+    if isinstance(names, dict):
+        names = {k: v.strip()[:NAME_MAX] for k, v in names.items() if dev_id_ok(k) and isinstance(v, str) and v.strip()}
+        if names:
+            out["names"] = names
     return out
+
+
+def dev_id_ok(dev: str) -> bool:
+    """A USB vendor:product id as the camera gives it ("534d:2109"), or "" (the first one it can use)."""
+    if dev == "":
+        return True
+    head, _, tail = dev.partition(":")
+    hexa = set("0123456789abcdef")
+    return len(head) == 4 and len(tail) == 4 and set(head + tail) <= hexa
+
+
+def device_name(dev: dict, names: dict | None = None) -> str:
+    """What the pilot reads for a USB device: his own name for it, else its kind and the device's own name."""
+    own = (names or {}).get(str(dev.get("id") or ""))
+    if own:
+        return own
+    kind = str(dev.get("kind") or "")
+    label = str(dev.get("name") or "").strip()
+    if kind == "grabber":
+        return KIND_TEXT["grabber"]
+    if kind in KIND_TEXT:
+        return f"{KIND_TEXT[kind]} ({label})" if label else KIND_TEXT[kind]
+    return label or "USB-пристрій"
 
 
 def problem_text(state: dict) -> str:
@@ -164,6 +217,150 @@ class CameraPip(QObject):
         if self.streamOn and self.thermal is not None:
             return self.thermal.full()
         return bool((self._state or {}).get("swap"))
+
+    def _names(self) -> dict:
+        return dict((self._saved.get(self._camera) or {}).get("names") or {})
+
+    def _devices_list(self) -> list:
+        devices = (self._state or {}).get("devices")
+        return [d for d in devices if isinstance(d, dict)] if isinstance(devices, list) else []
+
+    def _active_device(self) -> dict:
+        usb = self._usb()
+        for dev in self._devices_list():
+            if usb.get("id") and dev.get("id") == usb.get("id"):
+                return dev
+        return {
+            "id": usb.get("id", ""),
+            "name": usb.get("name", ""),
+            "kind": usb.get("kind", ""),
+            "fmt": usb.get("format", ""),
+        }
+
+    @Property("QVariantList", notify=changed)
+    def devices(self):
+        """«USB-пристрої»: every USB video device the camera found, for QML."""
+        names = self._names()
+        active = self._usb().get("id", "")
+        out = []
+        for dev in self._devices_list():
+            dims = f"{dev.get('w')}×{dev.get('h')}" if dev.get("w") and dev.get("h") else ""
+            info = " · ".join(
+                str(x) for x in (dims, f"{dev['fps']} к/с" if dev.get("fps") else "", dev.get("fmt")) if x
+            )
+            out.append(
+                {
+                    "id": str(dev.get("id") or ""),
+                    "name": device_name(dev, names),
+                    "kind": str(dev.get("kind") or ""),
+                    "ok": bool(dev.get("ok")),
+                    "why": ""
+                    if dev.get("ok")
+                    else "Не підтримується: " + WHY_TEXT.get(str(dev.get("why") or ""), "невідомий формат"),
+                    "info": info,
+                    "active": bool(active) and dev.get("id") == active,
+                    "renamable": dev.get("kind") == "grabber",
+                }
+            )
+        return out
+
+    @Property(bool, notify=changed)
+    def canStream(self):
+        """The camera can send it as its own stream (and this station show it): «Показ» is a choice."""
+        return self._stream() is not None and self.thermal is not None
+
+    @Property(bool, notify=changed)
+    def hasDevices(self):
+        """The camera told its list of USB devices (a firmware with «USB-пристрої»)."""
+        return bool(self._devices_list())
+
+    @Property(str, notify=changed)
+    def deviceName(self):
+        """The used device's name: the window's and the recording's label."""
+        return device_name(self._active_device(), self._names()) if self.available else ""
+
+    @Property(str, notify=changed)
+    def preset(self):
+        state = self._state or {}
+        return state.get("preset") if state.get("preset") in PRESETS else "auto"
+
+    @Property(bool, notify=changed)
+    def hasPreset(self):
+        return "preset" in (self._state or {})
+
+    @Property(str, notify=changed)
+    def display(self):
+        """«Окремим вікном» (default) / «У кутку основного відео»."""
+        if self.rawOnly:
+            return "window"
+        return (self._saved.get(self._camera) or {}).get("display", "window")
+
+    @Property(bool, notify=changed)
+    def rawOnly(self):
+        """A digital thermal core's raw picture: the camera cannot compose it, only its own window."""
+        return str(self._usb().get("format") or "") in RAW_ONLY
+
+    @Property(str, notify=changed)
+    def streamInfo(self):
+        """What the second stream really carries now: «25 к/с · 400 кбіт/с · 720×576», or the pause."""
+        stream = self._stream() or {}
+        if not stream.get("on"):
+            return ""
+        if stream.get("paused"):
+            return "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
+        parts = []
+        if stream.get("fps"):
+            parts.append(f"{round(float(stream['fps']))} к/с")
+        kbps = stream.get("kbpsReal") or stream.get("kbps")
+        if kbps:
+            parts.append(f"{round(float(kbps))} кбіт/с")
+        if stream.get("w") and stream.get("h"):
+            parts.append(f"{stream['w']}×{stream['h']}")
+        return " · ".join(parts)
+
+    @Property(str, notify=changed)
+    def summary(self):
+        """«Обладнання»: the USB device's line — how it is shown and what really arrives at this station."""
+        if not self.available:
+            return ""
+        if not self.supported:
+            return "не підтримується"
+        if not self.enabled:
+            return "вимкнено"
+        stream = self._stream() or {}
+        if not stream.get("on"):
+            fps = (self._state or {}).get("fps")
+            return "у кутку основного відео" + (f" · {round(float(fps))} к/с" if fps else "")
+        if stream.get("paused"):
+            return "окремим вікном · пауза: слабкий канал, основне відео має перевагу"
+        thermal = self.thermal
+        got = []
+        if thermal is not None and getattr(thermal, "live", False):
+            got.append(f"{round(float(thermal.fps))} к/с")
+            got.append(f"{int(thermal.kbps)} кбіт/с")
+        else:
+            got.append("не доходить")
+        if stream.get("w") and stream.get("h"):
+            got.append(f"{stream['w']}×{stream['h']}")
+        breaks = int(getattr(thermal, "breaks", 0) or 0) if thermal is not None else 0
+        if breaks:
+            got.append(f"обривів: {breaks}")
+        return "окремим вікном · " + " · ".join(got)
+
+    @Property(bool, notify=changed)
+    def lagging(self):
+        """The second stream asked for and not arriving or paused («Обладнання» amber)."""
+        stream = self._stream() or {}
+        thermal = self.thermal
+        return bool(
+            stream.get("on") and (stream.get("paused") or not (thermal is not None and getattr(thermal, "live", False)))
+        )
+
+    @Property(int, notify=changed)
+    def receivedKbps(self):
+        """What arrives of the second stream now (kbit/s): «Зв’язок» adds it to the video's."""
+        thermal = self.thermal
+        return int(getattr(thermal, "kbps", 0) or 0) if thermal is not None else 0
 
     def _stream(self) -> dict | None:
         stream = (self._state or {}).get("stream")
@@ -269,6 +466,43 @@ class CameraPip(QObject):
             self._keep(corner=corner)
             self._send({"corner": corner}, {"corner": corner})
 
+    @Slot(str)
+    def setPreset(self, preset):
+        if preset in PRESETS and self.hasPreset:
+            self._keep(preset=preset)
+            self._send({"preset": preset}, {"preset": preset})
+
+    @Slot(str)
+    def setDevice(self, dev):
+        """«USB-пристрої»: this device is used (one at a time)."""
+        if dev_id_ok(dev) and self.hasDevices:
+            self._keep(dev=dev)
+            self._send({"dev": dev}, {"dev": dev})
+
+    @Slot(str)
+    def setDisplay(self, mode):
+        """«Окремим вікном» / «У кутку основного відео»: kept here; the next look asks the camera for it."""
+        if mode in DISPLAYS and self.supported:
+            self._keep(display=mode)
+            self.changed.emit()
+            camera = self._camera
+            if camera and not self._busy:
+                self._follow_stream(camera)
+
+    @Slot(str, str)
+    def rename(self, dev, name):
+        """The pilot's own name for a device (a grabber cannot tell a thermal camera from a day one); "" = its own."""
+        if not dev_id_ok(dev) or not dev:
+            return
+        names = self._names()
+        name = str(name or "").strip()[:NAME_MAX]
+        if name:
+            names[dev] = name
+        else:
+            names.pop(dev, None)
+        self._keep(names=names)
+        self.changed.emit()
+
     def forget(self, camera):
         """The camera was removed from the station: its thermal settings go too."""
         if self._saved.pop(camera, None) is not None:
@@ -314,7 +548,7 @@ class CameraPip(QObject):
     def _keep(self, **values):
         """The operator's choice, kept for this camera (given back when it is heard again)."""
         camera = self._camera
-        if not camera or not self.supported:
+        if not camera or not (self.supported or self.hasDevices):
             return
         saved = {**self._saved.get(camera, {}), **values}
         if saved != self._saved.get(camera):
@@ -362,8 +596,13 @@ class CameraPip(QObject):
                 self._stream_refused.add(camera)  # composed again for this run (an old way the packets cannot take)
         else:
             self._stream_since.pop(camera, None)
+        corner = self.display == "corner"
         want = bool(
-            self.enabled and self.supported and camera not in self._stream_refused and self.thermal.can_receive(camera)
+            self.enabled
+            and self.supported
+            and not corner
+            and camera not in self._stream_refused
+            and self.thermal.can_receive(camera)
         )
         if not self.enabled:
             return  # the camera reads no grabber: nothing to change
@@ -376,7 +615,7 @@ class CameraPip(QObject):
             )
 
     def _send(self, query: dict, optimistic: dict, fail_text="Камера не відповіла. Спробуйте ще раз"):
-        if self._busy or not self.supported:
+        if self._busy or not (self.supported or (set(query) == {"dev"} and self.hasDevices)):
             return
         target = self._target()
         if target is None:

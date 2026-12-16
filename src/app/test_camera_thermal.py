@@ -157,6 +157,8 @@ def test_a_lost_packet_drops_everything_up_to_the_next_key_frame():
 def test_the_thermal_file_lies_beside_the_main_recording():
     assert ct.recording_path(Path("C:/rec/2026-12-16 15-00 Кам.mp4")) == Path("C:/rec/2026-12-16 15-00 Кам_thermal.mp4")
     assert ct.recording_path("x/a.mkv").name == "a_thermal.mp4"
+    assert ct.recording_path("x/a.mp4", "Тепловізор USB (InfiRay)").name == "a — Тепловізор USB (InfiRay).mp4"
+    assert ct.recording_path("x/a.mp4", 'Ніч: "ліва"/ права').name == "a — Ніч ліва права.mp4"
 
 
 class FakeAv:
@@ -306,3 +308,49 @@ def test_no_relay_no_thermal_window():
 def test_runtime_time_source_is_monotonic_by_default():
     rt = ThermalRuntime(Devices(), Connections(), None, look_ms=0)
     assert rt._clock is time.monotonic
+
+
+class StreamPip:
+    def __init__(self, stream):
+        self.stream = stream
+        self.streamOn = True
+        self.deviceName = "Тепловізор USB (P2 Pro)"
+
+    def _stream(self):
+        return self.stream
+
+
+def test_the_station_counts_what_really_arrives_and_its_breaks(tmp_path):
+    clock = [100.0]
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, clock=lambda: clock[0], look_ms=0, recorder=Recorder)
+    rt.pip = StreamPip({"on": True, "paused": False})
+    rt._look()  # hooked, counting from now
+    for i in range(25):  # one second: 25 pictures of 2 packets of 1000 bytes
+        rt._see(rtp(2 * i, i, b"\0" * 988), 0.0)
+        rt._see(rtp(2 * i + 1, i, b"\0" * 988, marker=True), 0.0)
+    clock[0] += 1.0
+    rt._look()
+    assert rt.live and rt.fps == 25.0 and rt.kbps == round(50 * (1000 + 28) * 8 / 1000)
+    assert rt.state() == "live" and rt.breaks == 0
+    clock[0] += ct.LIVE_S + 1
+    rt._look()
+    assert not rt.live and rt.kbps == 0 and rt.breaks == 1 and rt.state() == "lost"
+    rt.pip.stream = {"on": True, "paused": True}
+    assert rt.state() == "paused"
+    rt.pip.streamOn = False
+    assert rt.state() == ""
+    dvr = Dvr()
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "g.mp4"
+    dvr.recordingChanged.emit()
+    assert Recorder.made[-1].path == tmp_path / "g — Тепловізор USB (P2 Pro).mp4"
+
+
+def test_the_black_box_tells_the_second_streams_breaks_apart():
+    import flight_log
+
+    tell = flight_log.WATCHED["thermal"]
+    assert tell("", "live") == "Друге відео (USB) іде"
+    assert tell("live", "lost") == "Друге відео (USB) зникло"
+    assert tell("live", "paused").startswith("Друге відео (USB) на паузі")
+    assert tell("live", "") == "Друге відео (USB) вимкнено" and tell("", "") == ""

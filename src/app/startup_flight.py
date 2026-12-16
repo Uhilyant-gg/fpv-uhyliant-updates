@@ -148,9 +148,19 @@ def build(rt):
             sample['reader'] = True
         if group.serverPingMs > 0:
             sample['serverPingMs'] = group.serverPingMs
-        extra = [w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('kind') == 'video']
+        extra = [
+            w.get('fps', 0)
+            for w in extra_windows.windows
+            if w.get('open') and w.get('kind') == 'video' and w.get('streamKind') != 'thermal'
+        ]
         if extra:
             sample['extraFps'] = extra
+        # The USB camera's second stream (owner 2026-12-16): its own figures and breaks, apart from the video's.
+        thermal_state = rt.camera_thermal.state() if getattr(rt, 'camera_thermal', None) is not None else ''
+        if thermal_state:
+            sample['thermal'] = thermal_state
+            sample['thermalFps'] = rt.camera_thermal.fps
+            sample['thermalKbps'] = rt.camera_thermal.kbps
         if wind_runtime.available:
             sample['windMs'] = wind_runtime.wind.get('speedMs')
             sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')

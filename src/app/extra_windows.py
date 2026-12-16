@@ -192,8 +192,11 @@ class ExtraWindowsRuntime(QObject):
         }
 
     # --- what QML shows -------------------------------------------------------
-    @staticmethod
-    def _label(stream_id):
+    def _label(self, stream_id):
+        if stream_id == THERMAL_ID:
+            # the USB device's own name (camera_pip.deviceName: the pilot's name for a grabber, «Тепловізор USB (…)»)
+            pip = getattr(self._thermal, "pip", None) if self._thermal is not None else None
+            return str(getattr(pip, "deviceName", "") or "") or "Тепловізор"
         return {MAP_ID: "Мапа"}.get(stream_id, "")
 
     def _streams(self):
@@ -285,7 +288,7 @@ class ExtraWindowsRuntime(QObject):
         return [
             {
                 "id": s.get("id"),
-                "name": self._cam(numbers.get(s.get("id"), 0)),
+                "name": self._label(s.get("id")) or self._cam(numbers.get(s.get("id"), 0)),
                 "kind": s.get("kind", ""),
                 "slot": open_by_stream.get(s.get("id"), -1),
                 "channel": channel_for(s),

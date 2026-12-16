@@ -393,3 +393,18 @@ def test_no_thermal_packets_back_to_the_composed_picture():
     assert "stream=0" in agent.calls[-1] and not pip.streamOn
     pip.refresh()
     assert "stream=1" not in agent.calls[-1]
+
+
+def test_hardware_line_says_how_it_is_shown_and_what_arrives():
+    pip, agent = stream_pip()
+    answer_stream(agent)
+    pip.refresh()
+    assert pip.summary.startswith("окремим вікном · не доходить") and pip.lagging
+    pip.thermal.live, pip.thermal.fps, pip.thermal.kbps, pip.thermal.breaks = True, 24.8, 402, 2
+    assert pip.summary == "окремим вікном · 25 к/с · 402 кбіт/с · обривів: 2" and not pip.lagging
+    assert pip.receivedKbps == 402
+    agent.st["stream"] = {**agent.st["stream"], "paused": True}
+    pip.refresh()
+    assert "пауза" in pip.summary and pip.lagging
+    pip.setDisplay("corner")
+    assert pip.summary.startswith("у кутку основного відео")

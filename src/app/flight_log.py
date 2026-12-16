@@ -50,6 +50,12 @@ WATCHED = {
     "recording": lambda old, new: "Почато запис відео" if new else "Запис відео зупинено",
     "starlinkObstructed": lambda old, new: "Starlink: перешкода в небі" if new else "Starlink: небо відкрите",
     "autoReason": lambda old, new: f"Авто: {new}" if new else "",
+    # The USB camera's second stream (its own window): its breaks apart from the main video's.
+    "thermal": lambda old, new: {
+        "live": "Друге відео (USB) іде",
+        "lost": "Друге відео (USB) зникло",
+        "paused": "Друге відео (USB) на паузі: слабкий канал, основне відео має перевагу",
+    }.get(new, "Друге відео (USB) вимкнено" if old else ""),
 }
 
 

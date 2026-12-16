@@ -49,10 +49,12 @@ def for_player(packet: bytes) -> bytes:
     return packet[:1] + bytes([(packet[1] & 0x80) | PLAYER_PT]) + packet[2:]
 
 
-def recording_path(main: str | Path) -> Path:
-    """The thermal file beside the main recording: ``flight.mp4`` → ``flight_thermal.mp4``."""
+def recording_path(main: str | Path, label: str = "") -> Path:
+    """The second stream's file beside the main recording: ``flight.mp4`` → ``flight_thermal.mp4``, or with the USB
+    device's name (camera_pip.deviceName): ``flight — Тепловізор USB (InfiRay).mp4``."""
     main = Path(main)
-    return main.with_name(main.stem + "_thermal.mp4")
+    safe = "".join(c for c in str(label or "") if c not in '<>:"/\\|?*' and ord(c) >= 32).strip(" .")[:40]
+    return main.with_name(f"{main.stem} — {safe}.mp4" if safe else main.stem + "_thermal.mp4")
 
 
 class Depacketizer:
@@ -251,6 +253,12 @@ class ThermalRuntime(QObject):
         self._last_at = None
         self._packets = 0
         self._live = False
+        self._bytes = 0  # since the last look: the station's own figures of what really arrives
+        self._frames = 0
+        self._counted_at = None
+        self._kbps = 0
+        self._fps = 0.0
+        self._breaks = 0  # times it stopped coming while it was asked for (the black box, «Обладнання»)
         self._rec = None
         self._dvr = None
         self._timer = QTimer(self)
@@ -274,6 +282,29 @@ class ThermalRuntime(QObject):
     @Property(str, notify=changed)
     def url(self):
         return self._url
+
+    @Property(int, notify=changed)
+    def kbps(self):
+        """What arrives of it at this station now (kbit/s)."""
+        return self._kbps if self._live else 0
+
+    @Property(float, notify=changed)
+    def fps(self):
+        return self._fps if self._live else 0.0
+
+    @Property(int, notify=changed)
+    def breaks(self):
+        return self._breaks
+
+    def state(self) -> str:
+        """For the black box: '' (not used), 'live', 'paused' (the camera holds it for the link), 'lost'."""
+        if not self.available:
+            return ""
+        pip = self.pip
+        stream = pip._stream() if pip is not None and hasattr(pip, "_stream") else None
+        if stream and stream.get("paused"):
+            return "paused"
+        return "live" if self._live else "lost"
 
     def can_receive(self, camera) -> bool:
         """This station shows a thermal stream of this camera: its video comes through the relay."""
@@ -329,9 +360,18 @@ class ThermalRuntime(QObject):
             if relay is not None:
                 self._open_output(device)
                 relay.on_thermal = self._see
-        live = self._last_at is not None and self._clock() - self._last_at < LIVE_S
-        if live != self._live:
-            self._live = live
+        now = self._clock()
+        live = self._last_at is not None and now - self._last_at < LIVE_S
+        if self._counted_at is not None and now > self._counted_at:
+            span = now - self._counted_at
+            kbps, fps = round(self._bytes * 8 / 1000 / span), round(self._frames / span, 1)
+        else:
+            kbps, fps = 0, 0.0
+        self._bytes, self._frames, self._counted_at = 0, 0, now
+        if self._live and not live and self.available:
+            self._breaks += 1
+        if live != self._live or kbps != self._kbps or fps != self._fps:
+            self._live, self._kbps, self._fps = live, kbps, fps
             self.changed.emit()
 
     def _open_output(self, device):
@@ -354,6 +394,9 @@ class ThermalRuntime(QObject):
         """In the relay's thread: never waits."""
         self._last_at = self._clock()
         self._packets += 1
+        self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
+        if len(packet) > 1 and packet[1] & 0x80:
+            self._frames += 1  # a picture's last packet
         dest, sock = self._dest, self._sock
         if dest is not None and sock is not None:
             try:
@@ -374,7 +417,8 @@ class ThermalRuntime(QObject):
         dvr = self._dvr
         path = dvr.current_path() if dvr is not None and dvr.recording else None
         if path and self._rec is None:
-            self._rec = self._recorder_factory(recording_path(path))
+            label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
+            self._rec = self._recorder_factory(recording_path(path, label))
         elif not path and self._rec is not None:
             rec, self._rec = self._rec, None
             rec.stop()
