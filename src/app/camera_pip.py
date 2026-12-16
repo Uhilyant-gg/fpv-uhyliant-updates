@@ -530,7 +530,10 @@ class CameraPip(QObject):
 
     # --- inside -------------------------------------------------------------------------------
     def _target(self):
-        camera = getattr(self._devices, "activeId", "") or ""
+        # The flown camera, else the one whose ⚙ is open on the home screen (bench 2.1.31: with no camera flown the
+        # ⚙ never showed «USB-пристрої», its only place outside the flight).
+        watched = getattr(self._agent, "watched", None)
+        camera = getattr(self._devices, "activeId", "") or (watched() if callable(watched) else "") or ""
         host = self._connections.control_host(camera) if camera else ""
         if camera != self._camera:
             self._camera = camera

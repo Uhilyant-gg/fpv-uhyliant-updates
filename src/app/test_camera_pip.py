@@ -408,3 +408,19 @@ def test_hardware_line_says_how_it_is_shown_and_what_arrives():
     assert "пауза" in pip.summary and pip.lagging
     pip.setDisplay("corner")
     assert pip.summary.startswith("у кутку основного відео")
+
+
+def test_home_screen_camera_settings_ask_the_watched_camera():
+    """Bench 2.1.31: no camera flown (activeId ""), the ⚙ open on the home screen → «USB-пристрої» of that camera."""
+
+    class NoneFlown:
+        activeId = ""
+
+    agent = Agent()
+    agent.watched = lambda: "cam"
+    pip = CameraPip(NoneFlown(), Connections(), agent, run_async=False, poll_ms=0)
+    pip.refresh()
+    assert agent.calls == ["/api/v1/pip"] and pip.available and pip.cameraId == "cam"
+    agent.watched = lambda: ""  # the ⚙ closed
+    pip.refresh()
+    assert not pip.available and pip.cameraId == ""

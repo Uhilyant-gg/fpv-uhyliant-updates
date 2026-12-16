@@ -260,10 +260,21 @@ class ExtraWindowsRuntime(QObject):
                     "display": self.display(slot["streamId"]) if slot["open"] else dict(DISPLAY_DEFAULT),
                     "state": self._state(slot, runtime),
                     "fps": self._fps.get(index, 0) if slot["open"] else 0,
+                    "kbps": self._kbps(slot),
                     "transport": self._transport.get(index, "") if slot["open"] else "",
                 }
             )
         return out
+
+    def _kbps(self, slot) -> int:
+        """What the window's stream carries now (kbit/s) for the flight bar's row: the thermal stream's own count
+        (bench 2.1.31: the row said «— Мбіт/с» while ~0,4 Мбіт/с came); 0 = not known."""
+        if not slot["open"] or slot["streamId"] != THERMAL_ID or self._thermal is None:
+            return 0
+        try:
+            return int(getattr(self._thermal, "kbps", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
 
     def _url(self, slot, runtime):
         if not slot["open"] or slot["streamId"] in OWN_IDS:

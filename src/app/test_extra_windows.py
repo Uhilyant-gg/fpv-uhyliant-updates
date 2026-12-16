@@ -481,6 +481,7 @@ class Thermal(QObject):
         self.pip = pip
         self.url = "file:///C:/x/push-c1-thermal.sdp"
         self.live = True
+        self.kbps = 410
         self.windows = None
 
     @property
@@ -545,3 +546,11 @@ def test_no_thermal_stream_no_thermal_window(tmp_path):
     rt, pip, thermal, tid = thermal_rt(tmp_path, on=False)
     assert rt._thermal_index() == -1 and rt.open(tid) == -1
     assert not any(s["id"] == tid for s in rt.sources)
+
+
+def test_the_thermal_window_tells_the_flight_bar_its_bitrate(tmp_path):
+    """Bench 2.1.31: row 2 of the flight bar said «— Мбіт/с» while ~0,4 Мбіт/с of the thermal stream came."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    win = rt.windows[rt._thermal_index()]
+    assert win["kbps"] == 410
+    assert all(w["kbps"] == 0 for w in rt.windows if not w["open"])
