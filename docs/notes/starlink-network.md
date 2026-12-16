@@ -149,3 +149,4 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   червоний банер «ЗЛІТ ЗАБОРОНЕНО» під час оновлення/перезавантаження антени (відсотки — від антени).
   Це локальна готовність станції; фізичний ARM з пульта не блокується. Окремий майбутній епік:
   пульт у режимі джойстика → канали → камера (потребує заліза й safety-контракту). Аудит UART: «Обладнання» → «Перевірити UART» (read-only: що на кожному порту камери, чи видно RC-вхід CRSF).
+- «Мапа неба» (2026-12-16): the map stands still, drone nose-up; the arrow = «Кут до носа» (dish heading − drone heading, plus = right of the nose), words under the map.

@@ -139,6 +139,14 @@ Item {
  readonly property string skyLevel: !dishUp || obstructed < 0 ? "off" : (st.currentlyObstructed || obstructed >= 15 ? "bad" : (obstructed >= 5 ? "warn" : "ok"))
  readonly property string mountText: mount.angle === undefined || mount.angle < 0 ? "не визначено · " + (mount.samples || 0) + " з " + (mount.needed || 40)
                                      : mount.angle + "° · " + (mount.source === "manual" ? "вручну" : "автоматично")
+ // «Кут до носа» is the dish's heading less the drone's, both clockwise: a plus angle is the dish turned to the
+ // right of the nose (starlink_mount.drone_heading_from_dish). -1: not known.
+ readonly property int mountTurn: mount.angle === undefined || mount.angle < 0 ? -1 : Math.round(mount.angle) % 360
+ readonly property string mountWords: mountTurn < 0 ? "Поворот Starlink ще не визначено"
+                                      : mountTurn === 0 ? "Starlink дивиться по носу дрона"
+                                      : mountTurn === 180 ? "Starlink повернутий на 180° — назад, до хвоста"
+                                      : mountTurn < 180 ? "Starlink повернутий на " + mountTurn + "° праворуч від носа"
+                                      : "Starlink повернутий на " + (360 - mountTurn) + "° ліворуч від носа"
  readonly property string gpsWord: st.gpsValid === undefined || st.gpsValid === null ? "" : (st.gpsValid ? "є" : "немає")
  readonly property string confidence: pos.sigmaM === undefined ? "—" : (pos.sigmaM <= 10 ? "висока" : (pos.sigmaM <= 30 ? "середня" : "низька"))
  readonly property var attitudeRows: [
@@ -321,16 +329,23 @@ Item {
      objectName: "starlinkSkyMap"
      icon: "radar"; title: "Мапа неба"; state: root.skyState; stateLevel: root.skyLevel
      readonly property var reset: starlinkDish.skyReset || ({})
-     RowLayout {
+     ColumnLayout {
       id: skyBody
       objectName: "starlinkSkyBody"
       Layout.fillWidth: true
-      spacing: 10
+      spacing: 6
+      // The map stands still (owner): the drone in the middle, nose up, and the dish turned around it.
+      Item {
+       id: skyMapView
+       Layout.fillWidth: true
+       Layout.preferredHeight: 216
+       readonly property real cx: width / 2
+       readonly property real cy: height / 2
       Canvas {
        id: skyCanvas
        objectName: "starlinkSkyCanvas"
-       Layout.preferredWidth: 120; Layout.preferredHeight: 120
-       Layout.alignment: Qt.AlignTop
+       anchors.centerIn: parent
+       width: 216; height: 216
        property var skyData: root.sky
        // The dish's map is turned by the mount angle (clockwise, as the angle is measured), so the drone's nose is up
        // (owner, 2026-12-02). With north up (newer firmware says so) it turns by the drone's heading. -1: not known.
@@ -344,7 +359,7 @@ Item {
        onPaint: {
         var ctx = getContext("2d")
         ctx.reset()
-        var r = 55, cx = 60, cy = 60
+        var r = 104, cx = 108, cy = 108
         ctx.fillStyle = theme.winTile
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill()
         var rows = skyData.rows || 0, cols = skyData.cols || 0, cells = skyData.snr || []
@@ -369,31 +384,80 @@ Item {
         ctx.strokeStyle = theme.winBorderStrong
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
         ctx.strokeStyle = theme.winBorder
-        ctx.beginPath(); ctx.arc(cx, cy, 36, 0, Math.PI * 2); ctx.stroke()
-        ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2); ctx.stroke()
-        // The dashed line: where the antenna looks (the map's own top), seen from the drone's nose.
-        if (angle >= 0) {
-         var rad = turn * Math.PI / 180
-         ctx.save()
-         ctx.strokeStyle = theme.winWarnFill; ctx.lineWidth = 1
-         ctx.setLineDash([3, 3])
-         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + 48 * Math.sin(rad), cy - 48 * Math.cos(rad)); ctx.stroke()
-         ctx.restore()
-        }
-        ctx.fillStyle = theme.winAccentFill
-        ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill()
-        ctx.fillStyle = theme.winMuted
-        ctx.font = "9px '" + theme.font + "'"
-        ctx.textAlign = "left"
-        ctx.fillText("ніс", 54, 9)
-        ctx.fillText("ліво", 2, 63)
-        ctx.fillText("право", 100, 63)
+        ctx.beginPath(); ctx.arc(cx, cy, 69, 0, Math.PI * 2); ctx.stroke()
+        ctx.beginPath(); ctx.arc(cx, cy, 35, 0, Math.PI * 2); ctx.stroke()
+        // The drone from above, nose up: four arms with rotors, the body, the pointed nose.
+        ctx.strokeStyle = theme.winText
+        ctx.fillStyle = theme.winText
+        ctx.lineWidth = 3
+        ctx.beginPath()
+        ctx.moveTo(cx - 17, cy - 15); ctx.lineTo(cx + 17, cy + 17)
+        ctx.moveTo(cx + 17, cy - 15); ctx.lineTo(cx - 17, cy + 17)
+        ctx.stroke()
+        ctx.lineWidth = 1.5
+        var rotors = [[-17, -15], [17, -15], [-17, 17], [17, 17]]
+        for (var i = 0; i < rotors.length; i++) { ctx.beginPath(); ctx.arc(cx + rotors[i][0], cy + rotors[i][1], 9, 0, Math.PI * 2); ctx.stroke() }
+        ctx.beginPath()
+        ctx.moveTo(cx, cy - 20); ctx.lineTo(cx + 7, cy - 8); ctx.lineTo(cx + 7, cy + 13); ctx.lineTo(cx - 7, cy + 13); ctx.lineTo(cx - 7, cy - 8)
+        ctx.closePath(); ctx.fill()
        }
+      }
+       // The dish and where it looks: turned around the drone by «Кут до носа», clockwise from the nose.
+       Item {
+        id: dishArrow
+        objectName: "starlinkDishArrow"
+        visible: root.mountTurn >= 0
+        x: skyMapView.cx; y: skyMapView.cy
+        rotation: root.mountTurn < 0 ? 0 : root.mountTurn
+        transformOrigin: Item.TopLeft
+        Rectangle { x: -13; y: -41; width: 26; height: 11; radius: 2; color: theme.winWarnFill; border.width: 1; border.color: theme.winText }
+        Rectangle { x: -1.5; y: -68; width: 3; height: 27; color: theme.winWarnFill }
+        Canvas {
+         x: -7; y: -78; width: 14; height: 12
+         onPaint: {
+          var c = getContext("2d")
+          c.reset()
+          c.fillStyle = theme.winWarnFill
+          c.beginPath(); c.moveTo(7, 0); c.lineTo(14, 12); c.lineTo(0, 12); c.closePath(); c.fill()
+         }
+        }
+       }
+       // Its name beside the arrow's tip: to the side when the arrow is upright, above it when it lies flat.
+       Rectangle {
+        id: dishLabel
+        visible: root.mountTurn >= 0
+        readonly property real rad: (root.mountTurn < 0 ? 0 : root.mountTurn) * Math.PI / 180
+        readonly property real tipX: skyMapView.cx + 70 * Math.sin(rad)
+        readonly property real tipY: skyMapView.cy - 70 * Math.cos(rad)
+        readonly property bool flat: Math.abs(Math.sin(rad)) > 0.8
+        width: dishLabelText.implicitWidth + 8; height: dishLabelText.implicitHeight + 4
+        radius: 4; color: theme.winTile; opacity: 0.92
+        x: Math.max(0, Math.min(skyMapView.width - width, flat ? tipX - width / 2 : (Math.sin(rad) >= -0.01 ? tipX + 10 : tipX - width - 10)))
+        y: Math.max(0, Math.min(skyMapView.height - height, flat ? tipY - height - 9 : tipY - height / 2))
+        Text {
+         id: dishLabelText
+         objectName: "starlinkDishLabel"
+         anchors.centerIn: parent
+         text: "Starlink\nдивиться сюди"
+         horizontalAlignment: Text.AlignHCenter
+         color: theme.winText; font.family: theme.font; font.pixelSize: 12; font.weight: Font.DemiBold
+        }
+       }
+       // «ніс» right above the nose; the sides at the map's edges.
+       Text { objectName: "starlinkSkyNose"; text: "ніс"; x: skyMapView.cx - width / 2; y: 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+       Text { objectName: "starlinkSkyLeft"; text: "ліво"; x: skyMapView.cx - 100; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+       Text { objectName: "starlinkSkyRight"; text: "право"; x: skyMapView.cx + 100 - width; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+      }
+      Text {
+       objectName: "starlinkDishWords"
+       text: root.mountWords
+       Layout.fillWidth: true
+       horizontalAlignment: Text.AlignHCenter
+       wrapMode: Text.Wrap
+       color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold
       }
       ColumnLayout {
        Layout.fillWidth: true
-       Layout.preferredWidth: 10
-       Layout.alignment: Qt.AlignTop
        spacing: 4
        KeyValueGrid {
         rows: [{k: "Заповнено", v: root.skyFilled < 0 ? "—" : root.skyFilled + " %"},
