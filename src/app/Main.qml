@@ -1153,6 +1153,11 @@ ApplicationWindow {
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
                 onOpenCharts: w.toggleSheet(streamChartsPopup)
+                // The Starlink ban's row in the message line (#713): the Starlink window at «Керування антеною».
+                onMessageAction: function (key) {
+                    if (key === "starlinkBan")
+                        starlinkPopup.openAtControls();
+                }
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = !w.flightBarHidden

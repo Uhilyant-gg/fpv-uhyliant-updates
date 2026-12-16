@@ -15,6 +15,8 @@ Rectangle {
  signal openStarlink()
  // A click on the delay graph (owner 2026-12-16): «Графіки потоків», more charts of the streams.
  signal openCharts()
+ // A message's own button in the message line's list (MessageLine.qml): its key.
+ signal messageAction(string key)
  signal openBroadcastSettings()
  signal leaveFlight()
  signal hideRequested()
@@ -465,6 +467,7 @@ Rectangle {
    Layout.leftMargin: 6
    Layout.rightMargin: 6
    Layout.alignment: Qt.AlignVCenter
+   onActionRequested: function (key) { root.messageAction(key) }
    items: (root.sentence() !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: root.sentence(), detail: ""}] : []).concat(root.messages || [])
   }
 

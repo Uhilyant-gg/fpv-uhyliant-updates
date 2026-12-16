@@ -80,6 +80,22 @@ def visible(name):
 
 
 assert item.isVisible()
+# Owner 2026-12-16: the dish asks for a reboot to finish its update: the card says so; the station never reboots it.
+assert not visible("starlinkRebootAsk")
+rt._safety = rt._gate.observe(True, {"stateText": "на зв’язку", "updateRequiresReboot": True})
+rt.changed.emit()
+for _ in range(3): app.processEvents()
+assert visible("starlinkRebootAsk")
+assert "лише після посадки" in find("starlinkRebootAsk").property("text"), "armed: the reboot waits for the landing"
+assert tc.EXPECTED["reboot"] not in drone.got, "nothing sent by itself"
+rt._safety = rt._gate.observe(True, {"stateText": "на зв’язку", "softwareUpdateState": 3, "softwareUpdateProgress": 42})
+rt.changed.emit()
+for _ in range(3): app.processEvents()
+assert "42 %" in find("starlinkRebootAsk").property("text")
+rt._safety = {"blocked": False}
+rt.changed.emit()
+for _ in range(3): app.processEvents()
+assert not visible("starlinkRebootAsk")
 # The card shows its buttons at once (approved design 2026-12-15); the reset button is by the map, not among them.
 assert visible("starlinkAction-reboot"), "the card is not folded any more"
 sky_node = find("starlinkAction-skyMap", find("starlinkControls-sky"))

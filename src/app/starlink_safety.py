@@ -32,6 +32,29 @@ SHORT = {
     'rebooting': 'перезавантаження',
     'faulted': 'помилка оновлення',
 }
+# The message line (owner 2026-12-16: «оновлення старлінк та потреба перезапуску забороняють арм. процес оновлення
+# показується в строці повідомлень»). On the ground the ban is said; in the air nothing is changed, only told.
+MESSAGE = {
+    'updating': 'Starlink оновлюється',
+    'reboot-required': 'Starlink: потрібен перезапуск',
+    'rebooting': 'Starlink перезавантажується',
+    'faulted': 'Starlink: помилка оновлення',
+}
+GROUND_TAIL = ' · арм заборонено'
+AIR_TAIL = ' · у повітрі нічого не змінюється, арм заборонено після посадки'
+
+
+def message(safety, armed=None) -> str:
+    """The message line's text for this safety result; "" when nothing forbids. ``armed`` True: the drone flies (the
+    station touches nothing then), so the text says the ban starts after the landing."""
+    safety = dict(safety or {})
+    if safety.get('blocked') is not True:
+        return ''
+    reason = str(safety.get('reason') or '')
+    text = MESSAGE.get(reason, 'Starlink: зліт заборонено')
+    if reason == 'updating':
+        text = f'{text}: {int(safety.get("progress") or 0)} %'
+    return text + (AIR_TAIL if armed is True else GROUND_TAIL)
 
 
 class StarlinkUpdateGate:
@@ -108,7 +131,7 @@ class StarlinkUpdateGate:
             if self._reason == 'updating':
                 text = f'{text} {int(self._progress)}%'
                 short = f'{short} {int(self._progress)}%'
-        return {
+        out = {
             'blocked': self._blocked,
             'reason': self._reason,
             'text': text,
@@ -118,3 +141,5 @@ class StarlinkUpdateGate:
             'updating': self._reason == 'updating',
             'stableSeconds': STABLE_SECONDS,
         }
+        out['message'] = message(out)
+        return out

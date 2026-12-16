@@ -7,12 +7,18 @@ with «Керування дроном через станцію» on, camera_ag
 one the flight controller itself arms with (fc_switches: its channel and arming range, audit 2.1.26 A3); while it is not
 known nothing is held, and «Обладнання» says so. The station never disarms a drone that is already armed (it only shows
 red) and never sends an arm value. A non-critical problem (GPS without a fix) is only amber, nothing is blocked.
+
+The drone's Starlink dish (owner 2026-12-16: «оновлення старлінк та потреба перезапуску забороняють арм») is read
+straight from its update gate (starlink_safety) every tick, not only through the check at «Почати політ»: an update that
+starts later, or a dish asking for a reboot, blocks arming the same way, and the block lifts by itself once the dish is
+back and stable. Like every other reason it only holds the switch of a drone KNOWN disarmed (ArmHold).
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from number_utils import number_or_none as _number
+from preflight_check import problems as _preflight_problems
 
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
@@ -122,6 +128,13 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
     return [{"key": k, "label": label, "level": level, "text": text} for k, label, level, text in items]
 
 
+def with_starlink(problems, starlink) -> list[dict]:
+    """The problems with the dish's CURRENT update ban instead of the one seen at «Почати політ» (that one may be old,
+    or the update may have started since)."""
+    out = [dict(p or {}) for p in problems or [] if (p or {}).get("label") != "Starlink"]
+    return out + _preflight_problems({}, {}, dict(starlink or {}))
+
+
 def critical(problems, prepare_block=None, video_lost=False) -> str:
     """The first critical reason, "" when none."""
     for p in problems or []:
@@ -146,8 +159,10 @@ class ArmBlock(QObject):
         telemetry=lambda: {},
         camera_temp=lambda: None,
         gps=lambda: (False, "", ""),
+        starlink=None,
     ):
         super().__init__()
+        self._starlink = starlink  # the drone dish's update ban (starlink_runtime.safety); None: only the preflight's
         self._problems, self._prepare_block, self._video_lost = problems, prepare_block, video_lost
         self._telemetry, self._camera_temp = telemetry, camera_temp
         self._gps = gps
@@ -186,6 +201,8 @@ class ArmBlock(QObject):
         if self._active:
             try:
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
+                if self._starlink is not None:
+                    problems = with_starlink(problems, self._starlink())
                 reason = critical(problems, block, lost)
                 items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps())
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
