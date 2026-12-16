@@ -29,6 +29,7 @@ Window {
         }
         VideoZoom {
             id: detachedPrimaryZoom
+            blockers: [detachedTargetZoom]
             // A RIGHT click captures the target or releases the held one (owner 2026-12-16; the left button captures
             // nothing; the radio's switch has priority: camera_zone.click). Not with «Захват цілі» switched off.
             pickEnabled: (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
@@ -43,6 +44,14 @@ Window {
         video: detachedPrimaryVideoOut
         zoom: detachedPrimaryZoom
         enabled: false
+    }
+    // The held target enlarged in a corner (TargetZoom: with a capture, never in the recording).
+    TargetZoom {
+        id: detachedTargetZoom
+        objectName: "detachedTargetZoom"
+        video: detachedPrimaryVideoOut
+        area: detachedPrimaryVideoOut
+        pictureSettings: extraWindows.mainDisplay
     }
     OsdOverlay {
         anchors.fill: parent

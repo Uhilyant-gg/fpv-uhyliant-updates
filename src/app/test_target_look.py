@@ -88,3 +88,23 @@ def test_the_mode_is_kept_and_a_bad_one_ignored(tmp_path):
     assert look.mode == "point" and seen == ["point"]
     assert json.loads(path.read_text(encoding="utf-8"))["mode"] == "point"
     assert "zone" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_the_zoom_window_is_x3_in_a_free_corner_and_both_are_kept(tmp_path):
+    path = tmp_path / "target-look.json"
+    look = TargetLook(path)
+    assert look.zoom == 3.0 and look.zoomCorner == "auto"
+    assert (look.zoomMin, look.zoomMax) == (2.0, 8.0)
+    look.setZoom(5.5)
+    look.setZoomCorner("bl")
+    look.setZoomCorner("middle")  # not a corner: ignored
+    look.setZoom(float("nan"))
+    again = TargetLook(path)
+    assert again.zoom == 5.5 and again.zoomCorner == "bl"
+    again.setZoom(40)
+    assert again.zoom == 8.0
+    again.setZoom(1)
+    assert again.zoom == 2.0
+    path.write_text(json.dumps({"zoom": "x", "zoomCorner": 3}), encoding="utf-8")
+    bad = TargetLook(path)
+    assert bad.zoom == 3.0 and bad.zoomCorner == "auto"

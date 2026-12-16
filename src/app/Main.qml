@@ -1390,7 +1390,7 @@ ApplicationWindow {
                         enabled: !w.setupMode
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
-                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard]
+                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom]
                         // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
                         // button captures nothing); not while the radio's switch holds the capture (camera_zone.click).
                         // Not while swapped into a window, nor while the OSD is arranged, nor with «Захват цілі»
@@ -1431,6 +1431,22 @@ ApplicationWindow {
                     enabled: false
                     z: (w.setupMode ? setupPicture.z : videoOut.z) + 0.5
                     opacity: (w.setupMode ? setupPicture.box : videoOut.box) ? 0 : 1
+                }
+                // The zoom window of the held target (owner 2026-12-16 «Разом із захватом»): opens with a capture (mouse or
+                // switch), closes with the release; the free corner, never over the thermal picture or the OSD. Not in
+                // the recording or the broadcast (recordComposite copies only its own items).
+                TargetZoom {
+                    id: targetZoom
+                    video: w.setupMode ? setupPicture : videoOut
+                    area: flightArea
+                    osd: flightOsd
+                    pictureSettings: extraWindows.mainDisplay
+                    visible: active && frame.width > 0 && !primaryDetached && !w.osdMoving
+                    z: 6
+                    obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
+                        extraRepeater.count > 0 && extraRepeater.itemAt(0) && extraRepeater.itemAt(0).visible ? extraRepeater.itemAt(0) : null,
+                        extraRepeater.count > 1 && extraRepeater.itemAt(1) && extraRepeater.itemAt(1).visible ? extraRepeater.itemAt(1) : null,
+                        extraRepeater.count > 2 && extraRepeater.itemAt(2) && extraRepeater.itemAt(2).visible ? extraRepeater.itemAt(2) : null]
                 }
                 // The older single second stream keeps an output; its window is replaced by the windows below.
                 VideoOutput {

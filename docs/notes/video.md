@@ -2,6 +2,17 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
+  захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
+  opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»
+  trigger/settings/ZoneNotice. A ShaderEffectSource of the main VideoOutput (the decoded frame's own pixels on the GPU,
+  the item's own wheel zoom/effect left out, «Антитуман»/«Чіткість» put on again) cropped around zoneTracker.shown:
+  follows the target in «Стежити», stays on the point in «Точка». ×3 default, wheel over it ×2…×8 (targetLook.zoom,
+  remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
+  the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
+  a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
+  on it = release (camera_zone.click). NOT in the DVR recording or the broadcast (recordComposite copies only its own
+  items: the clean picture). Test: test_target_zoom_qml.py.
 - CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
   coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
   firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag

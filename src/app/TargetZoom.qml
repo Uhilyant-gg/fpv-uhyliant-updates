@@ -1,0 +1,288 @@
+import QtQuick
+import QtQuick.Window
+
+// The zoom window of a captured target (owner 2026-12-16: «при виборі цілі вікно зуму не з'являється», his choice
+// «Разом із захватом»: no toggle of its own). A capture (right click or the radio's switch) opens it in a corner of the
+// screen, a release closes it. It shows the held target's part of the MAIN video enlarged (targetLook.zoom, ×3 by
+// default; the mouse wheel over it changes it, remembered): the station crops the decoded picture on the graphics card
+// (a ShaderEffectSource of the video item: the decoded frame's own pixels, no second stream, nothing asked from the
+// camera). «Стежити за ціллю»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
+// fixed point. Never in the recording or the broadcast (they copy only their own items: the clean picture).
+// Where: the free corner, by itself (`auto`): never over the camera's thermal picture (cameraPip: the opposite top corner
+// first), the OSD's tiles, the flight screen's panels (`obstacles`) or the target itself. Dragged with the left button it
+// goes to the nearest corner and stays there (targetLook.zoomCorner) unless the thermal picture is moved under it. A
+// right click on it releases the target, as on the video.
+// Put it over the video item as a sibling, never inside a layered video (the layer's own zoom would cut it).
+Item {
+ id: root
+ objectName: "targetZoom"
+ Theme { id: theme }
+ // The video item (a VideoOutput, or the setup screen's photo) and the area whose corners it uses.
+ property Item video: null
+ property Item area: parent
+ // Items it must not cover (the flight bar, the side panel, the tool buttons, the additional windows…) and the OSD
+ // overlay whose «osd-» tiles it keeps clear of.
+ property var obstacles: []
+ property Item osd: null
+ // «Антитуман» / «Чіткість відео» as on the main video (extraWindows.mainDisplay); none in the tests.
+ property var pictureSettings: null
+ property real margin: 12
+ readonly property var tracker: typeof zoneTracker !== "undefined" && zoneTracker ? zoneTracker : null
+ readonly property var zoneModel: typeof cameraZone !== "undefined" && cameraZone ? cameraZone : null
+ readonly property var look: typeof targetLook !== "undefined" && targetLook ? targetLook : null
+ readonly property var pip: typeof cameraPip !== "undefined" && cameraPip ? cameraPip : null
+ readonly property var shown: tracker ? tracker.shown : ({})
+ readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
+ readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
+                              && ((tracker !== null && tracker.lost === true) || zoneModel.searching === true)
+ readonly property bool active: video !== null && video.visible && area !== null && held && shown.valid === true
+ visible: active && frame.width > 0
+ z: 5
+
+ // The magnification: the pilot's (remembered), shown with a short glide.
+ readonly property real factorWanted: look ? look.zoom : 3
+ property real factor: factorWanted
+ Behavior on factor { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+
+ // A video-shaped window, about a quarter of the screen's width.
+ width: Math.round(Math.max(200, Math.min(520, (area ? area.width : 800) * 0.26)))
+ height: Math.round(width * 9 / 16)
+
+ // Where the whole frame lies in the video item (fit / fill / the photo).
+ readonly property rect frame: {
+  var v = video
+  if (!v) return Qt.rect(0, 0, 0, 0)
+  if (v.contentRect !== undefined && v.contentRect.width > 0) return v.contentRect
+  if (v.sourceSize !== undefined && v.sourceSize.width > 0 && v.sourceSize.height > 0) {
+   var sw = v.sourceSize.width, sh = v.sourceSize.height
+   var k = v.fillMode === Image.PreserveAspectCrop ? Math.max(v.width / sw, v.height / sh) : Math.min(v.width / sw, v.height / sh)
+   return Qt.rect((v.width - sw * k) / 2, (v.height - sh * k) / 2, sw * k, sh * k)
+  }
+  return Qt.rect(0, 0, v.width, v.height)
+ }
+ // The target's middle in the video item's pixels (the picture as received: no wheel zoom).
+ readonly property point target: {
+  var f = frame
+  if (!(shown.valid === true) || f.width <= 0) return Qt.point(0, 0)
+  return Qt.point(f.x + (shown.x + shown.w / 2) * f.width, f.y + (shown.y + shown.h / 2) * f.height)
+ }
+ // The part of the video item shown enlarged: the window's size / factor around the target, kept inside the picture.
+ readonly property rect crop: {
+  var v = video
+  if (!v) return Qt.rect(0, 0, 1, 1)
+  var f = frame
+  var left = Math.max(0, f.x), top = Math.max(0, f.y)
+  var right = Math.min(v.width, f.x + f.width), bottom = Math.min(v.height, f.y + f.height)
+  var cw = Math.min(width / Math.max(factor, 1), right - left), ch = Math.min(height / Math.max(factor, 1), bottom - top)
+  var cx = Math.max(left, Math.min(right - cw, target.x - cw / 2))
+  var cy = Math.max(top, Math.min(bottom - ch, target.y - ch / 2))
+  return Qt.rect(cx, cy, Math.max(1, cw), Math.max(1, ch))
+ }
+
+ // --- the corner ------------------------------------------------------------------------------------------------
+ // "tl" / "tr" / "bl" / "br": where it stands now.
+ property string corner: "tl"
+ readonly property string chosen: look ? look.zoomCorner : "auto"
+ function cornerRect(c) {
+  var a = area
+  if (!a) return Qt.rect(0, 0, width, height)
+  var x = c === "tr" || c === "br" ? a.width - width - margin : margin
+  var y = c === "bl" || c === "br" ? a.height - height - margin : margin
+  return Qt.rect(x, y, width, height)
+ }
+ function overlap(r, x, y, w, h) {
+  var ox = Math.min(r.x + r.width, x + w) - Math.max(r.x, x)
+  var oy = Math.min(r.y + r.height, y + h) - Math.max(r.y, y)
+  return ox > 0 && oy > 0 ? ox * oy : 0
+ }
+ // The camera's thermal picture in this area's pixels (a corner of the video frame, its size a share of the frame);
+ // null without one.
+ function pipRect() {
+  if (!pip || pip.available !== true || pip.enabled !== true || !video || !area) return null
+  var f = frame
+  var share = Math.max(0.1, Math.min(0.6, Number(pip.size || 30) / 100))
+  var w = f.width * share, h = f.height * share
+  var c = pip.corner || "tr"
+  var x = c === "tr" || c === "br" ? f.x + f.width - w : f.x
+  var y = c === "bl" || c === "br" ? f.y + f.height - h : f.y
+  var p = video.mapToItem(area, x, y)
+  return Qt.rect(p.x, p.y, w, h)
+ }
+ // The corners in the order tried: the top one opposite the thermal picture first (owner's default: thermal top right
+ // → zoom top left), then the other top one, then the bottom ones.
+ function order() {
+  var c = pip && pip.available === true && pip.enabled === true ? (pip.corner || "tr") : "tr"
+  var first = c === "tr" || c === "br" ? "tl" : "tr"
+  var second = first === "tl" ? "tr" : "tl"
+  return [first, second, first === "tl" ? "bl" : "br", first === "tl" ? "br" : "bl"]
+ }
+ // How bad a corner is: the thermal picture (never), the target, the panels and the OSD tiles it would cover.
+ function score(c) {
+  var r = cornerRect(c), s = 0, i
+  var p = pipRect()
+  if (p) s += 100 * overlap(r, p.x, p.y, p.width, p.height)
+  if (video && area && shown.valid === true) {
+   var t = video.mapToItem(area, target.x, target.y)
+   s += 20 * overlap(r, t.x - 30, t.y - 30, 60, 60)
+  }
+  var obs = obstacles || []
+  for (i = 0; i < obs.length; i++) {
+   var o = obs[i]
+   if (!o || !o.visible || o.opacity <= 0 || o.width <= 0 || o.height <= 0 || o === root) continue
+   var q = o.mapToItem(area, 0, 0)
+   s += overlap(r, q.x, q.y, o.width, o.height)
+  }
+  if (osd && osd.visible) {
+   var kids = osd.children
+   for (i = 0; i < kids.length; i++) {
+    var k = kids[i], name = k.objectName || ""
+    if (name.indexOf("osd-") !== 0 || name === "osd-horizon" || name === "osd-reticle" || !k.visible || k.width <= 0) continue
+    var m = k.mapToItem(area, 0, 0)
+    s += 4 * overlap(r, m.x, m.y, k.width, k.height)
+   }
+  }
+  return s
+ }
+ // The pilot's corner if he chose one and the thermal picture is not there; else the least covered one. The window
+ // moves only for a clearly better corner (no jumping between two nearly equal ones).
+ function pick() {
+  if (!active || drag.active) return
+  if (chosen !== "auto") {
+   var p = pipRect(), r = cornerRect(chosen)
+   if (!p || overlap(r, p.x, p.y, p.width, p.height) <= 0) { corner = chosen; return }
+  }
+  var cs = order(), best = cs[0], bestScore = score(cs[0])
+  for (var i = 1; i < cs.length; i++) {
+   var s = score(cs[i])
+   if (s < bestScore) { best = cs[i]; bestScore = s }
+  }
+  var now = score(corner)
+  if (best !== corner && (bestScore === 0 || bestScore < now * 0.5)) corner = best
+ }
+ onActiveChanged: if (active) { corner = order()[0]; pick() }
+ onChosenChanged: pick()
+ Connections {
+  target: root.pip
+  ignoreUnknownSignals: true
+  function onChanged() { root.pick() }
+ }
+ Timer {
+  objectName: "targetZoomPlace"
+  interval: 1000
+  repeat: true
+  running: root.active
+  onTriggered: root.pick()
+ }
+ readonly property rect place: cornerRect(corner)
+ function settle() { if (!drag.active) { x = place.x; y = place.y } }
+ onPlaceChanged: settle()
+ Component.onCompleted: settle()
+ Behavior on x { enabled: !drag.active && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+ Behavior on y { enabled: !drag.active && root.visible; NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+
+ // The nearest corner to where it was dropped.
+ function nearest() {
+  var a = area
+  var cx = x + width / 2, cy = y + height / 2
+  return (cy > (a ? a.height : 0) / 2 ? "b" : "t") + (cx > (a ? a.width : 0) / 2 ? "r" : "l")
+ }
+ function dropAt() {
+  var c = nearest()
+  corner = c
+  if (look) look.setZoomCorner(c)
+ }
+ // The wheel over the window: ×1.25 a step, ×2…×8.
+ function zoomBy(steps) {
+  if (!look) return
+  look.setZoom(Math.max(look.zoomMin, Math.min(look.zoomMax, look.zoom * Math.pow(1.25, steps))))
+ }
+
+ // --- the picture ---------------------------------------------------------------------------------------------------
+ Rectangle {
+  anchors.fill: parent
+  color: "black"
+ }
+ ShaderEffectSource {
+  id: picture
+  objectName: "targetZoomPicture"
+  anchors.fill: parent
+  sourceItem: root.visible ? root.video : null
+  sourceRect: root.crop
+  live: true
+  hideSource: false
+  smooth: true
+  textureSize: Qt.size(Math.round(root.width * Screen.devicePixelRatio), Math.round(root.height * Screen.devicePixelRatio))
+  // A copy of an item leaves out the item's own effect: «Антитуман» and «Чіткість відео» are put on again.
+  layer.enabled: root.pictureSettings !== null && (root.pictureSettings.antifog === true
+                 || (typeof station !== "undefined" && station !== null && station.videoSharpen === true))
+  layer.effect: PictureEffect {
+   settings: root.pictureSettings
+  }
+ }
+ // The target in the window (off the middle only at the picture's edge).
+ TargetMark {
+  objectName: "targetZoomMark"
+  readonly property real markSide: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
+  side: markSide
+  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - markSide / 2
+  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - markSide / 2
+  shape: root.look ? root.look.shape : "corners"
+  tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
+  markOpacity: root.look ? root.look.opacity / 100 : 0.6
+ }
+ Rectangle {
+  anchors.fill: parent
+  color: "transparent"
+  border.width: 1
+  border.color: root.lost ? "#ccffb84d" : "#99ffffff"
+ }
+ Rectangle {
+  objectName: "targetZoomFactor"
+  anchors.left: parent.left
+  anchors.bottom: parent.bottom
+  anchors.margins: 6
+  width: factorText.implicitWidth + 12; height: 20; radius: 10
+  color: theme.overlay
+  Text {
+   id: factorText
+   anchors.centerIn: parent
+   text: "×" + (Math.round(root.factorWanted * 10) / 10).toString().replace(".", ",")
+   color: theme.overlayText; font.pixelSize: 11; font.bold: true
+  }
+ }
+
+ // --- the mouse -----------------------------------------------------------------------------------------------------
+ WheelHandler {
+  objectName: "targetZoomWheel"
+  acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+  target: null
+  onWheel: function (event) {
+   var steps = event.angleDelta.y !== 0 ? event.angleDelta.y / 120 : event.pixelDelta.y / 60
+   if (steps !== 0) root.zoomBy(steps)
+   event.accepted = true
+  }
+ }
+ DragHandler {
+  id: drag
+  objectName: "targetZoomDrag"
+  acceptedButtons: Qt.LeftButton
+  acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+  xAxis.minimum: 0
+  xAxis.maximum: root.area ? root.area.width - root.width : 0
+  yAxis.minimum: 0
+  yAxis.maximum: root.area ? root.area.height - root.height : 0
+  cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+  onActiveChanged: if (!active) { root.dropAt(); root.settle() }
+ }
+ TapHandler {
+  objectName: "targetZoomRelease"
+  acceptedButtons: Qt.RightButton
+  acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+  // as a right click on the video: releases (not while the radio's switch holds the capture: camera_zone.click)
+  onTapped: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
+ }
+ HoverHint {
+  text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інший кут, права кнопка — відпустити ціль."
+  delay: 800
+ }
+}
