@@ -279,6 +279,8 @@ Item {
   var feat = featuresKnown ? (cameraFeatures.features || {}) : {}
   if (featuresKnown && !(feat.usb || {}).enabled && !!(feat.usb || {}).device) out.push({k: "USB-відео", v: cameraFeatures.usbText, obj: "hardwareUsbVideo", level: "warn"})
   if (featuresKnown) out.push({k: "Стан камери", v: cameraFeatures.healthText || "—", obj: "hardwareCameraHealth", level: check.cameraHealth.level === "warn" || check.cameraHealth.level === "bad" ? check.cameraHealth.level : ""})
+  var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
+  for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})
   if (preparedText !== "") out.push({k: "Підготовка камери", v: preparedText, obj: "hardwareCameraPrepare", level: check.prepare.level === "warn" ? "warn" : ""})
   var streams = otherStreams()
   for (var i = 0; i < streams.length; i++) {

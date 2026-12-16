@@ -592,6 +592,16 @@ cp.setProperty('openKey', '')
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
+# Five path chips in a narrow window: an even grid of three a row, never a lone chip below (owner 2026-12-16).
+_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
+for _w, _rows in ((336, 2), (600, 1)):
+    _sw = load('ChipSwitcher.qml', width=_w, items=_items)
+    for _ in range(5): app.processEvents()
+    _chips = [c for c in _sw.childItems() if str(c.objectName()).startswith('chipT_')]
+    assert len({round(c.y()) for c in _chips}) == _rows, (_w, [(c.x(), c.y(), c.width()) for c in _chips])
+    assert all(c.x() + c.width() <= _w for c in _chips), _w
+    if _rows == 2:
+        assert len({round(c.width()) for c in _chips}) == 1, 'equal cells'
 sl = load('StarlinkPanel.qml')
 app.processEvents()
 from PySide6.QtQuick import QQuickItem

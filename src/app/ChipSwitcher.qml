@@ -12,6 +12,14 @@ Flow {
     Theme { id: theme }
     spacing: 4
     Layout.fillWidth: true
+    // What one row of them would take; more than the window has: three equal chips a row (no lone last one below).
+    readonly property real rowWidth: {
+        var sum = 0
+        for (var i = 0; i < chips.children.length; i++)
+            if (chips.children[i].naturalWidth !== undefined) sum += chips.children[i].naturalWidth + spacing
+        return sum - spacing
+    }
+    readonly property bool even: items.length > 3 && rowWidth > width
     Repeater {
         model: chips.items
         Rectangle {
@@ -23,7 +31,8 @@ Flow {
             readonly property bool available: modelData.available !== false
             readonly property string reason: modelData.reason || ""
             height: chipRow.implicitHeight + 8
-            width: chipRow.implicitWidth + 16
+            readonly property real naturalWidth: chipRow.implicitWidth + 16
+            width: chips.even ? Math.floor((chips.width - 2 * chips.spacing) / 3) : naturalWidth
             radius: height / 2
             opacity: available || active ? 1 : 0.55
             color: active ? theme.winAccentBg : (chipHover.hovered && available ? theme.winTile : "transparent")

@@ -80,7 +80,8 @@ def test_a_busy_processor_is_the_first_tip():
 
 def test_starved_full_frames_get_a_tip():
     stream = {"keyframeKb": 1.7, "frameKb": 8.7, "keyframeS": 1.0}
-    tips = la.advice("ok", stream)
+    tips = la.camera_advice("ok", stream)
+    assert not any("Повний кадр" in t for t in la.advice("ok", stream)), "the camera is not «Зв’язок»'s"
     assert any("Повний кадр (1,7 КБ)" in t and "звичайний (8,7 КБ)" in t and "раз на 1 с" in t for t in tips)
     assert not la.starved_keyframes({"keyframeKb": 30.0, "frameKb": 8.7})
     assert not la.starved_keyframes({"keyframeKb": 0.5, "frameKb": 1.5}), "a nearly still picture"
@@ -95,6 +96,7 @@ def test_no_picture_is_the_cameras_full_frames_not_the_pcs_internet():
     assert side == "камера"
     tips = la.advice(outages=[{"side": side}, {"side": side}])
     assert not any("інтернет ПК:" in t for t in tips)
-    assert any("повні кадри з камери не доходять цілими" in t for t in tips)
-    assert any("повні кадри" in t for t in la.advice("no-picture"))
+    assert not any("камери" in t for t in tips), "«Зв’язок» does not talk about the camera"
+    assert any("повні кадри з камери не доходять цілими" in t for t in la.camera_advice(outages=[{"side": side}] * 2))
+    assert any("повні кадри" in t for t in la.camera_advice("no-picture"))
     assert any("інтернет ПК" in t for t in la.advice(outages=[{"side": "станція"}] * 2)), "real PC-side losses keep it"
