@@ -64,7 +64,8 @@ class Zone(QObject):
 
     hasTarget = Property(bool, lambda self: self.held, notify=changed)
     kind = Property(str, lambda self: self.mode, notify=changed)
-    searching = Property(bool, lambda self: False, notify=changed)
+    lostNow = False
+    searching = Property(bool, lambda self: self.lostNow, notify=changed)
     outside = Property(bool, lambda self: False, notify=changed)
     word = Property(str, lambda self: ('Ціль' if self.mode == 'track' else 'Точка') if self.held else '', notify=changed)
 
@@ -153,6 +154,14 @@ try:
     settle()
     assert zone.hasTarget and zone.kind == 'track'
     assert box.property('visible'), 'a capture opens the zoom window'
+    word = box.findChild(QQuickItem, 'targetZoomWord')
+    assert word.property('visible') and word.property('text') == 'Ціль', word.property('text')
+    zone.lostNow = True
+    zone.changed.emit()
+    settle()
+    assert word.property('text') == 'шукаю…', 'lost: the same word as on the main video'
+    zone.lostNow = False
+    zone.changed.emit()
     mx, my = crop_middle()
     assert abs(mx - 500) < 1 and abs(my - 400) < 1, (mx, my)
     c = box.property('crop')

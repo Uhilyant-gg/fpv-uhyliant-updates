@@ -39,6 +39,9 @@ Item {
  readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
  readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
                               && ((tracker !== null && tracker.lost === true) || zoneModel.searching === true)
+ readonly property bool outside: zoneModel !== null && zoneModel.outside === true
+ // «Ціль» / «Точка» (camera_zone.word), as beside the frame on the main video
+ readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
  readonly property bool active: video !== null && video.visible && area !== null && held && shown.valid === true
  visible: active && frame.width > 0
  z: 5
@@ -247,6 +250,7 @@ Item {
  }
  // The target in the window (off the middle only at the picture's edge).
  TargetMark {
+  id: zoomMark
   objectName: "targetZoomMark"
   readonly property real markSide: Math.max(18, Math.min(root.height / 3, (root.look ? root.look.sideFraction : 0.0072) * root.frame.width * root.width / Math.max(root.crop.width, 1)))
   side: markSide
@@ -255,6 +259,20 @@ Item {
   shape: root.look ? root.look.shape : "corners"
   tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
   markOpacity: root.look ? root.look.opacity / 100 : 0.6
+ }
+ // The capture's state beside the mark, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
+ // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber «шукаю…» / «ціль за кадром» while it is lost.
+ Text {
+  objectName: "targetZoomWord"
+  visible: text !== ""
+  text: root.lost ? (root.outside ? "ціль за кадром" : "шукаю…") : root.word
+  color: zoomMark.tint
+  opacity: root.lost ? 0.85 : Math.max(0.7, zoomMark.markOpacity)
+  font.pixelSize: 12
+  style: Text.Outline; styleColor: "#99000000"
+  readonly property real rightX: zoomMark.x + zoomMark.side + 4
+  x: Math.max(4, Math.min(root.width - implicitWidth - 4, rightX + implicitWidth + 4 <= root.width ? rightX : zoomMark.x - implicitWidth - 4))
+  y: Math.max(4, Math.min(root.height - implicitHeight - 4, zoomMark.y + (zoomMark.side - implicitHeight) / 2))
  }
  // Locked: no outline, only a shadow. Unlocked: a thin line under the mouse (owner 2026-12-16). A lost target shows
  // by its amber mark.
