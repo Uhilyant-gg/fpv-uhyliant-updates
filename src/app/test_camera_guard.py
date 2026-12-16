@@ -133,6 +133,25 @@ def test_reboot_only_on_the_ground():
     assert not guard.busy
 
 
+def test_a_confirmed_reboot_goes_in_the_air_too_and_says_so_until_the_camera_answers(monkeypatch):
+    """«Обладнання» → «Камера» (owner 2026-12-16 «дозволити в повітрі»): the window asked, the guard does it."""
+    now = [1000.0]
+    monkeypatch.setattr(g.time, "monotonic", lambda: now[0])
+    shell = Shell()
+    guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: True, run_async=False)
+    assert not guard.rebooting
+    guard.rebootConfirmed()
+    assert "reboot" in shell.ran[-1] and guard.rebooting
+    sent = len(shell.ran)
+    guard.rebootConfirmed()
+    assert len(shell.ran) == sent, "not twice while it restarts"
+    guard.tick()
+    assert guard.rebooting, "an answer within seconds is from before it went down"
+    now[0] += 40
+    guard.tick()
+    assert not guard.rebooting
+
+
 def test_reboot_one_camera_from_its_settings_on_the_home_screen():
     """«Менше кнопок» (owner, 2026-12-05): the camera's ⚙ restarts that camera, not the flying one; there
     the station has no flight-controller link, so «no FC data at all» counts as the ground (the UART audit's rule)."""

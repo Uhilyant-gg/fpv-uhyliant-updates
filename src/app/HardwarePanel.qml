@@ -59,6 +59,13 @@ Item {
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
  readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
+ // «Перезавантажити камеру» (owner 2026-12-16: in the air too). In the air = as «Вийти» and Starlink ask it: armed,
+ // or the flight controller was seen and its data are gone.
+ readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
+ readonly property bool cameraRebooting: guardKnown && cameraGuard.rebooting === true
+ readonly property bool mayBeInAir: fcLive ? telemetry.armed !== false : fcSeen
+ // The station steers the drone through the camera: a reboot takes the control away as well.
+ readonly property bool steering: agentKnown && cameraAgent.enabled === true
  // The sheet is as tall as its content (the sheet adds its own margins).
  readonly property real fitHeight: header.height + 8 + content.implicitHeight
 
@@ -408,7 +415,7 @@ Item {
      readonly property string level: root.worst(check.cameraLines)
      icon: "cpu"
      name: "Камера"
-     value: root.cameraValue
+     value: root.cameraRebooting ? "перезавантажується…" : root.cameraValue
      dots: [level]
      topLine: false
      expanded: root.cameraOpen
@@ -422,6 +429,15 @@ Item {
       spacing: 6
       WindowButton { objectName: "hardwareCameraPresets"; text: "Пресет"; hint: "Відкрити пресети відео камери."; onClicked: root.openPresets() }
       WindowButton { objectName: "hardwareCameraSettings"; visible: root.cameraSettingsWired; text: "⚙ Камера"; hint: "Налаштування, обслуговування і підготовка цієї камери."; onClicked: root.openCameraSettings() }
+      WindowButton {
+       objectName: "hardwareCameraReboot"
+       visible: root.guardKnown && !check.setup
+       enabled: !root.cameraRebooting
+       danger: true
+       text: "Перезавантажити камеру"
+       hint: "Станція спитає ще раз і скаже, що зникне на цей час."
+       onClicked: rebootDialog.open()
+      }
      }
     }
     Repeater {
@@ -532,6 +548,48 @@ Item {
      WindowButton { objectName: "hardwareControllerSetup"; text: "Налаштувати пульт"; hint: "Стіки, перемикачі й керування дроном через станцію."; onClicked: root.openController() }
      WindowButton { objectName: "hardwareOpenConnection"; text: "Зв’язок ›"; hint: "Відкрити вікно «Зв’язок»."; onClicked: root.openConnection() }
     }
+   }
+  }
+ }
+
+ Dialog {
+  id: rebootDialog
+  objectName: "hardwareRebootDialog"
+  parent: Overlay.overlay
+  anchors.centerIn: parent
+  modal: true
+  closePolicy: Popup.NoAutoClose // a question: only its buttons answer it
+  width: Math.min(440, parent ? parent.width - 24 : 440)
+  padding: 14
+  background: Rectangle { color: theme.winBg; border.color: root.mayBeInAir ? theme.winBadText : theme.winBorderStrong; border.width: root.mayBeInAir ? 2 : 1; radius: 14 }
+  contentItem: ColumnLayout {
+   spacing: 10
+   Text {
+    text: "Перезавантажити камеру?"
+    color: theme.winText; font.family: theme.font; font.pixelSize: 18; font.weight: Font.DemiBold
+    Layout.fillWidth: true; wrapMode: Text.WordWrap
+   }
+   Text {
+    objectName: "hardwareRebootText"
+    text: root.mayBeInAir
+     ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезавантажується."
+       + (root.steering ? " Керування з пульта через станцію теж зникне — польотник увімкне failsafe." : "")
+     : "Відео зникне приблизно на 60 с, поки камера перезавантажується."
+    color: root.mayBeInAir ? theme.winBadText : theme.winText2
+    font.family: theme.font; font.pixelSize: 15; font.weight: root.mayBeInAir ? Font.DemiBold : Font.Normal
+    Layout.fillWidth: true; wrapMode: Text.WordWrap
+   }
+   Flow {
+    Layout.fillWidth: true
+    layoutDirection: Qt.RightToLeft
+    spacing: 8
+    WindowButton {
+     objectName: "hardwareRebootYes"
+     danger: true
+     text: root.mayBeInAir ? "Перезавантажити в польоті" : "Перезавантажити"
+     onClicked: { rebootDialog.close(); cameraGuard.rebootConfirmed() }
+    }
+    WindowButton { objectName: "hardwareRebootCancel"; text: "Скасувати"; onClicked: rebootDialog.close() }
    }
   }
  }

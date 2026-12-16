@@ -492,7 +492,8 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 # Owner (2026-12-05, «менше кнопок»): «Обладнання» is state only; the actions are in the camera's ⚙ on the home screen.
-for gone in ('hardwareReboot', 'hardwareRebootYes', 'cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
+# Except «Перезавантажити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
+for gone in ('cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
              'fcUartAudit', 'fcLinkManualToggle', 'fcLinkApply', 'hardwarePreflight'):
     assert hw.findChild(QObject, gone) is None, gone
 hw.setProperty('telemetry', {'connected': True, 'batteryVoltage': 16.4, 'satellites': 12, 'armed': False})

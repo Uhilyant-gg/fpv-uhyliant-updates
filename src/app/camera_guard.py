@@ -34,6 +34,8 @@ AGENT_NOTE_S = 60.0  # while the camera's agent answers: the same note only once
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
 REBOOT_S = 900
+REBOOT_GONE_S = 10.0  # a camera told to reboot cannot have come back sooner
+REBOOT_WAIT_S = 180.0  # not heard this long: the row stops saying «перезавантажується…» and shows what it sees
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
 FORGET = "/etc/init.d/S01uhforget"
@@ -72,6 +74,7 @@ class CameraGuard(QObject):
         # and has no flight-controller link at all; on_ground() says so (the UART audit's rule). None = armed only.
         self._on_ground = on_ground
         self._report_for = ""  # the camera the last reboot was about
+        self._reboot_at = None
         self._run_async = run_async
         # The notes go through ONE kept SSH session (owner's camera, 2026-12-09: a fresh login for every note was the
         # ~1 «Pubkey auth succeeded» a minute left while the agent answered); a failed one is dropped, the next note
@@ -107,6 +110,11 @@ class CameraGuard(QObject):
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy
+
+    @Property(bool, notify=changed)
+    def rebooting(self):
+        """A reboot was sent and the camera has not answered since."""
+        return self._reboot_at is not None and time.monotonic() - self._reboot_at < REBOOT_WAIT_S
 
     @Property(str, notify=changed)
     def reportFor(self):
@@ -231,19 +239,28 @@ class CameraGuard(QObject):
         device_id = str(device_id or "")
         self._reboot(self._connections.control_host(device_id) if device_id else "", device_id, ground=True)
 
-    def _reboot(self, host, device, ground):
-        if self._busy:
+    @Slot()
+    def rebootConfirmed(self):
+        """«Обладнання» → «Камера» (owner 2026-12-16: allowed in the air too). Only after the window's own question,
+        which says in red what goes away while the drone is or may be flying."""
+        if not self.rebooting:
+            self._reboot(*self._host(), ground=False, confirmed=True)
+
+    def _reboot(self, host, device, ground, confirmed=False):
+        # A confirmed reboot is never dropped because a note to the camera is on its way.
+        if self._busy and not confirmed:
             return
         self._report_for = device
         on_ground = ground and self._on_ground is not None and bool(self._on_ground())
-        if self._armed_now() is None and not on_ground:
+        if not confirmed and self._armed_now() is None and not on_ground:
             self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
-        elif self._armed_now() is True:
+        elif not confirmed and self._armed_now() is True:
             self._message = "Дрон заармлено: камеру не перезавантажую"
         elif not host:
             self._message = "Камера не підключена"
         else:
             self._busy = True
+            self._reboot_at = time.monotonic() if confirmed else None
             self._message = "Перезавантажую камеру…"
             self.changed.emit()
 
@@ -280,12 +297,17 @@ class CameraGuard(QObject):
             self._noted = noted
             if noted != "none":
                 self._noted_at = time.monotonic()
+                # The camera answers again (an answer in the first seconds is the one before it went down).
+                if self._reboot_at is not None and time.monotonic() - self._reboot_at >= REBOOT_GONE_S:
+                    self._reboot_at = None
             if installed is None:
                 self._quiet_until = time.monotonic() + 5
             if noted != "none" and self._armed_now() != noted:
                 QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
             self._installed_on = ""  # the guard is checked again once the camera is back
+            if not result:
+                self._reboot_at = None
             self._message = (
                 "Камера перезавантажується — відео повернеться приблизно за хвилину"
                 if result
