@@ -515,37 +515,6 @@ Item {
  }
 
  Rectangle {
-  objectName: "flightMapAhead"
-  visible: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
-  anchors.horizontalCenter: parent.horizontalCenter
-  anchors.bottom: parent.bottom; anchors.bottomMargin: 18
-  width: aheadText.implicitWidth + 16; height: aheadText.implicitHeight + 8; radius: 6
-  color: "#cc0b1420"
-  Text { id: aheadText; anchors.centerIn: parent; text: parent.visible ? mapTiles.text : ""; color: "#dddddd"; font.pixelSize: 11 }
- }
-
- Rectangle {
-  objectName: "flightMapNoDrone"
-  // No GPS fix: said always (also over the last known grey arrow), above the «Мапа навколо дрона» line.
-  readonly property bool loading: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
-  visible: root.noFix || (!root.hasDrone && !loading)
-  anchors.horizontalCenter: parent.horizontalCenter
-  anchors.bottom: parent.bottom; anchors.bottomMargin: loading ? 46 : 18
-  width: noDrone.implicitWidth + 16; height: noDrone.implicitHeight + 8; radius: 6
-  color: "#cc0b1420"
-  Text { id: noDrone; anchors.centerIn: parent; text: root.gpsKnown && root.noCoordsText() !== "" ? root.noCoordsText() : (root.noFix ? "GPS: немає фіксу — дрон з’явиться на мапі, щойно буде" : "Чекаю координати від польотника"); color: "#dddddd"; font.pixelSize: 11 }
- }
- Rectangle {
-  objectName: "flightMapFromStarlink"
-  visible: root.fromStarlink
-  anchors.horizontalCenter: parent.horizontalCenter
-  anchors.top: parent.top; anchors.topMargin: 28
-  width: fromStarlinkText.implicitWidth + 16; height: fromStarlinkText.implicitHeight + 8; radius: 6
-  color: "#cc0b1420"
-  Text { id: fromStarlinkText; anchors.centerIn: parent; text: "Позиція дрона: джерело — Starlink (GPS-фіксу немає)"; color: "#ffb84d"; font.pixelSize: 11 }
- }
-
- Rectangle {
   objectName: "flightMapMarksPanel"
   visible: root.marksOpen && root.marksAvailable
   z: 3
@@ -640,44 +609,33 @@ Item {
  onMarksOpenChanged: { clearAsked = false; saved.marksOpen = marksOpen }
  Timer { id: undoTimer; interval: 5000; onTriggered: if (root.marksAvailable) mapMarks.dropUndo() }
  Connections { target: root.marksAvailable ? mapMarks : null; function onChanged() { if (mapMarks.undoText !== "") undoTimer.restart() } }
- Rectangle {
-  objectName: "flightMapUndo"
-  visible: root.marksAvailable && mapMarks.undoText !== ""
-  z: 4
-  anchors.horizontalCenter: parent.horizontalCenter
-  anchors.bottom: parent.bottom; anchors.bottomMargin: 56
-  width: undoRow.implicitWidth + 16; height: undoRow.implicitHeight + 10; radius: 6
-  color: "#ee0b1420"; border.color: "#5f7f9e"
-  Row {
-   id: undoRow
-   anchors.centerIn: parent
-   spacing: 10
-   Text { anchors.verticalCenter: parent.verticalCenter; text: root.marksAvailable ? mapMarks.undoText : ""; color: "#f4f7fb"; font.pixelSize: 12 }
-   Button { objectName: "flightMapUndoButton"; text: "Скасувати"; height: 26; font.pixelSize: 12; onClicked: { undoTimer.stop(); mapMarks.undoRemove() } }
-  }
- }
-
  // The wind at the drone's height: an arrow to where it blows, speed and gusts (no warnings).
  Rectangle {
   objectName: "flightMapWind"
   readonly property bool windAvailable: typeof windRuntime !== "undefined" && windRuntime !== null && windRuntime.available
-  visible: windAvailable
+  // The marks panel opens over this corner of a small map.
+  visible: windAvailable && !(root.marksOpen && root.marksAvailable && root.width < 300 + 56 + width)
   z: 2
   anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 6
   anchors.topMargin: 28
-  width: windRow.implicitWidth + 12; height: 30; radius: 6
+  width: Math.min(windArrow.width + windText.implicitWidth + 18, root.width - 52); height: 30; radius: 6
   color: "#cc0b1420"; border.color: "#5f7f9e"
+  clip: true
   Row {
    id: windRow
    anchors.centerIn: parent
    spacing: 6
    Text {
+    id: windArrow
     text: "➜"
     color: "#7fd3ff"; font.pixelSize: 16; font.bold: true
     // Where the wind blows to, turned with the map.
     rotation: parent.parent.windAvailable ? windRuntime.wind.fromDeg + 180 - 90 - view.map.bearing : 0
    }
    Text {
+    id: windText
+    width: Math.min(implicitWidth, root.width - 70 - windArrow.width)
+    elide: Text.ElideRight
     anchors.verticalCenter: parent.verticalCenter
     text: parent.parent.windAvailable ? (String(windRuntime.wind.speedMs).replace(".", ",") + " м/с" + (windRuntime.wind.gustMs ? " · пориви " + String(windRuntime.wind.gustMs).replace(".", ",") : "") + " · " + windRuntime.wind.levelM + " м") : ""
     color: "#f4f7fb"; font.pixelSize: 12; font.bold: true
@@ -692,10 +650,10 @@ Item {
   visible: root.hasDrone && root.marksAvailable
   // Clear of the window's resize corner.
   anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.leftMargin: 24
-  width: droneMgrs.implicitWidth + 10; height: droneMgrs.implicitHeight + 4
+  width: Math.min(droneMgrs.implicitWidth + 10, root.width - 26); height: droneMgrs.implicitHeight + 4
   color: "#99000000"
   readonly property string mgrs: root.marksAvailable && root.hasDrone ? mapMarks.mgrsOf(root.drone.latitude, root.drone.longitude) : ""
-  Text { id: droneMgrs; anchors.centerIn: parent; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs + (root.fromStarlink ? " · джерело: Starlink" : "") : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
+  Text { id: droneMgrs; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 10); elide: Text.ElideRight; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs + (root.fromStarlink ? " · джерело: Starlink" : "") : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
   // A click copies the coordinates as written (MGRS); the right button copies latitude, longitude.
   MouseArea {
    anchors.fill: parent
@@ -703,24 +661,69 @@ Item {
    cursorShape: Qt.PointingHandCursor
    onClicked: function(mouse) { root.copy(mouse.button === Qt.RightButton ? mapMarks.decimalOf(root.drone.latitude, root.drone.longitude) : parent.mgrs) }
   }
-  HoverHint { text: "Клік — скопіювати координати MGRS. Правий клік — широту й довготу."; delay: 500 }
+  HoverHint { text: (root.fromStarlink ? "Позиція дрона від антени Starlink (GPS-фіксу польотника немає). " : "") + "Клік — скопіювати координати MGRS. Правий клік — широту й довготу."; delay: 500 }
  }
- Rectangle { // «Скопійовано ✓» for a moment after a copy
-  objectName: "flightMapCopied"
-  visible: root.copiedText !== ""
-  anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 26
-  width: copiedLabel.implicitWidth + 16; height: copiedLabel.implicitHeight + 8; radius: 6
-  color: "#e01d3a2f"; border.color: "#27d59a"
-  Text { id: copiedLabel; anchors.centerIn: parent; text: "Скопійовано ✓  " + root.copiedText; color: "#f4f7fb"; font.pixelSize: 11 }
- }
-
  Rectangle { // the imagery's credit; in a narrow window it sits above the drone's coordinates
+  id: mapCredit
   objectName: "flightMapCredit"
   readonly property bool crowded: droneMgrsBox.visible && droneMgrsBox.x + droneMgrsBox.width + width + 6 > root.width
   anchors.right: parent.right; anchors.bottom: parent.bottom
   anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
-  width: credit.implicitWidth + 8; height: credit.implicitHeight + 2
+  width: Math.min(credit.implicitWidth + 8, root.width - 4); height: credit.implicitHeight + 2
   color: "#99000000"
-  Text { id: credit; anchors.centerIn: parent; text: root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
+  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
+ }
+
+ // One line of the map's messages: as wide as its words, wrapped when the map is narrow.
+ component Note: Rectangle {
+  property alias text: noteText.text
+  property alias color_: noteText.color
+  anchors.horizontalCenter: parent.horizontalCenter
+  width: Math.min(noteText.implicitWidth + 16, root.width - 12); height: noteText.height + 8; radius: 6
+  color: "#cc0b1420"
+  Text { id: noteText; anchors.centerIn: parent; width: parent.width - 16; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#dddddd"; font.pixelSize: 11 }
+ }
+ // The passing messages, stacked above the bottom line (credit and coordinates): they never cover one another.
+ Column {
+  id: notes
+  objectName: "flightMapNotes"
+  z: 4
+  width: root.width
+  spacing: 3
+  anchors.bottom: parent.bottom
+  anchors.bottomMargin: 4 + Math.max(mapCredit.height + mapCredit.anchors.bottomMargin, droneMgrsBox.visible ? droneMgrsBox.height : 0)
+  Rectangle {
+   objectName: "flightMapUndo"
+   visible: root.marksAvailable && mapMarks.undoText !== ""
+   anchors.horizontalCenter: parent.horizontalCenter
+   width: Math.min(undoRow.implicitWidth + 16, root.width - 12); height: undoRow.implicitHeight + 10; radius: 6
+   color: "#ee0b1420"; border.color: "#5f7f9e"
+   Row {
+    id: undoRow
+    anchors.centerIn: parent
+    spacing: 10
+    Text { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, root.width - 130); elide: Text.ElideRight; text: root.marksAvailable ? mapMarks.undoText : ""; color: "#f4f7fb"; font.pixelSize: 12 }
+    Button { objectName: "flightMapUndoButton"; text: "Скасувати"; height: 26; font.pixelSize: 12; onClicked: { undoTimer.stop(); mapMarks.undoRemove() } }
+   }
+  }
+  Note { // «Скопійовано ✓» for a moment after a copy
+   objectName: "flightMapCopied"
+   visible: root.copiedText !== ""
+   color: "#e01d3a2f"; border.color: "#27d59a"
+   text: "Скопійовано ✓  " + root.copiedText
+  }
+  Note {
+   objectName: "flightMapNoDrone"
+   // Why the drone is not where it should be: nothing to say while Starlink already shows it.
+   readonly property bool loading: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
+   visible: !root.fromStarlink && (root.noFix || (!root.hasDrone && !loading))
+   text: root.noCoordsText() !== "" ? "Немає GPS на дроні" : (root.noFix ? "GPS: чекаю фікс" : "Чекаю координати від польотника")
+   HoverHint { text: root.noCoordsText() !== "" ? root.noCoordsText() : "Дрон з’явиться на мапі, щойно будуть координати."; delay: 500 }
+  }
+  Note {
+   objectName: "flightMapAhead"
+   visible: typeof mapTiles !== "undefined" && mapTiles && mapTiles.downloading
+   text: visible ? mapTiles.text : ""
+  }
  }
 }

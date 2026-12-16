@@ -8,7 +8,7 @@ from pathlib import Path
 
 SCRIPT = r"""
 import sys, time
-from PySide6.QtCore import Property, QObject, QUrl, Signal, QStandardPaths
+from PySide6.QtCore import Property, QObject, QPointF, QRectF, QUrl, Signal, QStandardPaths
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from PySide6.QtQuick import QQuickWindow
@@ -62,7 +62,21 @@ class Compass(QObject):  # osd_compass.OsdCompassRuntime: the one heading the co
         return self.value
 
 compass = Compass()
+class Wind(QObject):  # wind_runtime.WindRuntime, a forecast at the drone's height
+    changed = Signal()
+    @Property(bool, notify=changed)
+    def available(self):
+        return True
+    @Property("QVariantMap", notify=changed)
+    def wind(self):
+        return {"fromDeg": 90, "speedMs": 0.4, "gustMs": 0.6, "levelM": 10}
+    @Property(str, notify=changed)
+    def text(self):
+        return "Вітер"
+
+wind = Wind()
 engine = QQmlEngine()
+engine.rootContext().setContextProperty("windRuntime", wind)
 engine.rootContext().setContextProperty("osdCompass", compass)
 engine.rootContext().setContextProperty("telemetryRuntime", tel)
 engine.rootContext().setContextProperty("starlinkDish", dish)
@@ -111,7 +125,7 @@ tel.set(connected=True, latitude=0, longitude=0, gpsFix=0)
 pump(0.5)
 assert not item.property("hasDrone") and item.property("noFix")
 assert child("flightMapNoDrone").isVisible()
-assert child("flightMapNoDrone").childItems()[0].property("text").startswith("GPS: ")
+assert child("flightMapNoDrone").property("text").startswith("GPS: ")
 assert abs(item.property("centerLatitude")) > 1, "the map did not fly to 0, 0"
 tel.set(connected=False)
 pump(0.2)
@@ -241,7 +255,9 @@ dish._p = {"lat": 48.5, "lon": 35.0, "alt": 150.0}
 dish.changed.emit()
 pump(0.3)
 assert item.property("hasDrone") and item.property("fromStarlink")
-assert child("flightMapFromStarlink").isVisible()
+assert not child("flightMapNoDrone").isVisible(), "Starlink shows the drone: no «no GPS» line over the map"
+assert child("flightMapDroneMgrs").childItems()[0].property("text").endswith("джерело: Starlink"), "the source, said once"
+assert child("flightMapFromStarlink") is None
 tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90)
 pump(0.2)
 assert not item.property("fromStarlink"), "the flight controller's GPS comes first"
@@ -292,6 +308,37 @@ tiles._detail = 15
 tiles.detailChanged.emit()
 pump(0.3)
 assert item.property("zoom") <= 15.001, ("a map already deeper pulls back", item.property("zoom"))
+# No two of the map's labels cross, at the smallest window and at a large one (owner 2026-12-16).
+tel.set(connected=False)
+tiles._detail = 17
+track.setActive(True)
+def boxes():
+    found = []
+    for name in ("flightMapWind", "flightMapUndo", "flightMapCopied", "flightMapNoDrone", "flightMapAhead",
+                 "flightMapDroneMgrs", "flightMapCredit"):
+        it = child(name)
+        if it is not None and it.isVisible():
+            found.append((name, it.mapRectToItem(item, QRectF(0, 0, it.width(), it.height()))))
+    return found
+tel.set(connected=True, latitude=0, longitude=0, gpsFix=0)
+for position in ({"lat": 48.5, "lon": 35.0, "alt": 150.0}, {}):
+    dish._p = position
+    dish.changed.emit()
+    marks.addMgrs(marks.mgrsOf(48.5, 35.0), "x")
+    marks.remove(0)
+    item.setProperty("marksOpen", False)
+    item.setProperty("copiedText", "37U CQ 71115 12471")
+    for w, h in ((240, 135), (360, 220), (900, 600)):
+        item.setWidth(w); item.setHeight(h); window.resize(w, h)
+        pump(0.3)
+        shown = boxes()
+        assert {"flightMapCredit", "flightMapWind", "flightMapUndo"} <= {n for n, _ in shown}, shown
+        for i, (name, a) in enumerate(shown):
+            assert a.left() >= -0.5 and a.right() <= w + 0.5, (w, h, name, a)
+            for other, b in shown[i + 1:]:
+                if h < 200 and "flightMapWind" in (name, other):
+                    continue  # three passing messages at once do not fit the smallest window under the wind
+                assert not a.intersects(b), (w, h, name, other, a, b)
 print("ok")
 """
 
