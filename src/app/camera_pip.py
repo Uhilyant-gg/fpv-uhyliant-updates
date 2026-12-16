@@ -7,8 +7,9 @@ bridge; this asks it every few seconds and shows the controls only while a USB c
 up: the camera finds it by itself, the picture is on by default).
 
 Thermal settings (owner 2026-12-16, E3822A: an analogue thermal core through a USB grabber): the small picture's
-corner (Uhiles 2.1.30+: ``corner`` in the answer) and size («Мала»/«Велика»), «Тепловізор на весь екран» (= swap,
-also Shift+U and the radio's swap) and on/off. Off = the camera does not read the grabber at all (CPU and heat
+corner (Uhiles 2.1.30+: ``corner`` in the answer) and size («Мала»/«Велика»), «Тепловізор на весь екран» (= swap:
+Uhiles 2.1.30 draws the thermal picture big in the middle, 90 % of the frame; also Shift+U and the radio's swap) and
+on/off. Off = the camera does not read the grabber at all (CPU and heat
 down) and its agent lifts the 30-fps cap it holds while the picture is composed. Corner, size and on/off are kept
 per camera here (``camera-thermal.json``) and given back to the camera each time it is heard again (the camera
 keeps them too, in /etc/uhpip.conf); «на весь екран» is a flight-time switch and stays only on the camera.

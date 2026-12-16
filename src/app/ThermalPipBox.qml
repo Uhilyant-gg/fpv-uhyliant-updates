@@ -140,7 +140,7 @@ ColumnLayout {
   text: box.known && cameraPip.swapped ? "⇄ Тепловізор на весь екран: увімкнено" : "⇄ Тепловізор на весь екран"
   chosen: box.known && cameraPip.swapped
   enabled: box.can
-  hint: "Тепловізор великий, відео з камери — мале в тому ж куті. Ще раз — назад. У польоті: Shift+U."
+  hint: "Тепловізор великий посередині кадру, відео з камери — довкола. Ще раз — назад. У польоті: Shift+U."
   Layout.fillWidth: true
   onClicked: cameraPip.setFull(!cameraPip.swapped)
  }
