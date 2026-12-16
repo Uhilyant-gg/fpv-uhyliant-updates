@@ -228,3 +228,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   removed station loses its login at each camera's next preparation). Agent hardening (№6): station build static-PIE +
   stack protector (musl has no FORTIFY), image build PIE + SSP + FORTIFY=2 + relro/now (check_image checks it);
   test_agent_junk.py (ASan/UBSan, ~6000 junk packets before the signature check) in CI.
+- THERMAL DRONE E3822A (2026-12-16, released in 2.1.30): an analogue thermal camera through a USB grabber, composed into
+  the stream by Waybeam's PiP. Measured on the camera (main 10 fps / 100 kbit/s, Opus audio on): PiP 12.3–12.8 fps before,
+  20–25 (≈23.5) after fw#59 (cached row buffer), exactly 25 with audio off; CPU ≈95 % either way (one A7 core saturated),
+  PiP compose ≈10 ms/frame, ksoftirqd ≈14 % (USB); Opus costs the last ≈2 fps. Temperature 58→77 °C over ≈15 min, 83–84 °C
+  after ≈8 min with the crop build — watch it on the drone. fw#60 auto-crops the grabber's black bands (min-merge, 1/8 cap,
+  luma ≤ 28; a fully black first frame = unknown; PAL 16:15; status `crop:[x,y,w,h]`; E3822A crop 28,24 672x529).
+  The agent caps the main video at 30 fps while a USB picture is composed (`uh_usbpic 1 30`, «тепловізор у кадрі»);
+  without presets it lowers Waybeam's video0.fps and keeps the old value in /etc/uhusbfps. NOT yet checked on the drone.
+  «0,0 Мбіт/с» cause: the camera kept video0.bitrate=100 («Мінімум» saved on the camera) and «Як у камері» kept it.
+  The E3822A full flash backup holds another vendor's VPN keys: never commit it.

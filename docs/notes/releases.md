@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- PREVIOUS STATE (2026-12-16): RELEASED 2.1.29 (run 49773642042; Uhiles v2.1.29 pinned = fw 4f4733f (fw#58: capture-frame
+  ROI aligned, frame bottom <= 704; «pt» mode), agent 4bb2d0f, md5 269de94b; PRs #682–#689). 2.1.29 = «▶ Політ» without
+  «Перед польотом», no tracker line in ⚙ (#682); sky map nose-up + Starlink direction in words (#683); big ↑↓ order
+  buttons, stable device card, menu icons, «Польотний екран» in station settings (#684); «Польотні логи» new style,
+  «Відео»/«Звіти» tabs, one break count (#685/#687); RIGHT-click capture/release, radio switch has priority, «Стежити за
+  ціллю»/«Точка на екрані», «Зона» removed (#686); unknown-sensor OpenIPC camera recognised and flashed to Uhiles over
+  the network (#688, thermal drone E3822A). NOT in 2.1.29: thermal 25 fps / overheat / flash backup / «0,0 Мбіт/с»
+  (session thermal-fixes) → 2.1.30. «Тести 2.1.29» https://claude.ai/artifact/6KNJzNCBEyqd9F6hipVv3f (carries all
+  unchecked of 2.1.28; no owner results yet). NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
 - PREVIOUS STATE (2026-12-16): RELEASED 2.1.28 (run 49751708355; Uhiles v2.1.28 pinned = fw 2e307ba (same commit as
   v2.1.27), agent 4bb2d0f, md5 269de94b; PRs #677–#680). 2.1.28 = left-click capture + wheel zoom back (#678), windows per
   remarks, «Перед польотом», Starlink upload chart, camera reboot with confirmation (#677), camera ⚙: 4 links with

@@ -51,15 +51,12 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-16): RELEASED 2.1.29 (run 49773642042; Uhiles v2.1.29 pinned = fw 4f4733f (fw#58: capture-frame
-  ROI aligned, frame bottom <= 704; «pt» mode), agent 4bb2d0f, md5 269de94b; PRs #682–#689). 2.1.29 = «▶ Політ» without
-  «Перед польотом», no tracker line in ⚙ (#682); sky map nose-up + Starlink direction in words (#683); big ↑↓ order
-  buttons, stable device card, menu icons, «Польотний екран» in station settings (#684); «Польотні логи» new style,
-  «Відео»/«Звіти» tabs, one break count (#685/#687); RIGHT-click capture/release, radio switch has priority, «Стежити за
-  ціллю»/«Точка на екрані», «Зона» removed (#686); unknown-sensor OpenIPC camera recognised and flashed to Uhiles over
-  the network (#688, thermal drone E3822A). NOT in 2.1.29: thermal 25 fps / overheat / flash backup / «0,0 Мбіт/с»
-  (session thermal-fixes) → 2.1.30. «Тести 2.1.29» https://claude.ai/artifact/6KNJzNCBEyqd9F6hipVv3f (carries all
-  unchecked of 2.1.28; no owner results yet). NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
+- CURRENT STATE (2026-12-16): RELEASED 2.1.30 (run 49792273296; Uhiles v2.1.30 pinned = fw 934578f (fw#59 thermal PiP
+  21–25 fps, fw#60 grabber black bands auto-cropped, fw#61 agent sync), agent 3a2a106, md5 ce6af5c0; PRs #690, #692, #694).
+  2.1.30 = with a thermal grabber the camera video caps at 30 fps by itself («тепловізор у кадрі»), full flash backup
+  before «Прошивка з нуля» with «Відкрити папку», kbit/s instead of «0,0 Мбіт/с» (#690); compact device cards, one-line
+  subtitle, small «▶» (#692). «Тести 2.1.30» https://claude.ai/artifact/JyHnP6EQ5EeM2y3ZQ4vapE (carries all unchecked of
+  2.1.29; no owner results yet). NEXT: live test — drone on Starlink, PC on wired ISP (owner powers the drone).
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
