@@ -925,6 +925,23 @@ for width in (1600, 1000):
     assert sizes() == {(w, h)}, 'no Starlink: the others keep their size'
     dish.setProperty('visible', True)
     hard.clicked.emit(); link.clicked.emit(); app.processEvents()
+
+# A click on the delay graph opens «Графіки потоків» (owner 2026-12-16); the hand and «Більше графіків» say so.
+from PySide6.QtCore import QPoint as _QP, Qt as _Qt
+from PySide6.QtTest import QTest as _QT
+bar.setProperty('width', 1600); _tiles_win.resize(1600, 60)
+for _ in range(20): app.processEvents()
+charts = []
+bar.openCharts.connect(lambda: charts.append('charts'))
+pulse = child(bar, 'flightBarLatency')
+_c = pulse.mapToScene(QPointF(pulse.property('width') / 2, pulse.property('height') / 2))
+_QT.mouseClick(_tiles_win, _Qt.LeftButton, _Qt.NoModifier, _QP(int(_c.x()), int(_c.y())))
+for _ in range(10): app.processEvents()
+assert charts == ['charts'], charts
+_area = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickMouseArea'][0]
+assert _area.property('cursorShape') == _Qt.PointingHandCursor
+_tip = [o for o in pulse.findChildren(QObject) if o.objectName() == 'latencyPulseTip'][0]
+assert _tip.property('text').startswith('Більше графіків'), _tip.property('text')
 print('ok')
 """
 

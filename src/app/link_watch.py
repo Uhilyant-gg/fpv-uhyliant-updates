@@ -18,6 +18,7 @@ from statistics import median
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
 
+import camera_temp
 import flight_recorder
 
 SAMPLE_S = 1.0  # one sample a second: the graph model changes ≤1×/s (≤10 Hz is the limit)
@@ -57,6 +58,39 @@ def spike(values) -> dict:
 # The second camera's own lines (owner 2026-12-16: camera 2 = the USB camera's own stream on the video's port + 1): the
 # same names with «2», judged by the same thresholds.
 SECOND = {"loss2": "loss", "delay2": "delay", "ping2": "ping", "kbps2": "kbps"}
+# Kept for the 15-minute charts only (the «Графіки потоків» window, owner 2026-12-16): frames per camera, the preset's
+# target bitrate per camera, the ping to the drone and to the group server, the camera's temperature.
+EXTRA = ("fps", "fps2", "target", "target2", "ping", "server", "temp")
+
+
+def _number(value):
+    """A number, or None (absent, not a number, not finite)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def _call(obj, name, *args):
+    """obj.name(*args), or a property's value; None when there is no such object or it fails."""
+    if obj is None:
+        return None
+    try:
+        found = getattr(obj, name)
+        value = found(*args) if callable(found) else found
+    except Exception:  # noqa: BLE001 — a chart point is never worth a crash
+        return None
+    return value.toVariant() if hasattr(value, "toVariant") else value
+
+
+def _target(presets):
+    """Camera 1's preset target (kbit/s): the fixed preset's, else what «Авто» set on the camera now."""
+    want = _call(presets, "wantFor", 0) or {}
+    now = _call(presets, "nowFor", 0) or {}
+    return _number(want.get("bitrateKbps")) or _number(now.get("bitrateKbps"))
 
 
 def second_extra(jitter_main, jitter_second) -> float:
@@ -134,7 +168,7 @@ def bucketed(samples: dict, step: int, total: int | None = None) -> dict:
     lost = samples.get("lost", [])
     n = len(lost)
     total = n if total is None else total
-    names = [k for k in ("delay", "loss", "kbps", "delay2", "loss2", "kbps2") if k in samples]
+    names = [k for k in ("delay", "loss", "kbps", "delay2", "loss2", "kbps2", *EXTRA) if k in samples]
     out = {"lost": [], "step": step, "span": HISTORY_S} | {k: [] for k in names}
     a = 0
     while a < n:
@@ -171,6 +205,12 @@ class LinkWatch(QObject):
         self._record = record
         self._last_at = None
         self.second = None  # camera_thermal.ThermalRuntime: camera 2's own stream (its lines), None = none
+        # For the «Графіки потоків» charts (None = that chart has no data): video_presets / second_presets runtimes,
+        # the group server (its ping), the camera's features (its temperature).
+        self.presets = None
+        self.second_presets = None
+        self.group = None
+        self.camera = None
         self._series: dict[str, list] = {}
         self._clear()
         self._trend = None
@@ -184,7 +224,7 @@ class LinkWatch(QObject):
     def _clear(self):
         self._series = {k: [] for k in ("loss", "delay", "ping", "kbps", "jitter", "lost", "at", *SECOND)}
         self._long = {k: [] for k in ("delay", "lost", "at")}
-        self._hist = {k: [] for k in ("delay", "loss", "kbps", "lost", "delay2", "loss2", "kbps2")}
+        self._hist = {k: [] for k in ("delay", "loss", "kbps", "lost", "delay2", "loss2", "kbps2", *EXTRA)}
         self._hist_total = 0
         self._hist_cache = None
 
@@ -230,6 +270,11 @@ class LinkWatch(QObject):
         if self._hist_cache is None:
             self._hist_cache = bucketed(self._hist, HISTORY_STEP_S, self._hist_total)
         return self._hist_cache
+
+    @Property(int, constant=True)
+    def tempLimit(self):
+        """The camera eases its video from this temperature (°C): the dashed line of the temperature chart."""
+        return camera_temp.EASE_C
 
     @Property(bool, notify=changed)
     def worsening(self):
@@ -279,6 +324,7 @@ class LinkWatch(QObject):
             "at": self._wall(),
         }
         values.update(self._second_values(values, lost))
+        extra = self._extra_values(stream, lost)
         for name, value in values.items():
             series = self._series[name]
             series.append(value)
@@ -286,9 +332,12 @@ class LinkWatch(QObject):
             if name in self._long:
                 self._long[name].append(value)
                 del self._long[name][:-LONG_KEEP]
-            if name in self._hist:
+            if name in self._hist and name not in extra:
                 self._hist[name].append(value)
                 del self._hist[name][:-HISTORY_S]
+        for name, value in extra.items():
+            self._hist[name].append(value)
+            del self._hist[name][:-HISTORY_S]
         self._hist_total += 1
         self._hist_cache = None
         self._update_trend(now, lost)
@@ -307,6 +356,26 @@ class LinkWatch(QObject):
             "delay2": None if main["delay"] is None else round(main["delay"] + extra, 1),
             "ping2": None if main["ping"] is None else round(main["ping"] + extra, 1),
         }
+
+    def _extra_values(self, stream: bool, lost: bool) -> dict:
+        """This second's figures for the «Графіки потоків» charts only; None each where there is none."""
+        second = self.second
+        second_live = not lost and second is not None and getattr(second, "live", False)
+        out = dict.fromkeys(EXTRA)
+        out["ping"] = None if lost else self._ping(getattr(self._devices, "activeId", "") or "")
+        if stream:
+            out["fps"] = _number(getattr(self._monitor, "fps", None))
+            out["target"] = _target(self.presets)
+        if second_live:
+            out["fps2"] = _number(getattr(second, "fps", None))
+            now = _call(self.second_presets, "now") or {}
+            out["target2"] = _number(now.get("bitrateKbps")) if not now.get("paused") else None
+        server = _number(getattr(self.group, "serverPingMs", None)) if self.group is not None else None
+        out["server"] = server if server is not None and server >= 0 else None
+        if not lost and self.camera is not None:
+            health = ((getattr(self.camera, "features", None) or {}).get("health")) or {}
+            out["temp"] = _number(health.get("tempC"))
+        return out
 
     def _update_trend(self, now, lost):
         found = None if lost else worsening(self._series)

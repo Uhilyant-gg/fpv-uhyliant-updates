@@ -13,6 +13,8 @@ Rectangle {
  signal openHardware()
  signal openConnection()
  signal openStarlink()
+ // A click on the delay graph (owner 2026-12-16): «Графіки потоків», more charts of the streams.
+ signal openCharts()
  signal openBroadcastSettings()
  signal leaveFlight()
  signal hideRequested()
@@ -452,7 +454,7 @@ Rectangle {
    series: "ping"
    // Only the graph (owner 2026-12-16): each row says its own delay now; a narrow bar gets a shorter line.
    lineWidth: root.compact ? 100 : 180
-   TapHandler { onTapped: root.openConnection() }
+   TapHandler { onTapped: root.openCharts() }
   }
   // The message line (owner 2026-12-16): what the banners over the video said, plus what is missing (sentence()),
   // the most serious first. It takes the room left and gives it up first on a narrow bar.

@@ -73,6 +73,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "HardwareSheet.qml",
                 "VideoDelayPopup.qml",
                 "ConnectionSheet.qml",
+                "StreamChartsSheet.qml",
+                "StreamChartsPanel.qml",
                 "DevicesPopup.qml",
                 "StationSettingsPopup.qml",
                 "FlashPopup.qml",

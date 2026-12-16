@@ -1144,6 +1144,7 @@ ApplicationWindow {
                 readOnlyWhy: w.readOnlyWhy
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
+                onOpenCharts: w.toggleSheet(streamChartsPopup)
                 onOpenStarlink: w.toggleSheet(starlinkPopup)
                 onOpenBroadcastSettings: w.openStationSettings("broadcast")
                 onHideRequested: w.flightBarHidden = !w.flightBarHidden
@@ -1802,7 +1803,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.topMargin: w.sideSheets.length > 0 && flightBar.visible ? flightBar.height : 0
                 keys: pages.currentIndex === 1 && !w.osdMoving
-                popups: [hardwarePopup, connectionPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus).concat(flightBar.menus)
+                popups: [hardwarePopup, connectionPopup, streamChartsPopup, controllerSidePopup, videoPresetsPopup, hotkeysPopup, starlinkPopup, streamSettingsPopup, audioPopup].concat(streamsSidebar.menus).concat(flightBar.menus)
                 passThrough: [flightBar.leaveButton]
             }
         }
@@ -2052,6 +2053,9 @@ ApplicationWindow {
     }
     ConnectionSheet {
         id: connectionPopup
+    }
+    StreamChartsSheet {
+        id: streamChartsPopup
     }
     StarlinkPopup {
         id: starlinkPopup
