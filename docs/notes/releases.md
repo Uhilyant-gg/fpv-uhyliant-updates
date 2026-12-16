@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- PREVIOUS STATE (2026-12-15): RELEASED 2.1.26 (run 49596451799; first run 49590995770 failed on a Windows-only QML width test, fixed in #651; Uhiles v2.1.26 pinned = fw 8b38d14, agent 8685800, md5
+  6042136b; PRs #637–#651, fw #52/#55). 2.1.26 = camera target tracker re-landed (camera keeps the target, capture hits
+  what was on screen), capture switch fixes, agent restarts after update, compact «Зв’язок»/Starlink/«Обладнання»/radio/
+  camera windows, heading from the Starlink dish, flight starts at ×1, clicks over video, sky map reset, live
+  instructions + «Перед польотом». Coordinator makes «Тести 2.1.26». NEXT: live test — drone on Starlink, PC on wired
+  ISP (owner powers the drone).
 - PREVIOUS STATE (2026-12-15): RELEASED 2.1.25 (run 49555479731; Uhiles v2.1.25 pinned = fw 82597a5, agent d93e7c0, md5
   bc11425b; PRs #620–#632, #634, fw #49–#51). First release with camera version = station version. 2.1.25 = «Оновити до …»
   card, new «Зв’язок»/«Starlink»/«Обладнання»/«Налаштування OSD» windows, compass (wind, marks, Starlink position), camera
