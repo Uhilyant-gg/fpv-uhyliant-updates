@@ -114,6 +114,56 @@ def single_shot(delay, callback):
             for _ in range(20):
                 app.processEvents(); time.sleep(0.05)
             window.grabWindow().save(shot)
+        # The home menu (owner 2026-12-16): no flight-screen item; «нове» on «Що нового» until it is opened.
+        def menu():
+            home.setProperty('menuOpen', True)
+            for _ in range(10):
+                app.processEvents()
+            window.grabWindow()
+        menu()
+        assert not find_all(window.contentItem(), 'menu-flightscreen', [])
+        assert one(window, 'menuBadge-whatsnew').property('visible'), 'never opened: «нове»'
+        assert not one(window, 'menuBadge-flights').property('visible')
+        for name in ('whatsnew', 'flights', 'station', 'instructions', 'hotkeys'):
+            assert one(window, 'menu-' + name).property('height') >= 40, name
+        shot = os.environ.get('UH_SCREENSHOT_MENU')
+        if shot:
+            grabbed = one(window, 'menu-whatsnew').parentItem().grabToImage()
+            for _ in range(20):
+                app.processEvents(); time.sleep(0.02)
+            grabbed.saveToFile(shot)
+        one(window, 'menu-whatsnew').clicked.emit()
+        app.processEvents()
+        window.findChild(QObject, 'whatsNewPopup').close()
+        menu()
+        assert not one(window, 'menuBadge-whatsnew').property('visible'), 'opened: the badge is gone'
+        prefs = QQmlEngine.contextForObject(fly).contextProperty('uiPreferences')
+        seen = prefs.property('ui')
+        seen = seen.toVariant() if hasattr(seen, 'toVariant') else seen
+        assert seen['whatsNewSeen'] == home.property('newestVersion'), seen
+        prefs.remember('whatsNewSeen', '0.0.1')
+        menu()
+        assert one(window, 'menuBadge-whatsnew').property('visible'), 'a release not opened yet'
+        home.setProperty('menuOpen', False)
+        app.processEvents()
+        # The flight screen without a drone (OSD, presets, thresholds) is still reached: «Налаштування станції».
+        from PySide6.QtCore import Q_ARG, QMetaObject
+        setup = QQmlEngine.contextForObject(fly).contextProperty('setupScreen')
+        QMetaObject.invokeMethod(window, 'openStationSettings', Q_ARG('QVariant', 'screen'))
+        for _ in range(20):
+            app.processEvents()
+        window.grabWindow()
+        button = window.findChild(QObject, 'openFlightScreenSettings') or one(window, 'openFlightScreenSettings')
+        shot = os.environ.get('UH_SCREENSHOT_TAB')
+        if shot:
+            window.grabWindow().save(shot)
+        button.clicked.emit()
+        for _ in range(20):
+            app.processEvents()
+        assert setup.property('active') is True, 'the flight screen without a drone'
+        setup.stop()
+        for _ in range(20):
+            app.processEvents()
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
         fly.clicked.emit()
         app.processEvents()

@@ -35,6 +35,7 @@ UI_KEYS = {
     "hubTabs": lambda v: isinstance(v, dict) and len(v) <= 32 and all(_name(k) and _name(i) for k, i in v.items()),
     "archiveFilter": _name,
     "homeShowOffline": lambda v: isinstance(v, bool),
+    "whatsNewSeen": _name,  # the version whose «Що нового» was opened
 }
 
 

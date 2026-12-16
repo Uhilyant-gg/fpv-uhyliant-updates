@@ -24,8 +24,7 @@ Item {
  signal openWhatsNew()
  signal openInstructions()
  signal openHotkeys()
- signal openFlightScreenSettings()
- signal openAccount()
+  signal openAccount()
  signal addServer()
  signal addAccount()
  signal openServerSettings()
@@ -53,13 +52,17 @@ Item {
  }
  readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraOnline(x.id) })
  readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return !root.cameraOnline(x.id) })
+ // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
+ readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion
+                                         ? updater.availableVersion : updater.currentVersion
+ readonly property bool notesUnread: typeof uiPreferences !== "undefined" && uiPreferences !== null && (uiPreferences.ui.whatsNewSeen || "") !== newestVersion
+ onOpenWhatsNew: if (typeof uiPreferences !== "undefined" && uiPreferences !== null) uiPreferences.remember("whatsNewSeen", newestVersion)
  readonly property var menuItems: [
-  {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія змін по версіях", glyph: "✦", action: "whatsnew", section: "main", badge: updater.updateState === "available"},
-  {label: "Польотні логи", detail: "Що сталося в кожному польоті, і відео", glyph: "▤", action: "flights", section: "main"},
-  {label: "Налаштування польотного екрана", detail: "Без дрона: OSD, пресети, пороги попереджень, кнопки", glyph: "▦", action: "flightscreen", section: "main"},
-  {label: "Налаштування станції", detail: "Пульт, запис відео, трансляція, перенесення даних, діагностика", glyph: "⚙", action: "station", section: "main"},
-  {label: "Інструкції", detail: "Як налаштувати пульт та інше, крок за кроком", glyph: "?", action: "instructions", section: "main"},
-  {label: "Гарячі клавіші", detail: "Усі клавіші станції (F1)", glyph: "?", action: "hotkeys", section: "main"},
+  {label: "Що нового", detail: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion : "Історія версій", icon: "sparkles", action: "whatsnew", section: "main", badge: root.notesUnread},
+  {label: "Польотні логи", detail: "Польоти, відео, звіти", icon: "list", action: "flights", section: "main"},
+  {label: "Налаштування станції", detail: "Пульт, запис, трансляція, перенесення", icon: "settings", action: "station", section: "main"},
+  {label: "Інструкції", detail: "Крок за кроком", icon: "book", action: "instructions", section: "main"},
+  {label: "Гарячі клавіші", detail: "Усі клавіші (F1)", icon: "keyboard", action: "hotkeys", section: "main"},
  ]
 
  // A camera with newer firmware: an amber ⚙ on its card, the update in its settings (owner 2026-12-16). The station reads the
@@ -144,7 +147,6 @@ Item {
   menuOpen = false
   if (action === "whatsnew") openWhatsNew()
   else if (action === "flights") openFlights()
-  else if (action === "flightscreen") openFlightScreenSettings()
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
   else if (action === "hotkeys") openHotkeys()
@@ -1005,7 +1007,7 @@ Item {
    ColumnLayout {
     id: drawerContent
     width: drawerScroll.width - theme.scrollGutter
-    spacing: 6
+    spacing: 2
     Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
     Repeater {
      model: root.menuItems
@@ -1013,24 +1015,29 @@ Item {
       required property var modelData
       objectName: "menu-" + modelData.action
       Layout.fillWidth: true
-      Layout.preferredHeight: 62
+      Layout.preferredHeight: 48
       flat: true
       onClicked: root.activateMenuItem(modelData.action)
       background: Rectangle { radius: 10; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : "transparent") }
       contentItem: RowLayout {
-       spacing: 14
+       spacing: 12
        Rectangle {
-        Layout.preferredWidth: 36; Layout.preferredHeight: 36; radius: 9
+        Layout.preferredWidth: 32; Layout.preferredHeight: 32; radius: 8
         color: theme.surface2
         border.color: theme.line
-        Text { anchors.centerIn: parent; text: modelData.glyph; color: theme.text; font.pixelSize: 17; font.bold: true }
-        Rectangle { visible: modelData.badge === true; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: -3; width: 12; height: 12; radius: 6; color: theme.ok; border.color: theme.surface; border.width: 2 }
+        Icon { anchors.centerIn: parent; name: modelData.icon; size: 18; color: theme.text }
        }
        ColumnLayout {
         Layout.fillWidth: true
         spacing: 1
-        Text { text: modelData.label; color: theme.text; font.pixelSize: 16; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-        Text { text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { text: modelData.label; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+        Text { objectName: "menuDetail-" + modelData.action; text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+       }
+       Rectangle {
+        objectName: "menuBadge-" + modelData.action
+        visible: modelData.badge === true
+        implicitWidth: badgeWord.implicitWidth + 12; implicitHeight: 18; radius: 9; color: theme.ok
+        Text { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: "#101418"; font.pixelSize: 11; font.bold: true }
        }
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }

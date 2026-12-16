@@ -24,7 +24,6 @@ class NavigationUiPolicyTests(unittest.TestCase):
         for label in (
             '"Що нового"',
             '"Польотні логи"',
-            '"Налаштування польотного екрана"',
             '"Налаштування станції"',
         ):
             self.assertIn(label, self.home)
@@ -37,8 +36,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertNotIn('diagnosticsPage', self.main)
         self.assertIn('return}connectionPopup.open()}', self.main)
         self.assertIn('onFlashRequested:{devices.close();flashPopup.open()}', self.main)
-        # Owner (2026-12-05, option «А»): «Налаштування польотного екрана» replaced the simulation.
-        self.assertEqual(self.home.count('Налаштування польотного екрана'), 1, 'one entry, the flight-screen setup')
+        # Owner (2026-12-16): no «Налаштування польотного екрана» in the menu; it opens from «Налаштування станції».
+        self.assertNotIn('Налаштування польотного екрана', self.home)
+        self.assertNotIn('flightscreen', self.home)
         self.assertNotIn('симуляц', self.home.lower())
         self.assertIn('НАЗЕМНА СТАНЦІЯ', self.home)
         # Owner 2026-12-10: a new version downloads by itself (never in flight); one button + «Що нового».
@@ -113,7 +113,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('objectName: "mainMenuDrawer"', self.home)
         self.assertIn('color: theme.surface', self.home)
         actions = re.findall(r'action: "([a-z]+)", section', self.home)
-        self.assertEqual(actions, ['whatsnew', 'flights', 'flightscreen', 'station', 'instructions', 'hotkeys'])
+        self.assertEqual(actions, ['whatsnew', 'flights', 'station', 'instructions', 'hotkeys'])
 
     def test_device_archive_sits_right_of_add_camera(self):
         row = self.home.split('objectName: "homeAddCamera"', 1)[1].split('Flickable {', 1)[0]
@@ -208,7 +208,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('dvrRuntime.setFolder', settings)
 
     def test_flight_screen_settings_open_the_setup_mode(self):
-        self.assertIn('onOpenFlightScreenSettings:setupScreen.start()', self.main)
+        self.assertIn('functionopenFlightScreenSettings(){stationSettingsPopup.close();setupScreen.start()', self.main)
+        popup = (Path(__file__).parent / 'StationSettingsPopup.qml').read_text(encoding='utf-8')
+        self.assertIn('onClicked: w.openFlightScreenSettings()', popup)
         self.assertIn('currentIndex:!connected&&!setupMode?0', self.main)
         for gone in (
             'НАЛАШТУВАННЯ ЕКРАНА',

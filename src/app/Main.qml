@@ -1012,7 +1012,6 @@ ApplicationWindow {
             onOpenWhatsNew: whatsNewPopup.open()
             onOpenInstructions: w.openInstructions("")
             onOpenHotkeys: hotkeysPopup.open()
-            onOpenFlightScreenSettings: setupScreen.start()
             onOpenAccount: w.openAccount("profile")
             onOpenServerSettings: w.openAccount("server")
             onAddServer: firstRunWizard.beginServer()
@@ -1777,6 +1776,11 @@ ApplicationWindow {
     }
     // Each setting lives in one place of the menu: OSD on the flight screen settings, recording in the
     // flight log, the backup in the account; the rest in the station settings.
+    // The flight screen without a drone (OSD, presets, warning thresholds): from «Налаштування станції».
+    function openFlightScreenSettings() {
+        stationSettingsPopup.close();
+        setupScreen.start();
+    }
     function openStationSettings(key) {
         if (key === "osd") {
             openOsdSettings();

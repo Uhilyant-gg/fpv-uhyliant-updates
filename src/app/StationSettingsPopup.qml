@@ -25,6 +25,12 @@ CenterPopup {
                         detail: controllerActions.via === "script" ? "Усі канали (скрипт)" : (controllerRuntime.controllerName ? controllerRuntime.controllerName : "Не підключено")
                     },
                     {
+                        key: "screen",
+                        label: "Польотний екран",
+                        icon: "layout-grid",
+                        detail: "OSD, пресети, пороги"
+                    },
+                    {
                         key: "recording",
                         label: "Запис відео",
                         detail: dvrRuntime.options.format.toUpperCase() + " · " + ({
@@ -46,6 +52,7 @@ CenterPopup {
                 ]
                 pages: ({
                         controller: controllerPage,
+                        screen: screenPage,
                         recording: recordingSettingsPage,
                         broadcast: broadcastPage,
                         station: stationPage
@@ -58,6 +65,30 @@ CenterPopup {
                         onInstructionsRequested: {
                             stationSettingsPopup.close();
                             w.openInstructions("radio", 4);
+                        }
+                    }
+                }
+                Component {
+                    id: screenPage
+                    Item {
+                        Theme { id: pageTheme }
+                        Column {
+                            width: parent.width
+                            spacing: 12
+                            Text {
+                                width: parent.width
+                                wrapMode: Text.WordWrap
+                                text: "Відкриває польотний екран без дрона: тут розставляються OSD, пресети, пороги попереджень і кнопки."
+                                color: pageTheme.winText2
+                                font.family: pageTheme.font
+                                font.pixelSize: 14
+                            }
+                            WindowButton {
+                                objectName: "openFlightScreenSettings"
+                                text: "Відкрити без дрона"
+                                primary: true
+                                onClicked: w.openFlightScreenSettings()
+                            }
                         }
                     }
                 }
