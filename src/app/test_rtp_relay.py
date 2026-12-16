@@ -6,6 +6,20 @@ import pytest
 
 from rtp_relay import RtpRelay, RtpStats, parse_rtp
 
+import frame_flush
+
+
+def as_sent(packets):
+    """What the player got without the delimiters the relay adds after each frame (frame_flush), numbers as sent."""
+    out, added = [], 0
+    for p in packets:
+        if p[12:] in frame_flush.AUD.values():
+            added += 1
+            continue
+        seq = (struct.unpack_from("!H", p, 2)[0] - added) & 0xFFFF
+        out.append(p[:2] + struct.pack("!H", seq) + p[4:])
+    return out
+
 
 def packet(seq, ts=0, ssrc=0x1234, payload=97, size=1200, marker=True):
     """Marker on by default: each test packet is a whole frame (the relay passes on whole frames only)."""
@@ -298,7 +312,7 @@ def test_relay_taps_the_same_packets_and_survives_a_broken_listener():
         camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         for seq in range(5):
             camera.sendto(packet(seq), ("127.0.0.1", listen))
-        received = [player.recv(2048) for _ in range(5)]
+        received = as_sent([player.recv(2048) for _ in range(10)])  # each a whole frame: a delimiter after each
         assert [parse_rtp(p)[0] for p in received] == list(range(5))
         deadline = time.monotonic() + 2
         while len(tapped) < 5 and time.monotonic() < deadline:
@@ -310,7 +324,7 @@ def test_relay_taps_the_same_packets_and_survives_a_broken_listener():
 
         relay.on_packet = broken
         camera.sendto(packet(5), ("127.0.0.1", listen))
-        assert parse_rtp(player.recv(2048))[0] == 5, "video still reaches the player"
+        assert parse_rtp(player.recv(2048))[0] == 5 + 5, "video still reaches the player (after 5 delimiters)"
         assert relay.on_packet is None, "a broken listener is dropped"
     finally:
         relay.stop()
@@ -645,9 +659,11 @@ def test_the_relay_hides_a_broken_frame_and_asks_for_a_key_frame():
         got = []
         try:
             while True:
-                got.append(parse_rtp(player.recv(2048))[0])
+                got.append(player.recv(2048))
         except TimeoutError:
             pass
+        assert sum(p[12:] in frame_flush.AUD.values() for p in got) == 2, "each whole frame: at once to the decoder"
+        got = [parse_rtp(p)[0] for p in as_sent(got)]
         assert got == [0, 1, 2, 3, 8, 9, 10, 11], "the broken frame never reaches the player"
         assert asked == [relay], "the station asks for a key frame"
         window = relay.window()
@@ -845,7 +861,7 @@ def test_a_300_kb_key_frame_at_5_fps_after_the_camera_restarted_comes_out_whole(
                 old.sendto(p, ("127.0.0.1", listen))
                 sent_old.append(p)
             time.sleep(1 / 30)
-        got = [player.recv(65536) for _ in sent_old]
+        got = as_sent([player.recv(65536) for _ in range(len(sent_old) + 10)])
         assert got == sent_old
         key = h265_frame(52000, 9_000_000, 0x2222, 300_000, key=True)
         after, seq = [], 52000 + len(key)
@@ -858,7 +874,11 @@ def test_a_300_kb_key_frame_at_5_fps_after_the_camera_restarted_comes_out_whole(
                 new.sendto(p, ("127.0.0.1", listen))
             time.sleep(0.2)  # 5 frames a second
         expected = key + [p for f in after for p in f]
-        received = [player.recv(65536) for _ in expected]
+        received = as_sent([player.recv(65536) for _ in range(len(expected) + 4)])
+        shift = (struct.unpack_from("!H", received[0], 2)[0] - 52000) & 0xFFFF  # the old stream's delimiters
+        received = [
+            p[:2] + struct.pack("!H", (struct.unpack_from("!H", p, 2)[0] - shift) & 0xFFFF) + p[4:] for p in received
+        ]
         assert received == expected, "the whole full frame and the frames after it, in order"
         assert relay.stream_restarts == 1
     finally:

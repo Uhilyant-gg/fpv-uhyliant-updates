@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 import camera_thermal as ct
+import frame_flush
 import extra_windows
 import rtp_relay
 from camera_thermal import Depacketizer, ThermalRecorder, ThermalRuntime
@@ -286,6 +287,9 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     rt._see(packet, 0.0)
     data, _ = listen.recvfrom(2048)
     assert data == ct.for_player(packet)
+    aud, _ = listen.recvfrom(2048)  # the picture is whole: to the window's decoder at once (frame_flush)
+    assert aud[12:] == frame_flush.AUD["h265"] and aud[1] & 0x7F == ct.PLAYER_PT
+    assert frame_flush.for_port(port) is rt._flush
     rt._look()
     assert rt.live
     rec = Recorder.made[-1]

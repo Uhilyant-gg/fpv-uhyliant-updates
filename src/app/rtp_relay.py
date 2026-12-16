@@ -55,6 +55,8 @@ import struct
 import threading
 import time
 
+import frame_flush
+import stream_sync
 import udp_probes
 import video_fec
 
@@ -766,8 +768,10 @@ class RtpRelay:
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
-        self.sent_ts = None  # the RTP timestamp of the last frame handed to the player whole (its last packet)
+        self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
+        # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
+        self.flush = frame_flush.FrameFlush(self._codec, "main")
         self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
         self._sets: dict = {}  # the stream's newest VPS/SPS/PPS (a decoder opened mid-stream needs them)
         self._lock = threading.Lock()
@@ -803,6 +807,7 @@ class RtpRelay:
             return False
         if self._given_sock is not None:
             self._sock, self._given_sock = self._given_sock, None
+            frame_flush.register(self.forward_port, self.flush)
             self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
             self._thread.start()
             return True
@@ -814,6 +819,7 @@ class RtpRelay:
             self._out = None
             return False
         self._sock = sock
+        frame_flush.register(self.forward_port, self.flush)
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
         self._thread.start()
         side = self._bind(self.listen_port + THERMAL_PORT_STEP)
@@ -891,16 +897,18 @@ class RtpRelay:
         target = ("127.0.0.1", self.forward_port)
 
         payload = self.forward_payload
+        flush = self.flush
 
         def send(data):
             if data[1] & 0x7F != payload:
                 data = bytes((data[0], (data[1] & 0x80) | payload)) + data[2:]
-            try:
-                out.sendto(data, target)
-            except OSError:
-                pass
+            for piece in flush.out(data):
+                try:
+                    out.sendto(piece, target)
+                except OSError:
+                    pass
             if data[1] & 0x80:  # a frame's last packet: the player can have this frame now (DisplayHold)
-                self.sent_ts = struct.unpack_from("!I", data, 4)[0]
+                self.sent_ts = flush.sent_ts
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
@@ -919,6 +927,7 @@ class RtpRelay:
                             with self._lock:
                                 self._stats.path_changed()
                         last_sender = sender[0]
+                        stream_sync.SYNC.camera_host = sender[0]  # its frame times (stream_sync), asked when needed
                 except TimeoutError:
                     data = None
                 except OSError:
@@ -1030,6 +1039,10 @@ class RtpRelay:
         """How many times the camera started its stream again (link_monitor re-opens the player at once)."""
         return self._gate.restarts
 
+    def real_ts(self, called: int) -> int:
+        """The camera's RTP time of the frame the player's FFmpeg calls ``called`` (frame_flush)."""
+        return self.flush.real_ts(called)
+
     def hides(self, ts) -> bool:
         """This frame (RTP timestamp) went to the decoder only, to heal the picture: the player never shows it."""
         return self._gate.hides(ts)
@@ -1129,6 +1142,8 @@ class RtpRelay:
         out, self._out = self._out, None
         if out is not None:
             out.close()  # the thread closes it too: closing twice is nothing
+        if frame_flush.for_port(self.forward_port) is self.flush:
+            frame_flush.register(self.forward_port, None)
 
 
 class DisplayHold:
@@ -1156,7 +1171,12 @@ class DisplayHold:
             if ahead < 0 or ahead > CLOCK_HZ:  # closer to the truth, or a new stream (start again)
                 self.base = guess
         ts = (self.base + pts) & TS_MASK
-        # FFmpeg's H.265 parser hands a frame on only when the next one starts, so the relay has usually sent one
+        real = getattr(relay, "real_ts", None)
+        if real is not None:
+            # Each frame reaches the decoder at its own last packet (frame_flush): the guess is exact, and FFmpeg's
+            # time maps back to the camera's.
+            return relay.hides(real(ts))
+        # Without it FFmpeg's parser hands a frame on only when the next one starts, so the relay has usually sent one
         # frame more than the decoder has: the guess may be one frame late. The frame before it counts too (offline:
         # one broken frame was shown at the end of every pause; now at most one clean frame waits with them).
         step = getattr(relay, "frame_step", None)

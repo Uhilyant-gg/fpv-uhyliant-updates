@@ -32,6 +32,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import frame_flush
 import push_video as pv
 
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
@@ -249,6 +250,8 @@ class ThermalRuntime(QObject):
         self._device = ""
         self._sock = None
         self._dest = None  # ("127.0.0.1", port) of the window's player
+        # Each picture to the window's decoder at its last packet, not one picture later (frame_flush, 2026-12-17).
+        self._flush = frame_flush.FrameFlush("h265", "second")
         self._url = ""
         self._hooked_at = None
         self._last_at = None
@@ -391,7 +394,11 @@ class ThermalRuntime(QObject):
         if not port or self._folder is None:
             self._dest, self._url = None, ""
             return
+        if self._dest is not None:
+            frame_flush.register(self._dest[1], None)
         self._dest = ("127.0.0.1", port)
+        self._flush = frame_flush.FrameFlush("h265", "second")
+        frame_flush.register(port, self._flush)
         try:
             url = pv.write_sdp(self._folder, f"{device}-thermal", port, "h265", PLAYER_PT).as_uri()
         except OSError:
@@ -411,10 +418,11 @@ class ThermalRuntime(QObject):
             self._count(packet, self._clock())
         dest, sock = self._dest, self._sock
         if dest is not None and sock is not None:
-            try:
-                sock.sendto(for_player(packet), dest)
-            except OSError:
-                pass
+            for piece in self._flush.out(for_player(packet)):
+                try:
+                    sock.sendto(piece, dest)
+                except OSError:
+                    pass
         rec = self._rec
         if rec is not None:
             rec.feed(packet)

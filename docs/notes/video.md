@@ -384,6 +384,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «ціль за кадром» follow the camera; the PC tracker keeps running beside it and leads when the camera refuses (plain
   ground, USB picture took port1) or is silent > 1 s (CAM_STALE_S). Agent metric `uh_zone_fast fwd old trk` (3rd number =
   capability). Zone ⚙ info: «ціль веде камера (процесор N %)». Status JSON `trk {s,x,y,q,cpu,fps,m,e}`.
+- CAMERA 2 IN STEP (owner 2026-12-17 «відео з юсб камери відстає», «мета, щоб вони працювали одночасно»): FFmpeg's
+  parser held every frame until the next one began (measured: 35.7 ms at 30 fps, 42.4 ms at 25 fps). frame_flush adds an
+  access unit delimiter (ts + 1) after each frame on the loopback copy and maps FFmpeg's times back to the camera's;
+  camera 2 then decodes at once. stream_sync: main frame capture times from Waybeam's sidecar (UDP 5602, asked only
+  while camera 2 plays; LAN/WireGuard only), camera 2's from its RTP time (same CLOCK_MONOTONIC); the faster stream
+  waits ≤ 60 ms (2 ms steps), nothing waits when camera 2 is stale (0.25 s), far behind or the sidecar is silent.
+  Black box `video-sync`. E3822A bench (LAN): by capture times camera 2 was 41 ms behind (range −1…58) → 0 ms with
+  the delimiter (main unchanged: Waybeam's frames already came out at once), sync waits 0–4 ms. NOT seen by the
+  timestamps: the analog thermal core + CVBS grabber + USB transfer before DQBUF; firmware PR #71 stamps camera 2
+  at uvcvideo's frame start (covers the USB transfer, ≈ a frame), NOT verified on the drone. The rest needs a
+  hand-wave test (both cameras see a moving hand) on the owner's test page.
 - Two cameras on the flight bar (owner plan 2026-12-16, PR «Два потоки: рядки й графіки»): camera 2 = the USB device's
   own stream (port + 1). Each camera its own preset from its own row; the SAME ladder for both «Авто · 0,1 · 0,3 · 0,6 ·
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
