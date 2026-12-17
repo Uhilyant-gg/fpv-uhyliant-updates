@@ -18,6 +18,12 @@ Maximum-automation checklist (owner directive, applies to every change):
 3. When it cannot, it says exactly what is missing and what the person should do, in human language.
 4. Automatic actions are visible (status/result), safe to repeat, and never guess identity, success or consent.
 
+Universality rule (owner directive 2026-12-17: «все має працювати на будь якому дроні з будь якою конфігурацією»), applies to every change:
+1. Never build for the owner's bench drone only. Camera chip/sensor, firmware version, flight controller (Betaflight, INAV, ArduPilot…), radio and protocol, second video device (capture card, UVC camera, thermal or none), sound, Starlink or other link, one or many cameras: the station detects what is there and adapts.
+2. Ask the device what it can do (capabilities, ranges, defaults) instead of hard-coding one model's values; show only what this drone has, hide what it lacks, never a dead control.
+3. When the best path is missing, fall back to the next one that still works (camera → PC, own firmware → stock, auto → stated manual step), and say which one is in use.
+4. Tests cover at least one other configuration than the bench drone (another device, a missing feature, an older firmware); a check that only passes on one drone is not done.
+
 Manual IP and manual controller transport/port configuration are fallbacks to automatic discovery/detection. Advanced contains additional controls for otherwise normal operation. Service Mode contains recovery, manual firmware, fullflash, low-level/developer diagnostics and Hardware E2E validation.
 
 Normal firmware UX exposes the practical device/update decision while catalog, integrity, binding, reboot rediscovery and verification stay internal unless intervention is required. Diagnostics presents the practical problem before technical evidence and offers Fix only for known deterministic non-destructive remediation.
