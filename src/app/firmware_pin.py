@@ -17,6 +17,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.35 (2026-12-17): same fw 62d33cb as v2.1.34, retagged so the camera number equals the station's; agent of
+    # cad38683 (#732), md5 308fdb9b.
     # v2.1.34 (2026-12-17): fw 62d33cb: camera 2 picture controls of the USB device (fw#72), the agent starts itself at
     # camera boot (S97uhagent, fw#74), camera 2 ladder 0,1…6 Мбіт/с + «Авто 1/2» limits (fw#73); agent of cad38683 (#732),
     # md5 308fdb9b.
@@ -91,12 +93,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.34",
-        "version": "2.1.34",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.34/"
+        "build": "v2.1.35",
+        "version": "2.1.35",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.35/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "17d05265b26c8bf6105aaf438ef5dd071a6909418064fb9f1ddf401d34099cf9",
-        "size": 7097588,
+        "sha256": "d4a15cfc1ffa664c48c86029c4541b81bab195513854af79cdfb52c6cfaef147",
+        "size": 7097724,
         "agent_md5": "308fdb9b0d13cf8fa3cecd03ffd9c2f1",
     },
 }
