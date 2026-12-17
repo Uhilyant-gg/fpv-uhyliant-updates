@@ -27,8 +27,10 @@ Safety, decided here and kept simple:
 * a fresh random key every time the agent is set up, written over SSH and deleted from the camera as soon as
   the agent has read it; every frame carries an HMAC-SHA256 tag with it (the key itself never goes on the
   wire) and a sequence number that only grows for the whole session (no replay);
-* nothing starts the agent at the camera's boot: the station starts it (status only) when it connects the
-  camera, restarts it with control on and off, and stops it when the station quits;
+* the station starts the agent (status only) when it connects the camera, restarts it with control on and off, and
+  stops it when the station quits; Uhiles 2.1.34+ also starts it at boot by itself (S97uhagent), status only and
+  never with the controls, from a config the station wrote with a key of that camera's own (BOOT_CONF): the station
+  takes it at once with that key, and the controls still come on only through a new agent with a fresh key;
 * an agent already running on the camera (left by an earlier station session, maybe still flying) is killed
   and replaced only when the drone is known to be on the ground; otherwise it is left alone;
 * only fresh channels go out: when the radio has not given them for CHANNELS_MAX_AGE, nothing is sent and
@@ -109,7 +111,7 @@ LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
 # auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
 # the drone's own receiver in charge, another station is the pilot.
-NOT_USED = ("пульт не підключено",)
+NOT_USED = ("пульт не підключено", "вмикається лише в польотному екрані")
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first
@@ -162,6 +164,27 @@ DROP_OVERLAY_AGENT = (
 )
 CONF = "/etc/uhagent.conf"
 INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
+# Uhiles from 2.1.34 starts the agent at boot by itself (S97uhagent, owner's case 2026-12-17: a flight begun ≈20 s after a
+# camera update waited for the station to log in and start the agent, the first picture 3.7–3.95 s): from BOOT_CONF, a
+# status-only config with a key of this camera's own (Credential Manager BOOT_VAULT, per camera). The image never gives
+# that agent the controls (control=0, no receiver input) and puts the flight controller's port in only when that boot
+# already holds it at that speed. The station finds it with that key at once (no SSH) and turns the controls on, as
+# ever, only by starting its own agent with a fresh key. Written only when it changes (the flash), never on an image
+# without BOOT_INIT (Uhiles 2.1.33 and older, other firmware: the station starts the agent as before).
+BOOT_CONF = "/etc/uhagent.boot"
+BOOT_INIT = "/etc/init.d/S97uhagent"
+BOOT_STARTED = (
+    "uhagent.boot.conf"  # the image's start reads its config from /tmp/uhagent.boot.conf: in its command line
+)
+BOOT_VAULT = "station/camera-agent-boot"
+# The boot key is used by agent after agent (one a boot): the numbers of every request count the milliseconds since the
+# key was made, so nothing sent to an earlier boot's agent is ever taken by a later one. A new key well before the
+# numbers run out (2^32 ms ≈ 49 days).
+BOOT_KEY_DAYS = 30
+BOOT_LOOK = (
+    f"[ -x {BOOT_INIT} ] && {{ grep -v '^wkey=' {BOOT_CONF} 2>/dev/null | md5sum | cut -d' ' -f1; }} || echo none"
+)
+BOOT_PROBE_S = 1.0  # the agent in use silent this long (the camera restarts): the boot key is tried too
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
 # What the station offers: «Задані положення» is gone (owner 2026-12-10); an old saved «values» reads as «stop».
@@ -185,6 +208,11 @@ AGENT_PIDS = (
 )
 KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
 AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
+# An agent that may be steering the drone: never the one the image started at boot (S97uhagent: status only, always).
+STEERING_PIDS = (
+    "for p in $(pidof uhagent); do "
+    f"case \"$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null)\" in *--scan-fc*|*{BOOT_STARTED}*) ;; *) echo $p;; esac; done"
+)
 PID_FILE = "/tmp/uhagent.pid"
 # The running agent's session on the camera, in RAM (0600, gone at power-off; never in /etc, the flash): its settings,
 # WHICH STATION owns it, and its key wrapped with that station's own secret (RESUME_SECRET, Credential Manager). Every
@@ -943,6 +971,26 @@ def session_text(conf: str, key: bytes, secret: bytes | None, name: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def boot_text(link, key: bytes, secret: bytes | None, station_name: str, **conf) -> str:
+    """BOOT_CONF: the status-only config the image starts its agent with at boot (the flight controller's data port, never
+    the channels' own one), and the owning station's lines (as in SESSION) the agent ignores."""
+    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, **conf)
+    return text + session_text("", key, secret, station_name)
+
+
+def boot_digest(text: str) -> str:
+    """BOOT_LOOK's md5 of a boot config: without its wrapped key (a new nonce every time), so an unchanged one is never
+    written to the flash again."""
+    kept = "".join(line + "\n" for line in str(text).splitlines() if not line.startswith("wkey="))
+    return hashlib.md5(kept.encode()).hexdigest()
+
+
+def boot_seq(made: float, wall: float) -> int:
+    """The first number for a boot key's agent: the milliseconds since the key was made (never one an earlier boot's
+    agent saw)."""
+    return min(max(0, int((wall - made) * 1000)) + 1000, SEQ_MAX)
+
+
 def session_record(text, wall: float, secret: bytes | None = None) -> dict | None:
     """READ_SESSION's answer → {owner, ownerName, mine} and, for the owning station (its secret unwraps the key), the same
     record Credential Manager keeps (key, port, failsafe, epoch); None when no agent of ours runs there with a session
@@ -1261,6 +1309,12 @@ class CameraAgent(QObject):
         self._adopt_tried = ""  # the camera a resume was tried for in this run (once) with Credential Manager's key
         self._adopt_read = ""  # … and with the key read from the camera itself (SESSION, over SSH)
         self._adopt_late = 0  # asks sent after ADOPT_S with no answer yet
+        # The agent the image started at boot (S97uhagent, BOOT_CONF): the camera it was looked for with its boot key in
+        # this run, the record being tried, the probe while the agent in use is silent, and whether it is the one in use.
+        self._boot_tried = ""
+        self._adopt_boot = None
+        self._boot_probe = None
+        self._boot_agent = False
         # Reopened in flight (owner 2026-12-11): the camera whose agent this station left steering. Its agent is taken
         # back on the home screen with the controls' bit on but NO frames sent («головне, щоб failsafe продовжився,
         # поки я не зайду в польотний екран»): the drone stays in its failsafe until that camera's flight screen is
@@ -1994,7 +2048,17 @@ class CameraAgent(QObject):
             return "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
         if not self._session:
             return "запускаю агента камери…"
+        if not self._flown():
+            # Owner 2026-12-17 («дрон армиться, коли користувач в головному меню»): the agent stays on the home screen
+            # since 2.1.33 (#732), and the controls came on there by themselves; the radio's ARM then armed the drone.
+            return "вмикається лише в польотному екрані"
         return ""
+
+    def _flown(self) -> bool:
+        """That camera's flight screen is open (the agent's camera is the active one): the only place the controls come
+        on. The home screen (its kept agent, a camera ⚙) never steers a drone on the ground."""
+        active = getattr(self._devices, "activeId", "") or ""
+        return bool(active) and active == self._device
 
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
@@ -2007,6 +2071,8 @@ class CameraAgent(QObject):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""
         if self._enabled or self._busy or not self._session or self._adopting_until or self._reader or self._claim:
             return
+        if not self._flown():
+            return  # the home screen: never (auto_reason says why)
         if self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
             return
         self._auto_next = time.monotonic() + AUTO_RETRY_S  # a failed start is not tried again twice a second
@@ -2217,6 +2283,7 @@ class CameraAgent(QObject):
             name=self._slot_name(),
         )
         session = session_text(conf, key, self._resume_secret(), self._station_name)
+        boot = self._boot_for(device, link)
         # Our firmware carries the agent in /usr/bin: a station without its own build starts that one.
         binary = self._binary.read_bytes() if self._binary.is_file() else None
         self._busy = True
@@ -2230,7 +2297,8 @@ class CameraAgent(QObject):
                 with self._shell_for(host) as shell:
                     reached = True
                     if not kill:
-                        _code, pids = shell.run(AGENT_PIDS)  # an agent, never the image's FC scanner
+                        # An agent that may steer, never the image's FC scanner nor its status-only boot start.
+                        _code, pids = shell.run(STEERING_PIDS)
                         if str(pids or "").strip():
                             self._done.emit("start", ("running", control))
                             return
@@ -2250,6 +2318,8 @@ class CameraAgent(QObject):
                     shell.put(CONF, conf.encode(), 0o600)
                     shell.put(SESSION, session.encode(), 0o600)
                     code, out = shell.run(start_command(link, start))
+                    if boot is not None and code == 0:
+                        self._boot_put(shell, device, *boot)
                 waited = fc_link_mod.parse_wait(out) if link else None
                 if waited:  # started without the flight controller's port (and so without the controls)
                     result = (
@@ -2337,7 +2407,9 @@ class CameraAgent(QObject):
                     return
                 armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
                 unknown_idle = armed is None and not self._steering
-                if link and link != self._fc_conf and (not self._armed() or unknown_idle) and self._fc_may_retry():
+                # The boot agent has only the data port: compared without the channels' own one.
+                want = data_part(link) if self._boot_agent else link
+                if link and want != self._fc_conf and (not self._armed() or unknown_idle) and self._fc_may_retry():
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
                     # fresh config, so its data come through the agent. On the known ground, or with the arm state
                     # unknown when this agent never had the controls (status only: it steers nothing). CI chaos
@@ -2360,6 +2432,24 @@ class CameraAgent(QObject):
             # group is never stopped by this one (it may be flying the drone).
             if (self._steering or self._parked(device)) and self._adopt_tried != device and self._adopt(device, host):
                 return
+            if not self._steering and self._boot_tried != device:
+                # The image started its agent at boot with this station's boot key: taken at once, with no SSH.
+                record = self._boot_record(device)
+                if record:
+                    self._boot_tried = device
+                    self._adopt_boot = record
+                    self._adopt(
+                        device,
+                        host,
+                        {
+                            "device": device,
+                            "key": record["key"],
+                            "control": "0",
+                            "epoch": record["made"],
+                            "parked": True,
+                        },
+                    )
+                    return
             if self._adopt_read != device:
                 self._read_session(device, host)
                 return
@@ -2422,6 +2512,8 @@ class CameraAgent(QObject):
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at
                 # 4–5 s, the preset not applied): now tried again in a few seconds until the camera answers.
                 wait = RETRY_UNREACHABLE_S if status == "unreachable" else RETRY_FAILED_S
+                if status == "unreachable":
+                    self._boot_tried = ""  # still booting: its own agent is looked for with the boot key again
                 self._next_try = time.monotonic() + wait
                 if control:
                     self._message = "Не вдалося встановити програму на камеру."
@@ -2439,6 +2531,8 @@ class CameraAgent(QObject):
                     self._fc_wait_why = ""
                 self._fc_restart()
                 self._session = True
+                self._boot_agent = False
+                self._boot_probe = None
                 self._reader = False
                 self._pilot_seen = self._claim = self._offer = None
                 self._started_at = time.monotonic()
@@ -2635,6 +2729,8 @@ class CameraAgent(QObject):
             # reopened: no frame before that camera's flight screen is shown (the drone's failsafe goes on); another
             # station steers: none of this one's channels go out
             return
+        if not self._frames_allowed():
+            return
         channels = self._channels_now()
         if channels is None:
             return
@@ -2658,6 +2754,16 @@ class CameraAgent(QObject):
         except (OSError, ValueError):
             pass
         self._copy = (sock, host, frame)
+
+    def _frames_allowed(self) -> bool:
+        """Control frames go only from that camera's flight screen, or from the home screen while the drone is KNOWN
+        armed (left in flight: never handed to its failsafe by a click). Owner 2026-12-17: the radio's ARM armed the
+        drone from the home screen. Any flight controller, any ARM channel: nothing at all is sent, not one channel
+        lowered. Control thread: reads what the screen set (the last arm state it could read)."""
+        if self._flown():
+            return True
+        armed, _ = self._armed_for_hold()
+        return armed is True
 
     def _send_copy(self):
         """The same frame again (same number and tag): the agent takes whichever comes first."""
@@ -2704,6 +2810,19 @@ class CameraAgent(QObject):
                 self._stop_sending()
                 self._run_on_camera([STOP], kind)
                 return
+        elif self._session and not self._busy and self._enabled and not self._hold_frames and not self._flown():
+            # The home screen with the controls on: «Вийти» from the flight screen (the agent is kept for the home
+            # screen since 2.1.33, so the camera is still the wanted one) or a camera ⚙ left them on. Known on the
+            # ground: off, as «Вийти» did before 2.1.33. Maybe in the air: they stay, but _send_frame sends nothing
+            # unless the drone is KNOWN armed (owner 2026-12-17: no ARM-capable frames from the home screen).
+            if not self._armed():
+                if self._live:
+                    self._control_off_live()
+                else:
+                    self._stop_sending()
+                    self._install(None, control=False, kill=True)
+                camera_journal.note(self._host, "агент: головний екран — керування вимкнено (дрон на землі)", "так")
+                return
         self._retarget()
         if self._sock is None:
             return
@@ -2733,6 +2852,23 @@ class CameraAgent(QObject):
             self._sock.sendto(request, (self._host, UDP_PORT))
         except OSError:
             pass
+        self._boot_probe = self._boot_probe_key()
+        if self._boot_probe:
+            # The camera may have restarted: its own boot agent is asked too (numbers from the boot key's own clock).
+            key, record = self._boot_probe
+            probe = build_status_request(
+                boot_seq(float(record["made"]), self._wall()),
+                self._fec_pct,
+                key,
+                fc_data=self._fc_on,
+                video=video,
+                hold_ms=self.hold_ms(),
+                pause_video=self.pause_video(),
+            )
+            try:
+                self._sock.sendto(probe, (self._host, UDP_PORT))
+            except OSError:
+                pass
         self._offer_look()
         if self._adopting_until and time.monotonic() > self._adopting_until:
             # A GUI stall right after the station's start must not end it: answers waiting in the socket are read, and
@@ -2779,7 +2915,11 @@ class CameraAgent(QObject):
                 continue
             status = parse_status(data, self._key)
             if status is None:
-                continue
+                probe = self._boot_probe
+                status = parse_status(data, probe[0]) if probe else None
+                if status is None:
+                    continue
+                self._take_boot_agent(*probe, status)
             asked = self._pings.pop(status["seq"], None)
             if asked is not None:
                 at, sent, path = asked
@@ -2796,6 +2936,15 @@ class CameraAgent(QObject):
             self._note_pause(status.get("videoPause"))
             self._role_from(status)
             self._match_look()
+            if self._adopting_until and not self._reader and self._adopt_boot is not None:
+                record, self._adopt_boot = self._adopt_boot, None
+                self._adopting_until = 0.0
+                self._adopt_parked = False
+                self._adopt_read = ""
+                self._boot_agent = True
+                self._fc_conf = record.get("fc") if (status.get("fc") or {}).get("configured") else None
+                self._store_session()
+                camera_journal.note(self._host, "агент: агент, запущений камерою, відповів (без входу по SSH)", "так")
             if self._adopting_until and not self._reader:
                 self._adopting_until = 0.0  # the agent left steering answered with our stored key: going on
                 parked, self._adopt_parked = self._adopt_parked, False  # taken back: stored below, no longer parked
@@ -3892,6 +4041,114 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - no Credential Manager: no resume, nothing else changes
             pass
 
+    # --- the agent the image starts at boot (S97uhagent) ------------------------------------------------------------
+    def _boot_records(self) -> dict:
+        if self._vault is None:
+            return {}
+        try:
+            raw = self._vault.get(BOOT_VAULT)
+            records = json.loads(bytes(raw).decode()) if raw else {}
+            return records if isinstance(records, dict) else {}
+        except Exception:  # noqa: BLE001 - nothing stored, or broken: a new key is made
+            return {}
+
+    def _boot_record(self, device) -> dict | None:
+        """This camera's boot key {key, made, fc}, or None (never written there, no Credential Manager)."""
+        record = self._boot_records().get(str(device or ""))
+        try:
+            if len(bytes.fromhex(record["key"])) == 16 and float(record["made"]) > 0:
+                return record
+        except (TypeError, KeyError, ValueError):
+            pass
+        return None
+
+    def _boot_keep(self, device, record):
+        records = self._boot_records()
+        records[str(device)] = record
+        try:
+            self._vault.put(BOOT_VAULT, json.dumps(records).encode())
+        except Exception:  # noqa: BLE001 - no Credential Manager: the camera's boot agent is found over SSH then
+            pass
+
+    def _boot_for(self, device, link):
+        """(text, md5, record) of the boot config this station wants on the camera, or None (no Credential Manager:
+        the key could not be kept). The same key until it is BOOT_KEY_DAYS old."""
+        secret = self._resume_secret()
+        if self._vault is None or not secret or not device:
+            return None
+        record = self._boot_record(device)
+        now = self._wall()
+        if not record or not 0 <= now - float(record["made"]) < BOOT_KEY_DAYS * 86400:
+            record = {"key": self._random(16).hex(), "made": now}
+        record = {**record, "fc": data_part(fc_conf(link))}
+        text = boot_text(
+            link,
+            bytes.fromhex(record["key"]),
+            secret,
+            self._station_name,
+            ours=self._runs_ours(device),
+            ircut_pins=self._ircut_pins(device),
+            hold_ms=self.hold_ms(),
+            owner_id=self._me(),
+            name=self._slot_name(),
+        )
+        return text, boot_digest(text), record
+
+    def _boot_put(self, shell, device, text, digest, record):
+        """On an image that starts the agent at boot: its config written when it differs (the flash), the key kept.
+        Never fails the agent's start."""
+        try:
+            _code, out = shell.run(BOOT_LOOK)
+            have = str(out or "").strip()
+            if not have or have == "none":
+                return  # Uhiles 2.1.33 and older, other firmware: no boot start, nothing written
+            if have != digest:
+                shell.put(BOOT_CONF, text.encode(), 0o600)
+                camera_journal.note(self._host_of(device), "агент: налаштування запуску при старті камери", "так")
+            self._boot_keep(device, record)
+        except Exception:  # noqa: BLE001 - the camera starts no agent at boot then; the station does, as before
+            pass
+
+    def _boot_probe_key(self):
+        """(key, record) to try beside the agent in use: it is silent (the camera restarts) and the camera has a boot
+        key of this station's."""
+        if not self._session or self._reader or self._adopting_until or self._silent_for() < BOOT_PROBE_S:
+            return None
+        record = self._boot_record(self._device)
+        if not record or bytes.fromhex(record["key"]) == self._key:
+            return None
+        return bytes.fromhex(record["key"]), record
+
+    def _take_boot_agent(self, key, record, status):
+        """The camera restarted and its own boot agent answered: it is the one in use now (status only), with no SSH.
+        Controls that were on go on again only through a new agent with a fresh key (this one steers nothing)."""
+        self._boot_probe = None
+        self._key = key
+        self._boot_agent = True
+        self._fc_conf = record.get("fc") if (status.get("fc") or {}).get("configured") else None
+        self._epoch = float(record["made"])
+        self._epoch_mono = self._mono() - max(0.0, self._wall() - self._epoch)
+        with self._ctl_lock:
+            self._seq = boot_seq(self._epoch, self._wall())
+            self._sent_count = 0
+        self._zone_seq = self._seq
+        self._counts = []
+        self._fc_wait_until = 0.0
+        self._fc_wait_why = ""
+        self._started_at = time.monotonic()
+        self._running_fs = None
+        self._fc_restart()
+        self._store_session()
+        camera_journal.note(self._host, "агент: камера перезапустилась, її власний агент уже відповідає", "так")
+        if self._enabled:
+            self._live = False
+            QTimer.singleShot(0, self._controls_back)
+
+    def _controls_back(self):
+        """The controls were on when the camera restarted: a new agent with them (the boot agent, status only, goes)."""
+        if self._enabled and self._boot_agent and not self._busy:
+            self._install(None, control=True, kill=True)
+
     def _resume_secret(self, create=True) -> bytes | None:
         """This station's own secret the session file's key is wrapped with (Credential Manager; made once)."""
         if self._secret is None and self._vault is not None:
@@ -4016,6 +4273,15 @@ class CameraAgent(QObject):
         return True
 
     def _adopt_failed(self):
+        if self._adopt_boot is not None:
+            # No agent answers the boot key (an image without the boot start, another station's config): as before.
+            self._adopt_boot = None
+            self._adopt_parked = False
+            self._adopting_until = 0.0
+            self._stop_sending()
+            self._next_try = 0.0
+            QTimer.singleShot(0, self._ensure)
+            return
         if self._adopt_parked:
             # The parked agent is gone (the camera restarted meanwhile): the usual start, nothing that may steer.
             self._adopt_parked = False

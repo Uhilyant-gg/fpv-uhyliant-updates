@@ -206,6 +206,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   dBFS, voice 9 dB above it kept within 2 dB, ≈1 % CPU, +10 ms. Meter = RMS of the cleaned sound (was the peak:
   −10 dBFS for the hiss), «перевантаження» when the raw input clips. Firmware: audio.volume 67 (0 dB, +12 dB headroom
   for motors). Electrical vs acoustic NOT told apart (needs the owner: battery vs bench power, motors off).
+- CAMERA SOUND GAIN (owner 2026-12-17: «в звук додай підсилення, бо тихо чути»; NOT released, NOT heard on hardware):
+  camera_audio.SoundGain in the decode thread, after NoiseCleaner, before speakers/DVR/broadcast. «Авто» (default):
+  real sound (> learnt floor +6 dB and > −55 dBFS) brought to −20 dBFS RMS, 0…+24 dB, down 30 dB/s, up 6 dB/s; the
+  noise between sounds not raised (gate, 0.3 s hold); by hand 0…+24 dB. Limiter: 2 ms look-ahead, peak ≤ −1 dBFS.
+  ≈0.4 % CPU, +2 ms. Saved in camera-audio.json (gainAuto, gainDb); «Авто» off starts from what it found. Window:
+  «Звук з камери» → «Підсилення» (slider + «Авто»); the meter is after the gain. Owner checks by ear.
 - PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
   verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
   lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the
@@ -442,5 +448,5 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   agent runs again on the camera: key frames then only over SSH (a login ≈2.5 s at boot load). A start that could not
   log in at all (camera still booting) now retries in 5 s, not 60 s. Bench after: camera restart → flight ≈30 s later:
   first full frame 0.17 s, camera 2 picture ≈1–2 s. A flight started within ~25 s of a restart/update still waits for the
-  agent (follow-up: the camera starts its agent itself at boot, or a faster key frame without the agent). Flight summary:
+  agent — fixed after 2.1.33: the camera starts its agent itself at boot (Uhiles S97uhagent, `camera-firmware.md`). Flight summary:
   «камера 2 (USB) без картинки» (amber) from `thermalShownFps` (its window's shown frames) when ≥3 s.

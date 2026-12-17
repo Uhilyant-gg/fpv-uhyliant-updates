@@ -87,6 +87,7 @@ def runtime(tmp_path, relay=None, sinks=None, clock=None):
         clock=clock or Clock(),
         run_async=False,
         cleaner_factory=None,  # the fake decoder's bytes as they are
+        gain_factory=None,
     )
     r._look()
     return r, sinks
@@ -570,6 +571,7 @@ def test_the_meter_shows_how_loud_not_the_loudest_sample_and_clipping_is_said(tm
         clock=clock,
         run_async=False,
         cleaner_factory=None,
+        gain_factory=None,
     )
     r._look()
     seq = 0
@@ -679,5 +681,169 @@ def test_the_speakers_open_at_flight_start_so_unmute_never_opens_the_device_on_t
     assert pump(lambda: len(made) == 2) and made[1] is not threading.main_thread()
     r.setMuted(False)
     time.sleep(0.05)
+    assert len(made) == 2
+    r.shutdown()
+
+
+# --- «Підсилення» (owner 2026-12-17: «в звук додай підсилення, бо тихо чути») ------------------------------------
+
+
+def _voice(seconds, db, every=1.0, share=0.5, start=1.0):
+    """A «voice» (150 Hz and its harmonics) at db dBFS RMS while it sounds: share of every period from start on."""
+    import numpy as np
+
+    t = np.arange(int(seconds * ca.RATE)) / ca.RATE
+    voice = sum(np.sin(2 * np.pi * 150 * h * t) / h for h in range(1, 15))
+    on = ((t % every) < share * every) & (t >= start)
+    return voice / np.sqrt(np.mean(voice**2)) * 32768 * 10 ** (db / 20) * on, on
+
+
+def _gain_all(x, auto=True, db=0, piece=ca.FRAME_SAMPLES, gain=None):
+    gain = gain or ca.SoundGain()
+    out = [gain.process(_pcm(x[k : k + piece]), auto, db) for k in range(0, len(x), piece)]
+    return _samples(b"".join(out)), gain
+
+
+CEILING = 32768 * 10 ** (ca.SoundGain.CEILING_DB / 20)
+
+
+def test_auto_raises_any_quiet_microphone_to_a_normal_loudness():
+    import numpy as np
+
+    for db in (-44, -36, -28):  # a quiet board, a normal one: all come to about −20 dBFS
+        voice, on = _voice(14, db)
+        out, gain = _gain_all(_hiss(14, -60) + voice)
+        late = on & (np.arange(len(out)) > 10 * ca.RATE)
+        assert -24 < _rms_db(out[late]) < -17, (db, _rms_db(out[late]))
+        assert 0 < gain.auto_db <= ca.GAIN_MAX_DB
+    loud, on = _voice(6, -12)
+    out, gain = _gain_all(loud)
+    assert gain.auto_db == 0 and abs(_rms_db(out[on]) - _rms_db(loud[on])) < 0.5, "a loud microphone is not raised"
+
+
+def test_auto_never_raises_silence_or_the_noise_left_after_cleaning():
+    import numpy as np
+
+    for db in (-50, -40, -30):
+        hiss = _hiss(6, db)
+        out, gain = _gain_all(hiss)
+        assert gain.auto_db == 0 and abs(_rms_db(out[ca.RATE :]) - db) < 0.5, db
+    out, gain = _gain_all(np.zeros(3 * ca.RATE))
+    assert not out.any(), "no sound stays no sound"
+    # Between words the gain is let go again: a long pause stays as quiet as it came.
+    voice, on = _voice(12, -40, every=3.0, share=0.3)
+    hiss = _hiss(12, -55)
+    out, gain = _gain_all(hiss + voice)
+    t = np.arange(len(out)) / ca.RATE
+    pause = (t % 3.0 > 2.2) & (t > 6)  # 1.3 s after the word ended
+    assert gain.auto_db > 10
+    assert _rms_db(out[pause]) < _rms_db(hiss[pause]) + 1, "the pause is not raised"
+
+
+def test_the_limiter_keeps_any_sound_under_the_ceiling():
+    import numpy as np
+
+    t = np.arange(3 * ca.RATE) / ca.RATE
+    square = 32767 * np.sign(np.sin(2 * np.pi * 120 * t))  # motors at full scale, raised +24 dB by hand
+    out, _ = _gain_all(square, auto=False, db=ca.GAIN_MAX_DB)
+    assert np.abs(out).max() <= CEILING + 1
+    assert np.abs(out[ca.RATE :]).max() > CEILING - 300, "held just under it, not turned far down"
+    # «Авто» raised a quiet voice, then the motors start at once: not one sample over.
+    voice, _ = _voice(8, -42)
+    burst = np.zeros(len(voice))
+    burst[7 * ca.RATE :] = 30000 * np.sin(2 * np.pi * 900 * t[: ca.RATE])
+    out, gain = _gain_all(voice + burst)
+    assert np.abs(out).max() <= CEILING + 1
+    click = np.zeros(ca.RATE)
+    click[5000] = 32767  # one sample alone, odd piece sizes
+    out, _ = _gain_all(click, auto=False, db=ca.GAIN_MAX_DB, piece=700)
+    assert np.abs(out).max() <= CEILING + 1
+
+
+def test_by_hand_the_gain_is_exact_with_2_ms_of_delay_and_the_same_length():
+    import numpy as np
+
+    t = np.arange(2 * ca.RATE) / ca.RATE
+    tone = 1000 * np.sin(2 * np.pi * 440 * t)  # −30 dBFS RMS
+    out, _ = _gain_all(tone, auto=False, db=12, piece=700)
+    assert len(out) == len(tone)
+    assert abs(_rms_db(out[ca.RATE // 2 :]) - (_rms_db(tone) + 12)) < 0.2
+    click = np.zeros(ca.RATE // 10)
+    click[1000] = 1000
+    out, _ = _gain_all(click, auto=False, db=0)
+    delay = ca.SoundGain.BLOCK * ca.SoundGain.LOOK_BLOCKS
+    assert int(np.argmax(np.abs(out))) == 1000 + delay and delay <= ca.RATE * 0.002
+
+
+def test_the_gain_is_heard_recorded_broadcast_and_on_the_meter_and_the_choice_is_kept(tmp_path):
+    voice, _ = _voice(10, -40, share=0.8, every=2.0)
+    pcm = _pcm(voice + _hiss(10, -65))[: int(9.5 * ca.RATE) * 2]  # ends while the voice sounds
+    pieces = [pcm[k : k + ca.FRAME_BYTES] for k in range(0, len(pcm), ca.FRAME_BYTES)]
+    clock, relay = Clock(), Relay()
+    store = tmp_path / "camera-audio.json"
+
+    def make():
+        r = ca.AudioRuntime(
+            Devices(),
+            Connections(relay),
+            store_path=store,
+            sink_factory=Sink,
+            decoder_factory=lambda: (lambda payload: pieces[struct.unpack("!H", payload[:2])[0]]),
+            clock=clock,
+            run_async=False,
+            cleaner_factory=None,
+        )
+        r._look()
+        return r
+
+    r = make()
+    assert r.gainAuto and r.gainDb == ca.GAIN_MANUAL_DB and r.gainNow == 0 and r.gainMax == ca.GAIN_MAX_DB
+    handed = []
+    r.pcm.connect(lambda piece, at: handed.append(piece))
+    for seq in range(len(pieces)):
+        relay.on_audio(rtp(seq, struct.pack("!HB", seq, 1)), clock.t)
+        clock.t += 0.02
+    assert -24 < _rms_db(_samples(b"".join(handed[-25:]))) < -17, "the recording and broadcast get it louder too"
+    assert -24 < r.level < -17, "the meter shows the sound after «Підсилення»"
+    assert r.gainNow > 15
+    found = r.gainNow
+    r.setGainAuto(False)
+    assert not r.gainAuto and r.gainDb == found, "by hand from what «Авто» found: no jump"
+    r.setGainDb(40)
+    assert r.gainDb == ca.GAIN_MAX_DB and r.gainNow == ca.GAIN_MAX_DB
+    r.setGainDb(5)
+    r.shutdown()
+    again = make()
+    assert not again.gainAuto and again.gainDb == 5, "kept on this station like the loudness"
+    again.setGainAuto(True)
+    assert again.gainAuto
+    again.shutdown()
+    store.write_text('{"gainDb": "loud", "gainAuto": true}', encoding="utf-8")
+    broken = make()
+    assert broken.gainDb == ca.GAIN_MANUAL_DB
+    broken.shutdown()
+
+
+def test_the_gain_is_made_by_the_decoding_thread_and_afresh_for_another_camera(tmp_path):
+    made = []
+    relay = Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "audio.json",
+        sink_factory=Sink,
+        decoder_factory=fake_decoder,
+        run_async=False,
+        cleaner_factory=None,
+        gain_factory=lambda: made.append(1) or ca.SoundGain(),
+    )
+    r._look()
+    assert not made
+    relay.on_audio(rtp(0, b"x"), 1.0)
+    relay.on_audio(rtp(1, b"x"), 1.02)
+    assert len(made) == 1
+    r._connections.relay = Relay()  # another flight: the next camera's microphone is learnt afresh
+    r._look()
+    r._relay.on_audio(rtp(0, b"x"), 2.0)
     assert len(made) == 2
     r.shutdown()

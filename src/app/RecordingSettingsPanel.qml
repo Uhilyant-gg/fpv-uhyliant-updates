@@ -120,11 +120,9 @@ Item {
     }
    }
 
-   // Rarely touched: the file format and where the videos are kept.
-   FoldSection {
-    objectName: "recordingMore"
-    title: "Додатково"
-    framed: true
+   // The file format and where the videos are kept: always visible (owner 2026-12-17).
+   SettingCard {
+    title: "Файл"
     SettingRow {
      label: "Формат"; prefix: "dvrOption-format"; current: root.opts.format; enabled: !dvrRuntime.recording
      onChosen: function(value) { dvrRuntime.setOption("format", value) }
