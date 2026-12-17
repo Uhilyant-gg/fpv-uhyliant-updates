@@ -420,6 +420,132 @@ def none_text(version: str, enabled=None) -> str:
     return "камера не надсилає звук: на платі камери немає мікрофона"
 
 
+GAIN_MAX_DB = 24  # the most «Підсилення» adds, by hand or by itself
+GAIN_MANUAL_DB = 12  # «Підсилення» by hand before the pilot ever set it
+
+
+class SoundGain:
+    """Makes the camera's sound louder, on the station, after the noise is taken out (owner 2026-12-17: «в звук додай
+    підсилення, бо тихо чути»). The camera sends it at 0 dB since 2.1.32 (+12 dB there made the hiss loud) and this
+    PC's loudness can only turn it down, so the station adds up to GAIN_MAX_DB here: speakers, recording and broadcast
+    all get the same louder sound.
+
+    «Авто» (the default): speech and the sound around are brought to about TARGET_DB (RMS) — a quiet microphone more,
+    a loud one less, none above GAIN_MAX_DB. Slowly (DOWN_DB_S / UP_DB_S), so it never pumps. Only real sound counts:
+    a piece no more than OPEN_DB above the noise floor left after cleaning (or under ABSOLUTE_GATE_DB) is not raised
+    at all, so pauses and a board with no microphone stay as quiet as the cleaner left them. By hand: a fixed gain.
+
+    Either way a limiter follows: nothing goes over CEILING_DB (motors, a shout, any microphone), with LOOK_BLOCKS ms
+    of look-ahead (the gain is down before the loud sample comes) and a smooth return (RELEASE_S). ≈0.1 % of one CPU
+    core, 2 ms of delay."""
+
+    TARGET_DB = -20.0
+    CEILING_DB = -1.0
+    OPEN_DB = 6.0  # a piece at least this much above the noise floor is sound
+    ABSOLUTE_GATE_DB = -55.0  # quieter than this is never raised
+    FLOOR_RISE_DB_S = 0.5  # the noise floor follows the quietest pieces down at once, up only this fast
+    LEVEL_UP_S, LEVEL_DOWN_S = 0.15, 1.5  # how fast the sound's measured loudness follows it up / down
+    DOWN_DB_S, UP_DB_S = 30.0, 6.0  # «Авто» turns down fast (a loud sound came), up slowly
+    HOLD_S = 0.3  # the gate stays open this long after the last sound (no flutter between words)
+    GATE_OPEN_S, GATE_CLOSE_S = 0.02, 0.2
+    BLOCK = RATE // 1000  # 1 ms: the limiter's step
+    LOOK_BLOCKS = 2  # its look-ahead = the delay it adds
+    RELEASE_S = 0.08
+
+    def __init__(self):
+        import numpy as np
+
+        self._np = np
+        self.auto_db = 0.0  # what «Авто» chose (for the window)
+        self._floor_db = None  # the noise floor left after cleaning, RMS dB
+        self._level_db = None  # how loud the real sound is, RMS dB
+        self._gate = 0.0  # 0 … 1: how much of the gain is applied (0 = only noise now)
+        self._hold = 0.0
+        self._applied = 1.0  # the linear gain at the end of the last piece (ramped from it: no clicks)
+        self._ceiling = 32768 * 10 ** (self.CEILING_DB / 20)
+        self._delay = np.zeros(self.BLOCK * self.LOOK_BLOCKS)  # samples waiting for the look-ahead
+        self._need = [1.0] * self.LOOK_BLOCKS  # the gain those blocks need to stay under the ceiling
+        self._limit = 1.0
+        self._ready = np.zeros(0)  # limited sound not handed out yet
+        self._release = 1 - pow(2.718281828, -1 / (self.RELEASE_S * 1000))
+
+    def _auto(self, rms_db, seconds):
+        """«Авто»: the gain (dB) for this piece, from how loud it is."""
+        if rms_db is None:  # digital silence (a lost piece, DTX): learn nothing, keep the gate as it is
+            return self.auto_db * self._gate
+        if self._floor_db is None or rms_db < self._floor_db:  # the first piece: what this microphone hears empty
+            self._floor_db = rms_db
+        else:
+            self._floor_db += min(rms_db - self._floor_db, self.FLOOR_RISE_DB_S * seconds)
+        sound = rms_db > max(self._floor_db + self.OPEN_DB, self.ABSOLUTE_GATE_DB)
+        if sound:
+            if self._level_db is None:
+                self._level_db = rms_db
+            else:
+                tau = self.LEVEL_UP_S if rms_db > self._level_db else self.LEVEL_DOWN_S
+                self._level_db += (rms_db - self._level_db) * min(1.0, seconds / tau)
+            want = max(0.0, min(float(GAIN_MAX_DB), self.TARGET_DB - self._level_db))
+            step = (self.DOWN_DB_S if want < self.auto_db else self.UP_DB_S) * seconds
+            self.auto_db += max(-step, min(step, want - self.auto_db))
+            self._hold = self.HOLD_S
+            self._gate = min(1.0, self._gate + seconds / self.GATE_OPEN_S)
+        elif self._hold > 0:
+            self._hold -= seconds
+        else:
+            self._gate = max(0.0, self._gate - seconds / self.GATE_CLOSE_S)
+        return self.auto_db * self._gate
+
+    def process(self, pcm: bytes, auto=True, manual_db=0.0) -> bytes:
+        """The same length of sound, louder and never over CEILING_DB (2 ms later)."""
+        np = self._np
+        x = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
+        if not len(x):
+            return b""
+        seconds = len(x) / RATE
+        if auto:
+            rms = float(np.sqrt(np.mean(x * x)))
+            gain_db = self._auto(20 * float(np.log10(rms / 32768)) if rms > 0 else None, seconds)
+        else:
+            gain_db = max(0.0, min(float(GAIN_MAX_DB), float(manual_db)))
+        target = 10 ** (gain_db / 20)
+        x = x * np.linspace(self._applied, target, len(x) + 1)[1:]
+        self._applied = target
+        return np.clip(np.rint(self._limit_all(x)), -32768, 32767).astype("<i2").tobytes()
+
+    def _limit_all(self, x):
+        """The limiter: block by block (1 ms), the gain ramps between block ends that are each under what this block
+        and the next LOOK_BLOCKS need, so no sample is ever over the ceiling."""
+        np = self._np
+        buf = np.concatenate([self._delay, x])
+        whole = len(buf) // self.BLOCK * self.BLOCK
+        blocks = buf[:whole].reshape(-1, self.BLOCK)
+        peaks = np.abs(blocks).max(axis=1)
+        start = self._limit
+        need = self._need[: self.LOOK_BLOCKS] + [
+            min(1.0, self._ceiling / p) if p > 0 else 1.0 for p in peaks[self.LOOK_BLOCKS :].tolist()
+        ]
+        count = max(0, len(blocks) - self.LOOK_BLOCKS)
+        ends = []
+        for k in range(count):
+            end = min(min(need[k : k + self.LOOK_BLOCKS + 1]), self._limit + (1.0 - self._limit) * self._release)
+            ends.append(end)
+            self._limit = end
+        out = []
+        if count:
+            ends = np.array(ends)
+            starts = np.concatenate([[start], ends[:-1]])
+            ramp = np.arange(1, self.BLOCK + 1) / self.BLOCK
+            out.append((blocks[:count] * (starts[:, None] + (ends - starts)[:, None] * ramp)).ravel())
+        done = count * self.BLOCK
+        self._need = need[len(blocks) - self.LOOK_BLOCKS :]
+        self._delay = buf[done:]
+        ready = np.concatenate([self._ready, *out])
+        if len(ready) < len(x):  # a piece that is no whole number of ms: the delay grows by the rest, once
+            ready = np.concatenate([np.zeros(len(x) - len(ready)), ready])
+        y, self._ready = ready[: len(x)], ready[len(x) :]
+        return np.clip(y, -self._ceiling, self._ceiling)
+
+
 class AudioRuntime(QObject):
     """«cameraAudio» in QML: the active camera's microphone on this PC, in the recording and in the broadcast."""
 
@@ -442,6 +568,7 @@ class AudioRuntime(QObject):
         firmware_version=lambda: "",
         audio_enabled=lambda: None,
         cleaner_factory=NoiseCleaner,
+        gain_factory=SoundGain,
     ):
         super().__init__()
         self._devices = devices
@@ -453,10 +580,12 @@ class AudioRuntime(QObject):
         self._decoder_factory = decoder_factory
         self._cleaner_factory = cleaner_factory  # None = the sound as decoded (tests)
         self._cleaner = None
+        self._gain_factory = gain_factory  # None = no «Підсилення» (tests)
+        self._gain = None
         self._clip_at = None  # clock() of the last piece the camera's input clipped in
         self._clock = clock
         self._run_async = run_async
-        self._muted, self._volume = self._load()
+        self._muted, self._volume, self._gain_auto, self._gain_db = self._load()
         self._sink = None
         self._no_output = False
         self._relay = None
@@ -487,13 +616,18 @@ class AudioRuntime(QObject):
             data = {}
         volume = data.get("volume", 80)
         volume = max(0, min(100, int(volume))) if isinstance(volume, (int, float)) else 80
-        return bool(data.get("muted", False)), volume
+        gain = data.get("gainDb", GAIN_MANUAL_DB)
+        gain = max(0, min(GAIN_MAX_DB, int(gain))) if isinstance(gain, (int, float)) else GAIN_MANUAL_DB
+        return bool(data.get("muted", False)), volume, bool(data.get("gainAuto", True)), gain
 
     def _save(self):
         if self._store is None:
             return
         try:
-            write_json_atomic(self._store, {"muted": self._muted, "volume": self._volume})
+            write_json_atomic(
+                self._store,
+                {"muted": self._muted, "volume": self._volume, "gainAuto": self._gain_auto, "gainDb": self._gain_db},
+            )
         except OSError:
             pass
 
@@ -517,6 +651,7 @@ class AudioRuntime(QObject):
             # Made by the decoding thread with the first sound (2.1.33 bench: numpy's first import ≈0,3 s stood the
             # screen when it was made here, on the interface thread, at the flight's start).
             self._cleaner = None
+            self._gain = None  # «Авто» learns each camera's microphone afresh
             self._clip_at = None
             self._silence_from = None
             self._loud_run = 0
@@ -558,15 +693,19 @@ class AudioRuntime(QObject):
             self._decode_one(device, packet, now)
 
     def _decode_one(self, device, packet, now):
-        stream, cleaner = self._stream, self._cleaner
+        stream, cleaner, gain = self._stream, self._cleaner, self._gain
         if stream is None:
             return
         if cleaner is None and self._cleaner_factory is not None:
             cleaner = self._cleaner = self._cleaner_factory()
+        if gain is None and self._gain_factory is not None:
+            gain = self._gain = self._gain_factory()
         for piece in stream.feed(packet, now):
             top = peak(piece)  # «is there a microphone» and clipping look at the sound as the camera sent it
             if cleaner is not None:
                 piece = cleaner.clean(piece)
+            if gain is not None:  # after the cleaner (the hiss is not raised), before everything that takes it
+                piece = gain.process(piece, self._gain_auto, self._gain_db)
             self._decoded.emit(device, piece, now, top)
 
     def _take(self, device, piece, now, top=None):
@@ -641,7 +780,7 @@ class AudioRuntime(QObject):
         self._sink = None
 
     def _update(self, force=False):
-        key = (self.state, self.available, self._muted, self._volume)
+        key = (self.state, self.available, self._muted, self._volume, self._gain_auto, self._gain_db)
         if force or key != self._state_key:
             self._state_key = key
             self.changed.emit()
@@ -685,10 +824,32 @@ class AudioRuntime(QObject):
     def volume(self) -> int:
         return self._volume
 
+    @Property(bool, notify=changed)
+    def gainAuto(self) -> bool:
+        """«Підсилення» → «Авто»: the station brings the sound to a normal loudness by itself (the default)."""
+        return self._gain_auto
+
+    @Property(int, notify=changed)
+    def gainDb(self) -> int:
+        """«Підсилення» by hand, 0 … GAIN_MAX_DB dB (used when «Авто» is off)."""
+        return self._gain_db
+
+    @Property(int, notify=levelChanged)
+    def gainNow(self) -> int:
+        """The gain in dB the sound gets now: what «Авто» chose, or the one set by hand."""
+        if not self._gain_auto:
+            return self._gain_db
+        gain = self._gain
+        return int(round(gain.auto_db)) if gain is not None else 0
+
+    @Property(int, constant=True)
+    def gainMax(self) -> int:
+        return GAIN_MAX_DB
+
     @Property(float, notify=levelChanged)
     def level(self) -> float:
-        """The last piece's loudness (RMS, after the noise is taken out, before this PC's loudness) in dB (−60 … 0):
-        the meter beside the loudness slider."""
+        """The last piece's loudness (RMS, after the noise is taken out and «Підсилення», before this PC's loudness)
+        in dB (−60 … 0): the meter beside the loudness slider."""
         return self._level if self.state == "playing" else LEVEL_FLOOR_DB
 
     @Property(bool, notify=levelChanged)
@@ -749,6 +910,21 @@ class AudioRuntime(QObject):
         self._volume = max(0, min(100, int(volume)))
         if self._sink is not None:
             self._sink.setVolume(self._volume / 100)
+        self._save()
+        self._update(force=True)
+
+    @Slot(bool)
+    def setGainAuto(self, auto):
+        auto = bool(auto)
+        if self._gain_auto and not auto and self._gain is not None and self._gain.auto_db > 0:
+            self._gain_db = int(round(self._gain.auto_db))  # «Авто» off: by hand from what it found, no jump
+        self._gain_auto = auto
+        self._save()
+        self._update(force=True)
+
+    @Slot(int)
+    def setGainDb(self, db):
+        self._gain_db = max(0, min(GAIN_MAX_DB, int(db)))
         self._save()
         self._update(force=True)
 
