@@ -47,9 +47,9 @@ def run(sync, clock, main_late, second_late, frames=60, second=True, start=0):
 def test_the_faster_stream_waits_for_the_other_step_by_step():
     clock = Clock()
     sync = ss.StreamSync(FakeSidecar(), clock)
-    waits = run(sync, clock, main_late=0.020, second_late=0.050)
+    waits = run(sync, clock, main_late=0.020, second_late=0.030)
     assert waits["second"][-1] < 0.0005
-    assert abs(waits["main"][-1] - 0.030) < 0.001  # in step now
+    assert abs(waits["main"][-1] - 0.010) < 0.001  # in step now
     steps = [b - a for a, b in zip(waits["main"], waits["main"][1:])]
     assert max(steps) <= ss.STEP_S + 1e-9  # never a jump
 
@@ -59,6 +59,33 @@ def test_the_main_video_never_waits_for_a_camera_2_far_behind():
     sync = ss.StreamSync(FakeSidecar(), clock)
     waits = run(sync, clock, main_late=0.020, second_late=0.020 + ss.MAX_WAIT_S + 0.030)
     assert max(waits["main"]) == 0.0
+
+
+def test_the_main_video_waits_at_most_15_ms_for_camera_2():
+    clock = Clock()
+    sync = ss.StreamSync(FakeSidecar(), clock)
+    waits = run(sync, clock, main_late=0.020, second_late=0.060)  # camera 2 40 ms behind (bench 2.1.36)
+    assert max(waits["main"]) <= ss.MAX_WAIT_MAIN_S + 1e-9
+    assert abs(waits["main"][-1] - ss.MAX_WAIT_MAIN_S) < 0.001
+    assert max(waits["second"]) == 0.0  # camera 2 stays later, it never waits too
+
+
+def test_the_waits_never_creep_up_with_jitter():
+    """Bench 2.1.36: both streams waited (main 42 → 53 ms, camera 2 up to 15 ms), each counting the other's wait in."""
+    import random
+
+    rnd = random.Random(7)
+    clock = Clock()
+    sync = ss.StreamSync(FakeSidecar(), clock)
+    waits = {"main": [], "second": []}
+    for n in range(30 * 180):  # three minutes, camera 2 ≈40 ms behind, 20 ms of jitter on each
+        capture_us = 1_000_000 + n * 33_333
+        clock.t = 99.0 + capture_us / 1e6 + 0.020 + rnd.uniform(0, 0.020)
+        waits["main"].append(sync.delay("main", n * 3000, clock.t))
+        clock.t = 99.0 + capture_us / 1e6 + 0.060 + rnd.uniform(0, 0.020)
+        waits["second"].append(sync.delay("second", second_ts(capture_us), clock.t))
+    assert max(waits["main"]) <= ss.MAX_WAIT_MAIN_S + 1e-9
+    assert max(waits["second"]) == 0.0
 
 
 def test_camera_2_waits_when_it_is_the_faster_one():

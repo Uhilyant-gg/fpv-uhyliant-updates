@@ -847,3 +847,51 @@ def test_the_gain_is_made_by_the_decoding_thread_and_afresh_for_another_camera(t
     r._relay.on_audio(rtp(0, b"x"), 2.0)
     assert len(made) == 2
     r.shutdown()
+
+
+def test_the_sound_output_and_decoding_are_made_before_the_flight(tmp_path):
+    """Owner's flight 2026-12-17 18:18 (the first after the station started): 1,1 s stall while they were made."""
+    made = []
+    sinks = []
+
+    def make_sink():
+        sinks.append(Sink())
+        return sinks[-1]
+
+    class Cleaner:
+        def __init__(self):
+            made.append("cleaner")
+
+        def clean(self, pcm):
+            return pcm
+
+    class Gain:
+        def __init__(self):
+            made.append("gain")
+
+        def process(self, pcm, auto, db):
+            return pcm
+
+    def decoder():
+        made.append("decoder")
+        return lambda payload: b""
+
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(Relay()),
+        store_path=tmp_path / "camera-audio.json",
+        sink_factory=make_sink,
+        decoder_factory=decoder,
+        clock=Clock(),
+        run_async=False,
+        cleaner_factory=Cleaner,
+        gain_factory=Gain,
+    )
+    r.warm_up()  # on the home screen: no camera, no relay yet
+    assert len(sinks) == 1 and sorted(made) == ["cleaner", "decoder", "gain"]
+    assert r.state == "off"
+    r._look()
+    assert len(sinks) == 1, "the flight's start opens nothing new"
+    r.shutdown()
+    r.warm_up()
+    assert len(sinks) == 1, "never after the station closed"

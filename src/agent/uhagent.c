@@ -2449,10 +2449,26 @@ static void usb_own_tick(int64_t now, int presets) {
 static const char *vp_pause_mark = "/tmp/uhvideo.paused";
 static int vp_paused = 0;
 
-static void vp_pause_set(int on) {
+/* The camera's rest while the station's home screen pauses the video (owner 2026-12-17, bench 2.1.36: paused, the
+ * sensor still ran 30 fps of 2560×1920 and the camera held 84–85 °C): our Waybeam (uh_fps, image 2.1.37+) slows the
+ * sensor to VP_REST_FPS; asked again with every re-told pause (its lease there is 15 s, so an agent that stops never
+ * leaves it slow) and ended BEFORE the video goes out again, so the full frame after ▶ already comes at the full
+ * rate. An older Waybeam answers 404: nothing changes. Never for «Авто»'s short pause (the link, not the home screen). */
+#define VP_REST_FPS 10
+static void enc_rest(int on) {
+    static char buf[256];
+    char path[64], *body;
+    if (on) snprintf(path, sizeof path, "/api/v1/rest?on=1&fps=%d", VP_REST_FPS);
+    else snprintf(path, sizeof path, "/api/v1/rest?on=0");
+    (void)http_get(enc_host, enc_port, path, buf, sizeof buf, 1000, &body);
+}
+
+static void vp_pause_set(int on, int rest) {
     if (on) {
         int fd = open(vp_pause_mark, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
         if (fd >= 0) close(fd);
+    } else {
+        enc_rest(0);  /* the sensor at the full rate first (a no-op when it never rested) */
     }
     if (enc_set("outgoing.enabled", on ? "false" : "true")) {
         vp_paused = on;
@@ -2463,6 +2479,7 @@ static void vp_pause_set(int on) {
             http_get(enc_host, enc_port, "/request/idr", buf, sizeof buf, 2000, &body);
         }
     }
+    if (on && rest && vp_paused) enc_rest(1);
     if (!vp_paused) unlink(vp_pause_mark);  /* back on (or never paused): no mark left */
 }
 
@@ -2472,10 +2489,10 @@ static void vp_station_pause(int want, int64_t now) {
     static int64_t tried_ms = -100000;
     int was = vp_paused;
     if (!want && vp_paused) {
-        vp_pause_set(0);
+        vp_pause_set(0, 0);
     } else if (want && (!vp_paused ? now - tried_ms >= 1000 : now - tried_ms >= VP_ST_AGAIN_MS)) {
         tried_ms = now;
-        vp_pause_set(1);
+        vp_pause_set(1, 1);
         if (vp_paused && !was) vp_st_pauses++;
     }
     vp_st_now = (want ? 1 : 0) | (vp_paused ? 2 : 0);
@@ -2588,8 +2605,8 @@ static void *vp_loop(void *unused) {
             continue;  /* nothing to the paused encoder: the preset is applied when the video is back */
         }
         if (vp_st_now) vp_station_pause(0, now);  /* the station's pause ended: back at once, then «Авто»'s own */
-        if ((now < pause_until) != vp_paused) vp_pause_set(now < pause_until);  /* a refusal: again in 100 ms */
-        if (second) fps_watch();
+        if ((now < pause_until) != vp_paused) vp_pause_set(now < pause_until, 0);  /* a refusal: again in 100 ms */
+        if (second && !vp_paused) fps_watch();  /* a paused (resting) video's frames say nothing */
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
         if (second) share_pct = vp_share();
         int enc = (int)((int64_t)kbps * (100 - share_pct) / 100);

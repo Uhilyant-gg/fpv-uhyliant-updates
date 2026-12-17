@@ -546,6 +546,9 @@ class SoundGain:
         return np.clip(y, -self._ceiling, self._ceiling)
 
 
+WARM_MS = 3000  # after the station's start: the sound output and the decoding made before any flight
+
+
 class AudioRuntime(QObject):
     """«cameraAudio» in QML: the active camera's microphone on this PC, in the recording and in the broadcast."""
 
@@ -587,6 +590,7 @@ class AudioRuntime(QObject):
         self._run_async = run_async
         self._muted, self._volume, self._gain_auto, self._gain_db = self._load()
         self._sink = None
+        self._closed = False
         self._no_output = False
         self._relay = None
         self._device = ""
@@ -608,6 +612,11 @@ class AudioRuntime(QObject):
         self._timer.setInterval(ATTACH_MS)
         self._timer.timeout.connect(self._look)
         self._timer.start()
+        if run_async:
+            # Everything the first sound needs, made now on the home screen, not at the flight's start (owner's flight
+            # 2026-12-17 18:18, the first after the station started: the screen stood 1,1 s and the first picture
+            # came 1,2 s late while the sound output and the decoding were made for the first time).
+            QTimer.singleShot(WARM_MS, self.warm_up)
 
     # --- saved choices --------------------------------------------------------------
     def _load(self):
@@ -629,6 +638,32 @@ class AudioRuntime(QObject):
                 {"muted": self._muted, "volume": self._volume, "gainAuto": self._gain_auto, "gainDb": self._gain_db},
             )
         except OSError:
+            pass
+
+    @Slot()
+    def warm_up(self):
+        """The PC's sound output opened (in its own thread) and kept for the run, the decoding's first use (PyAV's Opus,
+        numpy, the cleaner, «Підсилення») done once in a thread of its own: the flight's start makes nothing new."""
+        if self._closed:
+            return
+        self._ensure_sink()
+        if self._run_async:
+            threading.Thread(target=self.warm_parts, name="camera-audio-warm", daemon=True).start()
+        else:
+            self.warm_parts()
+
+    def warm_parts(self):
+        """Made once and thrown away (each camera's cleaner and «Авто» start afresh at the flight)."""
+        try:
+            silence = bytes(FRAME_BYTES)
+            peak(silence)
+            loudness_db(silence)
+            if self._cleaner_factory is not None:
+                self._cleaner_factory().clean(silence)
+            if self._gain_factory is not None:
+                self._gain_factory().process(silence, True, 0)
+            self._decoder_factory()
+        except Exception:  # noqa: BLE001 - only a warm-up: the flight makes them as before
             pass
 
     # --- the active camera's relay --------------------------------------------------------
@@ -930,6 +965,7 @@ class AudioRuntime(QObject):
 
     @Slot()
     def shutdown(self):
+        self._closed = True
         self._timer.stop()
         if self._relay is not None:
             self._relay.on_audio = None
