@@ -219,9 +219,10 @@ try:
     x, y, w, h = geo()
     drag((x + w - 2, y + h / 2), (x + w + 150, y + h / 2))
     nx, ny, nw, nh = geo()
-    assert nw > w + 130 and abs(nh - h) < 1 and abs(nx - x) < 1, (geo(), (x, y, w, h))
-    drag((nx + nw / 2, ny + nh - 2), (nx + nw / 2, ny + nh + 120))
-    assert geo()[3] > nh + 100 and abs(geo()[2] - nw) < 1, geo()
+    # as the video windows: the shape it had stays (Shift = free), the dragged edge stays put
+    assert nw > w + 130 and abs(nw / nh - w / h) < 0.03 and abs(nx - x) < 1, (geo(), (x, y, w, h))
+    drag((nx + nw / 2, ny + nh - 2), (nx + nw / 2, ny + nh + 60))
+    assert geo()[3] > nh + 40 and abs(geo()[2] / geo()[3] - w / h) < 0.03, geo()
     assert abs(look.zoomW - geo()[2] / 1200) < 1e-3 and abs(look.zoomH - geo()[3] / 600) < 1e-3
     # dragged near another window it sticks to its side already while moving, and stays there (owner 2026-12-17)
     look.setZoomLocked(True)
