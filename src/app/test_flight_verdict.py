@@ -369,3 +369,11 @@ def test_camera_2_opening_paused_or_closed_is_no_cause():
             extra = {"thermal": "lost"}  # its window closed: nothing shown, nothing asked
         samples[i] = dict(samples[i], **extra)
     assert fv.build(samples, [], STARTED, 60)["causes"] == []
+
+
+def test_a_drone_without_camera_2_never_gets_its_cause():
+    """Universality: most drones have no camera 2 (no «thermal» fields at all), and a camera 2 whose window is closed
+    (no «thermalShownFps») is never blamed."""
+    assert fv.build(flight(60), [], STARTED, 60)["causes"] == []
+    samples = [dict(s, thermal="lost") for s in flight(60)]
+    assert fv.build(samples, [], STARTED, 60)["causes"] == []
