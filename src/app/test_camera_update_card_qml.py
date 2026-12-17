@@ -184,11 +184,12 @@ def single_shot(delay, callback):
         video = QQmlEngine.contextForObject(fly).contextProperty('videoPresets')
         assert not everything('streamCamera_c1') and not everything('streamCard1') and not everything('streamPreset1_1')
         top2 = everything('autoMax2')[0]
-        assert top2.property('currentText') == '1,2', top2.property('currentText')
-        top2.activated.emit(3)
+        assert top2.property('text') == '1,2', top2.property('text')
+        top2.setProperty('text', '0,6')
+        top2.editingFinished.emit()
         settle()
-        assert video.autoKbpsAll['2']['maxKbps'] == 600 and top2.property('currentText') == '0,6'
-        assert everything('autoMax1')[0].property('currentText') == '6'
+        assert video.autoKbpsAll['2']['maxKbps'] == 614 and top2.property('text') == '0,6'
+        assert everything('autoMax1')[0].property('text') == '6'
         # Either stream's «Налаштування пресетів» on the flight bar: this same window.
         hub.close()
         settle()
