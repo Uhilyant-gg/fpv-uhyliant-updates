@@ -20,6 +20,8 @@ import landing_area
 
 SETTINGS_KEY = 'landing-zone/enabled'
 REFRESH_MS = 500
+GROUND_BELOW_M = 0.3  # below this height the drone is on the ground
+AIR_ABOVE_M = 1.0  # above this it is airborne; in between the last verdict is kept
 CONFIDENCE_TEXT = {
     landing_area.GOOD: 'добрий прогноз',
     landing_area.DEGRADED: 'приблизний прогноз',
@@ -56,6 +58,7 @@ class LandingZoneRuntime(QObject):
         super().__init__(parent)
         self._clock = clock or time.monotonic
         self._tilt = None  # (roll, pitch, at): the low-passed attitude for the rough estimate
+        self._ground = None  # last on-ground verdict (hysteresis)
         self._telemetry = telemetry
         self._wind = wind
         self._settings = settings or app_paths.settings()
@@ -153,10 +156,31 @@ class LandingZoneRuntime(QObject):
             )
         return self._tilt[0], self._tilt[1]
 
+    def _on_ground(self, telemetry):
+        """On the ground / in the air with hysteresis: a baro height jittering around 0 must not flap the card.
+
+        Not armed = on the ground (any firmware reporting `armed`). Else below GROUND_BELOW_M = ground, above
+        AIR_ABOVE_M = air, in between keeps the last verdict. No height at all: None (the estimator decides).
+        """
+        if telemetry.get('armed') is False:
+            self._ground = True
+            return True
+        height = landing_area._finite(telemetry.get('relativeAltitude'))
+        if height is None:
+            height = landing_area._finite(telemetry.get('altitude'))
+        if height is None:
+            return None
+        if height < GROUND_BELOW_M or self._ground is None:
+            self._ground = height <= AIR_ABOVE_M
+        elif height > AIR_ABOVE_M:
+            self._ground = False
+        return self._ground
+
     def _sample(self):
         telemetry = dict(getattr(self._telemetry, 'telemetry', {}) or {})
         roll, pitch = self._smoothed_attitude(telemetry)
         return {
+            'onGround': self._on_ground(telemetry),
             'connected': telemetry.get('connected'),
             'relativeAltitude': telemetry.get('relativeAltitude'),
             'altitude': telemetry.get('altitude'),

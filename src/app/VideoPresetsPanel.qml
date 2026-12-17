@@ -81,6 +81,7 @@ Item {
   readonly property int gap: 1
   property int curMin: 1
   property int curMax: 60
+  property string hint: ""   // a red remark under a refused typed value; empty = none
   spacing: 8
   function tenthOf(kbps) { return Math.max(tLo, Math.min(tHi, Math.round(kbps / 102.4))) }
   function kbpsOf(t) { return t <= tLo ? ends[0] : (t >= tHi ? ends[1] : Math.round(t * 102.4)) }
@@ -107,18 +108,32 @@ Item {
    curMax = Math.min(tHi, Math.max(t, curMin + gap))
    range.second.value = posOf(curMax); maxField.text = fmt(curMax)
   }
+  // A typed value is taken only when it is a number in the station's range and keeps min < max; else the old value
+  // stays, a red hint says why, and nothing is sent (owner 2026-12-17: the minimum can never be typed above the maximum).
+  function typed(isMin, field) {
+   var t = parseTenth(field.text)
+   var why = ""
+   if (isNaN(t)) why = "Введіть число, наприклад 1,2"
+   else if (t < tLo || t > tHi) why = "Дозволено від " + fmt(tLo) + " до " + fmt(tHi) + " Мбіт/с"
+   else if (isMin && t >= curMax) why = "Мінімум має бути менший за максимум"
+   else if (!isMin && t <= curMin) why = "Максимум має бути більший за мінімум"
+   hint = why
+   if (why !== "") { field.text = fmt(isMin ? curMin : curMax); return }
+   if (isMin) setMin(t); else setMax(t)
+   commit()
+  }
   function commit() {
    var lo = kbpsOf(curMin), hi = kbpsOf(curMax)
    if (hi !== pair.maxKbps) videoPresets.setAutoKbps(mode, "maxKbps", hi)
    if (lo !== pair.minKbps) videoPresets.setAutoKbps(mode, "minKbps", lo)
   }
-  onPairChanged: sync()
+  onPairChanged: { hint = ""; sync() }
   Component.onCompleted: sync()
   Label2 { text: "Бітрейт"; Layout.preferredWidth: 150 }
   RateField {
    id: minField
    objectName: "autoMin" + autoRow.mode
-   onEditingFinished: { var t = autoRow.parseTenth(text); if (isNaN(t)) text = autoRow.fmt(autoRow.curMin); else autoRow.setMin(t); autoRow.commit() }
+   onEditingFinished: autoRow.typed(true, minField)
    HoverHint { delay: 400; text: "Найнижчий бітрейт, Мбіт/с, кроками по 0,1. Enter — зберегти" }
   }
   RangeSlider {
@@ -128,8 +143,8 @@ Item {
    from: 0; to: 1000; stepSize: 0
   readonly property real lowPos: first.value
   readonly property real highPos: second.value
-   first.onMoved: { autoRow.setMin(autoRow.tenthAt(first.value)) }
-   second.onMoved: { autoRow.setMax(autoRow.tenthAt(second.value)) }
+   first.onMoved: { autoRow.hint = ""; autoRow.setMin(autoRow.tenthAt(first.value)) }
+   second.onMoved: { autoRow.hint = ""; autoRow.setMax(autoRow.tenthAt(second.value)) }
    first.onPressedChanged: if (!first.pressed) autoRow.commit()
    second.onPressedChanged: if (!second.pressed) autoRow.commit()
    background: Rectangle {
@@ -154,7 +169,7 @@ Item {
   RateField {
    id: maxField
    objectName: "autoMax" + autoRow.mode
-   onEditingFinished: { var t = autoRow.parseTenth(text); if (isNaN(t)) text = autoRow.fmt(autoRow.curMax); else autoRow.setMax(t); autoRow.commit() }
+   onEditingFinished: autoRow.typed(false, maxField)
    HoverHint { delay: 400; text: "Найвищий бітрейт, Мбіт/с, кроками по 0,1. Enter — зберегти" }
   }
   Label2 { text: "Мбіт/с" }
@@ -269,7 +284,16 @@ Item {
       Text { text: "Авто " + autoCard.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
       Label2 { text: "станція сама підбирає бітрейт за каналом, у ваших межах"; Layout.fillWidth: true; elide: Text.ElideRight }
      }
-     AutoRow { mode: autoCard.mode }
+     AutoRow { id: autoLimits; mode: autoCard.mode }
+     // A refused typed limit: said under the row (the row itself keeps its width for the slider).
+     Text {
+      objectName: "autoHint" + autoCard.mode
+      visible: autoLimits.hint !== ""
+      text: autoLimits.hint
+      color: theme.winBadText
+      font.family: theme.font; font.pixelSize: 12
+      Layout.leftMargin: 158
+     }
      ChoiceRow {
       title: "Пінг до дрона, до"
       prefix: "auto" + autoCard.mode + "Delay_"

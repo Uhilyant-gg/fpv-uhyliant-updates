@@ -257,3 +257,45 @@ def test_missing_attitude_without_gps_is_explained():
     prediction = instance.prediction
     assert prediction['reason'] == 'no-attitude'
     assert 'нахилу' in prediction['reasonText']
+
+
+def test_height_jitter_around_zero_does_not_flap_the_card():
+    telemetry = FakeTelemetry(flight(relativeAltitude=0.0, altitude=0.0))
+    instance = runtime(telemetry=telemetry)
+    instance.setEnabled(True)
+    seen = set()
+    for height in (0.1, -0.2, 0.25, 0.0, 0.2, -0.1):
+        telemetry.set(flight(relativeAltitude=height, altitude=height))
+        instance.refresh()
+        seen.add(instance.prediction['reason'])
+    assert seen == {'on-ground'}
+
+
+def test_airborne_state_is_kept_between_the_thresholds_and_released_below_ground_limit():
+    telemetry = FakeTelemetry(flight(relativeAltitude=5.0))
+    instance = runtime(telemetry=telemetry)
+    instance.setEnabled(True)
+    assert instance.prediction['available'] is True
+    for height in (0.8, 0.5, 0.35, 0.9):
+        telemetry.set(flight(relativeAltitude=height))
+        instance.refresh()
+        assert instance.prediction['available'] is True, height
+    telemetry.set(flight(relativeAltitude=0.2))
+    instance.refresh()
+    assert instance.prediction['reason'] == 'on-ground'
+    telemetry.set(flight(relativeAltitude=0.7))
+    instance.refresh()
+    assert instance.prediction['reason'] == 'on-ground'
+    telemetry.set(flight(relativeAltitude=1.5))
+    instance.refresh()
+    assert instance.prediction['available'] is True
+
+
+def test_a_drone_not_armed_is_always_on_the_ground():
+    telemetry = FakeTelemetry(flight(relativeAltitude=30.0, armed=False))
+    instance = runtime(telemetry=telemetry)
+    instance.setEnabled(True)
+    assert instance.prediction['reason'] == 'on-ground'
+    telemetry.set(flight(relativeAltitude=30.0, armed=True))
+    instance.refresh()
+    assert instance.prediction['available'] is True
