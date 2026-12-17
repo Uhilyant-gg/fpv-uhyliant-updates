@@ -92,7 +92,7 @@ component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 panel.setProperty("width", 1000); panel.setProperty("height", 680)
-panel.setProperty("alertsOpen", True); panel.setProperty("moreOpen", True)
+panel.setProperty("alertsOpen", True)
 app.processEvents()
 # Owner 2026-12-09 («оптимізувати вікно»): no «Де стоять спочатку» (the tiles start in the corners and are dragged on
 # the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it).
