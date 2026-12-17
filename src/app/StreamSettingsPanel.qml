@@ -10,7 +10,8 @@ import QtQuick.Layouts
 // darkened his picture. «Антитуман» stays as one switch (the video card of this PC); «Чіткість відео» is in the camera ⚙ on the home screen (owner 2026-12-10).
 // The window never runs past the space it is given (``maxHeight``): what does not fit scrolls inside.
 // «Камера 2 · USB» (owner 2026-12-16): the same window with what applies to it (UsbCameraBox: name, preset, sending or
-// not; «Антитуман»); the main camera's «Картинка» (brightness, exposure…) is the sensor's and does not apply.
+// not; «Антитуман»); the main camera's «Картинка» (brightness, exposure…) is the sensor's and does not apply. Its own
+// picture (owner 2026-12-17): UsbPictureBox, the USB device's own settings (what it lacks: on this PC).
 Item {
  Theme { id: theme }
  id: root
@@ -56,6 +57,12 @@ Item {
    spacing: 6
    UsbCameraBox {
     visible: root.usb && shown
+   }
+   // Its picture (owner 2026-12-17): the USB device's own settings, adapted to it; what it lacks, on this PC.
+   UsbPictureBox {
+    visible: root.usb && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available
+    streamId: root.stream.id || ""
+    watching: root.visible && visible
    }
    CameraPictureBox {
     id: cameraBox

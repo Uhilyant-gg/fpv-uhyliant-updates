@@ -344,3 +344,36 @@ def test_a_video_outage_blamed_on_the_dish_next_to_the_pc():
     ]
     verdict = fv.build(samples, events, STARTED, 480)
     assert verdict["causes"][0]["text"].startswith("21:01 — Starlink біля ПК: немає прийому від супутника")
+
+
+def test_camera_2_without_a_picture_in_its_window_is_told_amber():
+    """Bench 2.1.33 (07:53): camera 2's packets came (25 fps, ~420 kbit/s) but its window showed no frame all flight,
+    and the summary said «Політ без проблем»."""
+    samples = flight(98)
+    for i in range(98):
+        samples[i] = dict(samples[i], thermal="live", thermalFps=25.0, thermalShownFps=0 if i >= 5 else 25)
+    verdict = fv.build(samples, [], STARTED, 98)
+    assert verdict["level"] == "warn" and verdict["noVideoS"] == 0, "the main video was fine: never red"
+    assert [c["text"] for c in verdict["causes"]] == ["21:00 — камера 2 (USB) без картинки (тривало 1 хв 33 с)"]
+
+
+def test_camera_2_opening_paused_or_closed_is_no_cause():
+    samples = flight(60)
+    for i in range(60):
+        extra = {"thermal": "live", "thermalShownFps": 25}
+        if i < 2:
+            extra["thermalShownFps"] = 0  # the window opening: shorter than CAMERA2_MIN_S
+        elif 10 <= i < 30:
+            extra = {"thermal": "paused", "thermalShownFps": 0}  # the camera holds it for the link
+        elif i >= 40:
+            extra = {"thermal": "lost"}  # its window closed: nothing shown, nothing asked
+        samples[i] = dict(samples[i], **extra)
+    assert fv.build(samples, [], STARTED, 60)["causes"] == []
+
+
+def test_a_drone_without_camera_2_never_gets_its_cause():
+    """Universality: most drones have no camera 2 (no «thermal» fields at all), and a camera 2 whose window is closed
+    (no «thermalShownFps») is never blamed."""
+    assert fv.build(flight(60), [], STARTED, 60)["causes"] == []
+    samples = [dict(s, thermal="lost") for s in flight(60)]
+    assert fv.build(samples, [], STARTED, 60)["causes"] == []

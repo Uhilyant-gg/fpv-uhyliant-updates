@@ -10,6 +10,11 @@ ShaderEffect {
  property var settings: ({})
  property vector2d texel: Qt.vector2d(1 / Math.max(width, 1), 1 / Math.max(height, 1))
  property real antifog: (settings || {}).antifog === true ? 1 : 0
+ // Camera 2's brightness / contrast / saturation on this PC (owner 2026-12-17), only when its USB device cannot:
+ // extra_windows' pcBrightness… −100…100 → −1…1. Not in the camera's own recording.
+ property real pcBrightness: ((settings || {}).pcBrightness || 0) / 100
+ property real pcContrast: ((settings || {}).pcContrast || 0) / 100
+ property real pcSaturation: ((settings || {}).pcSaturation || 0) / 100
  // «Чіткість відео» (owner, 2026-12-06; the quality bench: +1.5…2.5 VMAF on 720p video): a contrast-adaptive
  // sharpening of the whole picture on the graphics card, always on (owner 2026-12-12: no switch any more). It
  // sharpens flat detail more than strong edges, so no halos.

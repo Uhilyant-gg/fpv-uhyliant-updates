@@ -125,6 +125,7 @@ ORPHAN_TEXT = "агент камери не відповідає станції 
 ADOPT_LATE_ASKS = 3
 ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
+RETRY_UNREACHABLE_S = 5.0  # the camera could not be reached at all (it restarts): tried again this soon
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
 RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
 # A reader whose agent fell silent (the camera restarted) leaves the camera to the pilot station this long, unless the
@@ -2224,8 +2225,10 @@ class CameraAgent(QObject):
         self.changed.emit()
 
         def work():
+            reached = False
             try:
                 with self._shell_for(host) as shell:
+                    reached = True
                     if not kill:
                         _code, pids = shell.run(AGENT_PIDS)  # an agent, never the image's FC scanner
                         if str(pids or "").strip():
@@ -2256,7 +2259,8 @@ class CameraAgent(QObject):
                 else:
                     result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
             except Exception:
-                result = ("start", ("failed", control))
+                # Not reached at all (the camera still restarting): tried again soon, not in RETRY_FAILED_S.
+                result = ("start", ("failed" if reached else "unreachable", control))
             camera_journal.note(
                 host,
                 "агент: запуск ("
@@ -2413,8 +2417,12 @@ class CameraAgent(QObject):
                     self._message = (
                         "Агент камери не відповідає станції: перезапустіть камеру (вимкніть і ввімкніть живлення)."
                     )
-            elif status == "failed":
-                self._next_try = time.monotonic() + RETRY_FAILED_S
+            elif status in ("failed", "unreachable"):
+                # «unreachable» = no login at all (the camera restarts: ⚙, an update). Bench 2.1.33: it waited 60 s too,
+                # so a flight begun right after the restart had no agent (no full frame on request, first picture at
+                # 4–5 s, the preset not applied): now tried again in a few seconds until the camera answers.
+                wait = RETRY_UNREACHABLE_S if status == "unreachable" else RETRY_FAILED_S
+                self._next_try = time.monotonic() + wait
                 if control:
                     self._message = "Не вдалося встановити програму на камеру."
             else:

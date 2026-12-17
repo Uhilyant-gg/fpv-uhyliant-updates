@@ -81,6 +81,7 @@ def expose(rt):
         ('cameraZone', rt.camera_zone),
         ('targetLook', rt.target_look),
         ('cameraPicture', rt.camera_picture),
+        ('usbPicture', rt.usb_picture),
         ('cameraGain', rt.camera_gain),
         ('radioSetup', rt.radio_setup),
         ('videoDelay', rt.video_delay),

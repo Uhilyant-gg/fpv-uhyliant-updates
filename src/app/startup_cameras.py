@@ -595,6 +595,12 @@ def build(rt):
     # whenever its agent comes back.
     camera_picture = CameraPicture(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-picture.json')
     d.deviceForgotten.connect(camera_picture.forget)
+    from usb_picture import UsbPicture
+
+    # Camera 2's picture (owner 2026-12-17): the USB device's own settings, adapted to it, kept per device.
+    usb_picture = UsbPicture(camera_pip, connections, camera_agent, store_path=ACCOUNT_DATA / 'usb-picture.json')
+    d.deviceForgotten.connect(usb_picture.forget)
+    camera_pip.changed.connect(usb_picture.changed)  # another device or camera: the rows follow at once
     from camera_gain import CameraGain
 
     # «Чіткість відео» follows the camera's gain (Тести 2.1.3: in the dark it doubled the sensor's noise).
@@ -628,6 +634,7 @@ def build(rt):
         camera_zone,
         target_look,
         camera_picture,
+        usb_picture,
         camera_gain,
         radio_setup,
         video_delay,

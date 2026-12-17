@@ -14,6 +14,9 @@ layout(std140, binding = 0) uniform buf {
                       // CAS) of this strength (≤1: weaker when the camera amplifies a dark picture, camera_gain.py)
     vec2 srcTexel;    // one pixel of the layer: the stream's own pixel while the shader enlarges the video
     vec4 zoom;        // the part of the picture shown: x, y, width, height (0,0,1,1 = all; the mouse wheel)
+    float pcBrightness; // camera 2 only, when its USB device cannot (owner 2026-12-17): −1…1, 0 = as sent
+    float pcContrast;   // −1…1
+    float pcSaturation; // −1…1 (−1 = grey)
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -67,6 +70,14 @@ void main() {
         vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
         vec3 k = amp * (-1.0 / mix(8.0, 5.0, 0.6)) * min(cas, 1.0);
         c = clamp((c + (n + w + e + s) * k) / (1.0 + 4.0 * k), 0.0, 1.0);
+    }
+    if (pcBrightness != 0.0 || pcContrast != 0.0 || pcSaturation != 0.0) {
+        // Camera 2's own picture on this PC (its device has no such settings): not in the camera's recording.
+        c += pcBrightness * 0.4;
+        c = (c - 0.5) * (pcContrast >= 0.0 ? 1.0 + pcContrast * 1.5 : 1.0 + pcContrast * 0.9) + 0.5;
+        float g = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(g), c, 1.0 + pcSaturation);
+        c = clamp(c, 0.0, 1.0);
     }
     if (antifog > 0.0) {
         // Fog is a pale veil: lift it off (black and white points), bring back local contrast and colour.

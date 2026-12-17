@@ -2,6 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- КАРТИНКА КАМЕРИ 2 (owner 2026-12-17; NOT released, NOT verified on the drone; firmware PR #72, station usb_picture):
+  the USB device's own standard V4L2 controls (firmware uh_usbctl, GET /api/v1/usbctl through the agent: short keys
+  br co sa hu sh ga gn bl wba wbt ea ex fa fo zo, [v,min,max,step,def], ≤1000 bytes; set ?br=10&co=auto, ≤64-byte
+  paths so the station splits; kept per VID:PID in /etc/uhusbctl.conf, put on again at every open/STREAMON; power
+  line 50 Hz by itself, never shown). E3822A card 534d:0021 has only br/co/sa/hu/bl (read 2026-12-17). Station:
+  UsbPictureBox in camera 2's ⚙ (rows like CameraPictureBox, «Авто» = device default; wbt/ex/fo rows: «Авто» = the
+  device's automatic switch on, a value switches it off), choices per camera+device in usb-picture.json, re-sent when
+  the agent comes back or the device changes. Firmware 404 ×3 → «оновіть її до Uhiles X» (universality rule #742, no
+  half-working mode). Fallback: br/co/sa the device lacks → this PC's
+  video card for camera 2's window only (extra_windows pcBrightness/pcContrast/pcSaturation −100…100, shader
+  picture.frag), «Лише на цьому ПК · не в записі». Thermal palette/FFC: later, per model. No preset block in camera
+  2's ⚙ any more (owner 2026-12-17 «пресети відео тут не потрібні»: top bar menu only), no «Назва» field either
+  («назва теж не потрібна»).
 - «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,
   corner/size/swap/enabled, the 30-fps cap and the agent's uh_usbpic removed; auto-crop kept, the stream uses it). The
   USB device = the drone's second camera in the side panel («Камера 2 · USB» / «<name> · USB»); no «USB» tile, no
@@ -417,3 +430,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   NOT verified on the drone.
 
 - Bench 2.1.32 fix (2026-12-16): the PC sound output is opened at the flight's start (relay attach), muted or not, in its own thread; unmute opens nothing (first unmute had stood the station 1,1 s). Not verified on hardware.
+- FIRST FLIGHT AFTER A CAMERA RESTART (bench 2.1.33, 2026-12-17, E3822A): (1) camera 2 «немає сигналу · відновлюю» all
+  flight while its packets came: the window's retry for camera 2 never re-opened the player (extra_windows.reconnect
+  returned False → the QML Timer only restarted itself), and the SDP kept one name for every loopback port, so a new
+  relay (camera restart) left the player on the old port. Fixed: reconnect = re-open (retry 0.5 s for camera 2), the port
+  is in the SDP name (`push-<id>-thermal-<port>.sdp`, the old file removed). A player opened with no packets errors after
+  ≈10 s (av open 8 s + read 2 s). (2) main video 4–5 s to the first picture when the flight starts before the station's
+  agent runs again on the camera: key frames then only over SSH (a login ≈2.5 s at boot load). A start that could not
+  log in at all (camera still booting) now retries in 5 s, not 60 s. Bench after: camera restart → flight ≈30 s later:
+  first full frame 0.17 s, camera 2 picture ≈1–2 s. A flight started within ~25 s of a restart/update still waits for the
+  agent (follow-up: the camera starts its agent itself at boot, or a faster key frame without the agent). Flight summary:
+  «камера 2 (USB) без картинки» (amber) from `thermalShownFps` (its window's shown frames) when ≥3 s.
