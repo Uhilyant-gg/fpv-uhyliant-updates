@@ -51,8 +51,6 @@ Item {
                                 && zoneModel !== null && zoneModel.kind === "track"
  readonly property bool frozen: steady && pose.frozen === true
  readonly property bool outside: (zoneModel !== null && zoneModel.outside === true) || frozen
- // «Ціль» / «Точка» (camera_zone.word), as beside the frame on the main video
- readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
  readonly property bool active: video !== null && video.visible && area !== null && held && shown.valid === true
  visible: active && frame.width > 0
  z: 5
@@ -346,7 +344,7 @@ Item {
  }
  // The target in the window (off the middle only at the picture's edge).
  // Where the target is in the window (off the middle only at the picture's edge). No frame drawn here (owner
- // 2026-12-17 «ця рамка в центрі вікна зуму не потрібна»): only the capture's word beside it; the main video keeps its frame.
+ // 2026-12-17 «ця рамка в центрі вікна зуму не потрібна»): no words beside it either; the main video keeps its frame.
  Item {
   id: zoomMark
   objectName: "targetZoomSpot"
@@ -356,20 +354,6 @@ Item {
   width: side; height: side
   x: (root.steady ? root.pose.spotX * root.width : (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1)) - side / 2
   y: (root.steady ? root.pose.spotY * root.height : (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1)) - side / 2
- }
- // The capture's state beside the target, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
- // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber, no word while it is lost inside the frame (owner 2026-12-17 «прибери надпис»), «ціль за кадром» out of it.
- Text {
-  objectName: "targetZoomWord"
-  visible: text !== ""
-  text: root.lost || root.frozen ? (root.outside ? "ціль за кадром" : "") : root.word
-  color: zoomMark.tint
-  opacity: root.lost ? 0.85 : Math.max(0.7, zoomMark.markOpacity)
-  font.pixelSize: 12
-  style: Text.Outline; styleColor: "#99000000"
-  readonly property real rightX: zoomMark.x + zoomMark.side + 4
-  x: Math.max(4, Math.min(root.width - implicitWidth - 4, rightX + implicitWidth + 4 <= root.width ? rightX : zoomMark.x - implicitWidth - 4))
-  y: Math.max(4, Math.min(root.height - implicitHeight - 4, zoomMark.y + (zoomMark.side - implicitHeight) / 2))
  }
  // Locked: no outline, only a shadow. Unlocked: a thin line under the mouse (owner 2026-12-16). A lost target shows
  // by its amber mark.

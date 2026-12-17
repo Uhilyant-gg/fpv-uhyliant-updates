@@ -6,9 +6,8 @@ import QtQuick
 // makes 40 m away through the lens (lensHfovDeg; 1 m ≈ 0.72 % of the picture's width at 120°, ≈14 px of a 1920 px wide
 // video), never under minSide px; the
 // main video's own wheel zoom enlarges it with the picture. Its middle is the target (zoneTracker.shown's middle, set by
-// camera_zone). Beside it a short word says what the capture does (owner 2026-12-16): «Ціль» (followed) or «Точка» (a
-// fixed place on the screen). Green = held; amber = lost: no word inside the frame (the amber colour is the signal, owner 2026-12-17), «ціль за кадром» out of it, in
-// place of the word (never on the frame). Put it over the video item (a sibling, never inside a layered video: the layer's zoom would cut
+// camera_zone). No words beside it (owner 2026-12-17 «ми ж домовились прибрати надписи»): green = held; amber = lost, the colour is the
+// signal. Put it over the video item (a sibling, never inside a layered video: the layer's zoom would cut
 // it); `video` is a VideoOutput (fit or fill: its contentRect) or the setup screen's photo, `zoom` its wheel zoom
 // (VideoZoom) or null.
 Item {
@@ -40,8 +39,6 @@ Item {
  height: video ? video.height : 0
  clip: true
  readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
- // «Ціль» / «Точка» (camera_zone.word)
- readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
  visible: video !== null && video.visible && held && shown.valid === true && box.width > 0
 
  // Where the whole frame lies in the video item, before the wheel zoom.
@@ -78,18 +75,5 @@ Item {
   shape: root.shape
   tint: root.tint
   markOpacity: root.markOpacity
- }
- // A small label beside the box (never over it), kept inside the picture: what the capture does, or why it is amber.
- Text {
-  objectName: "targetFrameWord"
-  visible: text !== ""
-  text: root.lost ? (root.outside ? "ціль за кадром" : "") : root.word
-  color: root.tint
-  opacity: root.lost ? 0.85 : Math.max(0.7, root.markOpacity)
-  font.pixelSize: 11
-  style: Text.Outline; styleColor: "#99000000"
-  readonly property real rightX: root.box.x + root.box.width + 4
-  x: Math.max(2, Math.min(root.width - implicitWidth - 2, rightX + implicitWidth + 2 <= root.width ? rightX : root.box.x - implicitWidth - 4))
-  y: Math.max(2, Math.min(root.height - implicitHeight - 2, root.box.y + (root.box.height - implicitHeight) / 2))
  }
 }

@@ -52,15 +52,22 @@ Item {
   border.color: root.ringColor
   opacity: root.prediction.confidence === "good" ? 0.9 : 0.8
  }
- Rectangle {
-  objectName: "landingMarkerDot"
-  width: Math.max(4, 5 * root.scaleFactor)
-  height: width
-  radius: width / 2
+ // Cross at the predicted centre (inertial continuation); the ring around it is the uncertainty.
+ // Fixed size in screen pixels; the dark bars under the coloured ones keep it visible on any video.
+ Item {
+  id: cross
+  objectName: "landingMarkerCross"
+  readonly property real arm: 14 * root.scaleFactor
+  readonly property real line: Math.max(1.5, 1.5 * root.scaleFactor)
+  readonly property real outline: line + 2
+  width: arm
+  height: arm
   x: root.centreX - width / 2
   y: root.centreY - height / 2
-  color: root.ringColor
-  opacity: 0.95
+  Rectangle { objectName: "landingMarkerCrossShadowH"; width: cross.arm + 2; height: cross.outline; x: -1; y: (cross.arm - height) / 2; color: "#cc000000" }
+  Rectangle { objectName: "landingMarkerCrossShadowV"; width: cross.outline; height: cross.arm + 2; x: (cross.arm - width) / 2; y: -1; color: "#cc000000" }
+  Rectangle { objectName: "landingMarkerCrossH"; width: cross.arm; height: cross.line; y: (cross.arm - height) / 2; color: root.ringColor }
+  Rectangle { objectName: "landingMarkerCrossV"; width: cross.line; height: cross.arm; x: (cross.arm - width) / 2; color: root.ringColor }
  }
  Text {
   objectName: "landingMarkerDistance"

@@ -123,6 +123,29 @@ assert not marker.property("visible"), "no ring while arranging the OSD"
 overlay.setProperty("editing", False)
 app.processEvents()
 
+rough = dict(
+    prediction,
+    confidence="rough",
+    confidenceText="грубий прогноз (без GPS)",
+    source="tilt",
+    frame="body",
+    markerHeading=0.0,
+    bearingText="праворуч 40° від носа",
+    bearing=40.0,
+)
+overlay.setProperty("telemetry", {"heading": 200.0})
+zone.set_state(True, rough)
+app.processEvents()
+assert child("osdLandingConfidence").property("text") == "грубий прогноз (без GPS)"
+assert "праворуч 40° від носа" in child("osdLandingSummary").property("text")
+assert marker.property("heading") == 0.0, "the rough estimate names its own heading reference"
+assert marker.property("centreX") > marker.property("width") / 2, "drift to the right of the nose: ring to the right"
+zone.set_state(True, prediction)
+app.processEvents()
+assert marker.property("heading") == 200.0, "the GPS estimate keeps the telemetry heading"
+overlay.setProperty("telemetry", {})
+app.processEvents()
+
 zone.set_state(True, unavailable)
 app.processEvents()
 assert card().property("visible"), "an unavailable estimate still says why"

@@ -155,13 +155,11 @@ try:
     settle()
     assert zone.hasTarget and zone.kind == 'track'
     assert box.property('visible'), 'a capture opens the zoom window'
-    word = box.findChild(QQuickItem, 'targetZoomWord')
+    assert box.findChild(QQuickItem, 'targetZoomWord') is None, 'no word beside the target (owner 2026-12-17)'
     assert box.findChild(QQuickItem, 'targetZoomMark') is None, 'no frame in the zoom window (owner 2026-12-17)'
-    assert word.property('visible') and word.property('text') == 'Ціль', word.property('text')
     zone.lostNow = True
     zone.changed.emit()
     settle()
-    assert word.property('text') == '' and not word.property('visible'), 'lost inside the frame: no word'
     zone.lostNow = False
     zone.changed.emit()
     mx, my = crop_middle()
@@ -203,16 +201,15 @@ try:
     assert abs(sharp.property('spin').x() - math.cos(0.1)) < 1e-6 and abs(sharp.property('spin').y() - math.sin(0.1)) < 1e-6
     spot = box.findChild(QQuickItem, 'targetZoomSpot')
     assert abs(spot.property('x') + spot.property('width') / 2 - 0.7 * box.property('width')) < 1
-    # the target left the picture: the last picture stays, dimmed, «ціль за кадром»
+    # the target left the picture: the last picture stays, dimmed (no words: the colour is the signal)
     tracker._zoom_pose = {**tracker._zoom_pose, 'frozen': True}
     tracker.zoomChanged.emit()
     settle(0.4)
-    assert word.property('text') == 'ціль за кадром', word.property('text')
+    assert box.property('frozen') and box.property('outside')
     assert sharp.property('opacity') < 0.5
     tracker._set_zoom_steady(False)
     settle()
     assert not box.property('steady') and sharp.property('source').objectName() == 'targetZoomPicture'
-    assert word.property('text') == 'Ціль'
     zoom.pickAt(700.0, 500.0)
     settle()
     assert not zone.hasTarget and not box.property('visible'), 'a release closes it'

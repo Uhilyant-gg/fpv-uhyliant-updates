@@ -71,6 +71,9 @@ centre = float(marker.property("centreX"))
 assert abs(centre - marker.width() / 2) < 1, "same bearing and heading: ring in the centre"
 assert child("landingMarkerDistance").property("text") == "≈ 121 м"
 base_radius = float(marker.property("ringRadius"))
+cross = child("landingMarkerCross")
+assert abs(cross.property("x") + cross.property("width") / 2 - marker.property("centreX")) < 1, "cross sits at the ring centre"
+assert 12 <= cross.property("width") <= 16, "cross has a fixed screen size"
 
 show(heading=0.0)
 assert marker.property("centreX") > marker.width() / 2, "drift to the right of the nose moves it right"
@@ -86,6 +89,7 @@ assert float(marker.property("centreX")) < marker.width() / 2
 
 show(heading=float("nan"))
 assert abs(float(marker.property("centreX")) - marker.width() / 2) < 1, "unknown heading: centred ring"
+assert abs(cross.property("x") + cross.property("width") / 2 - marker.width() / 2) < 1, "cross follows the centre"
 
 show()
 uncertain = dict(prediction)
@@ -105,7 +109,7 @@ assert math.isfinite(float(marker.property("centreX")))
 
 marker.setProperty("prediction", dict(prediction, available=False))
 app.processEvents()
-assert not marker.property("visible"), "no estimate, no ring"
+assert not marker.property("visible"), "no estimate, no ring and no cross"
 print("ok")
 """
 

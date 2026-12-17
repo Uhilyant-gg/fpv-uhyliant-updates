@@ -155,29 +155,18 @@ try:
     marks.setProperty('shape', 'corners')
     app.processEvents()
     c0, c3 = find(root, 'targetCorner0'), find(root, 'targetCorner3')
-    state = find(root, 'targetFrameWord')
-    assert state.property('visible') and state.property('text') == 'Ціль', 'held: «Ціль» beside the frame'
-    zone.set(kind='point', word='Точка')
-    app.processEvents()
-    assert state.property('text') == 'Точка'
+    assert find(root, 'targetFrameWord') is None, 'no word beside the frame (owner 2026-12-17)'
+    zone.set(kind='point')
+    zone.set(kind='track', searching=False)
     zone.set(searching=True)
     app.processEvents()
-    assert state.property('text') == 'Точка', 'a fixed point is never lost'
-    zone.set(kind='track', word='Ціль', searching=False)
-    zone.set(searching=True)
-    app.processEvents()
-    assert not state.property('visible') and state.property('text') == '', 'lost inside the frame: no word'
-    assert state.property('x') >= p3.x() + c3.property('width'), 'beside the box, not on it'
-    zone.set(outside=True)
-    app.processEvents()
-    assert state.property('text') == 'ціль за кадром'
     zone.set(searching=False, outside=False)
 
     out = os.environ.get('TARGET_FRAME_SHOT')
     if out:  # the owner's report: the frame with its word, followed and a fixed point
         tracker.setShown(0.40, 0.42, 0.1, 0.1)
-        for kind, word, name in (('track', 'Ціль', '-track'), ('point', 'Точка', '-point')):
-            zone.set(kind=kind, word=word)
+        for kind, name in (('track', '-track'), ('point', '-point')):
+            zone.set(kind=kind)
             for _ in range(30):
                 app.processEvents()
             view.grabWindow().save(out.replace('.png', name + '.png'))

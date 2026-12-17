@@ -800,7 +800,8 @@ Item {
      // North is always up on this little map.
      ctx.fillStyle = "rgba(255,255,255,0.7)"
      ctx.font = (9 * root.scaleFactor) + "px sans-serif"
-     ctx.fillText("Пн", 3 * root.scaleFactor, 10 * root.scaleFactor)
+     // Without a compass the rough estimate is relative to the nose: «Ніс» is up then.
+     ctx.fillText(prediction.frame === "body" ? "Ніс" : "Пн", 3 * root.scaleFactor, 10 * root.scaleFactor)
     }
    }
    Text {
@@ -840,7 +841,9 @@ Item {
   z: 5
   active: root.landingShown && !root.editing && !root.mapShown
   prediction: root.landingPrediction
-  heading: Number(root.telemetry.heading)
+  // The rough (tilt) estimate names the heading it used (0 = relative to the nose without a compass).
+  heading: isFinite(Number(root.landingPrediction.markerHeading))
+   ? Number(root.landingPrediction.markerHeading) : Number(root.telemetry.heading)
   scaleFactor: root.scaleFactor
  }
 
