@@ -133,10 +133,130 @@ def test_plain_altitude_is_only_an_approximate_height():
     assert result['approximate_height'] is True
 
 
-def test_missing_gps_velocity_is_unavailable():
+def test_missing_gps_velocity_and_attitude_is_unavailable():
     result = la.estimate(sample(velocityNorth=None, velocityEast=None), *measured_wind())
     assert result['available'] is False
-    assert result['reason'] == 'no-motion'
+    assert result['reason'] == 'no-attitude'
+    assert 'нахилу' in la.REASONS[result['reason']]
+
+
+def no_gps(**values):
+    return sample(velocityNorth=None, velocityEast=None, hdop=None, satellites=None, **values)
+
+
+def test_level_drone_without_gps_falls_straight_down_with_a_rough_area():
+    result = la.estimate(no_gps(roll=1.0, pitch=-1.0), *measured_wind())
+    assert result['available'] is True
+    assert result['confidence'] == la.ROUGH
+    assert result['source'] == 'tilt'
+    assert result['distance'] == 0, 'inside the deadband: hovering'
+
+
+def test_nose_down_without_compass_drifts_forward_relative_to_the_nose():
+    result = la.estimate(no_gps(roll=0.0, pitch=-20.0), *measured_wind())
+    assert result['confidence'] == la.ROUGH
+    assert result['frame'] == 'body'
+    assert result['heading_ref'] is None
+    assert result['north'] > 40 and abs(result['east']) < 0.1
+    assert result['bearing'] == 0
+    assert any('відносно носа' in note for note in result['assumptions'])
+
+
+def test_tilt_works_in_any_direction():
+    cases = {
+        (20.0, 0.0): 90.0,  # right roll → right
+        (-20.0, 0.0): 270.0,  # left roll → left
+        (0.0, 20.0): 180.0,  # nose up → backwards
+        (15.0, -15.0): 45.0,  # forward and right together
+        (-15.0, 15.0): 225.0,  # back and left together
+    }
+    for (roll, pitch), expected in cases.items():
+        result = la.estimate(no_gps(roll=roll, pitch=pitch), *measured_wind())
+        assert result['available'] is True
+        assert abs(((result['bearing'] - expected + 180) % 360) - 180) < 1.5, (roll, pitch, result['bearing'])
+
+
+def test_compass_turns_the_tilt_into_a_ground_direction():
+    east = la.estimate(no_gps(roll=0.0, pitch=-20.0, yaw=90.0, magPresent=True), *measured_wind())
+    assert east['frame'] == 'north'
+    assert east['heading_ref'] == 90.0
+    assert 89 <= east['bearing'] <= 91
+    assert east['east'] > 40
+    # ArduPilot reports yaw in −180…180; the station's heading field is the fallback.
+    south_west = la.estimate(no_gps(roll=0.0, pitch=-20.0, yaw=-135.0, magPresent=True), *measured_wind())
+    assert 224 <= south_west['bearing'] <= 226
+    by_heading = la.estimate(no_gps(roll=0.0, pitch=-20.0, heading=180.0, magPresent=True), *measured_wind())
+    assert 179 <= by_heading['bearing'] <= 181
+
+
+def test_yaw_without_a_compass_is_not_a_ground_direction():
+    result = la.estimate(no_gps(roll=0.0, pitch=-20.0, yaw=90.0, magPresent=False), *measured_wind())
+    assert result['frame'] == 'body'
+    assert result['bearing'] == 0
+    stale = la.estimate(
+        no_gps(roll=0.0, pitch=-20.0, yaw=90.0, magPresent=True, freshness={'yaw': False}), *measured_wind()
+    )
+    assert stale['frame'] == 'body'
+
+
+def test_rough_speed_model_is_monotonic_and_capped():
+    speeds = [la.tilt_velocity(0.0, -tilt)[2] for tilt in (5, 10, 20, 35, 60, 85)]
+    assert speeds == sorted(speeds)
+    assert 9 < speeds[1] < 12, speeds[1]
+    assert speeds[-1] == speeds[-2], 'beyond the max tilt the speed stops growing'
+    assert speeds[-1] <= la.ROUGH_MAX_SPEED_MPS
+    assert la.tilt_velocity(0.0, -2.0) == (0.0, 0.0, 0.0)
+
+
+def test_rough_area_is_clearly_wider_than_the_gps_area():
+    tilt = la.estimate(no_gps(roll=0.0, pitch=-20.0), *measured_wind())
+    gps = la.estimate(sample(velocityNorth=tilt['horizontal_speed']), *measured_wind())
+    assert abs(gps['distance'] - tilt['distance']) < 1
+    assert tilt['uncertainty'] > gps['uncertainty'] * 1.4
+
+
+def test_gps_velocity_always_wins_over_tilt():
+    result = la.estimate(sample(velocityNorth=10.0, roll=30.0, pitch=0.0), *measured_wind())
+    assert result['source'] == 'gps'
+    assert result['confidence'] == la.GOOD
+    assert result['bearing'] == 0
+
+
+def test_lost_gps_falls_back_to_tilt():
+    result = la.estimate(
+        sample(velocityNorth=None, velocityEast=None, roll=0.0, pitch=-15.0, freshness={'velocityNorth': False}),
+        *measured_wind(),
+    )
+    assert result['available'] is True
+    assert result['source'] == 'tilt'
+
+
+def test_stale_or_broken_attitude_is_refused():
+    stale = la.estimate(no_gps(roll=0.0, pitch=-15.0, freshness={'pitch': False}), *measured_wind())
+    assert stale['reason'] == 'stale'
+    for values in ({'roll': float('nan'), 'pitch': 0.0}, {'roll': 0.0, 'pitch': 400.0}):
+        result = la.estimate(no_gps(**values), *measured_wind())
+        assert result['available'] is False
+        assert result['reason'] == 'invalid'
+        assert_finite(result)
+    assert la.estimate(no_gps(roll=0.0, pitch=None), *measured_wind())['reason'] == 'no-attitude'
+
+
+def test_rough_estimate_still_needs_a_height():
+    result = la.estimate(no_gps(roll=0.0, pitch=-15.0, relativeAltitude=None, altitude=None), *measured_wind())
+    assert result['reason'] == 'no-height'
+    baro = la.estimate(no_gps(roll=0.0, pitch=-15.0, relativeAltitude=None, altitude=40.0), *measured_wind())
+    assert baro['available'] is True
+    assert baro['approximate_height'] is True
+
+
+def test_tilt_low_pass_follows_slowly_and_restarts_on_missing_values():
+    assert la.smooth(None, 10.0, 0.5) == 10.0
+    half_second = la.smooth(0.0, 10.0, 0.5)
+    assert 3.5 < half_second < 4.5
+    assert la.smooth(0.0, 10.0, 10.0) > 9.99
+    assert la.smooth(5.0, None, 0.5) is None
+    assert la.smooth(5.0, 10.0, -1.0) == 10.0
 
 
 def test_missing_vertical_speed_widens_the_area():

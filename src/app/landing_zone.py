@@ -10,6 +10,8 @@ off.
 
 from __future__ import annotations
 
+import math
+import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -21,8 +23,23 @@ REFRESH_MS = 500
 CONFIDENCE_TEXT = {
     landing_area.GOOD: 'добрий прогноз',
     landing_area.DEGRADED: 'приблизний прогноз',
+    landing_area.ROUGH: 'грубий прогноз (без GPS)',
     landing_area.UNAVAILABLE: 'прогноз недоступний',
 }
+
+
+def _relative_text(bearing):
+    """Where the area lies relative to the nose (no compass): «попереду», «праворуч 40°», «позаду»…"""
+    try:
+        angle = ((float(bearing) + 180.0) % 360.0) - 180.0
+    except (TypeError, ValueError):
+        return ''
+    if abs(angle) <= 10:
+        return 'попереду (від носа)'
+    if abs(angle) >= 170:
+        return 'позаду (від носа)'
+    side = 'праворуч' if angle > 0 else 'ліворуч'
+    return f'{side} {abs(angle):.0f}° від носа'
 
 
 def _number_text(value, digits, suffix):
@@ -35,8 +52,10 @@ def _number_text(value, digits, suffix):
 class LandingZoneRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, telemetry, wind=None, settings=None, estimator=None, parent=None):
+    def __init__(self, telemetry, wind=None, settings=None, estimator=None, clock=None, parent=None):
         super().__init__(parent)
+        self._clock = clock or time.monotonic
+        self._tilt = None  # (roll, pitch, at): the low-passed attitude for the rough estimate
         self._telemetry = telemetry
         self._wind = wind
         self._settings = settings or app_paths.settings()
@@ -113,8 +132,30 @@ class LandingZoneRuntime(QObject):
         if self._dirty:
             self.refresh()
 
+    def _smoothed_attitude(self, telemetry):
+        """Roll and pitch through a 1-second low-pass, so a short correction does not jump the rough area."""
+        fresh = telemetry.get('freshness') or {}
+        roll, pitch = telemetry.get('roll'), telemetry.get('pitch')
+        now = self._clock()
+        stale = fresh.get('roll') is False or fresh.get('pitch') is False
+        if stale or landing_area._finite(roll) is None or landing_area._finite(pitch) is None:
+            self._tilt = None  # the estimator explains why (stale, missing, invalid)
+            return roll, pitch
+        if self._tilt is None:
+            self._tilt = (float(roll), float(pitch), now)
+        else:
+            old_roll, old_pitch, at = self._tilt
+            dt = now - at
+            self._tilt = (
+                landing_area.smooth(old_roll, roll, dt),
+                landing_area.smooth(old_pitch, pitch, dt),
+                now,
+            )
+        return self._tilt[0], self._tilt[1]
+
     def _sample(self):
         telemetry = dict(getattr(self._telemetry, 'telemetry', {}) or {})
+        roll, pitch = self._smoothed_attitude(telemetry)
         return {
             'connected': telemetry.get('connected'),
             'relativeAltitude': telemetry.get('relativeAltitude'),
@@ -126,6 +167,11 @@ class LandingZoneRuntime(QObject):
             'groundSpeed': telemetry.get('groundSpeed'),
             'hdop': telemetry.get('hdop'),
             'satellites': telemetry.get('satellites'),
+            'roll': roll,
+            'pitch': pitch,
+            'yaw': telemetry.get('yaw'),
+            'heading': telemetry.get('heading'),
+            'magPresent': telemetry.get('magPresent'),
             'freshness': telemetry.get('freshness') or {},
         }
 
@@ -148,26 +194,9 @@ class LandingZoneRuntime(QObject):
         wind_kind = result.get('wind_kind') or ''
         if not available:
             reason = result.get('reason') or 'no-telemetry'
-            return {
-                'enabled': self._enabled,
-                'available': False,
-                'confidence': landing_area.UNAVAILABLE,
-                'confidenceText': CONFIDENCE_TEXT[landing_area.UNAVAILABLE],
-                'reason': reason,
-                'reasonText': landing_area.REASONS.get(reason, 'прогноз недоступний'),
-                'distanceText': '',
-                'bearingText': '',
-                'timeText': '',
-                'uncertaintyText': '',
-                'windText': '',
-                'north': 0.0,
-                'east': 0.0,
-                'semiMajor': 0.0,
-                'semiMinor': 0.0,
-                'bearing': 0.0,
-                'distance': 0.0,
-                'timeS': 0.0,
-            }
+            presented = self._unavailable()
+            presented.update({'reason': reason, 'reasonText': landing_area.REASONS.get(reason, 'прогноз недоступний')})
+            return presented
         wind_text = (
             'вітер за прогнозом: ' + _number_text(result.get('wind_speed'), 1, ' м/с')
             if wind_kind == 'forecast'
@@ -177,6 +206,15 @@ class LandingZoneRuntime(QObject):
                 else 'вітер невідомий'
             )
         )
+        frame = result.get('frame') or 'north'
+        heading_ref = result.get('heading_ref')
+        if frame == 'body':
+            bearing_text = _relative_text(result.get('bearing'))
+            # The video ring looks along the nose: with a nose-relative bearing its reference is 0°.
+            marker_heading = 0.0
+        else:
+            bearing_text = 'азимут ' + _number_text(result.get('bearing'), 0, '°')
+            marker_heading = float(heading_ref) if heading_ref is not None else math.nan
         return {
             'enabled': self._enabled,
             'available': True,
@@ -184,8 +222,11 @@ class LandingZoneRuntime(QObject):
             'confidenceText': CONFIDENCE_TEXT.get(confidence, ''),
             'reason': result.get('reason') or '',
             'reasonText': '',
+            'source': result.get('source') or 'gps',
+            'frame': frame,
+            'markerHeading': marker_heading,
             'distanceText': '≈ ' + _number_text(result.get('distance'), 0, ' м'),
-            'bearingText': 'азимут ' + _number_text(result.get('bearing'), 0, '°'),
+            'bearingText': bearing_text,
             'timeText': 'падіння за ' + _number_text(result.get('time_s'), 1, ' с'),
             'uncertaintyText': '± ' + _number_text(result.get('uncertainty'), 0, ' м'),
             'windText': wind_text,
@@ -206,6 +247,9 @@ class LandingZoneRuntime(QObject):
             'confidenceText': CONFIDENCE_TEXT[landing_area.UNAVAILABLE],
             'reason': 'no-telemetry',
             'reasonText': landing_area.REASONS['no-telemetry'],
+            'source': '',
+            'frame': 'north',
+            'markerHeading': math.nan,
             'distanceText': '',
             'bearingText': '',
             'timeText': '',

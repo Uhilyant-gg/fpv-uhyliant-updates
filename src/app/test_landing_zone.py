@@ -1,5 +1,6 @@
 """The landing-zone runtime: local toggle, persistence, human states, no vehicle control."""
 
+import math
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QObject, Signal
@@ -202,3 +203,57 @@ def test_the_prediction_never_carries_vehicle_control():
     instance = runtime()
     for method in ('arm', 'disarm', 'setFlightMode', 'sendRc', 'takeoff', 'motor'):
         assert not hasattr(instance, method), method
+
+
+def test_without_gps_the_card_says_rough_and_relative_to_the_nose():
+    data = flight(velocityNorth=None, velocityEast=None, roll=25.0, pitch=0.0, hdop=None, satellites=None)
+    instance = runtime(telemetry=FakeTelemetry(data))
+    instance.setEnabled(True)
+    prediction = instance.prediction
+    assert prediction['available'] is True
+    assert prediction['confidence'] == 'rough'
+    assert prediction['confidenceText'] == 'грубий прогноз (без GPS)'
+    assert prediction['frame'] == 'body'
+    assert prediction['bearingText'] == 'праворуч 90° від носа'
+    assert prediction['markerHeading'] == 0.0
+
+
+def test_without_gps_but_with_a_compass_the_card_shows_an_azimuth():
+    data = flight(velocityNorth=None, velocityEast=None, roll=0.0, pitch=-20.0, yaw=270.0, magPresent=True)
+    instance = runtime(telemetry=FakeTelemetry(data))
+    instance.setEnabled(True)
+    prediction = instance.prediction
+    assert prediction['confidence'] == 'rough'
+    assert prediction['bearingText'] == 'азимут 270°'
+    assert prediction['markerHeading'] == 270.0
+
+
+def test_gps_prediction_leaves_the_marker_on_the_telemetry_heading():
+    instance = runtime(wind=FakeWind({'speedMs': 3.0, 'fromDeg': 90.0}))
+    instance.setEnabled(True)
+    assert math.isnan(instance.prediction['markerHeading'])
+
+
+def test_short_tilt_corrections_are_smoothed():
+    now = [0.0]
+    telemetry = FakeTelemetry(flight(velocityNorth=None, velocityEast=None, roll=0.0, pitch=0.0))
+    app()
+    instance = lz.LandingZoneRuntime(telemetry, settings=FakeSettings(), clock=lambda: now[0])
+    instance.setEnabled(True)
+    assert instance.prediction['distance'] == 0
+    now[0] = 0.2
+    telemetry.set(flight(velocityNorth=None, velocityEast=None, roll=0.0, pitch=-30.0))
+    instance.refresh()
+    jolt = instance.prediction['distance']
+    now[0] = 5.0
+    instance.refresh()
+    steady = instance.prediction['distance']
+    assert 0 < jolt < steady * 0.5, (jolt, steady)
+
+
+def test_missing_attitude_without_gps_is_explained():
+    instance = runtime(telemetry=FakeTelemetry(flight(velocityNorth=None, velocityEast=None)))
+    instance.setEnabled(True)
+    prediction = instance.prediction
+    assert prediction['reason'] == 'no-attitude'
+    assert 'нахилу' in prediction['reasonText']

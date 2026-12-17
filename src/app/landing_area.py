@@ -20,6 +20,23 @@ Model and honest limits:
 * Without a wind source the area grows by a conservative unknown-wind term. The wind source is a
   separate boundary (`wind` argument and `wind_kind`), so a measured wind can be plugged in later.
 
+Rough estimate without GPS (owner decision 2026-12-17, option А):
+
+* Without a ground velocity vector (no GPS, GPS lost, Betaflight that reports only speed and course) the
+  horizontal velocity is guessed from the attitude: a multirotor flies where its thrust is tilted, in ANY
+  direction (pitch and roll together). Body tilt vector: forward = -cos(roll)·sin(pitch), right = sin(roll)
+  (station convention: pitch > 0 nose up, roll > 0 right wing down, the same as the OSD horizon).
+* Steady flight balances the tilted thrust against drag: m·g·tan(tilt) = ½·ρ·CdA·v², so
+  v = K·sqrt(tan(tilt)) with K = sqrt(2·g / (ρ·CdA/m)). Mass and drag are unknown on an unknown drone, so K is
+  one documented constant (`ROUGH_SPEED_K`, ≈ a 5–7" FPV quad, CdA/m ≈ 0.03 m²/kg) and the speed error is LARGE
+  (`ROUGH_VELOCITY_SIGMA_*`): the ring is clearly wider than with GPS.
+* Direction on the ground needs a heading. Only a compass makes the attitude yaw a real heading (without one,
+  Betaflight's and ArduPilot's yaw is the gyro turned from switch-on), so with a compass the area is placed in
+  north/east (`frame` = 'north'); without one it is given relative to the nose (`frame` = 'body': «north» =
+  forward, «east» = right) and the video ring, which also looks along the nose, still points the right way.
+* Height and vertical speed are taken as in the GPS path (the barometer works without GPS); unknown height or
+  missing attitude → unavailable with a clear reason. GPS velocity always wins when it is present and fresh.
+
 All constants below are explicit, documented and covered by tests.
 """
 
@@ -41,13 +58,23 @@ MAX_HEIGHT_M = 12000.0
 MAX_HORIZONTAL_MPS = 120.0
 MAX_WIND_MPS = 60.0
 
+# Rough (tilt) model, see the module docstring.
+ROUGH_SPEED_K = 25.0  # m/s: v = K·sqrt(tan(tilt)); 10° → ≈ 10,5 m/s, 20° → ≈ 15 m/s, 35° → ≈ 21 m/s
+ROUGH_MAX_SPEED_MPS = 40.0  # the model is not trusted beyond this
+ROUGH_MAX_TILT_DEG = 60.0  # a steeper tilt is a manoeuvre, not steady flight: counted as this
+ROUGH_DEADBAND_DEG = 3.0  # below this the drone is taken as hovering (trim, sensor noise)
+ROUGH_VELOCITY_SIGMA_FRACTION = 0.5  # the speed may be half wrong either way
+ROUGH_VELOCITY_SIGMA_MPS = 3.0  # absolute part: hovering in unknown wind, unknown trim
+TILT_SMOOTH_S = 1.0  # time constant of the tilt low-pass (short corrections do not jump the area)
+
 GOOD = 'good'
 DEGRADED = 'degraded'
+ROUGH = 'rough'
 UNAVAILABLE = 'unavailable'
 
 REASONS = {
     'no-telemetry': 'немає телеметрії',
-    'no-motion': 'немає даних про рух',
+    'no-attitude': 'немає ні GPS-швидкості, ні нахилу дрона',
     'no-height': 'невідома висота над поверхнею',
     'stale': 'дані телеметрії застаріли',
     'invalid': 'дані телеметрії некоректні',
@@ -84,11 +111,52 @@ def _wind_vector(wind, wind_kind):
     return speed, speed * math.cos(toward), speed * math.sin(toward)
 
 
+def smooth(previous, value, dt_s, tau_s=TILT_SMOOTH_S):
+    """One step of a first-order low-pass (for roll and pitch): None restarts it at the new value."""
+    value = _finite(value)
+    previous = _finite(previous)
+    dt_s = _finite(dt_s)
+    if value is None:
+        return None
+    if previous is None or dt_s is None or dt_s <= 0 or tau_s <= 0:
+        return value
+    alpha = 1.0 - math.exp(-dt_s / tau_s)
+    return previous + alpha * (value - previous)
+
+
+def tilt_velocity(roll_deg, pitch_deg):
+    """(forward, right, speed) in m/s from the attitude, by the documented steady-flight model."""
+    roll, pitch = math.radians(roll_deg), math.radians(pitch_deg)
+    forward = -math.cos(roll) * math.sin(pitch)
+    right = math.sin(roll)
+    horizontal = math.hypot(forward, right)
+    vertical = math.cos(roll) * math.cos(pitch)
+    tilt = math.degrees(math.atan2(horizontal, vertical))
+    if horizontal <= 1e-9 or tilt < ROUGH_DEADBAND_DEG:
+        return 0.0, 0.0, 0.0
+    tilt = min(tilt, ROUGH_MAX_TILT_DEG)
+    speed = min(ROUGH_MAX_SPEED_MPS, ROUGH_SPEED_K * math.sqrt(math.tan(math.radians(tilt))))
+    return speed * forward / horizontal, speed * right / horizontal, speed
+
+
+def _compass_heading(sample, freshness):
+    """The nose heading in degrees when a compass makes it real, else None (see the module docstring)."""
+    if sample.get('magPresent') is not True:
+        return None
+    for field in ('yaw', 'heading'):
+        if freshness.get(field) is False:
+            continue
+        value = _finite(sample.get(field))
+        if value is not None:
+            return value % 360.0
+    return None
+
+
 def estimate(sample, wind=None, wind_kind=None):
     """A landing-area estimate for one telemetry sample.
 
     `sample` keys: connected, relativeAltitude, altitude, velocityNorth, velocityEast,
-    velocityDown, climb, groundSpeed, hdop, satellites, freshness.
+    velocityDown, climb, groundSpeed, hdop, satellites, roll, pitch, yaw, heading, magPresent, freshness.
     `wind`: {'speedMs', 'fromDeg'} or None. `wind_kind`: 'measured', 'forecast' or None.
     """
     sample = sample if isinstance(sample, dict) else {}
@@ -96,21 +164,48 @@ def estimate(sample, wind=None, wind_kind=None):
     if sample.get('connected') is not True:
         return _unavailable('no-telemetry')
 
-    for field in ('velocityNorth', 'velocityEast', 'relativeAltitude'):
-        if freshness.get(field) is False:
-            return _unavailable('stale')
-    if freshness.get('position') is False:
+    if freshness.get('relativeAltitude') is False:
         return _unavailable('stale')
+    gps_stale = (
+        freshness.get('velocityNorth') is False
+        or freshness.get('velocityEast') is False
+        or freshness.get('position') is False
+    )
 
-    for field in ('velocityNorth', 'velocityEast', 'relativeAltitude', 'altitude', 'velocityDown', 'climb'):
+    for field in ('relativeAltitude', 'altitude', 'velocityDown', 'climb'):
         raw = sample.get(field)
         if raw is not None and _finite(raw) is None:
             return _unavailable('invalid')
 
     north_raw, east_raw = sample.get('velocityNorth'), sample.get('velocityEast')
-    north, east = _finite(north_raw), _finite(east_raw)
-    if north is None or east is None:
-        return _unavailable('no-motion' if north_raw is None and east_raw is None else 'invalid')
+    gps_missing = gps_stale or (north_raw is None and east_raw is None)
+    frame = 'north'
+    heading_ref = None
+    if not gps_missing:
+        north, east = _finite(north_raw), _finite(east_raw)
+        if north is None or east is None:
+            return _unavailable('invalid')
+        source = 'gps'
+    else:
+        roll_raw, pitch_raw = sample.get('roll'), sample.get('pitch')
+        attitude_stale = freshness.get('roll') is False or freshness.get('pitch') is False
+        if attitude_stale or roll_raw is None or pitch_raw is None:
+            if gps_stale:
+                return _unavailable('stale')
+            return _unavailable('no-attitude' if roll_raw is None or pitch_raw is None else 'stale')
+        roll, pitch = _finite(roll_raw), _finite(pitch_raw)
+        if roll is None or pitch is None or abs(roll) > 180 or abs(pitch) > 90:
+            return _unavailable('invalid')
+        forward, right, _ = tilt_velocity(roll, pitch)
+        heading_ref = _compass_heading(sample, freshness)
+        if heading_ref is None:
+            frame = 'body'
+            north, east = forward, right
+        else:
+            yaw = math.radians(heading_ref)
+            north = forward * math.cos(yaw) - right * math.sin(yaw)
+            east = forward * math.sin(yaw) + right * math.cos(yaw)
+        source = 'tilt'
     speed = math.hypot(north, east)
     if speed > MAX_HORIZONTAL_MPS:
         return _unavailable('invalid')
@@ -161,7 +256,10 @@ def estimate(sample, wind=None, wind_kind=None):
     distance = math.hypot(drift_north, drift_east)
     bearing = (math.degrees(math.atan2(drift_east, drift_north)) + 360.0) % 360.0 if distance > 0.5 else 0.0
 
-    velocity_sigma = VELOCITY_SIGMA_FRACTION * speed + VELOCITY_SIGMA_MPS
+    if source == 'gps':
+        velocity_sigma = VELOCITY_SIGMA_FRACTION * speed + VELOCITY_SIGMA_MPS
+    else:
+        velocity_sigma = ROUGH_VELOCITY_SIGMA_FRACTION * speed + ROUGH_VELOCITY_SIGMA_MPS
     base = POSITION_SIGMA_M + velocity_sigma * time_s
     wind_push = wind_sigma * time_s
     height_term = HEIGHT_SIGMA_FRACTION * height
@@ -174,10 +272,19 @@ def estimate(sample, wind=None, wind_kind=None):
     degraded = (
         not wind_known or approximate_height or not vertical_known or wind_kind == 'forecast' or _quality_low(sample)
     )
+    confidence = ROUGH if source == 'tilt' else (DEGRADED if degraded else GOOD)
+    notes = _assumptions(wind_known, wind_kind, approximate_height, vertical_known)
+    if source == 'tilt':
+        notes[0] = 'без GPS: швидкість оцінено з нахилу дрона (крен і тангаж), похибка велика'
+        if frame == 'body':
+            notes.append('немає компаса: напрям — відносно носа дрона, не відносно півночі')
     return {
         'available': True,
-        'confidence': DEGRADED if degraded else GOOD,
+        'confidence': confidence,
         'reason': '',
+        'source': source,
+        'frame': frame,
+        'heading_ref': round(heading_ref, 1) if heading_ref is not None else None,
         'north': round(drift_north, 1),
         'east': round(drift_east, 1),
         'distance': round(distance, 1),
@@ -194,7 +301,7 @@ def estimate(sample, wind=None, wind_kind=None):
         'wind_speed': round(wind_speed, 1) if wind_known else None,
         'approximate_height': approximate_height,
         'vertical_known': vertical_known,
-        'assumptions': _assumptions(wind_known, wind_kind, approximate_height, vertical_known),
+        'assumptions': notes,
     }
 
 
@@ -226,6 +333,9 @@ def _unavailable(reason):
         'confidence': UNAVAILABLE,
         'reason': reason,
         'reason_text': REASONS.get(reason, 'прогноз недоступний'),
+        'source': '',
+        'frame': 'north',
+        'heading_ref': None,
         'north': 0.0,
         'east': 0.0,
         'distance': 0.0,
