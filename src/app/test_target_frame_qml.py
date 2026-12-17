@@ -1,6 +1,6 @@
 """TargetFrame.qml: the held target's small frame on the main video (owner 2026-12-07; 2026-12-11: a fixed size, 1 × 1 m
 at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom; beside it the word «Ціль» or
-«Точка» (owner 2026-12-16), «шукаю…» / «ціль за кадром» in its place while a followed target is lost."""
+«Точка» (owner 2026-12-16), no word (inside) / «ціль за кадром» (out) in its place while a followed target is lost."""
 
 import os
 import subprocess
@@ -131,7 +131,7 @@ try:
     zone.set(kind='point', word='Точка')
     assert word.property('text') == 'Точка'
     zone.set(kind='track', word='Ціль', searching=True)
-    assert word.property('text') == 'шукаю…'
+    assert word.property('text') == '' and not word.property('visible'), 'lost inside the frame: no word'
     zone.set(outside=True)
     assert word.property('text') == 'ціль за кадром'
     zone.set(kind='point', word='Точка', searching=False, outside=False)

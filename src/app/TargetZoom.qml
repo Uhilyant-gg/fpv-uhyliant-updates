@@ -283,11 +283,11 @@ Item {
   y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - side / 2
  }
  // The capture's state beside the target, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
- // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber «шукаю…» / «ціль за кадром» while it is lost.
+ // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber, no word while it is lost inside the frame (owner 2026-12-17 «прибери надпис»), «ціль за кадром» out of it.
  Text {
   objectName: "targetZoomWord"
   visible: text !== ""
-  text: root.lost ? (root.outside ? "ціль за кадром" : "шукаю…") : root.word
+  text: root.lost ? (root.outside ? "ціль за кадром" : "") : root.word
   color: zoomMark.tint
   opacity: root.lost ? 0.85 : Math.max(0.7, zoomMark.markOpacity)
   font.pixelSize: 12

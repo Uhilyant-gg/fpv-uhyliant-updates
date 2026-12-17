@@ -77,7 +77,7 @@ assert len(rows) == 8, len(rows)
 # Owner 2026-12-17: one set, only set up here; steps named by their bitrate, no «Мінімум…Максимум», no «AUTO».
 assert [all_named('videoPresetRate' + k)[0].property('text') for k in vp.KEYS] == ['0,1 Мбіт/с', '0,2 Мбіт/с', '0,3 Мбіт/с', '0,6 Мбіт/с', '1 Мбіт/с', '1,9 Мбіт/с', '3,4 Мбіт/с', '6 Мбіт/с']
 assert all_named('videoPresetsAutoCard1') and all_named('videoPresetsAutoCard2') and not all_named('videoPresetsAutoTitle') and not all_named('streamCards')
-assert all_named('autoMax1')[0].property('currentText') == '6' and all_named('autoMax2')[0].property('currentText') == '1,2'
+assert all_named('autoMax1')[0].property('text') == '6' and all_named('autoMax2')[0].property('text') == '1,2'
 # Each «Авто» its own settings (owner 2026-12-17: «налаштування не мають бути спільні для обох авто»).
 all_named('auto1Reaction_fast')[0].clicked.emit()
 app.processEvents()
@@ -88,9 +88,38 @@ all_named('auto2Delay_300')[0].clicked.emit()
 app.processEvents()
 assert runtime.autoLimitsAll['2']['fec'] == 'off' and runtime.autoLimitsAll['2']['maxDelayMs'] == 300
 assert runtime.autoLimitsAll['1']['fec'] == 'auto' and runtime.autoLimitsAll['1']['maxDelayMs'] == 150
-all_named('autoMin2')[0].activated.emit(4)
-app.processEvents()
-assert runtime.autoKbpsAll['2']['minKbps'] == runtime.autoLimitChoices[4]
+def type_into(name, text):
+    f = all_named(name)[0]
+    f.setProperty('text', text)
+    f.editingFinished.emit()
+    app.processEvents()
+    return f
+
+# Keyboard entry (comma decimal, one tenth of Mbit/s): saved and applied at once.
+f = type_into('autoMin2', '0,3')
+assert runtime.autoKbpsAll['2']['minKbps'] == 307 and f.property('text') == '0,3'
+# A bad value goes back to the last good one, nothing saved.
+for bad in ('abc', '', ',', '1,2,3'):
+    f = type_into('autoMin2', bad)
+    assert f.property('text') == '0,3' and runtime.autoKbpsAll['2']['minKbps'] == 307, bad
+# Out of the station's range: held at its end (12 Mbit/s = 12288 kbit/s; 0,1 = 100 kbit/s).
+type_into('autoMax2', '99')
+assert runtime.autoKbpsAll['2']['maxKbps'] == 12288 and all_named('autoMax2')[0].property('text') == '12'
+type_into('autoMin2', '0')
+assert runtime.autoKbpsAll['2']['minKbps'] == 100 and all_named('autoMin2')[0].property('text') == '0,1'
+# The handles never cross: the lowest cannot pass the highest (a gap of 0,1), and the other way round.
+type_into('autoMax2', '1,2')
+type_into('autoMin2', '5')
+lim = runtime.autoKbpsAll['2']
+assert lim['minKbps'] < lim['maxKbps'] and all_named('autoMin2')[0].property('text') == '1,1', lim
+type_into('autoMax2', '0,2')
+lim = runtime.autoKbpsAll['2']
+assert lim['minKbps'] < lim['maxKbps'] and all_named('autoMax2')[0].property('text') == '1,2', lim
+# «Авто 1» is its own.
+assert runtime.autoKbpsAll['1']['maxKbps'] == 6144
+# The slider follows the fields.
+r = all_named('autoRange2')[0]
+assert r.property('lowPos') < r.property('highPos')
 # A click on a step opens its bitrate; a typed one is kept (Mbit/s up to 12), a bad one is not taken.
 editors = all_named('videoPresetEditor')
 assert not any(e.property('visible') for e in editors)

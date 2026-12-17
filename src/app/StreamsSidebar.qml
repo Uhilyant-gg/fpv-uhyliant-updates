@@ -455,7 +455,7 @@ Rectangle {
     onMoved: targetLook.setOpacity(value)
    }
    Text {
-    text: "Загубилась ціль — рамка жовта («шукаю…» або «ціль за кадром»). Станція це все запам’ятовує."
+    text: "Загубилась ціль — рамка жовта; «ціль за кадром», коли вона вийшла з кадру. Станція це все запам’ятовує."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

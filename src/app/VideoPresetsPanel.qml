@@ -17,12 +17,6 @@ Item {
  property string editKey: ""
 
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
- readonly property var limitChoices: videoPresets.autoLimitChoices
- function choiceIndex(kbps) {
-  var best = 0
-  for (var i = 0; i < limitChoices.length; i++) if (Math.abs(Math.log(limitChoices[i] / kbps)) < Math.abs(Math.log(limitChoices[best] / kbps))) best = i
-  return best
- }
  // What was typed as a step's bitrate: up to 12 = Mbit/s («1,9»), from 100 = kbit/s; NaN when not allowed.
  function parseKbps(t) {
   var x = Number(String(t).trim().replace(",", "."))
@@ -62,30 +56,108 @@ Item {
   TapHandler { onTapped: chip.clicked() }
  }
  component Label2: Text { color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
- // «Авто N  від [0,1] до [6] Мбіт/с»
+ component RateField: TextField {
+  id: rf
+  Layout.preferredWidth: 64
+  horizontalAlignment: Text.AlignRight
+  font.family: theme.mono; font.pixelSize: 13
+  color: theme.winText
+  selectByMouse: true
+  inputMethodHints: Qt.ImhFormattedNumbersOnly
+  validator: RegularExpressionValidator { regularExpression: /^\d{0,2}([,.]\d{0,1})?$/ }
+  background: Rectangle { radius: 6; color: theme.winBg; border.color: rf.activeFocus ? theme.winAccentFill : theme.winBorderStrong }
+ }
+ // «Авто N»: the lowest and highest bitrate, one slider with two handles and two number fields bound to it (owner
+ // 2026-12-17). Whole tenths of Mbit/s («0,1»); the ends come from the station (videoPresets.autoRanges.kbps); the
+ // handles never cross (a gap of one step); a bad typed value goes back to the last good one. A dragged value is sent
+ // when the handle is let go, a typed one on Enter or when the field loses the focus: at once, no buttons.
  component AutoRow: RowLayout {
   id: autoRow
   property int mode: 1
   readonly property var pair: root.autoAll[String(mode)] || ({minKbps: 100, maxKbps: 6144})
-  spacing: 6
+  readonly property var ends: videoPresets.autoRanges.kbps
+  readonly property int tLo: Math.max(1, Math.round(ends[0] / 102.4))
+  readonly property int tHi: Math.round(ends[1] / 102.4)
+  readonly property int gap: 1
+  property int curMin: 1
+  property int curMax: 60
+  spacing: 8
+  function tenthOf(kbps) { return Math.max(tLo, Math.min(tHi, Math.round(kbps / 102.4))) }
+  function kbpsOf(t) { return t <= tLo ? ends[0] : (t >= tHi ? ends[1] : Math.round(t * 102.4)) }
+  // The slider is finer at the low end, where the steps matter most (a square-root scale).
+  function posOf(t) { return Math.round(1000 * Math.sqrt((t - tLo) / (tHi - tLo))) }
+  function tenthAt(p) { return tLo + Math.round((tHi - tLo) * (p / 1000) * (p / 1000)) }
+  function fmt(t) { return t % 10 === 0 ? String(t / 10) : (t / 10).toFixed(1).replace(".", ",") }
+  // What was typed: «0,1», «1.5», «6»; NaN when it is not a number.
+  function parseTenth(text) {
+   var s = String(text).trim().replace(",", ".")
+   if (s === "" || !/^\d+(\.\d*)?$/.test(s)) return NaN
+   return Math.round(Number(s) * 10)
+  }
+  function sync() {
+   curMin = tenthOf(pair.minKbps); curMax = tenthOf(pair.maxKbps)
+   if (!(range.first.pressed || range.second.pressed)) { range.first.value = posOf(curMin); range.second.value = posOf(curMax) }
+   minField.text = fmt(curMin); maxField.text = fmt(curMax)
+  }
+  function setMin(t) {
+   curMin = Math.max(tLo, Math.min(t, curMax - gap))
+   range.first.value = posOf(curMin); minField.text = fmt(curMin)
+  }
+  function setMax(t) {
+   curMax = Math.min(tHi, Math.max(t, curMin + gap))
+   range.second.value = posOf(curMax); maxField.text = fmt(curMax)
+  }
+  function commit() {
+   var lo = kbpsOf(curMin), hi = kbpsOf(curMax)
+   if (hi !== pair.maxKbps) videoPresets.setAutoKbps(mode, "maxKbps", hi)
+   if (lo !== pair.minKbps) videoPresets.setAutoKbps(mode, "minKbps", lo)
+  }
+  onPairChanged: sync()
+  Component.onCompleted: sync()
   Label2 { text: "Бітрейт"; Layout.preferredWidth: 150 }
-  Label2 { text: "від" }
-  ComboBox {
+  RateField {
+   id: minField
    objectName: "autoMin" + autoRow.mode
-   implicitWidth: 84
-   model: root.limitChoices.map(root.mbps)
-   currentIndex: root.choiceIndex(autoRow.pair.minKbps)
-   onActivated: function(i) { videoPresets.setAutoKbps(autoRow.mode, "minKbps", root.limitChoices[i]) }
+   onEditingFinished: { var t = autoRow.parseTenth(text); if (isNaN(t)) text = autoRow.fmt(autoRow.curMin); else autoRow.setMin(t); autoRow.commit() }
+   HoverHint { delay: 400; text: "Найнижчий бітрейт, Мбіт/с, кроками по 0,1. Enter — зберегти" }
   }
-  Label2 { text: "до" }
-  ComboBox {
+  RangeSlider {
+   id: range
+   objectName: "autoRange" + autoRow.mode
+   Layout.fillWidth: true
+   from: 0; to: 1000; stepSize: 0
+  readonly property real lowPos: first.value
+  readonly property real highPos: second.value
+   first.onMoved: { autoRow.setMin(autoRow.tenthAt(first.value)) }
+   second.onMoved: { autoRow.setMax(autoRow.tenthAt(second.value)) }
+   first.onPressedChanged: if (!first.pressed) autoRow.commit()
+   second.onPressedChanged: if (!second.pressed) autoRow.commit()
+   background: Rectangle {
+    x: range.leftPadding; y: range.topPadding + range.availableHeight / 2 - 2
+    width: range.availableWidth; height: 4; radius: 2; color: theme.winBorderStrong
+    Rectangle {
+     x: range.first.visualPosition * parent.width; width: (range.second.visualPosition - range.first.visualPosition) * parent.width
+     height: parent.height; radius: 2; color: theme.winAccentFill
+    }
+   }
+   first.handle: Rectangle {
+    x: range.leftPadding + range.first.visualPosition * (range.availableWidth - width); y: range.topPadding + range.availableHeight / 2 - height / 2
+    implicitWidth: 18; implicitHeight: 18; radius: 9
+    color: range.first.pressed ? theme.winAccentBorder : theme.winText; border.color: theme.winAccentFill
+   }
+   second.handle: Rectangle {
+    x: range.leftPadding + range.second.visualPosition * (range.availableWidth - width); y: range.topPadding + range.availableHeight / 2 - height / 2
+    implicitWidth: 18; implicitHeight: 18; radius: 9
+    color: range.second.pressed ? theme.winAccentBorder : theme.winText; border.color: theme.winAccentFill
+   }
+  }
+  RateField {
+   id: maxField
    objectName: "autoMax" + autoRow.mode
-   implicitWidth: 84
-   model: root.limitChoices.map(root.mbps)
-   currentIndex: root.choiceIndex(autoRow.pair.maxKbps)
-   onActivated: function(i) { videoPresets.setAutoKbps(autoRow.mode, "maxKbps", root.limitChoices[i]) }
+   onEditingFinished: { var t = autoRow.parseTenth(text); if (isNaN(t)) text = autoRow.fmt(autoRow.curMax); else autoRow.setMax(t); autoRow.commit() }
+   HoverHint { delay: 400; text: "Найвищий бітрейт, Мбіт/с, кроками по 0,1. Enter — зберегти" }
   }
-  Label2 { text: "Мбіт/с"; Layout.fillWidth: true }
+  Label2 { text: "Мбіт/с" }
  }
  // A row of choices with its name on the left: the ping, the reaction, the loss protection (each «Авто» its own).
  component ChoiceRow: RowLayout {
