@@ -8,9 +8,12 @@ Both pictures carry the time the camera took them, on the camera's own clock:
 
 Each player tells this side when it will show a frame (its pacing moment) and the frame's camera time. Their
 difference per stream is that stream's delay plus the same unknown clock offset, so the two differences compare
-directly: the faster stream waits by the difference, at most MAX_WAIT_S. Flight safety first: the main video never
-waits for a camera 2 that is far behind (more than MAX_WAIT_S), stalled (no frame for STALE_S) or not shown at all,
-and without the sidecar (a way the camera's port 5602 cannot be reached: NAT, a relay) nothing waits. The wait moves
+directly: only the faster stream waits, by the difference (never both: bench 2.1.36, each counted the other's wait
+in and the two waits crept up together, the main video's from 42 to 53 ms). Flight safety first: the main video
+waits at most MAX_WAIT_MAIN_S (the pilot's picture is never made later for camera 2: a camera 2 further behind stays
+that much later), and not at all for a camera 2 that is far behind (more than MAX_WAIT_S), stalled (no frame for
+STALE_S) or not shown at all; camera 2 waits for the main video up to MAX_WAIT_S. Without the sidecar (a way the
+camera's port 5602 cannot be reached: NAT, a relay) nothing waits. The wait moves
 by at most STEP_S a frame while the two are matched, so the picture never jumps; when there is nothing to wait for
 any more it ends at once.
 
@@ -29,7 +32,10 @@ import time
 
 TS_MASK = 0xFFFFFFFF
 HZ = 90_000
-MAX_WAIT_S = 0.060  # the most one stream waits for the other (owner 2026-12-17: «≤60 ms»)
+MAX_WAIT_S = 0.060  # the most camera 2 waits for the main video (owner 2026-12-17: «≤60 ms»)
+MAX_WAIT_MAIN_S = (
+    0.015  # the most the main (flight) video waits for camera 2 (bench 2.1.36: 53 ms made the pilot later)
+)
 STALE_S = 0.25  # no camera 2 frame this long: it is not waited for
 STEP_S = 0.002  # the wait moves by at most this much a frame
 WINDOW = 30  # frames whose delays are looked at (about a second)
@@ -208,9 +214,10 @@ class StreamSync:
                 and seen is not None
                 and now - seen < STALE_S
             ):
-                behind = statistics.median(theirs) + self._wait[other] - statistics.median(mine)
+                # Their own delays only, never the other's wait: only the faster one waits.
+                behind = statistics.median(theirs) - statistics.median(mine)
                 if 0.0 < behind <= MAX_WAIT_S:
-                    want = behind
+                    want = min(behind, MAX_WAIT_MAIN_S) if role == "main" else behind
             if want > 0.0:
                 wait = self._wait[role]
                 self._wait[role] = max(0.0, wait + max(-STEP_S, min(STEP_S, want - wait)))

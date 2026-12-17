@@ -4190,7 +4190,7 @@ def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if "outgoing.enabled" in self.path or self.path == "/request/idr":
+            if "outgoing.enabled" in self.path or self.path == "/request/idr" or "/api/v1/rest" in self.path:
                 seen.append((time.monotonic(), self.path))
             self.send_response(200)
             self.end_headers()
@@ -4220,14 +4220,20 @@ def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_
         return st
 
     paths = lambda: [p for _, p in seen]  # noqa: E731
+    rest = "/api/v1/rest?on=1&fps=10"
     try:
         st = ask(True, 1.5)
-        assert paths() == ["/api/v1/set?outgoing.enabled=false"], seen
+        # Bench 2.1.36: paused, the sensor still ran 30 fps at 84–85 °C: the camera rests while paused.
+        assert paths() == ["/api/v1/set?outgoing.enabled=false", rest], seen
         assert st["videoPause"]["asked"] and st["videoPause"]["paused"] and st["videoPause"]["count"] == 1
         ask(False, 0.5)
-        assert paths()[1:] == ["/api/v1/set?outgoing.enabled=true", "/request/idr"], "back at once with a full frame"
-        ask(True, 0.6)
-        assert paths()[-1] == "/api/v1/set?outgoing.enabled=false"
+        assert paths()[2:] == [
+            "/api/v1/rest?on=0",
+            "/api/v1/set?outgoing.enabled=true",
+            "/request/idr",
+        ], "the sensor at the full rate first, then back at once with a full frame"
+        ask(True, 5.6)
+        assert paths()[-1] == rest and paths().count(rest) >= 3, "asked again with every re-told pause (its lease)"
         silent_from = time.monotonic()
         time.sleep(5.0)  # the station dies: nothing more comes
         back = [t for t, p in seen if p == "/api/v1/set?outgoing.enabled=true" and t > silent_from]
