@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.35 (2026-12-17): RELEASED 2.1.35 (run 50051205652; Uhiles v2.1.35 = same fw 62d33cb as v2.1.34, retagged so the
+  camera number equals the station's; agent cad38683, md5 308fdb9b; PRs #754–#759). Content: target lock v2 — the station tracks
+  every frame, camera tracker only as fallback, zoom window from the displayed frame + sharpening shader, GPU tracker measured and
+  NOT shipped (#758, bench tools/target_bench); station crash 2.1.34 fixed — stall watcher no longer starts
+  faulthandler.dump_traceback_later (#757); home-screen pause also for a camera not yet flown (#754); «Авто 1/2» limits as a
+  range slider (#756); no «шукаю…» label (#755). Bench 2.1.34 results (Claude, E3822A): rows 3, 5, 8, 10, 11 yes; home-screen
+  pause failed on a never-flown camera → #754. «Тести 2.1.35» https://claude.ai/artifact/DmXQ1TJYuhWAAb5xjrwajx.
 - 2.1.34 (2026-12-17): RELEASED 2.1.34 (run 50005465790; first run 50003914238 stopped at gate E13: flaky Windows QML
   test crash 0xC0000005 in test_camera_update_card_qml, re-run green). Uhiles v2.1.34 = fw 62d33cb (fw#72–#74), agent cad38683,
   md5 308fdb9b; PRs #743–#752. Content: see CLAUDE.md state of that day (safety #751, presets #748, agent autostart #750,
