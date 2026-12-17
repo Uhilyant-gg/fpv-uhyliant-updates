@@ -32,6 +32,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1.4 s (camera_features._close waited for a login's lock → _close_soon in a thread, sessions made after kept),
   route_discovery.system_routes 0.4–2.5 s (discoverOpenIPC plans its targets in the DiscoveryWorker).
   test_gui_stall_start_exit: each made 1 s slow and watched by StallWatch — old code 1.0 s stalls, now none.
+- WHOLE-PYTHON STALLS ≈1 s (2.1.32–2.1.33 bench, 2026-12-17): «увесь Python стояв ≈1 с» at random moments (t=248, 317,
+  469 s; once at t=1.5 together with the sound start — NOT caused by the sound: audio open/decode/psutil probed, none
+  holds the GIL that long here), only in flights of the camera «Термал + звук». The watch could not see who held it;
+  now gui_stall.HolderDump (faulthandler's C thread, no GIL) writes every stack after 0.7 s and the report says
+  «не чекали: <потік> <рядок>». NEXT: read that line in the next such report. Also: NoiseCleaner (numpy import ≈0.3 s)
+  is made by the decoding thread, not on the screen at the flight's start.
 - NOT wanted (owner, 2026-12-04, R2 Defense ideas; the wanted ones were done in 2.0.43): replay player, B/W
   mode, observer mode, push-to-talk.
 - Herelink as an IP bridge (owner, 2026-12-04): LATER, the owner returns to it; recorded in

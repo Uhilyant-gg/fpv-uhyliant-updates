@@ -514,7 +514,9 @@ class AudioRuntime(QObject):
             self._relay, self._device = relay, device
             self._attached_at = self._clock() if relay is not None else None
             self._stream = OpusStream(self._decoder_factory)
-            self._cleaner = self._cleaner_factory() if self._cleaner_factory else None
+            # Made by the decoding thread with the first sound (2.1.33 bench: numpy's first import ≈0,3 s stood the
+            # screen when it was made here, on the interface thread, at the flight's start).
+            self._cleaner = None
             self._clip_at = None
             self._silence_from = None
             self._loud_run = 0
@@ -559,6 +561,8 @@ class AudioRuntime(QObject):
         stream, cleaner = self._stream, self._cleaner
         if stream is None:
             return
+        if cleaner is None and self._cleaner_factory is not None:
+            cleaner = self._cleaner = self._cleaner_factory()
         for piece in stream.feed(packet, now):
             top = peak(piece)  # «is there a microphone» and clipping look at the sound as the camera sent it
             if cleaner is not None:

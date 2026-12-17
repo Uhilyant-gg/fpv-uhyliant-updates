@@ -53,8 +53,19 @@ QtObject {
   return line("ok")
  }
  readonly property var usb: {
+  // The USB device's video is «Камера 2 · USB», its own stream (fw#67): the line follows that stream, not a flag the
+  // camera no longer sends (2.1.33 bench: «USB-відео не працює» while camera 2 gave 25 fps). Listed: its own line in
+  // `streams` judges the frames (closed by the pilot = off); amber only when the device is there and camera 2 is not
+  // offered at all while the main video plays.
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
-  return !u.enabled && !!u.device ? line("warn", "USB-відео не працює", "", "Перевірте кабель USB-відео; для польоту через Starlink воно не потрібне.") : line("off")
+  if (setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
+  var list = extraWindows.sources || []
+  for (var i = 0; i < list.length; i++) {
+   if (list[i].kind !== "thermal") continue
+   var w = list[i].slot >= 0 ? ((extraWindows.windows || [])[list[i].slot] || {}) : {}
+   return list[i].slot >= 0 && (w.fps || 0) > 0 ? line("ok") : line("off")
+  }
+  return video.state === "playing" ? line("warn", "камера 2 (USB) не передає відео", "камера 2: немає відео", "Перевірте кабель USB-пристрою на дроні; для польоту камера 2 не потрібна.") : line("off")
  }
  // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
  readonly property var audio: {

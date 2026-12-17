@@ -617,6 +617,36 @@ def test_what_is_played_recorded_and_broadcast_is_the_cleaned_sound(tmp_path):
     r.shutdown()
 
 
+def test_the_noise_cleaner_is_made_by_the_decoding_thread_not_the_screen(tmp_path):
+    # Bench 2.1.33: NoiseCleaner() imports numpy (≈0,3 s cold) — made in _look it stood the screen at the flight's start.
+    import threading
+
+    made = []
+
+    def cleaner():
+        made.append(threading.current_thread())
+        return ca.NoiseCleaner()
+
+    relay = Relay()
+    r = ca.AudioRuntime(
+        Devices(),
+        Connections(relay),
+        store_path=tmp_path / "audio.json",
+        sink_factory=Sink,
+        decoder_factory=fake_decoder,
+        run_async=False,  # decoded in the thread the packet came in: here the relay's
+        cleaner_factory=cleaner,
+    )
+    r._look()
+    assert relay.on_audio is not None and not made, "attaching to the relay makes no cleaner"
+    for seq in range(2):
+        packet = threading.Thread(target=relay.on_audio, args=(rtp(seq, b"x"), 1.0 + seq * 0.02), name="rtp-relay")
+        packet.start()
+        packet.join()
+    assert [t.name for t in made] == ["rtp-relay"], "made once, by the thread that decodes"
+    r.shutdown()
+
+
 def test_the_speakers_open_at_flight_start_so_unmute_never_opens_the_device_on_the_screen_thread(tmp_path):
     # Bench 2.1.32: the first sound-on of a session stood the station 1,1 s while the PC's sound output opened.
     import threading

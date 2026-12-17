@@ -307,8 +307,7 @@ Item {
   if (typeof controllerRuntime !== "undefined" && controllerRuntime !== null)
    out.push({k: "Пульт", v: check.radioMissing ? "не підключено: станція не керує дроном, лише дивиться" : (controllerRuntime.summary || "немає даних"), obj: "hardwareController", level: check.radioMissing ? "warn" : ""})
   if (agentKnown && !check.setup && ipState.text) out.push({k: "Керування пультом", v: ipState.text, obj: "hardwareIpControl"})
-  var feat = featuresKnown ? (cameraFeatures.features || {}) : {}
-  if (featuresKnown && !(feat.usb || {}).enabled && !!(feat.usb || {}).device) out.push({k: "USB-відео", v: cameraFeatures.usbText, obj: "hardwareUsbVideo", level: "warn"})
+  if (featuresKnown && check.usb.level === "warn") out.push({k: "USB-відео", v: cameraFeatures.usbText, obj: "hardwareUsbVideo", level: "warn"})
   if (featuresKnown) out.push({k: "Стан камери", v: cameraFeatures.healthText || "—", obj: "hardwareCameraHealth", level: check.cameraHealth.level === "warn" || check.cameraHealth.level === "bad" ? check.cameraHealth.level : ""})
   var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
   for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})

@@ -110,6 +110,18 @@ emit('extraWindows', windows=[dict(thermal_win, fps=0)])
 assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: немає кадрів', block.property('value')
 emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)])
 assert block.property('level') == 'ready'
+# The USB device's line follows camera 2's own stream (2.1.33 bench: the camera no longer sends usb.enabled, and
+# «USB-відео не працює» showed while camera 2 gave 25 fps).
+emit('cameraFeatures', features={'usb': {'device': 'P2 Pro'}, 'health': {'videoService': True, 'tempC': 61}})
+emit('extraWindows', windows=[thermal_win], sources=[thermal_src])
+assert lvl('usb') == 'ok' and block.property('value') == 'усе працює', block.property('value')
+emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)])
+assert lvl('usb') == 'off' and block.property('level') == 'ready'
+emit('extraWindows', windows=[], sources=[])
+assert lvl('usb') == 'warn' and block.property('value') == 'камера 2: немає відео', block.property('value')
+emit('cameraFeatures', features={'usb': {}, 'health': {'videoService': True, 'tempC': 61}})
+assert lvl('usb') == 'off' and block.property('level') == 'ready'
+emit('extraWindows', windows=[thermal_win], sources=[thermal_src])
 
 # «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
 assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
