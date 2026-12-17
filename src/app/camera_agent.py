@@ -111,7 +111,7 @@ LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
 # auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
 # the drone's own receiver in charge, another station is the pilot.
-NOT_USED = ("пульт не підключено",)
+NOT_USED = ("пульт не підключено", "вмикається лише в польотному екрані")
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first
@@ -2048,7 +2048,17 @@ class CameraAgent(QObject):
             return "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
         if not self._session:
             return "запускаю агента камери…"
+        if not self._flown():
+            # Owner 2026-12-17 («дрон армиться, коли користувач в головному меню»): the agent stays on the home screen
+            # since 2.1.33 (#732), and the controls came on there by themselves; the radio's ARM then armed the drone.
+            return "вмикається лише в польотному екрані"
         return ""
+
+    def _flown(self) -> bool:
+        """That camera's flight screen is open (the agent's camera is the active one): the only place the controls come
+        on. The home screen (its kept agent, a camera ⚙) never steers a drone on the ground."""
+        active = getattr(self._devices, "activeId", "") or ""
+        return bool(active) and active == self._device
 
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
@@ -2061,6 +2071,8 @@ class CameraAgent(QObject):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""
         if self._enabled or self._busy or not self._session or self._adopting_until or self._reader or self._claim:
             return
+        if not self._flown():
+            return  # the home screen: never (auto_reason says why)
         if self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
             return
         self._auto_next = time.monotonic() + AUTO_RETRY_S  # a failed start is not tried again twice a second
@@ -2717,6 +2729,8 @@ class CameraAgent(QObject):
             # reopened: no frame before that camera's flight screen is shown (the drone's failsafe goes on); another
             # station steers: none of this one's channels go out
             return
+        if not self._frames_allowed():
+            return
         channels = self._channels_now()
         if channels is None:
             return
@@ -2740,6 +2754,16 @@ class CameraAgent(QObject):
         except (OSError, ValueError):
             pass
         self._copy = (sock, host, frame)
+
+    def _frames_allowed(self) -> bool:
+        """Control frames go only from that camera's flight screen, or from the home screen while the drone is KNOWN
+        armed (left in flight: never handed to its failsafe by a click). Owner 2026-12-17: the radio's ARM armed the
+        drone from the home screen. Any flight controller, any ARM channel: nothing at all is sent, not one channel
+        lowered. Control thread: reads what the screen set (the last arm state it could read)."""
+        if self._flown():
+            return True
+        armed, _ = self._armed_for_hold()
+        return armed is True
 
     def _send_copy(self):
         """The same frame again (same number and tag): the agent takes whichever comes first."""
@@ -2785,6 +2809,19 @@ class CameraAgent(QObject):
                 kind = "stop" if self._enabled else "drop"
                 self._stop_sending()
                 self._run_on_camera([STOP], kind)
+                return
+        elif self._session and not self._busy and self._enabled and not self._hold_frames and not self._flown():
+            # The home screen with the controls on: «Вийти» from the flight screen (the agent is kept for the home
+            # screen since 2.1.33, so the camera is still the wanted one) or a camera ⚙ left them on. Known on the
+            # ground: off, as «Вийти» did before 2.1.33. Maybe in the air: they stay, but _send_frame sends nothing
+            # unless the drone is KNOWN armed (owner 2026-12-17: no ARM-capable frames from the home screen).
+            if not self._armed():
+                if self._live:
+                    self._control_off_live()
+                else:
+                    self._stop_sending()
+                    self._install(None, control=False, kill=True)
+                camera_journal.note(self._host, "агент: головний екран — керування вимкнено (дрон на землі)", "так")
                 return
         self._retarget()
         if self._sock is None:

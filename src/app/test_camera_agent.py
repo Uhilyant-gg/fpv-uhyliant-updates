@@ -2820,7 +2820,7 @@ def test_the_control_switch_says_why_it_cannot_turn_on(tmp_path):
     assert agent.blockReason == "чекаю, поки дрон на землі (роззброєний)"
     telemetry.telemetry = {"armed": False}
     assert agent.blockReason == "запускаю агента камери…"
-    agent._session = True
+    agent._session, agent._device = True, "cam"  # the flown camera's agent
     assert agent.blockReason == ""
     actions.via = "joystick"
     assert "лише через наш скрипт" in agent.blockReason
@@ -4274,3 +4274,83 @@ def test_a_camera_that_is_restarting_is_tried_again_in_seconds_not_a_minute(tmp_
     agent._next_try = 0.0
     agent._ensure()
     assert agent._session, "the camera is back: the agent starts"
+
+
+# --- the home screen never steers the drone (owner 2026-12-17: «дрон армиться, коли користувач в головному меню») -----
+def _home_screen_agent(tmp_path, armed=False):
+    """The flight screen left with «Вийти»: since 2.1.33 the agent stays on the home screen for that camera."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, armed=armed, auto=True)
+    agent._devices.items = [{"id": "cam"}]
+    agent._home = "cam"
+    agent._devices.activeId = ""
+    agent._ensure()
+    agent._status = {"switchable": True}
+    return agent, shell, sock, telemetry, actions
+
+
+def test_the_controls_never_come_on_by_themselves_on_the_home_screen(tmp_path):
+    agent, shell, sock, telemetry, actions = _home_screen_agent(tmp_path)
+    assert agent._session and agent._device == "cam", "the home screen's agent runs (status only)"
+    for _ in range(3):
+        agent._ask_status()
+    assert not agent.enabled and actions.feeding is not True
+    assert agent.auto_reason() == "вмикається лише в польотному екрані"
+    assert agent.state_line()["level"] == "off", "grey: nothing wrong"
+    agent._send()
+    assert not [d for d, _ in sock.sent if d[3] == 1], "not one control frame from the home screen"
+    assert agent.pause_video(), "the video still pauses there"
+    agent._devices.activeId = "cam"  # «▶ Політ»
+    agent._ask_status()
+    assert agent.enabled and actions.feeding is True, "the flight screen: on by itself, as before"
+
+
+def test_vyity_on_the_ground_switches_the_controls_off_with_the_agent_kept(tmp_path):
+    """«Вийти» with the controls on: the camera is still the wanted one (the home screen's agent), so before the fix
+    nothing switched them off and the radio steered — and armed — the drone from the home screen."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
+    agent._devices.items = [{"id": "cam"}]
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._active_changed()  # «Почати політ»: the camera becomes the home screen's too
+    agent._ask_status()
+    assert agent.enabled and agent._home == "cam"
+    shell.ran.clear()
+    agent._devices.activeId = ""  # «Вийти»
+    agent._ask_status()
+    assert not agent.enabled and agent._session and shell.ran == [] and actions.feeding is False
+    data, _ = sock.sent[-1]
+    assert data[3] == 2 and not struct.unpack_from("<H", data, 11)[0] & 2, "the control bit went off"
+    before = len([d for d, _ in sock.sent if d[3] == 1])
+    agent._send()
+    assert len([d for d, _ in sock.sent if d[3] == 1]) == before
+    agent._ask_status()
+    assert not agent.enabled, "and it does not come back on by itself"
+
+
+def test_the_home_screen_sends_frames_only_while_the_drone_is_known_armed(tmp_path):
+    """Left in flight (armed): the frames go on, never handed to the failsafe by a click. Arm state unknown on the home
+    screen: no frame at all (whatever the ARM channel, any flight controller); known disarmed: the controls go off."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
+    agent._devices.items = [{"id": "cam"}]
+    agent._ensure()
+    agent._status = {"switchable": True}
+    agent._active_changed()
+    agent._ask_status()
+    assert agent.enabled
+    telemetry.telemetry = {"armed": True}
+    agent._devices.activeId = ""
+    agent._ask_status()
+    assert agent.enabled, "maybe in the air: control stays"
+    frames = lambda: len([d for d, _ in sock.sent if d[3] == 1])  # noqa: E731
+    before = frames()
+    agent._send()
+    assert frames() == before + 1, "known armed: the drone keeps its pilot"
+    telemetry.telemetry = {}
+    agent._ask_status()
+    agent._send()
+    actions.channels = [1500, 1500, 1000, 1500, 2000]  # the radio's ARM up
+    agent._send()
+    assert agent.enabled and frames() == before + 1, "arm state unknown at home: nothing sent"
+    telemetry.telemetry = {"armed": False}
+    agent._ask_status()
+    assert not agent.enabled and frames() == before + 1
