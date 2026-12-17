@@ -17,6 +17,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.34 (2026-12-17): fw 62d33cb: camera 2 picture controls of the USB device (fw#72), the agent starts itself at
+    # camera boot (S97uhagent, fw#74), camera 2 ladder 0,1…6 Мбіт/с + «Авто 1/2» limits (fw#73); agent of cad38683 (#732),
+    # md5 308fdb9b.
     # v2.1.33 (2026-12-17): fw 6c869db: camera video paused on the home screen + key frame straight away (fw#70),
     # camera 2 frame time from the USB driver (fw#71); agent of cad38683 (#732), md5 308fdb9b.
     # v2.1.32 (2026-12-16): fw 4a4c439: USB-video PiP removed, separate stream only (fw#67), thermal pause after flight +
@@ -88,12 +91,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.33",
-        "version": "2.1.33",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.33/"
+        "build": "v2.1.34",
+        "version": "2.1.34",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.34/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "1008e24e81449079accdcd8076955a06274c5404664935b2862f388175be7b77",
-        "size": 7094807,
+        "sha256": "17d05265b26c8bf6105aaf438ef5dd071a6909418064fb9f1ddf401d34099cf9",
+        "size": 7097588,
         "agent_md5": "308fdb9b0d13cf8fa3cecd03ffd9c2f1",
     },
 }
