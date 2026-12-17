@@ -450,3 +450,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   first full frame 0.17 s, camera 2 picture ≈1–2 s. A flight started within ~25 s of a restart/update still waits for the
   agent — fixed after 2.1.33: the camera starts its agent itself at boot (Uhiles S97uhagent, `camera-firmware.md`). Flight summary:
   «камера 2 (USB) без картинки» (amber) from `thermalShownFps` (its window's shown frames) when ≥3 s.
+- HOME-SCREEN PAUSE FOR A CAMERA NEVER FLOWN (bench 2.1.34, E3822A, 2026-12-17): no boot config yet and no flight with this
+  station → no home agent → 4 Mbit/s on the home screen. Fix (station, camera_agent `_home_follow`): on the home screen any
+  station camera whose video arrives becomes the home camera (kept while its video arrives, paused counts); its agent starts
+  status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
+  stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
