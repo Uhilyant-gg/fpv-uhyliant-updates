@@ -35,8 +35,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - WHOLE-PYTHON STALLS ≈1 s (2.1.32–2.1.33 bench, 2026-12-17): «увесь Python стояв ≈1 с» at random moments (t=248, 317,
   469 s; once at t=1.5 together with the sound start — NOT caused by the sound: audio open/decode/psutil probed, none
   holds the GIL that long here), only in flights of the camera «Термал + звук». The watch could not see who held it;
-  now gui_stall.HolderDump (faulthandler's C thread, no GIL) writes every stack after 0.7 s and the report says
-  «не чекали: <потік> <рядок>». NEXT: read that line in the next such report. Also: NoiseCleaner (numpy import ≈0.3 s)
+  gui_stall.HolderDump (2.1.34, faulthandler.dump_traceback_later) was REMOVED (2026-12-17): it crashed the station
+  12:23:27 (WER: python311.dll+0x259cc4 = traceback.c:1262, thread started by faulthandler.c — the watchdog reads every
+  thread's stack without the GIL; a thread starting/ending meanwhile = access violation; reproduced on 3.11.18 3/3 in
+  seconds, 3.15 survives; the «Not Responding» ≈80 s after was Windows writing a 2.4 GB full dump to
+  %LOCALAPPDATA%\CrashDumps). fatal.log's «camera_audio.py 745 _take» was only where the screen stood, not the cause;
+  crash reports now start with a line saying which thread died (crash_report.fatal_summary). Who holds the GIL: read
+  «процесор: …» (per-thread CPU). Never use dump_traceback_later in the running station (test guards it). The 12:23
+  stalls themselves: MainThread busy 0.4–1.3 s CPU (_state_look, _apply_ground, telemetry_fields.update) — open. Also: NoiseCleaner (numpy import ≈0.3 s)
   is made by the decoding thread, not on the screen at the flight's start.
 - NOT wanted (owner, 2026-12-04, R2 Defense ideas; the wanted ones were done in 2.0.43): replay player, B/W
   mode, observer mode, push-to-talk.

@@ -105,7 +105,7 @@ class CrashReporter:
             stacks = fatal.read_text(encoding='utf-8', errors='replace')[-20000:] if crashed else ''
             self.write(
                 'crash' if crashed else 'abnormal-exit',
-                stacks
+                (fatal_summary(stacks) + '\n\n' + stacks if stacks else '')
                 or 'Станція минулого разу закрилася без звичайного виходу (зависла, її зупинили або вимкнулося живлення).',
                 {'previousRun': before},
             )
@@ -221,6 +221,39 @@ class CrashReporter:
 
         threading.Thread(target=loop, name='freeze-watch', daemon=True).start()
         return timer
+
+
+def fatal_summary(stacks: str) -> str:
+    """The first line of a hard crash's report: which thread died and where the screen's thread stood.
+
+    faulthandler marks the thread that faulted «Current thread» only when it runs Python; a fault in a thread without
+    Python (Qt, the sound or video libraries, Python's own C watchdog) has no such mark, and the screen's line under
+    it is only where the screen stood then, not the cause (2.1.34, 2026-12-17: «camera_audio.py 745» was read as the
+    cause; the crash was in faulthandler's watchdog thread)."""
+    lines = stacks.splitlines()
+    head = next((x.strip() for x in lines if 'fatal exception' in x or x.startswith('Fatal Python error')), '')
+    kind = head.split(':', 1)[-1].strip() if head else 'аварія'
+
+    def first_frame(marker):
+        for i, line in enumerate(lines):
+            if line.startswith(marker):
+                for frame in lines[i + 1 :]:
+                    frame = frame.strip()
+                    if frame.startswith('File '):
+                        return frame
+                    if not frame:
+                        break
+                return ''
+        return None
+
+    current = next((x for x in lines if x.startswith('Current thread ')), None)
+    if current is not None:
+        where = first_frame(current) or 'без рядка Python'
+        return f'Аварія ({kind}) у потоці Python {current.split()[2]}: {where}'
+    return (
+        f'Аварія ({kind}) не в потоці Python: у бібліотеці (Qt, звук, відео) або у сторожі Python; '
+        'рядки нижче — лише де стояли потоки Python у ту мить, не причина'
+    )
 
 
 def install(app, folder, version):
