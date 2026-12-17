@@ -169,9 +169,27 @@ Item {
    PluginParameter { name: "osm.useragent"; value: "FPV-Uhyliant-ground-station" }
   }
   activeMapType: supportedMapTypes.length > 0 ? supportedMapTypes[supportedMapTypes.length - 1] : null
-  center: master.center
-  zoomLevel: master.zoomLevel
-  bearing: master.bearing
+  // Followed by hand, not by bindings: after the window was resized/snapped Qt kept this map's picture for the old
+  // size (tiles only on part of it: a black strip), and a binding does not fire when the master's centre did not change.
+  function follow() {
+   if (!master) return
+   center = master.center
+   zoomLevel = master.zoomLevel
+   bearing = master.bearing
+   // The whole new area is asked for again (an empty pan makes the tile grid cover the new size).
+   pan(0, 0)
+  }
+  Component.onCompleted: follow()
+  onWidthChanged: Qt.callLater(follow)
+  onHeightChanged: Qt.callLater(follow)
+  Connections {
+   target: master
+   function onCenterChanged() { follow() }
+   function onZoomLevelChanged() { follow() }
+   function onBearingChanged() { follow() }
+   function onWidthChanged() { Qt.callLater(follow) }
+   function onHeightChanged() { Qt.callLater(follow) }
+  }
  }
 
  // Once a second the map follows the drone (the trail itself is kept by the station).

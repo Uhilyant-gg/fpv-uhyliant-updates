@@ -328,6 +328,15 @@ for position in ({"lat": 48.5, "lon": 35.0, "alt": 150.0}, {}):
     marks.remove(0)
     item.setProperty("marksOpen", False)
     item.setProperty("copiedText", "37U CQ 71115 12471")
+    for w, h in ((240, 135), (360, 220), (900, 600), (480, 270), (700, 500)):
+        item.setWidth(w); item.setHeight(h); window.resize(w, h)
+        pump(0.3)
+        for nm in ("flightMapLayer_streets", "flightMapLayer_places", "flightMapItems"):
+            m = child(nm)
+            assert abs(m.property("width") - w) < 0.5 and abs(m.property("height") - h) < 0.5, (nm, w, h)
+            assert abs(m.mapToScene(QPointF(0, 0)).x()) < 0.5, (nm, "map starts at the window's left edge")
+        lay, top = child("flightMapLayer_streets"), child("flightMapItems")
+        assert abs(lay.property("zoomLevel") - top.property("zoomLevel")) < 1e-6, "layer zoom follows the map"
     for w, h in ((240, 135), (360, 220), (900, 600)):
         item.setWidth(w); item.setHeight(h); window.resize(w, h)
         pump(0.3)
