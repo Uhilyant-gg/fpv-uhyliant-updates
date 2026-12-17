@@ -63,7 +63,6 @@ POLL_MS = 3000
 NO_ZONE_S = 300.0  # a firmware without /api/v1/zone (404) is asked again only after this
 UNIT = 10000  # the camera's coordinates: the main picture's width / height
 MODES = ("track", "point")
-WORDS = {"track": "Ціль", "point": "Точка"}  # beside the frame on the video
 LOST_GRACE_S = 0.8  # nothing to search for (a click on plain ground) this long: released
 OUT_S = 2.0  # the target left the frame: «ціль за кадром» this long (back = taken up again), then released
 SHOWN = 0.1  # the part of the picture the frame stands for (only its middle is drawn: TargetFrame.qml)
@@ -155,11 +154,6 @@ class CameraZone(QObject):
     def kind(self):
         """What the held target is: "track" (followed) or "point" (a fixed place on the screen)."""
         return self._kind
-
-    @Property(str, notify=changed)
-    def word(self):
-        """The short word beside the frame on the video: «Ціль» / «Точка» ("" with nothing held)."""
-        return WORDS[self._kind] if self._has_target else ""
 
     @Property(bool, notify=changed)
     def searching(self):

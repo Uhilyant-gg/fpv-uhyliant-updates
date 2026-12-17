@@ -154,13 +154,11 @@ try:
     settle()
     assert zone.hasTarget and zone.kind == 'track'
     assert box.property('visible'), 'a capture opens the zoom window'
-    word = box.findChild(QQuickItem, 'targetZoomWord')
+    assert box.findChild(QQuickItem, 'targetZoomWord') is None, 'no word beside the target (owner 2026-12-17)'
     assert box.findChild(QQuickItem, 'targetZoomMark') is None, 'no frame in the zoom window (owner 2026-12-17)'
-    assert word.property('visible') and word.property('text') == 'Ціль', word.property('text')
     zone.lostNow = True
     zone.changed.emit()
     settle()
-    assert word.property('text') == '' and not word.property('visible'), 'lost inside the frame: no word'
     zone.lostNow = False
     zone.changed.emit()
     mx, my = crop_middle()

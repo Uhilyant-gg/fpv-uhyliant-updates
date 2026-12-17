@@ -1493,7 +1493,7 @@ ApplicationWindow {
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
                 }
-                // The held target's frame with «Ціль» / «Точка» beside it, over the main video, never inside its layer.
+                // The held target's frame over the main video, never inside its layer.
                 TargetFrame {
                     objectName: "mainTargetFrame"
                     // Over the camera that is big now (the main one or a window's swapped in).
