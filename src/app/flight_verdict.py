@@ -34,6 +34,8 @@ DISTURBED_HIDDEN = 3  # or this many broken frames hidden
 DISTURBED_GAP_S = 5  # stretches of disturbed picture closer than this are one
 CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the camera's last answer: it matches an outage that
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it
+CAMERA2_MIN_S = 3  # camera 2 (USB) asked for and shown in its window, yet no picture this many seconds = a cause
+CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
 GUI_FREEZE_MS = 1000  # the station's screen stood still this long around an outage = the station's fault
 GUI_FREEZE_BEFORE_S = 3  # a stall up to this long before the outage began (the video is noticed lost late)
 GUI_FREEZE_AFTER_S = 2  # … or up to this long after it ended
@@ -163,6 +165,27 @@ def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
         run["seconds"] = len(run["samples"])
         run["end"] = run["start"] + run["seconds"]
     return runs, current, seen
+
+
+def camera2_runs(samples: list[dict]) -> list[dict]:
+    """The seconds camera 2 (the USB device's own stream) had no picture in its open window: its stream lost, or its
+    packets came and the window showed no frame (bench 2.1.33). Paused by the camera for the link, closed or not there
+    is no failure. Runs shorter than CAMERA2_MIN_S (the window opening, a reconnect) are not told."""
+    runs, current = [], None
+    for sample in samples:
+        state, shown = sample.get("thermal"), sample.get("thermalShownFps")
+        bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
+        if bad:
+            if current is None:
+                current = {"start": _number(sample.get("t")) or 0.0, "seconds": 0}
+            current["seconds"] += 1
+            continue
+        if current is not None:
+            runs.append(current)
+            current = None
+    if current is not None:
+        runs.append(current)
+    return [r for r in runs if r["seconds"] >= CAMERA2_MIN_S]
 
 
 def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
@@ -480,6 +503,9 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     never = not seen and bool(video_samples) and (len(video_samples) if read_only else duration) >= RED_NO_VIDEO_S
     if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)
+    for run in camera2_runs(video_samples):  # the second camera: told, never red (the main video flies the drone)
+        add(CAMERA2_NO_PICTURE, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
+        groups[CAMERA2_NO_PICTURE]["word"] = "тривало"
     for stretch in _disturbed(video_samples):
         # No packet lost on the way (owner's drone 2026-12-11: 6 frames hidden, 0,08 s, 0 % loss): the link kept up,
         # so it is not «канал не встигав»; a broken frame came from the camera or the PC.

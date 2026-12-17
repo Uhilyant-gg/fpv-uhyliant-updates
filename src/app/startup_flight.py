@@ -161,6 +161,12 @@ def build(rt):
             sample['thermal'] = thermal_state
             sample['thermalFps'] = rt.camera_thermal.fps
             sample['thermalKbps'] = rt.camera_thermal.kbps
+            # What its window really showed (bench 2.1.33: packets came, 0 frames shown, «Політ без проблем»).
+            shown = [
+                w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('streamKind') == 'thermal'
+            ]
+            if shown:
+                sample['thermalShownFps'] = shown[0]
         if wind_runtime.available:
             sample['windMs'] = wind_runtime.wind.get('speedMs')
             sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')

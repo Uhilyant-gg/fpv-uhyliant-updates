@@ -89,7 +89,8 @@ Item {
  Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
  Timer {
   id: retry
-  interval: 1500
+  // Camera 2 comes over this PC's own loopback: opened again soon (nothing on the network is asked).
+  interval: root.win.streamKind === "thermal" ? 500 : 1500
   onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { livePlayer.stop(); livePlayer.play() } else if (root.win.open) restart()
  }
  // Moving the picture to another display: the player is re-opened there once.

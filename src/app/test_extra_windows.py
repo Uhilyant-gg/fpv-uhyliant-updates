@@ -509,6 +509,28 @@ def test_camera_2_usb_opens_by_itself_top_right_and_is_sent_while_open(tmp_path)
     assert rt.windows[rt._thermal_index()]["state"] == "connecting"
 
 
+def test_camera_2_player_opens_again_after_its_error(tmp_path):
+    """Bench 2.1.33: after a camera restart camera 2 began sending a few seconds after its window opened; the player
+    gave up at 2 s and the window's retry never opened it again («немає сигналу · відновлюю» all flight). The retry
+    now re-opens the window's player (its loopback, the newest port in its SDP); a closed window is left alone."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    index = rt._thermal_index()
+    assert rt.reconnect(index) is True
+    rt.close(index)
+    assert rt.reconnect(index) is False
+
+
+def test_camera_2_retry_is_the_same_for_a_uvc_camera_and_absent_without_one(tmp_path):
+    """Universality (owner 2026-12-17): camera 2 may be a grabber, a UVC camera or none at all."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    pip.label = "USB Camera · USB"  # a UVC camera: the same own stream, the same window
+    pip.changed.emit()
+    index = rt._thermal_index()
+    assert index >= 0 and rt.reconnect(index) is True
+    rt2, pip2, _thermal2, _ = thermal_rt(tmp_path / "none", on=False)  # no USB device: no camera 2 window at all
+    assert rt2._thermal_index() == -1
+
+
 def test_closing_camera_2_stops_the_stream_and_it_stays_listed(tmp_path):
     rt, pip, thermal, tid = thermal_rt(tmp_path)
     rt.close(rt._thermal_index())

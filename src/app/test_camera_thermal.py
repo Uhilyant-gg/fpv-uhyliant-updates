@@ -276,8 +276,8 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     finally:
         push_video.free_loopback_port = original
     assert conn.relay.on_thermal == rt._see
-    assert rt.url.endswith("push-cam-thermal.sdp")
-    assert f"m=video {port} RTP/AVP 97" in (tmp_path / "push-cam-thermal.sdp").read_text(encoding="ascii")
+    assert rt.url.endswith(f"push-cam-thermal-{port}.sdp")
+    assert f"m=video {port} RTP/AVP 97" in (tmp_path / f"push-cam-thermal-{port}.sdp").read_text(encoding="ascii")
     assert not rt.live and rt.silent_for() == 0.0
     dvr = Dvr()
     rt.attach_dvr(dvr)
@@ -301,6 +301,32 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     rt._look()
     assert not rt.live and rt.silent_for() > ct.LIVE_S
     listen.close()
+
+
+def test_a_new_relay_gives_the_window_a_new_address(tmp_path):
+    """Bench 2.1.33: the relay changed (a camera restart) and the pictures went to a new loopback port while the window
+    kept the same SDP name, so its player never looked again. Now the port is in the name: a new address, a changed()
+    signal, and the old file goes."""
+    import push_video
+
+    conn = Connections()
+    rt = ThermalRuntime(Devices(), conn, tmp_path, look_ms=0)
+    ports = iter([40001, 40002])
+    original = push_video.free_loopback_port
+    push_video.free_loopback_port = lambda: next(ports)
+    seen = []
+    rt.changed.connect(lambda: seen.append(rt.url))
+    try:
+        rt._look()
+        first = rt.url
+        conn.relay = type(conn.relay)()  # the camera restarted: a new relay
+        rt._look()
+    finally:
+        push_video.free_loopback_port = original
+    assert first.endswith("push-cam-thermal-40001.sdp") and rt.url.endswith("push-cam-thermal-40002.sdp")
+    assert rt.url in seen
+    assert not (tmp_path / "push-cam-thermal-40001.sdp").exists()
+    assert "m=video 40002 " in (tmp_path / "push-cam-thermal-40002.sdp").read_text(encoding="ascii")
 
 
 def test_no_relay_no_thermal_window():
