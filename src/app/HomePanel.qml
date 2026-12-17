@@ -842,20 +842,11 @@ Item {
            enabled: status.state !== "unsupported"
            readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
            Accessible.name: label
-           onClicked: {
-            if (modelData.key === "cloud" && connectionsRuntime.wireguardFor(cameraCell.cameraId)) {
-             // Our firmware: the group's WireGuard hub on this PC (one «Так» from Windows the first time).
-             if (typeof wireguardHub !== "undefined" && wireguardHub !== null && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.install()
-             connectionsRuntime.select(cameraCell.cameraId, "cloud")
-            } else if (modelData.key === "static" && status.state === "unconfigured") {
-             // The station finds the pilot's white address and opens the port itself.
-             connectionsRuntime.bindThisNetwork(cameraCell.cameraId)
-             connectionsRuntime.select(cameraCell.cameraId, "static")
-            } else if (modelData.needsAddress && status.state === "unconfigured") cameraSettings.show(cameraCell.modelData, modelData.key)
-            else connectionsRuntime.select(cameraCell.cameraId, modelData.key)
-           }
+           // The icons only SHOW the state (2.1.36 bench: a mis-click switched the camera to a network that did not work):
+           // the network is chosen only in the camera's ⚙, where a network that does not work asks first.
+           onClicked: cameraSettings.show(cameraCell.modelData, "")
            ToolTip.visible: hovered; ToolTip.delay: 400
-           ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (answers ? " — натисніть, щоб летіти через це з’єднання" : "")) + (modelData.hint ? "\n" + modelData.hint : "")
+           ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : "") + " · вибір мережі — у ⚙ камери" + (modelData.hint ? "\n" + modelData.hint : "")
            background: Rectangle {
             radius: 8
             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")

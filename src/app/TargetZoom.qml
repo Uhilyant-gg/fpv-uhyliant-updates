@@ -203,6 +203,14 @@ Item {
   var got = look.zoomSpot(px / W, py / H, width / W, height / H, boxes(), W / H, free)
   return Qt.point(got.x * W, got.y * H)
  }
+ // The station's own corner, moved flush against the window or panel that faces it (no slit under the map: 2.1.36 bench).
+ function flushed(px, py) {
+  var a = area
+  if (!a || a.width <= 0 || a.height <= 0 || !look || look.zoomFlush === undefined) return Qt.point(px, py)
+  var W = a.width, H = a.height
+  var got = look.zoomFlush(px / W, py / H, width / W, height / H, boxes(), W / H)
+  return Qt.point(got.x * W, got.y * H)
+ }
  // The pilot's corner if he chose one; else the least covered one. The window
  // moves only for a clearly better corner (no jumping between two nearly equal ones).
  function pick() {
@@ -234,6 +242,7 @@ Item {
  function refit() {
   if (drag.active || resizing) return
   var p = spot(wanted.x, wanted.y, true)
+  if (chosen !== "place") p = flushed(p.x, p.y)
   var r = Qt.rect(p.x, p.y, width, height)
   if (Math.abs(r.x - place.x) > 0.5 || Math.abs(r.y - place.y) > 0.5 || r.width !== place.width || r.height !== place.height) place = r
  }
@@ -361,7 +370,7 @@ Item {
   anchors.fill: parent
   prefix: "targetZoomEdge"
   locked: root.look === null || root.look.zoomLocked
-  active: over.hovered || resizer.pressed || drag.active
+  active: tools.running || resizer.pressed || drag.active
  }
  Rectangle {
   objectName: "targetZoomFactor"
@@ -412,14 +421,13 @@ Item {
   onTapped: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
  }
  // --- the lock and the resize (owner 2026-12-16) ----------------------------------------------------------------
- HoverHandler { id: over }
  ResizeHandles {
   id: resizer
   anchors.fill: parent
   visible: root.look !== null && !root.look.zoomLocked
   space: root.area
   prefix: "targetZoomResize"
-  marks: over.hovered || pressed
+  marks: tools.running || pressed
   property rect from
   onStarted: from = Qt.rect(root.x, root.y, root.width, root.height)
   onDragged: function(dx, dy, left, top, right, bottom) {
@@ -429,6 +437,11 @@ Item {
    var got = root.look && root.look.zoomResize !== undefined
     ? root.look.zoomResize(from.x / W, from.y / H, from.width / W, from.height / H, x / W, y / H, w / W, h / H, root.boxes(), W / H)
     : ({ x: x / W, y: y / H, w: Math.max(0.12, w / W), h: Math.max(0.12, h / H) })
+   // As the video windows: the shape it had stays (Shift = free), the dragged edge stays put.
+   if (!resizer.shift && root.look && root.look.zoomKeepShape !== undefined && from.height > 0) {
+    var kept = root.look.zoomKeepShape(got.x, got.y, got.w, got.h, from.width / from.height, resizer.side, root.boxes(), W / H)
+    got = kept
+   }
    root.x = got.x * W; root.y = got.y * H; root.width = got.w * W; root.height = got.h * H
   }
   onFinished: {
@@ -441,16 +454,32 @@ Item {
    root.settle()
   }
  }
- Button {
-  objectName: "targetZoomLock"
-  readonly property bool locked: root.look === null || root.look.zoomLocked
-  visible: root.look !== null && over.hovered
-  anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
-  width: 28; height: 24; padding: 0
-  background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-  contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 15; height: 15; kind: parent.parent.locked ? "lock" : "lock-open"; color: parent.parent.locked ? "#f4f7fb" : "#ffb84d" } }
-  onClicked: root.look.setZoomLocked(!locked)
-  HoverHint { text: parent.locked ? "Розмір замкнено. Натисніть, щоб змінювати його за краї й кути." : "Розмір можна змінювати за краї й кути. Натисніть, щоб замкнути." }
+ // The buttons show while the mouse is over the window and hide again after 6 s of a still mouse (as the other windows).
+ HoverHandler { id: toolsHover; onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
+ Timer { id: tools; interval: 6000 }
+ Row {
+  objectName: "targetZoomTools"
+  visible: root.look !== null && (tools.running || resizer.pressed)
+  anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
+  spacing: 3
+  component Tool: Button {
+   width: 28; height: 24; padding: 0
+   background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
+  }
+  Tool {
+   objectName: "targetZoomLock"
+   readonly property bool locked: root.look === null || root.look.zoomLocked
+   contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 15; height: 15; kind: parent.parent.locked ? "lock" : "lock-open"; color: parent.parent.locked ? "#f4f7fb" : "#ffb84d" } }
+   onClicked: root.look.setZoomLocked(!locked)
+   HoverHint { text: parent.locked ? "Розмір замкнено. Натисніть, щоб змінювати його за краї й кути." : "Розмір можна змінювати за краї й кути (Shift — вільна форма). Натисніть, щоб замкнути." }
+  }
+  Tool {
+   objectName: "targetZoomClose"
+   text: "✕"; font.pixelSize: 13
+   contentItem: Text { text: parent.text; color: "#f4f7fb"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   onClicked: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
+   HoverHint { text: "Закрити вікно: відпустити ціль." }
+  }
  }
  HoverHint {
   text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інше місце (прилипає до країв і вікон), права кнопка — відпустити ціль."

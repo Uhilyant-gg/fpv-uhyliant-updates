@@ -99,9 +99,11 @@ def single_shot(delay, callback):
         assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
         one(window, 'connection-static').clicked.emit()
         app.processEvents()
-        assert not window.findChild(QObject, 'cameraSettingsDialog').property('visible'), 'no form: the station binds by itself'
-        assert runtime.bindStatus['state'] == 'grey'
-        assert runtime.statuses['c1']['static']['label'] == 'сіра адреса'
+        # 2.1.36 bench: the card's icons only show the state; the network is chosen in the camera's ⚙.
+        assert window.findChild(QObject, 'cameraSettingsDialog').property('visible'), 'the icon opens the ⚙'
+        assert runtime.selected == {'c1': 'local'} and runtime.bindStatus.get('state') != 'grey', 'nothing is chosen or bound'
+        window.findChild(QObject, 'cameraSettingsDialog').close()
+        app.processEvents()
 
         cloud = one(window, 'connection-cloud')
         assert runtime.statuses['c1']['cloud']['label'].startswith('WireGuard'), 'every camera is on Uhiles: its tunnel'
@@ -117,7 +119,7 @@ def single_shot(delay, callback):
         app.processEvents(); window.grabWindow()
         assert x('cloud') < x('static')
         fly = one(window, 'cameraFly')
-        one(window, 'connection-local').clicked.emit()
+        runtime.select('c1', 'local')
         app.processEvents()
         assert runtime.selected == {'c1': 'local'}
         assert fly.property('enabled'), 'reachable local connection enables Fly'

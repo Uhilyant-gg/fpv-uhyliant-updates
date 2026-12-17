@@ -113,6 +113,9 @@ def _zoom(value) -> float | None:
     return round(min(ZOOM_MAX, max(ZOOM_MIN, v)), 2)
 
 
+FLUSH_REACH = 0.12  # a slit this narrow (fractions of the area) between the zoom window and a neighbour is closed
+
+
 def _boxes(others) -> list:
     """[x, y, w, h] lists from QML as window_layout boxes; anything else left out."""
     out = []
@@ -370,6 +373,40 @@ class TargetLook(QObject):
         the area's edges and to `others`, and never goes past one (window_layout.resize)."""
         aspect = aspect if aspect > 0 else 16 / 9
         out = layout.resize((x, y, w, h), (nx, ny, nw, nh), _boxes(others), aspect)
+        return dict(zip(("x", "y", "w", "h"), out))
+
+    @Slot(float, float, float, float, "QVariantList", float, result="QVariantMap")
+    def zoomFlush(self, x, y, w, h, others, aspect):
+        """The zoom window the station placed itself (a corner, not the pilot's drop) lies flush against a window or
+        panel that faces it: a slit up to FLUSH_REACH of the area between them is closed (2.1.36 bench: ≈50 px of
+        slit under the map). Only along the axis where they face each other, and only into a place that stays free."""
+        boxes = _boxes(others)
+        aspect = aspect if aspect > 0 else 16 / 9
+        rect = layout.snap((x, y, w, h), boxes, aspect)
+        rx, ry = rect[0], rect[1]
+        for ox, oy, ow, oh in boxes:
+            if min(rx + w, ox + ow) - max(rx, ox) > 1e-6:  # they face each other up and down
+                if 0 < ry - (oy + oh) <= FLUSH_REACH * aspect:
+                    ry = oy + oh
+                elif 0 < oy - (ry + h) <= FLUSH_REACH * aspect:
+                    ry = oy - h
+            if min(ry + h, oy + oh) - max(ry, oy) > 1e-6:  # side by side
+                if 0 < rx - (ox + ow) <= FLUSH_REACH:
+                    rx = ox + ow
+                elif 0 < ox - (rx + w) <= FLUSH_REACH:
+                    rx = ox - w
+        if layout.is_free((rx, ry, w, h), boxes, aspect):
+            return {"x": rx, "y": ry}
+        return {"x": rect[0], "y": rect[1]}
+
+    @Slot(float, float, float, float, float, str, "QVariantList", float, result="QVariantMap")
+    def zoomKeepShape(self, x, y, w, h, ratio, sides, others, aspect):
+        """A resized zoom window keeps the shape it had (`ratio`: width / height in pixels) unless Shift is held, as
+        the video windows keep their picture's (window_layout.keep_aspect). `sides`: the edges dragged."""
+        aspect = aspect if aspect > 0 else 16 / 9
+        if not ratio > 0:
+            return {"x": x, "y": y, "w": w, "h": h}
+        out = layout.keep_aspect((x, y, w, h), ratio, str(sides), _boxes(others), aspect)
         return dict(zip(("x", "y", "w", "h"), out))
 
     @Slot(bool)

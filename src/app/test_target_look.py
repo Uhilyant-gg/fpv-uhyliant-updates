@@ -132,3 +132,27 @@ def test_the_zoom_window_place_sticks_like_the_other_windows(tmp_path):
     look.setZoomPlace(0.75, 0.7)
     again = TargetLook(tmp_path / "look.json")
     assert (again.zoomCorner, again.zoomX, again.zoomY) == ("place", 0.75, 0.7)
+
+
+def test_the_zoom_window_closes_the_slit_to_a_facing_window(tmp_path):
+    """2.1.36 bench: ≈50 px of slit under the map; the station's own corner lies flush against its neighbour."""
+    look = TargetLook(tmp_path / "look.json")
+    map_box = [0.7, 0.0, 0.3, 0.3]
+    # at the right edge, 0.05 below the map: pulled up flush
+    got = look.zoomFlush(0.75, 0.35, 0.25, 0.3, [map_box], 2.0)
+    assert abs(got["y"] - 0.3) < 1e-9 and abs(got["x"] - 0.75) < 1e-9, got
+    # far from any window: untouched
+    assert look.zoomFlush(0.0, 0.6, 0.25, 0.3, [map_box], 2.0) == {"x": 0.0, "y": 0.6}
+    # beside a window with a slit: closed along the row
+    got = look.zoomFlush(0.38, 0.0, 0.25, 0.3, [map_box], 2.0)
+    assert abs(got["x"] - 0.45) < 1e-9, got
+    # never into a place that is taken
+    assert look.zoomFlush(0.75, 0.35, 0.25, 0.3, [map_box, [0.7, 0.3, 0.3, 0.05]], 2.0)["y"] >= 0.35 - 1e-9
+
+
+def test_a_resized_zoom_window_keeps_its_shape_unless_shift(tmp_path):
+    look = TargetLook(tmp_path / "look.json")
+    # dragged by the right edge wider: the height follows (pixel shape 16:9 on a 2:1 area: h = w * 2 / (16/9))
+    out = look.zoomKeepShape(0.0, 0.0, 0.4, 0.2, 16 / 9, "r", [], 2.0)
+    assert abs(out["h"] - out["w"] * 2 / (16 / 9)) < 1e-6 and out["w"] >= 0.12, out
+    assert look.zoomKeepShape(0.1, 0.1, 0.3, 0.3, 0.0, "r", [], 2.0) == {"x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3}
