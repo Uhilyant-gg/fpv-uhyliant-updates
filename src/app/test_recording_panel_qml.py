@@ -46,12 +46,10 @@ def child(name):
     assert item is not None, name
     return item
 
-# Owner 2026-12-16: the state on top; the format and the folder folded under «Додатково».
+# Owner 2026-12-16: the state on top; the format and the folder in the always visible block «Файл».
 assert child("recordingVerdictTitle").property("text").startswith("Запис вимкнено")
 assert "«● REC»" in child("recordingVerdictText").property("text")
-assert not child("recordingMore").property("open")
-child("recordingMore").setProperty("open", True)
-app.processEvents()
+assert child("recordingFolderRow").property("visible")
 # Every setting of the page is still there, each value a segment or a box.
 for key, allowed in __import__("dvr_runtime").OPTIONS.items():
     if key in ("osd", "overlays", "sound"):
