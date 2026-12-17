@@ -407,6 +407,11 @@ def main():
     qt_message = qt_message_logger(DATA / 'qt-startup.log')
     harness.mark('qgui-application-begin')
     app = make_application()
+    # Python frees reference cycles only here, on the screen's thread: a Qt object freed in a worker leaves its timers
+    # behind and the next event loop crashes (CI e2e segfaults, 2026-12-17).
+    import main_thread_gc
+
+    main_thread_gc.install(app)
     # One station per Windows user (owner's PC, 2026-12-07: two ran at once and both logged into the camera while one
     # flashed it): a second start brings the running window to the front and quits.
     from single_instance import SingleInstance

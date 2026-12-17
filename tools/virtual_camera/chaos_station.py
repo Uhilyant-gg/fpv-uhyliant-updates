@@ -294,6 +294,9 @@ def main(argv=None) -> int:
     from PySide6.QtCore import QCoreApplication
 
     app = QCoreApplication.instance() or QCoreApplication([])
+    import main_thread_gc
+
+    collector = main_thread_gc.install(app)  # noqa: F841 - as the station: cycles freed on this thread only
     keep = make_station(args)  # noqa: F841 - the station's objects live as long as the loop
     return app.exec()
 

@@ -177,8 +177,13 @@ class Run:
         self.admin = Admin(host)
         self.failed: list[str] = []
         self.passed = 0
+        self.gc = (
+            None  # main_thread_gc: this harness mostly sleeps instead of running Qt's loop, so check() collects too
+        )
 
     def check(self, name, ok, detail=""):
+        if self.gc is not None:
+            self.gc.tick()
         if ok:
             self.passed += 1
             self.log(f"  ✓ {name}")
@@ -269,10 +274,13 @@ def run(host, log=print) -> bool:
     from PySide6.QtCore import QCoreApplication
 
     QCoreApplication.instance() or QCoreApplication([])
-
+    import main_thread_gc
     import route_discovery
 
     t = Run(host, log)
+    # As the station (main.py): cycles freed only on this thread. The second and third CameraAgent of 10d0 freed by a
+    # worker's collection left their timers behind: a segfault in the next processEvents (CI, 2026-12-17).
+    t.gc = main_thread_gc.install(QCoreApplication.instance())
 
     log(
         "0. Камера в заводському стані (офіційна прошивка OpenIPC 2026-12: без заводського пароля) — з неї станція ставить Uhiles"
