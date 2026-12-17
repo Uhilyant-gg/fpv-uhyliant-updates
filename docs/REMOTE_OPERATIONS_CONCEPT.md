@@ -365,6 +365,15 @@ The toggle is remembered between launches and is off by default.
   of 120 degrees; roll, pitch and the real lens are ignored. This is a coarse direction hint, not a
   geometric projection of the ground, and the ring is clamped to the frame. Unknown heading keeps it
   centred; the ring grows with uncertainty and disappears when the estimate is unavailable.
+- Without GPS (owner decision 2026-12-17, option А): when there is no fresh ground velocity vector the
+  horizontal velocity is estimated from the attitude, in any direction (roll and pitch together), by a
+  steady-flight drag balance v = K·sqrt(tan tilt), K = 25 m/s, tilt counted up to 60°, below 3° = hover,
+  tilt low-passed over 1 s. Confidence `rough`, card «грубий прогноз (без GPS)», speed error ±50 % + 3 m/s,
+  so the area is about 1.5–2× wider than with GPS. With a compass (`magPresent`) the attitude yaw places
+  the area on north/east; without one the yaw is only the gyro, so the area is given relative to the nose
+  («праворуч 39° від носа», «Ніс» up on the card) and the video ring still points the right way. Height
+  and vertical speed as in the GPS path (barometer); missing attitude → «немає ні GPS-швидкості, ні
+  нахилу дрона». GPS velocity always wins when it is present.
 - All constants live in `landing_area.py`, are documented and are covered by tests.
 - Known limitations: no terrain/AGL source, no measured wind, no airframe drag/attitude model, no
   wind gusts. The area is an estimate for awareness, not a flight-planning or drop tool; it is not a
