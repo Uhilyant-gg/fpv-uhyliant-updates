@@ -9,11 +9,15 @@ switch up stays until a right click releases it or the switch moves.
 
 What a capture does is the pilot's choice (target_look.mode, «Що робить захват»):
 
-- «Стежити за ціллю» (``track``, default): the camera's own tracker finds the clicked ground on the frame the pilot saw
-  (lock, age) and follows it on its full-sensor frames; the frame on the video follows it. The station's tracker
-  (zone_tracker) runs beside it and leads when the camera cannot (plain ground, the USB picture took its port, no
-  answers for CAM_STALE_S). While the capture is on, the camera is «armed» every ARM_S: it keeps its newest frames for a click to come. Lost inside the frame = «шукаю…» for as long as it takes; out of the frame
-  OUT_S = released; a click on plain ground captures nothing (LOST_GRACE_S).
+- «Стежити за ціллю» (``track``, default): the STATION follows the target (zone_tracker) on every decoded frame of the
+  big view, and the frame on the video and the zoom window take its place in the very frame on the screen (owner
+  2026-12-17, «Б»: the camera's place came ≤5×/s, ahead of the picture by the video's delay, the zoom window jerked; its
+  tracker kept the camera's processor busy, ~50 % of it while armed at 84–87 °C). The camera is then neither armed nor
+  asked to track. Only where the station gets no frames of the big view (``can_track``: no numpy, its decoder stopped)
+  the camera's own tracker is the fallback: armed every ARM_S, locked at the capture (the frame the pilot saw: lock,
+  age), leading while it answers; frames back = the station takes over and the camera lets go. Lost inside the frame =
+  «шукаю…» for as long as it takes; out of the frame OUT_S = released; a click on plain ground captures nothing
+  (LOST_GRACE_S).
 - «Точка на екрані» (``point``): the frame stays where the pilot clicked (the switch: the screen's centre); nothing is
   tracked, neither here nor on the camera (no lock, no arm); the camera is told nothing.
 
@@ -172,7 +176,9 @@ class CameraZone(QObject):
         """A short line for the «Захват цілі» ⚙: who leads the target (no ROI: the frame only marks it)."""
         parts = []
         trk = self._s("trk") or {}
-        if self._cam_live():
+        if self._station_leads() and self._has_target and self._kind == "track":
+            parts.append("ціль веде станція")
+        elif self._cam_live():
             cpu = trk.get("cpu") if isinstance(trk, dict) else None
             text = "ціль веде камера"
             if isinstance(cpu, (int, float)) and cpu > 0:
@@ -297,10 +303,13 @@ class CameraZone(QObject):
         return int(LEAD_S * 1000 + half)
 
     def _lock_on_camera(self, x, y):
-        """The camera captures the ground at (x, y) on the frame the pilot saw and follows it itself."""
+        """The camera captures the ground at (x, y) on the frame the pilot saw and follows it itself — only where the
+        station cannot follow it (no frames of the big view reach its tracker)."""
         self._cam = False
         self._cam_held = False
         self._cam_state = 0
+        if self._station_leads():
+            return
         host = self._tracker_host()
         if host is None:
             return
@@ -322,6 +331,14 @@ class CameraZone(QObject):
         self._sent_at = self._clock()
         self._run(camera, lambda: self._agent.encoder_json(host, PATH + "?off=1"), True)
 
+    def _station_leads(self) -> bool:
+        """The station follows the target itself (frames of the big view reach its tracker): the camera is not asked."""
+        check = getattr(self._tracker, "can_track", None)
+        try:
+            return bool(check()) if check is not None else False
+        except Exception:  # noqa: BLE001 - a doubt: the old way (the camera's tracker beside the station's)
+            return False
+
     def _cam_live(self) -> bool:
         """The camera's tracker leads now: it holds the target and keeps answering."""
         return self._cam and self._cam_held and self._clock() - self._cam_at < CAM_STALE_S
@@ -334,8 +351,15 @@ class CameraZone(QObject):
             self._arm()
 
     def _arm(self):
-        """Every ARM_S: the camera's tracker armed while a followed capture may come; a camera gone silent gives the
-        lead back."""
+        """Every ARM_S: the camera's tracker armed while a followed capture may come — only where the station cannot
+        follow a target itself; a camera gone silent gives the lead back; the station's frames back = it takes over
+        (the camera lets go), gone while a target is held = the camera's tracker takes it where it is."""
+        if self._station_leads():
+            if self._cam:
+                self._station_takes_over()
+            return
+        if self._has_target and self._kind == "track" and not self._cam and self._target is not None:
+            self._lock_on_camera(*self._target)  # the station lost its frames: the camera's tracker, if it has one
         if self._cam and self._cam_held and not self._cam_live():
             self._camera_gone()
         elif self._cam and not self._cam_held and self._clock() - self._cam_at >= CAM_WAIT_S:
@@ -345,6 +369,17 @@ class CameraZone(QObject):
         host = self._tracker_host()
         if host is not None:
             self._agent.zone_target(host, 0, 0, flags=ZONE_ARM)  # no place: «arm=1» alone
+
+    def _station_takes_over(self):
+        """The station's frames came back while the camera's tracker led: the station follows the target from where
+        the camera held it, the camera lets go (its processor freed)."""
+        self._cam = self._cam_held = False
+        self._cam_state = 0
+        tr = self._tracker
+        if tr is not None and self._has_target and self._target is not None:
+            tr.aim(*self._target)
+        self._release_on_camera()
+        self.changed.emit()
 
     def _camera_gone(self):
         """The camera's tracker stopped answering (the link) or went blind: the station's own tracker leads again."""

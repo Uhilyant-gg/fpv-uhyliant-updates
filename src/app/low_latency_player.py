@@ -688,6 +688,7 @@ class LowLatencyPlayer(QObject):
             return
         if item[0] != self._generation:
             return
+        self._tell_tracker(item[1])
         try:
             sink.setVideoFrame(item[1])
         except RuntimeError:  # the video output was deleted meanwhile (the window closed)
@@ -695,6 +696,16 @@ class LowLatencyPlayer(QObject):
             return
         if not self._playing:
             self._present((item[0], None))  # the screen thread notes that the picture plays
+
+    def _tell_tracker(self, qt_frame):
+        """The capture's target follows the frame now going on the screen (zone_tracker.displayed): its place in that
+        very frame, so the zoom window's cut and the frame on the video never belong to another frame."""
+        if qt_frame is None or not self._get_tracked():
+            return
+        try:
+            zone_tracker.displayed(int(qt_frame.startTime()))
+        except Exception:  # noqa: BLE001 - only the zoom window's timing: the picture goes on
+            pass
 
     def _stop_presenter(self):
         presenter, self._presenter = self._presenter, None
@@ -709,6 +720,7 @@ class LowLatencyPlayer(QObject):
             return
         sink = self.sink()
         if sink is not None and pending[1] is not None:
+            self._tell_tracker(pending[1])
             sink.setVideoFrame(pending[1])
         self._set_playing(True)
 

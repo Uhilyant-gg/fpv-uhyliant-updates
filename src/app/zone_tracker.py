@@ -65,6 +65,7 @@ BAND = 8.0  # σ (working px) of the light taken out of the picture before match
 SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its place follows that frame
 RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where the zone stands
 KEEP = 32  # places of the newest frames kept for the zone window's frame
+FRAMES_STALE_S = 1.0  # no frame of the big view this long: the station cannot follow a target itself (the camera may)
 # How big the clicked target is (owner 2026-12-10: the zone zooms so the target takes about a third of the window):
 # the scale at which the ground around the click stands out most from its surroundings (a scale-normalised
 # difference of Gaussians at the click, the classic blob size). Working px; diameter ≈ 2√2·σ.
@@ -85,6 +86,7 @@ CTX_OK = 0.5  # the surroundings found at least this sure: the target is where t
 CTX_EQUAL = 0.04  # places of the surroundings scoring at most this much below the best count as equally good
 FINE_RADIUS = 8  # the patch is looked for this close to where its surroundings put it (parallax, a moving target)
 CARRIED_MAX = 45  # frames in a row the patch did not match while its surroundings carried the zone: then lost
+RETAKE_AFTER = 10  # frames in a row carried by sure surroundings (no jolt is that long): the target's look changed
 REL_KEEP = 0.8  # the target's own motion against its surroundings (a moving car) fades by this a frame unseen
 DISTINCT = 0.1  # a lost target is taken back only where it matches this much better than anywhere else
 ANCHOR_OK = 0.6  # the look at the click must still match this well where the patch learns its new look
@@ -325,6 +327,8 @@ class ZoneTracker:
         self._rel = (0.0, 0.0)  # how the target moves against its surroundings a frame (0 for the ground)
         self._prev = None  # the last frame: its surroundings of the target are found in the next one
         self._carried = 0  # frames in a row the surroundings carried the zone (the patch did not match)
+        self._carried_sure = 0  # … and the surroundings were sure every way (not along an edge) each time
+        self.retakes = 0  # times the patch took the target's look anew
         # the zone's place is tied to the picture: the patch matched, or the surroundings carried it from a frame where it
         # was tied. A frame where neither held breaks the tie: surroundings found after it are of some other place.
         self._tied = False
@@ -533,11 +537,20 @@ class ZoneTracker:
         finally:
             self._prev = texture
 
-    def _carry(self, x, y, w, h):
+    def _carry(self, x, y, w, h, frame=None):
         """The patch did not match close to where its surroundings put it (a smeared frame, a flash of the lamp): the
-        zone goes on with its surroundings, the patch learns nothing; for long = lost."""
+        zone goes on with its surroundings, the patch learns nothing; for long = lost — unless the surroundings were
+        sure all along: then the target itself changed its look (the drone rolled or came closer, the replay bench
+        2026-12-17: lost after CARRIED_MAX frames though the zone stood on it) and the patch takes its look there."""
         self._carried += 1
         self._rel = (self._rel[0] * REL_KEEP, self._rel[1] * REL_KEEP)
+        self._carried_sure = self._carried_sure + 1 if not self._ctx_slides else 0
+        if frame is not None and self._carried_sure >= RETAKE_AFTER:
+            self._retake(frame, x, y)
+            self._found = self._pos = (x, y)
+            self._steady.pos = np.array([x, y], dtype=np.float64)
+            self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
+            return self._shown
         if self._carried > CARRIED_MAX:
             self.lost = True
             self._since_search = 0
@@ -546,6 +559,16 @@ class ZoneTracker:
         self._steady.pos = np.array([x, y], dtype=np.float64)
         self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
         return self._shown
+
+    def _retake(self, frame, x, y):
+        """The patch's look (now and «at the click») taken anew at (x, y) of this frame."""
+        patch = _patch_sub(frame, x, y)
+        if float(patch.std()) < FLAT_TEXTURE:
+            return
+        self._templ = patch - patch.mean()
+        self._first = self._templ.copy()
+        self._carried = self._carried_sure = 0
+        self.retakes += 1
 
     def _update(self, raw, frame):
         if self._aim is not None:
@@ -641,7 +664,7 @@ class ZoneTracker:
         if score < WEAK:
             if moved is not None:
                 self._vel = (guess_x - px, guess_y - py)
-                return self._carry(guess_x, guess_y, w, h)
+                return self._carry(guess_x, guess_y, w, h, frame)
             self._weak += 1
             self._tied = False
             if self._weak >= LOST_AFTER:
@@ -649,7 +672,7 @@ class ZoneTracker:
                 self._since_search = 0
             return self._shown
         self._weak = 0
-        self._carried = 0
+        self._carried = self._carried_sure = 0
         self._tied = True
         carried = (
             None
@@ -685,6 +708,73 @@ class ZoneTracker:
         return self._shown
 
 
+class Places:
+    """The target's place in each frame looked at, by the frame's time (s), for the frame on the screen (owner
+    2026-12-17: «картинка в області зуму ривчата»: the zoom window took the newest place found, of a frame not yet on
+    the screen, so its picture jumped by the drone's shake of one frame).
+
+    `at(t)`: the place found in that very frame; a frame the tracker skipped: between the places of its neighbours;
+    a frame not looked at yet (the tracker still at it): where the places before it go, at most AHEAD_S on, never
+    further (a turn the tracker has not seen is not guessed)."""
+
+    AHEAD_S = 0.05
+    TOLERANCE_S = 0.0005
+
+    def __init__(self, keep: int = KEEP):
+        self._keep = keep
+        self._items: list[tuple[float, tuple[float, float], bool]] = []  # by time
+
+    def clear(self):
+        self._items.clear()
+
+    def has(self, t: float) -> bool:
+        return any(abs(t - when) <= self.TOLERANCE_S for when, _, _ in self._items)
+
+    def add(self, t: float, pos, lost: bool = False):
+        if pos is None:
+            return
+        item = (float(t), (float(pos[0]), float(pos[1])), bool(lost))
+        items = self._items
+        i = len(items)
+        while i > 0 and items[i - 1][0] > item[0]:
+            i -= 1
+        if i > 0 and abs(items[i - 1][0] - item[0]) <= self.TOLERANCE_S:
+            items[i - 1] = item
+        else:
+            items.insert(i, item)
+        del items[: max(0, len(items) - self._keep)]
+
+    def newest(self):
+        return self._items[-1] if self._items else None
+
+    def at(self, t: float):
+        """(place (fractions), lost) for the frame of time t, or None before any place."""
+        items = self._items
+        if not items:
+            return None
+        for when, pos, lost in reversed(items):
+            if abs(when - t) <= self.TOLERANCE_S:
+                return pos, lost
+        if t < items[0][0]:
+            return items[0][1], items[0][2]
+        after = next((k for k, it in enumerate(items) if it[0] > t), None)
+        if after is not None:  # skipped by the tracker: between its neighbours
+            (t0, p0, l0), (t1, p1, _) = items[after - 1], items[after]
+            if l0:
+                return p0, l0
+            k = (t - t0) / max(t1 - t0, 1e-9)
+            return (p0[0] + (p1[0] - p0[0]) * k, p0[1] + (p1[1] - p0[1]) * k), l0
+        t1, p1, l1 = items[-1]
+        if l1 or len(items) < 2:
+            return p1, l1
+        t0, p0, l0 = items[-2]
+        if l0 or t1 - t0 <= 0 or t1 - t0 > 0.1:
+            return p1, l1
+        ahead = min(t - t1, self.AHEAD_S)
+        k = ahead / (t1 - t0)
+        return (p1[0] + (p1[0] - p0[0]) * k, p1[1] + (p1[1] - p0[1]) * k), l1
+
+
 def gray_of(frame):
     """A decoded PyAV frame as a small gray picture (float32, WORK_WIDTH wide), scaled by FFmpeg."""
     if not frame.width or not frame.height:
@@ -703,6 +793,7 @@ class ZoneTrackerRuntime(QObject):
     changed = Signal()
     shownChanged = Signal()
     _moved = Signal()
+    _displayed = Signal("qint64")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -727,11 +818,15 @@ class ZoneTrackerRuntime(QObject):
         self._generation = 0
         self._errors = set()  # kinds of error already written to the crash reports (each once)
         self._failed = 0  # frames in a row the tracker could not take
+        self._book = Places()  # the places by the frames' times: the frame on the screen's own, or foreseen
+        self._seen_at = -1e9  # the tracked player's last frame (whether the station can follow a target itself)
         self._moved.connect(self._publish)
+        self._displayed.connect(self.showFrame)
 
     # --- from the decoder thread -----------------------------------------------------------------------
     def offer(self, frame):
         """A decoded frame of the main video (any thread): taken only while the zone is open."""
+        self._seen_at = time.monotonic()
         if not self._active or not AVAILABLE:
             return
         try:
@@ -745,8 +840,14 @@ class ZoneTrackerRuntime(QObject):
             self._frame = (gray, when)
         self._wake.set()
 
+    def can_track(self) -> bool:
+        """The station can follow a target itself: numpy is here and the big view's frames reach it (owner 2026-12-17,
+        «Б»: the station leads, the camera's own tracker only where it cannot)."""
+        return AVAILABLE and time.monotonic() - self._seen_at < FRAMES_STALE_S
+
     def offer_gray(self, gray, when=None):
         """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime)."""
+        self._seen_at = time.monotonic()
         if self._active and AVAILABLE:
             with self._lock:
                 self._frame = (gray.astype(np.float32), when)
@@ -789,6 +890,7 @@ class ZoneTrackerRuntime(QObject):
                     self._places.move_to_end(when)
                     while len(self._places) > KEEP:
                         self._places.popitem(last=False)
+                    self._book.add(when / 1e6, pos, self._tracker.lost)
             self._moved.emit()
 
     def _take(self, frame):
@@ -835,24 +937,37 @@ class ZoneTrackerRuntime(QObject):
             self.changed.emit()
 
     def _show_place(self, when) -> bool:
-        """The zone takes the place found in the frame `when` (or the newest one found before it): False when none
-        is found yet (it waits for it)."""
+        """The zone takes the place found in the frame `when`; a frame the tracker skipped: between its neighbours'.
+        False when the tracker has not got to it yet: meanwhile the place goes on as the places before it moved
+        (Places.at, owner 2026-12-17 «картинка в області зуму ривчата»: the window never waits, never lags the main
+        video) and the frame's own place is taken when found, if it is still on the screen."""
         with self._lock:
             state = self._places.get(when)
-            if state is None:
-                earlier = [t for t in self._places if t <= when]
-                newer = any(t > when for t in self._places)
-                # a frame never looked at (the tracker took a newer one): the nearest place before it
-                state = self._places[max(earlier)] if earlier and newer else None
+            exact = state is not None
+            if state is None and self._places:
+                newest = next(reversed(self._places.values()))
+                got = self._book.at(when / 1e6)
+                if got is not None and not newest["lost"]:
+                    state = {**newest, "x": got[0][0], "y": got[0][1]}
+                    exact = any(t > when for t in self._places)  # skipped: the tracker took a newer one
+                else:
+                    state = dict(newest)
         if state is None:
             return False
-        self._showing = None
+        if exact:
+            self._showing = None
         self._tell(dict(state))
-        return True
+        return exact
+
+    def displayed(self, when):
+        """The tracked player puts the frame of this startTime (µs) on the screen (any thread, just before the frame
+        goes into the video output): the zoom window and the frame on the video take that frame's place."""
+        if self._active and when is not None:
+            self._displayed.emit(int(when))
 
     @Slot("qint64")
     def showFrame(self, when):
-        """The zone window shows the main video's frame with this startTime (µs): its place now, or when found."""
+        """The main video's frame with this startTime (µs) is on the screen: its place now, or when found."""
         when = int(when)
         if when < 0:  # a frame without its time: the newest place, as before
             return
@@ -867,6 +982,7 @@ class ZoneTrackerRuntime(QObject):
             self._generation += 1
             self._frame = None
             self._places.clear()  # places of the old aim never come back
+            self._book.clear()
             self._state = {
                 "x": float(fx),
                 "y": float(fy),
@@ -898,6 +1014,7 @@ class ZoneTrackerRuntime(QObject):
                 self._reset = True  # done by the tracker's own thread, never under it
                 self._generation += 1
                 self._places.clear()
+                self._book.clear()
                 self._state = {**self._state, "following": False, "lost": False, "outside": False}
             self._wake.set()
             self._published = dict(self._state)
@@ -973,3 +1090,10 @@ def offer(frame):
     runtime = _runtime
     if runtime is not None:
         runtime.offer(frame)
+
+
+def displayed(when):
+    """The tracked player puts the frame of this startTime (µs) on the screen (its pacing or GUI thread)."""
+    runtime = _runtime
+    if runtime is not None:
+        runtime.displayed(when)

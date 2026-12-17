@@ -231,22 +231,43 @@ Item {
   anchors.fill: parent
   color: "black"
  }
+ // Sharp (owner 2026-12-17 «картинка в області зуму не чітка»): the cut is copied at the video's OWN pixels (never
+ // stretched to the window first: that was a bilinear ×3 blur) and enlarged on the graphics card by the main video's
+ // shader: Catmull-Rom (bicubic) + contrast-adaptive sharpening at the stream's pixels, «Антитуман» as on the main video.
+ // The video's own pixels per item pixel (a VideoOutput: its frame's size; the setup photo: its picture's).
+ readonly property size sourcePixels: {
+  var v = video
+  if (!v) return Qt.size(0, 0)
+  if (v.sourceRect !== undefined && v.sourceRect.width > 0) return Qt.size(v.sourceRect.width, v.sourceRect.height)
+  if (v.sourceSize !== undefined && v.sourceSize.width > 0) return Qt.size(v.sourceSize.width, v.sourceSize.height)
+  return Qt.size(frame.width, frame.height)
+ }
+ readonly property real nativeScale: frame.width > 0 && sourcePixels.width > 0 ? sourcePixels.width / frame.width : 1
+ // the copy's size: the cut in the video's own pixels, never more than the window's (a bigger cut is shrunk)
+ readonly property size copySize: Qt.size(
+  Math.max(1, Math.round(Math.min(crop.width * nativeScale, width * Screen.devicePixelRatio))),
+  Math.max(1, Math.round(Math.min(crop.height * nativeScale, height * Screen.devicePixelRatio))))
  ShaderEffectSource {
   id: picture
   objectName: "targetZoomPicture"
   anchors.fill: parent
+  visible: false  // drawn by the shader below
   sourceItem: root.visible ? root.video : null
   sourceRect: root.crop
   live: true
   hideSource: false
   smooth: true
-  textureSize: Qt.size(Math.round(root.width * Screen.devicePixelRatio), Math.round(root.height * Screen.devicePixelRatio))
-  // A copy of an item leaves out the item's own effect: «Антитуман» and «Чіткість відео» are put on again.
-  layer.enabled: root.pictureSettings !== null && (root.pictureSettings.antifog === true
-                 || (typeof station !== "undefined" && station !== null && station.videoSharpen === true))
-  layer.effect: PictureEffect {
-   settings: root.pictureSettings
-  }
+  textureSize: root.copySize
+ }
+ PictureEffect {
+  objectName: "targetZoomSharp"
+  anchors.fill: parent
+  property var source: picture
+  settings: root.pictureSettings
+  sourceSize: root.copySize
+  // always the bicubic enlarging (cas above 0); sharpened as the main video («Чіткість відео», weaker in the dark)
+  cas: Math.max(0.001, (typeof station !== "undefined" && station && station.videoSharpen === true)
+                       ? ((typeof cameraGain !== "undefined" && cameraGain) ? cameraGain.sharpen : 1) : 0)
  }
  // The target in the window (off the middle only at the picture's edge).
  // Where the target is in the window (off the middle only at the picture's edge). No frame drawn here (owner

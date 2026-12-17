@@ -379,6 +379,28 @@ def test_the_big_view_feeds_the_station_tracker(app):
     assert other.tracked is True and other.primary is False
 
 
+def test_the_frame_going_on_the_screen_tells_the_tracker_which_it_is(app, monkeypatch):
+    """Owner 2026-12-17 «картинка в області зуму ривчата»: the zoom window takes the target's place of the very frame
+    going on the screen (zone_tracker.displayed), told just before the frame goes into the video output; a player
+    that is not the big view tells nothing."""
+    from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
+    from PySide6.QtCore import QSize
+
+    told, put = [], []
+    monkeypatch.setattr(llp.zone_tracker, "displayed", lambda when: told.append(when))
+    sink = type("S", (), {"setVideoFrame": lambda self, f: put.append(told[:])})()
+    player = llp.LowLatencyPlayer()
+    player.primary = True
+    player._direct_sink = sink
+    frame = QVideoFrame(QVideoFrameFormat(QSize(16, 16), QVideoFrameFormat.PixelFormat.Format_BGRA8888))
+    frame.setStartTime(123_456)
+    player._present_paced((player._generation, frame))
+    assert told == [123_456] and put == [[123_456]], "told before the frame goes on the screen"
+    player.tracked = False
+    player._present_paced((player._generation, frame))
+    assert told == [123_456], "not the big view: nothing told"
+
+
 def test_a_flushed_stream_is_paced_by_the_camera_s_real_frame_times_and_kept_in_step(monkeypatch):
     """FFmpeg calls each frame by the delimiter before it (frame_flush); the pacing and the two streams' sync get the
     camera's own time of the frame back."""

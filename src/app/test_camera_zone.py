@@ -102,6 +102,12 @@ class Tracker(QObject):
         self.searchable = True
         self.aimed = []
         self.shown = None
+        # whether the big view's frames reach it (zone_tracker.can_track): False = the camera's tracker is the
+        # fallback (the tests above); True = the station leads alone (owner 2026-12-17, «Б»)
+        self.frames = False
+
+    def can_track(self):
+        return self.frames
 
     def move(self, x, y):
         self.x, self.y = x, y
@@ -464,3 +470,48 @@ def test_a_second_camera_on_the_big_screen_is_tracked_by_the_station(qapp):
     assert zone.setOnSecond(False) is True and not zone.hasTarget
     zone.click(0.5, 0.5)
     assert len(locks(agent)) == before + 1, "back on the main camera: its tracker again"
+
+
+# --- the station leads (owner 2026-12-17, «Б»): the camera is neither armed nor asked while the station has frames ---------------
+def test_the_station_follows_the_target_and_the_camera_is_neither_armed_nor_asked(qapp):
+    """«захват погано тримає ціль»: the camera's place came ≤5×/s, ahead of the picture; its tracker kept ~50 % of its
+    processor busy while armed. With the big view's frames reaching the station, the station alone follows."""
+    tracker = Tracker()
+    tracker.frames = True
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone._arm()
+    assert arms(agent) == [], "not armed: the camera's processor is free"
+    zone.aim(0.4, 0.6)
+    assert locks(agent) == [] and not zone._cam, "the camera is not asked to track"
+    tracker.move(0.45, 0.62)
+    assert middle(tracker) == (0.45, 0.62), "the frame follows the station's tracker"
+    assert zone.info == "ціль веде станція"
+    clock.t += 5
+    zone._arm()
+    assert arms(agent) == [] and locks(agent) == []
+    zone.clearTarget()
+    assert not zone.hasTarget
+
+
+def test_the_camera_takes_the_target_when_the_station_loses_its_frames_and_gives_it_back(qapp):
+    """Universality: a station whose decoder stopped (no frames of the big view) falls back to the camera's own
+    tracker where it is; the frames back, the station takes over from the camera's place and the camera lets go."""
+    tracker = Tracker()
+    tracker.frames = True
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.6)
+    tracker.move(0.5, 0.5)
+    tracker.frames = False  # the station's frames stopped
+    zone._arm()
+    assert locks(agent)[-1][:2] == (5000, 5000), "the camera's tracker takes it where the station last held it"
+    clock.t += 0.05
+    agent.cameraTarget.emit(camera_line(1, 0.55, 0.5))
+    assert zone._cam_live() and middle(tracker) == (0.55, 0.5)
+    tracker.frames = True  # back
+    zone._arm()
+    assert not zone._cam and tracker.aimed[-1] == (0.55, 0.5), "the station takes over from the camera's place"
+    assert agent.sent[-1] == ("off",), "the camera lets go"
+    tracker.move(0.56, 0.5)
+    assert middle(tracker) == (0.56, 0.5)

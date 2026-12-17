@@ -167,6 +167,11 @@ try:
     assert abs(mx - 500) < 1 and abs(my - 400) < 1, (mx, my)
     c = box.property('crop')
     assert abs(c.width() - box.property('width') / 3) < 1, ('×3 by default', c.width(), box.property('width'))
+    # sharp (owner 2026-12-17 «не чітка»): the cut is copied at the picture's own pixels (1920 px shown 1280 wide:
+    # ×1.5), never stretched to the window first, and enlarged by the shader (bicubic + sharpening)
+    copy = box.property('copySize')
+    assert abs(copy.width() - c.width() * 1.5) <= 1 and abs(copy.height() - c.height() * 1.5) <= 1, (copy, c)
+    assert box.findChild(QQuickItem, 'targetZoomSharp') is not None
     # top left first (opposite «Камера 2 · USB», which opens top right)
     assert box.property('corner') == 'tl', box.property('corner')
     assert box.property('x') < 100 and box.property('y') < 100
