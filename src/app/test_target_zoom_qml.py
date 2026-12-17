@@ -160,7 +160,7 @@ try:
     zone.lostNow = True
     zone.changed.emit()
     settle()
-    assert word.property('text') == 'шукаю…', 'lost: the same word as on the main video'
+    assert word.property('text') == '' and not word.property('visible'), 'lost inside the frame: no word'
     zone.lostNow = False
     zone.changed.emit()
     mx, my = crop_middle()
