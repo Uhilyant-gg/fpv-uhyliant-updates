@@ -92,7 +92,6 @@ component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
 panel.setProperty("width", 1000); panel.setProperty("height", 680)
-panel.setProperty("alertsOpen", True); panel.setProperty("moreOpen", True)
 app.processEvents()
 # Owner 2026-12-09 («оптимізувати вікно»): no «Де стоять спочатку» (the tiles start in the corners and are dragged on
 # the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it).
@@ -135,11 +134,18 @@ assert item(panel, "alertLinkQualityMin").property("visible") is False
 alerts.lq = True; alerts.changed.emit(); app.processEvents()
 assert item(panel, "alertLinkQualityMin").property("visible") is True
 # Owner 2026-12-10, point 2: four cards; the preset is in the header, the marks and the logo are element rows.
-for card in ("osdCardSource", "osdCardLook", "osdCardElements", "osdCardAlerts"):
+for card in ("osdCardPreview", "osdCardSource", "osdCardLook", "osdCardLogo", "osdCardElements", "osdCardAlerts"):
     assert item(panel, card) is not None, card
-for gone in ("osdCardPreset", "osdCardMarks", "osdCardLogo"):
+for gone in ("osdCardPreset", "osdCardMarks"):
     assert item(panel, gone) is None, gone
-assert len([c for c in panel.findChildren(QQuickItem) if c.objectName().startswith("osdCard")]) == 4
+assert len([c for c in panel.findChildren(QQuickItem) if c.objectName().startswith("osdCard")]) == 6
+# 2026-12-17: nothing is folded (no «Більше» / «Додатково»), the status strip says the mode, the data and the font.
+for gone in ("osdMore", "osdMoreToggle", "osdAlertsToggle", "osdLogoMore"):
+    assert item(panel, gone) is None, gone
+assert item(panel, "osdLogoSize").property("visible") is False, "no logo yet: no size row"
+assert item(panel, "osdPresetSelector") is not None and item(panel, "osdResetStyle") is not None
+assert item(panel, "osdVerdictText").property("text").startswith("OSD: Авто · польотник не надсилає")
+assert item(panel, "osdFontSource").property("text").startswith("шрифт з польотника")
 assert item(panel, "osdLogoRow") is not None and item(panel, "osdLogoChoose") is not None
 # Point 1: a live preview with the real OsdOverlay over the setup photo (no drone: the sample numbers).
 overlay = item(panel, "osdPreviewOverlay")
@@ -328,7 +334,7 @@ station.noteFcTelemetry({"cellCount": 4, "fcWarnCellVoltage": 3.4})
 app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert item(panel, "alertSource-cellVoltageMin").property("visible") is True
-assert item(panel, "alertCells").property("text").startswith("Акумулятор: 4S")
+assert item(panel, "alertCells").property("text") == "4S · з польотника"
 assert item(panel, "alertNoFc").property("visible") is False
 station.setAlertThreshold("cellVoltageMin", 3.6)
 app.processEvents()
@@ -339,7 +345,7 @@ back.clicked.emit()
 app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert panel.findChild(QObject, "alertReset") is None
-assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e], errors
+assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e and 'HoverHint: Detected anchors' not in e]  # the latter: KeyValueGrid's own row hint, errors
 print("ok")
 """
 

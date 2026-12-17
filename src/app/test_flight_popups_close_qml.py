@@ -260,7 +260,14 @@ def test_every_window_has_its_close_button_above_what_scrolls():
         text = (here / (name + ".qml")).read_text(encoding="utf-8")
         # The approved design's WindowHeader carries the × (2026-12-15).
         close = min(
-            i for i in (text.find('text: "Закрити"'), text.find('text: "✕"'), text.find("WindowHeader {")) if i >= 0
+            i
+            for i in (
+                text.find('text: "Закрити"'),
+                text.find('text: "✕"'),
+                text.find("WindowHeader {"),
+                text.find('objectName: "osdClose"'),
+            )
+            if i >= 0
         )
         scroll = re.search(r"\b(Flickable|ScrollView|ListView) \{", text)
         assert scroll is not None and close < scroll.start(), name
