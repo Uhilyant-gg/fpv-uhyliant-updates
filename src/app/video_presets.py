@@ -112,16 +112,15 @@ def link_pair(values: dict, moved: str) -> dict:
     return values
 
 
-LADDER_NAMES = (
-    "Мінімум",
-    "Дуже слабкий",
-    "Слабкий",
-    "Нижче середнього",
-    "Середній",
-    "Добрий",
-    "Високий",
-    "Максимум",
-)
+def mbps(kbps) -> str:
+    value = round(int(kbps) / 1024, 1)
+    return (f"{value:g}").replace(".", ",")
+
+
+def step_name(kbps) -> str:
+    """A step is named by its bitrate (owner 2026-12-17: no «Мінімум … Максимум»): «0,1 Мбіт/с»."""
+    return f"{mbps(kbps)} Мбіт/с"
+
 
 # «Якість» of a preset: VMAF in motion at 720p from the quality bench (tools/video_bench/REPORT_UA.md, 8 real FPV scenes,
 # x265 as the camera; shared note low-bitrate-100k-bench.md for 100 and 200 kbit/s at max QP 51), each point at the
@@ -205,10 +204,9 @@ AUTO_DELAY_RANGE = (30, 1000)
 # Where the limits of «Авто» and the station's presets are kept in the presets file: not camera ids.
 STATION_LIMITS = "_autoLimits"
 STATION_LIMITS2 = "_autoLimits2"  # «Авто 2»'s bitrates of the main camera
-SECOND_LIMITS = "_secondAuto"  # camera 2's «Авто 1» / «Авто 2» bitrates: {"1": {minKbps, maxKbps}, "2": {…}}
 STATION_SLOTS = "_slots"
 STATION_LADDER = "_ladder"  # the version of the station's own ladder the slots were last reset to
-STATION_KEYS = (STATION_LIMITS, STATION_LIMITS2, SECOND_LIMITS, STATION_SLOTS, STATION_LADDER)
+STATION_KEYS = (STATION_LIMITS, STATION_LIMITS2, STATION_SLOTS, STATION_LADDER)
 REACTIONS = ("slow", "normal", "fast")
 
 
@@ -276,9 +274,9 @@ def validate_limit(key, value):
 def build_ladder() -> dict:
     """The camera's presets built by the station: no manual filling needed."""
     ladder = {}
-    for key, kbps, name in zip(KEYS, LADDER_KBPS, LADDER_NAMES):
+    for key, kbps in zip(KEYS, LADDER_KBPS):
         ladder[key] = {
-            "name": name,
+            "name": step_name(kbps),
             "size": FLIGHT_SIZE,
             "fps": fps_for_kbps(kbps) or FLIGHT_TOP_FPS,
             "bitrateKbps": kbps,
@@ -291,7 +289,7 @@ def build_ladder() -> dict:
 DEFAULTS = build_ladder()
 
 MESSAGES = {
-    "applied": "Пресет {key} «{name}» застосовано в камері",
+    "applied": "Пресет {key} · {name} застосовано в камері",
     "bitrate": "Бітрейт {mbps} Мбіт/с застосовано в камері",
     "busy": "Камера ще застосовує попередню зміну",
     "no-camera": "Камеру не вибрано",
@@ -796,8 +794,10 @@ class VideoPresetsRuntime(QObject):
             return f"{name} · як у камері" if self.auto else "Як у камері"
         kbps = self.bitrateKbps or preset["bitrateKbps"]
         mark = "*" if kbps != preset["bitrateKbps"] else ""
-        head = key
-        text = f"{head} · {preset['name']}{mark} · {mbps(kbps)} Мбіт/с"
+        if preset["name"] == step_name(preset["bitrateKbps"]):
+            text = f"{key} · {mbps(kbps)} Мбіт/с{mark}"  # a step: named by its bitrate
+        else:
+            text = f"{key} · {preset['name']}{mark} · {mbps(kbps)} Мбіт/с"
         real = real_kbps(video) if video.get("known") and video.get("number") == number_of(key) else 0
         if real > kbps:  # the camera cannot go this low: say what it really sends
             text += f" (камера шле {mbps(real)} Мбіт/с)"
@@ -863,45 +863,38 @@ class VideoPresetsRuntime(QObject):
     def _active_limits(self) -> dict:
         return self._limits_of(self.autoMode)
 
-    def second_kbps(self, mode: int) -> dict:
-        """Camera 2's «Авто 1» / «Авто 2» bitrates (second_presets sends them to the camera)."""
-        saved = self._data.get(SECOND_LIMITS)
-        return kbps_pair((saved or {}).get(str(mode)) if isinstance(saved, dict) else None, mode)
+    def auto_kbps(self, mode: int) -> dict:
+        """«Авто 1» / «Авто 2»'s bitrates, {minKbps, maxKbps}: the station's, the same for every camera (owner
+        2026-12-17: «пресети відео не прив'язані до дронів чи до камер»; second_presets sends them to camera 2)."""
+        limits = self._limits_of(mode)
+        return {k: limits[k] for k in ("minKbps", "maxKbps")}
 
     @Property("QVariantMap", notify=changed)
     def autoKbpsAll(self):
-        """«Відеопотоки»: both cameras' «Авто 1» and «Авто 2» bitrates, {"1": {"1": {minKbps, maxKbps}, "2": …}, "2": …}."""
-        main = {str(m): {k: self._limits_of(m)[k] for k in ("minKbps", "maxKbps")} for m in (1, 2)}
-        return {"1": main, "2": {str(m): self.second_kbps(m) for m in (1, 2)}}
+        """«Відеопотоки»: «Авто 1» and «Авто 2»'s bitrates, {"1": {minKbps, maxKbps}, "2": …}."""
+        return {str(m): self.auto_kbps(m) for m in (1, 2)}
 
     @Property("QVariantList", constant=True)
     def autoLimitChoices(self):
         return list(AUTO_LIMIT_CHOICES)
 
-    @Slot(int, int, str, int, result=bool)
-    def setAutoKbps(self, cam, mode, key, value):
-        """One bitrate limit of a camera's «Авто 1» / «Авто 2» (cam 1 the main camera, 2 camera 2); the other one of the
-        pair moves along when it would cross."""
-        if cam not in (1, 2) or mode not in (1, 2) or key not in ("minKbps", "maxKbps"):
+    @Slot(int, str, int, result=bool)
+    def setAutoKbps(self, mode, key, value):
+        """One bitrate limit of «Авто 1» / «Авто 2» (for every camera); the other one of the pair moves along when it
+        would cross."""
+        if mode not in (1, 2) or key not in ("minKbps", "maxKbps"):
             return False
-        if cam == 1 and mode == 1:
+        if mode == 1:
             return self.setAutoLimit(key, value)
         try:
             value = validate_limit(key, value)
         except (ValueError, TypeError):
             return False
-        pair = {**(self._limits_of(2) if cam == 1 else self.second_kbps(mode)), key: value}
+        pair = {**self.auto_kbps(2), key: value}
         if pair["minKbps"] > pair["maxKbps"]:
             other = "maxKbps" if key == "minKbps" else "minKbps"
             pair[other] = value
-        pair = {k: pair[k] for k in ("minKbps", "maxKbps")}
-        if cam == 1:
-            self._data[STATION_LIMITS2] = pair
-        else:
-            second = self._data.get(SECOND_LIMITS)
-            second = dict(second) if isinstance(second, dict) else {}
-            second[str(mode)] = pair
-            self._data[SECOND_LIMITS] = second
+        self._data[STATION_LIMITS2] = pair
         self._store.save(self._data)
         self._push_table()
         self.changed.emit()
@@ -1096,39 +1089,6 @@ class VideoPresetsRuntime(QObject):
                 NUMBER_AUTO, f"{auto_name(mode)}: камера сама регулює бітрейт у межах {range_text(limits)}"
             )
         return self.apply(key)
-
-    # --- «Налаштування станції» → «Відеопотоки»: a camera's preset, connected or not ----
-    @Slot(str, result=str)
-    def choiceOf(self, device_id):
-        """The preset kept for a camera: «1» = «Авто», "" = as in the camera (or values set by hand)."""
-        camera = self._camera(device_id) if device_id else {}
-        if camera.get("auto"):
-            return AUTO2_KEY if camera.get("autoMode") == 2 else AUTO_KEY
-        return "" if camera.get("own") else str(camera.get("active") or "")
-
-    @Slot(str, str, result=bool)
-    def chooseCamera(self, device_id, key):
-        """The connected camera takes it now; another one gets it when it is connected (``_push``)."""
-        if not device_id:
-            return False
-        if device_id == self._device_id():
-            return self.choose(key)
-        mode = mode_of_key(key)
-        preset = None if mode else self._preset(key)
-        if not mode and preset is None:
-            self._say(MESSAGES["empty"], False)
-            return False
-        camera = dict(self._camera(device_id))
-        camera.pop("own", None)
-        camera["auto"] = preset is None
-        if mode:
-            camera["autoMode"] = mode
-        if preset is not None:
-            camera.update({"active": key, "bitrateKbps": preset["bitrateKbps"]})
-        self._data[device_id] = camera
-        self._store.save(self._data)
-        self._say("Камера візьме пресет, щойно під’єднається", True)
-        return True
 
     @Slot(str, result=bool)
     def apply(self, key):
@@ -1380,6 +1340,37 @@ class VideoPresetsRuntime(QObject):
         self._say(f"Слот {key} збережено", True)
         return True
 
+    @Slot(str, int, result=bool)
+    def setStepKbps(self, key, kbps):
+        """«Відеопотоки»: a step's bitrate changed (owner 2026-12-17: «клік — змінити»). The step is named by it; the
+        frames follow it (FPS_FOR_KBPS), the picture stays the flight's; camera 2 takes the same bitrate with its own
+        frames and picture."""
+        if key not in KEYS:
+            return False
+        try:
+            kbps = validate_limit("maxKbps", kbps)
+        except (ValueError, TypeError):
+            self._say(MESSAGES["invalid"], False)
+            return False
+        old = self._preset(key) or {}
+        self._slots_map()[key] = {
+            "name": step_name(kbps),
+            "size": FLIGHT_SIZE,
+            "fps": fps_for_kbps(kbps) or FLIGHT_TOP_FPS,
+            "bitrateKbps": kbps,
+            "fec": old.get("fec", "auto"),
+        }
+        self._store.save(self._data)
+        self._push_table()
+        self._push()
+        self._say(f"Крок {key}: {step_name(kbps)}", True)
+        return True
+
+    @Property("QVariantList", notify=changed)
+    def stepsKbps(self):
+        """The steps' bitrates on the keys 3…0 (0 = an empty slot): camera 2 takes the same ones."""
+        return [int((self._preset(k) or {}).get("bitrateKbps") or 0) for k in KEYS]
+
     @Slot(result=bool)
     def rebuildLadder(self):
         """Back to the station's own presets (edited ones are replaced too)."""
@@ -1466,8 +1457,3 @@ def fps_note(video) -> str:
 def fps_brief(video) -> str:
     """For the flight bar, ≤26 characters: «камера: 5 к/с замість 30»."""
     return f"камера: {round(video['realFps'])} к/с замість {video['wantFps']}" if fps_low(video) else ""
-
-
-def mbps(kbps) -> str:
-    value = round(int(kbps) / 1024, 1)
-    return (f"{value:g}").replace(".", ",")

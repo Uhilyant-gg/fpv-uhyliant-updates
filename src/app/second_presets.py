@@ -3,13 +3,14 @@
 Owner decisions (the plan for the flight screen's stream rows):
 
 1. Each camera has its own preset, chosen from its own row; camera 2's choice never touches the main camera's.
-2. The same layout as the main camera (owner 2026-12-17, video_presets.LADDER_KBPS): «Авто 1 · Авто 2 · 0,1 · 0,2 ·
-   0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с» on the keys 1, 2 and 3…0. Each step shows the frames and the picture THIS
-   device gives (a 256×192 thermal core at 9 frames, a 720×576 grabber at 25): ``stream_params`` mirrors the camera's
-   own uh_usb_stream_params (Uhiles uh_usbdev.c) so the menu says what the camera will send.
-3. Camera 2's «Авто 1» / «Авто 2» have their own bitrate limits (kept by the station, sent with the preset as amin /
-   amax to a firmware that takes them); its device's frames stay (smooth before sharp, it is often a thermal camera);
-   on a weak link first less bitrate, then a smaller picture, then a pause.
+2. ONE set of presets for the whole station (owner 2026-12-17: «пресети відео не прив'язані до дронів чи до камер»):
+   «Авто 1 · Авто 2 · 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с» on the keys 1, 2 and 3…0, edited in
+   «Відеопотоки» (video_presets: the steps' bitrates, «Авто 1» / «Авто 2»'s limits). Each step shows the frames and the
+   picture THIS device gives (a 256×192 thermal core at 9 frames, a 720×576 grabber at 25): ``stream_params`` mirrors
+   the camera's own uh_usb_stream_params (Uhiles uh_usbdev.c) so the menu says what the camera will send.
+3. «Авто 1» / «Авто 2» go to the camera with their limits (amin / amax, a firmware that takes them); its device's
+   frames stay (smooth before sharp, it is often a thermal camera); on a weak link first less bitrate, then a smaller
+   picture, then a pause. A change of the station's set reaches camera 2 at once.
 4. Both on «Авто»: the link is shared and camera 2 gives way first (owner decision A, the camera's agent does it:
    uhagent.c th_level); ``split_auto`` is the same rule on the station's figures, for what the menu says.
 
@@ -28,9 +29,8 @@ import video_presets as vp
 AUTO_KEY = vp.AUTO_KEY
 AUTO2_KEY = vp.AUTO2_KEY
 AUTO_KEYS = vp.AUTO_KEYS
-KEYS = vp.KEYS[: len(vp.LADDER_KBPS)]  # "3"…"0"
-STEPS = dict(zip(KEYS, vp.LADDER_KBPS))
-NAMES = dict(zip(KEYS, vp.LADDER_NAMES))
+KEYS = vp.KEYS  # "3"…"0"
+STEPS = dict(zip(KEYS, vp.LADDER_KBPS))  # the station's defaults; the edited ones come from video_presets
 # The camera's own numbers (uh_usbdev.c), kept the same here: below 0,6 Mbit/s a big picture is halved, below 0,2 at
 # most 15 frames; «Авто» from its 0,4 Mbit/s for a 720×576 picture, scaled by the pixels.
 HALF_BELOW_KBPS = 600
@@ -51,16 +51,17 @@ def _scaled(kbps: int, px: int) -> int:
     return max(64, kbps * pct // 100)
 
 
-def stream_params(key: str, src_w: int, src_h: int, src_fps: int, can_scale: bool = True) -> dict:
+def stream_params(key: str, src_w: int, src_h: int, src_fps: int, can_scale: bool = True, steps=None) -> dict:
     """{w, h, fps, kbps} camera 2 sends for a preset key at full link (the camera's uh_usb_stream_params, level 3)."""
+    steps = steps or STEPS
     src_fps = int(src_fps or 0)
     if not src_fps or src_fps > 30:
         src_fps = SRC_FPS_DEFAULT
     big = bool(can_scale) and int(src_w) >= 640
     w, h = int(src_w) & ~15, int(src_h) & ~1
     half = ((int(src_w) // 2) & ~15, (int(src_h) // 2) & ~1)
-    if key in STEPS:
-        kbps = STEPS[key]
+    if key in steps:
+        kbps = steps[key]
         if kbps < HALF_BELOW_KBPS and big:
             w, h = half
         fps = min(src_fps, FEW_FPS) if kbps < FEW_FPS_BELOW_KBPS else src_fps
@@ -68,7 +69,7 @@ def stream_params(key: str, src_w: int, src_h: int, src_fps: int, can_scale: boo
     return {"w": w, "h": h, "fps": src_fps, "kbps": _scaled(AUTO_REF_KBPS, w * h)}
 
 
-def key_of(preset: str) -> str:
+def key_of(preset: str, steps=None) -> str:
     """The preset name → the row's key: "auto" → "1", "auto2" → "2", "k1024" → "7"; an older step or the older four →
     their nearest step."""
     if preset in ("", "auto", None):
@@ -79,14 +80,16 @@ def key_of(preset: str) -> str:
         kbps = int(preset[1:])
     else:
         kbps = {"min": 150, "bal": 400, "max": 1000}.get(preset)
+    steps = steps or STEPS
     if not kbps:
         return AUTO_KEY
-    return min(STEPS, key=lambda k: abs(math.log(STEPS[k] / kbps)))
+    return min(steps, key=lambda k: abs(math.log(steps[k] / kbps)))
 
 
-def preset_of(key: str) -> str:
+def preset_of(key: str, steps=None) -> str:
     """The row's key → the preset name (camera_pip turns it into what the camera's firmware takes)."""
-    return f"k{STEPS[key]}" if key in STEPS else ("auto2" if key == AUTO2_KEY else "auto")
+    steps = steps or STEPS
+    return f"k{steps[key]}" if key in steps else ("auto2" if key == AUTO2_KEY else "auto")
 
 
 def split_auto(link_kbps: int, second_top_kbps: int, main_auto: bool = True, main_kbps: int = 0) -> dict:
@@ -117,12 +120,16 @@ class SecondPresets(QObject):
         super().__init__()
         self._pip = pip  # camera_pip.CameraPip: the USB device, its preset, the firmware's ladder
         self._main = main_presets  # video_presets.VideoPresetsRuntime: the main camera's choice and the link
+        self._sent = None  # what camera 2 was last given from the station's set (its preset name and limits)
         if hasattr(pip, "auto_limits"):
             pip.auto_limits = self._limits
         for source in (pip, main_presets):
             signal = getattr(source, "changed", None)
             if signal is not None:
                 signal.connect(self.changed)
+        signal = getattr(main_presets, "changed", None)
+        if signal is not None:
+            signal.connect(self._follow)
 
     # --- what the camera says -------------------------------------------------------------------------------
     def _state(self) -> dict:
@@ -133,13 +140,30 @@ class SecondPresets(QObject):
         raw = bool(getattr(self._pip, "rawOnly", False))
         return int(usb.get("width") or 0), int(usb.get("height") or 0), int(usb.get("fps") or 0), not raw
 
+    def _steps(self) -> dict:
+        """The station's steps (keys 3…0 → kbit/s), as edited in «Відеопотоки»; an empty slot keeps the default."""
+        edited = list(getattr(self._main, "stepsKbps", None) or [])
+        return {k: (edited[i] if i < len(edited) and edited[i] else STEPS[k]) for i, k in enumerate(KEYS)}
+
     def _key(self) -> str:
-        return key_of(str(getattr(self._pip, "wantedPreset", "") or getattr(self._pip, "preset", "") or "auto"))
+        wanted = str(getattr(self._pip, "wantedPreset", "") or getattr(self._pip, "preset", "") or "auto")
+        return key_of(wanted, self._steps())
 
     def _limits(self, mode: int) -> dict:
-        """Camera 2's «Авто 1» / «Авто 2» bitrates (kept by the station with the main camera's presets)."""
-        get = getattr(self._main, "second_kbps", None)
+        """«Авто 1» / «Авто 2»'s bitrates: the station's, the same for every camera."""
+        get = getattr(self._main, "auto_kbps", None)
         return get(mode) if callable(get) else dict(vp.AUTO_KBPS_DEFAULTS[mode])
+
+    def _follow(self):
+        """The station's set changed (a step's bitrate, an «Авто»'s limits): camera 2 on that step or «Авто» takes it."""
+        if not self.available:
+            return
+        key = self._key()
+        mode = vp.mode_of_key(key)
+        sent = (preset_of(key, self._steps()), tuple(sorted(self._limits(mode).items())) if mode else ())
+        if self._sent is not None and sent != self._sent:
+            self._pip.setPreset(sent[0])
+        self._sent = sent
 
     def _mode(self) -> int:
         return vp.mode_of_key(self._key())
@@ -178,7 +202,7 @@ class SecondPresets(QObject):
         if not self.available:
             return ""
         key = self._key()
-        return vp.auto_name(vp.mode_of_key(key)) if key in AUTO_KEYS else NAMES[key]
+        return vp.auto_name(vp.mode_of_key(key)) if key in AUTO_KEYS else vp.step_name(self._steps()[key])
 
     @Property("QVariantList", notify=changed)
     def autoRows(self):
@@ -196,14 +220,14 @@ class SecondPresets(QObject):
     def presets(self):
         """The ladder's steps for its menu: {key, name, size, fps, bitrateKbps, active, unavailable}."""
         w, h, fps, scale = self._source()
-        key, ladder = self._key(), self.ladder
+        key, ladder, steps = self._key(), self.ladder, self._steps()
         out = []
         for k in KEYS:
-            p = stream_params(k, w, h, fps, scale)
+            p = stream_params(k, w, h, fps, scale, steps)
             out.append(
                 {
                     "key": k,
-                    "name": NAMES[k],
+                    "name": vp.step_name(steps[k]),
                     "size": f"{p['w']}x{p['h']}" if p["w"] and p["h"] else "",
                     "fps": p["fps"],
                     "bitrateKbps": p["kbps"],
@@ -254,37 +278,11 @@ class SecondPresets(QObject):
             "paused": bool(stream.get("paused")),
         }
 
-    @Slot(str, result=str)
-    def choiceOf(self, camera):
-        """A camera's row key, connected or not (never chosen = «Авто»)."""
-        saved = str(self._pip.saved(camera).get("preset") or "")
-        if camera and camera == getattr(self._pip, "_camera", ""):
-            return self._key()
-        return key_of(saved)
-
-    @Slot(int, str, int, result=bool)
-    def setAutoKbps(self, mode, key, value):
-        """«Відеопотоки»: one bitrate limit of camera 2's «Авто 1» / «Авто 2»; the camera on that «Авто» takes it now."""
-        setter = getattr(self._main, "setAutoKbps", None)
-        if not callable(setter) or not setter(2, int(mode), key, int(value)):
-            return False
-        if self.available and self._mode() == mode:
-            self._pip.setPreset(preset_of(self._key()))
-        self.changed.emit()
-        return True
-
-    @Slot(str, str, result=bool)
-    def chooseCamera(self, camera, key):
-        """«Налаштування станції» → «Відеопотоки»: kept for the camera, sent when it is heard."""
-        if not camera or (key not in AUTO_KEYS and key not in STEPS):
-            return False
-        self._pip.choosePreset(camera, preset_of(key))
-        return True
-
     @Slot(str, result=bool)
     def choose(self, key):
         """Its row's menu: «1» / «2» = «Авто 1» / «Авто 2», «3»…«0» the ladder's steps."""
         if not self.available or (key not in AUTO_KEYS and key not in STEPS):
             return False
-        self._pip.setPreset(preset_of(key))
+        self._pip.setPreset(preset_of(key, self._steps()))
+        self._sent = None
         return True

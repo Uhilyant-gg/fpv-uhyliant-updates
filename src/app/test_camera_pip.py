@@ -390,10 +390,12 @@ def test_camera_two_ladder_steps_go_as_they_are_or_as_the_nearest_on_an_older_fi
     """Owner 2026-12-16: camera 2's ladder (second_presets) as «k<kbit/s>» to a firmware that says "ladder" (fw#65); an
     older one gets the nearest of its own four, the pilot's step kept here."""
     pip, agent = make()
-    agent.st = state(preset="auto", ladder=True, steps=[100, 200, 300, 600, 1024, 1946, 3482, 6144], amin=0, amax=0)
+    agent.st = state(preset="auto", ladder=True, anyKbps=True, amin=0, amax=0)
     pip.refresh()
     pip.setPreset("k1024")
     assert agent.calls[-1] == "/api/v1/pip?preset=k1024" and pip.wantedPreset == "k1024" and pip.ladder
+    pip.setPreset("k2560")
+    assert agent.calls[-1] == "/api/v1/pip?preset=k2560", "a step edited at the station: its bitrate as it is"
     pip.auto_limits = lambda mode: {"minKbps": 100, "maxKbps": 1229 if mode == 2 else 6144}
     pip.setPreset("auto2")
     assert agent.calls[-1] == "/api/v1/pip?preset=auto&amin=100&amax=1229" and pip.wantedPreset == "auto2"

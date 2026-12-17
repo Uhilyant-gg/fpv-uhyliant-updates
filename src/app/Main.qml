@@ -1153,7 +1153,7 @@ ApplicationWindow {
                 linkLostSeconds: linkMonitor.lostSeconds
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
-                // Camera 1: its presets window; camera 2: its own card in «Відеопотоки» (owner 2026-12-17).
+                // Either camera: the station's one set of presets in «Відеопотоки» (owner 2026-12-17).
                 onOpenPresets: function (stream, name) {
                     w.openPresetsOf(stream);
                 }
@@ -1872,14 +1872,9 @@ ApplicationWindow {
             setupScreen.start();
         w.startOsdMove();
     }
-    // The presets of a stream from its menu on the flight bar: camera 2 never gets camera 1's window.
+    // «Налаштування пресетів» from either stream's menu (owner 2026-12-17): the station's one set, «Відеопотоки».
     function openPresetsOf(stream) {
-        if (stream === 2) {
-            stationSettingsPopup.streamsFocus = 2;
-            openStationSettings("streams");
-        } else {
-            videoPresetsPopup.open();
-        }
+        openStationSettings("streams");
     }
     function openStationSettings(key) {
         if (key === "backup") {

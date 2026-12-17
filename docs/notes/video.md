@@ -419,14 +419,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
   NOT verified on the drone. Keys 1…0 with camera 2 on the big screen still do nothing (Main.qml, follow-up).
 
-- Presets «Авто 1 · Авто 2 · 8 steps» (owner 2026-12-17, the same for both cameras): key 1 «Авто 1» (default 0,1…6),
-  key 2 «Авто 2» (default 0,1…1,2, e.g. for camera 2), keys 3…0 = 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с
-  (kbps 100/200/300/600/1024/1946/3482/6144 — 1024-based so each shows as the owner's figure; LADDER_VERSION 4). Each
-  «Авто»'s lowest/highest bitrate per camera in «Відеопотоки» (chips + two «від … до» rows per card); the ping, reaction
-  and loss protection stay «Авто 1»'s (panel sliders). Main camera: the agent has one «Авто» (number 1), so the station
-  swaps the table's lim= line to the chosen «Авто» (works with any agent). Camera 2: preset «auto» + amin/amax and the
-  new steps to a firmware that lists "steps"/has "amax" (Uhiles 2.1.34); fw#65 gets the nearest of its seven, older the
-  nearest of its four, and keeps its own «Авто» tuning. Keys 1…0 with camera 2 on the big screen now choose its presets.
+- Presets «Авто 1 · Авто 2 · 8 steps» (owner 2026-12-17): ONE station-wide set, not tied to a drone or a camera. Key 1
+  «Авто 1» (default 0,1…6), key 2 «Авто 2» (default 0,1…1,2), keys 3…0 = 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с
+  (kbps 100/200/300/600/1024/1946/3482/6144, 1024-based; LADDER_VERSION 4). «Налаштування станції» → «Відеопотоки» ONLY
+  edits the set: both «Авто» limits (from/to), ping/reaction/loss protection, a click on a step changes its bitrate
+  (frames follow it), «Скинути» = the 8 defaults; no drone tabs, no camera rows, no choice there. Which preset each
+  stream runs is chosen only in the flight-bar menu or with keys 1…0 (remembered per camera); each camera picks its own
+  frames and picture size. Main camera: the agent has one «Авто», so the station swaps the table's lim= line to the
+  chosen «Авто» (any agent). Camera 2: «auto» + amin/amax and the exact step bitrate (k<kbps>) to a firmware that says
+  "anyKbps" (Uhiles fw#73); fw#65 gets the nearest of its seven steps, older the nearest of min/bal/max with its own
+  «Авто» tuning.
   NOT verified on the drone.
 
 - Bench 2.1.32 fix (2026-12-16): the PC sound output is opened at the flight's start (relay attach), muted or not, in its own thread; unmute opens nothing (first unmute had stood the station 1,1 s). Not verified on hardware.

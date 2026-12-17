@@ -87,7 +87,7 @@ def test_each_camera_its_own_preset_from_its_own_row():
     assert rt.auto and rt.shortLabel == "Авто 1"
     assert rt.choose("7") and pip.sent == ["k1024"], "camera 2's own choice"
     assert main.auto and main.bitrateKbps == 0, "the main camera's choice untouched"
-    assert rt.shortLabel == "Середній" and not rt.auto
+    assert rt.shortLabel == "1 Мбіт/с" and not rt.auto
     rows = rt.presets
     assert [r["key"] for r in rows] == list(sp.STEPS) and [r["key"] for r in rows if r["active"]] == ["7"]
     assert rows[0]["size"] == "352x288" and rows[0]["fps"] == 15 and rows[3]["size"] == "720x576"
@@ -125,9 +125,9 @@ def test_an_older_firmware_gets_its_nearest_preset():
     assert rt.presets[0]["nearest"] != "" and not rt.ladder
 
 
-def test_camera_two_autos_have_their_own_limits_sent_with_the_preset(tmp_path):
-    """Owner 2026-12-17: camera 2's «Авто 1» / «Авто 2» each with its own bitrates, edited in «Відеопотоки»; a camera on
-    that «Авто» takes a change at once."""
+def test_camera_two_takes_the_stations_one_set(tmp_path):
+    """Owner 2026-12-17: one set of presets for every camera — «Авто 1» / «Авто 2»'s limits and the steps' bitrates
+    edited in «Відеопотоки» reach camera 2 at once when it is on that «Авто» or step."""
     store = vp.VideoPresetStore(tmp_path / "p.json")
 
     class Agent(QObject):
@@ -138,11 +138,15 @@ def test_camera_two_autos_have_their_own_limits_sent_with_the_preset(tmp_path):
     pip.auto_limits = None
     pip.autoLimits = True
     rt = sp.SecondPresets(pip, main)
-    assert pip.auto_limits(2) == {"minKbps": 100, "maxKbps": 1229} and pip.auto_limits(1)["maxKbps"] == 6144
+    main.changed.emit()  # the first look: what camera 2 has, nothing sent
+    assert pip.sent == [] and pip.auto_limits(2) == {"minKbps": 100, "maxKbps": 1229}
     assert rt.autoRows[1]["details"].startswith("0,1…1,2 Мбіт/с · ")
-    assert rt.setAutoKbps(2, "maxKbps", 600) and pip.sent == ["auto2"], "camera 2 on «Авто 2»: sent again at once"
+    assert main.setAutoKbps(2, "maxKbps", 600) and pip.sent == ["auto2"], "camera 2 on «Авто 2»: sent again at once"
     assert pip.auto_limits(2)["maxKbps"] == 600 and rt.autoShare["kbps"] == 600
-    assert rt.setAutoKbps(1, "maxKbps", 3482) and pip.sent == ["auto2"], "the other «Авто»: kept, nothing sent"
-    assert main.autoLimits["maxKbps"] == 6144, "camera 2's limits never touch camera 1's"
+    assert main.setAutoKbps(1, "maxKbps", 3482) and pip.sent == ["auto2"], "the other «Авто»: nothing sent"
+    assert rt.choose("8") and pip.sent[-1] == "k1946"
+    main.changed.emit()
+    assert main.setStepKbps("8", 2560) and pip.sent[-1] == "k2560", "the step's new bitrate goes to camera 2"
+    assert rt.shortLabel == "2,5 Мбіт/с" and rt.presets[5]["bitrateKbps"] == 2560
     pip.autoLimits = False
     assert rt.autoRows[0]["details"] == "межі задає прошивка камери", "an older firmware keeps its own tuning"

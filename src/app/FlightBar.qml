@@ -544,8 +544,8 @@ Rectangle {
     visible: presetMenu.channel >= 0
     contentItem: Rectangle { implicitHeight: 1; color: theme.winBorder }
    }
-   // At the bottom, after the presets (owner, 2026-12-02): the presets and the «Авто» limits. Camera 2 has its own
-   // (owner 2026-12-17): «Налаштування станції» → «Відеопотоки» with its card marked, never camera 1's window.
+   // At the bottom, after the presets (owner, 2026-12-02): «Налаштування станції» → «Відеопотоки», the station's one
+   // set of presets for every camera (owner 2026-12-17).
    MenuItem {
     id: presetSettings
     objectName: "flightBarPresetSettings"
@@ -557,7 +557,7 @@ Rectangle {
     contentItem: RowLayout {
      spacing: 10
      Text { Layout.preferredWidth: 24; horizontalAlignment: Text.AlignHCenter; text: "⚙"; color: theme.winText2; font.pixelSize: 15 }
-     Text { text: presetSettings.text + (presetMenu.second ? " камери 2" : ""); color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
+     Text { text: presetSettings.text; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
      Text { text: "›"; color: theme.winMuted; font.pixelSize: 16 }
     }
     onTriggered: root.openPresets(presetMenu.second ? 2 : 1, presetMenu.streamName)
