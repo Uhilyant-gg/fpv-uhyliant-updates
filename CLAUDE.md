@@ -53,13 +53,13 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-17): RELEASED 2.1.33 (run 49929704479; Uhiles v2.1.33 pinned = fw 6c869db (fw#70 camera video
-  paused on the home screen + key frame at once, fw#71 camera 2 frame time from the USB driver), agent cad38683, md5 308fdb9b;
-  PRs #726–#739). 2.1.33 = first picture 0.2–0.3 s, home-screen video pause, camera 2 in step with the main video (capture-time
-  sync), window frames/aspect, camera 2 window remembers size, zoom window snaps, new preset menus, sound start without stall,
-  radio-control message, Starlink window fixes, «Станція (розробка)» desktop shortcut (fresh main, no release). «Тести 2.1.33»
-  https://claude.ai/artifact/YZD8P1d7FpjqVnJAcw42dT. Deferred: sharper zoom stream from the camera until camera load/heat is
-  optimised. NEXT: live test — drone on Starlink, PC on wired ISP.
+- CURRENT STATE (2026-12-17): RELEASED 2.1.34 (run 50005465790; Uhiles v2.1.34 pinned = fw 62d33cb (fw#72 camera 2 USB
+  picture controls, fw#73 camera 2 ladder + «Авто 1/2» limits, fw#74 agent autostart S97uhagent), agent cad38683, md5 308fdb9b;
+  PRs #743–#752). 2.1.34 = SAFETY: on the home screen / after «Вийти» the station no longer passes radio channels (#751);
+  one station preset set «Авто 1», «Авто 2», 8 steps (#748); agent autostart by the camera (#750); sound «Підсилення» Авто (#749);
+  OSD settings as cards (#747); recording without «Додатково» (#746); two-column tables (#745); first flight after camera
+  restart (#744); camera 2 picture settings (#743). «Тести 2.1.34» https://claude.ai/artifact/RwUHbwjWAqgg7dK5yqHQXm.
+  NEXT: owner updates station + camera, safety rows 2–4 first; live test — drone on Starlink, PC on wired ISP.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)

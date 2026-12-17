@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.34 (2026-12-17): RELEASED 2.1.34 (run 50005465790; first run 50003914238 stopped at gate E13: flaky Windows QML
+  test crash 0xC0000005 in test_camera_update_card_qml, re-run green). Uhiles v2.1.34 = fw 62d33cb (fw#72–#74), agent cad38683,
+  md5 308fdb9b; PRs #743–#752. Content: see CLAUDE.md state of that day (safety #751, presets #748, agent autostart #750,
+  sound gain #749, OSD cards #747, recording #746, tables #745, first flight after restart #744, camera 2 picture #743).
+  «Тести 2.1.34» https://claude.ai/artifact/RwUHbwjWAqgg7dK5yqHQXm. None verified on the drone at release time.
+- 2.1.33 (2026-12-17): RELEASED 2.1.33 (run 49929704479; Uhiles v2.1.33 pinned = fw 6c869db (fw#70 camera video
+  paused on the home screen + key frame at once, fw#71 camera 2 frame time from the USB driver), agent cad38683, md5 308fdb9b;
+  PRs #726–#739). 2.1.33 = first picture 0.2–0.3 s, home-screen video pause, camera 2 in step with the main video (capture-time
+  sync), window frames/aspect, camera 2 window remembers size, zoom window snaps, new preset menus, sound start without stall,
+  radio-control message, Starlink window fixes, «Станція (розробка)» desktop shortcut (fresh main, no release). «Тести 2.1.33»
+  https://claude.ai/artifact/YZD8P1d7FpjqVnJAcw42dT. Deferred: sharper zoom stream from the camera until camera load/heat is
+  optimised. NEXT: live test — drone on Starlink, PC on wired ISP.
 - 2.1.32 (2026-12-16): RELEASED 2.1.32 (run 49897344302; Uhiles v2.1.32 pinned = fw 4a4c439 (fw#65 camera 2 ladder presets, fw#66 thermal pause after flight + 87 °C step-down, fw#67 USB PiP removed, fw#68 mic gain 0 dB, fw#69 telemetry first), agent 17141ede, md5 01b8568a; PRs #703–#723). 2.1.32 = «Камера 2 · USB» as a normal camera, per-camera presets, camera 2 blue, per-stream latency, «Графіки потоків»; no banners over video, top-bar message line, equal tiles; window lock/resize/snap; Starlink update/reboot blocks arming on the ground; mic noise suppression + sound checkboxes; honest card states at start, card shows only ⚙ issues; «OSD»/«Відеопотоки» settings, new «Пульт»/«Запис»/«Трансляція» pages, radio step diagnosis; telemetry/control first (DSCP EF, band 0). «Тести 2.1.32» https://claude.ai/artifact/R73XZBM2XHK2geoecRXgKR. Faster releases in progress (#724: flaky tests, light release verify, sharded CI). NEXT: live test — drone on Starlink, PC on wired ISP.
 - PREVIOUS STATE (2026-12-16): RELEASED 2.1.31 (run 49836319747; Uhiles v2.1.31 pinned = fw 84a0342 (fw#62 thermal PiP
   corner, fw#63 capture without encoder ROI, fw#64 second USB video as its own H.265 stream on video port + 1), agent
