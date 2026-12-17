@@ -149,4 +149,5 @@ def test_camera_two_takes_the_stations_one_set(tmp_path):
     assert main.setStepKbps("8", 2560) and pip.sent[-1] == "k2560", "the step's new bitrate goes to camera 2"
     assert rt.shortLabel == "2,5 Мбіт/с" and rt.presets[5]["bitrateKbps"] == 2560
     pip.autoLimits = False
-    assert rt.autoRows[0]["details"] == "межі задає прошивка камери", "an older firmware keeps its own tuning"
+    assert rt.autoRows[0]["details"] == sp.OLD_FIRMWARE_LIMITS, "an older firmware keeps its own tuning"
+    assert "2.1.34" in rt.oldFirmwareNote, "«Відеопотоки» says it, with what to do"

@@ -46,6 +46,16 @@ MAIN_FLOOR_KBPS = 1200
 SECOND_MIN_KBPS = 100
 
 
+# Owner 2026-12-17: a firmware without the station's set says so, honestly, with what to do.
+UPDATE_TO = "оновіть камеру до 2.1.34"
+OLD_FIRMWARE_LIMITS = f"межі задає прошивка камери — {UPDATE_TO}"
+OLD_FIRMWARE_STEP = f"прошивка камери тримає найближчий свій крок — {UPDATE_TO}"
+OLD_FIRMWARE_NOTE = (
+    "Камера 2 на старій прошивці: замість кроків станції бере найближчий свій, межі «Авто» — свої. "
+    "Оновіть камеру до 2.1.34."
+)
+
+
 def _scaled(kbps: int, px: int) -> int:
     pct = max(35, min(160, px * 100 // REF_PX))
     return max(64, kbps * pct // 100)
@@ -123,6 +133,8 @@ class SecondPresets(QObject):
         self._sent = None  # what camera 2 was last given from the station's set (its preset name and limits)
         if hasattr(pip, "auto_limits"):
             pip.auto_limits = self._limits
+        if hasattr(pip, "station_preset"):
+            pip.station_preset = self._station_preset
         for source in (pip, main_presets):
             signal = getattr(source, "changed", None)
             if signal is not None:
@@ -146,8 +158,15 @@ class SecondPresets(QObject):
         return {k: (edited[i] if i < len(edited) and edited[i] else STEPS[k]) for i, k in enumerate(KEYS)}
 
     def _key(self) -> str:
+        kept = str(getattr(self._pip, "stationKey", "") or "")
+        if kept in AUTO_KEYS or kept in STEPS:
+            return kept  # the station's key: its step's bitrate is the set's, whatever was sent before
         wanted = str(getattr(self._pip, "wantedPreset", "") or getattr(self._pip, "preset", "") or "auto")
         return key_of(wanted, self._steps())
+
+    def _station_preset(self, key: str, preset: str) -> str:
+        """Camera 2 heard again: its kept key by the station's set now (an older choice without a key stays)."""
+        return preset_of(key, self._steps()) if key in AUTO_KEYS or key in STEPS else preset
 
     def _limits(self, mode: int) -> dict:
         """«Авто 1» / «Авто 2»'s bitrates: the station's, the same for every camera."""
@@ -187,6 +206,11 @@ class SecondPresets(QObject):
     def ladder(self):
         return bool(getattr(self._pip, "ladder", False))
 
+    @Property(str, notify=changed)
+    def oldFirmwareNote(self):
+        """«Відеопотоки»: camera 2's firmware cannot take the station's set (Uhiles ≤ 2.1.33) — said, with what to do."""
+        return OLD_FIRMWARE_NOTE if self.available and not (self.ladder and self.limitsTaken) else ""
+
     @Property(bool, notify=changed)
     def limitsTaken(self):
         """The camera's firmware takes «Авто»'s limits for camera 2 (else it keeps its own tuning)."""
@@ -210,7 +234,7 @@ class SecondPresets(QObject):
         mode, out = self._mode(), []
         for m, key in ((1, AUTO_KEY), (2, AUTO2_KEY)):
             limits = self._limits(m)
-            details = vp.range_text(limits) if self.limitsTaken else "межі задає прошивка камери"
+            details = vp.range_text(limits) if self.limitsTaken else OLD_FIRMWARE_LIMITS
             if m == mode:
                 details += " · " + self.autoShare["text"]
             out.append({"key": key, "title": vp.auto_name(m), "details": details, "chosen": m == mode})
@@ -236,7 +260,7 @@ class SecondPresets(QObject):
                     "givenFps": 0,
                     # a firmware without the ladder holds its nearest preset: said, still chosen
                     "unavailable": "",
-                    "nearest": "" if ladder else "прошивка камери тримає найближчий із своїх пресетів",
+                    "nearest": "" if ladder else OLD_FIRMWARE_STEP,
                 }
             )
         return out
@@ -283,6 +307,9 @@ class SecondPresets(QObject):
         """Its row's menu: «1» / «2» = «Авто 1» / «Авто 2», «3»…«0» the ladder's steps."""
         if not self.available or (key not in AUTO_KEYS and key not in STEPS):
             return False
+        keep = getattr(self._pip, "keep_key", None)
+        if callable(keep):
+            keep(key)
         self._pip.setPreset(preset_of(key, self._steps()))
         self._sent = None
         return True

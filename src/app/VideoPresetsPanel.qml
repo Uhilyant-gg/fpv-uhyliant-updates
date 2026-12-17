@@ -174,6 +174,16 @@ Item {
     font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
 
+   // Camera 2 on a firmware without the station's set (owner 2026-12-17): said honestly, with what to do.
+   Text {
+    objectName: "videoPresetsOldFirmware"
+    readonly property string note: typeof secondPresets !== "undefined" && secondPresets ? secondPresets.oldFirmwareNote : ""
+    visible: note !== ""
+    text: note
+    color: theme.winWarnText
+    font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
+   }
+
    // «Авто 1» and «Авто 2»: each its own bitrates; the ping, the reaction and the loss protection for both.
    Card {
     objectName: "videoPresetsAutoCard"

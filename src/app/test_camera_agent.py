@@ -1755,6 +1755,13 @@ def test_the_table_goes_when_the_camera_holds_another_and_the_number_with_every_
     agent._ask_status()
     agent._read_answers()
     assert len(sock.tables) == 1, "the camera holds it: not sent again"
+    # Owner 2026-12-17: the station is the one source — a camera back with another table (restarted, flown from
+    # another station) gets the station's again, only then.
+    sock.table_id = 0x55
+    agent._table_sent_at -= 5
+    agent._ask_status()
+    agent._read_answers()
+    assert len(sock.tables) == 2 and sock.table_id == 0xAA, "another table on the camera: the station's goes again"
     agent.set_video("other", {"number": 5})
     agent._ask_status()
     request = [d for d, _ in sock.sent if d[3] == 2][-1]

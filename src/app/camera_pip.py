@@ -40,6 +40,7 @@ PATH = "/api/v1/pip"
 POLL_MS = 3000
 NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
+STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
 PRESET_TEXT = {"auto": "Авто", "min": "Мінімум", "bal": "Баланс", "max": "Максимум"}
@@ -106,6 +107,8 @@ def clean(saved: dict) -> dict:
     out = {}
     if valid_choice(saved.get("preset")):
         out["preset"] = saved["preset"]
+    if saved.get("key") in STATION_KEYS:
+        out["key"] = saved["key"]  # the station's key of that preset («1»…«0»)
     if isinstance(saved.get("dev"), str) and dev_id_ok(saved["dev"]):
         out["dev"] = saved["dev"]
     names = saved.get("names")
@@ -187,6 +190,9 @@ class CameraPip(QObject):
         self._message = ""
         self.thermal = None  # camera_thermal.ThermalRuntime: receives the second stream
         self.auto_limits = None  # second_presets: mode → {minKbps, maxKbps} of camera 2's «Авто 1» / «Авто 2»
+        # second_presets: (the station key kept for the camera, its kept preset) → the preset by the station's set now
+        # (owner 2026-12-17: the station is the one source — a step edited while the camera was away goes on return)
+        self.station_preset = None
         self._shown = False  # its window is open on the flight screen (extra_windows)
         self._flown = ""  # the camera flown at the last look (its flight's end holds its USB stream)
         self._composed_off: set[str] = set()  # older firmware told once to stop composing (enabled=0)
@@ -467,6 +473,15 @@ class CameraPip(QObject):
             query = self.wire(preset)
             self._send(query, dict(query))
 
+    def keep_key(self, key: str):
+        """The station's key of camera 2's preset («1»…«0»), kept with it: its preset follows the set's edits."""
+        self._keep(key=str(key))
+
+    @Property(str, notify=changed)
+    def stationKey(self):
+        """The station's key kept for this camera ("" = none: an older choice, read from its preset)."""
+        return str((self._saved.get(self._camera) or {}).get("key") or "")
+
     @Slot(str, str)
     def choosePreset(self, camera, preset):
         """The choice for a camera's USB stream, connected or not: given to the camera when it is heard."""
@@ -586,6 +601,11 @@ class CameraPip(QObject):
             self._synced.discard(camera)  # nothing plugged in: given back once it is
             return
         query = {}
+        saved = self._saved.get(camera) or {}
+        if "preset" in saved and callable(self.station_preset):
+            now = self.station_preset(str(saved.get("key") or ""), saved["preset"])
+            if valid_choice(now) and now != saved["preset"]:
+                self._keep(preset=now)  # the station's set changed while the camera was away
         for key, value in (self._saved.get(camera) or {}).items():
             if key not in SAVED_KEYS:
                 continue

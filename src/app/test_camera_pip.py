@@ -416,3 +416,30 @@ def test_camera_two_ladder_steps_go_as_they_are_or_as_the_nearest_on_an_older_fi
     assert old.wantedPreset == "k300", "the pilot's step stays chosen"
     old.setPreset("bogus")
     assert agent.calls[-1] == "/api/v1/pip?preset=min"
+
+
+def test_camera_two_heard_again_gets_the_stations_set_as_it_is_now(tmp_path):
+    """Owner 2026-12-17: the station is the one source. A step edited while camera 2 was away goes when it is heard
+    again; what the camera already has is not sent."""
+    store = tmp_path / "camera-thermal.json"
+    pip, agent = make(store=store)
+    agent.st = state(preset="auto", ladder=True, anyKbps=True, amin=0, amax=0)
+    pip.refresh()
+    steps = {"8": "k1946"}
+    pip.station_preset = lambda key, preset: steps.get(key, preset)
+    pip.keep_key("8")
+    pip.setPreset("k1946")
+    assert pip.stationKey == "8" and json.loads(store.read_text())["cam"]["key"] == "8"
+    steps["8"] = "k2560"  # «Відеопотоки»: step 8 edited while the camera was away
+    agent2 = Agent()
+    agent2.st = state(preset="k1946", ladder=True, anyKbps=True, amin=0, amax=0)
+    pip2, _ = make(agent=agent2, store=store)
+    pip2.station_preset = pip.station_preset
+    pip2.refresh()
+    assert any("preset=k2560" in c for c in agent2.calls) and pip2.wantedPreset == "k2560"
+    agent3 = Agent()
+    agent3.st = state(preset="k2560", ladder=True, anyKbps=True, amin=0, amax=0)
+    pip3, _ = make(agent=agent3, store=store)
+    pip3.station_preset = pip.station_preset
+    pip3.refresh()
+    assert not any("preset=" in c for c in agent3.calls), "the camera has it: nothing sent"
