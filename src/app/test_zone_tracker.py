@@ -525,3 +525,58 @@ def test_target_carried_out_of_the_frame_under_the_window_is_lost_not_held_at_th
             break
     assert truth[0] > 1.0
     assert tracker.lost, pos
+
+
+# --- the zoom window takes the place of the frame on the screen (owner 2026-12-17 «картинка в області зуму ривчата») --
+def test_places_by_the_frames_time():
+    book = zt.Places()
+    assert book.at(0.0) is None
+    book.add(0.000, (0.50, 0.50))
+    book.add(0.033, (0.52, 0.50))
+    book.add(0.100, (0.56, 0.50))  # the tracker skipped the frame of 0.066
+    assert book.at(0.033) == ((0.52, 0.50), False), "the frame's own place"
+    x, _ = book.at(0.0665)[0]
+    assert x == pytest.approx(0.54, abs=1e-3), "a skipped frame: between its neighbours"
+    x, _ = book.at(0.120)[0]
+    assert x == pytest.approx(0.56 + 0.04 * 0.020 / 0.067, abs=1e-3), "not found yet: goes on as it moved"
+    x, _ = book.at(0.500)[0]
+    assert x == pytest.approx(0.56 + 0.04 * zt.Places.AHEAD_S / 0.067, abs=1e-3), "never further than AHEAD_S"
+    book.add(0.133, (0.57, 0.50), lost=True)
+    assert book.at(0.150) == ((0.57, 0.50), True), "a lost target is not carried on"
+
+
+def test_the_players_frame_on_screen_moves_the_zone_to_its_own_place(qapp):
+    # the player says which frame goes on the screen (its pacing thread): the zoom window takes that frame's place,
+    # never the newest found (a frame decoded later), and goes on as it moved while the tracker is still at it
+    import threading
+
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    try:
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(_view(ground, 600, 600), 0)
+        _wait(qapp, lambda: runtime.following)
+        start = runtime.x
+        for k in (1, 2):
+            runtime.offer_gray(_view(ground, 600 - 10 * k, 600), k * 16_667)
+            _wait(qapp, lambda: False, 0.1)
+        threading.Thread(target=runtime.displayed, args=(16_667,)).start()
+        _wait(qapp, lambda: abs((runtime.x - start) * W - 10) < 0.5)
+        assert (runtime.x - start) * W == pytest.approx(10, abs=0.5), "the frame on the screen, not the newest"
+        threading.Thread(target=runtime.displayed, args=(50_000,)).start()  # not looked at yet
+        _wait(qapp, lambda: (runtime.x - start) * W > 29)
+        assert (runtime.x - start) * W == pytest.approx(30, abs=1.0), "foreseen from the frames before it"
+        assert runtime.can_track()
+    finally:
+        runtime.shutdown()
+
+
+@pytest.mark.parametrize("spin, zoom", [(0.0, 0.008), (0.005, 0.0)], ids=["closer", "roll"])
+def test_a_target_that_grows_or_turns_is_held(spin, zoom):
+    # the replay bench (tools/target_bench, 2026-12-17): coming closer (×2.2) or a roll of the drone made the patch
+    # stop matching; its surroundings carried the zone on the target, yet after CARRIED_MAX frames it was «lost»
+    # (55–70 % of the frames). Carried by sure surroundings that long, the patch takes the target's look anew.
+    tracker, errors = _fly(150, velocity=(0.0, 0.0), spin=spin, zoom=zoom, noise=2.0, click=(0.52, 0.48))
+    assert not tracker.lost, "held all the way"
+    assert tracker.retakes >= 1, "the patch took the target's new look"
+    assert max(errors) < 8, max(errors)
