@@ -17,7 +17,7 @@ Item {
 
  readonly property bool muted: cameraAudio.muted
  readonly property int volume: cameraAudio.volume
- // How loud the camera's sound is (RMS, the hiss already taken out by the station): −60 … 0 dBFS → 0 … 1
+ // How loud the camera's sound is (RMS, the hiss already taken out and «Підсилення» added by the station): −60 … 0 dBFS → 0 … 1
  // Does the camera's sound go into the recording / the broadcast («Запис відео», «Трансляція»: «… звук»)
  function soundTo(which) {
   try { return (which === "dvr" ? dvrRuntime : broadcastRuntime).options.sound !== "0" } catch (e) { return true }
@@ -53,7 +53,31 @@ Item {
    Slider { objectName: "audioVolume"; from: 0; to: 100; stepSize: 5; value: root.volume; enabled: !root.muted; onMoved: cameraAudio.setVolume(value); Layout.fillWidth: true }
    Text { text: root.volume + "%"; color: root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 38 }
   }
-  Rectangle { // how loud the microphone is now: shows the sound is alive even when muted here
+  RowLayout { // «Підсилення» (owner 2026-12-17: «тихо чути»): the station makes the sound louder, by itself or by hand
+   Layout.fillWidth: true
+   Text { text: "Підсилення"; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true }
+   Text { objectName: "audioGainText"; text: "+" + Math.round(gainSlider.value) + " дБ"; color: root.sub; font.pixelSize: 12 }
+   WinCheckBox {
+    objectName: "audioGainAuto"
+    text: "Авто"
+    font.pixelSize: 12
+    checked: cameraAudio.gainAuto
+    onToggled: cameraAudio.setGainAuto(checked)
+    hint: "Станція сама робить тихий звук гучним, а гучний не обрізається. Тиша й шум між звуками не підсилюються."
+   }
+  }
+  Slider {
+   id: gainSlider
+   objectName: "audioGain"
+   from: 0; to: cameraAudio.gainMax; stepSize: 1
+   value: cameraAudio.gainAuto ? cameraAudio.gainNow : cameraAudio.gainDb
+   enabled: !cameraAudio.gainAuto
+   opacity: enabled ? 1 : 0.5
+   onMoved: cameraAudio.setGainDb(Math.round(value))
+   Layout.fillWidth: true
+   HoverHint { text: cameraAudio.gainAuto ? "«Авто» саме робить звук гучним; зніміть «Авто», щоб задати вручну." : "Наскільки станція робить звук гучнішим: 0 … +" + cameraAudio.gainMax + " дБ." }
+  }
+  Rectangle { // how loud the microphone is now (after «Підсилення»): shows the sound is alive even when muted here
    objectName: "audioMeter"
    Layout.fillWidth: true
    Layout.preferredHeight: 6
@@ -75,7 +99,7 @@ Item {
   }
   Text {
    objectName: "audioWhere"
-   text: "Шум мікрофона станція приглушує сама. Звук: у запис — " + (root.soundTo("dvr") ? "так" : "ні")
+   text: "Шум мікрофона станція приглушує сама, тихий звук підсилює. Звук: у запис — " + (root.soundTo("dvr") ? "так" : "ні")
          + ", у трансляцію — " + (root.soundTo("broadcast") ? "так" : "ні") + "."
    color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
