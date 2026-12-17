@@ -1,5 +1,5 @@
 """«Камера 2 · USB» in its ⚙ (owner 2026-12-16, «в налаштуваннях камери юсб те ж саме що і в основній камері»): the same
-stream window as the main camera, with what applies to a USB camera — sending or not (and why), «Назва», the preset —
+stream window as the main camera, with what applies to a USB camera — sending or not (and why), «Назва» (no preset: owner 2026-12-17) —
 and without the sensor's «Картинка» (brightness, exposure…), the corner, the size or «Показ»."""
 
 import os
@@ -150,9 +150,7 @@ assert find(panel, 'usbDevice').property('text') == 'USB Video · YUYV'
 assert find(panel, 'streamSettingsHeader') is not None, 'the concept window header'
 for gone in ('thermalCorners', 'thermalSmall', 'thermalLarge', 'thermalFull', 'usbDisplay', 'usbCorner', 'thermalEnabled'):
     assert find(panel, gone) is None, gone
-assert find(panel, 'usbPreset').property('visible') and find(panel, 'usbPreset-auto').property('chosen')
-find(panel, 'usbPreset-max').clicked.emit()
-assert 'preset=max' in calls, calls
+assert find(panel, 'usbPreset') is None, 'owner 2026-12-17: no video presets in this window (top bar menu)'
 assert not find(panel, 'usbDevices').property('visible'), 'one device: picked by itself'
 pip.set(sending=True, notSendingWhy='', streamInfo='25 к/с · 400 кбіт/с · 720×576')
 for _ in range(5):

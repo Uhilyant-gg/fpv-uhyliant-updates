@@ -12,7 +12,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   the agent comes back or the device changes. Firmware 404 ×3 → «оновіть її до Uhiles X» (universality rule #742, no
   half-working mode). Fallback: br/co/sa the device lacks → this PC's
   video card for camera 2's window only (extra_windows pcBrightness/pcContrast/pcSaturation −100…100, shader
-  picture.frag), «Лише на цьому ПК · не в записі». Thermal palette/FFC: later, per model.
+  picture.frag), «Лише на цьому ПК · не в записі». Thermal palette/FFC: later, per model. No preset block in camera
+  2's ⚙ any more (owner 2026-12-17 «пресети відео тут не потрібні»: top bar menu only).
 - «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,
   corner/size/swap/enabled, the 30-fps cap and the agent's uh_usbpic removed; auto-crop kept, the stream uses it). The
   USB device = the drone's second camera in the side panel («Камера 2 · USB» / «<name> · USB»); no «USB» tile, no
