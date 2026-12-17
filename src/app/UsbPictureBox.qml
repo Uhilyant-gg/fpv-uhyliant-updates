@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Camera 2's picture (owner 2026-12-17): the rows of the main camera's «Картинка» (CameraPictureBox), adapted to the
 // USB device — only what the device itself has (usb_picture.py), set on the camera, so it is in the recording and
 // the broadcast too. «Авто» = the device's own (for white balance, exposure and focus: the device decides itself).
-// What the device cannot do of brightness / contrast / saturation is done by THIS PC for camera 2's window, under
+// What the device cannot do of brightness / contrast / saturation is done by THIS PC (an older firmware: «оновіть») for camera 2's window, under
 // «Лише на цьому ПК · не в записі» (extra_windows' pcBrightness…, PictureEffect), never doubling a device control.
 ColumnLayout {
  id: box
@@ -149,8 +149,8 @@ ColumnLayout {
  Text {
   objectName: "usbPictureMessage"
   visible: box.known && (box.view.message || "") !== "" || (!box.view.known && box.known && !box.view.old)
-  text: (box.view.message || "") !== "" ? "⚠ " + box.view.message : "Читаю налаштування камери 2…"
-  color: (box.view.message || "") !== "" ? box.red : box.sub
+  text: (box.view.message || "") !== "" ? (box.view.old ? "" : "⚠ ") + box.view.message : "Читаю налаштування камери 2…"
+  color: (box.view.message || "") !== "" ? (box.view.old ? theme.winWarnText : box.red) : box.sub
   font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
  }
 
@@ -226,7 +226,7 @@ ColumnLayout {
    text: "Лише на цьому ПК · не в записі"
    color: theme.winWarnText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
    Layout.fillWidth: true
-   HoverHint { text: box.view.old ? "Прошивка камери ще не вміє налаштовувати пристрій камери 2: оновіть Uhiles. Поки що це робить відеокарта цього ПК — лише у вікні камери 2, не в записі й не в трансляції камери." : "Пристрій камери 2 не має цих налаштувань: їх робить відеокарта цього ПК — лише у вікні камери 2, не в записі й не в трансляції камери."; delay: box.hintDelay }
+   HoverHint { text: "Пристрій камери 2 не має цих налаштувань: їх робить відеокарта цього ПК — лише у вікні камери 2, не в записі й не в трансляції камери."; delay: box.hintDelay }
   }
   Repeater {
    model: [{key: "pcBrightness", t: "Яскравість", h: "Світліше чи темніше вікно камери 2 на цьому ПК."},

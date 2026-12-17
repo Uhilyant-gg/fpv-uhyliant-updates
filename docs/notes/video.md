@@ -9,7 +9,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   line 50 Hz by itself, never shown). E3822A card 534d:0021 has only br/co/sa/hu/bl (read 2026-12-17). Station:
   UsbPictureBox in camera 2's ⚙ (rows like CameraPictureBox, «Авто» = device default; wbt/ex/fo rows: «Авто» = the
   device's automatic switch on, a value switches it off), choices per camera+device in usb-picture.json, re-sent when
-  the agent comes back or the device changes. Fallback: br/co/sa the device lacks (or firmware 404 ×3) → this PC's
+  the agent comes back or the device changes. Firmware 404 ×3 → «оновіть її до Uhiles X» (universality rule #742, no
+  half-working mode). Fallback: br/co/sa the device lacks → this PC's
   video card for camera 2's window only (extra_windows pcBrightness/pcContrast/pcSaturation −100…100, shader
   picture.frag), «Лише на цьому ПК · не в записі». Thermal palette/FFC: later, per model.
 - «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,

@@ -215,8 +215,14 @@ if SHOT:
     window.resize(460, int(panel.property('implicitHeight')))
     settle()
     window.grabWindow().save(SHOT)
-# A device without brightness/contrast/saturation (or an older firmware): those three on this PC, clearly marked.
-usbpic.v = {'known': True, 'old': True, 'rows': [], 'pcKeys': ['pcBrightness', 'pcContrast', 'pcSaturation'],
+# An older firmware: told to update, no half-working mode.
+usbpic.v = {'known': True, 'old': True, 'rows': [], 'pcKeys': [], 'message': 'оновіть її до Uhiles 2.1.34', 'busy': False}
+usbpic.changed.emit()
+settle()
+assert not find(panel, 'usbPicturePc').property('visible')
+assert find(panel, 'usbPictureMessage').property('text') == 'оновіть її до Uhiles 2.1.34'
+# A device without brightness/contrast/saturation: those three on this PC, clearly marked.
+usbpic.v = {'known': True, 'old': False, 'rows': [], 'pcKeys': ['pcBrightness', 'pcContrast', 'pcSaturation'],
             'message': '', 'busy': False}
 usbpic.changed.emit()
 settle()
@@ -226,7 +232,7 @@ assert find(panel, 'usbPicturePcTitle').property('text') == 'Лише на ць�
 assert find(panel, 'usbPicturePcRow-pcContrast').property('visible')
 find(panel, 'usbPictureAuto-pcBrightness').clicked.emit()
 assert 'pc:pcBrightness=0' in calls, calls
-usbpic.v = dict(usbpic.v, old=False, pcKeys=['pcSaturation'], rows=GRABBER[:2])
+usbpic.v = dict(usbpic.v, pcKeys=['pcSaturation'], rows=GRABBER[:2])
 usbpic.changed.emit()
 settle()
 assert not find(panel, 'usbPicturePcRow-pcBrightness').property('visible'), 'never doubles a device control'

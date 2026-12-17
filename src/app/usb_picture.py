@@ -12,9 +12,9 @@ The pilot's choices are kept here per camera and device (``usb-picture.json``: c
 and are the truth: sent at once, and checked again whenever the camera's agent comes back or another device is
 plugged in (only what differs is sent). The camera keeps them too (/etc/uhusbctl.conf, per device).
 
-When the device has no brightness / contrast / saturation (or the firmware is too old to say), those three are done
-by THIS PC's video card for camera 2's window (``pcKeys``; values in extra_windows' display, PictureEffect) — marked
-«лише на цьому ПК · не в записі», never doubling a control the device has.
+When the device has no brightness / contrast / saturation, those three are done by THIS PC's video card for camera 2's window (``pcKeys``; values in extra_windows' display, PictureEffect) — marked
+«лише на цьому ПК · не в записі», never doubling a control the device has. A firmware without /api/v1/usbctl gets
+no half-working mode: «оновіть до Uhiles X» (owner's universality rule, PR #742: only checked station↔Uhiles pairs).
 
 NOT verified on the drone (test day: each row changes camera 2's picture, «Авто» brings the device's own back).
 """
@@ -129,6 +129,19 @@ def chunks(values: dict, room: int = MAX_PATH - len(PATH) - 1) -> list[dict]:
     return out
 
 
+def update_text() -> str:
+    try:
+        import firmware_pin
+
+        version = next(iter(firmware_pin.OWN.values()))["version"]
+    except Exception:  # noqa: BLE001 - no pin readable: the line without the number
+        version = ""
+    target = f"Uhiles {version}" if version else "Uhiles"
+    return (
+        f"Прошивка камери ще не вміє налаштовувати пристрій камери 2: оновіть її до {target} («Пристрої» → «Оновити»)."
+    )
+
+
 def exposure_text(value: int) -> str:
     """UVC exposure (units of 100 µs) as the pilot reads it."""
     if value <= 0:
@@ -196,7 +209,9 @@ class UsbPicture(QObject):
             return out
         out["message"] = self._message.get(camera, "")
         if self._gone(camera):
-            out.update(known=True, old=True, pcKeys=list(PC_FOR.values()))
+            # Only checked station↔Uhiles pairs (owner's universality rule, PR #742): no half-working mode on an older
+            # firmware, the pilot is told to update it.
+            out.update(known=True, old=True, message=update_text())
             return out
         state = self._state.get(camera)
         if not state:

@@ -213,14 +213,35 @@ def test_a_refusal_is_said_on_its_row_and_the_choice_stays(tmp_path):
     assert camera.controls["sa"][0] == 10 and rows(pic)["sa"]["failed"] == ""
 
 
-def test_an_old_firmware_gives_the_pc_fallback(tmp_path):
+def test_an_old_firmware_is_told_to_update_not_half_working(tmp_path):
     camera = Camera(firmware=False)
     pic, camera, _ = make(tmp_path, camera)
     for _ in range(up.NOTFOUND_TIMES):
         pic.watch(True)
     view = pic.view()
-    assert view["old"] and view["rows"] == []
+    assert view["old"] and view["rows"] == [] and view["pcKeys"] == []
+    assert "оновіть її до Uhiles" in view["message"]
+
+
+def test_a_device_without_controls_gets_the_pc_fallback(tmp_path):
+    pic, camera, _ = make(tmp_path, Camera({}, "abcd:0001"))
+    pic.watch(True)
+    view = pic.view()
+    assert view["known"] and view["rows"] == []
     assert view["pcKeys"] == ["pcBrightness", "pcContrast", "pcSaturation"]
+
+
+def test_a_uvc_camera_with_many_controls(tmp_path):
+    full = dict(WEBCAM, sh=[3, 0, 7, 1, 3], gn=[0, 0, 255, 1, 0], ga=[100, 72, 500, 1, 100], sa=[64, 0, 128, 1, 64])
+    full.update(fa=[1, 0, 1, 1, 1], fo=[0, 0, 250, 5, 0], zo=[100, 100, 500, 1, 100], bl=[1, 0, 2, 1, 1])
+    pic, camera, _ = make(tmp_path, Camera(full, "046d:085e"))
+    pic.watch(True)
+    assert list(rows(pic)) == ["br", "co", "sa", "sh", "ga", "gn", "bl", "wbt", "ex", "fo", "zo"]
+    assert pic.view()["pcKeys"] == [], "the camera has all three itself"
+    pic.set("fo", 120)
+    assert sets(camera) == ["/api/v1/usbctl?fa=0&fo=120"]
+    pic.set("sh", 6)
+    assert camera.controls["sh"][0] == 6
 
 
 def test_nothing_without_camera_2(tmp_path):
