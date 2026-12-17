@@ -2,6 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.36 (2026-12-17): RELEASED 2.1.36 (run 50084667385; Uhiles v2.1.36 = same fw 62d33cb, retagged; agent cad38683,
+  md5 308fdb9b; PRs #761–#765). Content: zoom window stabilised relative to the ground (zoom_steady.py, phase correlation +
+  Lucas–Kanade, roll counter-rotation in the shader; shake 7.5 → 2.6 px/frame on the bench, #764); no words beside the target
+  frame (#761); landing area without GPS — rough tilt-based estimate in any direction (#763); cross at the landing ring centre
+  (#762). None verified on the drone. «Тести 2.1.36» https://claude.ai/artifact/BKxrWs2rNiHDiJSSs98tDy (carries all of 2.1.35).
 - 2.1.35 (2026-12-17): RELEASED 2.1.35 (run 50051205652; Uhiles v2.1.35 = same fw 62d33cb as v2.1.34, retagged so the
   camera number equals the station's; agent cad38683, md5 308fdb9b; PRs #754–#759). Content: target lock v2 — the station tracks
   every frame, camera tracker only as fallback, zoom window from the displayed frame + sharpening shader, GPU tracker measured and

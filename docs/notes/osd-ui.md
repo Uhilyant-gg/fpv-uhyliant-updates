@@ -182,6 +182,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
   над точкою зльоту й вітром (поки прогноз). На відео — кружечок, що зсувається за напрямком зносу (припущення: камера дивиться вперед, FOV 120°; карта виключена). Лишилося: реальний terrain/AGL, виміряний вітер, модель опору.
+  2.1.36: без GPS — «грубий прогноз» з нахилу (#763), хрестик у центрі (#762). DEFERRED (owner «Пізніше», 2026-12-17):
+  точний прогноз для Betaflight з GPS — зібрати вектор швидкості з ground speed + course (MSP_RAW_GPS), зараз там завжди грубий.
 
 - «Польоти» window (2026-12-16): one count of breaks — flight_verdict.breaks() — for the badge, tiles and recovery lines;
   what the window shows is flight_journal.py; summary.json has `v` (older ones are recounted from seconds.jsonl once).

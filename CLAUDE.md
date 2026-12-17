@@ -53,12 +53,12 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-17): RELEASED 2.1.35 (run 50051205652; Uhiles v2.1.35 = fw 62d33cb, same as v2.1.34; agent
-  cad38683, md5 308fdb9b; PRs #754–#759). 2.1.35 = target lock v2 on the station + smooth sharp zoom window (#758), station
-  crash of 2.1.34 fixed (#757), home-screen pause for a never-flown camera (#754), «Авто 1/2» range slider (#756), no «шукаю…»
-  (#755). «Тести 2.1.35» https://claude.ai/artifact/DmXQ1TJYuhWAAb5xjrwajx (carries all unchecked of 2.1.34).
-  Open: GUI stalls of 1–2.5 s at 12:23 (camera_agent._state_look, starlink_runtime._apply_ground, telemetry_fields.update);
-  target lock weak on ±20° roll and very dark frames; option А (measure on owner's flight recordings) after test flights.
+- CURRENT STATE (2026-12-17): RELEASED 2.1.36 (run 50084667385; Uhiles v2.1.36 = fw 62d33cb, same as v2.1.34; agent
+  cad38683, md5 308fdb9b; PRs #761–#765). 2.1.36 = zoom window stabilised (#764), no words beside the target frame (#761),
+  landing area without GPS + centre cross (#762, #763). 2.1.35 (same day) = target lock v2 on the station (#758), 2.1.34 crash
+  fix (#757). «Тести 2.1.36» https://claude.ai/artifact/BKxrWs2rNiHDiJSSs98tDy (carries all unchecked of 2.1.35/2.1.34).
+  Open: GUI stalls of 1–2.5 s (camera_agent._state_look, starlink_runtime._apply_ground, telemetry_fields.update); target lock
+  weak on very dark frames; option А (owner's flight recordings) after test flights; Betaflight GPS landing area deferred.
   NEXT: owner updates station + camera, safety rows first; live test — drone on Starlink, PC on wired ISP.
   Earlier releases: docs/notes/releases.md.
 
