@@ -198,6 +198,24 @@ def test_each_stream_has_its_own_way_of_showing(tmp_path):
     assert rt.display("sub") == DISPLAY_DEFAULT, "other streams are untouched"
 
 
+def test_camera_2_pc_levels_only_when_set(tmp_path):
+    """Owner 2026-12-17: brightness/contrast/saturation of camera 2 on this PC only when its USB device cannot; −100…100,
+    0 = as sent (then not in the display at all)."""
+    rt, _ = make(tmp_path)
+    rt.setDisplay("uh-thermal", "pcBrightness", 30)
+    rt.setDisplay("uh-thermal", "pcContrast", -500)
+    rt.setDisplay("uh-thermal", "pcSaturation", "x")
+    assert rt.display("uh-thermal") == {
+        "fill": False,
+        "osd": False,
+        "antifog": False,
+        "pcBrightness": 30,
+        "pcContrast": -100,
+    }
+    rt.setDisplay("uh-thermal", "pcBrightness", 0)
+    assert "pcBrightness" not in rt.display("uh-thermal")
+
+
 def test_this_pcs_own_picture_settings_are_gone(tmp_path):
     """Owner (2026-12-10, his recording of 2.1.5): «приберай, але потрібно щоб був антитуман» — the camera's own picture
     is the one; a brightness of −95 kept from before darkened his video. Old values are ignored and dropped, «Антитуман»
