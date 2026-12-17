@@ -404,6 +404,7 @@ def why_text(why: int, report: dict) -> str:
     return ", ".join(parts) or "канал гірший"
 
 
+FPS_AFTER_RESUME_S = 2.0  # the camera's fps count is ignored this long after its video resumes
 PING_AFTER_PAUSE_S = 6.0  # see VideoPresetsRuntime.agent_report
 MESSAGE_FADE_MS = 3000  # a good news line goes away by itself (owner 2026-12-10); errors stay until the next action
 
@@ -522,6 +523,8 @@ class VideoPresetsRuntime(QObject):
         self._ok = True
         self._report: dict = {}  # the link's last second (observe), for the words of «Авто»'s reason
         self._paused_at = -1e18  # the last second the video was lost or held (observe)
+        self._fps_paused = False  # the camera's video is paused on the home screen (its fps count means nothing)
+        self._fps_resumed_at = -1e18  # when that pause ended
         self._link = LinkEstimate(self._clock)
         self._fade = QTimer(self)
         self._fade.setSingleShot(True)
@@ -629,7 +632,28 @@ class VideoPresetsRuntime(QObject):
         """What the camera holds and does now (the agent's status), {} while its agent does not answer."""
         get = getattr(self._agent, "video_state", None)
         state = get() if callable(get) else None
-        return dict(state or {})
+        state = dict(state or {})
+        if "realFps" in state and self._fps_untrusted():
+            state.pop("realFps")
+        return state
+
+    def _fps_untrusted(self) -> bool:
+        """The camera's frame count is not the stream's while its video is paused on the home screen (≈5 к/с then) and
+        for FPS_AFTER_RESUME_S after it goes again (the count still covers the paused seconds): 2.1.36 bench, every
+        flight journal began with «Авто 1 · 5 к/с» while the real rate was 30."""
+        paused_for = getattr(self._agent, "video_paused", None)
+        try:
+            paused = bool(paused_for(self._device_id())) if callable(paused_for) else False
+        except Exception:
+            paused = False
+        now = self._clock()
+        if paused:
+            self._fps_paused = True
+            return True
+        if self._fps_paused:
+            self._fps_paused = False
+            self._fps_resumed_at = now
+        return now - self._fps_resumed_at < FPS_AFTER_RESUME_S
 
     def _look(self):
         """The agent answered: the flight bar and «ЗАРАЗ» follow the camera; a choice it shows is confirmed."""

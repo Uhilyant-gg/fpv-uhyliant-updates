@@ -971,7 +971,9 @@ assert charts == ['charts'], charts
 _area = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickMouseArea'][0]
 assert _area.property('cursorShape') == _Qt.PointingHandCursor
 _tip = [o for o in pulse.findChildren(QObject) if o.objectName() == 'latencyPulseTip'][0]
-assert _tip.property('text').startswith('Більше графіків'), _tip.property('text')
+_lines = _tip.property('text').split('\n')
+assert len(_lines) == 3, _lines  # 2.1.36 bench: a small three-line tip, not six
+assert 'натисніть' in _lines[2] and 'зелена' in _lines[1], _lines
 print('ok')
 """
 

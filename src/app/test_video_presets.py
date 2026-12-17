@@ -749,3 +749,23 @@ def test_a_step_s_bitrate_is_changed_by_a_click(tmp_path):
     assert not rt.setStepKbps("8", 50) and not rt.setStepKbps("2", 600), "only 0,1…12 Мбіт/с, only the keys 3…0"
     assert vp.VideoPresetsRuntime(store, Devices(), Connections(), FakeAgent()).slots[5]["bitrateKbps"] == 4096, "kept"
     assert rt.rebuildLadder() and rt.stepsKbps == list(vp.LADDER_KBPS)
+
+
+def test_fps_of_a_paused_camera_is_ignored_until_two_seconds_after_it_resumes(tmp_path):
+    """2.1.36 bench: every flight journal began with «Авто 1 · 5 к/с» (the camera's count of the paused home screen)
+    while the real stream was 30 fps."""
+    rt, agent, _ = make(tmp_path)
+    now = [100.0]
+    rt._clock = lambda: now[0]
+    paused = [True]
+    agent.video_paused = lambda device_id: paused[0]
+    rt.choose("1")
+    agent.answer(bitrateKbps=1536, fps=30, realFps=5.0, wantFps=30, fpsReason="sensor-fixing")
+    assert "5 к/с" not in rt.label and rt.fpsNote == "", rt.label  # paused: the 5 fps means nothing
+    paused[0] = False  # ▶: the video goes again, the count still covers the paused seconds
+    agent.answer(bitrateKbps=1536, fps=30, realFps=5.0, wantFps=30, fpsReason="sensor-fixing")
+    assert "5 к/с" not in rt.label and rt.fpsNote == ""
+    now[0] += 1.9
+    assert "5 к/с" not in rt.label
+    now[0] += 0.2  # past 2 s: the camera's figure counts again
+    assert rt.label == "Авто 1 · 1,5 Мбіт/с · 5 к/с"

@@ -212,10 +212,15 @@ def estimate(sample, wind=None, wind_kind=None):
 
     relative = _finite(sample.get('relativeAltitude'))
     approximate_height = False
+    # `onGround` (True/False) is the caller's hysteresis verdict; it stops a height that jitters around 0 from
+    # flapping the card. Absent (None) = the plain height test below.
+    verdict = sample.get('onGround')
+    if verdict is True:
+        return _unavailable('on-ground')
     if relative is not None:
-        if relative <= 0:
+        if relative <= 0 and verdict is not False:
             return _unavailable('on-ground')
-        height = relative
+        height = max(relative, 0.0)
     else:
         altitude = _finite(sample.get('altitude'))
         if altitude is None:

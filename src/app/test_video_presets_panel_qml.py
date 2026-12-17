@@ -102,19 +102,24 @@ assert runtime.autoKbpsAll['2']['minKbps'] == 307 and f.property('text') == '0,3
 for bad in ('abc', '', ',', '1,2,3'):
     f = type_into('autoMin2', bad)
     assert f.property('text') == '0,3' and runtime.autoKbpsAll['2']['minKbps'] == 307, bad
-# Out of the station's range: held at its end (12 Mbit/s = 12288 kbit/s; 0,1 = 100 kbit/s).
-type_into('autoMax2', '99')
-assert runtime.autoKbpsAll['2']['maxKbps'] == 12288 and all_named('autoMax2')[0].property('text') == '12'
-type_into('autoMin2', '0')
-assert runtime.autoKbpsAll['2']['minKbps'] == 100 and all_named('autoMin2')[0].property('text') == '0,1'
-# The handles never cross: the lowest cannot pass the highest (a gap of 0,1), and the other way round.
+# Out of the station's range (0,1…12 Mbit/s): refused with a red hint, the old value stays, nothing is sent.
+before = dict(runtime.autoKbpsAll['2'])
+for out_of_range in ('99', '0', '13'):
+    f = type_into('autoMax2' if out_of_range != '0' else 'autoMin2', out_of_range)
+    assert runtime.autoKbpsAll['2'] == before, out_of_range
+    assert all_named('autoHint2')[0].property('visible') and 'Дозволено' in all_named('autoHint2')[0].property('text')
+# The limits cannot cross: min >= max and max <= min are refused (not clamped), old text stays, red hint, nothing sent.
 type_into('autoMax2', '1,2')
-type_into('autoMin2', '5')
-lim = runtime.autoKbpsAll['2']
-assert lim['minKbps'] < lim['maxKbps'] and all_named('autoMin2')[0].property('text') == '1,1', lim
-type_into('autoMax2', '0,2')
-lim = runtime.autoKbpsAll['2']
-assert lim['minKbps'] < lim['maxKbps'] and all_named('autoMax2')[0].property('text') == '1,2', lim
+before = dict(runtime.autoKbpsAll['2'])
+f = type_into('autoMin2', '5')
+assert runtime.autoKbpsAll['2'] == before and f.property('text') == '0,3', runtime.autoKbpsAll['2']
+assert all_named('autoHint2')[0].property('visible') and 'Мінімум' in all_named('autoHint2')[0].property('text')
+f = type_into('autoMax2', '0,2')
+assert runtime.autoKbpsAll['2'] == before and f.property('text') == '1,2'
+assert 'Максимум' in all_named('autoHint2')[0].property('text')
+# A good value clears the hint.
+type_into('autoMin2', '0,4')
+assert not all_named('autoHint2')[0].property('visible')
 # «Авто 1» is its own.
 assert runtime.autoKbpsAll['1']['maxKbps'] == 6144
 # The slider follows the fields.

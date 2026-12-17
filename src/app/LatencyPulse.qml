@@ -155,19 +155,18 @@ Item {
   objectName: "latencyPulseTip"
   visible: root.hovered
   y: root.height + 6
-  width: Math.min(420, tipText.implicitWidth + leftPadding + rightPadding)
-  text: "Більше графіків — натисніть\n" + (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
-      + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона · ▲ вище звичайного"
-      + (root.delay.normal !== null && root.delay.normal !== undefined ? " (" + Math.round(Number(root.delay.normal)) + " мс)" : "")
-      + (root.hasSecond ? "\nСиня лінія — Кам 2" : "")
-      + "\nЧервоний стовпчик — обрив, риска — втрати"
+  width: Math.min(460, tipText.implicitWidth + leftPadding + rightPadding)
+  // Three lines (2.1.36 bench: six were too many): the moment, the colours (and the second camera), the rest.
+  text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
+      + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона" + (root.hasSecond ? " · синя — Кам 2" : "")
+      + "\nЧервоний стовпчик — обрив · риска — втрати · натисніть — більше"
   contentItem: Text {
    id: tipText
    text: tip.text
    color: theme.text
    font.pixelSize: 12
    wrapMode: Text.WordWrap
-   width: Math.min(420 - tip.leftPadding - tip.rightPadding, implicitWidth)
+   width: Math.min(460 - tip.leftPadding - tip.rightPadding, implicitWidth)
   }
  }
 }
