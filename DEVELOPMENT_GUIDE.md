@@ -18,6 +18,21 @@ Maximum-automation checklist (owner directive, applies to every change):
 3. When it cannot, it says exactly what is missing and what the person should do, in human language.
 4. Automatic actions are visible (status/result), safe to repeat, and never guess identity, success or consent.
 
+Universality rule (owner directive 2026-12-17: «все має працювати на будь якому дроні з будь якою конфігурацією»), applies to every change:
+1. Never build for the owner's bench drone only. Camera chip/sensor, firmware version, flight controller (Betaflight, INAV, ArduPilot…), radio and protocol, second video device (capture card, UVC camera, thermal or none), sound, Starlink or other link, one or many cameras: the station detects what is there and adapts.
+2. Ask the device what it can do (capabilities, ranges, defaults) instead of hard-coding one model's values; show only what this drone has, hide what it lacks, never a dead control.
+3. When the best path is missing, fall back to the next one that still works (camera → PC, own firmware → stock, auto → stated manual step), and say which one is in use.
+4. Tests cover at least one other configuration than the bench drone (another device, a missing feature, an older firmware); a check that only passes on one drone is not done.
+Owner's additions (2026-12-17):
+5. Any camera (chip, sensor, resolution) — but only on our firmware Uhiles; the station does not work with other firmware (OpenIPC/stock is only flashed to Uhiles, never flown).
+6. Any flight controller (Betaflight, INAV, ArduPilot, PX4; any port/baud) or none at all (video only): OSD, control and the arm block follow what the FC really reports.
+7. Any radio and protocol (EdgeTX or other, CRSF/SBUS, any ARM channel, any switches): found by the station, never by a fixed channel number.
+8. Zero, one or several cameras on a drone; the second video may be a capture card, a UVC camera, a thermal one or nothing.
+9. Any link (Starlink, wired ISP, Wi‑Fi router, LAN, tunnel, IPv4/IPv6): nothing tied to one address range or one router.
+10. Any Windows PC (weak or strong; AMD/NVIDIA/Intel GPU or none; any scale, 1–3 monitors, any Windows language/time zone): no hardware decoding → the CPU decodes and the station says so.
+11. Versions: only verified (released and pinned) Uhiles versions are supported together with a station; anything else gets «Оновити до X», never a half-working mode.
+12. A device the station cannot recognise is never guessed: it shows «невідомо» and blocks only what is unsafe for flight (arm, control); the rest works.
+
 Manual IP and manual controller transport/port configuration are fallbacks to automatic discovery/detection. Advanced contains additional controls for otherwise normal operation. Service Mode contains recovery, manual firmware, fullflash, low-level/developer diagnostics and Hardware E2E validation.
 
 Normal firmware UX exposes the practical device/update decision while catalog, integrity, binding, reboot rediscovery and verification stay internal unless intervention is required. Diagnostics presents the practical problem before technical evidence and offers Fix only for known deterministic non-destructive remediation.
