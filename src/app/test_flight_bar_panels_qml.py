@@ -74,6 +74,8 @@ VP = make('VP', {'busy': bool, 'label': str},
            'nowFor': ((int,), 'QVariantMap', lambda self, c: dict(NOW0) if c == 0 else {}),
            'wantFor': ((int,), 'QVariantMap', lambda self, c: {'name': 'Середній', 'size': '1920x1080', 'fps': 30, 'bitrateKbps': 2048, 'heldWhy': 'тепловізор у кадрі — до 30 к/с'} if c == 0 else {}),
            'autoLimitsFor': ((int,), 'QVariantMap', lambda self, c: {'maxKbps': 6144, 'minKbps': 512, 'maxFps': 60, 'minFps': 15, 'maxDelayMs': 150, 'reaction': 'normal'}),
+           'autoRowsFor': ((int,), 'QVariantList', lambda self, c: [{'key': '1', 'title': 'Авто 1', 'details': '0,5…6 Мбіт/с · пінг до 150 мс', 'chosen': False},
+                                                                   {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · пінг до 150 мс', 'chosen': False}]),
            'chooseFor': ((int, str), bool, lambda self, c, k: chosen.append((c, k)) or True)})
 chosen = []
 Windows = make('Windows', {'windows': 'QVariantList', 'sources': 'QVariantList'})
@@ -140,11 +142,13 @@ props = dict(
                       delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': 'Більша частина — цей ПК.'},
                       advice=['Втрачається 2,5% пакетів по дорозі від дрона → знизьте пресет (менший бітрейт) або увімкніть «Авто».']),
 )
-SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 'QVariantList', 'autoShare': 'QVariantMap'},
+SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 'QVariantList', 'autoShare': 'QVariantMap', 'autoRows': 'QVariantList'},
           {'choose': ((str,), bool, lambda self, k: second_chosen.append(k) or True)})
 second_chosen = []
 props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий',
                             autoShare={'text': 'до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою'},
+                            autoRows=[{'key': '1', 'title': 'Авто 1', 'details': '0,1…6 Мбіт/с', 'chosen': False},
+                                      {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою', 'chosen': False}],
                             presets=[{'key': '2', 'name': 'Мінімум', 'size': '352x288', 'fps': 15, 'bitrateKbps': 100, 'active': False, 'nearest': ''},
                                      {'key': '7', 'name': 'Високий', 'size': '720x576', 'fps': 25, 'bitrateKbps': 4096, 'active': True, 'nearest': ''}])
 Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'history': 'QVariantMap', 'worsening': bool, 'trendText': str})
@@ -299,7 +303,8 @@ QMetaObject.invokeMethod(menu, 'refresh')
 items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items] == ['2', '7'] and [i['key'] for i in items if i['active']] == ['7'], items
-assert 'поступається першою' in child(bar, 'flightBarPresetAuto').property('text')
+assert 'поступається першою' in child(bar, 'flightBarPresetAuto2').property('text')
+assert child(bar, 'flightBarPresetAuto').property('text') == 'Авто 1: 0,1…6 Мбіт/с'
 # Owner (2026-12-17): camera 2's menu has its own «Налаштування» — its card in «Відеопотоки», not camera 1's window.
 assert menu.property('hasSettings'), 'camera 2 has its settings too'
 assert child(bar, 'flightBarPresetTitle').property('text') == 'Камера 2 · USB'
@@ -308,7 +313,8 @@ bar.openPresets.connect(lambda stream, name: _opened2.append(stream))
 QMetaObject.invokeMethod(child(bar, 'flightBarPresetSettings'), 'triggered')
 assert _opened2 == [2], _opened2
 QMetaObject.invokeMethod(child(bar, 'flightBarPresetAuto'), 'triggered')
-assert second_chosen == ['1'] and chosen == [], 'camera 2\'s menu never chooses the main camera\'s preset'
+QMetaObject.invokeMethod(child(bar, 'flightBarPresetAuto2'), 'triggered')
+assert second_chosen == ['1', '2'] and chosen == [], 'camera 2\'s menu never chooses the main camera\'s preset'
 menu.setProperty('channel', 0)
 props['extraWindows']._v['windows'] = _wins
 props['extraWindows'].changed.emit(); app.processEvents()
@@ -333,8 +339,10 @@ items = menu.property('items')
 items = items.toVariant() if hasattr(items, 'toVariant') else items
 assert [i['key'] for i in items if i['active']] == ['6'] and not menu.property('auto'), items
 _auto = child(bar, 'flightBarPresetAuto')
-assert _auto.property('text') == 'Авто: 0,5…6 Мбіт/с · 15…60 к/с · пінг до 150 мс', 'with its limits, no long dashes'
+assert _auto.property('text') == 'Авто 1: 0,5…6 Мбіт/с · пінг до 150 мс', 'with its limits, no long dashes'
 assert _auto.property('key') == '1' and not _auto.property('chosen'), 'the key that picks it: 1'
+_auto2 = child(bar, 'flightBarPresetAuto2')
+assert _auto2.property('text') == 'Авто 2: 0,1…1,2 Мбіт/с · пінг до 150 мс' and _auto2.property('key') == '2', 'owner 2026-12-17'
 assert child(bar, 'flightBarPreset6').property('chosen') and child(bar, 'flightBarPreset6').property('title') == 'Середній'
 assert child(bar, 'flightBarPresetTitle').property('text') == 'Камера 1'
 assert menu.property('hasSettings'), 'camera 1: its settings at the bottom'

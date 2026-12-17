@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The station's video presets (owner 2026-12-10 redesign): «Авто» as the main mode in a big card on top (what it chose
-// now and why; its limits under ⚙), then the nine presets by hand with a «якість» and a «плавність» bar (the quality
+// now and why; its limits under ⚙), then the eight presets by hand with a «якість» and a «плавність» bar (the quality
 // bench), «канал не витягне» / «радимо» from the station's measurement of the link (never a switch by itself), and for
 // the chosen one what really comes in. A click on a preset opens its settings under it.
 Item {
@@ -146,7 +146,7 @@ Item {
   Text { text: root.inHub ? "Відеопотоки" : "ПРЕСЕТИ ВІДЕО"; color: root.fg; font.pixelSize: 20; font.bold: true }
   Text {
    text: "ⓘ"; color: root.sub; font.pixelSize: 16
-   HoverHint { delay: 300; text: "«Авто» — головний режим: камера сама підбирає бітрейт і кадри/с за каналом. Або один із 9 пресетів (клавіші 2…9, 0): кожен наступний — помітно чіткіша або плавніша картинка й ≈1,7 раза більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
+   HoverHint { delay: 300; text: "«Авто 1» і «Авто 2» (клавіші 1 і 2) — камера сама підбирає бітрейт і кадри/с за каналом, кожне у своїх межах. Або один із 8 пресетів (клавіші 3…9, 0): кожен наступний — чіткіша картинка й ≈1,7–2 рази більше каналу. Пресети однакові для всіх камер; станція пам’ятає, який пресет кожна камера мала останнім. Станція позначає, що канал не витягне і що радить, але сама нічого не перемикає." }
   }
   Item { Layout.fillWidth: true }
   // «Скинути» asks first, then the station's 9 presets come back (owner 2026-12-11: the ⚙ with one item went).
@@ -155,7 +155,7 @@ Item {
    objectName: "videoPresetsReset"
    flat: true; text: "Скинути"
    onClicked: resetConfirm.open()
-   HoverHint { text: "Повернути стандартні 9 пресетів" }
+   HoverHint { text: "Повернути стандартні 8 пресетів" }
    Popup {
     id: resetConfirm
     objectName: "videoPresetsResetConfirm"
@@ -167,7 +167,7 @@ Item {
     background: Rectangle { color: theme.surface; border.color: theme.accent; radius: 8 }
     ColumnLayout {
      spacing: 10
-     Text { text: "Повернути стандартні 9 пресетів?\nВаші зміни пресетів зникнуть."; color: root.fg; font.pixelSize: 13 }
+     Text { text: "Повернути стандартні 8 пресетів?\nВаші зміни пресетів зникнуть."; color: root.fg; font.pixelSize: 13 }
      RowLayout {
       Layout.alignment: Qt.AlignRight
       Button { objectName: "videoPresetsResetNo"; flat: true; text: "Ні"; onClicked: resetConfirm.close() }
@@ -222,15 +222,15 @@ Item {
     RowLayout {
      Layout.fillWidth: true
      spacing: 10
-     Text { text: "1"; color: root.sub; font.pixelSize: 15; font.bold: true }
-     Text { text: "AUTO"; color: root.fg; font.pixelSize: 15; font.bold: true }
+     Text { text: String(videoPresets.autoMode); color: root.sub; font.pixelSize: 15; font.bold: true }
+     Text { text: "AUTO " + videoPresets.autoMode; color: root.fg; font.pixelSize: 15; font.bold: true }
      Text { text: "головний режим"; color: root.sub; font.pixelSize: 12 }
      Item { Layout.fillWidth: true }
      Button {
       objectName: "videoPresetsAutoOn"
       visible: !parent.parent.parent.card.on && !root.inHub  // in the hub the cameras' chips do it
-      text: "Увімкнути Авто"
-      onClicked: videoPresets.choose("1")
+      text: "Увімкнути Авто " + videoPresets.autoMode
+      onClicked: videoPresets.choose(String(videoPresets.autoMode))
      }
      Text { visible: parent.parent.parent.card.on; text: "увімкнено"; color: root.green; font.pixelSize: 12; font.bold: true }
      Button {
@@ -269,7 +269,7 @@ Item {
    anchors.fill: parent; anchors.margins: 10
    spacing: 8
    Text {
-    text: "Бітрейт і кадри підлаштовуються під канал для кожної камери, щоб пінг до дрона не перевищував заданий. Розмір картинки не змінюється. Межі однакові для всіх камер."
+    text: "Бітрейт і кадри підлаштовуються під канал для кожної камери, щоб пінг до дрона не перевищував заданий. Розмір картинки не змінюється. Межі однакові для всіх камер. Тут — межі «Авто 1»; «Авто 2» має свої найменший і найбільший бітрейт (у картці камери вгорі), решту бере звідси."
     color: root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    LimitSlider { objectName: "autoMaxKbps"; key: "maxKbps"; title: "Найбільший бітрейт"; hint: "Камера ніколи не перевищує"; log: true; from: root.ranges.kbps[0]; to: root.ranges.kbps[1]; unit: "kbps" }
@@ -336,7 +336,7 @@ Item {
    Layout.topMargin: 6
    spacing: 10
    Text {
-    text: "ПРЕСЕТИ ВРУЧНУ · клавіші 2…9, 0 · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true
+    text: "ПРЕСЕТИ ВРУЧНУ · клавіші 3…9, 0 · клік — змінити"; color: root.sub; font.pixelSize: 12; font.bold: true; Layout.fillWidth: true
     HoverHint { text: "Пресети належать станції, а не камері: будь-яку камеру можна перемкнути на будь-який пресет. Станція пам’ятає, який пресет кожна камера мала останнім, і після підключення сама повертає його в камеру." }
    }
    Text { text: "якість"; color: root.sub; font.pixelSize: 11; Layout.preferredWidth: 72; HoverHint { text: "Наскільки чиста картинка в русі: виміряно на стенді на справжніх FPV-відео з кодером, як у камері" } }

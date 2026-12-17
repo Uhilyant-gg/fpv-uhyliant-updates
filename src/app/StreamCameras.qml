@@ -4,7 +4,9 @@ import QtQuick.Layouts
 
 // «Налаштування станції» → «Відеопотоки» (owner 2026-12-16): the preset of each video stream of a camera — the main
 // one and «Камера 2 · USB» (blue) — with the same ladder as their rows on the flight screen. The choice is the
-// models' own (videoPresets, secondPresets): a camera that is not connected gets it when it is.
+// models' own (videoPresets, secondPresets): a camera that is not connected gets it when it is. The same layout for both
+// (owner 2026-12-17): «Авто 1 · Авто 2 · 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6», and under it each «Авто»'s own
+// lowest and highest bitrate.
 ColumnLayout {
  id: root
  objectName: "streamCameras"
@@ -23,17 +25,54 @@ ColumnLayout {
   return cameras.length ? cameras[0].id : ""
  }
  readonly property var mainSteps: {
-  var out = [{key: "1", label: "Авто"}], slots = videoPresets.slots
+  var out = [{key: "1", label: "Авто 1"}, {key: "2", label: "Авто 2"}], slots = videoPresets.slots
   for (var i = 0; i < slots.length; i++)
-   if (!slots[i].empty) out.push({key: slots[i].key, label: slots[i].key >= "2" && slots[i].key <= "8" ? mbps(slots[i].bitrateKbps) : slots[i].name})
+   if (!slots[i].empty) out.push({key: slots[i].key, label: slots[i].auto ? mbps(slots[i].bitrateKbps) : slots[i].name})
   return out
  }
  readonly property var secondSteps: {
-  var out = [{key: "1", label: "Авто"}], list = second ? second.presets : []
+  var out = [{key: "1", label: "Авто 1"}, {key: "2", label: "Авто 2"}], list = second ? second.presets : []
   for (var i = 0; i < list.length; i++) out.push({key: list[i].key, label: mbps(list[i].bitrateKbps)})
   return out
  }
  function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
+ readonly property var limitChoices: videoPresets.autoLimitChoices
+ function choiceIndex(kbps) {
+  var best = 0
+  for (var i = 0; i < limitChoices.length; i++) if (Math.abs(Math.log(limitChoices[i] / kbps)) < Math.abs(Math.log(limitChoices[best] / kbps))) best = i
+  return best
+ }
+
+ // One «Авто»'s limits: «Авто 1  від [0,1] до [6] Мбіт/с».
+ component AutoLimits: RowLayout {
+  id: lim
+  property int cam: 1
+  property int mode: 1
+  readonly property var pair: ((videoPresets.autoKbpsAll[String(cam)] || {})[String(mode)]) || ({minKbps: 100, maxKbps: 6144})
+  function save(key, kbps) {
+   if (cam === 2 && root.second) root.second.setAutoKbps(mode, key, kbps)
+   else videoPresets.setAutoKbps(cam, mode, key, kbps)
+  }
+  spacing: 6
+  Text { text: "Авто " + lim.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.preferredWidth: 56 }
+  Text { text: "від"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+  ComboBox {
+   objectName: "streamAutoMin" + lim.cam + "_" + lim.mode
+   implicitWidth: 76
+   model: root.limitChoices.map(root.mbps)
+   currentIndex: root.choiceIndex(lim.pair.minKbps)
+   onActivated: function(i) { lim.save("minKbps", root.limitChoices[i]) }
+  }
+  Text { text: "до"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+  ComboBox {
+   objectName: "streamAutoMax" + lim.cam + "_" + lim.mode
+   implicitWidth: 76
+   model: root.limitChoices.map(root.mbps)
+   currentIndex: root.choiceIndex(lim.pair.maxKbps)
+   onActivated: function(i) { lim.save("maxKbps", root.limitChoices[i]) }
+  }
+  Text { text: "Мбіт/с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true }
+ }
 
  component Chip: Rectangle {
   id: chip
@@ -124,6 +163,8 @@ ColumnLayout {
       }
      }
     }
+    AutoLimits { cam: card.modelData; mode: 1 }
+    AutoLimits { cam: card.modelData; mode: 2 }
     Text {
      visible: card.usb
      text: "Коли в камеру вставлено USB-пристрій. Обидві на «Авто» ділять канал: камера 2 поступається першою."

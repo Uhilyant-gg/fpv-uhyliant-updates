@@ -73,11 +73,11 @@ def all_named(name):
     return found
 
 rows = all_named('videoPresetEdit')
-assert len(rows) == 9, len(rows)
+assert len(rows) == 8, len(rows)
 assert not all_named('videoPresetsNow0'), 'no «ЗАРАЗ» block any more (owner 2026-12-10)'
 assert all_named('videoPresetsAutoCard'), 'AUTO: a big card on top'
 assert all_named('videoPresetsAutoHead')[0].property('text') == 'Авто вимкнено'
-assert len(all_named('videoPresetQuality')) == 9 and len(all_named('videoPresetSmooth')) == 9, 'a bar each'
+assert len(all_named('videoPresetQuality')) == 8 and len(all_named('videoPresetSmooth')) == 8, 'a bar each'
 assert not all_named('videoPresetsMenu') and all_named('videoPresetsReset'), '«Скинути» in place of the ⚙ (owner 2026-12-11)'
 assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelaySlider')) == 1, 'AUTO: the limits as sliders'
 all_named('autoReaction_fast')[0].clicked.emit()
@@ -142,7 +142,7 @@ assert runtime.slots[7]['fec'] == 'off', 'the choice is kept in the preset'
 assert not all_named('videoPresetEditor'), 'closed after saving'
 assert not sent, 'nothing sent to the camera from this window'
 
-# «Скинути» asks first (owner 2026-12-11): «Ні» keeps the edited preset, «Так» brings the station's 9 back.
+# «Скинути» asks first (owner 2026-12-11): «Ні» keeps the edited preset, «Так» brings the station's 8 back.
 confirm = panel.findChild(QObject, 'videoPresetsResetConfirm')
 def in_confirm(name):
     found = []

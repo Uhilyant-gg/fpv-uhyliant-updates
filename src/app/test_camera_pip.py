@@ -390,10 +390,22 @@ def test_camera_two_ladder_steps_go_as_they_are_or_as_the_nearest_on_an_older_fi
     """Owner 2026-12-16: camera 2's ladder (second_presets) as «k<kbit/s>» to a firmware that says "ladder" (fw#65); an
     older one gets the nearest of its own four, the pilot's step kept here."""
     pip, agent = make()
-    agent.st = state(preset="auto", ladder=True)
+    agent.st = state(preset="auto", ladder=True, steps=[100, 200, 300, 600, 1024, 1946, 3482, 6144], amin=0, amax=0)
     pip.refresh()
-    pip.setPreset("k1200")
-    assert agent.calls[-1] == "/api/v1/pip?preset=k1200" and pip.wantedPreset == "k1200" and pip.ladder
+    pip.setPreset("k1024")
+    assert agent.calls[-1] == "/api/v1/pip?preset=k1024" and pip.wantedPreset == "k1024" and pip.ladder
+    pip.auto_limits = lambda mode: {"minKbps": 100, "maxKbps": 1229 if mode == 2 else 6144}
+    pip.setPreset("auto2")
+    assert agent.calls[-1] == "/api/v1/pip?preset=auto&amin=100&amax=1229" and pip.wantedPreset == "auto2"
+    assert pip.autoLimits, "this firmware takes «Авто»'s limits for camera 2"
+    fw65, agent = make()
+    agent.st = state(preset="auto", ladder=True)
+    fw65.refresh()
+    fw65.auto_limits = pip.auto_limits
+    fw65.setPreset("k1024")
+    assert agent.calls[-1] == "/api/v1/pip?preset=k1200" and not fw65.ladder, "fw#65's seven: the nearest"
+    fw65.setPreset("auto2")
+    assert agent.calls[-1] == "/api/v1/pip?preset=auto", "no limits to a firmware that does not take them"
     old, agent = make()
     agent.st = state(preset="auto")
     old.refresh()
