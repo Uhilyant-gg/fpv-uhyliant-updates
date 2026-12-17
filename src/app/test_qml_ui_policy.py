@@ -116,6 +116,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StreamSettingsPanel.qml",
                 "CameraPictureBox.qml",
                 "UsbCameraBox.qml",
+                "UsbPictureBox.qml",
                 "StreamsSidebar.qml",
                 "PictureEffect.qml",
                 "VideoZoom.qml",

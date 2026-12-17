@@ -4233,3 +4233,37 @@ def test_the_home_screens_agent_gets_its_cameras_flight_controller_port(tmp_path
     agent._devices.items = [{"id": "cam"}]
     agent._home = "cam"
     assert agent._fc_link_now() == ca.fc_conf(found)
+
+
+def test_a_camera_that_is_restarting_is_tried_again_in_seconds_not_a_minute(tmp_path):
+    """Bench 2.1.33: the camera restarted (⚙, an update); the start during its boot could not log in and the next try
+    waited RETRY_FAILED_S, so a flight begun right after had no agent (first picture at 4–5 s). A login that failed
+    is tried again in RETRY_UNREACHABLE_S; a camera that let the station in and still failed keeps the minute."""
+    agent, shell, *_ = make(tmp_path)
+
+    class Down:
+        def __enter__(self):
+            raise OSError("no route")
+
+        def __exit__(self, *a):
+            return False
+
+    agent._shell_for = lambda h: Down()
+    before = time.monotonic()
+    agent._ensure()
+    assert not agent._session
+    assert before + ca.RETRY_UNREACHABLE_S - 1 <= agent._next_try <= time.monotonic() + ca.RETRY_UNREACHABLE_S
+    assert ca.RETRY_UNREACHABLE_S < ca.RETRY_FAILED_S
+
+    def broken_put(path, data, mode):
+        raise OSError("disk full")
+
+    shell.put = broken_put
+    agent._shell_for = lambda h: shell
+    agent._next_try = 0.0
+    agent._ensure()
+    assert not agent._session and agent._next_try >= time.monotonic() + ca.RETRY_FAILED_S - 1
+    agent._shell_for = lambda h: Shell()
+    agent._next_try = 0.0
+    agent._ensure()
+    assert agent._session, "the camera is back: the agent starts"

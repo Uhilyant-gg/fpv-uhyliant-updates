@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // «Камера 2 · USB» in its ⚙ (owner 2026-12-16, «в налаштуваннях камери юсб те ж саме що і в основній камері»): the same
-// window as the main camera's ⚙, with what applies to a USB camera — its name, its preset (Авто / Мінімум / Баланс /
-// Максимум, as the main camera's on the top bar) and whether the camera sends it now. The device is picked by itself
+// window as the main camera's ⚙, with what applies to a USB camera — whether the camera sends it now (no name
+// field and no preset here, owner 2026-12-17; the preset is in the top bar's menu). The device is picked by itself
 // (the first one the camera can use); another one only when several are plugged in. No corner, size or «Показ»: the
 // camera composes nothing any more, the USB camera is always its own stream and window.
 ColumnLayout {
@@ -66,59 +66,14 @@ ColumnLayout {
   }
  }
 
- // «Назва», as the main camera's: the window, the side panel and the recording use it.
- RowLayout {
-  Layout.fillWidth: true
-  spacing: 8
-  Text { text: "Назва"; color: box.fg; font.family: theme.font; font.pixelSize: 14 }
-  TextField {
-   objectName: "usbCameraName"
-   Layout.fillWidth: true
-   maximumLength: 24
-   placeholderText: "Напр. «Тепловізор» або «Денна камера»"
-   text: box.known ? cameraPip.ownName : ""
-   font.family: theme.font; font.pixelSize: 14
-   verticalAlignment: TextInput.AlignVCenter
-   color: box.fg; placeholderTextColor: theme.winMuted
-   implicitHeight: 32
-   background: Rectangle { radius: 8; color: theme.winTile; border.width: 1; border.color: parent.activeFocus ? theme.cam2Line : theme.winBorder }
-   onEditingFinished: if (box.known && text !== cameraPip.ownName) cameraPip.setName(text)
-   HoverHint { text: "Як назвати цю камеру у вікні, на панелі й у записі. Порожньо — «Камера 2 · USB»."; delay: box.hintDelay }
-  }
- }
+ // No «Назва» here (owner 2026-12-17: «назва теж не потрібна»).
  Text { // the device and its format; the size and frame rate are in the status line
   objectName: "usbDevice"
   text: box.known ? [cameraPip.usbName, cameraPip.usbInfo.split(" · ").pop()].filter(function (t) { return t !== "" }).join(" · ") : ""
   color: box.sub; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true
  }
 
- // Its preset (Авто gives way first on a weak link: owner decision A).
- ColumnLayout {
-  objectName: "usbPreset"
-  visible: box.known && cameraPip.hasPreset
-  Layout.fillWidth: true
-  spacing: 4
-  Text { text: "Пресет"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
-  RowLayout {
-   Layout.fillWidth: true
-   spacing: 6
-   Repeater {
-    model: [{p: "auto", t: "Авто", h: "Слідкує за каналом: на слабкому каналі першим знижується цей потік (бітрейт, кадри, пауза), основне відео — потім. Повертається сам."},
-            {p: "min", t: "Мінімум", h: "≈0,15 Мбіт/с, 10 к/с: найменше навантаження на канал."},
-            {p: "bal", t: "Баланс", h: "≈0,4 Мбіт/с, 25 к/с."},
-            {p: "max", t: "Максимум", h: "≈1 Мбіт/с, 25 к/с, повна роздільність пристрою."}]
-    delegate: Choice {
-     required property var modelData
-     objectName: "usbPreset-" + modelData.p
-     text: modelData.t
-     hint: modelData.h
-     chosen: box.known && cameraPip.preset === modelData.p
-     enabled: box.can
-     onClicked: cameraPip.setPreset(modelData.p)
-    }
-   }
-  }
- }
+ // No preset here (owner 2026-12-17: «пресети відео тут не потрібні»): camera 2's presets are in the top bar's menu.
 
  // Several devices plugged in: which one is this camera (one at a time); unsupported ones with the reason.
  ColumnLayout {
