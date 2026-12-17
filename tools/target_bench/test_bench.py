@@ -28,7 +28,7 @@ def test_the_truth_follows_the_made_up_camera():
 
 def test_the_zoom_window_synchronised_with_the_screen_shakes_less_than_the_newest_place():
     still = _still()
-    name, kind, frames, truth = bench._render_scene(("noise", still, "shake", 1.0, 1))
+    name, kind, frames, truth, _ = bench._render_scene(("noise", still, "shake", 1.0, 1))
     aim = (truth[0][0] / scenes.W, truth[0][1] / scenes.H)
     places, ready, lost, _ = bench.run_tracker("tmpl", frames, aim, None)
     synced = bench.metrics(bench.display("tmpl", places, ready, lost, len(frames)), truth)
@@ -36,3 +36,16 @@ def test_the_zoom_window_synchronised_with_the_screen_shakes_less_than_the_newes
     camera = bench.metrics(bench.camera_display(truth, len(frames)), truth)
     assert synced["lost"] == 0 and synced["on"] > 90
     assert synced["jit"] < newest["jit"] and synced["jit"] < camera["jit"], (synced, newest, camera)
+
+
+def test_the_held_still_window_shakes_far_less_than_the_one_on_the_newest_place():
+    still = _still()
+    name, kind, frames, truth, views = bench._render_scene(("noise", still, "vibe", 1.0, 1))
+    aim = (truth[0][0] / scenes.W, truth[0][1] / scenes.H)
+    out = {}
+    for way in ("tmpl", "steady"):
+        places, ready, lost, _ = bench.run_tracker(way, frames, aim, None)
+        shown = bench.display(way, places, ready, lost, len(frames))
+        out[way] = bench.shake(shown, views)
+    assert out["steady"]["shake"] < out["tmpl"]["shake"] / 2, out
+    assert out["steady"]["roll"] < out["tmpl"]["roll"] / 2, out

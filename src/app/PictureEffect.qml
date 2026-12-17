@@ -27,5 +27,7 @@ ShaderEffect {
  property vector2d srcTexel: Qt.vector2d(1 / Math.max(sourceSize.width, 1), 1 / Math.max(sourceSize.height, 1))
  // The mouse-wheel zoom (VideoZoom.rect): the part of the picture shown, x, y, width, height.
  property vector4d zoom: Qt.vector4d(0, 0, 1, 1)
+ // The part shown turned about its middle (cos, sin): the held-still zoom window's counter-roll (TargetZoom).
+ property vector2d spin: Qt.vector2d(1, 0)
  fragmentShader: Qt.resolvedUrl("shaders/picture.frag.qsb")
 }

@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = r"""
+import math
 import os
 import sys
 import tempfile
@@ -180,6 +181,38 @@ try:
     settle()
     mx, my = crop_middle()
     assert abs(mx - 768) < 1 and abs(my - 216) < 1, (mx, my)
+    # held still (owner 2026-12-17 «тремтіння картинки в вікні зуму»): the window tells the station its cut's size and
+    # shows the station's frame with that frame's own cut (turned, scaled), the target where the station says
+    cut = tracker._cut
+    want = (box.property('width') / 3 / 1280, box.property('height') / 3 / 720)
+    assert abs(cut[0] - want[0]) < 1e-3 and abs(cut[1] - want[1]) < 1e-3, (cut, want)
+    assert not box.property('steady'), 'no held-still frames yet: it cuts the main video as before'
+    tracker._zoom_pose = {'valid': True, 'x': 0.6, 'y': 0.3, 'angle': 0.1, 'scale': 1.2, 'spotX': 0.7, 'spotY': 0.5,
+                          'frozen': False, 'frameW': 1920, 'frameH': 1080}
+    tracker._zoom_at = time.monotonic() + 5  # (a held-still frame «now»: not stale during the checks)
+    tracker._set_zoom_steady(True)
+    settle()
+    assert box.property('steady')
+    sharp = box.findChild(QQuickItem, 'targetZoomSharp')
+    assert sharp.property('source').objectName() == 'targetZoomSteadyPicture'
+    r = box.property('region')
+    z = box.property('steadyZoom')
+    # the cut's middle (0.6, 0.3 of 1920×1080) in the copied square, its size ×1.2
+    assert abs(r.x() + (z.x() + z.z() / 2) * r.width() - 1152) < 1 and abs(r.y() + (z.y() + z.w() / 2) * r.height() - 324) < 1
+    assert abs(z.z() * r.width() - want[0] * 1920 * 1.2) < 1, (z.z() * r.width(), want[0] * 1920 * 1.2)
+    assert abs(sharp.property('spin').x() - math.cos(0.1)) < 1e-6 and abs(sharp.property('spin').y() - math.sin(0.1)) < 1e-6
+    spot = box.findChild(QQuickItem, 'targetZoomSpot')
+    assert abs(spot.property('x') + spot.property('width') / 2 - 0.7 * box.property('width')) < 1
+    # the target left the picture: the last picture stays, dimmed, «ціль за кадром»
+    tracker._zoom_pose = {**tracker._zoom_pose, 'frozen': True}
+    tracker.zoomChanged.emit()
+    settle(0.4)
+    assert word.property('text') == 'ціль за кадром', word.property('text')
+    assert sharp.property('opacity') < 0.5
+    tracker._set_zoom_steady(False)
+    settle()
+    assert not box.property('steady') and sharp.property('source').objectName() == 'targetZoomPicture'
+    assert word.property('text') == 'Ціль'
     zoom.pickAt(700.0, 500.0)
     settle()
     assert not zone.hasTarget and not box.property('visible'), 'a release closes it'

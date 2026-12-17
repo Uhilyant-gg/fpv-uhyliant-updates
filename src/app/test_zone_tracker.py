@@ -580,3 +580,50 @@ def test_a_target_that_grows_or_turns_is_held(spin, zoom):
     assert not tracker.lost, "held all the way"
     assert tracker.retakes >= 1, "the patch took the target's new look"
     assert max(errors) < 8, max(errors)
+
+
+def test_the_zoom_window_gets_each_frame_on_the_screen_with_that_frames_own_cut(qapp):
+    # owner 2026-12-17 «тремтіння картинки в вікні зуму»: the held-still zoom window shows the very frame on the screen
+    # together with the cut worked out for it (zoom_steady) — never a newer frame's cut, never before it is known
+    from PySide6.QtCore import QSize
+    from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
+
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    sink = QVideoSink()
+    got = []
+    sink.videoFrameChanged.connect(lambda frame: got.append(frame.startTime()))
+
+    def frame(when):
+        f = QVideoFrame(QVideoFrameFormat(QSize(W, H), QVideoFrameFormat.PixelFormat.Format_YUV420P))
+        f.setStartTime(when)
+        return f
+
+    def offer(cx, when):
+        view = _view(ground, cx, 600)
+        runtime.offer_gray(view, when, view.astype(np.uint8))
+
+    try:
+        runtime.addZoomOutput(sink)
+        runtime.setZoomCut(0.1, 0.1)
+        runtime.set_active(True, 0.5, 0.5)
+        offer(600, 0)
+        _wait(qapp, lambda: runtime.following)
+        runtime.displayed(0, frame(0))
+        _wait(qapp, lambda: runtime.zoomSteady)
+        assert runtime.zoomSteady and got == [0]
+        first = runtime.zoomPose
+        assert first["valid"] and first["x"] == pytest.approx(0.5, abs=0.01) and first["frameW"] == W
+        # the next frame goes on the screen before its cut is worked out: the window waits for it, then shows both
+        runtime.displayed(33_000, frame(33_000))
+        _wait(qapp, lambda: False, 0.05)
+        assert got == [0], "not before its cut is known"
+        offer(590, 33_000)  # the ground slid 10 px: the window's cut goes with it, its picture stands
+        _wait(qapp, lambda: len(got) > 1)
+        assert got == [0, 33_000]
+        assert (runtime.zoomPose["x"] - first["x"]) * W == pytest.approx(10, abs=0.2)
+        # closed: nothing held still any more, the window cuts the main video itself
+        runtime.setZoomCut(0, 0)
+        assert not runtime.zoomSteady and not runtime.zoomPose["valid"]
+    finally:
+        runtime.shutdown()

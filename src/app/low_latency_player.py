@@ -703,7 +703,7 @@ class LowLatencyPlayer(QObject):
         if qt_frame is None or not self._get_tracked():
             return
         try:
-            zone_tracker.displayed(int(qt_frame.startTime()))
+            zone_tracker.displayed(int(qt_frame.startTime()), qt_frame)
         except Exception:  # noqa: BLE001 - only the zoom window's timing: the picture goes on
             pass
 

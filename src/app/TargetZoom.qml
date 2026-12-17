@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
+import QtMultimedia
 
 // The zoom window of a captured target (owner 2026-12-16: «при виборі цілі вікно зуму не з'являється», his choice
 // «Разом із захватом»: no toggle of its own). A capture (right click or the radio's switch) opens it in a corner of the
@@ -17,6 +18,11 @@ import QtQuick.Window
 // right click on it releases the target, as on the video. Its size is locked until the pilot unlocks it (the button in
 // its corner, owner 2026-12-16); then every edge and corner resizes it (stuck to the area's edges and the windows'),
 // remembered (targetLook.zoomW / zoomH).
+// Held still (owner 2026-12-17, «тремтіння картинки в вікні зуму, потрібна стабілізація»): while the station follows
+// the target (zoneTracker.zoomSteady) the window shows the frame on the screen in its own video output with that
+// frame's cut (zoneTracker.zoomPose, zoom_steady: carried with the ground around the target, turned against the roll,
+// to a fraction of a pixel), set together in one step; the target leaving the picture freezes the last picture, dimmed.
+// Otherwise («Точка на екрані», the camera's own tracker, the setup photo) it cuts the main video item as before.
 // Put it over the video item as a sibling, never inside a layered video (the layer's own zoom would cut it).
 Item {
  id: root
@@ -39,7 +45,12 @@ Item {
  readonly property bool held: zoneModel !== null && zoneModel.hasTarget === true
  readonly property bool lost: zoneModel !== null && zoneModel.kind === "track"
                               && ((tracker !== null && tracker.lost === true) || zoneModel.searching === true)
- readonly property bool outside: zoneModel !== null && zoneModel.outside === true
+ // held still: the frame on the screen with its own cut (zoneTracker.zoomPose), only while the station follows it
+ readonly property var pose: tracker !== null && tracker.zoomPose ? tracker.zoomPose : ({})
+ readonly property bool steady: tracker !== null && tracker.zoomSteady === true && pose.valid === true
+                                && zoneModel !== null && zoneModel.kind === "track"
+ readonly property bool frozen: steady && pose.frozen === true
+ readonly property bool outside: (zoneModel !== null && zoneModel.outside === true) || frozen
  // «Ціль» / «Точка» (camera_zone.word), as beside the frame on the main video
  readonly property string word: zoneModel !== null && zoneModel.word ? zoneModel.word : ""
  readonly property bool active: video !== null && video.visible && area !== null && held && shown.valid === true
@@ -88,6 +99,40 @@ Item {
   var cx = Math.max(left, Math.min(right - cw, target.x - cw / 2))
   var cy = Math.max(top, Math.min(bottom - ch, target.y - ch / 2))
   return Qt.rect(cx, cy, Math.max(1, cw), Math.max(1, ch))
+ }
+
+ // --- held still ----------------------------------------------------------------------------------------------------
+ // The cut's size, fractions of the frame (as `crop`, before its turn and scale): the station works out where it goes.
+ readonly property real cutW: frame.width > 0 ? Math.min(1, width / Math.max(factor, 1) / frame.width) : 0
+ readonly property real cutH: frame.height > 0 ? Math.min(1, height / Math.max(factor, 1) / frame.height) : 0
+ function tellCut() {
+  if (tracker && tracker.setZoomCut !== undefined && visible && zoneModel !== null && zoneModel.kind === "track")
+   tracker.setZoomCut(cutW, cutH)
+ }
+ onCutWChanged: tellCut()
+ onCutHChanged: tellCut()
+ onVisibleChanged: tellCut()
+ // The frame's own pixels; the cut in them (turned, scaled); the square around it copied from the frame (as big as
+ // any turn of the cut needs, so its size changes only with the zoom), at most the window's own pixels.
+ readonly property real frameW: Math.max(1, pose.frameW || 1)
+ readonly property real frameH: Math.max(1, pose.frameH || 1)
+ readonly property real steadyScale: pose.scale || 1
+ readonly property real steadyAngle: pose.angle || 0
+ readonly property real regionSide: Math.ceil(Math.sqrt(Math.pow(cutW * frameW, 2) + Math.pow(cutH * frameH, 2)) * 1.6) + 8
+ readonly property rect region: {
+  var w = Math.min(frameW, regionSide), h = Math.min(frameH, regionSide)
+  var x = Math.max(0, Math.min(frameW - w, (pose.x || 0) * frameW - w / 2))
+  var y = Math.max(0, Math.min(frameH - h, (pose.y || 0) * frameH - h / 2))
+  return Qt.rect(Math.floor(x), Math.floor(y), Math.round(w), Math.round(h))
+ }
+ readonly property real regionK: Math.min(1, width * Screen.devicePixelRatio / Math.max(1, cutW * frameW))
+ readonly property size regionPixels: Qt.size(Math.max(1, Math.round(region.width * regionK)), Math.max(1, Math.round(region.height * regionK)))
+ // the cut in the region (fractions of it), before its turn: the shader turns it about its middle
+ readonly property vector4d steadyZoom: {
+  var r = region
+  var cx = ((pose.x || 0) * frameW - r.x) / r.width, cy = ((pose.y || 0) * frameH - r.y) / r.height
+  var zw = cutW * frameW * steadyScale / r.width, zh = cutH * frameH * steadyScale / r.height
+  return Qt.vector4d(cx - zw / 2, cy - zh / 2, zw, zh)
  }
 
  // --- the corner ------------------------------------------------------------------------------------------------
@@ -252,19 +297,49 @@ Item {
   objectName: "targetZoomPicture"
   anchors.fill: parent
   visible: false  // drawn by the shader below
-  sourceItem: root.visible ? root.video : null
+  sourceItem: root.visible && !root.steady ? root.video : null
   sourceRect: root.crop
   live: true
   hideSource: false
   smooth: true
   textureSize: root.copySize
  }
+ // Held still: the frame on the screen in its own output (the frame's own pixels, 1:1), drawn only through the copy of
+ // the square around the cut.
+ VideoOutput {
+  id: steadyVideo
+  objectName: "targetZoomSteadyVideo"
+  width: root.frameW / Screen.devicePixelRatio
+  height: root.frameH / Screen.devicePixelRatio
+  fillMode: VideoOutput.Stretch
+  enabled: false
+  Component.onCompleted: if (root.tracker && root.tracker.addZoomOutput !== undefined) root.tracker.addZoomOutput(steadyVideo)
+  Component.onDestruction: if (root.tracker && root.tracker.removeZoomOutput !== undefined) root.tracker.removeZoomOutput(steadyVideo)
+ }
+ ShaderEffectSource {
+  id: steadyPicture
+  objectName: "targetZoomSteadyPicture"
+  anchors.fill: parent
+  visible: false  // drawn by the shader below
+  sourceItem: root.visible && root.steady ? steadyVideo : null
+  hideSource: true
+  sourceRect: Qt.rect(root.region.x / Screen.devicePixelRatio, root.region.y / Screen.devicePixelRatio,
+                      root.region.width / Screen.devicePixelRatio, root.region.height / Screen.devicePixelRatio)
+  live: true
+  smooth: true
+  textureSize: root.regionPixels
+ }
  PictureEffect {
   objectName: "targetZoomSharp"
   anchors.fill: parent
-  property var source: picture
+  property var source: root.steady ? steadyPicture : picture
   settings: root.pictureSettings
-  sourceSize: root.copySize
+  sourceSize: root.steady ? root.regionPixels : root.copySize
+  zoom: root.steady ? root.steadyZoom : Qt.vector4d(0, 0, 1, 1)
+  spin: root.steady ? Qt.vector2d(Math.cos(root.steadyAngle), Math.sin(root.steadyAngle)) : Qt.vector2d(1, 0)
+  // the target left the picture: its last picture stays, dimmed (no stale crop sliding along the frame's edge)
+  opacity: root.frozen ? 0.4 : 1
+  Behavior on opacity { NumberAnimation { duration: 250 } }
   // always the bicubic enlarging (cas above 0); sharpened as the main video («Чіткість відео», weaker in the dark)
   cas: Math.max(0.001, (typeof station !== "undefined" && station && station.videoSharpen === true)
                        ? ((typeof cameraGain !== "undefined" && cameraGain) ? cameraGain.sharpen : 1) : 0)
@@ -279,15 +354,15 @@ Item {
   readonly property color tint: root.lost ? "#ffb84d" : (root.look ? root.look.colourHex : "#9cf0b4")
   readonly property real markOpacity: root.look ? root.look.opacity / 100 : 0.6
   width: side; height: side
-  x: (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1) - side / 2
-  y: (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1) - side / 2
+  x: (root.steady ? root.pose.spotX * root.width : (root.target.x - root.crop.x) * root.width / Math.max(root.crop.width, 1)) - side / 2
+  y: (root.steady ? root.pose.spotY * root.height : (root.target.y - root.crop.y) * root.height / Math.max(root.crop.height, 1)) - side / 2
  }
  // The capture's state beside the target, the same words as on the main video (TargetFrame, owner 2026-12-17 «статус
  // "шукаю" ціль на вікні призумлювання»): «Ціль» / «Точка»; amber, no word while it is lost inside the frame (owner 2026-12-17 «прибери надпис»), «ціль за кадром» out of it.
  Text {
   objectName: "targetZoomWord"
   visible: text !== ""
-  text: root.lost ? (root.outside ? "ціль за кадром" : "") : root.word
+  text: root.lost || root.frozen ? (root.outside ? "ціль за кадром" : "") : root.word
   color: zoomMark.tint
   opacity: root.lost ? 0.85 : Math.max(0.7, zoomMark.markOpacity)
   font.pixelSize: 12

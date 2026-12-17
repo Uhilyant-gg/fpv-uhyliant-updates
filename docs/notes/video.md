@@ -46,6 +46,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `<main> — <device>.mp4`, broadcast = its window composited (recordComposite). Capture only on the main video (B).
   E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
   uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
+- ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
+  стабілізація»; NOT released, NOT verified on the drone). zoom_steady.py on the tracker thread (≈2–4 ms a frame): the
+  ground's motion around the cut from the frame's full-res luma (phase correlation, then Lucas–Kanade similarity: shift +
+  roll + scale to ≈0.05 px), the cut carried with the ground, pulled to the tracker's point slowly for small offsets and
+  fast for big ones (+ target drift feed-forward), roll/scale relax back to level; frozen + dimmed when the target leaves
+  the picture. The window gets the very QVideoFrame on screen and its pose in one GUI step (zone_tracker._zoom_show,
+  zoomChanged) — hidden VideoOutput + ShaderEffectSource of a region + PictureEffect `spin` (counter-roll in the shader);
+  falls back to the 2.1.35 cut when no pose (stale 0.5 s, point mode, camera tracker). Image only (FC attitude: MSP every
+  3.5 s, useless). tools/target_bench (README_UA.md): window shake 7.5 → 2.6 px/refresh, roll 0.29 → 0.08°; vibration
+  scene 13.6 → 2.4 px, 1.15 → 0.07°; real GPU window (zoom_window_live.py) vibration 4.75 → 1.48 px. Weak: very dark
+  noisy frame (6.1 → 8.5 px). Test day: hover, vibration, banking — the zoom window still, no stale jumps.
 - TARGET LOCK V2 (owner 2026-12-17, 2.1.34 «захват погано тримає ціль, картинка в області зуму ривчата і не чітка»,
   his options Б+В+Г; NOT released, NOT verified on the drone). Measured on tools/target_bench (README_UA.md: made-up
   flights over real frames with the true place known, 48 scenes; real clips without truth). RESULT, 2.1.34 → new: on
