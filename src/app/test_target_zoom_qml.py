@@ -295,6 +295,47 @@ try:
     assert box.property('corner') == 'tl' and box.property('x') == 0 and box.property('y') == 0, (box.property('x'), box.property('y'))
     look.setZoomCorner('auto')
 
+    # --- like the other windows (owner 2026-12-17): the buttons show under the mouse, a resize keeps the shape (Shift = free)
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    assert zone.hasTarget
+    tools = box.findChild(QQuickItem, 'targetZoomTools')
+    QTest.mouseMove(view, QPoint(1200, 650))
+    settle(0.3)
+    assert tools is not None and not tools.property('visible'), 'the buttons hide while the mouse is away'
+    look.setZoomCorner('auto')
+    look.setZoomLocked(False)
+    box.pick()
+    settle(0.4)
+    bw, bh = box.property('width'), box.property('height')
+    QTest.mouseMove(view, QPoint(int(box.property('x') + bw / 2), int(box.property('y') + bh / 2)))
+    QTest.mouseMove(view, QPoint(int(box.property('x') + bw / 2 + 3), int(box.property('y') + bh / 2 + 3)))
+    settle(0.3)
+    assert tools.property('visible'), 'the buttons show under the mouse'
+    assert box.findChild(QQuickItem, 'targetZoomLock') is not None and box.findChild(QQuickItem, 'targetZoomClose') is not None
+    # drag the bottom right corner out: the shape stays
+    ratio = bw / bh
+    x0, y0 = int(box.property('x') + bw - 4), int(box.property('y') + bh - 4)
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, QPoint(x0, y0))
+    for step in range(1, 6):
+        QTest.mouseMove(view, QPoint(x0 + step * 20, y0 + step * 3))
+        settle(0.03)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, QPoint(x0 + 100, y0 + 15))
+    settle(0.4)
+    nw, nh = box.property('width'), box.property('height')
+    assert nw > bw + 20 and abs(nw / nh - ratio) < 0.03, (bw, bh, nw, nh)
+    shot = os.environ.get('TARGET_ZOOM_MOVED_SHOT')
+    if shot:
+        view.grabWindow().save(shot)
+    # (Shift = free shape: QTest cannot send modifiers with mouse moves; the QML skips the keep-shape call then)
+    look.setZoomLocked(True)
+    # the ✕ releases the target
+    box.findChild(QQuickItem, 'targetZoomClose').clicked.emit()
+    settle()
+    assert not zone.hasTarget, 'the ✕ releases the target and closes the window'
+    zone.aim(0.5, 0.5)
+    settle()
+
     out = os.environ.get('TARGET_ZOOM_SHOT')
     if out:
         zone.aim(0.52, 0.45)

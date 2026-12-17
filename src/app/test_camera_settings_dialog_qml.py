@@ -200,6 +200,18 @@ assert item('cameraLinkChoice-cloud').property('choosable'), 'configured WireGua
 assert not item('cameraLinkChoice-starlink').property('choosable'), 'IPv6 greyed: the camera has none'
 item('cameraLinkChoice-starlink').clicked.emit()
 assert chosen == [], 'a network that cannot work is not chosen'
+# 2.1.36 bench: a network marked «не працює» is never taken without an explicit «Так».
+item('cameraLinkChoice-cloud').clicked.emit()
+for _ in range(5): app.processEvents()
+assert chosen == [] and visible('cameraBrokenAsk'), chosen
+item('cameraBrokenNo').clicked.emit()
+for _ in range(5): app.processEvents()
+assert chosen == [] and not visible('cameraBrokenAsk')
+item('cameraLinkChoice-cloud').clicked.emit()
+item('cameraBrokenYes').clicked.emit()
+for _ in range(5): app.processEvents()
+assert chosen == ['cloud'], chosen
+del chosen[:]
 # Fewer buttons (owner 2026-12-10): the station does these by itself; the home card keeps «Оновити».
 for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit', 'fcLinkManualToggle',
              'fcLinkManualBox', 'cameraSettingsSave', 'cameraMaintenance'):

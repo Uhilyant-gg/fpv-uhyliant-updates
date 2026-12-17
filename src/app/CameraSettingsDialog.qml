@@ -70,8 +70,11 @@ Popup {
   if (i >= 0) list.splice(i, 1); else list.push(kind)
   openKinds = list
  }
+ // A network marked «не працює» is never taken without an explicit «Так».
+ property string confirmBroken: ""
  function pick(kind) {
   if (!allowedKind(kind)) { confirmAllow = kind; return }
+  if (linkMark(kind) === "bad" && links.chosen !== kind) { confirmBroken = kind; return }
   choose(kind)
  }
  // What a connection-kind button shows by itself (owner 2026-12-10): "ok" ✓ green, "bad" ✗ red, "off" grey (not
@@ -144,7 +147,7 @@ Popup {
   error = ""
   confirmReboot = false
   confirmDelete = false
-  confirmAllow = ""
+  confirmAllow = ""; confirmBroken = ""
   openKinds = []
   open()
   nameField.forceActiveFocus()
@@ -487,6 +490,18 @@ Popup {
      link: root.links[kindButton.modelData.key] || ({})
      allowed: kindButton.allowed
     }
+    }
+   }
+   VerdictCard {
+    objectName: "cameraBrokenAsk"
+    visible: root.confirmBroken !== ""
+    level: "warn"
+    title: "«" + root.kindName(root.confirmBroken) + "» зараз не працює: відео там не буде. Все одно вибрати?"
+    RowLayout {
+     spacing: 6
+     WindowButton { objectName: "cameraBrokenYes"; text: "Так, вибрати"; onClicked: { var k = root.confirmBroken; root.confirmBroken = ""; root.choose(k) } }
+     WindowButton { objectName: "cameraBrokenNo"; text: "Скасувати"; primary: true; onClicked: root.confirmBroken = "" }
+     Item { Layout.fillWidth: true }
     }
    }
    VerdictCard {
