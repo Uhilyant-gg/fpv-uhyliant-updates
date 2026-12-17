@@ -86,7 +86,9 @@ CTX_OK = 0.5  # the surroundings found at least this sure: the target is where t
 CTX_EQUAL = 0.04  # places of the surroundings scoring at most this much below the best count as equally good
 FINE_RADIUS = 8  # the patch is looked for this close to where its surroundings put it (parallax, a moving target)
 CARRIED_MAX = 45  # frames in a row the patch did not match while its surroundings carried the zone: then lost
-RETAKE_AFTER = 10  # frames in a row carried by sure surroundings (no jolt is that long): the target's look changed
+RETAKE_AFTER = 4  # frames in a row carried by sure surroundings: the target's look changed (turned, grew) …
+RETAKE_SCORE = 0.4  # … while the patch still matched at least this well …
+RETAKE_NEAR = 2.0  # … this close (working px) to where its surroundings put it, every one of those frames
 REL_KEEP = 0.8  # the target's own motion against its surroundings (a moving car) fades by this a frame unseen
 DISTINCT = 0.1  # a lost target is taken back only where it matches this much better than anywhere else
 ANCHOR_OK = 0.6  # the look at the click must still match this well where the patch learns its new look
@@ -328,6 +330,7 @@ class ZoneTracker:
         self._prev = None  # the last frame: its surroundings of the target are found in the next one
         self._carried = 0  # frames in a row the surroundings carried the zone (the patch did not match)
         self._carried_sure = 0  # … and the surroundings were sure every way (not along an edge) each time
+        self._near_look = None  # this frame: the patch's place where it half matches right at its surroundings' place
         self.retakes = 0  # times the patch took the target's look anew
         # the zone's place is tied to the picture: the patch matched, or the surroundings carried it from a frame where it
         # was tied. A frame where neither held breaks the tie: surroundings found after it are of some other place.
@@ -544,8 +547,10 @@ class ZoneTracker:
         2026-12-17: lost after CARRIED_MAX frames though the zone stood on it) and the patch takes its look there."""
         self._carried += 1
         self._rel = (self._rel[0] * REL_KEEP, self._rel[1] * REL_KEEP)
-        self._carried_sure = self._carried_sure + 1 if not self._ctx_slides else 0
+        near = self._near_look
+        self._carried_sure = self._carried_sure + 1 if not self._ctx_slides and near is not None else 0
         if frame is not None and self._carried_sure >= RETAKE_AFTER:
+            x, y = near  # the patch's own place (it agrees with its surroundings', to a fraction of a pixel)
             self._retake(frame, x, y)
             self._found = self._pos = (x, y)
             self._steady.pos = np.array([x, y], dtype=np.float64)
@@ -600,6 +605,7 @@ class ZoneTracker:
             return self._shown
         px, py = self._found
         self._ctx_slides = True
+        self._near_look = None
         moved = self._surroundings(frame, px, py, *self._vel) if self._tied else None
         if moved is not None:
             # the target is where its surroundings went (plus its own motion against them): a jolt, a smeared frame or
@@ -638,6 +644,11 @@ class ZoneTracker:
                     if k == float("inf"):  # along a plain edge: any place on it is as close
                         u = np.asarray(u, dtype=np.float64)
                         off = off - float(off @ u) * u
+            # the patch's own place where it still half matches right where its surroundings put it (the target
+            # turned or grew: its look changed, its place did not): two ways agree on it
+            self._near_look = (
+                (x, y) if score >= RETAKE_SCORE and float(np.hypot(x - guess_x, y - guess_y)) <= RETAKE_NEAR else None
+            )
             if float(np.hypot(*off)) > FINE_RADIUS and score < GOOD + DISTINCT:
                 score = -1.0  # far from its surroundings and not clearly it: not the target
             if score < GOOD:

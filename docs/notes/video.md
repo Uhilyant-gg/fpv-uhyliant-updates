@@ -46,6 +46,33 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `<main> — <device>.mp4`, broadcast = its window composited (recordComposite). Capture only on the main video (B).
   E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
   uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
+- TARGET LOCK V2 (owner 2026-12-17, 2.1.34 «захват погано тримає ціль, картинка в області зуму ривчата і не чітка»,
+  his options Б+В+Г; NOT released, NOT verified on the drone). Measured on tools/target_bench (README_UA.md: made-up
+  flights over real frames with the true place known, 48 scenes; real clips without truth). RESULT, 2.1.34 → new: on
+  target (≤1 % of the width) 57 → 78 %, lost 41 → 24 %, error 1.03 → 0.59 %, zoom-window shake 4.4 → 1.7 % of its width a
+  refresh (camera-led 2.1.34, its tracking taken as perfect: 12.1 %, yaw 21 % on target); still weak: roll ±20° (51 %
+  lost), a very dark noisy picture (91 %). Real clips: lost 54 → 46 % (fast FPV: the target really leaves the frame),
+  shake 2.1 → 1.4 %; the owner's dark-room recording 2.4 → 0.3 %. Б: the STATION follows the
+  target on every decoded frame of the big view; the camera is neither armed nor locked while frames reach the station
+  (zone_tracker.can_track: a frame within FRAMES_STALE_S 1 s) — frees ~50 % of the camera's CPU (tracker-cpu-2.1.26);
+  the camera's tracker only as the fallback (no frames: lock at the held place; frames back: station takes over, camera
+  `off`). Gyro prior NOT built: the station gets FC attitude by MSP once per 3.5 s (msp_runtime POLL_LIVE), MAVLink
+  ATTITUDE ≤10 Hz with an unknown delay vs the video; the per-frame motion of the target's surroundings already does it
+  (yaw 120°/s scene: 97 % on target). Г: the player tells zone_tracker which frame goes on the screen
+  (low_latency_player._tell_tracker → zone_tracker.displayed, just before setVideoFrame); the frame on the video and the
+  zoom window take THAT frame's place (Places: exact / between skipped frames / ahead ≤ AHEAD_S 50 ms while the tracker
+  is still at it); before, the window took the newest place found, one frame ahead of the picture (shake 12.8 % of the
+  window per refresh → 2.2 %). Sharp: the cut is copied at the video's own pixels (copySize) and enlarged by
+  PictureEffect (Catmull-Rom + CAS as «Чіткість відео»), not a bilinear ×3 copy. zone_tracker: carried by sure
+  surroundings RETAKE_AFTER 4 frames while the patch still half matches (≥ RETAKE_SCORE 0.4) within RETAKE_NEAR 2 working
+  px of them = the target turned/grew: the patch takes its look there (before: «lost» after 45 frames on a roll or coming
+  closer). В: VitTrack (OpenCV zoo, ONNX Runtime DirectML, 3 ms GPU / 3.6 ms CPU) measured and NOT shipped: alone 35 %
+  on target / 57 % lost / jitter 10.5 % vs template 68 / 38 / 3.8 (dark-room recording jitter 10 % vs 0.2 %); as the
+  template's helper where it is lost: identical to the template on all 48 scenes; ~25 MB of onnxruntime for nothing.
+  Kept in tools/target_bench/neural_tracker.py for the owner's flight recordings (option А). Not done: aiming on the
+  displayed frame (the tracker starts on the next decoded one, 10–30 ms newer: holding decoded frames could starve the
+  hardware decoder). Test day: capture in hover, sharp yaw, roll, approach; the zoom window steady and sharp, ⚙ line
+  «ціль веде станція»; camera CPU with the capture on ≈ off.
 - ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
   захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
   opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»

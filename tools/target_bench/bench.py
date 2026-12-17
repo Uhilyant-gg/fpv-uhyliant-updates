@@ -318,10 +318,14 @@ def clip_frames(path, start_frac, count):
 
 def zoom_jitter(frames, shown):
     """How the zoom window's picture jumps between screen refreshes (% of its width): the cut around the shown place
-    in the shown frame, against the one before."""
+    in the shown frame, against the one before — only while the target is held (a lost one's window stands while the
+    picture flies on: that is the loss, counted apart)."""
     side = int(round(WINDOW / ZOOM * scenes.W))
     jumps, prev = [], None
-    for k, (fx, fy), _ in shown:
+    for k, (fx, fy), was_lost in shown:
+        if was_lost:
+            prev = None
+            continue
         g = frames[k].astype(np.float32).mean(2)
         x0 = int(round(fx * scenes.W - side / 2))
         y0 = int(round(fy * scenes.H - side / 2))
