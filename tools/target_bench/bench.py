@@ -16,6 +16,13 @@ The ways compared (`--ways`):
   frame is on the screen.
 - `tmpl`: zone_tracker, the zoom window synchronised with the frame on screen (zone_tracker.Places).
 - `net`: the learned tracker (neural_tracker, ONNX Runtime) with the same synchronisation.
+- `steady`: `tmpl` with the zoom window held still on the ground (zoom_steady: the picture's own motion around the cut,
+  shift + turn + scale, the cut drawn slowly to the target), the window showing the frame its cut was found for.
+
+«Window shake» (owner 2026-12-17, «тремтіння картинки в вікні зуму»): how far the zoom window's picture moves against
+the ground from one screen refresh to the next — the cut's four corners carried back onto the still (the made-up
+flight's truth), px of a 500-px wide window (RMS, 95th percentile) — and its roll: the turn of the picture in the
+window against the ground, degrees a refresh (RMS). A window standing still on the ground: 0.
 
 Run: python tools/target_bench/bench.py --stills DIR_OR_VIDEOS... [--clips VIDEOS...] [--seconds 8]
 """
@@ -38,6 +45,7 @@ sys.path.insert(0, str(HERE.parents[1] / "src" / "app"))
 
 import scenes  # noqa: E402
 import zone_tracker as zt  # noqa: E402
+import zoom_steady  # noqa: E402
 
 DISPLAY_S = 0.020  # a decoded frame waits this long for its moment on the screen (frame_pacing: 10–30 ms)
 VIDEO_DELAY_S = 0.12  # the camera's sensor → the station's screen (camera_zone.LEAD_S)
@@ -46,7 +54,9 @@ CAM_HALF_RTT_S = 0.03
 ZOOM = 3.0
 WINDOW = 0.26  # the zoom window's width, part of the screen (≈ the video's width)
 ON_TARGET = 0.01  # within 1 % of the frame's width
-ALL_KINDS = ("hover", "shake", "yaw", "roll", "approach", "dark")
+ALL_KINDS = ("hover", "shake", "vibe", "yaw", "roll", "approach", "dark")
+WINDOW_PX = 500  # the zoom window's width for the shake in px (26 % of a 1920-px screen)
+CUT = WINDOW / ZOOM  # the cut's width and height, fractions of the frame's (a 16:9 window on a 16:9 picture)
 
 
 def gray_small(rgb):
@@ -93,13 +103,16 @@ def make_tracker(way, probe):
 
 def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
     """The tracker's thread over the frames (only the newest waits): per frame, its place (fractions) or None when it
-    was never looked at, the time its place was ready, and lost."""
-    tracker = make_tracker(way, probe)
+    was never looked at, the time its place was ready, and lost. `steady`: the zoom window's held-still cut too, worked
+    out in the same thread (its time counts): `places[i]` is then (place, pose)."""
+    steady = zoom_steady.ZoomSteady() if way == "steady" else None
+    tracker = make_tracker("tmpl" if way == "steady" else way, probe)
     tracker.aim(*aim)
     n = len(frames)
     places = [None] * n
     ready = [math.inf] * n
     lost = [False] * n
+    last = [None]
     busy_until = -1.0
     pending = None
     k = 0
@@ -109,8 +122,14 @@ def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
         nonlocal busy_until
         f = frames[i]
         inp = f if way == "net" else (gray_small(f), f) if way == "hyb" else gray_small(f)
+        luma = f.mean(2, dtype=np.float32) if steady is not None else None  # the station: the frame's Y plane
         t0 = time.perf_counter()
         pos = tracker.update(inp)
+        if steady is not None:
+            step = (i - last[0]) / fps if last[0] is not None else 1 / fps
+            last[0] = i
+            pose = steady.update(luma, pos, bool(tracker.lost), bool(tracker.outside), (CUT, CUT), step)
+            pos = (pos, pose) if pos is not None else None
         dt = (time.perf_counter() - t0) * slow
         times.append(dt)
         busy_until = start + dt
@@ -143,7 +162,17 @@ def display(way, places, ready, lost, n, fps=scenes.FPS):
         k = int(math.floor((v - DISPLAY_S) * fps + 1e-9))
         if k < 0:
             continue
-        if way == "old":
+        if way == "steady":
+            # the window shows the newest frame up to the one on the screen whose cut is ready (it waits for it)
+            done = [i for i in range(max(0, k - 30), k + 1) if ready[i] <= v and places[i] is not None]
+            if not done:
+                continue
+            j = max(done)
+            place, pose = places[j]
+            if pose is None:
+                continue
+            out.append((j, place, lost[j], pose))
+        elif way == "old":
             done = [i for i in range(max(0, k - 30), min(n, k + 3)) if ready[i] <= v and places[i] is not None]
             if not done:
                 continue
@@ -179,7 +208,9 @@ def metrics(shown, truth):
     if not shown:
         return {"on": 0.0, "lost": 100.0, "err": 100.0, "jit": 0.0, "jit95": 0.0}
     errs, offs, losts = [], [], []
-    for k, (fx, fy), was_lost in shown:
+    for item in shown:
+        k, was_lost = item[0], item[2]
+        fx, fy = (item[3]["x"], item[3]["y"]) if len(item) > 3 else item[1]
         tx, ty = truth[k][0] / scenes.W, truth[k][1] / scenes.H
         dx, dy = fx - tx, (fy - ty) * scenes.H / scenes.W  # both in frame widths
         errs.append(math.hypot(dx, dy))
@@ -195,6 +226,55 @@ def metrics(shown, truth):
         "err": float(np.median(errs) * 100),
         "jit": float(np.sqrt((jumps**2).mean())) if len(jumps) else 0.0,
         "jit95": float(np.percentile(jumps, 95)) if len(jumps) else 0.0,
+    }
+
+
+def _on_still(view, x, y):
+    """A point of the view (px) on the still (source px)."""
+    cx, cy, ang, zoom, u = view
+    dx, dy = (x - scenes.W / 2) * u / zoom, (y - scenes.H / 2) * u / zoom
+    c, s = math.cos(ang), math.sin(ang)
+    return cx + c * dx - s * dy, cy + s * dx + c * dy
+
+
+def window_pose(item):
+    """The cut a screen refresh shows: frame index, (middle x, y in view px, turn rad, scale), held (not lost/frozen)."""
+    k, place, was_lost = item[0], item[1], item[2]
+    if len(item) > 3:
+        p = item[3]
+        return k, (p["x"] * scenes.W, p["y"] * scenes.H, p["angle"], p["scale"]), not (was_lost or p["frozen"])
+    return k, (place[0] * scenes.W, place[1] * scenes.H, 0.0, 1.0), not was_lost
+
+
+def shake(shown, views):
+    """The zoom window's picture against the ground between screen refreshes: its corners' motion (px of a
+    WINDOW_PX-wide window: RMS, p95) and its turn (degrees a refresh, RMS); only while the target is held."""
+    moves, turns, prev = [], [], None
+    half_w, half_h = CUT * scenes.W / 2, CUT * scenes.H / 2
+    for item in shown:
+        k, (x, y, angle, scale), held = window_pose(item)
+        if not held:
+            prev = None
+            continue
+        view = views[k]
+        c, s = math.cos(angle), math.sin(angle)
+        corners = []
+        for ox, oy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            dx, dy = ox * half_w * scale, oy * half_h * scale
+            corners.append(_on_still(view, x + c * dx - s * dy, y + s * dx + c * dy))
+        turn = view[2] + angle
+        px_per_src = WINDOW_PX / (2 * half_w * scale) * view[3] / view[4]  # window px per still px
+        if prev is not None:
+            moved = np.mean([math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(corners, prev[0])])
+            moves.append(moved * px_per_src)
+            turns.append(math.degrees(turn - prev[1]))
+        prev = (corners, turn)
+    m = np.asarray(moves) if moves else np.zeros(1)
+    r = np.asarray(turns) if turns else np.zeros(1)
+    return {
+        "shake": float(np.sqrt((m**2).mean())),
+        "shake95": float(np.percentile(m, 95)),
+        "roll": float(np.sqrt((r**2).mean())),
     }
 
 
@@ -230,13 +310,14 @@ def _render_scene(job):
     target = scenes.pick_target(still, rng)
     motion = scenes.Motion(kind, still.shape[1], still.shape[0], seed=seed)
     n = int(seconds * scenes.FPS)
-    frames, truth = [], []
+    frames, truth, views = [], [], []
     for k in range(n):
         t = k / scenes.FPS
         frame, view = scenes.render(still, target, motion, t, rng, prev_t=t - 0.5 / scenes.FPS)
         frames.append(frame)
         truth.append(scenes.project(target, view))
-    return name, kind, frames, truth
+        views.append(scenes.seen_view(still, target, motion, t, prev_t=t - 0.5 / scenes.FPS))
+    return name, kind, frames, truth, views
 
 
 def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, workers=0):
@@ -254,20 +335,22 @@ def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, worke
             yield from pool.map(_render_scene, jobs[i : i + workers])
 
     with mp.get_context("spawn").Pool(workers) as pool:
-        for name, kind, frames, truth in scenes_made(pool):
+        for name, kind, frames, truth, views in scenes_made(pool):
             n = len(frames)
             aim = (truth[0][0] / scenes.W, truth[0][1] / scenes.H)
             row = {"still": name, "kind": kind}
             runs = {}
             for way in ways:
                 if way == "cam":
-                    row[way] = metrics(camera_display(truth, n), truth)
+                    shown = camera_display(truth, n)
+                    row[way] = {**metrics(shown, truth), **shake(shown, views)}
                     continue
                 kind_of = way
                 if kind_of not in runs:
                     runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow)
                 places, ready, lost, times = runs[kind_of]
-                row[way] = metrics(display(way, places, ready, lost, n), truth)
+                shown = display(way, places, ready, lost, n)
+                row[way] = {**metrics(shown, truth), **shake(shown, views)}
                 row[way]["ms"] = float(np.median(times) * 1000)
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
@@ -295,6 +378,9 @@ def _shift(a, b):
     return -x, -y
 
 
+CLIP_BOX = None  # (x, y, w, h): only this part of the clip's picture (a screen recording's main video)
+
+
 def clip_frames(path, start_frac, count):
     import av
 
@@ -310,6 +396,10 @@ def clip_frames(path, start_frac, count):
         for k, f in enumerate(c.decode(video=0)):
             if k < first:
                 continue
+            if CLIP_BOX is not None:
+                x, y, w, h = CLIP_BOX
+                part = np.ascontiguousarray(f.to_ndarray(format="rgb24")[y : y + h, x : x + w])
+                f = av.VideoFrame.from_ndarray(part, format="rgb24")
             frames.append(f.to_ndarray(format="rgb24", width=scenes.W, height=scenes.H))
             if len(frames) >= count:
                 break
@@ -317,36 +407,41 @@ def clip_frames(path, start_frac, count):
 
 
 def zoom_jitter(frames, shown):
-    """How the zoom window's picture jumps between screen refreshes (% of its width): the cut around the shown place
-    in the shown frame, against the one before — only while the target is held (a lost one's window stands while the
-    picture flies on: that is the loss, counted apart)."""
-    side = int(round(WINDOW / ZOOM * scenes.W))
-    jumps, prev = [], None
-    for k, (fx, fy), was_lost in shown:
-        if was_lost:
+    """How the zoom window's picture moves between screen refreshes on a real clip (no truth): the cut as the window
+    shows it (turned, to a fraction of a pixel) against the one before, their own motion measured (shift, turn, scale:
+    zoom_steady.motion) — px of a WINDOW_PX-wide window (RMS, p95) and degrees (RMS) — only while the target is held
+    (a lost one's window stands while the picture flies on: that is the loss, counted apart)."""
+    side = int(round(CUT * scenes.W)) // 8 * 8
+    grid = (np.mgrid[0:side, 0:side].astype(np.float32) - (side - 1) / 2)[::-1]
+    jumps, turns, prev = [], [], None
+    for item in shown:
+        k, (x, y, angle, scale), held = window_pose(item)
+        if not held:
             prev = None
             continue
         g = frames[k].astype(np.float32).mean(2)
-        x0 = int(round(fx * scenes.W - side / 2))
-        y0 = int(round(fy * scenes.H - side / 2))
-        if x0 < 0 or y0 < 0 or x0 + side > scenes.W or y0 + side > scenes.H:
+        c, s = math.cos(angle), math.sin(angle)
+        gx, gy = grid[0] * scale, grid[1] * scale
+        xs, ys = x - 0.5 + c * gx - s * gy, y - 0.5 + s * gx + c * gy
+        if xs.min() < 0 or ys.min() < 0 or xs.max() > scenes.W - 1.01 or ys.max() > scenes.H - 1.01:
             prev = None
             continue
-        # the cut to a fraction of a pixel: shift by the place's own fraction (as the window's cut does)
-        ox, oy = fx * scenes.W - side / 2 - x0, fy * scenes.H - side / 2 - y0
-        cut = g[y0 : y0 + side + 1, x0 : x0 + side + 1]
-        cut = (
-            cut[:-1, :-1] * (1 - ox) * (1 - oy)
-            + cut[:-1, 1:] * ox * (1 - oy)
-            + cut[1:, :-1] * (1 - ox) * oy
-            + cut[1:, 1:] * ox * oy
-        )
+        cut, _ = zoom_steady._bilinear(g, xs, ys)
+        cut = cut.reshape(side, side)
         if prev is not None:
-            dx, dy = _shift(prev, cut)
-            jumps.append(math.hypot(dx, dy) / side * 100)
+            m = zoom_steady.motion(prev, cut, side / 2, side / 2, side / 3)
+            if m is not None:
+                a, b, tx, ty = m
+                corners = ((0, 0), (side, 0), (side, side), (0, side))
+                moved = np.mean(
+                    [math.hypot(a * px - b * py + tx - px, b * px + a * py + ty - py) for px, py in corners]
+                )
+                jumps.append(moved * WINDOW_PX / side)
+                turns.append(math.degrees(math.atan2(b, a)))
         prev = cut
     j = np.asarray(jumps) if jumps else np.zeros(1)
-    return float(np.sqrt((j**2).mean())), float(np.percentile(j, 95))
+    r = np.asarray(turns) if turns else np.zeros(1)
+    return float(np.sqrt((j**2).mean())), float(np.percentile(j, 95)), float(np.sqrt((r**2).mean()))
 
 
 def real(clips, ways, probe, slow, seconds=8.0, starts=(0.2, 0.5, 0.8)):
@@ -371,8 +466,9 @@ def real(clips, ways, probe, slow, seconds=8.0, starts=(0.2, 0.5, 0.8)):
                     runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow, fps)
                 places, ready, lost, times = runs[kind_of]
                 shown = display(way, places, ready, lost, len(frames), fps)
-                jit, jit95 = zoom_jitter(frames, shown)
-                row[way] = {"lost": float(np.mean([s[2] for s in shown]) * 100), "jit": jit, "jit95": jit95}
+                jit, jit95, roll = zoom_jitter(frames, shown)
+                held = [window_pose(s)[2] for s in shown]
+                row[way] = {"lost": float(100 - np.mean(held) * 100), "jit": jit, "jit95": jit95, "roll": roll}
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
     return rows
@@ -391,7 +487,12 @@ def summary(rows, ways):
             lost = np.mean([r[w]["lost"] for r in rs])
             jit = np.mean([r[w]["jit"] for r in rs])
             err = np.mean([r[w]["err"] for r in rs])
-            cells.append(f"{on:.0f} % на цілі · {lost:.0f} % втр · похибка {err:.2f} % · трясіння {jit:.1f} %")
+            sh = np.mean([r[w]["shake"] for r in rs])
+            roll = np.mean([r[w]["roll"] for r in rs])
+            cells.append(
+                f"{on:.0f} % на цілі · {lost:.0f} % втр · похибка {err:.2f} % · трясіння {jit:.1f} % · "
+                f"вікно {sh:.1f} px/кадр, крен {roll:.2f}°/кадр"
+            )
         lines.append(f"| {kind} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -399,9 +500,16 @@ def summary(rows, ways):
 def clip_summary(rows, ways):
     lines = ["| кліп | " + " | ".join(ways) + " |", "|---|" + "---|" * len(ways)]
     for r in rows + [
-        {"clip": "УСЕ", **{w: {k: np.mean([x[w][k] for x in rows]) for k in ("lost", "jit", "jit95")} for w in ways}}
+        {
+            "clip": "УСЕ",
+            **{w: {k: np.mean([x[w][k] for x in rows]) for k in ("lost", "jit", "jit95", "roll")} for w in ways},
+        }
     ]:
-        cells = [f"{r[w]['lost']:.0f} % втр · трясіння {r[w]['jit']:.1f} % (p95 {r[w]['jit95']:.1f} %)" for w in ways]
+        cells = [
+            f"{r[w]['lost']:.0f} % втр · вікно {r[w]['jit']:.1f} px/кадр (p95 {r[w]['jit95']:.1f}), "
+            f"крен {r[w]['roll']:.2f}°/кадр"
+            for w in ways
+        ]
         lines.append(f"| {r['clip']} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -417,7 +525,11 @@ def main(argv=None):
     ap.add_argument("--kinds", default=",".join(ALL_KINDS))
     ap.add_argument("--out", default="")
     ap.add_argument("--set", default="", help="module.NAME=value,… : try other constants (tuning)")
+    ap.add_argument("--clip-box", default="", help="x,y,w,h: only this part of the clips' picture")
     a = ap.parse_args(argv)
+    if a.clip_box:
+        global CLIP_BOX
+        CLIP_BOX = tuple(int(v) for v in a.clip_box.split(","))
     ways = a.ways.split(",")
     for item in filter(None, a.set.split(",")):
         name, value = item.split("=")

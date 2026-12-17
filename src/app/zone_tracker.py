@@ -13,6 +13,12 @@ Frames come from the main video's decoder thread (LowLatencyPlayer, primary): on
 runs in this module's own thread, never on the GUI thread. Each place found is kept with its frame's time; the zone
 window says which frame it shows (FrameMirror.mirrored → showFrame) and gets that frame's place, so its picture and
 its cut always belong to one frame (owner, 2026-12-08: the zone shook while the drone swayed on the spot).
+
+The zoom window held still (owner 2026-12-17, «тремтіння картинки в вікні зуму, потрібна стабілізація»): while it is
+open (`setZoomCut`) the same thread works out its cut for every frame (zoom_steady: on the ground around the target,
+from the video's own luma), and the window gets the very frame on the screen TOGETHER with that frame's cut, in one
+step on the GUI thread (`zoomPose` + its own video output: `addZoomOutput`) — its picture and its cut can never belong
+to two frames, whatever the screen's timing.
 """
 
 from __future__ import annotations
@@ -22,7 +28,9 @@ import threading
 import time
 from collections import OrderedDict
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+
+import zoom_steady
 
 try:  # the station must start even when numpy cannot load (a package built without it): the zone then stands still
     import numpy as np
@@ -66,6 +74,8 @@ SYNCED_S = 0.5  # the zone window said which frame it shows this recently: its p
 RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where the zone stands
 KEEP = 32  # places of the newest frames kept for the zone window's frame
 FRAMES_STALE_S = 1.0  # no frame of the big view this long: the station cannot follow a target itself (the camera may)
+ZOOM_KEEP = 6  # frames on the screen kept for the zoom window while their cut is worked out
+ZOOM_STALE_S = 0.5  # no held-still frame this long: the zoom window cuts the main video itself again (as before)
 # How big the clicked target is (owner 2026-12-10: the zone zooms so the target takes about a third of the window):
 # the scale at which the ground around the click stands out most from its surroundings (a scale-normalised
 # difference of Gaussians at the click, the classic blob size). Working px; diameter ≈ 2√2·σ.
@@ -786,6 +796,22 @@ class Places:
         return (p1[0] + (p1[0] - p0[0]) * k, p1[1] + (p1[1] - p0[1]) * k), l1
 
 
+LUMA_FORMATS = ("yuv420p", "yuvj420p", "nv12", "yuv422p", "yuvj422p", "yuv444p", "yuvj444p", "gray", "nv21")
+
+
+def luma_of(frame):
+    """A decoded PyAV frame's own luma (uint8, full size; its Y plane as it is, no copy), for the zoom window's
+    steadying; another pixel format is made gray by FFmpeg."""
+    if not frame.width or not frame.height:
+        return None
+    if frame.format.name not in LUMA_FORMATS:
+        frame = frame.reformat(format="gray")
+    plane = frame.planes[0]
+    rows = np.frombuffer(memoryview(plane), dtype=np.uint8)
+    rows = rows[: plane.line_size * frame.height].reshape(frame.height, plane.line_size)
+    return rows[:, : frame.width]
+
+
 def gray_of(frame):
     """A decoded PyAV frame as a small gray picture (float32, WORK_WIDTH wide), scaled by FFmpeg."""
     if not frame.width or not frame.height:
@@ -803,6 +829,7 @@ class ZoneTrackerRuntime(QObject):
 
     changed = Signal()
     shownChanged = Signal()
+    zoomChanged = Signal()
     _moved = Signal()
     _displayed = Signal("qint64")
 
@@ -831,6 +858,20 @@ class ZoneTrackerRuntime(QObject):
         self._failed = 0  # frames in a row the tracker could not take
         self._book = Places()  # the places by the frames' times: the frame on the screen's own, or foreseen
         self._seen_at = -1e9  # the tracked player's last frame (whether the station can follow a target itself)
+        # the zoom window held still (zoom_steady): its cut's size (fractions; 0 = closed), the cut of each frame, the
+        # frames on the screen waiting for their cut, its video outputs
+        self._steady = zoom_steady.ZoomSteady()
+        self._cut = (0.0, 0.0)
+        self._poses = OrderedDict()  # frame time (µs) → the zoom window's cut in that frame
+        self._screen_frames = OrderedDict()  # frame time (µs) → the QVideoFrame on the screen
+        self._zoom_wait = None  # the frame on the screen whose cut is still being worked out
+        self._zoom_outputs = []
+        self._zoom_pose = {"valid": False}
+        self._zoom_steady = False
+        self._zoom_at = -1e9
+        self._zoom_check = QTimer(self)
+        self._zoom_check.setInterval(250)
+        self._zoom_check.timeout.connect(self._zoom_stale)
         self._moved.connect(self._publish)
         self._displayed.connect(self.showFrame)
 
@@ -847,8 +888,14 @@ class ZoneTrackerRuntime(QObject):
         if gray is None:
             return
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
+        luma = None
+        if self._cut[0] > 0 and when is not None:
+            try:
+                luma = luma_of(frame)
+            except Exception:  # noqa: BLE001 - the zoom window then cuts the main video itself
+                luma = None
         with self._lock:
-            self._frame = (gray, when)
+            self._frame = (gray, when, luma)
         self._wake.set()
 
     def can_track(self) -> bool:
@@ -856,16 +903,18 @@ class ZoneTrackerRuntime(QObject):
         «Б»: the station leads, the camera's own tracker only where it cannot)."""
         return AVAILABLE and time.monotonic() - self._seen_at < FRAMES_STALE_S
 
-    def offer_gray(self, gray, when=None):
-        """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime)."""
+    def offer_gray(self, gray, when=None, luma=None):
+        """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime; `luma`: the frame's own
+        full-size luma for the zoom window)."""
         self._seen_at = time.monotonic()
         if self._active and AVAILABLE:
             with self._lock:
-                self._frame = (gray.astype(np.float32), when)
+                self._frame = (gray.astype(np.float32), when, luma)
             self._wake.set()
 
     # --- the tracker's own thread --------------------------------------------------------------------
     def _run(self):
+        last_when = None
         while not self._stop:
             self._wake.wait(0.5)
             self._wake.clear()
@@ -876,14 +925,23 @@ class ZoneTrackerRuntime(QObject):
                 generation = self._generation
             if reset:
                 self._tracker.reset()
+                self._steady.reset()
             if aim is not None:
                 self._tracker.aim(*aim)
+                self._steady.aim()
+                last_when = None
             if frame is None or self._stop:
                 continue
-            frame, when = frame
+            frame, when, luma = frame
             pos = self._take(frame)
             if pos is None:
                 continue
+            pose = None
+            cut = self._cut
+            if luma is not None and cut[0] > 0:
+                dt = (when - last_when) / 1e6 if last_when is not None and when is not None else None
+                last_when = when
+                pose = self._steady_pose(luma, pos, cut, dt)
             state = {
                 "x": float(pos[0]),
                 "y": float(pos[1]),
@@ -902,7 +960,26 @@ class ZoneTrackerRuntime(QObject):
                     while len(self._places) > KEEP:
                         self._places.popitem(last=False)
                     self._book.add(when / 1e6, pos, self._tracker.lost)
+                    if pose is not None:
+                        self._poses[when] = {**pose, "frameW": luma.shape[1], "frameH": luma.shape[0]}
+                        self._poses.move_to_end(when)
+                        while len(self._poses) > KEEP:
+                            self._poses.popitem(last=False)
             self._moved.emit()
+
+    def _steady_pose(self, luma, pos, cut, dt):
+        """The zoom window's held-still cut in this frame (zoom_steady), None when it cannot be worked out (the window
+        then cuts the main video itself, as before)."""
+        lost = self._tracker.lost
+        try:
+            return self._steady.update(luma, pos, lost, lost and self._tracker.outside, cut, dt)
+        except Exception as exc:  # noqa: BLE001 - only the zoom window's steadying: the tracking goes on
+            key = ("steady", type(exc).__name__, str(exc))
+            if key not in self._errors:
+                self._errors.add(key)
+                sys.excepthook(type(exc), exc, exc.__traceback__)
+            self._steady.reset()
+            return None
 
     def _take(self, frame):
         """One frame into the tracker: a frame it cannot take is skipped (written to the crash reports once per kind
@@ -934,6 +1011,8 @@ class ZoneTrackerRuntime(QObject):
     # --- on the GUI thread ----------------------------------------------------------------------------------
     def _publish(self):
         """A place was found. The zone window follows its own frames: only the place of the frame it shows."""
+        if self._zoom_wait is not None:
+            self._zoom_show(self._zoom_wait)
         if time.monotonic() - self._synced_at < SYNCED_S:
             if self._showing is not None:
                 self._show_place(self._showing)
@@ -970,10 +1049,16 @@ class ZoneTrackerRuntime(QObject):
         self._tell(dict(state))
         return exact
 
-    def displayed(self, when):
+    def displayed(self, when, frame=None):
         """The tracked player puts the frame of this startTime (µs) on the screen (any thread, just before the frame
-        goes into the video output): the zoom window and the frame on the video take that frame's place."""
+        goes into the video output): the zoom window and the frame on the video take that frame's place; `frame` (the
+        QVideoFrame itself) is shown in the held-still zoom window with its own cut."""
         if self._active and when is not None:
+            if frame is not None and self._cut[0] > 0:
+                with self._lock:
+                    self._screen_frames[int(when)] = frame
+                    while len(self._screen_frames) > ZOOM_KEEP:
+                        self._screen_frames.popitem(last=False)
             self._displayed.emit(int(when))
 
     @Slot("qint64")
@@ -985,6 +1070,106 @@ class ZoneTrackerRuntime(QObject):
         self._synced_at = time.monotonic()
         if not self._show_place(when):
             self._showing = when
+        self._zoom_show(when)
+
+    # --- the zoom window held still (zoom_steady), on the GUI thread ----------------------------------------------
+    def _zoom_show(self, when):
+        """The frame `when` is on the screen: the zoom window shows it with its own cut, both in this one step (the
+        scene takes them together). Its cut not worked out yet: when it is (_publish); the tracker skipped this
+        frame (a newer one has its cut): the window keeps its last frame."""
+        with self._lock:
+            pose = self._poses.get(when)
+            frame = self._screen_frames.get(when)
+            newer = any(t > when for t in self._poses)
+        if pose is None or frame is None:
+            self._zoom_wait = when if (frame is not None and not newer and self._cut[0] > 0) else None
+            return
+        self._zoom_wait = None
+        pose = {**pose, "valid": True}
+        if pose.get("frozen") and self._zoom_pose.get("valid"):
+            # the target left the picture: the window keeps its last picture and cut, dimmed
+            pose = {**self._zoom_pose, "frozen": True, "spotX": pose["spotX"], "spotY": pose["spotY"]}
+        self._zoom_pose = pose
+        self.zoomChanged.emit()  # the window's cut first (its bindings now), then its picture: one step for the scene
+        if not pose.get("frozen"):
+            for output in list(self._zoom_outputs):
+                sink = self._sink_of(output)
+                if sink is None:
+                    continue
+                try:
+                    sink.setVideoFrame(frame)
+                except RuntimeError:  # the window was closed meanwhile
+                    self._zoom_outputs.remove(output)
+        self._zoom_at = time.monotonic()
+        self._set_zoom_steady(True)
+
+    def _set_zoom_steady(self, value):
+        value = bool(value)
+        if value != self._zoom_steady:
+            self._zoom_steady = value
+            if value:
+                self._zoom_check.start()
+            else:
+                self._zoom_check.stop()
+                self._zoom_pose = {"valid": False}
+            self.zoomChanged.emit()
+
+    def _zoom_stale(self):
+        if time.monotonic() - self._zoom_at > ZOOM_STALE_S:
+            self._set_zoom_steady(False)
+
+    def _zoom_forget(self):
+        with self._lock:
+            self._poses.clear()
+            self._screen_frames.clear()
+        self._zoom_wait = None
+        self._set_zoom_steady(False)
+
+    @staticmethod
+    def _sink_of(output):
+        from PySide6.QtMultimedia import QVideoSink
+
+        if isinstance(output, QVideoSink):
+            return output
+        try:
+            sink = output.property("videoSink")
+        except RuntimeError:
+            return None
+        return sink if isinstance(sink, QVideoSink) else None
+
+    @Slot(QObject)
+    def addZoomOutput(self, output):
+        """The zoom window's own video output (TargetZoom): gets the frame on the screen with its held-still cut."""
+        if output is not None and output not in self._zoom_outputs:
+            self._zoom_outputs.append(output)
+
+    @Slot(QObject)
+    def removeZoomOutput(self, output):
+        if output in self._zoom_outputs:
+            self._zoom_outputs.remove(output)
+
+    @Slot(float, float)
+    def setZoomCut(self, w, h):
+        """The zoom window's cut: its width and height, fractions of the frame's (0 = no window: nothing steadied)."""
+        cut = (max(0.0, min(1.0, float(w))), max(0.0, min(1.0, float(h))))
+        if cut[0] <= 0 or cut[1] <= 0:
+            cut = (0.0, 0.0)
+        if cut != self._cut:
+            self._cut = cut
+            if not cut[0]:
+                self._zoom_forget()
+
+    @Property(bool, notify=zoomChanged)
+    def zoomSteady(self):
+        """The zoom window gets held-still frames (else it cuts the main video itself, as before)."""
+        return self._zoom_steady
+
+    @Property("QVariantMap", notify=zoomChanged)
+    def zoomPose(self):
+        """The held-still cut of the frame in the zoom window: its middle (x, y: fractions of the frame), turn (angle,
+        rad), scale, where the target is in the window (spotX, spotY: fractions), frozen (the target left the
+        picture: the last picture stays), the frame's size (frameW, frameH px); valid."""
+        return self._zoom_pose
 
     def aim(self, fx: float, fy: float):
         """The pilot right-clicked (fractions of the main video's frame): follow the ground there."""
@@ -1005,6 +1190,7 @@ class ZoneTrackerRuntime(QObject):
         self._showing = None
         self._synced_at = -1.0
         self._published = dict(self._state)
+        self._zoom_forget()
         self.changed.emit()
         self._wake.set()
 
@@ -1027,6 +1213,7 @@ class ZoneTrackerRuntime(QObject):
                 self._places.clear()
                 self._book.clear()
                 self._state = {**self._state, "following": False, "lost": False, "outside": False}
+            self._zoom_forget()
             self._wake.set()
             self._published = dict(self._state)
             self.changed.emit()
@@ -1103,8 +1290,9 @@ def offer(frame):
         runtime.offer(frame)
 
 
-def displayed(when):
-    """The tracked player puts the frame of this startTime (µs) on the screen (its pacing or GUI thread)."""
+def displayed(when, frame=None):
+    """The tracked player puts the frame of this startTime (µs) on the screen (its pacing or GUI thread); `frame`: that
+    QVideoFrame (for the held-still zoom window)."""
     runtime = _runtime
     if runtime is not None:
-        runtime.displayed(when)
+        runtime.displayed(when, frame)

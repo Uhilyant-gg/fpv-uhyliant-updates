@@ -99,12 +99,21 @@ class Motion:
         elif self.kind == "approach":
             zoom = 1.0 + 1.2 * min(t / 8.0, 1.0)
             ang = 0.25 * min(t / 8.0, 1.0)
+        elif self.kind == "vibe":
+            # a drone's own vibration and a hand-held / gusty hover (owner 2026-12-17, «тремтіння картинки в вікні
+            # зуму»): every frame a new small jolt (≈3 px), a quick roll wobble (±1.5° at 9 and 14 Hz) on top of the sway
+            k, f = divmod(t * FPS, 1.0)  # a new jolt every frame, moving smoothly from one to the next (the smear)
+            j0 = np.random.default_rng((int(k) + 100) * 7919 + int(p[0] * 1000)).normal(0, 2.2, 2)
+            j1 = np.random.default_rng((int(k) + 101) * 7919 + int(p[0] * 1000)).normal(0, 2.2, 2)
+            off = sway + j0 + (j1 - j0) * f + 2.0 * np.array([math.sin(2 * math.pi * 23 * t + p[4]), 0.0])
+            ang = 0.026 * math.sin(2 * math.pi * 9 * t + p[6]) + 0.012 * math.sin(2 * math.pi * 14 * t + p[7])
         elif self.kind == "dark":
             light = 0.3 * (1 + 0.2 * math.sin(2 * math.pi * 2 * t))
             noise = 7.0
         return (off[0] + cx) * u, (off[1] + cy) * u, ang, zoom, light, noise
 
 
+BLUR_STEPS = (0.0, 1 / 3, 2 / 3, 1.0)  # parts of the smear's time the views are taken at (the last: the frame's own)
 _GRID = np.mgrid[0:H, 0:W].astype(np.float32)
 
 
@@ -118,16 +127,36 @@ def render(still, centre, motion: Motion, t: float, rng, prev_t: float | None = 
     xs, ys = (xs - W / 2) * u / zoom, (ys - H / 2) * u / zoom
     c, s = math.cos(ang), math.sin(ang)
     img = _bilinear(still, cx + c * xs - s * ys, cy + s * xs + c * ys)
-    if prev_t is not None:  # motion blur: the view half a frame before, averaged in (fast moves smear)
+    if prev_t is not None:  # motion blur: the views over the last half frame averaged (fast moves smear)
         pdx, pdy, pang, pzoom, _, _ = motion.at(prev_t)
         if math.hypot((dx - pdx) / u, (dy - pdy) / u) > 2.0:
-            mx, my = centre[0] + (dx + pdx) / 2, centre[1] + (dy + pdy) / 2
-            img = (img + _bilinear(still, mx + c * xs - s * ys, my + s * xs + c * ys)) / 2
+            for f in BLUR_STEPS[:-1]:
+                sdx, sdy, sang, _, _, _ = motion.at(prev_t + (t - prev_t) * f)
+                c2, s2 = math.cos(sang), math.sin(sang)
+                mx, my = centre[0] + sdx, centre[1] + sdy
+                img = img + _bilinear(still, mx + c2 * xs - s2 * ys, my + s2 * xs + c2 * ys)
+            img = img / len(BLUR_STEPS)
     img = img * light
     if noise:
         img = img + rng.normal(0, noise, img.shape[:2])[..., None]
     frame = np.clip(img, 0, 255).astype(np.uint8)
     return frame, (cx, cy, ang, zoom, u)
+
+
+def seen_view(still, centre, motion: Motion, t: float, prev_t: float | None = None):
+    """The view a frame's picture shows as a whole (the window shake's truth): render's view, or for a frame smeared by
+    a fast move (two views averaged) the one between them — its picture sits there, not at the newer view."""
+    dx, dy, ang, zoom, _, _ = motion.at(t)
+    u = still.shape[1] / W
+    cx, cy = centre[0] + dx, centre[1] + dy
+    if prev_t is not None:
+        pdx, pdy, _, _, _, _ = motion.at(prev_t)
+        if math.hypot((dx - pdx) / u, (dy - pdy) / u) > 2.0:
+            seen = [motion.at(prev_t + (t - prev_t) * f) for f in BLUR_STEPS]
+            cx = centre[0] + sum(v[0] for v in seen) / len(seen)
+            cy = centre[1] + sum(v[1] for v in seen) / len(seen)
+            ang = sum(v[2] for v in seen) / len(seen)
+    return cx, cy, ang, zoom, u
 
 
 def project(point, view):

@@ -17,6 +17,8 @@ layout(std140, binding = 0) uniform buf {
     float pcBrightness; // camera 2 only, when its USB device cannot (owner 2026-12-17): −1…1, 0 = as sent
     float pcContrast;   // −1…1
     float pcSaturation; // −1…1 (−1 = grey)
+    vec2 spin;          // the part shown turned by this (cos, sin) about its middle: the held-still zoom window's
+                        // counter-roll (TargetZoom, owner 2026-12-17); (1, 0) = not turned
 };
 layout(binding = 1) uniform sampler2D source;
 
@@ -53,7 +55,9 @@ vec3 catmullRom(vec2 uv) {
 }
 
 void main() {
-    vec2 uv = zoom.xy + qt_TexCoord0 * zoom.zw;
+    // the part shown (zoom), turned about its middle in the layer's own (square) pixels
+    vec2 d = (qt_TexCoord0 - 0.5) * zoom.zw / srcTexel;
+    vec2 uv = zoom.xy + 0.5 * zoom.zw + vec2(spin.x * d.x - spin.y * d.y, spin.y * d.x + spin.x * d.y) * srcTexel;
     vec2 tx = texel * zoom.zw;  // one pixel of the zoomed picture
     vec4 px = texture(source, uv);
     vec3 c = cas > 0.0 ? catmullRom(uv) : px.rgb;
