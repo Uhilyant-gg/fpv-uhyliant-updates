@@ -82,41 +82,39 @@ def _hold_the_gil(seconds):
         ctypes.PyDLL(None).usleep(int(seconds * 1_000_000))
 
 
-def test_the_thread_holding_all_python_is_named():
-    # 2.1.32–2.1.33 bench: «увесь Python стояв ≈1 с» with only «main()» seen — the watching thread itself stood.
-    # faulthandler's C thread writes every stack meanwhile; the one that was not waiting is named.
+def test_a_whole_python_stall_never_arms_faulthandlers_watchdog(monkeypatch):
+    # 2.1.34, owner's drone 2026-12-17 12:23: the station died (access violation in python311.dll traceback.c) in
+    # faulthandler's dump_traceback_later thread, which the watch armed to name who held the GIL: on Python 3.11 that
+    # C thread reads every thread's stack without the GIL and crashes when a thread starts or ends meanwhile.
+    import faulthandler
     import time
 
+    armed = []
+    monkeypatch.setattr(faulthandler, "dump_traceback_later", lambda *a, **k: armed.append((a, k)))
     seen = []
-    watch = gui_stall.StallWatch(
-        main_ident=threading.get_ident(),
-        on_stall=seen.append,
-        thread_cpu=dict,
-        holder=gui_stall.HolderDump(after_s=0.3),
-    )
-    try:
-        watch.beat()
-        done = threading.Event()
-        holder = threading.Thread(target=lambda: (_hold_the_gil(0.8), done.wait(5)), name="gil-holder")
-        holder.start()
-        time.sleep(0.9)
-        watch.check()  # the beat is late: a stall
-        watch.beat()
-    finally:
-        watch.holder.close()
-        done.set()
+    watch = gui_stall.StallWatch(main_ident=threading.get_ident(), on_stall=seen.append, thread_cpu=dict)
+    watch.beat()
+    holder = threading.Thread(target=_hold_the_gil, args=(0.5,), name="gil-holder")
+    holder.start()
+    time.sleep(0.6)
+    watch.check()
+    holder.join()
+    watch.beat()
     assert len(seen) == 1, seen
-    info = seen[0]
-    assert info["holders"] and info["holders"][0]["thread"] == "gil-holder", info["holders"]
-    assert "_hold_the_gil" in info["holders"][0]["at"]
-    assert "не чекали: gil-holder" in gui_stall.summary(info)
-    assert any(t["thread"] == "gil-holder" for t in info["threads"])
+    assert armed == []
+    assert "не чекали" not in gui_stall.summary(seen[0])
 
 
-def test_no_dump_when_the_beat_is_on_time():
-    dump = gui_stall.HolderDump(after_s=5)
-    try:
-        dump.arm(force=True)
-        assert dump.take() == []
-    finally:
-        dump.close()
+def test_no_station_module_arms_faulthandlers_watchdog():
+    """Only the tests' hang limit (conftest, exits anyway) may use dump_traceback_later; never the running station."""
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parent
+    users = [
+        p.name
+        for p in here.glob("*.py")
+        if not p.name.startswith("test_")
+        and p.name != "conftest.py"
+        and "dump_traceback_later(" in p.read_text(encoding="utf-8")
+    ]
+    assert users == []

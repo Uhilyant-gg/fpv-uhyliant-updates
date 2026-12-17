@@ -46,6 +46,29 @@ def test_a_hard_crash_brings_its_stacks(tmp_path):
     assert data['kind'] == 'crash' and 'Segmentation fault' in data['text']
 
 
+def test_a_crash_outside_python_threads_says_the_screens_line_is_not_the_cause():
+    # 2.1.34, 2026-12-17: the fault was in faulthandler's own C thread; «camera_audio.py 745» was only where the
+    # screen's thread stood.
+    stacks = (
+        'Windows fatal exception: access violation\n\nThread 0x00003b5c (most recent call first):\n'
+        '  File "paramiko\\packet.py", line 322 in read_all\n\n'
+        'Thread 0x00003978 (most recent call first):\n  File "camera_audio.py", line 745 in _take\n'
+    )
+    line = cr.fatal_summary(stacks)
+    assert line.startswith('Аварія (access violation) не в потоці Python'), line
+    assert 'не причина' in line
+
+
+def test_a_crash_in_a_python_thread_names_it():
+    stacks = (
+        'Fatal Python error: Segmentation fault\n\nThread 0x2 (most recent call first):\n  File "a.py", line 1 in f\n\n'
+        'Current thread 0x0000abcd (most recent call first):\n  File "b.py", line 7 in g\n  File "c.py", line 9 in h\n'
+    )
+    assert cr.fatal_summary(stacks) == (
+        'Аварія (Segmentation fault) у потоці Python 0x0000abcd: File "b.py", line 7 in g'
+    )
+
+
 def test_a_screen_error_is_written_once(tmp_path):
     rep = cr.CrashReporter(tmp_path, '2.0.48')
     msg = 'file:///x/FlightBar.qml:443: TypeError: Cannot read property of null'
