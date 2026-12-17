@@ -172,10 +172,10 @@ def test_a_right_click_captures_and_the_next_one_releases(qapp):
     zone, agent, _ = make(tracker=tracker)
     zone.refresh()
     zone.click(0.25, 0.75)
-    assert zone.hasTarget and zone.word == "Ціль" and middle(tracker) == (0.25, 0.75)
+    assert zone.hasTarget and middle(tracker) == (0.25, 0.75)
     assert locks(agent) == [(2500, 7500, camera_zone.ZONE_LOCK, int(camera_zone.LEAD_S * 1000) + 20)]
     zone.click(0.9, 0.1)  # anywhere: a held target is released, nothing new captured
-    assert not zone.hasTarget and zone.word == "" and tracker.shown is None
+    assert not zone.hasTarget and tracker.shown is None
     assert agent.sent[-1] == ("off",) and agent.calls[-1] == "/api/v1/zone?off=1", "the camera forgets it both ways"
     zone.click(0.6, 0.4)
     assert zone.hasTarget and middle(tracker) == (0.6, 0.4)
@@ -317,7 +317,7 @@ def test_point_mode_the_frame_stays_and_nothing_is_tracked(qapp):
     tracking = []
     zone.trackingChanged.connect(lambda: tracking.append(zone.wants_tracking()))
     zone.click(0.3, 0.7)
-    assert zone.hasTarget and zone.kind == "point" and zone.word == "Точка"
+    assert zone.hasTarget and zone.kind == "point"
     assert not zone.wants_tracking() and tracking == [], "the station's tracker never starts"
     assert locks(agent) == [], "the camera's tracker is not asked to capture"
     assert points(agent) == [], "no ROI place: the picture stays as it is"
@@ -417,7 +417,7 @@ def test_the_radio_switch_in_capture_keeps_and_shows_the_cameras_target(qapp):
     zone, agent, _ = make(Agent(**stale()), tracker=tracker)
     zone.switch_holds = lambda: True
     zone.refresh()
-    assert zone.hasTarget and zone.word == "Ціль" and middle(tracker) == (0.25, 0.5)
+    assert zone.hasTarget and middle(tracker) == (0.25, 0.5)
     assert ("off",) not in agent.sent and locks(agent)[-1][:2] == (2500, 5000)
 
 

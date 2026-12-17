@@ -1,6 +1,6 @@
 """TargetFrame.qml: the held target's small frame on the main video (owner 2026-12-07; 2026-12-11: a fixed size, 1 × 1 m
-at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom; beside it the word «Ціль» or
-«Точка» (owner 2026-12-16), no word (inside) / «ціль за кадром» (out) in its place while a followed target is lost."""
+at 40 m, never under 12 px), its middle on the target in fit, fill and the wheel zoom; no word beside it
+(owner 2026-12-17); amber while a followed target is lost."""
 
 import os
 import subprocess
@@ -123,18 +123,11 @@ try:
     tracker.setShown(0.1, 0.5, 0.2, 0.2)
     x, y, _ = corner(0)
     assert abs(x - (160 - 6)) < 0.5 and abs(y - (75 + 270 - 6)) < 0.5, (x, y)
-    # The word beside the frame (owner 2026-12-16): «Ціль» followed, «Точка» a fixed place; amber words when lost.
-    word = find(marks, 'targetFrameWord')
-    assert word.property('visible') and word.property('text') == 'Ціль'
-    wx = word.mapToItem(marks, 0, 0).x()
-    assert wx > 160 + 6, ('beside the frame, never on it', wx)
-    zone.set(kind='point', word='Точка')
-    assert word.property('text') == 'Точка'
-    zone.set(kind='track', word='Ціль', searching=True)
-    assert word.property('text') == '' and not word.property('visible'), 'lost inside the frame: no word'
-    zone.set(outside=True)
-    assert word.property('text') == 'ціль за кадром'
-    zone.set(kind='point', word='Точка', searching=False, outside=False)
+    # No word beside the frame (owner 2026-12-17): the colour is the signal.
+    assert find(marks, 'targetFrameWord') is None
+    zone.set(kind='track', searching=True, outside=True)
+    assert find(marks, 'targetFrameWord') is None
+    zone.set(searching=False, outside=False)
     zone.set(hasTarget=False, word='')
     assert not marks.property('visible'), 'nothing held: no frame'
     zone.set(hasTarget=True, kind='track', word='Ціль')

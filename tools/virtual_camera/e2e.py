@@ -463,7 +463,7 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     t.check(
         "«Точка на екрані»: правий клік ставить рамку, якість кадру камера не чіпає (без ROI), вікна немає",
         zone.hasTarget
-        and zone.word == "Точка"
+        and zone.kind == "point"
         and st.get("pt") is None
         and st.get("roiOn") is False
         and st.get("active") is False,

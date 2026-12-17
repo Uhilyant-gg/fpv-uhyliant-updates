@@ -455,7 +455,7 @@ Rectangle {
     onMoved: targetLook.setOpacity(value)
    }
    Text {
-    text: "Загубилась ціль — рамка жовта; «ціль за кадром», коли вона вийшла з кадру. Станція це все запам’ятовує."
+    text: "Загубилась ціль — рамка жовта. Станція це все запам’ятовує."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -488,7 +488,7 @@ Rectangle {
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   // Target capture on/off (owner 2026-12-11): off = a right click on the video captures nothing. Its ⚙ — what a capture
-  // does («Ціль» / «Точка», owner 2026-12-16) and the frame's look.
+  // does (the mode «Стежити за ціллю» / «Точка на екрані») and the frame's look.
   Tile {
    id: targetTile
    objectName: "sideTarget"

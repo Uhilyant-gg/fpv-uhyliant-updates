@@ -332,7 +332,7 @@ def test_the_frame_follows_the_tracked_ground_and_says_when_it_lost_it():
 
 
 def test_the_main_video_marks_the_held_target():
-    """Owner (2026-12-07): four corner marks on the main video, pinned to the target; «Ціль» / «Точка» beside them."""
+    """Owner (2026-12-07): four corner marks on the main video, pinned to the target; no words beside them (2026-12-17)."""
     here = Path(__file__).parent
     marks = (here / "TargetFrame.qml").read_text(encoding="utf-8")
     assert "TargetMark {" in marks and "v.contentRect" in marks, "fit or fill: the frame as the video output lays it"
@@ -343,7 +343,7 @@ def test_the_main_video_marks_the_held_target():
     main = main_qml_text(here)
     assert 'objectName: "mainTargetFrame"' in main
     assert 'objectName: "detachedTargetFrame"' in (here / "PrimaryVideoWindow.qml").read_text(encoding="utf-8")
-    assert "zoneModel.hasTarget === true" in marks and "zoneModel.word" in marks, "only a held target, with its word"
+    assert "zoneModel.hasTarget === true" in marks and "zoneModel.word" not in marks, "only a held target, no words"
     for gone in ("ZoneBrackets.qml", "ZoneNotice.qml", "CameraZoneFrame.qml", "ZoneKeys.qml", "zone_autozoom.py"):
         assert not (here / gone).exists(), f"«Зона» removed (owner 2026-12-16): {gone}"
     for name in ("Main.qml", "PrimaryVideoWindow.qml", "StreamsSidebar.qml", "ControllerPanel.qml"):
