@@ -387,7 +387,7 @@ def test_the_frame_going_on_the_screen_tells_the_tracker_which_it_is(app, monkey
     from PySide6.QtCore import QSize
 
     told, put = [], []
-    monkeypatch.setattr(llp.zone_tracker, "displayed", lambda when: told.append(when))
+    monkeypatch.setattr(llp.zone_tracker, "displayed", lambda when, frame=None: told.append(when))
     sink = type("S", (), {"setVideoFrame": lambda self, f: put.append(told[:])})()
     player = llp.LowLatencyPlayer()
     player.primary = True
