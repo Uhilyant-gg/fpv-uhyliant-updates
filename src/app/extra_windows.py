@@ -820,7 +820,11 @@ class ExtraWindowsRuntime(QObject):
     @Slot(int, result=bool)
     def reconnect(self, index):
         if 0 <= index < MAX_WINDOWS and self._slots[index]["streamId"] == THERMAL_ID:
-            return False  # the player opens the same loopback again (ExtraVideoWindow's retry)
+            # Nothing to reconnect on the camera: the window's player opens its loopback again (its SDP names the
+            # newest port). False here left the player stopped for good after its first error (bench 2.1.33: camera 2
+            # began sending a few seconds after a camera restart, the player gave up at 2 s, «немає сигналу» for the
+            # whole flight until «Вийти» → «Підключитися знову»).
+            return bool(self._slots[index]["open"])
         return 0 <= index < MAX_WINDOWS and self._slots[index]["open"] and self._runtimes[index].reconnect()
 
     @Slot(int, int)

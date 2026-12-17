@@ -509,6 +509,17 @@ def test_camera_2_usb_opens_by_itself_top_right_and_is_sent_while_open(tmp_path)
     assert rt.windows[rt._thermal_index()]["state"] == "connecting"
 
 
+def test_camera_2_player_opens_again_after_its_error(tmp_path):
+    """Bench 2.1.33: after a camera restart camera 2 began sending a few seconds after its window opened; the player
+    gave up at 2 s and the window's retry never opened it again («немає сигналу · відновлюю» all flight). The retry
+    now re-opens the window's player (its loopback, the newest port in its SDP); a closed window is left alone."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    index = rt._thermal_index()
+    assert rt.reconnect(index) is True
+    rt.close(index)
+    assert rt.reconnect(index) is False
+
+
 def test_closing_camera_2_stops_the_stream_and_it_stays_listed(tmp_path):
     rt, pip, thermal, tid = thermal_rt(tmp_path)
     rt.close(rt._thermal_index())

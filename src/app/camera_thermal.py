@@ -30,7 +30,7 @@ import time
 from fractions import Fraction
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import frame_flush
 import push_video as pv
@@ -230,6 +230,18 @@ class ThermalRecorder:
                     pass
 
 
+def _forget_sdp(url: str):
+    """The window's old SDP file (its port is gone) is removed; nothing else is touched."""
+    if not url:
+        return
+    try:
+        path = Path(QUrl(url).toLocalFile())
+        if path.name.startswith("push-") and path.suffix == ".sdp":
+            path.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+
+
 class ThermalRuntime(QObject):
     """«cameraThermal»: the active camera's thermal stream, forwarded to its window's player and recorded."""
 
@@ -399,12 +411,16 @@ class ThermalRuntime(QObject):
         self._dest = ("127.0.0.1", port)
         self._flush = frame_flush.FrameFlush("h265", "second")
         frame_flush.register(port, self._flush)
+        # The port is in the file's name: a new relay (the camera restarted, the way changed) gives the window a NEW
+        # address, so its player opens the new port at once. With one name for every port the window's player kept
+        # listening on the old one while the pictures went to the new one (bench 2.1.33: 1.5 min «немає сигналу»).
         try:
-            url = pv.write_sdp(self._folder, f"{device}-thermal", port, "h265", PLAYER_PT).as_uri()
+            url = pv.write_sdp(self._folder, f"{device}-thermal-{port}", port, "h265", PLAYER_PT).as_uri()
         except OSError:
             url = ""
         if url != self._url:
-            self._url = url
+            old, self._url = self._url, url
+            _forget_sdp(old)
             self.changed.emit()
 
     def _see(self, packet: bytes, now: float):
