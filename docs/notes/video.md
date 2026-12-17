@@ -407,3 +407,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   NOT verified on the drone. Keys 1…0 with camera 2 on the big screen still do nothing (Main.qml, follow-up).
 
 - Bench 2.1.32 fix (2026-12-16): the PC sound output is opened at the flight's start (relay attach), muted or not, in its own thread; unmute opens nothing (first unmute had stood the station 1,1 s). Not verified on hardware.
+- FIRST FLIGHT AFTER A CAMERA RESTART (bench 2.1.33, 2026-12-17, E3822A): (1) camera 2 «немає сигналу · відновлюю» all
+  flight while its packets came: the window's retry for camera 2 never re-opened the player (extra_windows.reconnect
+  returned False → the QML Timer only restarted itself), and the SDP kept one name for every loopback port, so a new
+  relay (camera restart) left the player on the old port. Fixed: reconnect = re-open (retry 0.5 s for camera 2), the port
+  is in the SDP name (`push-<id>-thermal-<port>.sdp`, the old file removed). A player opened with no packets errors after
+  ≈10 s (av open 8 s + read 2 s). (2) main video 4–5 s to the first picture when the flight starts before the station's
+  agent runs again on the camera: key frames then only over SSH (a login ≈2.5 s at boot load). A start that could not
+  log in at all (camera still booting) now retries in 5 s, not 60 s. Bench after: camera restart → flight ≈30 s later:
+  first full frame 0.17 s, camera 2 picture ≈1–2 s. A flight started within ~25 s of a restart/update still waits for the
+  agent (follow-up: the camera starts its agent itself at boot, or a faster key frame without the agent). Flight summary:
+  «камера 2 (USB) без картинки» (amber) from `thermalShownFps` (its window's shown frames) when ≥3 s.
