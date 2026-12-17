@@ -162,11 +162,11 @@ try:
     assert state.property('text') == 'Точка'
     zone.set(searching=True)
     app.processEvents()
-    assert state.property('text') == 'Точка', 'a fixed point is never «шукаю…»'
+    assert state.property('text') == 'Точка', 'a fixed point is never lost'
     zone.set(kind='track', word='Ціль', searching=False)
     zone.set(searching=True)
     app.processEvents()
-    assert state.property('visible') and state.property('text') == 'шукаю…'
+    assert not state.property('visible') and state.property('text') == '', 'lost inside the frame: no word'
     assert state.property('x') >= p3.x() + c3.property('width'), 'beside the box, not on it'
     zone.set(outside=True)
     app.processEvents()
