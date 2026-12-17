@@ -4361,3 +4361,60 @@ def test_the_home_screen_sends_frames_only_while_the_drone_is_known_armed(tmp_pa
     telemetry.telemetry = {"armed": False}
     agent._ask_status()
     assert not agent.enabled and frames() == before + 1
+
+
+# --- a camera never flown with this station streams on the home screen (bench 2.1.34, E3822A, 2026-12-17) -------------
+def test_a_never_flown_camera_whose_video_arrives_gets_the_home_agent_and_pauses(tmp_path):
+    """The camera came up after its update with no boot config and the station had never flown it: no home agent, so
+    4 Mbit/s on the home screen. The station takes any of its cameras whose video arrives as the home camera."""
+    agent, shell, *_ = make(tmp_path)
+    arriving = {"cam"}
+    agent._connections.video_arrives = lambda d: d in arriving
+    agent._devices.activeId = ""
+    agent._devices.items = [{"id": "cam"}]
+    agent._telemetry.telemetry = {"armed": False}
+    assert agent._home == ""
+    agent._ensure()
+    assert agent._home == "cam" and agent._session and agent._device == "cam", "the home agent starts (status only)"
+    assert "control=2" in shell.files[ca.CONF][0].decode() and not agent.enabled, "never the controls"
+    assert agent.pause_video(), "its video pauses"
+
+
+def test_the_home_camera_follows_only_a_video_that_arrives(tmp_path):
+    agent, *_ = make(tmp_path)
+    arriving = set()
+    agent._connections.video_arrives = lambda d: d in arriving
+    agent._devices.activeId = ""
+    agent._devices.items = [{"id": "a"}, {"id": "b"}]
+    agent._home_follow()
+    assert agent._home == "", "nothing streams: no agent put anywhere"
+    arriving.add("b")
+    agent._home_follow()
+    assert agent._home == "b"
+    arriving.add("a")
+    agent._home_follow()
+    assert agent._home == "b", "the home camera stays while its video arrives (no ping-pong between two cameras)"
+    arriving.discard("b")
+    agent._home_follow()
+    assert agent._home == "a", "the home camera is off, another streams: that one is paused"
+
+
+def test_the_home_camera_never_follows_off_the_home_screen(tmp_path):
+    agent, *_ = make(tmp_path)
+    agent._connections.video_arrives = lambda d: True
+    agent._devices.items = [{"id": "cam"}]
+    agent._devices.activeId = "cam"
+    agent._home_follow()
+    assert agent._home == "", "a flight open: the flown camera is the one"
+    agent._devices.activeId = ""
+    for name, value in (("_watch", "cam"), ("_resume", "cam"), ("_hold_frames", True), ("_reader", True)):
+        setattr(agent, name, value)
+        agent._home_follow()
+        assert agent._home == "", name
+        setattr(agent, name, type(value)())
+    agent._binary.unlink()
+    agent._home_follow()
+    assert agent._home == "", "no agent to put there (not our firmware, no build)"
+    agent._devices.items = [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]
+    agent._home_follow()
+    assert agent._home == "cam"

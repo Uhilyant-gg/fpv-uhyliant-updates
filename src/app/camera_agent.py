@@ -1527,6 +1527,40 @@ class CameraAgent(QObject):
             return ""
         return home
 
+    def _home_follow(self):
+        """The home screen's camera follows the video that reaches this PC (bench 2.1.34, E3822A: a camera never flown
+        with this station since its update had no home agent, so it streamed 4 Mbit/s on the home screen; owner rule
+        «будь-який дрон»): with no flight, no camera ⚙ and no reopened flight, a camera of the station's whose video
+        arrives now becomes the home camera when the one kept there is unknown or its video does not arrive. Its agent
+        then starts status only (never the controls), pauses the video and writes the camera's boot config, so the
+        next boot starts the agent by itself. The home camera stays while its video arrives (paused counts), so two
+        cameras on at once never take the agent from each other in turns."""
+        if getattr(self._devices, "activeId", "") or self._watch or self._resume or self._hold_frames or self._reader:
+            return
+        arrives = getattr(self._connections, "video_arrives", None)
+        items = getattr(self._devices, "items", None)
+        if not callable(arrives) or not isinstance(items, list):
+            return
+
+        def streams(device) -> bool:
+            try:
+                return bool(arrives(device))
+            except Exception:  # noqa: BLE001 - not known: not streaming
+                return False
+
+        home = self._home_known()
+        if home and streams(home):
+            return
+        for item in items:
+            device = item.get("id") if isinstance(item, dict) else ""
+            if device and device != home and streams(device) and self._has_agent(device):
+                self._home = str(device)
+                self._next_try = 0.0
+                camera_journal.note(
+                    self._host_of(device), "агент: відео камери на головному екрані — ставлю на паузу", "так"
+                )
+                return
+
     def pause_video(self) -> bool:
         """The camera's main video may pause now (status request bit 2): the home screen, no flight open, nothing that
         needs the picture (camera ⚙), never with the controls on, never maybe armed, never a reopened station that
@@ -2354,6 +2388,7 @@ class CameraAgent(QObject):
         only) if not."""
         if self._busy:
             return
+        self._home_follow()
         device = self._wanted()
         if self._reader:
             # Another station flies this camera: never installed over, never stopped. A silent agent (the camera
