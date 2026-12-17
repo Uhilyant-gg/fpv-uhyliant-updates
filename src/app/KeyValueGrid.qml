@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 
 // Facts as a two-column table (approved 2026-12-17, «варіант 1», for ALL windows): the label column at the left in the
-// secondary colour, ONE width per table (the longest label, at most 45 %), the values all start on the same vertical line
+// secondary colour, ONE width per table (the longest label, at most 62 %), the values all start on the same vertical line
 // (left-aligned) with equal-width digits. An explanation inside a value («12 м · з антени») is the part after « · »: it
 // follows the main value in the secondary colour and wraps inside the value column, the main part is never cut.
 // rows: [{k, v, tip, obj, level, action}] (level colours the value amber/red; action: the value is a link, clicked()); `boxed` puts them on the grey background.
@@ -12,8 +12,8 @@ Rectangle {
     property bool boxed: false
     property int rowObjects: 0
     property string rowName: ""       // objectName of every row (tests count them)
-    // The label column width: the longest label of this table, at most 45 % of the table.
-    readonly property real labelWidth: Math.min(measured, Math.max(0, kv.width * 0.45))
+    // The label column width: the longest label of this table, at most 62 % of the table.
+    readonly property real labelWidth: Math.min(measured, Math.max(0, kv.width * 0.62))
     property real measured: 0
     readonly property string separator: " · "
     signal clicked(var row)
@@ -23,7 +23,7 @@ Rectangle {
     function rich(text, mainColor) {
         var i = text.indexOf(separator)
         if (i < 0) return esc(text)
-        return esc(text.substring(0, i)) + "<font color=\"" + theme.winText2 + "\">" + esc(text.substring(i)) + "</font>"
+        return esc(text.substring(0, i)) + "<font color=\"" + Qt.alpha(theme.winText2, 0.72) + "\">" + esc(text.substring(i)) + "</font>"
     }
     function remeasure() {
         var w = 0
