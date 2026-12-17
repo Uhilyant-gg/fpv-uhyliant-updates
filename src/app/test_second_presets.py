@@ -9,20 +9,23 @@ import video_presets as vp
 
 
 def test_the_same_ladder_as_the_main_camera():
-    assert list(sp.STEPS.values()) == list(vp.LADDER_KBPS) == [100, 300, 600, 1200, 2560, 4096, 6144]
-    assert [vp.mbps(k) for k in sp.STEPS.values()] == ["0,1", "0,3", "0,6", "1,2", "2,5", "4", "6"]
-    assert list(sp.STEPS) == ["2", "3", "4", "5", "6", "7", "8"] and sp.AUTO_KEY == "1"
-    assert [sp.preset_of(k) for k in sp.STEPS] == list(cp.LADDER), "the names the camera takes (fw#65)"
+    assert list(sp.STEPS.values()) == list(vp.LADDER_KBPS) == [100, 200, 300, 600, 1024, 1946, 3482, 6144]
+    assert [vp.mbps(k) for k in sp.STEPS.values()] == ["0,1", "0,2", "0,3", "0,6", "1", "1,9", "3,4", "6"]
+    assert list(sp.STEPS) == ["3", "4", "5", "6", "7", "8", "9", "0"] and sp.AUTO_KEYS == ("1", "2")
+    assert [sp.preset_of(k) for k in sp.STEPS] == list(cp.LADDER), "the names the camera takes"
     assert all(sp.key_of(sp.preset_of(k)) == k for k in sp.STEPS) and sp.key_of("auto") == "1"
+    assert sp.preset_of("2") == "auto2" and sp.key_of("auto2") == "2"
+    assert [sp.key_of(p) for p in cp.OLD_LADDER] == ["3", "5", "6", "7", "8", "9", "0"], "an older step: its nearest"
 
 
 def test_each_step_shows_the_frames_and_picture_of_that_camera():
     # a 720×576 grabber at 25: the low steps halve the picture, 0,1 at most 15 frames — as the camera does (uh_usbdev.c)
     grab = {k: sp.stream_params(k, 720, 576, 25) for k in sp.STEPS}
-    assert (grab["2"]["w"], grab["2"]["h"], grab["2"]["fps"]) == (352, 288, 15)
-    assert (grab["3"]["w"], grab["3"]["fps"]) == (352, 25)
-    assert (grab["4"]["w"], grab["4"]["h"], grab["4"]["fps"]) == (720, 576, 25)
-    assert grab["8"]["kbps"] == 6144 and grab["8"]["fps"] == 25
+    assert (grab["3"]["w"], grab["3"]["h"], grab["3"]["fps"]) == (352, 288, 15)
+    assert (grab["4"]["w"], grab["4"]["fps"]) == (352, 25)
+    assert (grab["5"]["w"], grab["5"]["fps"]) == (352, 25)
+    assert (grab["6"]["w"], grab["6"]["h"], grab["6"]["fps"]) == (720, 576, 25)
+    assert grab["0"]["kbps"] == 6144 and grab["0"]["fps"] == 25
     # a 256×192 thermal core at 9 frames: its own size and frames on every step
     core = {k: sp.stream_params(k, 256, 192, 9) for k in sp.STEPS}
     assert {(p["w"], p["h"], p["fps"]) for p in core.values()} == {(256, 192, 9)}
@@ -81,15 +84,17 @@ class Main(QObject):
 def test_each_camera_its_own_preset_from_its_own_row():
     pip, main = Pip(), Main()
     rt = sp.SecondPresets(pip, main)
-    assert rt.auto and rt.shortLabel == "Авто"
-    assert rt.choose("5") and pip.sent == ["k1200"], "camera 2's own choice"
+    assert rt.auto and rt.shortLabel == "Авто 1"
+    assert rt.choose("7") and pip.sent == ["k1024"], "camera 2's own choice"
     assert main.auto and main.bitrateKbps == 0, "the main camera's choice untouched"
-    assert rt.shortLabel == "Середній" and not rt.auto
+    assert rt.shortLabel == "1 Мбіт/с" and not rt.auto
     rows = rt.presets
-    assert [r["key"] for r in rows] == list(sp.STEPS) and [r["key"] for r in rows if r["active"]] == ["5"]
+    assert [r["key"] for r in rows] == list(sp.STEPS) and [r["key"] for r in rows if r["active"]] == ["7"]
     assert rows[0]["size"] == "352x288" and rows[0]["fps"] == 15 and rows[3]["size"] == "720x576"
-    assert not rt.choose("9") and not rt.choose("x"), "only the ladder and «Авто»"
+    assert not rt.choose("x") and not rt.choose("11"), "only the ladder and the two «Авто»"
     assert rt.choose("1") and pip.sent[-1] == "auto"
+    assert rt.choose("2") and pip.sent[-1] == "auto2" and rt.auto and rt.shortLabel == "Авто 2"
+    assert [(r["key"], r["chosen"]) for r in rt.autoRows] == [("1", False), ("2", True)]
 
 
 def test_the_row_menu_says_the_share():
@@ -103,8 +108,46 @@ def test_the_row_menu_says_the_share():
 
 
 def test_an_older_firmware_gets_its_nearest_preset():
-    assert [cp.older_preset(p) for p in cp.LADDER] == ["min", "min", "bal", "max", "max", "max", "max"]
-    assert cp.older_preset("auto") == "auto"
+    assert [cp.older_preset(p) for p in cp.LADDER] == ["min", "min", "min", "bal", "max", "max", "max", "max"]
+    assert cp.older_preset("auto") == "auto" and cp.older_preset("auto2") == "auto"
+    assert [cp.nearest_step(p, cp.OLD_LADDER) for p in cp.LADDER] == [
+        "k100",
+        "k300",
+        "k300",
+        "k600",
+        "k1200",
+        "k2560",
+        "k4096",
+        "k6144",
+    ], "fw#65's seven steps: the nearest by ratio"
     pip = Pip(ladder=False)
     rt = sp.SecondPresets(pip, Main())
     assert rt.presets[0]["nearest"] != "" and not rt.ladder
+
+
+def test_camera_two_takes_the_stations_one_set(tmp_path):
+    """Owner 2026-12-17: one set of presets for every camera — «Авто 1» / «Авто 2»'s limits and the steps' bitrates
+    edited in «Відеопотоки» reach camera 2 at once when it is on that «Авто» or step."""
+    store = vp.VideoPresetStore(tmp_path / "p.json")
+
+    class Agent(QObject):
+        changed = Signal()
+
+    main = vp.VideoPresetsRuntime(store, Main(), None, Agent())
+    pip = Pip(preset="auto2")
+    pip.auto_limits = None
+    pip.autoLimits = True
+    rt = sp.SecondPresets(pip, main)
+    main.changed.emit()  # the first look: what camera 2 has, nothing sent
+    assert pip.sent == [] and pip.auto_limits(2) == {"minKbps": 100, "maxKbps": 1229}
+    assert rt.autoRows[1]["details"].startswith("0,1…1,2 Мбіт/с · ")
+    assert main.setAutoKbps(2, "maxKbps", 600) and pip.sent == ["auto2"], "camera 2 on «Авто 2»: sent again at once"
+    assert pip.auto_limits(2)["maxKbps"] == 600 and rt.autoShare["kbps"] == 600
+    assert main.setAutoKbps(1, "maxKbps", 3482) and pip.sent == ["auto2"], "the other «Авто»: nothing sent"
+    assert rt.choose("8") and pip.sent[-1] == "k1946"
+    main.changed.emit()
+    assert main.setStepKbps("8", 2560) and pip.sent[-1] == "k2560", "the step's new bitrate goes to camera 2"
+    assert rt.shortLabel == "2,5 Мбіт/с" and rt.presets[5]["bitrateKbps"] == 2560
+    pip.autoLimits = False
+    assert rt.autoRows[0]["details"] == sp.OLD_FIRMWARE_LIMITS, "an older firmware keeps its own tuning"
+    assert "2.1.34" in rt.oldFirmwareNote, "«Відеопотоки» says it, with what to do"

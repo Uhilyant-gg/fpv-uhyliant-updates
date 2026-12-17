@@ -178,31 +178,24 @@ def single_shot(delay, callback):
         assert [t['key'] for t in tabs] == ['controller', 'osd', 'streams', 'recording', 'broadcast', 'station']
         assert [t['label'] for t in tabs][1:3] == ['OSD', 'Відеопотоки']
         assert not everything('hubTab-screen') and not window.findChild(QObject, 'openFlightScreenSettings')
-        assert everything('videoPresetsAutoCard') and len(everything('videoPresetEdit')) == 9
+        assert everything('videoPresetsAutoCard2') and len(everything('videoPresetEdit')) == 8
         assert not everything('closeVideoPresets')[0].property('visible'), 'the hub has the one ×'
-        # A camera that is not connected: each stream's preset is kept for it.
+        # Owner 2026-12-17: one set for every drone and camera; here it is only set up — no cameras, no choice.
         video = QQmlEngine.contextForObject(fly).contextProperty('videoPresets')
-        second = QQmlEngine.contextForObject(fly).contextProperty('secondPresets')
-        assert video.choiceOf('c1') == '' and second.choiceOf('c1') == '1'
-        everything('streamPreset1_4')[0].clicked.emit()
-        everything('streamPreset2_3')[0].clicked.emit()
+        assert not everything('streamCamera_c1') and not everything('streamCard1') and not everything('streamPreset1_1')
+        top2 = everything('autoMax2')[0]
+        assert top2.property('currentText') == '1,2', top2.property('currentText')
+        top2.activated.emit(3)
         settle()
-        assert video.choiceOf('c1') == '4' and everything('streamPreset1_4')[0].property('chosen')
-        assert second.choiceOf('c1') == '3' and everything('streamPreset2_3')[0].property('chosen')
-        everything('streamPreset1_1')[0].clicked.emit()
+        assert video.autoKbpsAll['2']['maxKbps'] == 600 and top2.property('currentText') == '0,6'
+        assert everything('autoMax1')[0].property('currentText') == '6'
+        # Either stream's «Налаштування пресетів» on the flight bar: this same window.
+        hub.close()
         settle()
-        assert video.choiceOf('c1') == '1'
-        # Camera 2's «Налаштування» on the flight bar (owner 2026-12-17): «Відеопотоки» with its card marked.
-        assert not everything('streamCardFocus2')[0].property('visible')
         QMetaObject.invokeMethod(window, 'openPresetsOf', Q_ARG('QVariant', 2))
         settle()
-        assert hub.property('opened') and hub.property('streamsFocus') == 2
-        assert everything('streamCardFocus2')[0].property('visible') and not everything('streamCardFocus1')[0].property('visible')
-        assert everything('streamCard2')[0].property('focused') and not everything('streamCard1')[0].property('focused')
-        # Every limit of «Авто» (the bitrate and ping thresholds, the reaction, the loss protection) is here.
-        everything('videoPresetsAutoTitle')[0].clicked.emit()
-        settle()
-        for name in ('autoMaxKbps', 'autoMinKbps', 'autoMaxDelay', 'autoReaction_fast', 'autoFec_auto'):
+        assert hub.property('opened') and everything('videoPresetsSteps')
+        for name in ('autoMin1', 'autoMax2', 'auto1Delay_150', 'auto2Reaction_fast', 'auto2Fec_auto'):
             assert everything(name), name
         for key, variable in (('recording', 'UH_SCREENSHOT_RECORDING'), ('broadcast', 'UH_SCREENSHOT_BROADCAST')):
             open_settings(key, variable)

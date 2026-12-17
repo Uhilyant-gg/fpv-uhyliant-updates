@@ -26,6 +26,7 @@ NOT verified on the real SSC30KQ (test day: the camera's CPU, UVC cameras and ca
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import urllib.parse
@@ -39,19 +40,43 @@ PATH = "/api/v1/pip"
 POLL_MS = 3000
 NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
+STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
 PRESET_TEXT = {"auto": "Авто", "min": "Мінімум", "bal": "Баланс", "max": "Максимум"}
-# Camera 2's ladder (owner 2026-12-16: the same steps as the main camera, second_presets.py): «k<kbit/s>», taken only
-# by a firmware that says "ladder" (Uhiles fw#65); an older one gets the nearest of its own four.
-LADDER = ("k100", "k300", "k600", "k1200", "k2560", "k4096", "k6144")
+# «Авто 2» (owner 2026-12-17): the station's own name; the camera gets «auto» with «Авто 2»'s limits.
+AUTO2 = "auto2"
+# Camera 2's steps (owner 2026-12-17: the station's one set, second_presets.py): «k<kbit/s>», any bitrate the station's
+# step has. A firmware that says "anyKbps" (Uhiles 2.1.34) takes it as it is; one that only says "ladder" (fw#65) has
+# the older seven (OLD_LADDER) and gets the nearest of them; one without the ladder the nearest of its own four.
+LADDER = ("k100", "k200", "k300", "k600", "k1024", "k1946", "k3482", "k6144")  # the station's default steps
+OLD_LADDER = ("k100", "k300", "k600", "k1200", "k2560", "k4096", "k6144")
+STEP_KBPS = (64, 20000)
+
+
+def _kbps(step: str) -> int:
+    return int(step[1:]) if isinstance(step, str) and step[:1] == "k" and step[1:].isdigit() else 0
+
+
+def valid_choice(preset) -> bool:
+    """«auto», «auto2», the older four or a step «k<kbit/s>»."""
+    return preset in PRESETS + (AUTO2,) or STEP_KBPS[0] <= _kbps(preset) <= STEP_KBPS[1]
+
+
+def nearest_step(preset: str, steps) -> str:
+    """A ladder step as a firmware with these steps takes it: the same, else the nearest (by ratio)."""
+    kbps = _kbps(preset)
+    names = [s for s in steps if _kbps(s)]
+    if not kbps or not names or preset in names:
+        return preset
+    return min(names, key=lambda s: abs(math.log(_kbps(s) / kbps)))
 
 
 def older_preset(preset: str) -> str:
     """A ladder step as a firmware without the ladder takes it: the nearest of «Мінімум / Баланс / Максимум»."""
-    if preset not in LADDER:
-        return preset
-    kbps = int(preset[1:])
+    kbps = _kbps(preset)
+    if not kbps:
+        return "auto" if preset == AUTO2 else preset
     return "min" if kbps <= 300 else ("bal" if kbps <= 600 else "max")
 
 
@@ -80,8 +105,10 @@ PROBLEMS = {
 def clean(saved: dict) -> dict:
     """A stored camera's settings, only the valid ones (the old corner / size / «Показ» / on-off are dropped)."""
     out = {}
-    if saved.get("preset") in PRESETS + LADDER:
+    if valid_choice(saved.get("preset")):
         out["preset"] = saved["preset"]
+    if saved.get("key") in STATION_KEYS:
+        out["key"] = saved["key"]  # the station's key of that preset («1»…«0»)
     if isinstance(saved.get("dev"), str) and dev_id_ok(saved["dev"]):
         out["dev"] = saved["dev"]
     names = saved.get("names")
@@ -162,6 +189,10 @@ class CameraPip(QObject):
         self._before: dict | None = None
         self._message = ""
         self.thermal = None  # camera_thermal.ThermalRuntime: receives the second stream
+        self.auto_limits = None  # second_presets: mode → {minKbps, maxKbps} of camera 2's «Авто 1» / «Авто 2»
+        # second_presets: (the station key kept for the camera, its kept preset) → the preset by the station's set now
+        # (owner 2026-12-17: the station is the one source — a step edited while the camera was away goes on return)
+        self.station_preset = None
         self._shown = False  # its window is open on the flight screen (extra_windows)
         self._flown = ""  # the camera flown at the last look (its flight's end holds its USB stream)
         self._composed_off: set[str] = set()  # older firmware told once to stop composing (enabled=0)
@@ -265,7 +296,8 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def preset(self):
         state = self._state or {}
-        return state.get("preset") if state.get("preset") in PRESETS + LADDER else "auto"
+        held = state.get("preset")
+        return held if valid_choice(held) and held != AUTO2 else "auto"
 
     @Property(bool, notify=changed)
     def hasPreset(self):
@@ -273,8 +305,34 @@ class CameraPip(QObject):
 
     @Property(bool, notify=changed)
     def ladder(self):
-        """This firmware takes camera 2's ladder steps (k100…k6144)."""
-        return (self._state or {}).get("ladder") is True
+        """This firmware takes camera 2's steps as the station has them (any bitrate, Uhiles 2.1.34)."""
+        return (self._state or {}).get("anyKbps") is True
+
+    @Property(bool, notify=changed)
+    def autoLimits(self):
+        """This firmware takes «Авто»'s bitrate limits for camera 2 (amin / amax, Uhiles 2.1.34)."""
+        return "amax" in (self._state or {})
+
+    @staticmethod
+    def _steps(state: dict) -> tuple:
+        """The steps an older firmware has ((): it has only its four)."""
+        return OLD_LADDER if state.get("ladder") is True else ()
+
+    def wire(self, preset: str, state: dict | None = None) -> dict:
+        """The station's choice as this camera's firmware takes it: {"preset": …} and for «Авто 1» / «Авто 2» the
+        limits («auto_limits(mode)» from second_presets) where the firmware takes them."""
+        state = self._state if state is None else state
+        state = state or {}
+        if preset in ("auto", AUTO2):
+            query = {"preset": "auto"}
+            limits = self.auto_limits(2 if preset == AUTO2 else 1) if callable(self.auto_limits) else None
+            if limits and "amax" in state:
+                query.update(amin=int(limits["minKbps"]), amax=int(limits["maxKbps"]))
+            return query
+        if state.get("anyKbps") is True:
+            return {"preset": preset}
+        steps = self._steps(state)
+        return {"preset": nearest_step(preset, steps) if steps else older_preset(preset)}
 
     @Property(str, notify=changed)
     def wantedPreset(self):
@@ -410,15 +468,24 @@ class CameraPip(QObject):
 
     @Slot(str)
     def setPreset(self, preset):
-        if preset in PRESETS + LADDER and self.hasPreset:
+        if valid_choice(preset) and self.hasPreset:
             self._keep(preset=preset)
-            held = preset if self.ladder else older_preset(preset)
-            self._send({"preset": held}, {"preset": held})
+            query = self.wire(preset)
+            self._send(query, dict(query))
+
+    def keep_key(self, key: str):
+        """The station's key of camera 2's preset («1»…«0»), kept with it: its preset follows the set's edits."""
+        self._keep(key=str(key))
+
+    @Property(str, notify=changed)
+    def stationKey(self):
+        """The station's key kept for this camera ("" = none: an older choice, read from its preset)."""
+        return str((self._saved.get(self._camera) or {}).get("key") or "")
 
     @Slot(str, str)
     def choosePreset(self, camera, preset):
         """The choice for a camera's USB stream, connected or not: given to the camera when it is heard."""
-        if not camera or preset not in PRESETS + LADDER:
+        if not camera or not valid_choice(preset):
             return
         if camera == self._camera and self.hasPreset:
             self.setPreset(preset)
@@ -534,13 +601,17 @@ class CameraPip(QObject):
             self._synced.discard(camera)  # nothing plugged in: given back once it is
             return
         query = {}
+        saved = self._saved.get(camera) or {}
+        if "preset" in saved and callable(self.station_preset):
+            now = self.station_preset(str(saved.get("key") or ""), saved["preset"])
+            if valid_choice(now) and now != saved["preset"]:
+                self._keep(preset=now)  # the station's set changed while the camera was away
         for key, value in (self._saved.get(camera) or {}).items():
             if key not in SAVED_KEYS:
                 continue
-            if key == "preset" and state.get("ladder") is not True:
-                value = older_preset(value)  # a firmware without the ladder: its nearest preset
-            if key in state and state.get(key) != value:
-                query[key] = value
+            wanted = self.wire(value, state) if key == "preset" else {key: value}
+            if any(k in state and state.get(k) != v for k, v in wanted.items()):
+                query.update(wanted)
         if query:
             self._send(query, dict(query), fail_text="")
 

@@ -454,24 +454,25 @@ Rectangle {
    readonly property bool hasSettings: channel === 0 || second
    property var items: []
    property bool auto: false
-   property string limitsText: ""
+   // «Авто 1» and «Авто 2» (owner 2026-12-17): {key, title, details, chosen}, each with its own bitrate limits.
+   property var autoRows: []
    function mbps(kbps) { return (Math.round(kbps / 102.4) / 10).toString().replace(".", ",") }
    // The preset in use says the frames the camera really gives when they differ («60 к/с (камера дає 30)»).
    function brief(p) { return (p.size || "").replace("x", "×") + " · " + p.fps + " к/с" + (p.givenFps > 0 ? " (камера дає " + p.givenFps + ")" : "") + " · " + mbps(p.bitrateKbps) + " Мбіт/с" }
    // Only the preset in use is marked (one ✓): the marks come from the station, not from clicks.
    function refresh() {
-    if (channel < 0) { items = []; auto = false; return }
+    if (channel < 0) { items = []; auto = false; autoRows = []; return }
     if (second) {
      items = secondPresets.presets
      auto = secondPresets.auto
-     limitsText = (secondPresets.autoShare || {}).text || ""
+     autoRows = secondPresets.autoRows
      return
     }
     items = videoPresets.presetsFor(channel)
     auto = videoPresets.autoFor(channel)
-    var l = videoPresets.autoLimitsFor(channel)
-    limitsText = mbps(l.minKbps) + "…" + mbps(l.maxKbps) + " Мбіт/с · " + l.minFps + "…" + l.maxFps + " к/с · пінг до " + l.maxDelayMs + " мс"
+    autoRows = videoPresets.autoRowsFor(channel)
    }
+   function pick(key) { if (second) secondPresets.choose(key); else videoPresets.chooseFor(channel, key) }
    onAboutToShow: refresh()
    Connections { target: videoPresets; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
    Connections { target: typeof secondPresets !== "undefined" ? secondPresets : null; function onChanged() { if (presetMenu.visible) presetMenu.refresh() } }
@@ -499,13 +500,25 @@ Rectangle {
     }
    }
    PresetRow {
+    readonly property var row: presetMenu.autoRows[0] || ({})
     objectName: "flightBarPresetAuto"
     key: presetMenu.channel >= 0 ? "1" : ""
-    title: presetMenu.channel >= 0 ? "Авто" : "Прошивка камери не дає змінювати якість"
-    details: presetMenu.channel >= 0 ? presetMenu.limitsText : ""
-    chosen: presetMenu.channel >= 0 && presetMenu.auto
+    title: presetMenu.channel >= 0 ? (row.title || "Авто 1") : "Прошивка камери не дає змінювати якість"
+    details: presetMenu.channel >= 0 ? (row.details || "") : ""
+    chosen: presetMenu.channel >= 0 && !!row.chosen
     enabled: presetMenu.channel >= 0
-    onTriggered: presetMenu.second ? secondPresets.choose("1") : videoPresets.chooseFor(presetMenu.channel, "1")
+    onTriggered: presetMenu.pick("1")
+   }
+   PresetRow {
+    readonly property var row: presetMenu.autoRows[1] || ({})
+    objectName: "flightBarPresetAuto2"
+    visible: presetMenu.channel >= 0
+    height: visible ? implicitHeight : 0
+    key: "2"
+    title: row.title || "Авто 2"
+    details: row.details || ""
+    chosen: !!row.chosen
+    onTriggered: presetMenu.pick("2")
    }
    Instantiator {
     model: presetMenu.items
@@ -521,18 +534,18 @@ Rectangle {
      off: !!modelData.unavailable
      heavy: !!modelData.heavy
      HoverHint { delay: 300; visible: presetItem.off || !!modelData.heavy || !!modelData.nearest; text: presetItem.off ? "Недоступний для цієї камери. " + modelData.unavailable + "." : (modelData.nearest ? "Старіша прошивка камери: " + modelData.nearest + "." : "Інший розмір картинки: камера перебудує відео, коротка пауза. «Авто» такий пресет не вибирає.") }
-     onTriggered: if (!off) { if (presetMenu.second) secondPresets.choose(modelData.key); else videoPresets.chooseFor(presetMenu.channel, modelData.key) }
+     onTriggered: if (!off) presetMenu.pick(modelData.key)
     }
-    // After the header and «Авто».
-    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 2, object) }
+    // After the header, «Авто 1» and «Авто 2».
+    onObjectAdded: function(index, object) { presetMenu.insertItem(index + 3, object) }
     onObjectRemoved: function(index, object) { presetMenu.removeItem(object) }
    }
    MenuSeparator {
     visible: presetMenu.channel >= 0
     contentItem: Rectangle { implicitHeight: 1; color: theme.winBorder }
    }
-   // At the bottom, after the presets (owner, 2026-12-02): the presets and the «Авто» limits. Camera 2 has its own
-   // (owner 2026-12-17): «Налаштування станції» → «Відеопотоки» with its card marked, never camera 1's window.
+   // At the bottom, after the presets (owner, 2026-12-02): «Налаштування станції» → «Відеопотоки», the station's one
+   // set of presets for every camera (owner 2026-12-17).
    MenuItem {
     id: presetSettings
     objectName: "flightBarPresetSettings"
@@ -544,7 +557,7 @@ Rectangle {
     contentItem: RowLayout {
      spacing: 10
      Text { Layout.preferredWidth: 24; horizontalAlignment: Text.AlignHCenter; text: "⚙"; color: theme.winText2; font.pixelSize: 15 }
-     Text { text: presetSettings.text + (presetMenu.second ? " камери 2" : ""); color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
+     Text { text: presetSettings.text; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
      Text { text: "›"; color: theme.winMuted; font.pixelSize: 16 }
     }
     onTriggered: root.openPresets(presetMenu.second ? 2 : 1, presetMenu.streamName)

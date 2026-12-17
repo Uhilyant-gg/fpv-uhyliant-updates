@@ -1,4 +1,4 @@
-"""VideoPresetsPanel.qml with the real presets runtime: apply a slot, edit and save another."""
+"""VideoPresetsPanel.qml («Відеопотоки») with the real presets runtime: the station's one set, only set up here."""
 
 import os
 import subprocess
@@ -73,76 +73,44 @@ def all_named(name):
     return found
 
 rows = all_named('videoPresetEdit')
-assert len(rows) == 9, len(rows)
-assert not all_named('videoPresetsNow0'), 'no «ЗАРАЗ» block any more (owner 2026-12-10)'
-assert all_named('videoPresetsAutoCard'), 'AUTO: a big card on top'
-assert all_named('videoPresetsAutoHead')[0].property('text') == 'Авто вимкнено'
-assert len(all_named('videoPresetQuality')) == 9 and len(all_named('videoPresetSmooth')) == 9, 'a bar each'
-assert not all_named('videoPresetsMenu') and all_named('videoPresetsReset'), '«Скинути» in place of the ⚙ (owner 2026-12-11)'
-assert len(all_named('autoMaxKbpsSlider')) == 1 and len(all_named('autoMaxDelaySlider')) == 1, 'AUTO: the limits as sliders'
-all_named('autoReaction_fast')[0].clicked.emit()
+assert len(rows) == 8, len(rows)
+# Owner 2026-12-17: one set, only set up here; steps named by their bitrate, no «Мінімум…Максимум», no «AUTO».
+assert [all_named('videoPresetRate' + k)[0].property('text') for k in vp.KEYS] == ['0,1 Мбіт/с', '0,2 Мбіт/с', '0,3 Мбіт/с', '0,6 Мбіт/с', '1 Мбіт/с', '1,9 Мбіт/с', '3,4 Мбіт/с', '6 Мбіт/с']
+assert all_named('videoPresetsAutoCard1') and all_named('videoPresetsAutoCard2') and not all_named('videoPresetsAutoTitle') and not all_named('streamCards')
+assert all_named('autoMax1')[0].property('currentText') == '6' and all_named('autoMax2')[0].property('currentText') == '1,2'
+# Each «Авто» its own settings (owner 2026-12-17: «налаштування не мають бути спільні для обох авто»).
+all_named('auto1Reaction_fast')[0].clicked.emit()
 app.processEvents()
-assert runtime.autoLimits['reaction'] == 'fast'
-assert [b.property('current') for b in (all_named('autoFec_auto')[0], all_named('autoFec_on')[0], all_named('autoFec_off')[0])] == [True, False, False], 'AUTO: «Захист від втрат», «Авто» by default'
-all_named('autoFec_off')[0].clicked.emit()
+assert runtime.autoLimitsAll['1']['reaction'] == 'fast' and all_named('auto1Reaction_fast')[0].property('chosen')
+assert runtime.autoLimitsAll['2']['reaction'] == 'normal' and not all_named('auto2Reaction_fast')[0].property('chosen')
+all_named('auto2Fec_off')[0].clicked.emit()
+all_named('auto2Delay_300')[0].clicked.emit()
 app.processEvents()
-assert runtime.autoLimits['fec'] == 'off' and all_named('autoFec_off')[0].property('current'), 'AUTO: the choice kept with its limits'
-limits = all_named('videoPresetsAutoLimits')[0]
-assert not limits.property('visible'), 'AUTO folds like the presets'
-all_named('videoPresetsAutoTitle')[0].clicked.emit()
+assert runtime.autoLimitsAll['2']['fec'] == 'off' and runtime.autoLimitsAll['2']['maxDelayMs'] == 300
+assert runtime.autoLimitsAll['1']['fec'] == 'auto' and runtime.autoLimitsAll['1']['maxDelayMs'] == 150
+all_named('autoMin2')[0].activated.emit(4)
 app.processEvents()
-assert limits.property('visible'), 'a click opens its limits'
-field = all_named('autoMinKbpsField')[0]
-field.setProperty('text', '100')
-field.accepted.emit()
-app.processEvents()
-assert runtime.autoLimits['minKbps'] == 100, 'a typed value is kept (from 100 kbit/s)'
-field.setProperty('text', '50')
-field.accepted.emit()
-app.processEvents()
-assert runtime.autoLimits['minKbps'] == 100 and field.property('text') == '100', 'a value out of the limits is not taken'
-assert not all_named('autoMinFps') and not all_named('autoMaxFps'), 'no frame limits: frames follow the bitrate (owner 2026-12-10)'
-assert runtime.autoLimits['minFps'] == 10, 'down to 100 kbit/s: 10 frames'
-assert not all_named('videoPresetGop'), 'no «кадр кожні … с»'
-assert all_named('autoFpsRule'), 'the rule is said in the window'
-field = all_named('autoMaxKbpsField')[0]
-field.setProperty('text', '4,5')
-field.accepted.emit()
-app.processEvents()
-assert runtime.autoLimits['maxKbps'] == 4608, 'up to 12 means Mbit/s'
-assert runtime.setAutoLimit('minKbps', 8192) and runtime.autoLimits['maxKbps'] == 8192, 'the lower limit takes the upper along'
-rows[2].clicked.emit()
-app.processEvents()
-assert runtime.activeKey == '' and not sent, 'a click here opens the settings, it does not switch'
+assert runtime.autoKbpsAll['2']['minKbps'] == runtime.autoLimitChoices[4]
+# A click on a step opens its bitrate; a typed one is kept (Mbit/s up to 12), a bad one is not taken.
 editors = all_named('videoPresetEditor')
-assert len(editors) == 1 and editors[0].property('visible')
-assert all_named('videoPresetName')[0].property('text') == 'Слабкий'
-fps_box, bitrate_box = all_named('videoPresetFps')[0], all_named('videoPresetBitrate')[0]
-fps_box.setProperty('currentIndex', runtime.fpsChoices.index(60))
-fps_box.activated.emit(runtime.fpsChoices.index(60))
+assert not any(e.property('visible') for e in editors)
+rows[5].clicked.emit()
 app.processEvents()
-assert bitrate_box.property('value') == 4096, '60 frames lift the bitrate'
-bitrate_box.setProperty('value', 150)
-bitrate_box.valueModified.emit()
+open_ = [e for e in all_named('videoPresetEditor') if e.property('visible')]
+assert len(open_) == 1
+field = [f for f in all_named('videoPresetBitrate') if f.property('visible')][0]
+assert field.property('text') == '1,9'
+field.setProperty('text', '50000')
 app.processEvents()
-assert fps_box.property('currentText') == '10', 'less bitrate, fewer frames'
-rows[7].clicked.emit()
+assert not [b for b in all_named('videoPresetSave') if b.property('visible')][0].property('enabled'), 'out of range'
+field.setProperty('text', '2,5')
+field.accepted.emit()
 app.processEvents()
-assert len(all_named('videoPresetEditor')) == 1, 'one preset open at a time'
-all_named('videoPresetName')[0].setProperty('text', 'Ніч')
-fec = all_named('videoPresetFec')[0]
-assert fec.property('currentValue') == 'auto', '«Захист від втрат»: «Авто» by default'
-fec.setProperty('currentIndex', 2)
-app.processEvents()
-assert fec.property('currentValue') == 'off'
-all_named('videoPresetSave')[0].clicked.emit()
-app.processEvents()
-assert runtime.slots[7]['name'] == 'Ніч' and runtime.slots[7]['size'] == '1280x720'
-assert runtime.slots[7]['fec'] == 'off', 'the choice is kept in the preset'
-assert not all_named('videoPresetEditor'), 'closed after saving'
+assert runtime.slots[5]['bitrateKbps'] == 2560 and all_named('videoPresetRate8')[0].property('text') == '2,5 Мбіт/с'
+assert not any(e.property('visible') for e in all_named('videoPresetEditor')), 'closed after saving'
 assert not sent, 'nothing sent to the camera from this window'
 
-# «Скинути» asks first (owner 2026-12-11): «Ні» keeps the edited preset, «Так» brings the station's 9 back.
+# «Скинути» asks first: «Ні» keeps the edited step, «Так» brings 0,1 … 6 back.
 confirm = panel.findChild(QObject, 'videoPresetsResetConfirm')
 def in_confirm(name):
     found = []
@@ -158,12 +126,12 @@ app.processEvents()
 assert confirm.property('opened') or confirm.property('visible'), 'a question first'
 in_confirm('videoPresetsResetNo').clicked.emit()
 app.processEvents()
-assert runtime.slots[7]['name'] == 'Ніч' and not confirm.property('visible'), '«Ні» changes nothing'
+assert runtime.slots[5]['bitrateKbps'] == 2560 and not confirm.property('visible'), '«Ні» changes nothing'
 all_named('videoPresetsReset')[0].clicked.emit()
 app.processEvents()
 in_confirm('videoPresetsResetYes').clicked.emit()
 app.processEvents()
-assert runtime.slots[7].get('name') != 'Ніч', '«Так» = the standard presets'
+assert runtime.stepsKbps == list(vp.LADDER_KBPS), "«Так» = the station's steps"
 
 # The title and «Закрити» stand still while the presets scroll under them (owner 2.1.14).
 from PySide6.QtCore import QPointF

@@ -156,8 +156,13 @@ ApplicationWindow {
     // control that would change the drone or the camera (each says who steers), no video (it goes to the pilot only).
     readonly property bool readOnly: !setupMode && typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.readOnly === true
     readonly property string readOnlyWhy: readOnly ? cameraAgent.readOnlyWhy : ""
+    // Camera 2 on the big screen (channel 1): its own presets, the same keys (owner 2026-12-17: one layout for both).
     function choosePreset(key) {
-        if (keysChannel >= 0 && !w.readOnly)
+        if (keysChannel < 0 || w.readOnly)
+            return;
+        if (keysChannel === 1 && typeof secondPresets !== "undefined" && secondPresets !== null)
+            secondPresets.choose(key);
+        else
             videoPresets.chooseFor(keysChannel, key);
     }
     function val(v, suffix, digits) {
@@ -555,7 +560,7 @@ ApplicationWindow {
                 return;
             }
             var rows = (videoPresets.presetsFor(0) || []).filter(function (r) {
-                return r.key !== "1" && !r.unavailable && !r.heavy;
+                return r.key !== "1" && r.key !== "2" && !r.unavailable && !r.heavy;
             });
             if (rows.length)
                 videoPresets.chooseFor(0, rows[Math.min(pos - 1, rows.length - 1)].key);
@@ -1148,7 +1153,7 @@ ApplicationWindow {
                 linkLostSeconds: linkMonitor.lostSeconds
                 linkFps: linkMonitor.fps
                 linkWarning: linkDoctor.level === "warning"
-                // Camera 1: its presets window; camera 2: its own card in «Відеопотоки» (owner 2026-12-17).
+                // Either camera: the station's one set of presets in «Відеопотоки» (owner 2026-12-17).
                 onOpenPresets: function (stream, name) {
                     w.openPresetsOf(stream);
                 }
@@ -1867,14 +1872,9 @@ ApplicationWindow {
             setupScreen.start();
         w.startOsdMove();
     }
-    // The presets of a stream from its menu on the flight bar: camera 2 never gets camera 1's window.
+    // «Налаштування пресетів» from either stream's menu (owner 2026-12-17): the station's one set, «Відеопотоки».
     function openPresetsOf(stream) {
-        if (stream === 2) {
-            stationSettingsPopup.streamsFocus = 2;
-            openStationSettings("streams");
-        } else {
-            videoPresetsPopup.open();
-        }
+        openStationSettings("streams");
     }
     function openStationSettings(key) {
         if (key === "backup") {
