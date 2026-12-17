@@ -21,8 +21,9 @@ Item {
  property var previewIpControl: ({})
  property var previewVideo: ({})
 
- // The folded block and the opened per-element editors (reticle, horizon).
+ // The folded blocks and the opened per-element editors (reticle, horizon).
  property bool alertsOpen: false
+ property bool moreOpen: false
  property var openEditors: ({})
 
  // The context's objects (null in a test that does not set them).
@@ -466,11 +467,18 @@ Item {
 
     }
 
-    // 7b. More: always shown (owner 2026-12-17).
+    // 7b. Folded: more.
+    FoldSection {
+     id: moreFold
+     headerName: "osdMoreToggle"
+     title: "Більше"
+     open: root.moreOpen
+     onOpenChanged: root.moreOpen = open
+    }
     Card {
      id: moreCard
      objectName: "osdMore"
-     title: "Більше"
+     visible: root.moreOpen
      readonly property bool showFc: station.osdSourceMode !== "station"
      readonly property bool showTiles: station.osdSourceMode !== "fc"
      readonly property var look: station.osdFcLook
