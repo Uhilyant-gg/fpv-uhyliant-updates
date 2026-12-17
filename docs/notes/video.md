@@ -2,6 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- КАРТИНКА КАМЕРИ 2 (owner 2026-12-17; NOT released, NOT verified on the drone; firmware PR #72, station usb_picture):
+  the USB device's own standard V4L2 controls (firmware uh_usbctl, GET /api/v1/usbctl through the agent: short keys
+  br co sa hu sh ga gn bl wba wbt ea ex fa fo zo, [v,min,max,step,def], ≤1000 bytes; set ?br=10&co=auto, ≤64-byte
+  paths so the station splits; kept per VID:PID in /etc/uhusbctl.conf, put on again at every open/STREAMON; power
+  line 50 Hz by itself, never shown). E3822A card 534d:0021 has only br/co/sa/hu/bl (read 2026-12-17). Station:
+  UsbPictureBox in camera 2's ⚙ (rows like CameraPictureBox, «Авто» = device default; wbt/ex/fo rows: «Авто» = the
+  device's automatic switch on, a value switches it off), choices per camera+device in usb-picture.json, re-sent when
+  the agent comes back or the device changes. Firmware 404 ×3 → «оновіть її до Uhiles X» (universality rule #742, no
+  half-working mode). Fallback: br/co/sa the device lacks → this PC's
+  video card for camera 2's window only (extra_windows pcBrightness/pcContrast/pcSaturation −100…100, shader
+  picture.frag), «Лише на цьому ПК · не в записі». Thermal palette/FFC: later, per model. No preset block in camera
+  2's ⚙ any more (owner 2026-12-17 «пресети відео тут не потрібні»: top bar menu only), no «Назва» field either
+  («назва теж не потрібна»).
 - «КАМЕРА 2 · USB» (owner 2026-12-16, after «Автоперевірка 2.1.31»): no camera PiP at all (firmware #67: compose path,
   corner/size/swap/enabled, the 30-fps cap and the agent's uh_usbpic removed; auto-crop kept, the stream uses it). The
   USB device = the drone's second camera in the side panel («Камера 2 · USB» / «<name> · USB»); no «USB» tile, no

@@ -382,6 +382,11 @@ class CameraPip(QObject):
     def cameraId(self):
         return self._camera
 
+    @Property(str, notify=changed)
+    def deviceId(self):
+        """The USB device in use, "vvvv:pppp" ("" = none or not a USB device): camera 2's picture settings follow it."""
+        return str(self._usb().get("id") or "") if self.available else ""
+
     @Property(bool, notify=changed)
     def busy(self):
         return self._busy

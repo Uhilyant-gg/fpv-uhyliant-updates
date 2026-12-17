@@ -42,6 +42,8 @@ Item {
  readonly property bool isMap: win.kind === "map"
  readonly property bool detached: win.detached === true
  readonly property var picture: win.display || ({})
+ // Camera 2's brightness/contrast/saturation on this PC (its USB device cannot): the layer must be on for them.
+ readonly property bool pcPicture: !!(picture.pcBrightness || picture.pcContrast || picture.pcSaturation)
  readonly property real boxX: (win.x || 0) * width
  readonly property real boxY: (win.y || 0) * height
  readonly property real boxW: (win.w || 0.3) * width
@@ -151,7 +153,7 @@ Item {
   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: root.picture.antifog === true || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+  layer.enabled: root.picture.antifog === true || root.pcPicture || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
   layer.textureSize: outZoom.layerSize
   layer.smooth: true
   layer.effect: PictureEffect { settings: root.picture; zoom: outZoom.rect; sourceSize: outZoom.layerSize }
@@ -178,7 +180,7 @@ Item {
   source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
   asynchronous: true
   fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-  layer.enabled: visible && root.picture.antifog === true
+  layer.enabled: visible && (root.picture.antifog === true || root.pcPicture)
   layer.effect: PictureEffect { settings: root.picture }
  }
  Text {
@@ -411,7 +413,7 @@ Item {
   VideoOutput {
    id: detachedOut; anchors.fill: parent
    fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-   layer.enabled: root.picture.antifog === true || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+   layer.enabled: root.picture.antifog === true || root.pcPicture || detachedZoom.zoomed || (station.videoSharpen === true && !root.isMap)
    layer.textureSize: detachedZoom.layerSize
    layer.smooth: true
    layer.effect: PictureEffect { settings: root.picture; zoom: detachedZoom.rect; sourceSize: detachedZoom.layerSize }

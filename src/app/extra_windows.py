@@ -49,6 +49,11 @@ DISPLAY_DEFAULT = {"fill": False, "osd": False, "antifog": False}
 # (which also reaches the recording, the broadcast and the encoder) and a forgotten −95 darkened the owner's picture.
 # Values stored by older versions are ignored (= as the camera sends) and dropped at the next write.
 RETIRED_PICTURE_KEYS = ("brightness", "contrast", "saturation", "gamma", "sharpness")
+# …except for camera 2 when its USB device cannot do them itself (owner 2026-12-17, «якщо налаштування карти
+# захоплення чи uvc не доступні то тоді вже на пк»): brightness / contrast / saturation of camera 2's window on this
+# PC's video card, −100…100, 0 = as the device sends (usb_picture.pcKeys says which ones; never one the device has).
+# Shown only while set (not 0), so a stream without them looks as before.
+PC_PICTURE_KEYS = ("pcBrightness", "pcContrast", "pcSaturation")
 
 # «Налаштування польотного екрана» (no drone): the streams a camera would have; their windows show a still
 # picture (ExtraVideoWindow.qml), nothing plays.
@@ -126,6 +131,14 @@ def _zoom(value):
         }
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def _pc_level(value) -> int:
+    """A PC picture level as kept: a whole number −100…100 (0 also for anything not a number)."""
+    try:
+        return max(-100, min(100, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return 0
 
 
 class ExtraWindowsRuntime(QObject):
@@ -405,6 +418,10 @@ class ExtraWindowsRuntime(QObject):
         saved = (self._camera_data().get("display") or {}).get(stream_id) or {}
         out = dict(DISPLAY_DEFAULT)
         out.update({k: bool(saved[k]) for k in DISPLAY_DEFAULT if k in saved})
+        for key in PC_PICTURE_KEYS:
+            value = _pc_level(saved.get(key))
+            if value:
+                out[key] = value
         return out
 
     @Property("QVariantMap", notify=changed)
@@ -415,7 +432,7 @@ class ExtraWindowsRuntime(QObject):
     @Slot(str, str, "QVariant")
     def setDisplay(self, stream_id, key, value):
         """Fit or fill the window, the OSD in it, «Антитуман»."""
-        if key not in DISPLAY_DEFAULT or not stream_id:
+        if (key not in DISPLAY_DEFAULT and key not in PC_PICTURE_KEYS) or not stream_id:
             return
         entry = self._camera_data()
         display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
@@ -423,7 +440,14 @@ class ExtraWindowsRuntime(QObject):
             if isinstance(saved, dict):
                 for old in RETIRED_PICTURE_KEYS:
                     saved.pop(old, None)
-        display.setdefault(stream_id, {})[key] = bool(value)
+        if key in PC_PICTURE_KEYS:
+            level = _pc_level(value)
+            if level:
+                display.setdefault(stream_id, {})[key] = level
+            else:
+                (display.get(stream_id) or {}).pop(key, None)
+        else:
+            display.setdefault(stream_id, {})[key] = bool(value)
         entry["display"] = display
         self._write_camera(entry)
         self.changed.emit()
