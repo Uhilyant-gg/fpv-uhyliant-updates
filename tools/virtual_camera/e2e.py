@@ -673,10 +673,10 @@ def run_ours_presets(t, devices, connections, agent):
     def encoder():
         return (t.admin.state().get("encoder") or {}).get("video0", {})
 
-    # The station's ladder (the same for both cameras, owner 2026-12-16): the 30-frame 2,5 Mbit/s step and the 60-frame top.
-    mid = "6"
+    # The station's steps (owner 2026-12-17): the 30-frame 1,9 Mbit/s step and the 60-frame 6 Mbit/s top.
+    mid = "8"
     mid_kbps = video_presets.DEFAULTS[mid]["bitrateKbps"]
-    top = "8"
+    top = "0"
     top_kbps = video_presets.DEFAULTS[top]["bitrateKbps"]
     t.check("камера тримає таблицю пресетів станції", t.wait(lambda: pump(0.5).get("tableOk"), 6, 0.1), pump(0))
     presets.choose(mid)
@@ -722,10 +722,10 @@ def run_ours_presets(t, devices, connections, agent):
     )
     run_auto_handover(t, presets, pump, encoder)
     run_auto_no_video(t, presets, pump, encoder)
-    presets.choose("2")
-    low = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 100, 8, 0.1)
+    presets.choose("3")  # the lowest step, 0,1 Мбіт/с (key 2 is «Авто 2» since 2026-12-17)
+    low = t.wait(lambda: pump(0.5).get("number") == 3 and pump(0).get("encoderKbps") == 100, 8, 0.1)
     t.check(
-        "пресет 2 «Мінімум»: Waybeam справді шле 100 кбіт/с · 10 к/с, агент так і каже",
+        "пресет 3 «0,1 Мбіт/с»: Waybeam справді шле 100 кбіт/с · 10 к/с, агент так і каже",
         low
         and encoder().get("bitrate") == 100
         and encoder().get("fps") == 10
@@ -736,8 +736,8 @@ def run_ours_presets(t, devices, connections, agent):
     presets.choose(mid)
     t.wait(lambda: pump(0.5) and encoder().get("bitrate") == mid_kbps, 6, 0.1)
     t.admin.cmd("кодер відмовляє 1000")
-    presets.choose("2")
-    refused = t.wait(lambda: pump(0.5).get("number") == 2 and pump(0).get("encoderKbps") == 1000, 8, 0.1)
+    presets.choose("3")
+    refused = t.wait(lambda: pump(0.5).get("number") == 3 and pump(0).get("encoderKbps") == 1000, 8, 0.1)
     t.check(
         "кодер не бере 100: камера шле 1000, агент і станція кажуть 1000, а не 100",
         refused and t.admin.state().get("runningKbps") == 1000 and video_presets.real_kbps(pump(0)) == 1000,
@@ -751,7 +751,9 @@ def run_ours_presets(t, devices, connections, agent):
     # number asked; «Авто» said 60. The top preset asks 60 frames: the camera must ask, keep and report only 30.
     t.admin.cmd("сенсор 30")
     presets.choose(top)
-    t.wait(lambda: pump(0.5).get("number") == int(top) and encoder().get("bitrate") == top_kbps, 8, 0.1)
+    t.wait(
+        lambda: pump(0.5).get("number") == video_presets.number_of(top) and encoder().get("bitrate") == top_kbps, 8, 0.1
+    )
     held = t.wait(lambda: pump(0.5).get("fps") == 30 and encoder().get("fps") == 30, 6, 0.1)
     t.check(
         f"сенсор дає 30 к/с: пресет {top} (60 к/с) — камера тримає й показує 30, а не 60",
