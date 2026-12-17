@@ -1,0 +1,245 @@
+"""The agent the camera starts at boot (Uhiles S97uhagent): the station writes its status-only config, finds that agent
+with its boot key at once (no SSH) after a camera restart, and changes nothing on an image without the boot start."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import camera_agent as ca
+from test_camera_agent import Fc, Vault, make, status_bytes
+
+BOOT_KEY = bytes([7]) * 16
+FC = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+
+
+def _counting_random():
+    n = [0]
+
+    def random(size):
+        n[0] += 1
+        return bytes([n[0]]) * size
+
+    return random
+
+
+def _image(shell, look):
+    """The camera answers BOOT_LOOK: «none» (no boot start: Uhiles 2.1.33 and older) or the md5 of its boot config."""
+    plain = shell.run
+
+    def run(command):
+        if command == ca.BOOT_LOOK:
+            shell.ran.append(command)
+            return 0, look[0] + "\n"
+        return plain(command)
+
+    shell.run = run
+
+
+def _answers(sock):
+    sock.answers = []
+
+    def recv(_n):
+        if not sock.answers:
+            raise BlockingIOError
+        return sock.answers.pop(0)
+
+    sock.recv = recv
+
+
+def _boot_vault(made):
+    vault = Vault()
+    record = {"cam": {"key": BOOT_KEY.hex(), "made": made, "fc": dict(FC)}}
+    vault.put(ca.BOOT_VAULT, json.dumps(record).encode())
+    return vault
+
+
+def _signed_by(data, key):
+    return ca.mac(key, data[: -ca.MAC_LEN]) == data[-ca.MAC_LEN :]
+
+
+def test_the_boot_config_is_written_once_status_only_with_a_key_of_its_own(tmp_path):
+    vault = Vault()
+    agent, shell, sock, *_ = make(tmp_path, vault=vault)
+    agent._random = _counting_random()
+    agent._fc_link = Fc("MSP", rc={"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"})
+    look = ["0" * 32]
+    _image(shell, look)
+    agent._ensure()
+    assert agent._session
+    text = shell.files[ca.BOOT_CONF][0].decode()
+    assert shell.files[ca.BOOT_CONF][1] == 0o600
+    lines = text.splitlines()
+    assert "control=0" in lines, "the boot agent never has the controls"
+    assert "port=/dev/ttyS2" in lines and "baud=115200" in lines and "protocol=msp" in lines
+    assert not [x for x in lines if x.startswith(("rc_", "fs="))], "never the channels' own port"
+    assert any(x.startswith("owner=") for x in lines) and any(x.startswith("wkey=") for x in lines)
+    record = json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]
+    assert f"key={record['key']}" in lines
+    assert bytes.fromhex(record["key"]) != agent._key, "not the session's own key"
+    assert record["fc"] == FC
+    # The next start: the same config (another wrapped key only) is not written to the flash again.
+    del shell.files[ca.BOOT_CONF]
+    look[0] = ca.boot_digest(text)
+    agent._install(None, control=False, kill=True)
+    assert ca.BOOT_CONF not in shell.files
+    again = json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]
+    assert again["key"] == record["key"], "the same boot key until it is old"
+
+
+def test_an_image_without_the_boot_start_gets_nothing(tmp_path):
+    """Uhiles 2.1.33 (the last verified one) and other firmware: the station starts the agent itself, as before."""
+    vault = Vault()
+    agent, shell, sock, *_ = make(tmp_path, vault=vault)
+    _image(shell, ["none"])
+    agent._ensure()
+    assert agent._session and ca.CONF in shell.files
+    assert ca.BOOT_CONF not in shell.files and vault.get(ca.BOOT_VAULT) is None
+
+
+def test_no_credential_manager_no_boot_config(tmp_path):
+    agent, shell, *_ = make(tmp_path)
+    _image(shell, ["0" * 32])
+    agent._ensure()
+    assert agent._session and ca.BOOT_CONF not in shell.files and ca.BOOT_LOOK not in shell.ran
+
+
+def test_an_old_boot_key_is_made_again(tmp_path):
+    clock = [1000.0 + ca.BOOT_KEY_DAYS * 86400 + 5]
+    vault = _boot_vault(1000.0)
+    agent, shell, *_ = make(tmp_path, vault=vault, wall=lambda: clock[0])
+    agent._boot_tried = "cam"  # its own start, not a pick-up
+    _image(shell, ["0" * 32])
+    agent._install(None, control=False, kill=True)
+    record = json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]
+    assert record["key"] != BOOT_KEY.hex() and record["made"] == clock[0]
+
+
+def test_the_cameras_own_agent_is_taken_at_once_without_ssh(tmp_path):
+    """The station starts while the camera's boot agent runs: its boot key at once (no SSH login, no new agent)."""
+    clock = [50_000.0]
+    vault = _boot_vault(clock[0] - 3600)
+    agent, shell, sock, *_ = make(tmp_path, vault=vault, wall=lambda: clock[0])
+    agent._fc_link = Fc("MSP", rc={"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"})
+    _answers(sock)
+    agent._ensure()
+    assert shell.ran == [], "no SSH at all"
+    request = [d for d, _ in sock.sent if d[3] == 2][-1]
+    assert _signed_by(request, BOOT_KEY)
+    seq = int.from_bytes(request[4:8], "little")
+    assert seq > 3600 * 1000, "numbers past anything an earlier boot's agent saw"
+    sock.answers.append(status_bytes(seq, control=0, key=BOOT_KEY, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent._session and agent._boot_agent and not agent._adopting_until
+    assert agent._fc_conf == FC, "it reads the port the camera holds"
+    assert not agent.enabled
+    agent._ensure()
+    assert shell.ran == [], "the same data port (the receiver input only matters with the controls): no restart"
+
+
+def test_a_boot_agent_without_the_port_gets_it_by_the_usual_rules(tmp_path):
+    clock = [50_000.0]
+    vault = _boot_vault(clock[0] - 60)
+    agent, shell, sock, *_ = make(tmp_path, vault=vault, wall=lambda: clock[0])
+    _answers(sock)
+    agent._ensure()
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=BOOT_KEY))  # the port was not held at that speed
+    agent._read_answers()
+    assert agent._boot_agent and agent._fc_conf is None
+    agent._ensure()
+    assert ca.CONF in shell.files and "port=/dev/ttyS2" in shell.files[ca.CONF][0].decode()
+
+
+def test_no_answer_to_the_boot_key_gives_the_usual_start(tmp_path):
+    vault = _boot_vault(time.time() - 60)
+    agent, shell, sock, *_ = make(tmp_path, vault=vault)
+    agent._ensure()
+    assert agent._adopting_until - time.monotonic() <= ca.PARK_ADOPT_S + 0.01
+    agent._adopting_until = time.monotonic() - 1
+    agent._ask_status()
+    assert not agent._session and agent._adopt_boot is None
+    agent._ensure()
+    assert ca.READ_SESSION in shell.ran, "the camera's session read, as before"
+    assert ca.BOOT_VAULT in vault.data or vault.get(ca.BOOT_VAULT) is not None, "the boot key is kept"
+
+
+def _running_with_boot_key(tmp_path, clock):
+    vault = Vault()
+    agent, shell, sock, *_ = make(tmp_path, vault=vault, wall=lambda: clock[0])
+    agent._random = _counting_random()
+    _image(shell, ["0" * 32])
+    agent._ensure()
+    assert agent._session and ca.BOOT_CONF in shell.files
+    boot = bytes.fromhex(json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]["key"])
+    _answers(sock)
+    shell.ran.clear()
+    sock.sent.clear()
+    return agent, shell, sock, boot
+
+
+def test_after_a_camera_restart_its_own_agent_is_found_with_the_boot_key(tmp_path):
+    """Owner's case 2026-12-17: a flight right after a camera update. The agent in use falls silent; the camera's boot
+    agent answers its boot key within a second, no SSH, so a full frame can be asked at once."""
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    session_key = agent._key
+    agent._ask_status()
+    assert all(_signed_by(d, session_key) for d, _ in sock.sent if d[3] == 2), "an answering agent: no probe"
+    agent._status_at = agent._started_at = time.monotonic() - ca.BOOT_PROBE_S - 0.1
+    sock.sent.clear()
+    clock[0] += 30
+    agent._ask_status()
+    probes = [d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, boot)]
+    assert len(probes) == 1
+    seq = int.from_bytes(probes[0][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent._key == boot and agent._boot_agent and agent._status
+    assert shell.ran == [], "no SSH"
+    assert agent._seq >= seq
+    sock.sent.clear()
+    agent._ask_status()
+    assert all(_signed_by(d, boot) for d, _ in sock.sent if d[3] == 2), "the boot agent is the one in use"
+
+
+def test_controls_that_were_on_come_back_through_a_new_agent(tmp_path):
+    """The boot agent never steers: controls that were on when the camera restarted go on again only through a new
+    agent with a fresh key (the boot agent is replaced: it steers nothing)."""
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    assert agent.enabled
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    agent._ask_status()
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, boot)][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent._key == boot
+    agent._controls_back()
+    conf = shell.files[ca.CONF][0].decode()
+    assert "control=1" in conf and f"key={boot.hex()}" not in conf, "a fresh key, the controls in the config"
+    assert agent.enabled and agent._key != boot and not agent._boot_agent
+
+
+def test_a_kill_free_start_replaces_only_the_boot_agent(tmp_path):
+    """kill=False (the drone may fly): an agent that may steer is left alone; the image's boot start is not one."""
+    assert ca.BOOT_STARTED in ca.STEERING_PIDS and "--scan-fc" in ca.STEERING_PIDS
+    agent, shell, *_ = make(tmp_path)
+    agent._install(None, control=True, kill=False)
+    assert ca.STEERING_PIDS in shell.ran and ca.AGENT_PIDS not in shell.ran and ca.CONF in shell.files
+
+
+def test_a_drone_without_a_flight_controller_or_camera_2_gets_a_plain_boot_config(tmp_path):
+    """Universality: no flight controller found, another firmware's agent bridge off — the boot config has no port and
+    nothing of our encoder; the start itself is the same."""
+    vault = Vault()
+    agent, shell, *_ = make(tmp_path, vault=vault, protocol="")
+    agent._runs_ours = lambda device: False
+    _image(shell, ["0" * 32])
+    agent._ensure()
+    lines = shell.files[ca.BOOT_CONF][0].decode().splitlines()
+    assert "control=0" in lines
+    assert not [x for x in lines if x.startswith(("port=", "rc_", "encoder=", "watch="))]
+    assert json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]["fc"] is None

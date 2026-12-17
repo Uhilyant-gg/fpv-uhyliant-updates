@@ -238,3 +238,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   without presets it lowers Waybeam's video0.fps and keeps the old value in /etc/uhusbfps. NOT yet checked on the drone.
   «0,0 Мбіт/с» cause: the camera kept video0.bitrate=100 («Мінімум» saved on the camera) and «Як у камері» kept it.
   The E3822A full flash backup holds another vendor's VPN keys: never commit it.
+- AGENT AT BOOT (after 2.1.33, fw#74 + station PR; owner's case: a flight ≈20 s after a camera update waited for the
+  station's SSH start of the agent, first picture 3.7–3.95 s). The station writes /etc/uhagent.boot (0600, only when it
+  changes; never on an image without /etc/init.d/S97uhagent): status-only config with a key of that camera's own
+  (Credential Manager `station/camera-agent-boot`, per camera, new after 30 days; request numbers = ms since the key was
+  made, so no earlier boot's request is taken). S97uhagent (after Waybeam) starts it: control=0 always, no receiver input,
+  no failsafe values; the FC port only when that boot holds it at that speed (/tmp/uh-uart-boot); writes the session file
+  as the station does. The station takes it with the boot key at once (no SSH): at its own start, and while the agent in
+  use is silent ≥1 s (a probe beside each status ask). Controls only through a new agent with a fresh key (kill-free
+  starts skip only the boot agent, STEERING_PIDS). Bench E3822A 2026-12-17 (2.1.33 + the script by hand): the boot agent
+  answered at camera uptime 13 s (the station's start came ≈32 s after a reboot before), FC port held, control off; the
+  encoder was not up yet at 13 s (key-frame ask answered 0). Known limit: an OLDER station (2.1.33) on a camera with a
+  boot file leaves the boot agent alone in flight («running») — only after a downgrade (old stations never write it).
+  Not yet checked with the full new station + image on the drone.

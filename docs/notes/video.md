@@ -435,5 +435,5 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   agent runs again on the camera: key frames then only over SSH (a login ≈2.5 s at boot load). A start that could not
   log in at all (camera still booting) now retries in 5 s, not 60 s. Bench after: camera restart → flight ≈30 s later:
   first full frame 0.17 s, camera 2 picture ≈1–2 s. A flight started within ~25 s of a restart/update still waits for the
-  agent (follow-up: the camera starts its agent itself at boot, or a faster key frame without the agent). Flight summary:
+  agent — fixed after 2.1.33: the camera starts its agent itself at boot (Uhiles S97uhagent, `camera-firmware.md`). Flight summary:
   «камера 2 (USB) без картинки» (amber) from `thermalShownFps` (its window's shown frames) when ≥3 s.

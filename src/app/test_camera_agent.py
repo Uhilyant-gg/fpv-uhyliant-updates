@@ -968,10 +968,10 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
 def test_an_agent_left_running_is_not_touched_while_the_drone_may_fly(tmp_path):
     (tmp_path / "agent.json").write_text('{"steering": true}')  # the station's last agent had the controls
     agent, shell, *_ = make(tmp_path, armed=None)
-    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.AGENT_PIDS else (0, ""))[1]
+    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.STEERING_PIDS else (0, ""))[1]
     agent._ensure()  # the key on the camera first (none here)
     agent._ensure()
-    assert shell.ran == [ca.READ_SESSION, ca.AGENT_PIDS] and not shell.files, "nothing killed, nothing written"
+    assert shell.ran == [ca.READ_SESSION, ca.STEERING_PIDS] and not shell.files, "nothing killed, nothing written"
     assert not agent._session and agent._next_try > time.monotonic()
     shell.ran.clear()
     agent._ensure()
@@ -1010,6 +1010,13 @@ def test_the_images_fc_scanner_is_no_agent_and_a_status_agent_is_replaced_withou
         fake_pidof = f"pidof() {{ echo {scanner.pid} {steering.pid}; }}; "
         out = subprocess.run([sh, "-c", fake_pidof + ca.AGENT_PIDS], capture_output=True, text=True).stdout.split()
         assert out == [str(steering.pid)], (out, scanner.pid, steering.pid)
+        # The image's boot start (status only) is never one that may steer: replaced like any status-only agent.
+        boot = subprocess.Popen([sys.executable, "-c", sleeper, "/tmp/uhagent.boot.conf"])
+        time.sleep(0.2)
+        both = f"pidof() {{ echo {scanner.pid} {steering.pid} {boot.pid}; }}; "
+        out = subprocess.run([sh, "-c", both + ca.STEERING_PIDS], capture_output=True, text=True).stdout.split()
+        boot.kill()
+        assert out == [str(steering.pid)], (out, boot.pid)
         subprocess.run([sh, "-c", fake_pidof + ca.KILL_AGENTS], check=True)
         steering.wait(5)
         assert scanner.poll() is None, "the scanner keeps holding the ports"
@@ -3102,10 +3109,10 @@ def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_
     long_ago = time.monotonic() - ca.SILENT_S - 1
     agent._status_at = agent._started_at = long_ago  # the camera rebooted: no answer
     shell.ran.clear()
-    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.AGENT_PIDS else (0, ""))[1]
+    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.STEERING_PIDS else (0, ""))[1]
     files = dict(shell.files)
     agent._ensure()
-    assert shell.ran == [ca.AGENT_PIDS] and shell.files == files, "an agent still running there is left alone"
+    assert shell.ran == [ca.STEERING_PIDS] and shell.files == files, "an agent still running there is left alone"
     assert agent.enabled
     agent._next_try = 0.0
     agent._status_at = agent._started_at = long_ago
@@ -3429,7 +3436,7 @@ def test_a_resume_nobody_answers_leaves_the_agent_alone(tmp_path):
         again._ask_status()
     assert not again.enabled and not again._session
     plain = shell2.run
-    shell2.run = lambda c: (shell2.ran.append(c) or (0, "123")) if c == ca.AGENT_PIDS else plain(c)
+    shell2.run = lambda c: (shell2.ran.append(c) or (0, "123")) if c == ca.STEERING_PIDS else plain(c)
     again._ensure()
     assert not any("kill" in c for c in shell2.ran), "maybe still steering: never killed"
 
@@ -3865,7 +3872,7 @@ def test_an_agent_nobody_can_talk_to_is_never_killed_and_the_pilot_is_told(tmp_p
         if c == ca.READ_SESSION:
             shell.ran.append(c)
             return 0, "now=573\n"  # an older start deleted its config: no key on the camera
-        if c == ca.AGENT_PIDS:
+        if c == ca.STEERING_PIDS:
             shell.ran.append(c)
             return 0, pids[0]
         return plain(c)
