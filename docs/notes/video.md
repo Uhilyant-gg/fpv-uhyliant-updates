@@ -422,7 +422,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - Presets «Авто 1 · Авто 2 · 8 steps» (owner 2026-12-17): ONE station-wide set, not tied to a drone or a camera. Key 1
   «Авто 1» (default 0,1…6), key 2 «Авто 2» (default 0,1…1,2), keys 3…0 = 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с
   (kbps 100/200/300/600/1024/1946/3482/6144, 1024-based; LADDER_VERSION 4). «Налаштування станції» → «Відеопотоки» ONLY
-  edits the set: both «Авто» limits (from/to), ping/reaction/loss protection, a click on a step changes its bitrate
+  edits the set: «Авто 1» and «Авто 2» each with ITS OWN bitrates, ping, reaction and loss protection (owner: not
+  shared), a click on a step changes its bitrate
   (frames follow it), «Скинути» = the 8 defaults; no drone tabs, no camera rows, no choice there. Which preset each
   stream runs is chosen only in the flight-bar menu or with keys 1…0 (remembered per camera); each camera picks its own
   frames and picture size. Main camera: the agent has one «Авто», so the station swaps the table's lim= line to the

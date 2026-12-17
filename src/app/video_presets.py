@@ -184,8 +184,8 @@ def compare_hint(preset: dict, below: dict | None, below_key: str) -> str:
 # «Авто» is a mode of its own, not a choice among the presets (owner, 2026-12-03): the station moves the
 # bitrate, the frames and the full-frame interval of each stream by itself, within the pilot's limits, to
 # keep the ping to the drone under the target. The picture size never changes in it (no pause). Two such modes (owner
-# 2026-12-17): «Авто 1» and «Авто 2», each with its own lowest and highest bitrate; the ping, the reaction and the loss
-# protection are «Авто 1»'s for both.
+# 2026-12-17): «Авто 1» and «Авто 2», each with its own settings — bitrates, ping, reaction, loss protection (owner:
+# «налаштування не мають бути спільні для обох авто»).
 AUTO_LIMIT_DEFAULTS = {
     "maxKbps": 6144,
     "minKbps": 100,  # owner 2026-12-09 «А»: down to 100 kbit/s at 10 frames (FPS_FOR_KBPS)
@@ -203,7 +203,7 @@ AUTO_KBPS_RANGE = (100, 12288)  # owner, 2026-12-03: the lowest bitrate may be 1
 AUTO_DELAY_RANGE = (30, 1000)
 # Where the limits of «Авто» and the station's presets are kept in the presets file: not camera ids.
 STATION_LIMITS = "_autoLimits"
-STATION_LIMITS2 = "_autoLimits2"  # «Авто 2»'s bitrates of the main camera
+STATION_LIMITS2 = "_autoLimits2"  # «Авто 2»'s own settings
 STATION_SLOTS = "_slots"
 STATION_LADDER = "_ladder"  # the version of the station's own ladder the slots were last reset to
 STATION_KEYS = (STATION_LIMITS, STATION_LIMITS2, STATION_SLOTS, STATION_LADDER)
@@ -240,18 +240,6 @@ def auto_name(mode) -> str:
 def mode_of_key(key) -> int:
     """«1» → 1, «2» → 2 (the two «Авто»), anything else 0."""
     return AUTO_KEYS.index(key) + 1 if key in AUTO_KEYS else 0
-
-
-def kbps_pair(saved, mode: int) -> dict:
-    """{minKbps, maxKbps} of one «Авто» from what is kept (a bad or missing value = the default; min ≤ max)."""
-    out = dict(AUTO_KBPS_DEFAULTS[mode])
-    for key in out:
-        try:
-            out[key] = validate_limit(key, (saved or {}).get(key, out[key]))
-        except (ValueError, TypeError):
-            pass
-    out["minKbps"] = min(out["minKbps"], out["maxKbps"])
-    return out
 
 
 def range_text(limits: dict) -> str:
@@ -854,11 +842,41 @@ class VideoPresetsRuntime(QObject):
         return with_fps(out)
 
     def _limits_of(self, mode: int) -> dict:
-        """The main camera's «Авто 1» or «Авто 2»: its own bitrates, the rest «Авто 1»'s."""
-        limits = self._limits()
-        if mode == 2:
-            limits.update(kbps_pair(self._data.get(STATION_LIMITS2), 2))
-        return with_fps(limits)
+        """«Авто 1» or «Авто 2»: each its own settings (bitrates, ping, reaction, loss protection)."""
+        if mode != 2:
+            return self._limits()
+        saved = self._data.get(STATION_LIMITS2) or {}
+        out = {**AUTO_LIMIT_DEFAULTS, **AUTO2_KBPS_DEFAULTS}
+        for key, value in saved.items():
+            try:
+                out[key] = validate_limit(key, value)
+            except (KeyError, ValueError, TypeError):
+                pass  # a bad value
+        out["minKbps"] = min(out["minKbps"], out["maxKbps"])
+        return with_fps(out)
+
+    @Property("QVariantMap", notify=changed)
+    def autoLimitsAll(self):
+        """«Відеопотоки»: «Авто 1» and «Авто 2»'s own settings, {"1": {…}, "2": {…}}."""
+        return {str(m): self._limits_of(m) for m in (1, 2)}
+
+    @Slot(int, str, "QVariant", result=bool)
+    def setAutoSetting(self, mode, key, value):
+        """One setting of «Авто 1» / «Авто 2» (the same for every drone and camera); sent to the camera at once."""
+        if mode == 1:
+            return self.setAutoLimit(key, value)
+        if mode != 2:
+            return False
+        try:
+            value = validate_limit(key, value)
+        except (KeyError, ValueError, TypeError):
+            return False
+        limits = link_limits({**self._limits_of(2), key: value}, key)
+        self._data[STATION_LIMITS2] = {k: limits[k] for k in AUTO_LIMIT_DEFAULTS}
+        self._store.save(self._data)
+        self._push_table()
+        self.changed.emit()
+        return True
 
     def _active_limits(self) -> dict:
         return self._limits_of(self.autoMode)
@@ -884,21 +902,7 @@ class VideoPresetsRuntime(QObject):
         would cross."""
         if mode not in (1, 2) or key not in ("minKbps", "maxKbps"):
             return False
-        if mode == 1:
-            return self.setAutoLimit(key, value)
-        try:
-            value = validate_limit(key, value)
-        except (ValueError, TypeError):
-            return False
-        pair = {**self.auto_kbps(2), key: value}
-        if pair["minKbps"] > pair["maxKbps"]:
-            other = "maxKbps" if key == "minKbps" else "minKbps"
-            pair[other] = value
-        self._data[STATION_LIMITS2] = pair
-        self._store.save(self._data)
-        self._push_table()
-        self.changed.emit()
-        return True
+        return self.setAutoSetting(mode, key, value)
 
     @Slot(str, "QVariant", result=bool)
     def setAutoLimit(self, key, value):

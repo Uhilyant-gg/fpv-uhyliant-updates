@@ -715,7 +715,7 @@ def test_two_autos_each_with_its_own_bitrates_on_keys_1_and_2(tmp_path):
     assert [(r["key"], r["title"], r["chosen"]) for r in rows] == [("1", "Авто 1", False), ("2", "Авто 2", False)]
     assert rows[0]["details"] == "0,1…6 Мбіт/с · пінг до 150 мс" and rows[1]["details"].startswith("0,1…1,2 Мбіт/с")
     assert rt.choose("2") and rt.auto and rt.autoMode == 2 and agent.want == {"number": vp.NUMBER_AUTO}
-    assert "lim=100 1229 10 30 150 1" in agent.table[0], "«Авто 2»'s bitrates, the rest «Авто 1»'s"
+    assert "lim=100 1229 10 30 150 1" in agent.table[0], "«Авто 2»'s own settings"
     assert rt.message == "Застосовую в камері…" and store.load()["c1"]["autoMode"] == 2
     agent.answer(bitrateKbps=1024, fps=30, reason=4)
     assert rt.label == "Авто 2 · 1 Мбіт/с · 30 к/с" and rt.shortLabelFor(0) == "Авто 2"
@@ -724,6 +724,12 @@ def test_two_autos_each_with_its_own_bitrates_on_keys_1_and_2(tmp_path):
     assert rt.setAutoKbps(2, "maxKbps", 600) and "lim=100 600 10 30 150 1" in agent.table[0], "sent at once"
     assert rt.setAutoKbps(2, "minKbps", 1024) and rt.autoKbpsAll["2"] == {"minKbps": 1024, "maxKbps": 1024}
     assert not rt.setAutoKbps(2, "maxKbps", 50) and not rt.setAutoKbps(3, "maxKbps", 600)
+    # each «Авто» its own ping, reaction and loss protection (owner: «налаштування не мають бути спільні»)
+    assert rt.setAutoSetting(2, "maxDelayMs", 300) and "lim=1024 1024 30 30 300 1" in agent.table[0]
+    assert rt.setAutoSetting(2, "reaction", "fast") and rt.setAutoSetting(2, "fec", "off")
+    assert rt.autoLimitsAll["2"]["fec"] == "off" and rt.autoLimitsAll["1"]["maxDelayMs"] == 150
+    assert rt.autoLimitsAll["1"]["reaction"] == "normal" and rt.autoLimitsAll["1"]["fec"] == "auto"
+    assert not rt.setAutoSetting(2, "maxDelayMs", 5) and not rt.setAutoSetting(3, "fec", "off")
     assert rt.choose("1") and rt.autoMode == 1 and "lim=100 6144 10 60 150 1" in agent.table[0]
     assert rt.setAutoKbps(1, "maxKbps", 3482) and rt.autoLimits["maxKbps"] == 3482, "«Авто 1» = the same limits"
     assert rt.auto_kbps(1) == {"minKbps": 100, "maxKbps": 3482} and rt.autoKbpsAll["1"]["maxKbps"] == 3482

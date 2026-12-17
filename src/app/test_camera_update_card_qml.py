@@ -178,7 +178,7 @@ def single_shot(delay, callback):
         assert [t['key'] for t in tabs] == ['controller', 'osd', 'streams', 'recording', 'broadcast', 'station']
         assert [t['label'] for t in tabs][1:3] == ['OSD', 'Відеопотоки']
         assert not everything('hubTab-screen') and not window.findChild(QObject, 'openFlightScreenSettings')
-        assert everything('videoPresetsAutoCard') and len(everything('videoPresetEdit')) == 8
+        assert everything('videoPresetsAutoCard2') and len(everything('videoPresetEdit')) == 8
         assert not everything('closeVideoPresets')[0].property('visible'), 'the hub has the one ×'
         # Owner 2026-12-17: one set for every drone and camera; here it is only set up — no cameras, no choice.
         video = QQmlEngine.contextForObject(fly).contextProperty('videoPresets')
@@ -195,7 +195,7 @@ def single_shot(delay, callback):
         QMetaObject.invokeMethod(window, 'openPresetsOf', Q_ARG('QVariant', 2))
         settle()
         assert hub.property('opened') and everything('videoPresetsSteps')
-        for name in ('autoMin1', 'autoMax2', 'autoDelay_150', 'autoReaction_fast', 'autoFec_auto'):
+        for name in ('autoMin1', 'autoMax2', 'auto1Delay_150', 'auto2Reaction_fast', 'auto2Fec_auto'):
             assert everything(name), name
         for key, variable in (('recording', 'UH_SCREENSHOT_RECORDING'), ('broadcast', 'UH_SCREENSHOT_BROADCAST')):
             open_settings(key, variable)

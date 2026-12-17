@@ -76,15 +76,18 @@ rows = all_named('videoPresetEdit')
 assert len(rows) == 8, len(rows)
 # Owner 2026-12-17: one set, only set up here; steps named by their bitrate, no «Мінімум…Максимум», no «AUTO».
 assert [all_named('videoPresetRate' + k)[0].property('text') for k in vp.KEYS] == ['0,1 Мбіт/с', '0,2 Мбіт/с', '0,3 Мбіт/с', '0,6 Мбіт/с', '1 Мбіт/с', '1,9 Мбіт/с', '3,4 Мбіт/с', '6 Мбіт/с']
-assert all_named('videoPresetsAutoCard') and not all_named('videoPresetsAutoTitle') and not all_named('streamCards')
+assert all_named('videoPresetsAutoCard1') and all_named('videoPresetsAutoCard2') and not all_named('videoPresetsAutoTitle') and not all_named('streamCards')
 assert all_named('autoMax1')[0].property('currentText') == '6' and all_named('autoMax2')[0].property('currentText') == '1,2'
-all_named('autoReaction_fast')[0].clicked.emit()
+# Each «Авто» its own settings (owner 2026-12-17: «налаштування не мають бути спільні для обох авто»).
+all_named('auto1Reaction_fast')[0].clicked.emit()
 app.processEvents()
-assert runtime.autoLimits['reaction'] == 'fast' and all_named('autoReaction_fast')[0].property('chosen')
-all_named('autoFec_off')[0].clicked.emit()
-all_named('autoDelay_300')[0].clicked.emit()
+assert runtime.autoLimitsAll['1']['reaction'] == 'fast' and all_named('auto1Reaction_fast')[0].property('chosen')
+assert runtime.autoLimitsAll['2']['reaction'] == 'normal' and not all_named('auto2Reaction_fast')[0].property('chosen')
+all_named('auto2Fec_off')[0].clicked.emit()
+all_named('auto2Delay_300')[0].clicked.emit()
 app.processEvents()
-assert runtime.autoLimits['fec'] == 'off' and runtime.autoLimits['maxDelayMs'] == 300
+assert runtime.autoLimitsAll['2']['fec'] == 'off' and runtime.autoLimitsAll['2']['maxDelayMs'] == 300
+assert runtime.autoLimitsAll['1']['fec'] == 'auto' and runtime.autoLimitsAll['1']['maxDelayMs'] == 150
 all_named('autoMin2')[0].activated.emit(4)
 app.processEvents()
 assert runtime.autoKbpsAll['2']['minKbps'] == runtime.autoLimitChoices[4]

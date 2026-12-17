@@ -30,8 +30,7 @@ Item {
   x = x <= 12 ? Math.round(x * 1024) : Math.round(x)
   return x >= 100 && x <= 12288 ? x : NaN
  }
- readonly property var limits: videoPresets.autoLimits
- readonly property var autoKbps: videoPresets.autoKbpsAll
+ readonly property var autoAll: videoPresets.autoLimitsAll
 
  component Card: Rectangle {
   default property alias content: col.data
@@ -67,10 +66,9 @@ Item {
  component AutoRow: RowLayout {
   id: autoRow
   property int mode: 1
-  readonly property var pair: root.autoKbps[String(mode)] || ({minKbps: 100, maxKbps: 6144})
-  spacing: 8
-  KeyBadge { key: String(autoRow.mode) }
-  Text { text: "Авто " + autoRow.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.preferredWidth: 64 }
+  readonly property var pair: root.autoAll[String(mode)] || ({minKbps: 100, maxKbps: 6144})
+  spacing: 6
+  Label2 { text: "Бітрейт"; Layout.preferredWidth: 150 }
   Label2 { text: "від" }
   ComboBox {
    objectName: "autoMin" + autoRow.mode
@@ -89,7 +87,7 @@ Item {
   }
   Label2 { text: "Мбіт/с"; Layout.fillWidth: true }
  }
- // A row of choices with its name on the left: the ping, the reaction, the loss protection (both «Авто»).
+ // A row of choices with its name on the left: the ping, the reaction, the loss protection (each «Авто» its own).
  component ChoiceRow: RowLayout {
   id: choiceRow
   property string title: ""
@@ -184,37 +182,43 @@ Item {
     font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
 
-   // «Авто 1» and «Авто 2»: each its own bitrates; the ping, the reaction and the loss protection for both.
-   Card {
-    objectName: "videoPresetsAutoCard"
-    RowLayout {
-     spacing: 8
-     Text { text: "Авто"; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
-     Label2 { text: "станція сама підбирає бітрейт за каналом, у ваших межах"; Layout.fillWidth: true; elide: Text.ElideRight }
-    }
-    AutoRow { mode: 1 }
-    AutoRow { mode: 2 }
-    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: theme.winBorder }
-    ChoiceRow {
-     title: "Пінг до дрона, до"
-     prefix: "autoDelay_"
-     options: [[100, "100 мс"], [150, "150 мс"], [200, "200 мс"], [300, "300 мс"], [500, "500 мс"]]
-     current: root.limits.maxDelayMs
-     onPicked: function(v) { videoPresets.setAutoLimit("maxDelayMs", v) }
-    }
-    ChoiceRow {
-     title: "Реагує на канал"
-     prefix: "autoReaction_"
-     options: [["slow", "Повільно"], ["normal", "Звичайно"], ["fast", "Швидко"]]
-     current: root.limits.reaction
-     onPicked: function(v) { videoPresets.setAutoLimit("reaction", v) }
-    }
-    ChoiceRow {
-     title: "Захист від втрат"
-     prefix: "autoFec_"
-     options: videoPresets.fecChoices.map(function(c) { return [c.value, c.label] })
-     current: root.limits.fec || "auto"
-     onPicked: function(v) { videoPresets.setAutoLimit("fec", v) }
+   // «Авто 1» and «Авто 2»: each its own settings (owner 2026-12-17: «налаштування не мають бути спільні»).
+   Repeater {
+    model: [1, 2]
+    Card {
+     id: autoCard
+     required property int modelData
+     readonly property int mode: modelData
+     readonly property var limits: root.autoAll[String(mode)] || ({})
+     objectName: "videoPresetsAutoCard" + mode
+     RowLayout {
+      spacing: 8
+      KeyBadge { key: String(autoCard.mode) }
+      Text { text: "Авто " + autoCard.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+      Label2 { text: "станція сама підбирає бітрейт за каналом, у ваших межах"; Layout.fillWidth: true; elide: Text.ElideRight }
+     }
+     AutoRow { mode: autoCard.mode }
+     ChoiceRow {
+      title: "Пінг до дрона, до"
+      prefix: "auto" + autoCard.mode + "Delay_"
+      options: [[100, "100 мс"], [150, "150 мс"], [200, "200 мс"], [300, "300 мс"], [500, "500 мс"]]
+      current: autoCard.limits.maxDelayMs
+      onPicked: function(v) { videoPresets.setAutoSetting(autoCard.mode, "maxDelayMs", v) }
+     }
+     ChoiceRow {
+      title: "Реагує на канал"
+      prefix: "auto" + autoCard.mode + "Reaction_"
+      options: [["slow", "Повільно"], ["normal", "Звичайно"], ["fast", "Швидко"]]
+      current: autoCard.limits.reaction
+      onPicked: function(v) { videoPresets.setAutoSetting(autoCard.mode, "reaction", v) }
+     }
+     ChoiceRow {
+      title: "Захист від втрат"
+      prefix: "auto" + autoCard.mode + "Fec_"
+      options: videoPresets.fecChoices.map(function(c) { return [c.value, c.label] })
+      current: autoCard.limits.fec || "auto"
+      onPicked: function(v) { videoPresets.setAutoSetting(autoCard.mode, "fec", v) }
+     }
     }
    }
 
