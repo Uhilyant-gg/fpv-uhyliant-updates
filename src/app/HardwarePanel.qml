@@ -174,14 +174,27 @@ Item {
   return ours || fw || "версію ще не прочитано"
  }
  readonly property var agentNums: agentKnown && typeof cameraAgent.numbersFor === "function" ? (cameraAgent.state, cameraAgent.report, cameraAgent.numbersFor(deviceId, video)) : ({})
- readonly property var cameraRows: [
+ // Every amber/red line behind a row's dot, in plain words with what to do (owner 2026-12-18: a yellow dot said nothing).
+ function attentionRows(lines, prefix) {
+  var out = []
+  for (var i = 0; i < lines.length; i++) {
+   var l = lines[i]
+   if ((l.level !== "warn" && l.level !== "bad") || !l.reason) continue
+   var text = l.reason.charAt(0).toUpperCase() + l.reason.slice(1)
+   out.push({k: "Увага", v: text + (l.todo ? ". " + l.todo : ""), obj: prefix + out.length, level: l.level})
+  }
+  return out
+ }
+ readonly property var cameraRows: attentionRows(check.cameraLines, "hardwareCameraAttention").concat([
   {k: "Прошивка / агент", v: softwareValue() + (agentState !== "" ? " · агент " + agentState.split(" · ")[0] : ""), obj: "hardwareCameraSoftware", level: check.software.level === "warn" || check.agent.level === "warn" ? "warn" : ""},
   {k: "Відео", v: check.setup ? "—" : (fpsNote ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""},
   {k: "Пресет", v: presetsKnown ? videoPresets.label : "—", obj: "hardwareCameraPreset"},
-  {k: "Процесор", v: cpuPct >= 0 ? Math.round(cpuPct) + " %" : "—", obj: "hardwareCameraCpu", level: cpuPct >= 90 ? "warn" : ""},
-  {k: "Пам’ять / флеш", v: "—", obj: "hardwareCameraMemory"},
-  {k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
-  {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}].concat(
+  {k: "Процесор", v: cpuPct >= 0 ? Math.round(cpuPct) + " %" : "—", obj: "hardwareCameraCpu", level: cpuPct >= 90 ? "warn" : ""}],
+  // The chip's heat, coloured like the dot (check.cameraHealth): only when the camera tells it. Memory/flash is not
+  // reported by any camera or agent, so it has no row (no empty rows).
+  tempC >= 0 ? [{k: "Температура", v: Math.round(tempC) + " °C", obj: "hardwareCameraTemp", level: tempC >= 90 ? "bad" : (tempC >= 80 ? "warn" : "")}] : [],
+  [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
+  {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],
   // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
   usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : [])
  readonly property bool usbShown: typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.cameraId === deviceId
@@ -194,14 +207,14 @@ Item {
   return text !== "" ? text : "дані надходять"
  }
  // What «Польотник» unfolds to: the flight controller itself (the radio has its own row, owner 2026-12-16).
- readonly property var fcRows: [
+ readonly property var fcRows: attentionRows([check.fcLinkState, check.fc, check.power, check.gps], "hardwareFcAttention").concat([
   {k: "Дані", v: fcLive ? "надходять" : (fcSeen ? "застаріли" : "немає"), obj: "hardwareFcData", level: fcLive ? "" : "warn"},
   {k: "Протокол", v: fcLive && telemetry.provider && telemetry.provider !== "setup" ? telemetry.provider : "—", obj: "hardwareFcProtocol"},
   {k: "Режим", v: fcLive ? (telemetry.flightMode || "—") : "—", obj: "hardwareFcMode"},
   {k: "ARM", v: !fcLive || telemetry.armed === undefined || telemetry.armed === null ? "—" : (telemetry.armed === true ? "увімкнено" : "вимкнено"), obj: "hardwareFcArm"},
   {k: "Порт", v: typeof fcLink !== "undefined" && fcLink !== null && fcLink.text ? fcLink.text : "—", obj: "hardwareFcPort"},
   {k: "Батарея", v: fcLive ? powerValue() : "—", obj: "hardwareFcPower"},
-  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}]
+  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}])
  readonly property real skyOpen: {
   var st = dishD.side === "ground" ? ((typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.ground || {}) : {}).status || ({})) : (dishD.side === "drone" ? starlinkDish.status || ({}) : ({}))
   return st.obstructedPct !== undefined && st.obstructedPct !== null ? 100 - Number(st.obstructedPct) : -1

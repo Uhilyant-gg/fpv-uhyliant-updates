@@ -89,7 +89,11 @@ find('hardwareCamera').toggled.emit(); app.processEvents()
 assert hw.property('cameraOpen') is True and hw.property('expanded')
 assert find('hardwareCameraUptime').property('text') == '37 хв'
 assert find('hardwareCameraVideo').property('text') == 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с', find('hardwareCameraVideo').property('text')
-assert find('hardwareCameraMemory').property('text') == '—', 'the camera does not tell its memory yet'
+assert not [o for o in items(hw) if o.objectName() == 'hardwareCameraMemory'], 'no camera reports memory: no empty row'
+# A warn «камера гаряча» names itself (and what to do) when the row is unfolded, plus a «Температура» row.
+_att = find('hardwareCameraAttention0').property('text')
+assert _att.startswith('Камера гаряча 80 °C') and 'охолонути' in _att, _att
+assert find('hardwareCameraTemp').property('text') == '80 °C'
 assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камера» only when the sheet can open it'
 hw.setProperty('cameraSettingsWired', True); app.processEvents()
 assert find('hardwareCameraSettings').property('visible')
