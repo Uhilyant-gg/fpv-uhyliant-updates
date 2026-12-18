@@ -347,14 +347,83 @@ def test_lost_polls_hide_it_after_three():
 def test_a_firmware_without_it_is_asked_again_only_after_five_minutes():
     now = [0.0]
     agent = Agent()
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()  # the camera is reached: it has run long enough by the time camera 2 is missing
+    now[0] = 100.0
+    agent.missing = True
+    asked = len(agent.calls)
+    pip.refresh()
+    pip.refresh()
+    now[0] = 399.0
+    pip.refresh()
+    assert agent.calls[asked:] == ["/api/v1/pip"] and not pip.available
+    now[0] = 401.0
+    agent.missing = False
+    pip.refresh()
+    assert pip.available
+
+
+def test_a_404_right_after_the_camera_is_reached_is_asked_again_in_three_seconds():
+    # Bench 2.1.36 row 16: the pip answered 404 right after an in-flight reboot and camera 2 came back after 5 min.
+    now = [0.0]
+    agent = Agent()
     agent.missing = True
     pip, _ = make(agent=agent, clock=lambda: now[0])
     pip.refresh()
+    now[0] = 2.0
     pip.refresh()
-    now[0] = 299.0
+    assert agent.calls == ["/api/v1/pip"]
+    now[0] = 3.5
+    agent.missing = False
     pip.refresh()
-    assert agent.calls == ["/api/v1/pip"] and not pip.available
-    now[0] = 301.0
+    assert pip.available
+
+
+def test_a_404_while_the_agent_says_the_camera_just_booted_is_not_old_firmware():
+    now = [0.0]
+    agent = Agent()
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()
+    now[0] = 500.0  # reached long ago (the station never saw it go), but the camera itself booted 10 s ago
+    agent.report_for = lambda camera: {"uptimeS": 10} if camera == "cam" else {}
+    agent.missing = True
+    pip.refresh()
+    now[0] = 504.0
+    agent.missing = False
+    pip.refresh()
+    assert pip.available
+
+
+def test_the_camera_back_event_asks_for_camera_two_again_at_once():
+    now = [0.0]
+    agent = Agent()
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()
+    now[0] = 100.0
+    agent.missing = True
+    pip.refresh()  # 404 from a camera reached long ago: five minutes
+    agent.missing = False
+    now[0] = 110.0
+    pip.cameraEvent("lost", {"host": "10.0.0.2"})
+    pip.refresh()
+    assert not pip.available
+    pip.cameraEvent("back", {"host": "10.0.0.2", "restarted": True})
+    pip.refresh()
+    assert pip.available
+
+
+def test_a_camera_reached_again_after_it_was_gone_is_new_for_the_404_rule():
+    now = [0.0]
+    agent = Agent()
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()
+    now[0] = 200.0
+    agent.ours = False  # rebooting: its agent does not answer
+    pip.refresh()
+    now[0] = 230.0
+    agent.ours, agent.missing = True, True
+    pip.refresh()
+    now[0] = 234.0
     agent.missing = False
     pip.refresh()
     assert pip.available

@@ -37,11 +37,25 @@ from camera_journal import (
     note,
     parse_lastboot,
     recent,
+    restarted_by_station,
     restarting,
 )
 
 RESTART_SLACK_S = 10.0  # a boot time later than the one known by more than this = the camera restarted
 KEEP_BOOTS = 50  # cameras whose boot time is kept on disk
+
+# A boot the camera's own last-boot log says was planned: a reboot command, a firmware update, the guard's restart
+# after 3 min without the station. The report and the flight's «back» event both use it (bench 2.1.36 row 16: the
+# report said «перезавантаження командою», the event said unexpected and the summary went red).
+PLANNED = ("guard", "update", "reboot")
+
+
+def planned(found: dict) -> bool:
+    """Was this restart planned (by the station or the camera itself)? ``found``: expected (the station knew it was
+    restarting the camera), lastBoot (the camera's last-boot log)."""
+    reason = str((found.get("lastBoot") or {}).get("reason") or "")
+    return bool(found.get("expected")) or reason in PLANNED
+
 
 REASONS = {
     "watchdog": "сторожовий таймер (камера зависла і перезапустилася сама)",
@@ -207,8 +221,13 @@ class CameraBlackBox(QObject):
 
     def _restarted(self, host, boot, unwatched=False):
         uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
-        expected = host in self._restarting or any(
-            re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120 for a in recent(host)
+        expected = (
+            host in self._restarting
+            or restarted_by_station(host, clock=self._clock)
+            or any(
+                re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120
+                for a in recent(host)
+            )
         )
 
         def work():
@@ -241,7 +260,7 @@ class CameraBlackBox(QObject):
                 "reason": reason,
                 "uptimeS": found.get("uptimeS"),
                 "unseen": True,
-                "expected": bool(found.get("expected")),
+                "expected": planned(found),
             },
         )
 
@@ -267,7 +286,7 @@ class CameraBlackBox(QObject):
             summary += " · є запис збою ядра"
         # Planned by the camera (guard/update) or the station (a reboot command), or a power-on while nobody watched:
         # written down, but not a problem.
-        expected = bool(found.get("expected")) or reason in ("guard", "update", "reboot")
+        expected = planned(found)
         expected = expected or (bool(found.get("unwatched")) and reason == "power-on")
         if found.get("expected"):
             summary = "Очікувано (станція перезапускала камеру) · " + summary
@@ -401,6 +420,8 @@ class CameraBlackBox(QObject):
             back = f"повернулась через {gap:g} с, uptime {uptime} с — без перезапуску (зникав лише зв’язок)"
         note(host, "камера повернулася", back[:120], answered=True)
         told = {"host": host, "gapSeconds": gap, "expected": bool(lost["extra"].get("expected"))}
+        if found.get("restarted"):
+            told["expected"] = told["expected"] or planned(found)
         boot = camera_pace.booted_all().get(host)
         if boot is not None:  # this restart is told here: never again by its boot time
             self._boots[host] = boot

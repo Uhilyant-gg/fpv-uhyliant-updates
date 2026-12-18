@@ -706,6 +706,40 @@ def test_a_ping_measured_across_a_short_outage_does_not_reach_auto(tmp_path):
     assert agent.report["latencyMs"] == 400, "a high ping well after the outage still counts"
 
 
+def test_no_link_figures_reach_auto_until_the_first_picture_after_the_camera_restarted(tmp_path):
+    """Bench 2.1.36 row 16: after an in-flight camera reboot the station waited ~6 s for the first full frame and said
+    «lost»; «Авто» on the camera went 0,6 → 0,3 Мбіт/с («відео не доходить до станції») on a good link."""
+    rt, agent, _ = make(tmp_path)
+    clock = [1000.0]
+    rt._clock = lambda: clock[0]
+    uptime = {"c1": 900.0}
+    agent.report_for = lambda device: {"uptimeS": uptime[device]} if device in uptime else {}
+    lost = {"lost": True, "held": False, "lossPct": 0, "jitterMs": 0, "latencyMs": 40, "fps": 0}
+    shown = {"lost": False, "held": False, "lossPct": 0, "jitterMs": 1, "latencyMs": 40, "fps": 30}
+    rt.observe(lost)
+    assert agent.report["lost"] is True, "a camera up long: a lost video is the link's (congestion)"
+    uptime["c1"] = 10.0  # rebooted: its agent answers again
+    for _ in range(6):
+        clock[0] += 1
+        uptime["c1"] += 1
+        rt.observe(lost)
+        assert agent.report == {}, "waiting for its first full frame: no figures"
+    clock[0] += 1
+    uptime["c1"] += 1
+    rt.observe(shown)
+    assert agent.report["fps"] == 30
+    clock[0] += 1
+    uptime["c1"] += 1
+    rt.observe(lost)
+    assert agent.report["lost"] is True, "after the first picture a loss is the link's again"
+
+
+def test_auto_figures_from_a_camera_without_uptime_are_never_held_back(tmp_path):
+    rt, agent, _ = make(tmp_path)  # another firmware: the agent tells no uptime
+    rt.observe({"lost": True, "held": False, "lossPct": 5, "jitterMs": 0, "latencyMs": 40, "fps": 0})
+    assert agent.report["lost"] is True and agent.report["lossPct"] == 5
+
+
 def test_two_autos_each_with_its_own_bitrates_on_keys_1_and_2(tmp_path):
     """Owner 2026-12-17: «Авто 1» (0,1…6 by default) and «Авто 2» (0,1…1,2) on the keys 1 and 2; the camera's agent
     has one «Авто» (number 1), so the table carries the limits of the one chosen (any agent takes it)."""

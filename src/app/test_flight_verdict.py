@@ -377,3 +377,92 @@ def test_a_drone_without_camera_2_never_gets_its_cause():
     assert fv.build(flight(60), [], STARTED, 60)["causes"] == []
     samples = [dict(s, thermal="lost") for s in flight(60)]
     assert fv.build(samples, [], STARTED, 60)["causes"] == []
+
+
+def _bench_2136_reboot(camera2_back_at=None):
+    """Bench 2.1.36 row 16: «Перезавантажити камеру» in flight at 21:00:26; the main video back 29 s later; the
+    camera's boot read 48.7 s in (uptime 10 s); camera 2 lost, its stream and window gone, back at ``camera2_back_at``."""
+    samples = flight(400)
+    for i in range(400):
+        samples[i] = dict(samples[i], thermal="live", thermalShownFps=25)
+    samples = lost(samples, 26, 29, verdictCode="camera-unreachable")
+    end = camera2_back_at or 400
+    for i in range(26, end):
+        samples[i] = (
+            dict(samples[i], thermal="lost", thermalShownFps=0)
+            if i < 32
+            else {k: v for k, v in samples[i].items() if not k.startswith("thermal")}
+        )
+    events = [
+        {
+            "t": 31,
+            "kind": "alert",
+            "data": {"code": "telemetry-lost", "level": "critical", "text": "Телеметрію втрачено"},
+        },
+        {
+            "t": 48.7,
+            "kind": "camera-back",
+            "data": {
+                "host": "h",
+                "restarted": True,
+                "reason": "reboot",
+                "uptimeS": 10,
+                "unseen": True,
+                "expected": True,
+            },
+        },
+    ]
+    return samples, events
+
+
+def test_the_stations_own_camera_reboot_is_said_in_one_line_never_a_failure():
+    samples, events = _bench_2136_reboot(camera2_back_at=70)
+    verdict = fv.build(samples, events, STARTED, 400)
+    assert verdict["level"] == "ok" and verdict["title"] == "Політ без проблем"
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:00 — камеру перезавантажила станція (так задумано) (без відео 29 с)"
+    ]
+    assert verdict["noVideoS"] == 29 and verdict["recovery"]["outages"] == []
+
+
+def test_camera_2_gone_long_after_the_reboot_is_told_with_its_real_length():
+    # The summary said «тривало 6 с» while camera 2 was gone 326 s: its stream and window were removed in the gap.
+    samples, events = _bench_2136_reboot(camera2_back_at=352)
+    verdict = fv.build(samples, events, STARTED, 400)
+    assert verdict["level"] == "warn"
+    assert "21:00 — камера 2 (USB) без картинки (тривало 5 хв 26 с)" in [c["text"] for c in verdict["causes"]]
+
+
+def test_camera_2_gone_without_a_reboot_counts_until_it_is_back():
+    samples = flight(100)
+    for i in range(100):
+        samples[i] = dict(samples[i], thermal="live", thermalShownFps=25)
+    for i in range(10, 13):
+        samples[i] = dict(samples[i], thermal="lost", thermalShownFps=0)
+    for i in range(13, 60):
+        samples[i] = {k: v for k, v in samples[i].items() if not k.startswith("thermal")}
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 100)["causes"]]
+    assert texts == ["21:00 — камера 2 (USB) без картинки (тривало 50 с)"]
+
+
+def test_an_unplanned_restart_is_still_red_and_a_reboot_that_never_ends_is_a_failure():
+    samples, events = _bench_2136_reboot(camera2_back_at=70)
+    events[1]["data"] = dict(events[1]["data"], reason="watchdog", expected=False)
+    assert fv.build(samples, events, STARTED, 400)["level"] == "bad"
+    samples, events = _bench_2136_reboot(camera2_back_at=70)
+    samples = lost(samples, 55, 120)  # the main video never came back in time after the station's reboot
+    assert fv.build(samples, events, STARTED, 400)["level"] == "bad"
+
+
+def test_a_camera_lost_then_back_from_a_planned_restart_is_no_failure():
+    samples = lost(flight(), 60, 25, verdictCode="camera-unreachable")
+    events = [
+        {"t": 70, "kind": "camera-lost", "data": {"host": "h", "expected": False}},
+        {
+            "t": 90,
+            "kind": "camera-back",
+            "data": {"host": "h", "restarted": True, "reason": "reboot", "uptimeS": 20, "expected": True},
+        },
+    ]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "ok"

@@ -299,6 +299,63 @@ def test_a_restart_after_the_stations_reboot_is_expected(tmp_path, monkeypatch):
     assert told[0][1]["expected"] is True and told[0][1]["reason"] == ""
 
 
+def test_a_reboot_the_camera_log_calls_a_command_is_expected_in_the_flight_event(tmp_path, monkeypatch):
+    # Bench 2.1.36 row 16: the report said «перезавантаження командою», the flight's event said unexpected.
+    lastboot = "format=1\nreason=reboot\n---\n"
+    box, reports, clock = make_box(tmp_path, FakeSession(lastboot=lastboot), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 60
+    camera_pace.note_uptime(HOST, 10)
+    box.tick()
+    assert told[0][1]["expected"] is True and told[0][1]["reason"] == "reboot"
+    assert read_report(reports)["problem"] is False
+
+
+def test_the_stations_own_reboot_stays_expected_after_the_camera_answers(tmp_path, monkeypatch):
+    # The window of the station's reboot closed when the camera answered, before its boot was read (bench 2.1.36).
+    box, _reports, clock = make_box(tmp_path, FakeSession(), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    agent_answers(clock)
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.GONE_S + 20
+    box.tick()  # gone, still the station's own restart
+    agent_answers(clock)
+    clock.t += 1
+    box.tick()  # back: the window closes
+    assert cj.restarting(clock=clock) == (set(), set())
+    camera_pace.note_uptime(HOST, 12)  # its boot is read after that
+    box.tick()
+    assert told[-1][0] == "back" and told[-1][1]["expected"] is True and told[-1][1]["reason"] == ""
+
+
+def test_station_restart_is_said_while_the_camera_boots_and_a_moment_after():
+    clock = Clock()
+    assert cj.station_restart(clock=clock) is None
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += 20
+    assert cj.station_restart(clock=clock) == 20
+    cj.restarting(clock=clock)  # gone
+    clock.t += 10
+    cj.heard(HOST, agent=True, clock=clock)
+    clock.t += 1
+    assert cj.restarting(clock=clock)[1] == {HOST}  # back
+    assert cj.station_restart(clock=clock) is not None and cj.restarted_by_station(HOST, clock=clock)
+    clock.t += cj.SHOWN_AFTER_BACK_S + 1
+    assert cj.station_restart(clock=clock) is None and cj.restarted_by_station(HOST, clock=clock)
+    clock.t += cj.BACK_KEPT_S
+    assert not cj.restarted_by_station(HOST, clock=clock)
+
+
 def test_a_restart_told_by_camera_gone_is_not_told_again_by_its_boot(tmp_path, monkeypatch):
     lastboot = "format=1\nreason=watchdog\n---\n"
     box, _reports, clock = make_box(tmp_path, FakeSession(uptime="20.1 5.0", lastboot=lastboot), [False, True])

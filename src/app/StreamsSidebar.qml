@@ -38,6 +38,8 @@ Rectangle {
 
  // Green: works; amber: a problem; red: none; transparent: switched off.
  function dotFor(stream, slot) {
+  // The station's own camera reboot: amber (it comes back by itself), never the red of a lost link.
+  if (stream.kind === "main" && linkMonitor.rebooting === true) return root.amber
   if (stream.kind === "main") return linkMonitor.lost ? root.red : (linkMonitor.held === true ? root.amber : root.green)
   if (slot < 0) return "transparent"
   if (stream.kind === "map") return root.green

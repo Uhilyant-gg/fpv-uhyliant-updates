@@ -16,6 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
 from frame_tap import LatestFrame
+import camera_journal
 
 LOST_AFTER_S = 1.0
 # The first frame after entering the flight screen may take a few seconds.
@@ -31,6 +32,7 @@ PHOTO_EVERY_S = 10.0
 RETRY_EVERY_S = 10.0
 # The link graph on the flight bar: frames received in each of the last seconds.
 HISTORY_SECONDS = 60
+REBOOT_EXPECTED_S = 60  # the station's own camera reboot: the video is back in about this long
 # When the link is lost the picture stays under the OSD (owner, 2026-12-03), marked as the last frame, instead
 # of going black. Owner, 2026-12-05: the very last frame the camera sent, full size and not darkened — the newest
 # frame is only kept (a reference, no copy) and turned into a picture once, at the moment of the loss.
@@ -85,6 +87,9 @@ class LinkMonitor(QObject):
         # stream while the link is lost (the camera restarted in flight) re-opens the player at once, not in 10 s.
         self.restarts = lambda: 0
         self._restarts_seen = 0
+        # () -> seconds since the station began restarting a camera, None when it does not (camera_journal): the lost
+        # video is then «Камера перезавантажується», not a lost link with its causes (bench 2.1.36 row 16).
+        self.station_restart = camera_journal.station_restart
         self._held = False
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
@@ -102,6 +107,17 @@ class LinkMonitor(QObject):
     def framesReceived(self):
         """Frames shown since this video was opened (counted per frame, told once a second with the fps)."""
         return self._frames_total
+
+    def _restart_s(self):
+        try:
+            return self.station_restart()
+        except Exception:  # noqa: BLE001 - the monitor never stops on a journal question
+            return None
+
+    @Property(bool, notify=changed)
+    def rebooting(self):
+        """The video is gone because the station itself restarts the camera (an update, «Перезавантажити камеру»)."""
+        return self.lost and self._restart_s() is not None
 
     @Property(bool, notify=changed)
     def justRestored(self):
@@ -199,6 +215,9 @@ class LinkMonitor(QObject):
 
     @Property(str, notify=changed)
     def text(self):
+        if self.lost and (since := self._restart_s()) is not None:
+            left = round(REBOOT_EXPECTED_S - since)
+            return "Камера перезавантажується · " + (f"~{left} с" if left > 0 else "ще кілька секунд")
         if self.lost:
             return f"Зв’язок із камерою втрачено · {self.lostSeconds} с · відновлюю автоматично"
         if self.justRestored:

@@ -406,6 +406,10 @@ def why_text(why: int, report: dict) -> str:
 
 FPS_AFTER_RESUME_S = 2.0  # the camera's fps count is ignored this long after its video resumes
 PING_AFTER_PAUSE_S = 6.0  # see VideoPresetsRuntime.agent_report
+# A camera up less than this whose video has shown no picture since it started: the station waits for its first full
+# frame, the link is not measured yet (see VideoPresetsRuntime.agent_report).
+BOOT_FIGURES_S = 120.0
+SAME_BOOT_S = 10.0  # boot times this close are one boot
 MESSAGE_FADE_MS = 3000  # a good news line goes away by itself (owner 2026-12-10); errors stay until the next action
 
 # What the link carries, from the station's own figures of the last seconds in flight (observe: what came in and how
@@ -523,6 +527,7 @@ class VideoPresetsRuntime(QObject):
         self._ok = True
         self._report: dict = {}  # the link's last second (observe), for the words of «Авто»'s reason
         self._paused_at = -1e18  # the last second the video was lost or held (observe)
+        self._boot_shown = None  # the camera's boot (station clock) since which its video showed a picture
         self._fps_paused = False  # the camera's video is paused on the home screen (its fps count means nothing)
         self._fps_resumed_at = -1e18  # when that pause ended
         self._link = LinkEstimate(self._clock)
@@ -988,11 +993,33 @@ class VideoPresetsRuntime(QObject):
         (2026-12-11), and «Авто» stepped down for it. So for PING_AFTER_PAUSE_S after the video paused the ping goes
         as unknown (the losses still count; the camera itself forgives a short episode, uhagent.c AU_SHORT_BAD)."""
         now = self._clock()
+        if self._first_frame_awaited(sample, now):
+            # Bench 2.1.36 row 16: after an in-flight camera reboot the station waited ~6 s for the first full frame
+            # and said «lost»; «Авто» on the camera took it for a link that does not carry and went 0,6 → 0,3 Мбіт/с
+            # («відео не доходить до станції»). No figures until the first picture: the camera's «Авто» waits.
+            return {}
         if sample.get("lost") or sample.get("held"):
             self._paused_at = now
         if now - self._paused_at < PING_AFTER_PAUSE_S and sample.get("latencyMs") is not None:
             return {**sample, "latencyMs": None}
         return sample
+
+    def _first_frame_awaited(self, sample: dict, now: float) -> bool:
+        """The camera started a moment ago (its agent's uptime) and its video has shown no picture since: the station
+        still waits for the first full frame. Any drone: no agent figures (another firmware) = never waiting."""
+        report_for = getattr(self._agent, "report_for", None)
+        try:
+            report = report_for(self._device_id()) if callable(report_for) else None
+        except Exception:  # noqa: BLE001 - «Авто»'s figures never stop on an agent question
+            report = None
+        uptime = report.get("uptimeS") if isinstance(report, dict) else None
+        if not isinstance(uptime, (int, float)) or uptime >= BOOT_FIGURES_S:
+            return False
+        boot = now - uptime
+        if not sample.get("lost") and (sample.get("fps") or 0) > 0:
+            self._boot_shown = boot  # a picture on this boot: the figures tell the link from now on
+            return False
+        return self._boot_shown is None or abs(boot - self._boot_shown) > SAME_BOOT_S
 
     def _on(self, channel, action):
         """A slot for one stream of the flight bar: only the camera's own (0) has presets."""

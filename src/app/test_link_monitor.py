@@ -288,3 +288,23 @@ def test_a_broken_restart_question_never_stops_the_monitor():
     clock.now += STARTUP_GRACE_S + 1
     monitor.evaluate()
     assert monitor.lost
+
+
+def test_the_stations_own_camera_reboot_is_said_instead_of_a_lost_link():
+    # Bench 2.1.36 row 16: a red «Зв’язок із камерою втрачено · 17 с» for the reboot the pilot asked for.
+    monitor, sink, clock = make()
+    restart = [None]
+    monitor.station_restart = lambda: restart[0]
+    monitor.setActive(True)
+    sink.videoFrameChanged.emit(object())
+    clock.now += 2
+    monitor.evaluate()
+    assert monitor.lost and not monitor.rebooting and monitor.text.startswith("Зв’язок із камерою втрачено")
+    restart[0] = 17.0
+    assert monitor.rebooting and monitor.text == "Камера перезавантажується · ~43 с"
+    restart[0] = 75.0
+    assert monitor.text == "Камера перезавантажується · ще кілька секунд"
+    restart[0] = None
+    assert not monitor.rebooting and monitor.text.startswith("Зв’язок із камерою втрачено")
+    sink.videoFrameChanged.emit(object())
+    assert not monitor.rebooting, "the video is back: nothing to say"
