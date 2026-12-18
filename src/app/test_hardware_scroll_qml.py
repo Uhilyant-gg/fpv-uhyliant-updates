@@ -39,7 +39,7 @@ while time.time() - t0 < 2.0:
     emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 80 + n % 10, 'cpuBusy': 50 + n % 50}, 'usb': {}}, healthText='чип %d' % n)
     for _ in range(3): app.processEvents()
     time.sleep(0.03)
-assert not trace or min(trace) > bottom - 40, ('TRACE', trace[:40], flick.property('contentY'), bottom)
+assert abs(flick.property('contentY') - bottom) < 2, ('TRACE', trace[:40], flick.property('contentY'), bottom)
 print('ok')
 """
 
