@@ -356,6 +356,52 @@ def test_station_restart_is_said_while_the_camera_boots_and_a_moment_after():
     assert not cj.restarted_by_station(HOST, clock=clock)
 
 
+def test_a_planned_reboot_seen_later_at_the_cameras_other_address_is_not_a_new_restart(tmp_path, monkeypatch):
+    # Bench 2026-12-18: the station's own reboot (told at the LAN address), the station restarted, and 11 h later the
+    # WireGuard address's boot was reported «перезапустилась, поки станцію було закрито», problem.
+    boots = tmp_path / "camera-boots.json"
+    wall, clock = Clock(), Clock()
+    wall.t = 1_000_000.0
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash", wall=wall)
+
+    class Refused:
+        def __enter__(self):
+            raise OSError("no login")
+
+        def __exit__(self, *exc):
+            return False
+
+    def box_now(session):
+        return CameraBlackBox(
+            reports,
+            lambda host: session,
+            knock=lambda h: True,
+            run_async=False,
+            clock=clock,
+            boots_file=boots,
+            wall=wall,
+        )
+
+    first = box_now(FakeSession(lastboot="format=1\nreason=reboot\n---\n"))
+    camera_pace.note_uptime(HOST, 300)
+    camera_pace.note_uptime("10.47.1.1", 300)
+    first.tick()
+    clock.t += 60
+    wall.t += 60
+    camera_pace.note_uptime(HOST, 10)  # the station's own reboot, told at the LAN address
+    first.tick()
+    assert read_report(reports)["problem"] is False
+    # The station restarts (a new process); much later the camera is seen at its WireGuard address, no login works.
+    camera_pace.reset()
+    clock.t = 50.0
+    wall.t += 11 * 3600
+    second = box_now(Refused())
+    camera_pace.note_uptime("10.47.1.1", 11 * 3600 + 10)
+    second.tick()
+    assert len(list(reports.folder.glob("*.json"))) == 1, "the same boot: no second report"
+
+
 def test_a_restart_told_by_camera_gone_is_not_told_again_by_its_boot(tmp_path, monkeypatch):
     lastboot = "format=1\nreason=watchdog\n---\n"
     box, _reports, clock = make_box(tmp_path, FakeSession(uptime="20.1 5.0", lastboot=lastboot), [False, True])
