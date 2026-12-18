@@ -35,8 +35,8 @@ while time.time() - t0 < 2.0:
     n += 1
     hw.setProperty('telemetry', dict(tele, batteryVoltage=48.2 - n * 0.01, cellVoltage=4.02 - n * 0.001))
     hw.setProperty('video', {'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720, 'n': n})
-    emit('hardwareTrends', history=dict(HIST, temp=HIST['temp'] + [60.0 + n]), tempArrow='↑' if n % 2 else '↓')
-    emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 70 + n % 25, 'cpuBusy': 50 + n % 50}, 'usb': {}}, healthText='чип %d' % n)
+    emit('hardwareTrends', history=dict(HIST, temp=HIST['temp'] + [60.0 + n % 20]), tempArrow='↑' if n % 2 else '↓')
+    emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 80 + n % 10, 'cpuBusy': 50 + n % 50}, 'usb': {}}, healthText='чип %d' % n)
     for _ in range(3): app.processEvents()
     time.sleep(0.03)
 assert not trace or min(trace) > bottom - 40, ('TRACE', trace[:40], flick.property('contentY'), bottom)
