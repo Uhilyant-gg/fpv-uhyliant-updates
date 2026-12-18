@@ -53,13 +53,16 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-17): RELEASED 2.1.36 (run 50084667385; Uhiles v2.1.36 = fw 62d33cb, same as v2.1.34; agent
-  cad38683, md5 308fdb9b; PRs #761–#765). 2.1.36 = zoom window stabilised (#764), no words beside the target frame (#761),
-  landing area without GPS + centre cross (#762, #763). 2.1.35 (same day) = target lock v2 on the station (#758), 2.1.34 crash
-  fix (#757). «Тести 2.1.36» https://claude.ai/artifact/BKxrWs2rNiHDiJSSs98tDy (carries all unchecked of 2.1.35/2.1.34).
-  Open: GUI stalls of 1–2.5 s (camera_agent._state_look, starlink_runtime._apply_ground, telemetry_fields.update); target lock
-  weak on very dark frames; option А (owner's flight recordings) after test flights; Betaflight GPS landing area deferred.
-  NEXT: owner updates station + camera, safety rows first; live test — drone on Starlink, PC on wired ISP.
+- CURRENT STATE (2026-12-18): RELEASED 2.1.37 (run 50249195539; Uhiles v2.1.37 = fw a396864 (fw#75 camera rests while
+  paused, fw#76 agent); agent e3b83e76, md5 74aecf4d; PRs #767–#775). 2.1.37 = camera rests on the home screen + main video
+  waits ≤15 ms for camera 2 + sound start without stall (#770); in-flight camera restart D–G: camera 2 back in seconds, own ⚙
+  reboot not an alarm, true camera-2 outage in the summary, «Авто» ignores the boot (#773); hardware rows name every yellow/red
+  cause + «Температура» (#772), no scroll jump (#774); mini-map black strip (#771); landing card hysteresis, «Авто» limits
+  check (#768); network icons only show state, zoom window like other windows (#769); main-thread GC, e2e segfault (#767).
+  «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb (carries all unchecked of 2.1.36). Remote over mobile
+  internet does not connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
+  Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred.
+  NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the 2.1.37 «c» rows.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
