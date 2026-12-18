@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.37 (2026-12-18): RELEASED 2.1.37 (run 50249195539; Uhiles v2.1.37 = fw a396864: fw#75 /api/v1/rest sensor 10 fps
+  while paused, fw#76 agent e3b83e76 md5 74aecf4d; PRs #767–#775). Content: see CLAUDE.md state of that day. Bench 2.1.36
+  (session bench-2136, bench-2136.md in the coordinator notes folder) found the bugs fixed here. None verified on the drone.
+  «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb.
 - 2.1.36 (2026-12-17): RELEASED 2.1.36 (run 50084667385; Uhiles v2.1.36 = same fw 62d33cb, retagged; agent cad38683,
   md5 308fdb9b; PRs #761–#765). Content: zoom window stabilised relative to the ground (zoom_steady.py, phase correlation +
   Lucas–Kanade, roll counter-rotation in the shader; shake 7.5 → 2.6 px/frame on the bench, #764); no words beside the target
