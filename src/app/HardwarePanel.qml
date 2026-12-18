@@ -363,6 +363,27 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // The position the pilot scrolled to. A refresh rebuilds the unfolded rows; for a moment the content can be shorter
+  // than the window, the Flickable clamps to the top and never comes back (owner 2026-12-18: the window jumped to the
+  // top, «Для діагностики» could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and
+  // the position comes back as soon as the content is tall enough again.
+  property real keptY: 0
+  readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
+  function restoreY() {
+   var f = contentItem
+   if (keptY > 0.5 && keptY <= maxY + 0.5 && Math.abs(f.contentY - keptY) > 0.5 && !f.dragging && !f.flicking) f.contentY = keptY
+  }
+  function takeY() {
+   var f = contentItem
+   if (f.contentY >= maxY - 0.5 && maxY < keptY - 0.5) return
+   keptY = f.contentY
+  }
+  onMaxYChanged: restoreY()
+  Connections {
+   target: scroll.contentItem
+   // Judged one step later: by then the content's new height is known (the clamp may come before it).
+   function onContentYChanged() { Qt.callLater(scroll.takeY) }
+  }
   ColumnLayout {
    id: content
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width
