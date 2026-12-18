@@ -119,6 +119,8 @@ Rectangle {
  function sentence() {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
   if (typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active) return ""
+  // The station's own camera reboot: «Камера перезавантажується · ~N с» says it (FlightMessages), not a lost link.
+  if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.rebooting === true) return ""
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = root.fcLive
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"

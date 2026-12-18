@@ -40,6 +40,10 @@ PATH = "/api/v1/pip"
 POLL_MS = 3000
 NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
+# Right after the camera (or its agent) starts, its bridge may answer 404 before it is up (bench 2.1.36 row 16: camera 2
+# came back 5 min after an in-flight reboot): a 404 this soon is «not ready yet», asked again every PIP_RETRY_S.
+PIP_BOOT_S = 60.0
+PIP_RETRY_S = 3.0
 STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
@@ -176,6 +180,8 @@ class CameraPip(QObject):
         }
         self._synced: set[str] = set()  # cameras given their saved settings since they were heard again
         self._absent: dict[str, float] = {}
+        self._up_at: dict[str, float] = {}  # camera -> when the station could reach its agent again (not before)
+        self._reachable = ""  # the camera whose agent the last look reached
         self._asked_at = -1e9
         self._devices = devices
         self._connections = connections
@@ -569,11 +575,33 @@ class CameraPip(QObject):
             self.changed.emit()
         if not host or not self._agent.runs_ours_at(host):
             self._synced.discard(camera)  # heard again later: its saved settings are given back
+            self._reachable = ""
             if self._state is not None:
                 self._state = None
                 self.changed.emit()
             return None
+        if self._reachable != camera:
+            self._reachable = camera
+            self._up_at[camera] = self._clock()
         return camera, host
+
+    def _booting(self, camera) -> bool:
+        """The camera or its agent started a moment ago: its pip may not answer yet (a 404 is no «old firmware»)."""
+        if self._clock() - self._up_at.get(camera, -1e9) < PIP_BOOT_S:
+            return True
+        report_for = getattr(self._agent, "report_for", None)  # the agent's figures for this camera only
+        report = report_for(camera) if callable(report_for) else None
+        uptime = report.get("uptimeS") if isinstance(report, dict) else None
+        return isinstance(uptime, (int, float)) and uptime < PIP_BOOT_S
+
+    @Slot(str, "QVariantMap")
+    def cameraEvent(self, kind, data):
+        """camera_blackbox: a camera that is back (restarted or not) is asked about camera 2 again at once."""
+        if kind != "back":
+            return
+        self._absent.clear()
+        self._asked_at = -1e9
+        QTimer.singleShot(0, self.refresh)
 
     def _keep(self, **values):
         """The operator's choice, kept for this camera (given back when it is heard again)."""
@@ -720,7 +748,9 @@ class CameraPip(QObject):
         if camera != self._camera:
             return
         if state is not None and state.get("httpStatus") == 404:
-            self._absent[camera] = self._clock()
+            # Just started: asked again in PIP_RETRY_S; else a firmware without it, asked again in NO_PIP_S.
+            retry = PIP_RETRY_S if self._booting(camera) else NO_PIP_S
+            self._absent[camera] = self._clock() - NO_PIP_S + retry
             state = None
             self._state = None
             if was_busy:

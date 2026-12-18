@@ -101,6 +101,20 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         runtime.resetSession()
         self.assertFalse(runtime.active, "a new flight starts clean")
 
+    def test_no_lost_telemetry_alert_while_the_station_reboots_the_camera(self):
+        # Bench 2.1.36 row 16: a critical «Телеметрію втрачено» for the reboot the pilot asked for (the FC's data
+        # come through the camera).
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        restart = [12.0]
+        runtime.station_restart = lambda: restart[0]
+        telemetry.set(connected=True)
+        telemetry.set(connected=False)
+        self.assertFalse(runtime.active)
+        restart[0] = None
+        telemetry.set(connected=False)
+        self.assertEqual(runtime.text, "Телеметрію втрачено", "not back after the reboot: a real loss")
+
     def test_no_lost_alert_after_the_flight_ended_or_at_the_next_start(self):
         # Bench 2026-12-11: the FC link stops on the ground, «Телеметрію втрачено» stayed on after the flight and the
         # next flight's black box wrote it at t=0 every start.

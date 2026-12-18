@@ -58,6 +58,7 @@ def test_every_tile_hint_names_its_key():
 def test_one_meaning_of_the_dots():
     side = text("StreamsSidebar.qml")
     assert "linkMonitor.lost ? root.red" in side, "no video = red"
+    assert 'stream.kind === "main" && linkMonitor.rebooting === true) return root.amber' in side, "own reboot: amber"
     assert 'win.state === "error" ? root.red : root.amber' in side
     assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 4
 

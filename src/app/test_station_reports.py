@@ -207,3 +207,17 @@ def test_reports_are_listed_by_day(tmp_path):
     row = r.items[0]
     assert (row["day"], row["icon"]) == ("Сьогодні", "camera")
     assert r.details(row["path"])["handled"]["title"] == "Так: камера повернулась сама"
+
+
+def test_a_refresh_reads_only_new_or_changed_reports(tmp_path, monkeypatch):
+    # Bench 2026-12-18: writing one report froze the screen 1029 ms while every report was read again.
+    import station_reports
+
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash")
+    first = reports.write("camera-restart", "перша", problem=True)
+    reads = []
+    real = station_reports._read_json
+    monkeypatch.setattr(station_reports, "_read_json", lambda path: reads.append(path.name) or real(path))
+    reports.write("camera-restart", "друга")
+    assert len(reads) == 1 and reads[0] != first
+    assert [r["detail"] for r in reports.items].count("перша") == 1

@@ -32,7 +32,11 @@ Item {
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
             out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: "" });
-        if (!root.readOnly && linkMonitor.lost) {
+        if (!root.readOnly && linkMonitor.lost && linkMonitor.rebooting === true) {
+            // The station's own reboot of the camera (bench 2.1.36 row 16): no red loss, no causes from the doctor.
+            out.push({ key: "link", level: "info", text: linkMonitor.text,
+                       detail: "Перезавантаження запустила станція: відео повернеться саме" });
+        } else if (!root.readOnly && linkMonitor.lost) {
             var frozen = linkMonitor.lastFrameShown ? (linkMonitor.lastFramePhoto
                 ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")
                 : "На екрані — останній кадр перед втратою" + (root.lostSeconds > 0 ? " · " + root.lostSeconds + " с тому" : "")) : "";

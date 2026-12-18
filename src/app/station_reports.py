@@ -155,7 +155,23 @@ class StationReports(QObject):
         self._flight_lines: list[str] = []
         self._flight_extra: dict = {}
         self._box_active = False
+        # path -> (its size and mtime, its data): a refresh reads only new or changed files (bench 2026-12-18: a
+        # report written froze the screen 1029 ms while every report was read again on the GUI thread).
+        self._read_cache: dict[str, tuple[tuple[int, int], dict]] = {}
         self.refresh()
+
+    def _cached_json(self, path: Path) -> dict:
+        try:
+            st = path.stat()
+            stamp = (st.st_size, st.st_mtime_ns)
+        except OSError:
+            return {}
+        hit = self._read_cache.get(str(path))
+        if hit is not None and hit[0] == stamp:
+            return hit[1]
+        data = _read_json(path)
+        self._read_cache[str(path)] = (stamp, data)
+        return data
 
     # --- the list ----------------------------------------------------------------------------------------
     @Property("QVariantList", notify=changed)
@@ -165,8 +181,10 @@ class StationReports(QObject):
     @Slot()
     def refresh(self):
         rows = []
+        seen = set()
         for path in self.folder.glob("*.json") if self.folder.is_dir() else []:
-            data = _read_json(path)
+            seen.add(str(path))
+            data = self._cached_json(path)
             kind = str(data.get("kind") or "")
             rows.append(
                 {
@@ -181,7 +199,8 @@ class StationReports(QObject):
         for path in self.crash_folder.glob("*.json") if self.crash_folder.is_dir() else []:
             if path.name == "running.json":
                 continue
-            data = _read_json(path)
+            seen.add(str(path))
+            data = self._cached_json(path)
             text = str(data.get("text") or "").strip().splitlines()
             rows.append(
                 {
@@ -201,6 +220,7 @@ class StationReports(QObject):
                     "problem": True,
                 }
             )
+        self._read_cache = {k: v for k, v in self._read_cache.items() if k in seen}
         rows.sort(key=lambda r: (r["time"], Path(r["path"]).name), reverse=True)
         today = date.fromtimestamp(self._wall())
         for row in rows:

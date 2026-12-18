@@ -36,6 +36,13 @@ CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the ca
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it
 CAMERA2_MIN_S = 3  # camera 2 (USB) asked for and shown in its window, yet no picture this many seconds = a cause
 CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
+# The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
+# it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
+# told as this line, never a failure; one that lasts past it is told as usual.
+STATION_RESTART = "камеру перезавантажила станція (так задумано)"
+STATION_RESTART_BEFORE_S = 25  # the camera goes down this long before its new boot (shutdown + reset, bench: 13 s)
+STATION_RESTART_AFTER_S = 90  # the main video and camera 2 are back within this after the boot
+STATION_RESTART_ALERTS = {"telemetry-lost", "telemetry-stale"}  # the FC's data come through the camera
 GUI_FREEZE_MS = 1000  # the station's screen stood still this long around an outage = the station's fault
 GUI_FREEZE_BEFORE_S = 3  # a stall up to this long before the outage began (the video is noticed lost late)
 GUI_FREEZE_AFTER_S = 2  # … or up to this long after it ended
@@ -175,7 +182,10 @@ def camera2_runs(samples: list[dict]) -> list[dict]:
     for sample in samples:
         state, shown = sample.get("thermal"), sample.get("thermalShownFps")
         bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
-        if bad:
+        # Lost, then gone altogether (its stream and window removed while the camera does not offer it): still no
+        # picture until it is back (bench 2.1.36 row 16: «тривало 6 с» for 326 s).
+        gone = current is not None and not state
+        if bad or gone:
             if current is None:
                 current = {"start": _number(sample.get("t")) or 0.0, "seconds": 0}
             current["seconds"] += 1
@@ -224,7 +234,7 @@ def _camera_events(events: list[dict]) -> list[dict]:
         host = str(data.get("host") or "")
         if kind == "camera-lost":
             pending[host] = True
-            if not data.get("expected"):
+            if not data.get("expected") and not _planned_back(event, events):
                 found.append(event)
         elif kind == "camera-back":
             if pending.pop(host, False):
@@ -232,6 +242,35 @@ def _camera_events(events: list[dict]) -> list[dict]:
             if data.get("restarted") and not data.get("expected"):
                 found.append(event)
     return found
+
+
+def _planned_back(lost: dict, events: list[dict]) -> bool:
+    """The camera that vanished came back from a planned restart (the station's own, an update, its guard)."""
+    host = (lost.get("data") or {}).get("host")
+    t = _number(lost.get("t")) or 0.0
+    for e in sorted(events, key=lambda e: _number(e.get("t")) or 0.0):
+        data = e.get("data") or {}
+        if e.get("kind") == "camera-back" and data.get("host") == host and (_number(e.get("t")) or 0.0) >= t:
+            return bool(data.get("restarted") and data.get("expected"))
+    return False
+
+
+def station_restarts(events: list[dict]) -> list[tuple[float, float]]:
+    """The (start, end) seconds of each planned restart of the camera in this flight (its boot from the «back» event's
+    uptime): breaks inside them are by design."""
+    found = []
+    for e in events:
+        data = e.get("data") or {}
+        uptime = _number(data.get("uptimeS"))
+        if e.get("kind") != "camera-back" or not (data.get("restarted") and data.get("expected")) or uptime is None:
+            continue
+        boot = (_number(e.get("t")) or 0.0) - uptime
+        found.append((boot - STATION_RESTART_BEFORE_S, boot + STATION_RESTART_AFTER_S))
+    return found
+
+
+def _within(start: float, end: float, windows: list[tuple[float, float]]) -> bool:
+    return any(a <= start and end <= b for a, b in windows)
 
 
 def _camera_cause(lost: dict, events: list[dict]) -> str:
@@ -387,7 +426,8 @@ def breaks(samples: list[dict], events: list[dict] = ()) -> list[dict]:
     if found and armed and armed[-1] is False and not _camera_events(list(events)):
         if all(value is None for value in found[-1]["back"].values()):
             found = found[:-1]
-    return found
+    planned = station_restarts(list(events))
+    return [o for o in found if not _within(o["start"], o["start"] + o["seconds"], planned)]
 
 
 def recovery(samples: list[dict], started: str, events: list[dict] = ()) -> dict:
@@ -442,6 +482,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     last_armed = armed[-1] if armed else None
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
     camera_lost = _camera_events(events)
+    planned = station_restarts(events)
+    expected_s = 0  # seconds without video while the station restarted the camera: told, never red
     outage_events = [e for e in events if e.get("kind") == "outage"]
     stalls = gui_stalls(samples)
     used: set[int] = set()
@@ -467,7 +509,12 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         return None
 
     def add_run(run, lost):
+        nonlocal expected_s
         clock = _clock_at(started, run["start"])
+        if lost is None and _within(run["start"], run["end"], planned):
+            add(STATION_RESTART, run["start"], clock, LEVEL_OK, run["seconds"])
+            expected_s += run["seconds"]
+            return
         if lost is not None:
             add(_camera_cause(lost, events), run["start"], clock, LEVEL_BAD, run["seconds"])
             return
@@ -504,6 +551,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)
     for run in camera2_runs(video_samples):  # the second camera: told, never red (the main video flies the drone)
+        if _within(run["start"], run["start"] + run["seconds"], planned):
+            continue  # back in time after the station's own restart
         add(CAMERA2_NO_PICTURE, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
         groups[CAMERA2_NO_PICTURE]["word"] = "тривало"
     for stretch in _disturbed(video_samples):
@@ -521,6 +570,9 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         data = event.get("data") or {}
         if kind == "alert" and data.get("code") not in ALERT_SKIP:
             code = str(data.get("code") or "")
+            t = _number(event.get("t")) or 0.0
+            if code in STATION_RESTART_ALERTS and _within(t, t, planned):
+                continue
             text = ALERT_TEXT.get(code) or str(data.get("text") or "").split(" · ", 1)[0]
             if text:
                 text = lower_first(text)
@@ -560,9 +612,9 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     no_video = (len(video_samples) if read_only else round(float(duration))) if never else sum(counted)
     back = recovery(samples, started, events)
     level = LEVEL_OK
-    if causes or back["outages"]:
+    if any(c["level"] != LEVEL_OK for c in causes) or back["outages"]:
         level = LEVEL_WARN
-    if any(c["level"] == LEVEL_BAD for c in causes) or no_video > RED_NO_VIDEO_S:
+    if any(c["level"] == LEVEL_BAD for c in causes) or no_video - (0 if never else expected_s) > RED_NO_VIDEO_S:
         level = LEVEL_BAD
     title = TITLES[level]
     if read_only and not video_samples:

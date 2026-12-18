@@ -104,6 +104,18 @@ def _forget_refused_camera_logins():
         camera_setup._refused.clear()
 
 
+@pytest.fixture(autouse=True)
+def _forget_station_camera_restarts():
+    # camera_journal keeps the station's own camera restarts (module state, real clock): a test that rebooted a camera
+    # must not make the next test's screen say «Камера перезавантажується» or hide its «Телеметрію втрачено».
+    yield
+    journal = sys.modules.get("camera_journal")
+    if journal is not None:
+        with journal._lock:
+            journal._restarts.clear()
+            getattr(journal, "_backs", {}).clear()
+
+
 # --- the real camera agent (uhagent.c, a Linux program) -------------------------------------------------------------
 # Audit 2.1.26 E2: its RC / failsafe / handover tests were skipped on Windows without a word. Now a skip is named at the
 # end of the run, and on Linux CI a missing compiler fails instead of skipping (the tests would silently not run).

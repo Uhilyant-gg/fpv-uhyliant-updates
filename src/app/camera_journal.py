@@ -51,6 +51,11 @@ _restarts: dict[str, dict] = {}
 RESTART_MAX_S = 900.0  # an operation that never said it ended
 RESTART_BACK_S = 240.0  # after it ended: this long for the camera to come back, then silence is a loss again
 GONE_S = 5.0  # silent this long = the camera went down (the agent answers 2×/s)
+# The station's own restarts that just came back: camera id -> {"hosts", "started", "back"} (bench 2.1.36 row 16: the
+# camera answered, the window above closed, and the black box read the boot after it — «unexpected», red summary).
+_backs: dict[str, dict] = {}
+BACK_KEPT_S = 180.0  # a restart that came back is still the station's own this long (its boot is read after it)
+SHOWN_AFTER_BACK_S = 15.0  # «Камера перезавантажується» stays this long after the camera answers (the video follows)
 
 
 _ZONE_TARGET = re.compile(r"/api/v1/zone\?(?:pt|x|y|vx|vy)=[-0-9]+(?:&(?:pt|x|y|vx|vy)=[-0-9]+)*")
@@ -169,9 +174,38 @@ def restarting(clock=time.monotonic) -> tuple[set[str], set[str]]:
             if back or late:
                 del _restarts[device]
                 over |= hosts
+                if back:
+                    _backs[device] = {"hosts": set(hosts), "started": r["started"], "back": now}
             else:
                 expected |= hosts
     return expected, over - expected
+
+
+def restarted_by_station(host: str, within: float = BACK_KEPT_S, clock=time.monotonic) -> bool:
+    """The station itself restarted (updated, rebooted) the camera at this address and it came back within ``within``
+    seconds, or it is restarting it now: a new boot of it is the station's own, never a failure."""
+    now = clock()
+    host = str(host or "")
+    with _lock:
+        for device, r in _restarts.items():
+            if host in (r["hosts"] | _device_hosts.get(device, set())):
+                return True
+        return any(host in b["hosts"] and now - b["back"] < within for b in _backs.values())
+
+
+def station_restart(clock=time.monotonic) -> float | None:
+    """Seconds since the station began restarting a camera (an update, «Перезавантажити камеру»), while it has not come
+    back yet or came back less than SHOWN_AFTER_BACK_S ago; None when there is none. The flight screen says «Камера
+    перезавантажується» then, not a lost link with its causes (bench 2.1.36 row 16)."""
+    now = clock()
+    with _lock:
+        started = [
+            r["started"]
+            for r in _restarts.values()
+            if (now - r["started"] < RESTART_MAX_S if r["ended"] is None else now - r["ended"] < RESTART_BACK_S)
+        ]
+        started += [b["started"] for b in _backs.values() if now - b["back"] < SHOWN_AFTER_BACK_S]
+    return now - min(started) if started else None
 
 
 def agent_heard_all() -> dict[str, float]:
@@ -256,6 +290,9 @@ def clear():
         _agent.clear()
         _state.clear()
         _device.clear()
+        _device_hosts.clear()
+        _restarts.clear()
+        _backs.clear()
 
 
 def knock(host: str, port: int = 22, timeout: float = PROBE_TIMEOUT_S) -> bool:

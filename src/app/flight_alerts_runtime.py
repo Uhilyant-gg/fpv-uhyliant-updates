@@ -6,6 +6,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_journal
 from flight_alerts import SWITCHES, evaluate_alerts
 
 DISARM_SHOWN_S = 15  # «Мотори вимкнено» stays this long after the motors stop in the air
@@ -37,6 +38,8 @@ class FlightAlertsRuntime(QObject):
         # is not an emergency, and a red banner for it would hide the real ones.
         self._seen_connected = False
         self._ended = False  # between flights (endSession … resetSession): no «lost» at all
+        # () -> seconds since the station began restarting a camera, None when it does not (camera_journal).
+        self.station_restart = camera_journal.station_restart
         telemetry.changed.connect(self.refresh)
         station.changed.connect(self.refresh)
         self.refresh()
@@ -77,6 +80,12 @@ class FlightAlertsRuntime(QObject):
         if isinstance(armed, bool):
             self._armed = armed
 
+    def _camera_restarting(self) -> bool:
+        try:
+            return self.station_restart() is not None
+        except Exception:  # noqa: BLE001 - alerts never stop on a journal question
+            return False
+
     def refresh(self):
         telemetry = self._telemetry.telemetry or {}
         if telemetry.get("connected") is True and not self._seen_connected and not self._ended:
@@ -93,8 +102,10 @@ class FlightAlertsRuntime(QObject):
         quiet = bool(getattr(self._gps, "quiet", False)) if self._gps is not None else False
         session = {"gpsSeen": self._gps_seen, "gpsQuiet": quiet, "disarmedRecently": recent}
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
-        if not self._seen_connected:
-            alerts = [a for a in alerts if a["code"] != "telemetry-lost"]
+        if not self._seen_connected or self._camera_restarting():
+            # The station's own camera reboot: the FC's data come through the camera and are back with it (bench
+            # 2.1.36 row 16: a critical «Телеметрію втрачено» for the reboot the pilot asked for).
+            alerts = [a for a in alerts if a["code"] not in ("telemetry-lost", "telemetry-stale")]
         if alerts != self._alerts:
             self._alerts = alerts
             self.changed.emit()

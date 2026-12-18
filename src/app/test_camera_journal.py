@@ -299,6 +299,109 @@ def test_a_restart_after_the_stations_reboot_is_expected(tmp_path, monkeypatch):
     assert told[0][1]["expected"] is True and told[0][1]["reason"] == ""
 
 
+def test_a_reboot_the_camera_log_calls_a_command_is_expected_in_the_flight_event(tmp_path, monkeypatch):
+    # Bench 2.1.36 row 16: the report said «перезавантаження командою», the flight's event said unexpected.
+    lastboot = "format=1\nreason=reboot\n---\n"
+    box, reports, clock = make_box(tmp_path, FakeSession(lastboot=lastboot), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 60
+    camera_pace.note_uptime(HOST, 10)
+    box.tick()
+    assert told[0][1]["expected"] is True and told[0][1]["reason"] == "reboot"
+    assert read_report(reports)["problem"] is False
+
+
+def test_the_stations_own_reboot_stays_expected_after_the_camera_answers(tmp_path, monkeypatch):
+    # The window of the station's reboot closed when the camera answered, before its boot was read (bench 2.1.36).
+    box, _reports, clock = make_box(tmp_path, FakeSession(), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, dict(data))))
+    agent_answers(clock)
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.GONE_S + 20
+    box.tick()  # gone, still the station's own restart
+    agent_answers(clock)
+    clock.t += 1
+    box.tick()  # back: the window closes
+    assert cj.restarting(clock=clock) == (set(), set())
+    camera_pace.note_uptime(HOST, 12)  # its boot is read after that
+    box.tick()
+    assert told[-1][0] == "back" and told[-1][1]["expected"] is True and told[-1][1]["reason"] == ""
+
+
+def test_station_restart_is_said_while_the_camera_boots_and_a_moment_after():
+    clock = Clock()
+    assert cj.station_restart(clock=clock) is None
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += 20
+    assert cj.station_restart(clock=clock) == 20
+    cj.restarting(clock=clock)  # gone
+    clock.t += 10
+    cj.heard(HOST, agent=True, clock=clock)
+    clock.t += 1
+    assert cj.restarting(clock=clock)[1] == {HOST}  # back
+    assert cj.station_restart(clock=clock) is not None and cj.restarted_by_station(HOST, clock=clock)
+    clock.t += cj.SHOWN_AFTER_BACK_S + 1
+    assert cj.station_restart(clock=clock) is None and cj.restarted_by_station(HOST, clock=clock)
+    clock.t += cj.BACK_KEPT_S
+    assert not cj.restarted_by_station(HOST, clock=clock)
+
+
+def test_a_planned_reboot_seen_later_at_the_cameras_other_address_is_not_a_new_restart(tmp_path, monkeypatch):
+    # Bench 2026-12-18: the station's own reboot (told at the LAN address), the station restarted, and 11 h later the
+    # WireGuard address's boot was reported «перезапустилась, поки станцію було закрито», problem.
+    boots = tmp_path / "camera-boots.json"
+    wall, clock = Clock(), Clock()
+    wall.t = 1_000_000.0
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash", wall=wall)
+
+    class Refused:
+        def __enter__(self):
+            raise OSError("no login")
+
+        def __exit__(self, *exc):
+            return False
+
+    def box_now(session):
+        return CameraBlackBox(
+            reports,
+            lambda host: session,
+            knock=lambda h: True,
+            run_async=False,
+            clock=clock,
+            boots_file=boots,
+            wall=wall,
+        )
+
+    first = box_now(FakeSession(lastboot="format=1\nreason=reboot\n---\n"))
+    camera_pace.note_uptime(HOST, 300)
+    camera_pace.note_uptime("10.47.1.1", 300)
+    first.tick()
+    clock.t += 60
+    wall.t += 60
+    camera_pace.note_uptime(HOST, 10)  # the station's own reboot, told at the LAN address
+    first.tick()
+    assert read_report(reports)["problem"] is False
+    # The station restarts (a new process); much later the camera is seen at its WireGuard address, no login works.
+    camera_pace.reset()
+    clock.t = 50.0
+    wall.t += 11 * 3600
+    second = box_now(Refused())
+    camera_pace.note_uptime("10.47.1.1", 11 * 3600 + 10)
+    second.tick()
+    assert len(list(reports.folder.glob("*.json"))) == 1, "the same boot: no second report"
+
+
 def test_a_restart_told_by_camera_gone_is_not_told_again_by_its_boot(tmp_path, monkeypatch):
     lastboot = "format=1\nreason=watchdog\n---\n"
     box, _reports, clock = make_box(tmp_path, FakeSession(uptime="20.1 5.0", lastboot=lastboot), [False, True])
