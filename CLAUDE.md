@@ -72,6 +72,9 @@
 
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
+- Update channels (2026-12-19, in main after 2.1.37, not released yet): stable/test channels, withdrawn versions, rollback
+  memory - `docs/notes/releases.md` («UPDATE CHANNELS»). Owner after the next release: tick «Отримувати тестові версії» on
+  his station, then run «promote-to-stable» for a tested build (workflow `release-channel.yml`, never run yet).
 - Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
 - DEFERRED by the owner («повернемося пізніше»): camera firmware ideas (faster boot, thermal protection, camera black box,
   lower latency, A/B, signed firmware, key wipe, IP failsafe on camera); Herelink as an IP bridge; Raspberry Pi as a device — `misc.md`, `camera-firmware.md`.

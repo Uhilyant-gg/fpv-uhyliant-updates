@@ -335,3 +335,126 @@ def test_a_new_version_downloads_by_itself_but_never_in_flight(monkeypatch):
     assert up.updateState == 'available' and started == [], 'in flight: waits'
     up.setFlying(False)
     assert started == ['download'], 'the flight ended: downloads by itself'
+
+
+# --- channels, withdrawn versions, the version this PC rolled back from (project audit 2.1.37) -----------------------
+
+
+def _served(by_url):
+    def fetch(url):
+        if url not in by_url:
+            raise OSError('404')
+        return dict(by_url[url])
+
+    return fetch
+
+
+def _m(version, channel, **extra):
+    return {'version': version, 'channel': channel, 'package': {'url': 'https://x/' + version}, **extra}
+
+
+def _offer(by_url, channel='stable', **kw):
+    return updater_engine.channel_offer(channel, fetch=_served(by_url), check=lambda o: None, **kw)
+
+
+def test_a_station_follows_stable_and_only_a_test_station_gets_test_builds():
+    ue = updater_engine
+    stable, test = ue.STABLE_SOURCES[0], ue.SOURCES[0]
+    assert '/stable/release.json' in stable and all('/test/' not in u for u in ue.STABLE_SOURCES)
+    both = {stable: _m('2.1.37', 'stable'), test: _m('2.1.40', 'test')}
+    got = _offer(both)
+    assert got['offer']['version'] == '2.1.37' and got['channel'] == 'stable' and got['stableSeen']
+    assert _offer(both, channel='test')['offer']['version'] == '2.1.40'
+    # A test build served at the stable address is not a stable build.
+    wrong = {stable: _m('2.1.40', 'test')}
+    try:
+        _offer(wrong, stable_seen=True)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('a test manifest was taken for a stable one')
+
+
+def test_until_the_first_stable_build_exists_stations_keep_updating_from_test():
+    ue = updater_engine
+    only_test = {ue.SOURCES[0]: _m('2.1.40', 'test')}
+    got = _offer(only_test)
+    assert got['offer']['version'] == '2.1.40' and got['channel'] == 'test' and not got['stableSeen']
+    # Once a stable build was seen, a dead stable address never sends the station back to test builds.
+    try:
+        _offer(only_test, stable_seen=True)
+    except OSError:
+        pass
+    else:
+        raise AssertionError('fell back to the test channel after stable existed')
+
+
+def test_a_withdrawn_version_is_never_offered_and_the_newest_good_one_is():
+    ue = updater_engine
+    fresh, stale = ue.STABLE_SOURCES[0], ue.STABLE_SOURCES[1]
+    # One source already says 2.1.38 is withdrawn; the other still serves the old 2.1.38 manifest.
+    served = {fresh: _m('2.1.37', 'stable', withdrawn=['2.1.38', 'junk', 5]), stale: _m('2.1.38', 'stable')}
+    got = _offer(served)
+    assert got['offer']['version'] == '2.1.37' and got['withdrawn'] == ['2.1.38']
+    # Only the stale source answers: the remembered list still refuses it.
+    got = _offer({stale: _m('2.1.38', 'stable')}, known=['2.1.38'])
+    assert got['offer'] is None and got['withdrawn'] == ['2.1.38']
+
+
+def test_the_version_this_pc_rolled_back_from_is_skipped_until_a_newer_one(monkeypatch, tmp_path):
+    ue = updater_engine
+    monkeypatch.setattr(ue, 'VERSION', '2.1.37')
+    url = ue.STABLE_SOURCES[0]
+    got = _offer({url: _m('2.1.38', 'stable')}, failed='2.1.38')
+    assert got['offer'] is None and got['skipped'] == '2.1.38'
+    got = _offer({url: _m('2.1.39', 'stable')}, failed='2.1.38')
+    assert got['offer']['version'] == '2.1.39' and got['skipped'] == ''
+    # A station that may not fly without it is still offered it (otherwise it would stay grounded).
+    got = _offer({url: _m('2.1.38', 'stable', minVersion='2.1.38')}, failed='2.1.38')
+    assert got['offer']['version'] == '2.1.38'
+    # The launcher's record is what is read.
+    assert ue.failed_version(None) == '' and ue.failed_version(tmp_path) == ''
+    (tmp_path / 'app').mkdir()
+    state = {'current': '2.1.37', 'failedVersion': '2.1.38', 'pendingStartup': False}
+    (tmp_path / 'app' / 'launcher-state.json').write_text(json.dumps(state), encoding='utf-8')
+    assert ue.failed_version(tmp_path) == '2.1.38'
+    (tmp_path / 'app' / 'launcher-state.json').write_text('{"failedVersion": "../x"}', encoding='utf-8')
+    assert ue.failed_version(tmp_path) == ''
+
+
+def test_the_station_remembers_withdrawn_versions_and_refuses_to_download_them(monkeypatch):
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    bad, good = f'{major}.{minor}.{patch + 2}', f'{major}.{minor}.{patch + 1}'
+    settings = Settings()
+    up = updater_engine.Updater(None, network=False, settings=settings)
+    started = []
+    monkeypatch.setattr(up, '_start', lambda a, p, s: started.append((a, p)))
+    up.w = 'worker'
+    offer = {'offer': None, 'withdrawn': [bad], 'channel': 'stable', 'stableSeen': True, 'skipped': good}
+    up._done('check', 'worker', True, offer)
+    assert up.updateState == 'current' and up.availableVersion == '' and up.skippedVersion == good
+    assert settings.values['update/stableSeen'] == '1'
+    again = updater_engine.Updater(None, network=False, settings=settings)
+    assert again.withdrawn == [bad], 'kept for the next start'
+    again.m = {'version': bad}
+    monkeypatch.setattr(again, '_start', lambda a, p, s: started.append((a, p)))
+    again.download()
+    assert started == [], 'a withdrawn version is not downloaded'
+    again.m = {'version': good}
+    again.download()
+    assert [a for a, _ in started] == ['download']
+
+
+def test_test_versions_are_a_switch_of_this_station(monkeypatch):
+    settings = Settings()
+    up = updater_engine.Updater(None, network=True, settings=settings)
+    started = []
+    monkeypatch.setattr(up, '_start', lambda a, p, s: started.append((a, p)))
+    assert not up.testChannel
+    up.check()
+    assert started[-1][1]['channel'] == 'stable'
+    up.setTestChannel(True)
+    assert up.testChannel and started[-1][1]['channel'] == 'test', 'checked again at once'
+    assert updater_engine.Updater(None, network=False, settings=settings).testChannel

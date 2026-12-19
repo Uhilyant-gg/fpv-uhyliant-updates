@@ -34,6 +34,13 @@ MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-updates/mai
 PUBLIC_DEFAULT = 'https://uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json'
 PUBLIC_MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-releases/main/test/release.json'
 SOURCES = (PUBLIC_DEFAULT, DEFAULT, PUBLIC_MIRROR, MIRROR)
+# Two channels (project audit 2.1.37, 2026-12-19). «stable» = builds the owner has tested and promoted
+# (.github/workflows/release-channel.yml); every station follows it. «test» = every new build; only a station where
+# «Отримувати тестові версії» is on. Until the first stable build is published a station has nothing but the test
+# channel, so it keeps following it (as every station did before) and moves to stable by itself once one appears.
+STABLE, TEST = 'stable', 'test'
+# The stable manifest lives only in the public releases repository (the release never commits to the source one).
+STABLE_SOURCES = tuple(u.replace('/test/release.json', '/stable/release.json') for u in (PUBLIC_DEFAULT, PUBLIC_MIRROR))
 
 
 def fresh_url(url, now=None):
@@ -65,25 +72,105 @@ def fetch_manifest(url, timeout=FETCH_TIMEOUT):
         return json.loads(r.read(2097152).decode('utf-8'))
 
 
-def newest_manifest(urls, fetch=fetch_manifest, check=None, stop=None):
-    """The newest manifest with a valid signature among the sources; the first error if none.
-    stop(): True when the station is closing; the remaining sources are skipped."""
+def valid_manifests(urls, channel=None, fetch=fetch_manifest, check=None, stop=None):
+    """(every correctly signed manifest among the sources, the first error). With a channel, only manifests signed
+    for that channel count: a test build served at the stable address is never taken."""
     check = check or verify
-    best, first_error = None, None
+    found, first_error = [], None
     for url in urls:
         if stop is not None and stop():
             raise RuntimeError('Перевірку скасовано')
         try:
             o = fetch(url)
             check(o)
+            if channel is not None and o.get('channel') != channel:
+                raise RuntimeError('Маніфест має некоректний формат')
         except Exception as e:  # one dead or stale source must not stop the others
             first_error = first_error or e
             continue
+        found.append(o)
+    return found, first_error
+
+
+def newest_manifest(urls, fetch=fetch_manifest, check=None, stop=None):
+    """The newest manifest with a valid signature among the sources; the first error if none.
+    stop(): True when the station is closing; the remaining sources are skipped."""
+    found, first_error = valid_manifests(urls, None, fetch, check, stop)
+    if not found:
+        raise first_error or RuntimeError('Маніфест має некоректний формат')
+    return pick(found)
+
+
+def withdrawn_versions(manifests, known=()):
+    """Versions the owner pulled back: the signed «withdrawn» lists of every manifest seen, plus those remembered."""
+    out = set()
+    listed = [o.get('withdrawn') for o in manifests]
+    for item in list(known) + [v for one in listed if isinstance(one, list) for v in one]:
+        if isinstance(item, str) and VERSION_RE.fullmatch(item):
+            out.add(item)
+    return out
+
+
+def pick(manifests, skip=()):
+    """The newest manifest whose version is not in skip (the first source wins a tie); None when there is none."""
+    best = None
+    for o in manifests:
+        if o['version'] in skip:
+            continue
         if best is None or vt(o['version']) > vt(best['version']):
             best = o
-    if best is None:
-        raise first_error or RuntimeError('Маніфест має некоректний формат')
     return best
+
+
+def must_install(manifest):
+    """The signed manifest says this station may not fly until it updates."""
+    try:
+        return bool(manifest.get('minVersion')) and vt(VERSION) < vt(manifest['minVersion'])
+    except Exception:
+        return False
+
+
+def channel_offer(channel, stable_seen=False, failed='', known=(), fetch=fetch_manifest, check=None, stop=None):
+    """What this station is offered now: {'offer': manifest or None, 'withdrawn': [...], 'channel', 'stableSeen',
+    'skipped': the version left out because it did not start on this PC}.
+
+    Never a withdrawn version, and not the one this PC rolled back from (until a newer one appears) - unless the
+    station may not fly without it. Raises the first error when no source gave a correctly signed manifest."""
+    found, error, used = [], None, channel
+    if channel != TEST:
+        used = STABLE
+        found, error = valid_manifests(STABLE_SOURCES, STABLE, fetch, check, stop)
+        stable_seen = stable_seen or bool(found)
+    if channel == TEST or not stable_seen:
+        used = TEST
+        found, test_error = valid_manifests(SOURCES, TEST, fetch, check, stop)
+        error = test_error or error
+    if not found:
+        raise error or RuntimeError('Маніфест має некоректний формат')
+    withdrawn = withdrawn_versions(found, known)
+    best, skipped = pick(found, withdrawn), ''
+    if best is not None and failed and best['version'] == failed and not must_install(best):
+        best, skipped = pick(found, withdrawn | {failed}), failed
+    return {
+        'offer': best,
+        'withdrawn': sorted(withdrawn, key=vt),
+        'channel': used,
+        'stableSeen': bool(stable_seen),
+        'skipped': skipped,
+    }
+
+
+def failed_version(root):
+    """The version that did not start on this PC and was rolled back (the launcher writes it), '' when none."""
+    if root is None:
+        return ''
+    try:
+        state = json.loads((Path(root) / 'app' / 'launcher-state.json').read_text(encoding='utf-8'))
+        version = state.get('failedVersion') if isinstance(state, dict) else ''
+        vt(version)
+        return version
+    except Exception:
+        return ''
 
 
 def canon(o):
@@ -202,6 +289,7 @@ UPDATE_VALIDATION_MESSAGES = {
     'Завантажений пакет змінився після перевірки': 'Файл оновлення змінився після перевірки. Завантажте його ще раз.',
     'Завантажений пакет не відповідає перевіреному маніфесту': 'Файл не відповідає перевіреній версії оновлення. Завантажте його ще раз.',
     'Версія оновлення не новіша за встановлену': 'Ця версія вже встановлена або старіша за встановлену.',
+    'Версію оновлення відкликано': 'Цю версію відкликано. Станція чекає на наступну.',
     'SHA-256 пакета не збігається': 'Файл оновлення не пройшов перевірку цілісності. Завантажте його ще раз.',
     'Некоректний стан пакета для staging': 'Не вдалося підготувати оновлення до встановлення. Спробуйте ще раз.',
     'Пакет не пройшов перевірку перед staging': 'Файл оновлення не пройшов перевірку цілісності. Встановлення зупинено.',
@@ -239,11 +327,16 @@ class W(QThread):
     def run(self):
         try:
             if self.a == 'check':
-                o = newest_manifest(self.p.get('urls') or [self.p['url']], stop=self.isInterruptionRequested)
+                p = self.p
+                o = channel_offer(
+                    p['channel'], p['stableSeen'], p['failed'], p['withdrawn'], stop=self.isInterruptionRequested
+                )
                 self.done.emit(True, o)
                 return
             o = self.p['m']
             verify(o)
+            if o.get('version') in self.p.get('withdrawn', ()):
+                raise RuntimeError('Версію оновлення відкликано')
             if not is_newer(o.get('version')):
                 raise RuntimeError('Версія оновлення не новіша за встановлену')
             pkg = o['package']
@@ -335,6 +428,9 @@ class Updater(QObject):
         # The lowest version allowed to fly, from the last signed manifest; kept, so it holds offline too.
         self.settings = settings
         self.min_version = self._stored_min()
+        # Withdrawn versions from the signed manifests: remembered, so a stale copy of a bad release is refused too.
+        self.withdrawn = self._stored_withdrawn()
+        self.skipped = ''
         # A new version downloads by itself (owner 2026-12-10: no «Завантажити»), never in flight: the screen says
         # when a flight starts and ends (setFlying); the pilot only presses «Перезапустити й оновити».
         self._flying = False
@@ -352,6 +448,39 @@ class Updater(QObject):
             return value
         except Exception:
             return ''
+
+    def _setting(self, key, default=''):
+        return default if self.settings is None else self.settings.value(key, default)
+
+    def _store(self, key, value):
+        if self.settings is not None:
+            self.settings.setValue(key, value)
+
+    def _stored_withdrawn(self):
+        try:
+            return sorted(
+                withdrawn_versions([], json.loads(str(self._setting('update/withdrawn', '') or '[]'))), key=vt
+            )
+        except Exception:
+            return []
+
+    @Property(bool, notify=changed)
+    def testChannel(self):
+        """«Отримувати тестові версії»: this station also takes builds not yet promoted to stable."""
+        return str(self._setting('update/channel', '') or '') == TEST
+
+    @Slot(bool)
+    def setTestChannel(self, on):
+        if bool(on) == self.testChannel:
+            return
+        self._store('update/channel', TEST if on else STABLE)
+        self.changed.emit()
+        self.check()
+
+    @Property(str, notify=changed)
+    def skippedVersion(self):
+        """The version this PC rolled back from and is not offered again (until a newer one appears)."""
+        return self.skipped
 
     @Property(bool, notify=changed)
     def updateRequired(self):
@@ -400,7 +529,16 @@ class Updater(QObject):
             self.status = 'Перевірку оновлень вимкнено в цьому режимі'
             self.changed.emit()
             return
-        self._start('check', {'url': self.url, 'urls': list(SOURCES)}, 'Перевірка підписаного маніфесту')
+        self._start(
+            'check',
+            {
+                'channel': TEST if self.testChannel else STABLE,
+                'stableSeen': str(self._setting('update/stableSeen', '') or '') == '1',
+                'failed': failed_version(self.root),
+                'withdrawn': list(self.withdrawn),
+            },
+            'Перевірка підписаного маніфесту',
+        )
 
     def shutdown(self, timeout_ms=3000):
         """Stop a running check/download before the application exits.
@@ -432,8 +570,8 @@ class Updater(QObject):
     def download(self):
         # Only a version above the installed one: never the same or an older one again (a retry
         # after an error used to reinstall whatever the last check had seen).
-        if self.m and is_newer(self.m.get('version')):
-            self._start('download', {'m': self.m}, 'Завантаження пакета')
+        if self.m and is_newer(self.m.get('version')) and self.m.get('version') not in self.withdrawn:
+            self._start('download', {'m': self.m, 'withdrawn': list(self.withdrawn)}, 'Завантаження пакета')
 
     @Slot()
     def install(self):
@@ -459,6 +597,8 @@ class Updater(QObject):
             ready = load_ready(self.m)
             if not is_newer(ready['version']):
                 raise RuntimeError('Версія оновлення не новіша за встановлену')
+            if ready['version'] in self.withdrawn:
+                raise RuntimeError('Версію оновлення відкликано')
             r = stage_ready_package(self.root, ready)
             args = helper_args(self.root / 'FPV-Uhyliant-Update.exe', self.root, r, os.getpid())
             subprocess.Popen(args, cwd=self.root, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
@@ -508,9 +648,17 @@ class Updater(QObject):
             self.state = 'error'
             self.status = str(d)
         elif a == 'check':
+            if 'offer' in d:  # channel_offer: what the channel holds for this station
+                self.withdrawn = list(d.get('withdrawn') or [])
+                self.skipped = d.get('skipped') or ''
+                self._store('update/withdrawn', json.dumps(self.withdrawn))
+                if d.get('stableSeen'):
+                    self._store('update/stableSeen', '1')
+                d = d['offer'] or {}
             newer = is_newer(d.get('version'))
             self.m = d if newer else {}
             self.available = d['version'] if newer else ''
+            self.skipped = self.skipped if not newer else ''
             self.notes = d.get('releaseNotes', []) if newer else []
             minimum = d.get('minVersion') or ''
             try:

@@ -418,6 +418,23 @@ later. `publish-manifests.yml` copies the signed manifests to Pages whenever the
 The station also reads the same manifest straight from the repository and takes the newest
 correctly signed one, so a stale page can no longer hide a release.
 
+### Stable and test channels, withdrawn versions, rollback memory (project audit 2.1.37, 2026-12-19)
+
+- **Two channels.** `stable/release.json` = builds the owner tested and promoted; every station follows it.
+  `test/release.json` = every new build; only a station with «Оновлення» → «Отримувати тестові версії» on (the
+  owner's own). Until the first stable build exists a station keeps following test (as all did before) and moves to
+  stable by itself once one appears (`updater_engine.channel_offer`, setting `update/stableSeen`). A manifest counts
+  only at the address of the channel it was signed for.
+- **Promote / withdraw:** workflow «FPV Uhyliant Stable Channel and Withdrawal» (`release-channel.yml`,
+  `tools/release_channels.py`). `promote-to-stable` re-signs the released build's manifest for stable (the same
+  package). `withdraw` adds the version to the signed `withdrawn` list of every channel and puts a channel that
+  offered it back to its newest good build. The key and the manifest format are unchanged (`withdrawn` is one more
+  signed field; stations up to 2.1.37 ignore it and just see the older build).
+- **The station** never offers, downloads or installs a withdrawn version, remembers the list (`update/withdrawn`),
+  and does not offer again the version its launcher rolled back from (`failedVersion` in `launcher-state.json`) until
+  a newer one appears - unless the signed minimum says it may not fly without it. A station already running a
+  withdrawn version is not downgraded: it waits for the next build.
+
 ### How the operator sees an update (2.0.22, owner request)
 
 When a newer signed version exists, a bright green "Оновити до X" button appears next to the version
