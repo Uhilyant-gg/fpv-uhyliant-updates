@@ -34,7 +34,9 @@ Project Doctor запускає компіляцію, усі тести заст
 
 - `test/release.json` - signed test channel manifest after publishing.
 - `test/packages/` - update ZIP packages.
-- `stable/` - stable channel, intentionally empty until a production release exists.
+- `stable/` - stable channel: a tested build is promoted to it by the workflow `release-channel.yml`
+  (`tools/release_channels.py`; the same workflow withdraws a bad version). The signed manifests live in the public
+  releases repository.
 - `development/` - development channel placeholder.
 - `tools/` - release build, signing, local serving and verification utilities.
 
