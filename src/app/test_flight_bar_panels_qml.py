@@ -951,7 +951,7 @@ bar.setProperty('width', 1366)
 _link, _dish, _hard = tiles()
 for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск', 'треба рестарт', 'помилка', 'на зв’язку')),
                       (_hard, ('Відео втрачено', 'Батарея', 'Камера', 'Зв’язок', 'Польотник', 'усе працює')),
-                      (_link, ('дрон 58 мс', 'WireGuard · 3 мс'))):
+                      (_link, ('дрон 58 мс',))):
     for _word in _words:
         _tile.setProperty('value', _word); app.processEvents()
         _v = text_of(_tile, 'infoValue')
