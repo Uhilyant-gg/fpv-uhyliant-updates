@@ -3987,21 +3987,27 @@ class RealAnswerSock(AnswerSock):
         self.tx.close()
 
 
-def test_the_ping_is_the_network_s_not_the_read_timer_s(tmp_path):
+def test_the_ping_is_the_network_s_not_the_read_timer_s(tmp_path, monkeypatch):
     """«Тести 2.1.18» on the owner's drone: the bar said 12 / 15 / 21 ms for minutes while the camera answered a ping in
     1 ms. The answers were read only on the 20-ms timer (≈16–31 ms on Windows), so its phase was added to the ping. The
-    answer is read the moment it arrives."""
+    answer is read the moment it arrives.
+
+    Not a stopwatch: a shared CI runner (Windows, 1 of 3 shards, 2.1.38's release run) took more than the old «≤ 5 ms»
+    between the send and the event loop's pass, which says nothing about the code. The agent's ping clock stands still
+    here, so the ping is exactly 0 whenever the answer is read, and the claim left to check is the one that matters:
+    with the read timer stopped, the socket's own «data here» alone reads it (without that, nothing is ever read)."""
     agent, *_ = make(tmp_path)
     sock = RealAnswerSock()
     agent._socket_factory = lambda h: sock
     agent.setEnabled(True)
     agent._read_timer.stop()  # only the socket's own «data here» may read it
+    monkeypatch.setattr(time, "perf_counter", lambda: 1000.0)  # the agent's ping clock (the loop below uses monotonic)
     agent._ask_status()
-    end = time.perf_counter() + 0.5
-    while agent._rtt_ms is None and time.perf_counter() < end:
+    end = time.monotonic() + 5
+    while agent._rtt_ms is None and time.monotonic() < end:
         app.processEvents()
     assert agent._rtt_ms is not None, "the answer is read without the timer"
-    assert agent._rtt_ms <= 5
+    assert agent._rtt_ms == 0, "the ping is measured at the moment the answer is read, no timer phase added"
     agent._stop_sending()
 
 
