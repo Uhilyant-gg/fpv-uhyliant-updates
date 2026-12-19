@@ -109,6 +109,28 @@ class FormulaTests(unittest.TestCase):
         est, now = flight(40, batteryVoltage=lambda t: 6 * (3.95 - 0.003 * t))
         self.assertTrue(est.estimate(now, 0, 3.5)["available"])
 
+    def test_a_sagging_pack_is_never_taken_for_a_smaller_full_one(self):
+        # Audit 2.1.37: the count was guessed on every sample (volts / 3.9, rounded): a 6S pack under 21.45 V became
+        # «5S at 4.28 V» = 100 %, and the time left jumped up exactly when the battery was low.
+        est, now = flight(60, batteryVoltage=lambda t: 6 * (3.80 - 0.005 * t))  # 22.8 V down to 21.0 V (3.50 V a cell)
+        charge = [s[3] for s in est._samples]
+        self.assertEqual(est._cells_guess, 6)
+        self.assertLess(charge[-1], 10, "3.50 V a cell is nearly empty")
+        self.assertEqual(charge, sorted(charge, reverse=True), "the charge only falls with the voltage")
+
+    def test_the_guessed_cell_count_starts_over_for_another_battery(self):
+        est, now = flight(10, batteryVoltage=6 * 3.9)
+        self.assertEqual(est._cells_guess, 6)
+        tel = {"connected": True, "armed": True, "freshness": {}, "batteryVoltage": 4 * 4.1}
+        est.feed(tel, now + 1)  # a 4S pack without a pause: 2.73 V a «6S» cell is no flying battery
+        self.assertEqual(est._cells_guess, 4)
+        est, now = flight(10, batteryVoltage=6 * 3.9)
+        est.feed({**tel, "batteryVoltage": 5 * 4.1}, now + 30)  # the drone was off for a while: guessed afresh
+        self.assertEqual(est._cells_guess, 5)
+        est, now = flight(10, batteryVoltage=6 * 3.9)
+        est.feed({**tel, "armed": False, "batteryVoltage": 5 * 4.1}, now + 1)  # disarmed on the ground
+        self.assertEqual(est._cells_guess, 5)
+
     def test_not_flying_or_too_early_or_no_data(self):
         est, now = flight(20, current=0.3, batteryRemaining=90, consumedMah=50)
         self.assertIn("не летить", est.estimate(now, 20, 3.5)["hint"])
