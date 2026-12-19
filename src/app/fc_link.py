@@ -28,6 +28,7 @@ commands built from a checked port name and a speed from a fixed list are sent.
 
 from __future__ import annotations
 
+import logging
 import re
 import socket
 import threading
@@ -35,12 +36,16 @@ import time
 
 import gui_offload
 from pathlib import Path
+from rate_log import RateLog
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
+
+# Code audit 2.1.37 (topic «Керування»): a failure in the data path is logged (first at once, then one line per 10 s).
+fc_log = RateLog(logging.getLogger(__name__))
 
 
 BAUDS = (115200, 57600, 230400, 460800, 921600, 420000, 38400, 19200, 9600)
@@ -991,7 +996,8 @@ class FcLinkRuntime(QObject):
                 elif scan["status"] != "scanning":
                     scan["at"] = time.time()
                     result = {"found": scan_link(scan), "streams": scan["unknown"], "scan": scan}
-            except Exception:
+            except Exception as error:
+                fc_log.warn("fc-scan", "flight controller scan read failed", error)
                 result = None
             self._scan_read.emit(device, result)
 
@@ -1063,7 +1069,8 @@ class FcLinkRuntime(QObject):
                             _code, text = session.run(LIST_COMMAND)
                             ports = parse_ports(text)
                             result = self._detect(session, device, ports)
-                except Exception:
+                except Exception as error:
+                    fc_log.warn("fc-detect", "flight controller search failed", error)
                     result = None
                 self._detected.emit(device, result)
 
@@ -1131,7 +1138,8 @@ class FcLinkRuntime(QObject):
                     _code, text = session.run(LIST_COMMAND)
                     ports = parse_ports(text)
                     result = self._detect(session, device, ports)
-            except Exception:
+            except Exception as error:
+                fc_log.warn("fc-detect", "flight controller search failed", error)
                 result = None
             self._detected.emit(device, result)
 
@@ -1386,8 +1394,8 @@ class FcLinkRuntime(QObject):
         if protocol == "MAVLink":
             try:
                 self._udp.sendto(data, ("127.0.0.1", MAVLINK_LOCAL_PORT))
-            except OSError:
-                pass
+            except OSError as error:
+                fc_log.warn("mavlink-forward", "MAVLink bytes not handed to the local port", error)
         elif protocol == "MSP" and self._msp is not None:
             self._msp.feed(data)
         elif protocol == "CRSF" and self._crsf is not None:
@@ -1411,8 +1419,8 @@ class FcLinkRuntime(QObject):
         if protocol == "MAVLink":
             try:
                 self._udp.sendto(data, ("127.0.0.1", MAVLINK_LOCAL_PORT))
-            except OSError:
-                pass
+            except OSError as error:
+                fc_log.warn("mavlink-forward", "MAVLink bytes not handed to the local port", error)
         elif protocol == "MSP" and self._msp is not None:
             self._msp.feed(data)
         elif protocol == "CRSF" and self._crsf is not None:

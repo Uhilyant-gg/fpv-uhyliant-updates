@@ -57,6 +57,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import queue
 import re
@@ -77,6 +78,7 @@ import camera_temp
 import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
+from rate_log import RateLog
 from json_store import read_json
 
 UDP_PORT = 5770
@@ -1196,6 +1198,12 @@ def control_loss(counts) -> float | None:
     return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
 
 
+# Code audit 2.1.37 (topic «Керування»): a failure of the control loop or of a control frame's send used to vanish; now
+# the first one of each kind is logged at once and then at most one line per 10 s (the loop runs 50 times a second).
+_log = logging.getLogger(__name__)
+control_log = RateLog(_log)
+
+
 class ControlLoop:
     """Sends the control frames every SEND_MS (and each one's copy COPY_MS later) from its own «control» thread.
 
@@ -1248,8 +1256,8 @@ class ControlLoop:
                     break
                 copy()
                 del copy
-            except Exception:  # noqa: BLE001 - one bad tick must not end the drone's controls
-                pass
+            except Exception as error:  # noqa: BLE001 - one bad tick must not end the drone's controls
+                control_log.warn("control-tick", "control loop: a tick failed (the loop goes on)", error)
             due += self._every_s
             now = time.perf_counter()
             if due < now - self._every_s:
@@ -2786,8 +2794,8 @@ class CameraAgent(QObject):
             sock.sendto(frame, (host, UDP_PORT))
             with self._ctl_lock:
                 self._sent_count += 1
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            control_log.warn("control-send", "control frame not sent", error)
         self._copy = (sock, host, frame)
 
     def _frames_allowed(self) -> bool:
@@ -2810,8 +2818,8 @@ class CameraAgent(QObject):
             return  # the session or the address changed meanwhile
         try:
             sock.sendto(frame, (host, UDP_PORT))
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            control_log.warn("control-copy", "control frame's copy not sent", error)
 
     def _retarget(self):
         """The camera's address may change in flight (another route): the same key and count go there."""
