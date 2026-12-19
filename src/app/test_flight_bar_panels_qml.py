@@ -402,7 +402,7 @@ assert (hw.property('level'), ln.property('level'), hw.property('value')) == _ow
 _chip = child(bar, 'flightBarArmChip')
 assert _chip.property('visible') and _chip.property('level') == 'attention', 'the station holds nothing here (no agent): amber'
 assert any('Starlink: оновлення 25%' in str(o.property('text') or '') for o in _chip.findChildren(QObject)), 'the reason is in the chip hint'
-props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка оновлення', 'progress': 0}
+props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'збій оновлення', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
 assert (hw.property('level'), ln.property('level')) == _own[:2]
@@ -414,7 +414,7 @@ props['starlinkDish'].changed.emit(); props['armBlock'].changed.emit(); app.proc
 # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
 props['armBlock']._v['reason'] = 'відео втрачено'
 props['armBlock'].changed.emit(); app.processEvents()
-assert hw.property('level') == 'problem' and hw.property('value') == 'ARM заборонено: відео втрачено', hw.property('value')
+assert hw.property('level') == 'problem' and hw.property('value') == 'Відео втрачено', hw.property('value')
 props['armBlock']._v['reason'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('level') == before[0]
@@ -495,7 +495,7 @@ assert child(cp, 'connectionPreflightCard').property('firstLine') == 'Зв’я�
 assert ln.property('value') == 'відео зникало 6 с', 'the bar: only the facts; «перевіряю ще раз» in the panel'
 props['armBlock']._v['reason'] = 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
 props['armBlock'].changed.emit(); app.processEvents()
-assert hw.property('value') == 'ARM заборонено: зв’язок', 'the bar: the block in one word, the reason in the panel'
+assert hw.property('value') == 'Зв’язок', 'the bar: the block in one word, the reason in the panel'
 props['preflightCheck']._v['problems'] = []
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert not child(cp, 'connectionPreflightCard').property('visible')
@@ -944,6 +944,19 @@ def sizes():
     return {(t.property('width'), t.property('height')) for t in tiles() if t.property('visible')}
 def text_of(tile, name):
     return next(o for o in tile.findChildren(QObject) if o.objectName() == name)
+# The words the bar itself puts into the three tiles are never cut at the laptop's 1366 px (audit 2026-12-19: «Starlink:
+# оновлення …», «ARM заборонено: sta…» were): the tile's value fits, whatever the cause (the link tile's own «дрон · сервер»
+# line is cut by design, its whole text is in the hint).
+bar.setProperty('width', 1366)
+_link, _dish, _hard = tiles()
+for _tile, _words in ((_dish, ('оновлення 25%', 'перезавантаження', 'потрібен рестарт', 'збій оновлення', 'на зв’язку · 100%')),
+                      (_hard, ('Відео втрачено', 'Батарея', 'Камера', 'Зв’язок', 'Польотник', 'усе працює')),
+                      (_link, ('дрон 58 мс', 'WireGuard · 3 мс'))):
+    for _word in _words:
+        _tile.setProperty('value', _word); app.processEvents()
+        _v = text_of(_tile, 'infoValue')
+        if _v.property('implicitWidth') > 20:  # real fonts only
+            assert not _v.property('truncated'), (_tile.objectName(), _word)
 for width in (1600, 1000):
     bar.setProperty('width', width)
     link, dish, hard = tiles()
