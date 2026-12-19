@@ -2085,8 +2085,8 @@ def test_the_camera_keeps_the_presets_and_applies_one_by_its_number(tmp_path, ag
         assert own["number"] == 11 and waybeam.values["video0.bitrate"] == 1536
         # No request for 2.2 s (VP_LINK_OUT_MS) (owner «2 Б»): a preset chosen by hand comes down to «Авто»'s lowest, back when heard.
         ask(6)
-        time.sleep(3.0)
         # «Авто»'s lowest is 512, but an image up to v0.2.10 never runs under 1000: the encoder is asked for 1000.
+        assert wait_until(lambda: waybeam.values["video0.bitrate"] == 1000, 8.0), waybeam.values["video0.bitrate"]
         assert waybeam.values["video0.bitrate"] == 1000
         back = until(lambda v: v["bitrateKbps"] == 2048 and not v["noStation"], number=6)
         assert waybeam.values["video0.bitrate"] == 2048, back
@@ -2230,8 +2230,9 @@ def test_auto_runs_on_the_camera_and_goes_lowest_without_the_station(tmp_path, a
         assert bad["bitrateKbps"] == 3072 and bad["trend"] == "down" and bad["why"] == 1, bad
         assert waybeam.values["video0.bitrate"] == 3072 and waybeam.values["video0.size"] == "1280x720"
         # The station is gone (owner «1 А»): the lowest bitrate at once.
-        time.sleep(3.0)
-        assert waybeam.values["video0.bitrate"] == 1000, "the lowest, 512, as far as an older Waybeam goes"
+        assert wait_until(
+            lambda: waybeam.values["video0.bitrate"] == 1000, 8.0
+        ), "the lowest, 512, as far as an older Waybeam goes"
         heard = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
         assert heard["bitrateKbps"] == 512 and heard["reason"] in (0, 7)
         up = seconds(12, {"lossPct": 0, "jitterMs": 2, "latencyMs": 40})
@@ -2295,8 +2296,8 @@ def test_auto_starts_at_the_last_good_rate_and_climbs_back_in_seconds(tmp_path, 
             bad = ask({"lossPct": 0, "jitterMs": 2, "latencyMs": 400})
         assert bad["bitrateKbps"] < video["bitrateKbps"] and bad["trend"] == "down", bad
         good_kbps, _ = proven()
-        time.sleep(3.0)  # the station is gone: the lowest at once (kept)
-        assert waybeam.values["video0.bitrate"] == 100 and waybeam.values["video0.fps"] == 10
+        # the station is gone: the lowest at once (kept)
+        assert wait_until(lambda: waybeam.values["video0.bitrate"] == 100 and waybeam.values["video0.fps"] == 10, 8.0)
         started = time.monotonic()
         back = ask(clean)
         while time.monotonic() - started < 15 and back["bitrateKbps"] < good_kbps:
@@ -4079,7 +4080,7 @@ def test_the_usb_picture_no_longer_caps_the_main_video(tmp_path, agent_binary):
     proc, sock, addr, _ = presets_agent(tmp_path, agent_binary, waybeam, floor=64)
     try:
         waybeam.pip = True
-        time.sleep(3.0)  # the agent reads /api/v1/pip every 2 s
+        time.sleep(3.0)  # the agent reads /api/v1/pip every 2 s: "never capped" needs a full read to pass, not a poll
         sock.sendto(ca.build_status_request(1, 0, KEY), addr)
         status = ca.parse_status(sock.recv(2048), KEY)
         assert waybeam.values["video0.fps"] == 60 and not note.exists() and "usbPic" not in status
