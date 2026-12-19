@@ -141,3 +141,19 @@ def test_classify_that_cannot_tell_runs_the_full_matrix(bad, tmp_path, monkeypat
     monkeypatch.setattr(release_gate, "changed", broken)
     assert release_gate.main(["classify", "--base", "a", "--head", "b"]) == 0
     assert "light=false" in out.read_text()
+
+
+@pytest.mark.parametrize(
+    "status,ok", [("identical", True), ("behind", True), ("ahead", False), ("diverged", False), ("", False)]
+)
+def test_only_a_commit_of_main_may_be_released(status, ok):
+    assert rp.on_main(status) is ok
+    assert release_gate.on_main("abc", status=lambda sha: status) is ok
+
+
+def test_a_compare_that_cannot_be_read_refuses_the_release():
+    def broken(sha):
+        raise subprocess.CalledProcessError(1, "gh")
+
+    assert release_gate.on_main("abc", status=broken) is False
+    assert release_gate.on_main("abc", status=lambda sha: (_ for _ in ()).throw(OSError("no gh"))) is False

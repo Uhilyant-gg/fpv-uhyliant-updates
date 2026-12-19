@@ -83,3 +83,24 @@ def test_a_flaky_test_is_rerun_once_and_reported(tmp_path):
     assert code == 1, "the unmarked failure still fails"
     assert passed == ["test_f.py::test_flaky"]
     assert log.read_text().split() == ["test_f.py::test_flaky"]
+
+
+def test_no_skip_turns_a_skip_into_a_failure_but_not_an_xfail(tmp_path):
+    (tmp_path / "test_s.py").write_text(
+        "import pytest\n"
+        "def test_ok():\n    pass\n"
+        "@pytest.mark.skipif(True, reason='no root here')\n"
+        "def test_skipped():\n    pass\n"
+        "@pytest.mark.xfail(reason='known')\n"
+        "def test_xfail():\n    raise AssertionError\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no_skip", str(tmp_path)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent / "ci")},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 1, done.stdout
+    assert "1 error" in done.stdout and "1 passed" in done.stdout and "1 xfailed" in done.stdout, done.stdout
+    assert "no root here" in done.stdout

@@ -56,6 +56,12 @@ LIGHT_JOB = 'release-light'
 GATE_EVENTS = frozenset({'push', 'workflow_dispatch', 'schedule'})  # main's own runs; a PR's run checks another commit
 
 
+def on_main(compare_status):
+    """The release commit must be main's own: GitHub's compare ``main...SHA`` says «identical» (SHA is main's head) or
+    «behind» (SHA is an ancestor of main). «ahead» / «diverged» = a branch commit; anything else = unknown = refused."""
+    return compare_status in ('identical', 'behind')
+
+
 def release_only(paths):
     """True when the diff touches nothing but the release files (an empty diff is not a release)."""
     paths = [p.strip().replace('\\', '/') for p in paths if p and p.strip()]
