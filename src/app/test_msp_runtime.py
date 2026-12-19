@@ -222,3 +222,30 @@ def test_a_streaming_osd_does_not_flood_the_screen():
         app.processEvents()
     # once for the new values; the 4-a-second freshness check tells only when something goes stale
     assert len(told) == 1 and runtime.telemetry['roll'] == 1.0
+
+
+class MspScreenThreadTests(unittest.TestCase):
+    def test_emit_does_not_wait_for_the_lock_held_by_the_serial_thread(self):
+        """Bench run 2.1.38: _emit_changed stood 1.3 s on the screen's thread waiting for the decoder's lock."""
+        import threading
+        import time
+
+        runtime = MspRuntime()
+        taken, release = threading.Event(), threading.Event()
+
+        def hold():
+            with runtime._lock:
+                taken.set()
+                release.wait(5)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        self.assertTrue(taken.wait(2))
+        try:
+            started = time.monotonic()
+            runtime._emit_changed()
+            runtime._refresh_freshness()
+            self.assertLess(time.monotonic() - started, 0.5)
+        finally:
+            release.set()
+            holder.join()

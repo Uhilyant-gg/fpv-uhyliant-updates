@@ -642,24 +642,22 @@ class GroupRuntime(QObject):
         release = self._flying if self._flying and self._flying != active else ''
         self._flying = active
         changes = self._sync.changes()
-        # The station's public flash key and its new marks (flash_mark): the group trusts cameras its stations flashed.
-        marks = getattr(self, 'flash_marks', None)
-        flash_out = marks.outgoing() if marks is not None else None
-        # The group's settings are the owner's: a member's station only receives them.
-        outgoing = [
-            (scope, fs.outgoing() if scope != 'group' or self._account.mode == 'owner' else None)
-            for scope, fs in self._files
-        ]
+        # Disk and key store reads (flash key, settings files, SSH key) happen in the sync thread, not here:
+        # on the screen's thread they froze the start for 2.7 s (bench run 2.1.38).
         if self._account.mode == 'owner':
             self._sync_busy = True
-            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, flash_out, outgoing, release, active)))
+            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, release, active)))
             return
         self._sync_busy = True
         hub = self.wireguard_hub
         name = self._account.stationName
-        own_key = self._own_ssh_key()
 
         def work():
+            try:
+                flash_out, outgoing = self._gather_outgoing()
+                own_key = self._own_ssh_key()
+            except (OSError, ValueError, KeyError):
+                flash_out, outgoing, own_key = None, [], ''
             result = {
                 'sent': [],
                 'cameras': None,
@@ -717,6 +715,19 @@ class GroupRuntime(QObject):
 
         self._sync_run(work)
 
+    def _gather_outgoing(self):
+        """What this station sends at a sync: its flash key and new marks, and the settings files that changed.
+        Reads the disk and the key store: only in the sync thread."""
+        # The station's public flash key and its new marks (flash_mark): the group trusts cameras its stations flashed.
+        marks = getattr(self, 'flash_marks', None)
+        flash_out = marks.outgoing() if marks is not None else None
+        # The group's settings are the owner's: a member's station only receives them.
+        outgoing = [
+            (scope, fs.outgoing() if scope != 'group' or self._account.mode == 'owner' else None)
+            for scope, fs in self._files
+        ]
+        return flash_out, outgoing
+
     def _sync_run(self, fn):
         """Every 5 s: in ONE long-lived thread (gui_offload.Worker), never on the screen's thread. The group PC's own
         sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
@@ -726,9 +737,10 @@ class GroupRuntime(QObject):
         else:
             fn()
 
-    def _owner_sync(self, changes, flash_out, outgoing, release, active):
+    def _owner_sync(self, changes, release, active):
         """The group PC talks to its own group server's state directly (no HTTP); in the sync thread."""
         try:
+            flash_out, outgoing = self._gather_outgoing()
             return self._owner_sync_steps(changes, flash_out, outgoing, release, active)
         except (OSError, ValueError, KeyError):
             return {

@@ -305,6 +305,11 @@ class DvrRuntime(QObject):
     def options(self):
         return recording_options(lambda key: self._settings.value(key, ''))
 
+    @Property(bool, constant=True)
+    def mkvWithSoundIsMp4(self):
+        """True where «MKV» with sound is recorded as MP4 (Windows, container_options): the settings say so."""
+        return bool(MATROSKA_WITH_SOUND_BROKEN)
+
     @Slot(str, str, result=bool)
     def setOption(self, key, value):
         if key not in OPTIONS or value not in OPTIONS[key] or self._recording:
