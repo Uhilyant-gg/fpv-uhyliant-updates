@@ -53,30 +53,30 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-18): RELEASED 2.1.37 (run 50249195539; Uhiles v2.1.37 = fw a396864 (fw#75 camera rests while
-  paused, fw#76 agent); agent e3b83e76, md5 74aecf4d; PRs #767–#775). 2.1.37 = camera rests on the home screen + main video
-  waits ≤15 ms for camera 2 + sound start without stall (#770); in-flight camera restart D–G: camera 2 back in seconds, own ⚙
-  reboot not an alarm, true camera-2 outage in the summary, «Авто» ignores the boot (#773); hardware rows name every yellow/red
-  cause + «Температура» (#772), no scroll jump (#774); mini-map black strip (#771); landing card hysteresis, «Авто» limits
-  check (#768); network icons only show state, zoom window like other windows (#769); main-thread GC, e2e segfault (#767).
-  «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb (carries all unchecked of 2.1.36). Remote over mobile
-  internet does not connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
-  Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred.
-  Audit 2.1.37 network batch (NOT released): secret uh-meet hub id, cameras listen only to hub + stations; hub key
-  rotation = owner's choice — `docs/notes/starlink-network.md` (top).
-  On main, not released (audit 2.1.37): a camera on a NEWER Uhiles says «Оновіть станцію» (never a wipe); the network
-  flash asks the camera its chip and refuses an unknown one — `camera-firmware.md`. Owner decided (2026-12-19): the exact
-  firmware pin stays, no compatibility range.
-  NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the 2.1.37 «c» rows.
+- CURRENT STATE (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; Uhiles v2.1.38 = fw a396864, same as v2.1.37,
+  agent md5 74aecf4d; PRs #777–#792). 2.1.38 = project audit 2.1.37: video pause ends after FREEZE_MAX_S, video/camera 2
+  survive «connection reset» on Windows (#777, #778); «Летіти» cell count never drops in flight (#779); MKV record default
+  (#781) but on Windows a recording WITH sound is MP4 (#791, #792: Qt h264_mf gives MKV non-monotonic dts — a MP4 does not
+  survive a power cut; real fix = other encoder or sound recorded apart); newer camera firmware → «Оновіть станцію», chip
+  read before network flash (#782); stable/test update channels, withdrawn versions, rollback memory (#783); secret uh-meet
+  hub id, camera listens only to 10.47.0.0/24 (#784); audit A–Г: FEC reset on a new stream, record sound by arrival time,
+  record folder check off the GUI thread (#789), control-loop errors logged (#787), same image not reflashed + image
+  downloaded early + adapter checks the chip (#788), update download stops in flight + old packages cleaned (#786).
+  «Тести 2.1.38» https://claude.ai/artifact/4AdRAFGpgyihsrzXK5LzbC (carries the whole «Тести 2.1.37» list). NOT verified on
+  Windows by hand, a real camera, the drone or a live network — CI only.
+  Owner decisions 2026-12-19: control stops on the home screen on purpose; «Летіти» counts to 0 %; camera firmware version
+  must equal the station's (no range); SenderLock 0.3 s stays; MP4 with sound on Windows for now.
+  Audit leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter, ARMING_RUDDER),
+  Ж (tidy-up) not started; `refreshRecordings` still reads the folder on the GUI thread (video.md). Release-gate flake seen:
+  `test_camera_agent.py::test_the_ping_is_the_network_s_not_the_read_timer_s` (Windows, passed on rerun).
+  NEXT: owner updates station + camera, ticks «Отримувати тестові версії», connects each camera once («Підготовка» updates
+  its config); promote-to-stable (release-channel.yml) has never run.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
-- Update channels (2026-12-19, in main after 2.1.37, not released yet): stable/test channels, withdrawn versions, rollback
-  memory - `docs/notes/releases.md` («UPDATE CHANNELS»). Owner after the next release: tick «Отримувати тестові версії» on
-  his station, then run «promote-to-stable» for a tested build (workflow `release-channel.yml`, never run yet).
 - Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
 - DEFERRED by the owner («повернемося пізніше»): camera firmware ideas (faster boot, thermal protection, camera black box,
   lower latency, A/B, signed firmware, key wipe, IP failsafe on camera); Herelink as an IP bridge; Raspberry Pi as a device — `misc.md`, `camera-firmware.md`.
