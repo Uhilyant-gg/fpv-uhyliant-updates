@@ -458,3 +458,86 @@ def test_test_versions_are_a_switch_of_this_station(monkeypatch):
     up.setTestChannel(True)
     assert up.testChannel and started[-1][1]['channel'] == 'test', 'checked again at once'
     assert updater_engine.Updater(None, network=False, settings=settings).testChannel
+
+
+def test_a_flight_start_stops_a_running_download_and_it_resumes_after(monkeypatch):
+    """Project audit 2.1.37 (Г): the station never competes with the video; the package comes again after the flight."""
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    up = updater_engine.Updater(None, network=True)
+    up.m = {'version': f'{major}.{minor}.{patch + 1}'}
+    up.state = 'download'
+    asked = []
+
+    class Running:
+        a = 'download'
+
+        def isRunning(self):
+            return True
+
+        def requestInterruption(self):
+            asked.append(1)
+
+    worker = Running()
+    up.w = worker
+    up.setFlying(True)
+    assert asked == [1] and worker.paused_for_flight
+    up._done('download', worker, False, 'Не вдалося безпечно перевірити оновлення.')
+    assert up.updateState == 'available' and 'польоту' in up.updateStatus
+    started = []
+    monkeypatch.setattr(up, '_start', lambda *a: started.append(a[0]))
+    up.w = None
+    up.setFlying(False)
+    assert started == ['download']
+
+
+def test_a_flight_start_leaves_a_check_alone():
+    up = updater_engine.Updater(None, network=True)
+    asked = []
+
+    class Check:
+        a = 'check'
+
+        def isRunning(self):
+            return True
+
+        def requestInterruption(self):
+            asked.append(1)
+
+    up.w = Check()
+    up.setFlying(True)
+    assert asked == []
+    up.w = None
+
+
+def test_old_packages_are_pruned_but_the_ready_and_the_installed_one_stay(tmp_path):
+    import os
+
+    now = 10_000_000.0
+    day = 86400
+
+    def make(name, age):
+        p = tmp_path / name
+        p.write_bytes(b'x')
+        os.utime(p, (now - age, now - age))
+        return p
+
+    make('ready.json', 90 * day)
+    make('pkg-2.1.40.zip', 2 * 3600)  # the ready one
+    make('pkg-2.1.37.zip', 60 * day)  # the installed version: stays
+    make('pkg-2.1.36.zip', 3 * day)  # newest of the others: stays
+    make('pkg-2.1.35.zip', 4 * day)  # older: goes
+    make('pkg-2.1.30.zip', 80 * day)  # goes
+    make('pkg-2.1.41.zip.part', 5 * 3600)  # abandoned: goes
+    make('pkg-2.1.42.zip.part', 60)  # maybe downloading now: stays
+    removed = updater_engine.prune_updates(tmp_path, keep=[str(tmp_path / 'pkg-2.1.40.zip')], version='2.1.37', now=now)
+    assert sorted(removed) == ['pkg-2.1.30.zip', 'pkg-2.1.35.zip', 'pkg-2.1.41.zip.part']
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        'pkg-2.1.36.zip',
+        'pkg-2.1.37.zip',
+        'pkg-2.1.40.zip',
+        'pkg-2.1.42.zip.part',
+        'ready.json',
+    ]
+    assert updater_engine.prune_updates(tmp_path / 'missing', now=now) == []

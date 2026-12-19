@@ -315,6 +315,65 @@ def human_update_error(action, error):
     return 'Не вдалося завершити операцію оновлення. Перевірте мережу і спробуйте ще раз.'
 
 
+# Old downloaded packages (project audit 2.1.37, theme Г): every update leaves its package behind (hundreds of MB).
+# Kept: the package that is ready to install, the one of the installed version (a rollback may need it) and the newest
+# KEEP_OLD_PACKAGES others not older than KEEP_PACKAGE_DAYS; everything else, and an abandoned «.part», goes.
+KEEP_OLD_PACKAGES = 1
+KEEP_PACKAGE_DAYS = 30
+PRUNE_MIN_AGE_S = 3600  # a file touched in the last hour may be in use (a download, the helper): never removed
+
+
+def prune_updates(folder, keep=(), version=None, now=None):
+    """Delete old update packages in ``folder``; returns the removed file names. Never raises."""
+    removed = []
+    try:
+        base = Path(folder)
+        stamp = time.time() if now is None else now
+        version = VERSION if version is None else version
+        protected = {Path(k).name for k in keep}
+        old = []
+        for p in base.iterdir():
+            try:
+                if not p.is_file() or p.name == 'ready.json' or p.name in protected:
+                    continue
+                age = stamp - p.stat().st_mtime
+                if age < PRUNE_MIN_AGE_S:
+                    continue
+                if p.name.endswith('.part'):
+                    p.unlink()
+                    removed.append(p.name)
+                elif version and version in p.name:
+                    continue
+                else:
+                    old.append((p.stat().st_mtime, p))
+            except OSError:
+                continue
+        old.sort(key=lambda item: item[0], reverse=True)
+        for rank, (mtime, p) in enumerate(old):
+            if rank < KEEP_OLD_PACKAGES and stamp - mtime < KEEP_PACKAGE_DAYS * 86400:
+                continue
+            try:
+                p.unlink()
+                removed.append(p.name)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return removed
+
+
+def prune_all(root=None):
+    ready = ''
+    try:
+        ready = json.loads((UP / 'ready.json').read_text(encoding='utf-8')).get('package') or ''
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    keep = [ready] if ready else []
+    prune_updates(UP, keep)
+    if root is not None:
+        prune_updates(Path(root) / 'updates', keep)
+
+
 class W(QThread):
     done = Signal(bool, object)
     progress = Signal(int, str)
@@ -353,6 +412,8 @@ class W(QThread):
                         raise RuntimeError('Пакет більший, ніж має бути: завантаження зупинено')
                     n = 0
                     while True:
+                        if self.isInterruptionRequested():
+                            raise RuntimeError('Завантаження скасовано')
                         b = r.read(524288)
                         if not b:
                             break
@@ -560,6 +621,12 @@ class Updater(QObject):
     @Slot(bool)
     def setFlying(self, on):
         self._flying = bool(on)
+        w = self.w
+        if self._flying and w is not None and w.a == 'download' and w.isRunning():
+            # The flight starts while a package comes down: stop it (the station must not compete with the video
+            # for the network and the CPU); it starts again by itself after the flight (_done, _auto_download).
+            w.paused_for_flight = True
+            w.requestInterruption()
         self._auto_download()
 
     def _auto_download(self):
@@ -644,7 +711,12 @@ class Updater(QObject):
     def _done(self, a, w, ok, d):
         if w is not self.w:
             return
-        if not ok:
+        if not ok and a == 'download' and getattr(w, 'paused_for_flight', False):
+            self.state = 'available'
+            self.status = 'Завантаження оновлення відкладено до кінця польоту'
+            self.p = 0
+            self.progressChanged.emit()
+        elif not ok:
             self.state = 'error'
             self.status = str(d)
         elif a == 'check':
@@ -673,6 +745,7 @@ class Updater(QObject):
         else:
             self.state = 'ready'
             self.status = 'Пакет перевірено і готовий до встановлення'
+            prune_all(self.root)
         self.changed.emit()
 
     def _finished(self, w):
