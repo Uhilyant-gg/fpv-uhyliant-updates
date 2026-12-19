@@ -2,6 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AUDIT 2.1.37, topic «Керування» (2026-12-19, in main, not released): failures the control loop swallowed are logged now
+  (`rate_log.RateLog`: the first of each kind at once, then one line per 10 s with a count): a failed `ControlLoop` tick,
+  a control frame / its copy not sent (`camera_agent.control_log`), MAVLink bytes not forwarded, FC scan/search errors
+  (`fc_link.fc_log`). Behaviour unchanged. Tests: `test_rate_log.py`. NOT verified on hardware.
+
 - «ПУЛЬТ» REWORKED (owner 2026-12-10, items 2–8; item 1 failsafe test NOT approved; goes with 2.1.15; NOT verified on
   hardware): fc_switches.py reads the FC's own ARM / mode switches (MSP_MODE_RANGES 34 polled now and then — added to
   the agent's MSP_READS, uhagent.c too; ArduPilot FLTMODE_CH / RCn_OPTION from PARAM_VALUE as they go by) → telemetry
