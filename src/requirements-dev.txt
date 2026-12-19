@@ -1,5 +1,6 @@
 -r requirements.txt
-pytest>=8,<10
+pytest==9.2.0
+# CI tools are pinned exactly (audit 2.1.37 Д4): the same test runner on every run; the station's own packages: requirements.txt + the hashed lock.
 # only tests marked @pytest.mark.flaky(reruns=1) get their one rerun (tools/ci/ci_pytest.py reports each one)
-pytest-rerunfailures>=16,<17
+pytest-rerunfailures==16.7
 ruff==0.8.6
