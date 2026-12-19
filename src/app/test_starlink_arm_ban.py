@@ -67,7 +67,7 @@ def test_reboot_required_on_the_ground_blocks_arming():
     block, _ = blocked_by(gate.observe(True, reboot_required()))
     assert "перезавантаження" in block.reason.lower(), block.reason
     assert ab.ArmHold(block.current).apply(UP, False, ARM5)[4] == ab.ARM_LOW
-    control = next(i for i in block.checklist if i["key"] == "control")
+    control = next(i for i in block.checklist if i["key"] == "starlink")
     assert control["level"] == "bad" and "Starlink" in control["text"]
 
 

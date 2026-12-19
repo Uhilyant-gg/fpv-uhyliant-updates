@@ -18,6 +18,20 @@ def test_only_critical_problems_block():
     assert ab.critical([], {}) == ""
 
 
+def test_the_dish_ban_alone_is_zone_starlink_and_any_other_reason_wins():
+    dish = {"label": "Starlink", "text": "оновлення 25%", "group": "starlink", "level": "problem"}
+    battery = {"label": "Батарея", "text": "3,40 В на банку", "group": "hardware", "level": "problem"}
+    assert ab.critical_zone([dish]) == ("Starlink: оновлення 25%", "starlink")
+    assert ab.critical_zone([dish, battery]) == ("Батарея: 3,40 В на банку", "other"), "another reason is named first"
+    assert ab.critical_zone([dish], {}, True) == ("відео втрачено", "other")
+    assert ab.critical_zone([]) == ("", "")
+    block = ab.ArmBlock(problems=lambda: [dish])
+    block.setActive(True)
+    assert block.reason.startswith("Starlink") and block.zone == "starlink", "ARM stays forbidden"
+    link = [i for i in block.checklist if i["key"] == "control"][0]
+    assert link["level"] == "ok", "the link station↔camera is fine during an update"
+
+
 def test_the_reason_is_known_only_on_the_flight_screen():
     problems = [{"label": "Зв’язок", "text": "поганий", "level": "problem"}]
     block = ab.ArmBlock(problems=lambda: problems)

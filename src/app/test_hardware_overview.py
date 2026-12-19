@@ -10,7 +10,7 @@ from hardware_autofix import HardwareAutoFix
 from hardware_trends import Trend
 
 LINK_BAD = {"label": "Зв’язок", "text": "відео зникало 6 с", "group": "link", "level": "problem"}
-STARLINK = {"label": "Starlink", "text": "антена оновлюється", "group": "link", "level": "problem"}
+STARLINK = {"label": "Starlink", "text": "антена оновлюється", "group": "starlink", "level": "problem"}
 BATTERY = {"label": "Батарея", "text": "3,40 В/банку — замало для польоту", "group": "hardware", "level": "problem"}
 GPS = {"label": "GPS", "text": "немає фіксу", "group": "hardware", "level": "attention"}
 TELE = [
@@ -31,7 +31,15 @@ def test_checklist_bad_exactly_when_arm_is_blocked():
         reason = arm_block.critical(problems, block, lost)
         items = arm_block.checklist(problems, block, lost, tele, temp)
         keys = [i["key"] for i in items]
-        assert [k for k in keys if k != "armguard"] == ["video", "control", "fc", "battery", "gps", "temp"]
+        assert [k for k in keys if k not in ("armguard", "starlink")] == [
+            "video",
+            "control",
+            "fc",
+            "battery",
+            "gps",
+            "temp",
+        ]
+        assert ("starlink" in keys) == (STARLINK in problems), "the dish's ban is its own row, not «Зв’язок»"
         live = tele.get("connected") is True and tele.get("health") != "stale"
         assert ("armguard" in keys) == live, "no ARM switch known (A3): said once the controller answers, never red"
         bad = [i for i in items if i["level"] == "bad"]

@@ -18,6 +18,8 @@ Item {
 
     readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
     readonly property bool dishBlocked: dishKnown && starlinkDish.safety !== undefined && starlinkDish.safety.blocked === true
+    // updating / rebooting is a process (info), a dish asking for a restart is a warning, a failed update is an error.
+    readonly property string dishBanLevel: !dishBlocked ? "info" : (starlinkDish.safety.reason === "faulted" ? "bad" : (starlinkDish.safety.reason === "reboot-required" ? "warn" : "info"))
     readonly property bool linkWarning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
 
     readonly property var items: {
@@ -25,7 +27,7 @@ Item {
         if (root.dishBlocked)
             // «Starlink оновлюється: 42 % · арм заборонено» / «Starlink: потрібен перезапуск · арм заборонено» (#713); its row
             // opens the Starlink window at «Керування антеною».
-            out.push({ key: "starlinkBan", level: "bad", text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
+            out.push({ key: "starlinkBan", level: root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
                        detail: "", action: "Керування антеною ›" });
         else if (flightAlerts.active)
             out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
