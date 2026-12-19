@@ -49,29 +49,19 @@
 - `camera-firmware.md` — Uhiles firmware, agent, camera preparation/flash/add, one id, black box, own-firmware plan, UART/CH341A.
 - `testing.md` — test day, owner-run tests, virtual camera + CI e2e, flight recorder, not-yet-verified list.
 - `code-audit-2026-12-15.md` — station code audit 2.1.26 (flight safety, security, hangs, speed, CI, clean-up), owner page «Аудит коду 2.1.26».
+- `roadmap-archive-2026-12-19.md` — the old long DELIVERY_ROADMAP (P0.x stories, E0–E8, P2.6 third-party streams), verbatim.
 - `misc.md` — PC stays on in flight, code cleanup, ideas the owner does not want, screen stalls, old header rules.
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; Uhiles v2.1.38 = fw a396864, same as v2.1.37,
-  agent md5 74aecf4d; PRs #777–#792). 2.1.38 = project audit 2.1.37: video pause ends after FREEZE_MAX_S, video/camera 2
-  survive «connection reset» on Windows (#777, #778); «Летіти» cell count never drops in flight (#779); MKV record default
-  (#781) but on Windows a recording WITH sound is MP4 (#791, #792: Qt h264_mf gives MKV non-monotonic dts — a MP4 does not
-  survive a power cut; real fix = other encoder or sound recorded apart); newer camera firmware → «Оновіть станцію», chip
-  read before network flash (#782); stable/test update channels, withdrawn versions, rollback memory (#783); secret uh-meet
-  hub id, camera listens only to 10.47.0.0/24 (#784); audit A–Г: FEC reset on a new stream, record sound by arrival time,
-  record folder check off the GUI thread (#789), control-loop errors logged (#787), same image not reflashed + image
-  downloaded early + adapter checks the chip (#788), update download stops in flight + old packages cleaned (#786).
-  «Тести 2.1.38» https://claude.ai/artifact/4AdRAFGpgyihsrzXK5LzbC (carries the whole «Тести 2.1.37» list). NOT verified on
-  Windows by hand, a real camera, the drone or a live network — CI only.
-  Owner decisions 2026-12-19: control stops on the home screen on purpose; «Летіти» counts to 0 %; camera firmware version
-  must equal the station's (no range); SenderLock 0.3 s stays; MP4 with sound on Windows for now.
-  Audit leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter, ARMING_RUDDER),
-  Ж (tidy-up) not started; `refreshRecordings` still reads the folder on the GUI thread (video.md). Release-gate flake seen:
-  `test_camera_agent.py::test_the_ping_is_the_network_s_not_the_read_timer_s` (Windows, passed on rerun).
-  NEXT: owner updates station + camera, ticks «Отримувати тестові версії», connects each camera once («Підготовка» updates
-  its config); promote-to-stable (release-channel.yml) has never run.
-  Earlier releases: docs/notes/releases.md.
+- CURRENT STATE (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; Uhiles v2.1.38 = fw a396864). What it contains,
+  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.38» https://claude.ai/artifact/4AdRAFGpgyihsrzXK5LzbC
+  (carries the whole «Тести 2.1.37» list). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
+  Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter,
+  ARMING_RUDDER), Ж (tidy-up) — not started; `refreshRecordings` still reads the folder on the GUI thread (`video.md`).
+  Known flake: `test_camera_agent.py::test_the_ping_is_the_network_s_not_the_read_timer_s` (Windows, passes on rerun).
+  NEXT (order in `DELIVERY_ROADMAP.md`): camera E3822A back on the network -> Cloudflare TURN key -> test day ->
+  first promote-to-stable (release-channel.yml, never run) -> CI on other drone configurations -> themes Є/Ж.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
