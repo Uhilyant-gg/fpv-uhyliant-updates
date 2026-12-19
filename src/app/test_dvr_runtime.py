@@ -595,3 +595,10 @@ def test_without_sound_the_recording_gets_no_sound_and_a_change_counts_from_the_
         assert sent and all(pipeline is FakePipeline.instances[-1] for pipeline, _ in sent)
     finally:
         del FakePipeline.send_audio
+
+
+def test_the_settings_know_that_mkv_with_sound_is_recorded_as_mp4(make):
+    """The format label in the settings must be honest (bench run 2.1.38): true exactly where container_options turns it."""
+    import dvr_runtime
+
+    assert make().mkvWithSoundIsMp4 is dvr_runtime.MATROSKA_WITH_SOUND_BROKEN

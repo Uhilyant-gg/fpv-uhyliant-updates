@@ -14,6 +14,7 @@ Item {
  property color green: theme.ok
  property color red: theme.bad
  readonly property var opts: dvrRuntime.options
+ readonly property bool soundMakesMp4: dvrRuntime.mkvWithSoundIsMp4 === true && root.opts.sound === "1"
 
  // The verdict: what recording does now, and how much room the disk has.
  function verdictText() {
@@ -128,7 +129,9 @@ Item {
      onChosen: function(value) { dvrRuntime.setOption("format", value) }
      values: [
       {value: "mp4", text: "MP4", hint: "Відкривається будь-де."},
-      {value: "mkv", text: "MKV", hint: "Не зіпсується, якщо запис обірветься (наприклад, вимкнулось живлення)."}]
+      {value: "mkv", text: soundMakesMp4 ? "MKV (зі звуком буде MP4)" : "MKV",
+       hint: soundMakesMp4 ? "Зі звуком на Windows файл записується як MP4: це не MKV. Без звуку — справжній MKV, що не зіпсується при обриві."
+        : "Не зіпсується, якщо запис обірветься (наприклад, вимкнулось живлення)."}]
     }
     RowLayout {
      objectName: "recordingFolderRow"

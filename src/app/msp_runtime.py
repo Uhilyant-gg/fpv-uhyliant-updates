@@ -297,14 +297,25 @@ class MspRuntime(QObject):
         return fresh, kept, fresh and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
 
     def _emit_changed(self):
-        with self._lock:
+        # On the screen's thread: never wait for the lock while the serial thread decodes a frame under it
+        # (the screen stood 1.3 s here, bench run 2.1.38); try again a moment later instead.
+        if not self._lock.acquire(blocking=False):
+            self._emit_timer.start()
+            return
+        try:
             self._told_freshness = self._freshness_state()
+        finally:
+            self._lock.release()
         self.changed.emit()
 
     def _refresh_freshness(self):
-        with self._lock:
+        if not self._lock.acquire(blocking=False):
+            return  # the 250 ms check runs again
+        try:
             stale = self._last_frame is None or self._clock() - self._last_frame > self.STALE_SECONDS
             flipped = self._freshness_state() != getattr(self, '_told_freshness', None)
+        finally:
+            self._lock.release()
         if stale:
             self._expiry_timer.stop()
         if flipped:

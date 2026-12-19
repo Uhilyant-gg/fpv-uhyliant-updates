@@ -376,3 +376,42 @@ def test_a_member_station_publishes_its_ssh_key_and_takes_the_groups_list(tmp_pa
     group.syncNow()
     assert posted == [{'key': own}]
     assert group.station_keys() == [other, own]
+
+
+def test_sync_now_reads_no_disk_or_key_on_the_calling_thread(tmp_path, monkeypatch):
+    """Bench run 2.1.38: show_home -> syncNow stood 2.7 s on the screen's thread (settings files, flash key, SSH key).
+    Only the in-memory part may run there; the rest runs in the sync thread (the caller's thread here is the GUI)."""
+    import threading
+
+    import group_runtime
+
+    monkeypatch.setattr(group_runtime, 'http_json', lambda *a, **k: (200, {}))
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', 'Ноут', CODE.lower()) == ''
+    account.update_server(status='approved')
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=True)
+    gui = threading.get_ident()
+    where = {}
+
+    def spy(name):
+        def call(self=None):
+            where[name] = threading.get_ident()
+            return None
+
+        return call
+
+    group.flash_marks = type('Marks', (), {'outgoing': lambda self: spy('marks')()})()
+    group.ssh_key = type('Key', (), {'public_line': lambda self: spy('ssh')() or ''})()
+    group._files = [('me', type('FS', (), {'outgoing': lambda self: spy('files')()})())]
+    group._sync = type(
+        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c, me='': None, 'sent': lambda self, r: None}
+    )()
+    group._in_group = lambda: True
+    group.syncNow()
+    import time
+
+    deadline = time.monotonic() + 5
+    while len(where) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert set(where) == {'marks', 'ssh', 'files'}
+    assert all(t != gui for t in where.values()), 'nothing blocking on the calling (screen) thread'
