@@ -2,7 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- UPDATE CHANNELS (2026-12-19, project audit 2.1.37, after 2.1.37; NOT verified on Windows or against the real
+- 2.1.38 (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; first run 50433688097 stopped at the E13 gate because
+  main was red: Windows MKV-with-sound bug, fixed by #791 + test #792; one source-checks shard flaked on
+  test_camera_agent ping test, passed on rerun). Uhiles v2.1.38 = fw a396864 retagged (same as v2.1.37), agent md5 74aecf4d.
+  PRs #777–#792, content in CLAUDE.md state of that day. None verified on Windows by hand, camera or drone.
+  «Тести 2.1.38» https://claude.ai/artifact/4AdRAFGpgyihsrzXK5LzbC.
+- UPDATE CHANNELS (2026-12-19, project audit 2.1.37, after 2.1.37; shipped in 2.1.38; NOT verified on Windows or against the real
   releases repository): stable + test channels, «Отримувати тестові версії» in «Оновлення», signed `withdrawn` list,
   the rolled-back version is not offered again - details in docs/REMOTE_OPERATIONS_CONCEPT.md («Stable and test
   channels…»). Workflow «FPV Uhyliant Stable Channel and Withdrawal» (release-channel.yml: promote-to-stable / withdraw +
