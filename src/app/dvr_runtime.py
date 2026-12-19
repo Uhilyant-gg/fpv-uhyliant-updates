@@ -89,7 +89,8 @@ OPTIONS = {
     'sound': ('1', '0'),
 }
 DEFAULTS = {
-    'format': 'mp4',
+    # MKV by default (audit 2.1.37): an MP4 cut short by a power loss does not open at all, an MKV keeps what was written.
+    'format': 'mkv',
     'size': 'screen',
     'fps': 'source',
     'quality': 'high',

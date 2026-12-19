@@ -146,7 +146,7 @@ def test_record_frames_from_the_sink_and_save(make, tmp_path):
     assert runtime.start()
     assert runtime.recording and not runtime.canStart
     pipeline = FakePipeline.instances[0]
-    assert pipeline.path == tmp_path / "Videos" / "FPV Uhyliant" / "FPV_Квадрик_2026-11-27_12-00-00.mp4"
+    assert pipeline.path == tmp_path / "Videos" / "FPV Uhyliant" / "FPV_Квадрик_2026-11-27_12-00-00.mkv"
     assert pipeline.started
 
     runtime.clock.value = 100.5
@@ -307,8 +307,8 @@ def test_second_recording_gets_a_new_file(make):
         runtime.stop()
         FakePipeline.instances[-1].finish()
     first, second = (p.path.name for p in FakePipeline.instances)
-    assert first == "FPV_2026-11-27_12-00-00.mp4"
-    assert second == "FPV_2026-11-27_12-00-00_2.mp4"
+    assert first == "FPV_2026-11-27_12-00-00.mkv"
+    assert second == "FPV_2026-11-27_12-00-00_2.mkv"
 
 
 def test_open_folder_creates_and_opens_it(make, tmp_path):
@@ -416,7 +416,7 @@ def test_link_loss_leaves_a_gap_but_never_stops_the_recording(make):
 def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
     runtime = make()
     assert runtime.options == {
-        'format': 'mp4',
+        'format': 'mkv',
         'size': 'screen',
         'fps': 'source',
         'quality': 'high',
