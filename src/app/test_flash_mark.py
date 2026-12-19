@@ -189,6 +189,7 @@ class Camera:
         self.camera_id, self.flashing, self.macs = camera_id, flashing, list(macs)
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
+        self.soc = "ssc30kq"  # what the camera names as its chip (camera_reflash.CHIP_COMMAND)
         # sysupgrade: None = it flashes and the camera reboots (the session drops); a text = it refuses with it
         self.upgrade_log = upgrade_log
 
@@ -230,6 +231,8 @@ class Camera:
                     return 0, camera.env.get(camera_refind.VAR, "")
                 if command == firmware_pin.RELEASE_COMMAND:
                     return 0, camera.release
+                if command == camera_reflash.CHIP_COMMAND:
+                    return 0, camera.soc
                 if command.startswith("fw_printenv -n ethaddr"):
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
@@ -493,6 +496,29 @@ def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):
     assert reflash.stateFor("c1")["state"] == "failed" and not marks.pending_for("c1")
 
 
+def test_network_reflash_asks_the_camera_its_chip_and_never_assumes_one(tmp_path):
+    # Audit 2.1.37 (universality rule): no «SSC30KQ unless told otherwise» — a wrong chip's image can brick a board.
+    def flash(soc, known=""):
+        camera = Camera(release=OFFICIAL_RELEASE)
+        camera.soc = soc
+        reflash, marks = make_reflash(tmp_path, camera)
+        reflash._devices.items[0]["openipcIdentity"] = {"platform": known} if known else {}
+        reflash.start("c1")
+        wrote = bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
+        return reflash.stateFor("c1"), wrote, marks.pending_for("c1", [MAC])
+
+    state, wrote, pending = flash("")
+    assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["chip-unknown"] and state["adapter"]
+    assert not wrote and not pending, "nothing sent, nothing written, no flash noted"
+    state, wrote, pending = flash("ssc338q")
+    assert state["state"] == "failed" and "SSC338Q" in state["text"] and not wrote and not pending
+    state, wrote, _ = flash("ssc33x")
+    assert state["text"] == camera_reflash.TEXT["chip-unknown"] and not wrote, "only the family: proves nothing"
+    assert flash("ssc33x", known="ssc30kq")[0]["state"] == "done", "the family here, the chip learned by the search"
+    assert flash("SSC30KQ\n")[0]["state"] == "done"
+    assert flash("ssc338q", known="ssc30kq")[1] is False, "the camera's own word wins over an old record"
+
+
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
 def test_uart_install_erases_the_old_settings_partition():
     layout = nl.layout_for(16 * nl.MIB)
@@ -669,7 +695,9 @@ def test_a_camera_waiting_for_its_first_setup_gets_nothing(tmp_path, binary):
 
 
 # --- only the station's pinned firmware build (owner, 2026-12-06: «інші не приймаються») ------------------------
-OTHER_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=9.9.9-newer\n"  # newer than the pin
+NEWER_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=9.9.9-newer\n"  # newer than the pin
+# Ours by its mark, but a build the station cannot place (no number): not verified, flashed again as before.
+OTHER_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=custom-build\n"
 VIRTUAL_RELEASE = 'NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION="{}"\n'.format(
     firmware_pin.VIRTUAL_OWN["version"]
 )
@@ -688,6 +716,50 @@ def test_a_saved_camera_on_another_build_leaves_the_home_screen_and_is_never_fla
     assert prep.flashFor("c1")["reason"].startswith("Прошивка не перевірена")
     assert passwords.calls == [] and not installed(camera)
     assert not any("sysupgrade" in c for c in camera.ran), "never flashed by itself"
+
+
+def test_a_camera_on_a_newer_uhiles_says_update_the_station_and_is_never_offered_a_flash(tmp_path, binary):
+    # Audit 2.1.37: a newer Uhiles than this station pins is our firmware; the station is the old one.
+    marks = registry(tmp_path)
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1", release=NEWER_RELEASE)
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, passwords = prepare(binary, camera, marks, items=[item])
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    assert prep.states["c1"] == "station-old" and devices.prepared == {}
+    assert moved == [], "stays on the home screen: nothing to add or flash again"
+    assert prep.flashFor("c1") == {} and prep.updateFor("c1") == {}, "no wipe, no «Оновити»"
+    block = prep.blockFor("c1")
+    assert block["state"] == "station-old" and block["problem"] and "flash" not in block, "flight waits, no flash"
+    assert (
+        "Uhiles v9.9.9" in block["text"]
+        and "Оновіть станцію" in block["text"]
+        and block["text"] == prep.stateText("c1")
+    )
+    assert passwords.calls == [] and not installed(camera)
+    assert not any("sysupgrade" in c for c in camera.ran)
+    camera.release = PINNED_RELEASE  # the station was updated (here: the camera got the pinned build)
+    prep.again("c1")
+    prep.check()
+    assert "c1" in devices.prepared and "c1" not in prep.states
+
+
+def test_newer_for_names_only_a_newer_build_of_ours(monkeypatch):
+    monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="2.1.25"))
+    ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
+    assert firmware_pin.newer_for(ours.format("2.1.26")) == {
+        "family": "uhyliant",
+        "version": "2.1.26",
+        "label": "Uhiles v2.1.26",
+    }
+    assert firmware_pin.newer_for(ours.format("2.2.0-abc1234"))["label"] == "Uhiles v2.2.0"
+    assert firmware_pin.newer_for(ours.format("2.1.25")) is None, "the pinned one"
+    assert firmware_pin.newer_for(ours.format("2.1.24")) is None and firmware_pin.update_for(ours.format("2.1.24"))
+    assert firmware_pin.newer_for(ours.format("0.0.0-dev-abc1234")) is None, "an untagged build is older"
+    assert firmware_pin.newer_for(ours.format("custom")) is None, "no number: not placed, the foreign path"
+    assert firmware_pin.newer_for("OPENIPC_VERSION=9.9.9\n") is None and firmware_pin.newer_for("") is None
+    assert firmware_pin.newer_for(ours.format("9.9"), virtual=True), "newer than the virtual camera's own image too"
 
 
 def test_the_virtual_cameras_build_counts_only_for_a_virtual_camera(tmp_path, binary):
@@ -745,6 +817,26 @@ def test_a_prepared_camera_updated_by_hand_leaves_the_home_screen_at_the_5_minut
     assert moved == [("c1", "found")] and prep.states["c1"] == "needs-flash"
 
 
+def test_a_prepared_camera_that_got_a_newer_uhiles_waits_for_the_station_update(tmp_path, binary):
+    # Another station of the group updated the camera: at the 5-minute check this one says «оновіть станцію».
+    marks = registry(tmp_path)
+    clock = Clock()
+    camera = Camera(mark=marks.make([MAC]), camera_id="c1")
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, _ = prepare(binary, camera, marks, items=[item], clock=clock)
+    moved = []
+    devices.set_onboarding = lambda did, state: moved.append((did, state))
+    prep.check()
+    item["openipcIdentity"] = {"prepared": devices.prepared["c1"]}
+    camera.release = NEWER_RELEASE
+    clock.now += 400
+    prep.check()
+    item["openipcIdentity"] = {}
+    prep.check()
+    assert moved == [] and prep.states["c1"] == "station-old" and prep.flashFor("c1") == {}
+    assert not any("sysupgrade" in c for c in camera.ran)
+
+
 def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_path):
     # Owner, 2026-12-06 («Б»): the group's one camera password, given only to the group's stations.
     state = group_state(tmp_path)
@@ -778,7 +870,7 @@ def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     update = firmware_pin.update_for(ours.format("0.2.0-a1261e7"))
     assert update == {"family": "uhyliant", "from": "0.2.0-a1261e7", "to": "0.2.1-bbbbbbb", "label": "Uhiles v0.2.1"}
     assert firmware_pin.update_for(ours.format("0.2.1-bbbbbbb")) is None, "the pinned one itself"
-    assert firmware_pin.update_for(ours.format("0.3.0-c")) is None, "a newer one is foreign: «Пристрої»"
+    assert firmware_pin.update_for(ours.format("0.3.0-c")) is None, "a newer one: newer_for, «оновіть станцію»"
     assert firmware_pin.update_for(ours.format("dev")) is None, "unknown"
     assert firmware_pin.update_for(OFFICIAL_RELEASE) is None, "the official firmware: flashed, never «Оновити»"
     assert firmware_pin.update_for("") is None
@@ -874,8 +966,8 @@ def test_an_update_keeps_the_cameras_settings(tmp_path):
 
 def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
     camera = Camera()
-    camera.upgrade_log = (
-        lambda: None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
+    camera.upgrade_log = lambda: (
+        None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
     )
     reflash, _ = make_reflash(tmp_path, camera)
     reflash.start("c1", True)
