@@ -91,6 +91,7 @@ TEXT = {
     "no-access": "Станція не може увійти на камеру. Прошийте її через адаптер або програматор.",
     "unreachable": "Камера не відповідає по мережі.",
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
+    "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
     "плату. Спробуйте ще раз або прошийте через адаптер.",
@@ -398,7 +399,12 @@ class CameraReflash(QObject):
         # Our image already on the camera and ours again (#388), or «Оновити» of either family: an update that keeps the
         # overlay (no wipe). Its token is still noted, so a camera back at another address is found by it.
         _, release = session.run(firmware_pin.RELEASE_COMMAND)
-        keep = keep or (bool(key_line) and own_firmware.is_ours(firmware_pin.parse_release(release)))
+        values = firmware_pin.parse_release(release)
+        if key_line and own_firmware.is_ours(values) and firmware_pin.release_ok(release):
+            # The pinned image itself is already on the camera (the version is the image: the tag is the pin): writing
+            # it again only risks the flash and the camera's settings for nothing (audit 2.1.37).
+            return {"state": "failed", "text": TEXT["same"].format(version=values["UHYLIANT_VERSION"])}
+        keep = keep or (bool(key_line) and own_firmware.is_ours(values))
         _, old = session.run(OLD_SYSUPGRADE)
         old = "parts" in str(old or "") and parts is not None
         if old:

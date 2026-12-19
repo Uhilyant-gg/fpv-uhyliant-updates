@@ -113,3 +113,22 @@ def test_verified_bytes_are_the_checked_bytes(tmp_path, pinned):
         fd.verified_bytes(tmp_path / "missing.tgz", pinned)
     data = fd.FirmwareDownload(tmp_path, opener=lambda r, timeout: Response(IMAGE)).fetch_own_bytes("ssc30kq")
     assert data == IMAGE
+
+
+def test_prefetch_caches_the_pinned_image_and_drops_older_ones(tmp_path, pinned):
+    old = tmp_path / ("uhiles-" + "0" * 16 + ".tgz")
+    old.write_bytes(b"older pin")
+    download = fd.FirmwareDownload(tmp_path, opener=lambda request, timeout: Response(IMAGE))
+    download.prefetch(delay=0).join(5)
+    cached = tmp_path / ("uhiles-" + pinned["sha256"][:16] + ".tgz")
+    assert cached.read_bytes() == IMAGE and not old.exists()
+
+
+def test_prefetch_offline_changes_nothing_and_never_raises(tmp_path, pinned):
+    def offline(request, timeout):
+        raise OSError("no network")
+
+    old = tmp_path / ("uhiles-" + "0" * 16 + ".tgz")
+    old.write_bytes(b"kept: no new image arrived")
+    fd.FirmwareDownload(tmp_path, opener=offline).prefetch(delay=0).join(5)
+    assert old.exists() and not list(tmp_path.glob("uhiles-" + pinned["sha256"][:16] + "*"))

@@ -495,3 +495,12 @@ def test_every_flashing_picture_is_there_and_packaged():
     for workflow in ("automated-ota.yml", "windows-first-run-acceptance.yml"):
         text = (here.parents[1] / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
         assert '--add-data "src/app/flashart;flashart"' in text, workflow
+
+
+def test_the_console_stops_when_u_boot_names_another_chip():
+    cf.check_chip({"soc": "ssc30kq"})
+    cf.check_chip({"soc": "SSC33x"})  # a family proves nothing: the memory split decides next
+    cf.check_chip({})
+    for other in ("ssc338q", "gk7205v300"):
+        with pytest.raises(FlashError, match=other.upper()):
+            cf.check_chip({"soc": other})

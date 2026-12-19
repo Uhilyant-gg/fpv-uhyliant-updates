@@ -91,6 +91,7 @@ def build(rt):
     secondary = video.secondary
     streams = StreamWorkspace(d)
     acquisition = FirmwareDownload(DATA / 'firmware-cache')
+    acquisition.prefetch()  # the pinned Uhiles image is ready before it is asked for (also after a station update)
     from camera_flash import CameraFlash
 
     # Flashing a camera without the network: a USB-UART adapter or a CH341A programmer (owner, 2026-12-04).

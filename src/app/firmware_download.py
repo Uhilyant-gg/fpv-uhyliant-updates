@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -155,3 +156,36 @@ class FirmwareDownload:
         finally:
             Path(tmp).unlink(missing_ok=True)
         return str(target)
+
+    def prefetch(self, delay=20.0, platforms=None) -> threading.Timer:
+        """Right after the station started (so after an update too): the pinned image is fetched in the background and
+        kept by its SHA-256, so «Додати»/«Оновити» do not wait for a download and work without internet at the drone
+        (audit 2.1.37). Never raises, never blocks startup; a failure only means the download happens when asked, as
+        before. Images of older pins are removed from the cache. Returns the (started) timer."""
+
+        def work():
+            for platform in platforms or list(firmware_pin.OWN):
+                try:
+                    keep = self.fetch_own(platform)
+                except (ValueError, OSError):
+                    continue
+                self._drop_old(keep)
+
+        timer = threading.Timer(delay, work)
+        timer.daemon = True
+        timer.start()
+        return timer
+
+    def _drop_old(self, keep):
+        """The cache holds the pinned image only: files of earlier pins (uhiles-<sha>.tgz, left .part) are removed."""
+        wanted = {Path(keep).name}
+        for pin in firmware_pin.OWN.values():
+            expected = _sha(pin.get("sha256"))
+            if expected:
+                wanted.add("uhiles-" + expected[:16] + ".tgz")
+        try:
+            for path in self.cache.glob("uhiles-*"):
+                if path.name not in wanted:
+                    path.unlink(missing_ok=True)
+        except OSError:
+            pass
