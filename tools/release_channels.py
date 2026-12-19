@@ -104,7 +104,7 @@ def write_unsigned(repo, channel, manifest):
     return out
 
 
-def trusted(path, public_pem, channel=None):
+def signed_manifest(path, public_pem, channel=None):
     """A manifest file with a valid signature (and of the channel), else None."""
     try:
         manifest = read(path)
@@ -120,18 +120,18 @@ def trusted(path, public_pem, channel=None):
 def channel_history(repo, channel, public_pem):
     found = {}
     for path in sorted((Path(repo) / 'releases').glob('*/' + HISTORY[channel])):
-        manifest = trusted(path, public_pem)
+        manifest = signed_manifest(path, public_pem)
         if manifest and manifest['version'] == path.parent.name:
             found[manifest['version']] = manifest
     return found
 
 
 def cmd_promote(repo, version, public_pem):
-    source = trusted(Path(repo) / 'releases' / version / 'release.json', public_pem)
+    source = signed_manifest(Path(repo) / 'releases' / version / 'release.json', public_pem)
     if source is None or source['version'] != version:
         raise ValueError(f'no signed release {version} in the releases repository')
-    head = trusted(Path(repo) / 'stable' / 'release.json', public_pem, 'stable')
-    test_head = trusted(Path(repo) / 'test' / 'release.json', public_pem, 'test')
+    head = signed_manifest(Path(repo) / 'stable' / 'release.json', public_pem, 'stable')
+    test_head = signed_manifest(Path(repo) / 'test' / 'release.json', public_pem, 'test')
     return [write_unsigned(repo, 'stable', promoted(source, head, withdrawn_of(test_head)))]
 
 
@@ -140,7 +140,7 @@ def cmd_withdraw(repo, version, public_pem):
         raise ValueError('invalid release version')
     written = []
     for channel in CHANNELS:
-        head = trusted(Path(repo) / channel / 'release.json', public_pem, channel)
+        head = signed_manifest(Path(repo) / channel / 'release.json', public_pem, channel)
         if head is None:
             continue  # the channel has no build yet
         history = channel_history(repo, channel, public_pem)
@@ -157,7 +157,7 @@ def cmd_seal(repo, public_pem):
         prepared = Path(repo) / channel / 'release.unsigned.json'
         if not prepared.is_file():
             continue
-        manifest = trusted(prepared, public_pem, channel)
+        manifest = signed_manifest(prepared, public_pem, channel)
         if manifest is None:
             raise ValueError(f'{channel}: the prepared manifest is not correctly signed')
         target = Path(repo) / channel / 'release.json'
