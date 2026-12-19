@@ -941,6 +941,9 @@ class CameraAdd(QObject):
                 way = (self._prepare.flashFor(self._id) or {}).get("way", "network")
                 self._adapter_way = way == "adapter"
                 self._set("confirm")
+            elif state == "station-old":
+                # Our firmware, newer than this station knows: nothing to flash, the station is updated instead.
+                self._fail("check", self._prepare.stateText(self._id), "close")
             elif state == "failed":
                 self._fail("check", FAIL["unreachable"], "retry")
             elif state == "archived-other":

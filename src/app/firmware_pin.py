@@ -152,7 +152,7 @@ def _numbers(version) -> tuple | None:
 def update_for(text, virtual=False) -> dict | None:
     """A camera on an OLDER Uhiles than the pinned one (owner, 2026-12-07 «Б»: it stays on the home screen with «Є нова
     прошивка · Оновити»): {family: "uhyliant", from, to, label}; None for the pinned build itself, another firmware or
-    a NEWER Uhiles (those keep «Пристрої» → «Додати»)."""
+    a NEWER Uhiles (newer_for: «оновіть станцію»)."""
     values = parse_release(text)
     if values.get("BUILD_OPTION", "").lower() != "uhyliant" or release_ok(text, virtual=virtual):
         return None
@@ -167,3 +167,20 @@ def update_for(text, virtual=False) -> dict | None:
             return {"family": "uhyliant", "from": version, "to": pin["version"], "label": name}
         return None  # the first pin decides: the same or a newer build is not an update
     return None
+
+
+def newer_for(text, virtual=False) -> dict | None:
+    """A camera on a NEWER Uhiles than this station pins (another station of the group updated it, or this station was
+    put back to an older release): {family: "uhyliant", version, label}. It is our firmware, only newer than the station
+    knows: the station says «оновіть станцію» and never offers to flash it from scratch (audit 2.1.37). None for the
+    pinned build, an older one (update_for), an unreadable version or another firmware."""
+    values = parse_release(text)
+    if values.get("BUILD_OPTION", "").lower() != "uhyliant" or release_ok(text, virtual=virtual):
+        return None
+    have = _numbers(values.get("UHYLIANT_VERSION", ""))
+    wants = [_numbers(pin["version"]) for pin in ([VIRTUAL_OWN] if virtual else []) + list(OWN.values())]
+    wants = [want for want in wants if want is not None]
+    if have is None or not wants or have <= wants[0]:  # the first pin decides, as in update_for
+        return None
+    version = ".".join(map(str, have))
+    return {"family": "uhyliant", "version": version, "label": OWN_NAME + " v" + version}

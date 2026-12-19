@@ -185,14 +185,20 @@ def health_warning(features: dict) -> str:
 
 
 def software_of(release_answer) -> dict:
-    """Our image's version from /etc/os-release: {version, trusted (the pinned one), update (a newer pinned label)};
+    """Our image's version from /etc/os-release: {version, trusted (the pinned one), update (a newer pinned label),
+    newer (the camera's build is newer than this station's pin)};
     {} on any other firmware (connections_runtime's camera facts name those)."""
     if not is_ours(release_answer):
         return {}
     text = release_answer[1]
     version = firmware_pin.parse_release(text).get("UHYLIANT_VERSION", "")
     update = firmware_pin.update_for(text) or {}
-    return {"version": version, "trusted": firmware_pin.release_ok(text), "update": update.get("label", "")}
+    return {
+        "version": version,
+        "trusted": firmware_pin.release_ok(text),
+        "update": update.get("label", ""),
+        "newer": bool(firmware_pin.newer_for(text)),
+    }
 
 
 def software_text(features: dict) -> str:
@@ -204,6 +210,8 @@ def software_text(features: dict) -> str:
     if soft.get("update"):
         newer = str(soft["update"]).removeprefix(firmware_pin.OWN_NAME + " ")
         return f"{firmware_pin.OWN_NAME} {short} · є нова {newer}"
+    if soft.get("newer"):
+        return f"{firmware_pin.OWN_NAME} {short} · новіша, ніж знає станція: оновіть станцію"
     return f"{firmware_pin.OWN_NAME} {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
 
 

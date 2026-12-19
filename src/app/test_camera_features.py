@@ -243,5 +243,7 @@ def test_our_firmware_version_in_software_line():
     assert cf.software_text(now) == f"Uhiles {pinned.split('-')[0]} · перевірена"
     old = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v="0.1.0-abc"))))
     assert cf.software_text(old).startswith("Uhiles 0.1.0 · є нова v")
+    newer = cf.parse_features(answers(release=(0, OURS_RELEASE.format(v="99.0.1"))))
+    assert cf.software_text(newer) == "Uhiles 99.0.1 · новіша, ніж знає станція: оновіть станцію"
     official = cf.parse_features(answers(release=(0, LITE_RELEASE)))
     assert cf.software_text(official) == "", "another firmware: «Додати» flashes Uhiles"
