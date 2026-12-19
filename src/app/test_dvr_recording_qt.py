@@ -17,7 +17,7 @@ from dvr_runtime import DvrRuntime
 
 app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
-runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"))
+runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"), disk=lambda job: job())
 sink = QVideoSink()
 runtime.setVideoSink(sink)
 runtime.setVideoAvailable(True)
@@ -92,7 +92,7 @@ from dvr_runtime import DvrRuntime
 
 app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
-runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"))
+runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"), disk=lambda job: job())
 sink = QVideoSink()
 runtime.setVideoSink(sink)
 runtime.setVideoAvailable(True)

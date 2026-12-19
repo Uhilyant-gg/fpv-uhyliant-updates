@@ -226,6 +226,7 @@ class DvrRuntime(QObject):
     recordingChanged = Signal()
     recordingsChanged = Signal()
     _freeLooked = Signal(object)  # free bytes (or None), from the disk worker
+    _diskDone = Signal(object, object)  # (what to do with the answer, the answer), from the disk worker
 
     def __init__(
         self,
@@ -276,6 +277,8 @@ class DvrRuntime(QObject):
         self._free_looking = False
         self._free_again = False
         self._freeLooked.connect(self._free_done)
+        self._diskDone.connect(self._disk_answered)
+        self._starting = False  # the folder is being checked in the disk worker (start)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -371,7 +374,7 @@ class DvrRuntime(QObject):
 
     @Property(bool, notify=changed)
     def canStart(self):
-        return self._video_available and not self._recording and not self._finishing
+        return self._video_available and not self._recording and not self._finishing and not self._starting
 
     @Property(str, notify=changed)
     def folder(self):
@@ -388,6 +391,29 @@ class DvrRuntime(QObject):
     @Property(str, notify=changed)
     def elapsedText(self):
         return dvr.format_duration(self._elapsed)
+
+    def _off_gui(self, work, done):
+        """Run ``work`` in the disk worker and give its answer to ``done`` on the screen's thread (audit 2.1.37, A3:
+        the folder check creates the folder and writes a probe file; a sleeping USB disk, a vanished network folder or
+        a slow antivirus froze the whole screen). Returns what ``done`` returned when the worker answered at once
+        (tests), else True: the answer comes later, by the status line."""
+        box = []
+
+        def finish(value):
+            box.append(done(value))
+
+        def job():
+            try:
+                value = work()
+            except Exception:  # noqa: BLE001 - a disk error is «папка недоступна», never a stuck button
+                value = None
+            self._diskDone.emit(finish, value)
+
+        self._disk(job)
+        return box[0] if box else True
+
+    def _disk_answered(self, done, value):
+        done(value)
 
     def _free(self):
         """The kept free space (None until read): the first ask reads it in the background."""
@@ -500,17 +526,20 @@ class DvrRuntime(QObject):
     @Slot(str, result=bool)
     def setFolder(self, value):
         path = _local_path(value)
-        problem = dvr.check_folder(path, min_free=0)
-        if problem:
-            self._set_status(dvr.problem_text(problem), "error")
-            return False
-        self._folder = str(Path(path))
-        self._settings.setValue(FOLDER_KEY, self._folder)
-        self._settings.sync()
-        self._set_status("Нові записи зберігатимуться в цю папку.", "info")
-        self._look_free()
-        self.refreshRecordings()
-        return True
+
+        def done(problem):
+            if problem is None or problem:
+                self._set_status(dvr.problem_text(problem or "folder-unavailable"), "error")
+                return False
+            self._folder = str(Path(path))
+            self._settings.setValue(FOLDER_KEY, self._folder)
+            self._settings.sync()
+            self._set_status("Нові записи зберігатимуться в цю папку.", "info")
+            self._look_free()
+            self.refreshRecordings()
+            return True
+
+        return self._off_gui(lambda: dvr.check_folder(path, min_free=0), done)
 
     @Slot()
     def resetFolder(self):
@@ -523,10 +552,14 @@ class DvrRuntime(QObject):
     @Slot(result=bool)
     def openFolder(self):
         folder = self.folder
-        if dvr.check_folder(folder, min_free=0):
-            self._set_status(dvr.problem_text("folder-unavailable"), "error")
-            return False
-        return bool(self._open_url(QUrl.fromLocalFile(folder)))
+
+        def done(problem):
+            if problem is None or problem:
+                self._set_status(dvr.problem_text("folder-unavailable"), "error")
+                return False
+            return bool(self._open_url(QUrl.fromLocalFile(folder)))
+
+        return self._off_gui(lambda: dvr.check_folder(folder, min_free=0), done)
 
     # --- recording ------------------------------------------------------
     @Slot()
@@ -543,16 +576,36 @@ class DvrRuntime(QObject):
         if not self._video_available:
             self._set_status(dvr.problem_text("no-video"), "error")
             return False
-        folder = self.folder
-        problem = dvr.check_folder(folder)
-        if problem:
-            self._set_status(dvr.problem_text(problem), "error")
+        if self._starting:
             return False
+        folder = self.folder
         options = self.options
         name = dvr.recording_file_name(self._now(), self._camera_name)
         if options['format'] == 'mkv':
             name = name[: -len('.mp4')] + '.mkv'
-        path = dvr.unique_path(folder, name)
+
+        def work():
+            problem = dvr.check_folder(folder)
+            return problem, (None if problem else dvr.unique_path(folder, name))
+
+        def done(answer):
+            self._starting = False
+            problem, path = answer if answer else ("folder-unavailable", None)
+            if problem or path is None:
+                self._set_status(dvr.problem_text(problem or "folder-unavailable"), "error")
+                self.changed.emit()
+                return False
+            if self._recording or self._finishing or not self._video_available:
+                self.changed.emit()  # the video went away (or a recording began) while the folder was checked
+                return False
+            return self._begin(path, options)
+
+        # Audit 2.1.37 (A3): the folder is checked off the screen's thread; the button waits (canStart) meanwhile.
+        self._starting = True
+        self.changed.emit()
+        return self._off_gui(work, done)
+
+    def _begin(self, path, options):
         try:
             pipeline = self._pipeline_factory(path, self._finished)
             if hasattr(pipeline, 'configure'):
@@ -650,13 +703,17 @@ class DvrRuntime(QObject):
         self._audio_silence_until((start_us - AUDIO_LATE_US) * AUDIO_RATE // 1_000_000)
 
     @Slot(bytes, float)
-    def pushAudio(self, pcm, _came_at=0.0):
-        """A piece of the camera's sound (camera_audio.pcm): into the recording at the moment it came."""
+    def pushAudio(self, pcm, came_at=0.0):
+        """A piece of the camera's sound (camera_audio.pcm): into the recording at the moment it CAME (came_at, the
+        same monotonic clock), not when the screen's thread got round to it (audit 2.1.37, A2: after a screen stall the
+        queued pieces all arrived «now» and the sound was squeezed/cut instead of kept in step with the picture)."""
         if not self._recording or not self._sound or self._pipeline is None or self._first_frame_us is None or not pcm:
             return
         if not hasattr(self._pipeline, "send_audio"):
             return
-        start_us = int(self._clock() * 1_000_000) - self._first_frame_us - AUDIO_PIECE_US
+        now = self._clock()
+        heard = now if came_at <= 0 else min(now, came_at)  # 0 = not told; never from the future
+        start_us = int(heard * 1_000_000) - self._first_frame_us - AUDIO_PIECE_US
         if start_us < 0:
             return
         at = start_us * AUDIO_RATE // 1_000_000

@@ -193,6 +193,25 @@ def test_a_restarted_camera_stream_is_taken_at_once():
     assert r.feed(fresh, 0.01) == [(fresh, 0.01)], "a new start of the sequence is not a gap to wait for"
 
 
+def test_a_new_stream_close_to_the_old_numbers_forgets_the_old_one():
+    # Audit 2.1.37 (A1): a new source id whose numbers start near the old ones is no gap to wait for, and what the old
+    # stream left (held packets, remembered packets, spares) is never mixed into the new.
+    r = vf.FecReceiver()
+    old = stream(1)[0]
+    r.feed(old[0], 0.0)
+    r.feed(old[2], 0.0)  # old[1] missing: old[2] is held behind the gap
+    assert r._held
+    spare = vf.encode(old, 1)[0]
+    r.spare(spare, 0.0)
+    fresh = rtp(1003, 0, ssrc=0x9999)  # right after the old numbers: not a «jump», only another stream
+    out = r.feed(fresh, 0.01)
+    assert out[-1] == (fresh, 0.01), "the new stream goes on at once, not held for the old gap"
+    assert [a for _, a in out[:-1]] == [0.0], "the old held packet still goes on first"
+    assert not r._held and set(r._recent) == {1003} and not r._groups
+    nxt = rtp(1004, 90, ssrc=0x9999)
+    assert r.feed(nxt, 0.02) == [(nxt, 0.02)]
+
+
 def window(expected=1000, scattered=0, burst=0):
     return {"expected": expected, "lost": scattered + burst, "scattered": scattered, "burst": burst}
 
