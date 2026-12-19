@@ -135,8 +135,9 @@ def test_silent_check_puts_problems_on_the_flight_bar_blocks(tmp_path):
     state["starlink"] = {"blocked": True, "text": "антена оновлюється"}
     link.finish("bad")
     assert opened == [1] and [p["label"] for p in check.problems] == ["Зв’язок", "Starlink"]
-    # No window (owner, 2026-12-08): «Зв’язок» shows both, red; «Обладнання» nothing.
-    assert [p["level"] for p in check.problemsFor("link")] == ["problem", "problem"]
+    # No window (owner, 2026-12-08): «Зв’язок» shows the link, red; the dish's ban is its own group (audit 2026-12-19).
+    assert [p["level"] for p in check.problemsFor("link")] == ["problem"]
+    assert [p["label"] for p in check.problemsFor("starlink")] == ["Starlink"]
     assert check.problemsFor("hardware") == []
     # The dish is back: Starlink leaves the bar; the link stays red until a link test passes.
     state["starlink"] = {}
