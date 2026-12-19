@@ -62,6 +62,8 @@
   «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb (carries all unchecked of 2.1.36). Remote over mobile
   internet does not connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
   Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred.
+  Audit 2.1.37 network batch (NOT released): secret uh-meet hub id, cameras listen only to hub + stations; hub key
+  rotation = owner's choice — `docs/notes/starlink-network.md` (top).
   NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the 2.1.37 «c» rows.
   Earlier releases: docs/notes/releases.md.
 

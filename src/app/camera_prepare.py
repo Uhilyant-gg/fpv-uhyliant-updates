@@ -670,11 +670,13 @@ class CameraPreparation(QObject):
         if code != 0 or not wireguard_hub.valid_key(camera_key[0]):
             return {"state": "failed"}
         signature = hub.signature()
-        config = hub.camera_config(device_id, camera_key[0])
+        # Read first: the hub learns which rendezvous id this camera holds (it publishes under the older public id
+        # only while some camera still has it; audit 2026-12-18).
+        _, current = session.run(f"cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null")
+        config = hub.camera_config(device_id, camera_key[0], has=wireguard_hub.meet_hub_in(current))
         if not config:
             return {"state": "failed"}
         out = {"state": "ok", "address": hub.address_of(device_id), "sig": signature}
-        _, current = session.run(f"cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null")
         plain = wireguard_hub.plain_config(config)
         if (current or "").strip() == config.strip():
             return out

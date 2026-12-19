@@ -47,7 +47,8 @@ cd tools\meet_worker; npx wrangler secret put TURN_KEY_API_TOKEN
 python tools\meet_hub_id.py
 ```
 
-   Вписати цей код у довідник (кілька ПК — через кому):
+   Вписати надруковане в довідник (кілька ПК — через кому). Від версії 2.1.38 команда друкує два коди через
+   кому: новий секретний код ПК і старий — вписати обидва, як є:
 
 ```powershell
 cd tools\meet_worker; npx wrangler secret put TURN_HUBS

@@ -2087,7 +2087,7 @@ def run_ours_meet(t, host, shell, login):
     stand_in = MeetStandIn("0.0.0.0")
     url = f"http://{own_ip}:{stand_in.url.rsplit(':', 1)[1]}"
     hub_key = "H" * 42 + "A="
-    hub_id = meet.id_for(hub_key)
+    old_id = meet.id_for(hub_key)  # the public id of older stations: published only while a camera holds it
     home, starlink, sim = "198.51.100.7", "203.0.113.50", "100.64.20.3"
     place = {"pc": home, "state": "upnp"}
 
@@ -2138,9 +2138,12 @@ def run_ours_meet(t, host, shell, login):
         meet_url=url,
         alive=alive,
         gather=lambda: ("192.168.1.10", ""),
+        vault=make_fakes()[1](),  # a kept token: the hub's secret id (audit 2026-12-18), taken by the real uhwg
     )
+    hub_id = hub.meet_id()
     try:
-        stand_in.public.update(station=home, **{hub_id: home})
+        t.check("id хаба в довіднику секретний (не з публічного ключа)", hub_id != old_id and len(hub_id) == 32, hub_id)
+        stand_in.public.update(station=home, **{hub_id: home, old_id: home})
         hub.checkReach()
         camera(f"echo {home}:{wh.PORT} > {rootfs_hub_at()}")
         with shell(host, *login) as session:
@@ -2169,7 +2172,7 @@ def run_ours_meet(t, host, shell, login):
 
         t.log("   ПК переїхав на Starlink (сіра адреса)")
         place.update(pc=starlink, state="cgnat")
-        stand_in.public.update(station=starlink, **{hub_id: starlink})
+        stand_in.public.update(station=starlink, **{hub_id: starlink, old_id: starlink})
         camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
         t.check("камера втратила ПК (знає лише стару адресу)", not alive(""), status())
         hub.meetTick()
@@ -2441,7 +2444,7 @@ def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, pl
     import wireguard_hub as wh
 
     t.log("   ПК змінив провайдера при «Через WireGuard»: відео має повернутися за ≤10 с")
-    hub_id = meet.id_for(hub.hub_key())
+    hub_id = hub.meet_id()
     new_home = "198.51.100.80"
     place.update(pc=starlink, state="upnp")
     camera(f"echo {starlink}:{wh.PORT} > {rootfs_hub_at()}")
@@ -2459,7 +2462,7 @@ def run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, pl
     # The PC moves: another provider, another public address.
     start = time.monotonic()
     place.update(pc=new_home, state="upnp")
-    stand_in.public.update(station=new_home, **{hub_id: new_home})
+    stand_in.public.update(station=new_home, **{hub_id: new_home, meet.id_for(hub.hub_key()): new_home})
     camera(f"echo {new_home}:{wh.PORT} > {rootfs_hub_at()}")
     time.sleep(2)  # the station looks at its network every 2 s
     looked["net"] = ("192.168.5.20", "", "gw-b")

@@ -107,6 +107,8 @@ class PeerBook:
             for camera_id, peer in (data.get("peers") or {}).items() if isinstance(data, dict) else ():
                 if isinstance(peer, dict) and valid_key(peer.get("key")) and self._ours(peer.get("ip")):
                     self._peers[str(camera_id)] = {"key": peer["key"], "ip": peer["ip"]}
+                    if isinstance(peer.get("meet"), str):
+                        self._peers[str(camera_id)]["meet"] = peer["meet"][:32]
 
     @staticmethod
     def _ours(ip) -> bool:
@@ -129,10 +131,11 @@ class PeerBook:
         with self._lock:
             return (self._peers.get(str(camera_id)) or {}).get("ip", "")
 
-    def put(self, camera_id, key, station=False) -> str:
+    def put(self, camera_id, key, station=False, meet=None) -> str:
         """The camera's tunnel address (a new one only the first time); its key replaces an older one. A key another
         camera already has is refused (ValueError): two records of one camera are sorted out elsewhere. Member
-        stations get 10.47.0.2…255, cameras 10.47.1.0 on."""
+        stations get 10.47.0.2…255, cameras 10.47.1.0 on. ``meet``: the hub's rendezvous id seen in the camera's
+        config just now ("" none; None = not looked at: the note stays)."""
         key = str(key or "").strip()
         if not valid_key(key):
             raise ValueError("bad key")
@@ -142,6 +145,7 @@ class PeerBook:
                 if other != camera_id and peer["key"] == key:
                     raise ValueError("key of another camera")
             peer = self._peers.get(camera_id)
+            before = dict(peer) if peer else None
             if peer is None:
                 used = {p["ip"] for p in self._peers.values()}
                 span = range(2, 256) if station else range(256, NETWORK.num_addresses - 2)  # PROBE_IP kept free
@@ -151,8 +155,13 @@ class PeerBook:
                 if not ip:
                     raise ValueError("no free address")
                 peer = self._peers[camera_id] = {"key": key, "ip": ip}
+            if peer["key"] != key:
+                peer.pop("meet", None)  # another key = a camera flashed anew: what it holds is not known
             peer["key"] = key
-            self._save()
+            if meet is not None:
+                peer["meet"] = str(meet)[:32]
+            if peer != before:
+                self._save()
             return peer["ip"]
 
     def set(self, camera_id, key, ip):
@@ -189,17 +198,22 @@ class PeerBook:
 
 # --- what the camera is told (uhwg set on our firmware) ----------------------------------------------------------
 MEET_KEYS = ("listen=", "meet=", "meet_hub=")
+# What a camera takes from the tunnel (audit 2026-12-18): the hub PC and the group's stations (10.47.0.1…255), never
+# another camera (10.47.1.0 on). The hub lets every peer send only from its own address (APPLY_SCRIPT: /32), so a
+# drone that fell into other hands, until it is marked «Втрачено», cannot knock on the other drones through the hub.
+CAMERA_ALLOWED = "10.47.0.0/24"
 
 
-def camera_config(address: str, hub_key: str, endpoints, meet_url: str = "") -> str:
+def camera_config(address: str, hub_key: str, endpoints, meet_url: str = "", meet_hub: str = "") -> str:
     """The camera's uhwg config. Raises ValueError for anything that is not a plain address/key. With the rendezvous
     (meet.py) the camera gets its fixed port and where to look for the hub (uhwg in our firmware since v0.2.4; an
-    older uhwg refuses these keys: ``plain_config`` is written there instead)."""
+    older uhwg refuses these keys: ``plain_config`` is written there instead). ``meet_hub``: the hub's id there (its
+    secret one, meet.hub_id_for; none given = the older public one)."""
     if not valid_key(hub_key):
         raise ValueError("bad hub key")
     if not PeerBook._ours(address):
         raise ValueError("bad address")
-    lines = [f"address={address}/{NETWORK.prefixlen}", f"allowed={NETWORK}", f"hub_key={hub_key}"]
+    lines = [f"address={address}/{NETWORK.prefixlen}", f"allowed={CAMERA_ALLOWED}", f"hub_key={hub_key}"]
     for endpoint in endpoints or ():
         if not ENDPOINT.fullmatch(str(endpoint)):
             raise ValueError("bad endpoint")
@@ -210,10 +224,18 @@ def camera_config(address: str, hub_key: str, endpoints, meet_url: str = "") -> 
     if meet_url:
         import meet
 
-        if not meet.URL.fullmatch(meet_url):
+        if not meet.URL.fullmatch(meet_url) or (meet_hub and not meet.ID.fullmatch(meet_hub)):
             raise ValueError("bad meet")
-        lines += [f"listen={meet.CAMERA_PORT}", f"meet={meet_url}", f"meet_hub={meet.id_for(hub_key)}"]
+        lines += [f"listen={meet.CAMERA_PORT}", f"meet={meet_url}", f"meet_hub={meet_hub or meet.id_for(hub_key)}"]
     return "\n".join(lines) + "\n"
+
+
+def meet_hub_in(config) -> str:
+    """The hub's rendezvous id a camera's config holds ("" none)."""
+    for line in str(config or "").splitlines():
+        if line.strip().startswith("meet_hub="):
+            return line.strip()[len("meet_hub=") :][:32]
+    return ""
 
 
 def plain_config(config: str) -> str:
@@ -251,15 +273,20 @@ def lobby_request(lobby_private, hub_key, endpoint) -> str:
 # and each `uhwg restart` dropped the tunnel the video goes over: 5–10 s without video and telemetry right after
 # «Почати політ», once more in flight.
 LIVE_KEYS = ("endpoint=", "meet=", "meet_hub=")
+# «allowed» is taken at the link's start, but narrowing it (CAMERA_ALLOWED, audit 2026-12-18) is never worth dropping
+# the link the video goes over: it is written and takes effect when the camera next starts its link by itself.
+LAZY_KEYS = ("allowed=",)
 
 
 def restart_needed(current: str, config: str) -> bool:
     """Does writing ``config`` over the camera's ``current`` one need the link restarted? Only when a key uhwg takes
-    at the link's start (address, allowed, hub_key, keepalive, listen) differs, or there was no config."""
+    at the link's start (address, hub_key, keepalive, listen) differs, or there was no config."""
 
     def fixed(text):
         return sorted(
-            x.strip() for x in str(text or "").splitlines() if x.strip() and not x.strip().startswith(LIVE_KEYS)
+            x.strip()
+            for x in str(text or "").splitlines()
+            if x.strip() and not x.strip().startswith(LIVE_KEYS + LAZY_KEYS)
         )
 
     return not str(current or "").strip() or fixed(current) != fixed(config)
@@ -986,21 +1013,50 @@ class WireGuardHub(QObject):
         """What a camera's config depends on (the hub's key and addresses): a change = cameras told again."""
         if self._member():
             return self._joined.get("sig", "") if self.ready() else ""
-        text = self.hub_key() + "|" + ",".join(self.endpoints()) + ("|" + self._meet_url if self._meet_url else "")
+        text = self.hub_key() + "|" + ",".join(self.endpoints())
+        if self._meet_url:
+            text += "|" + self._meet_url + "|" + self.meet_id() + "|" + CAMERA_ALLOWED
         return hashlib.sha256(text.encode()).hexdigest()[:16]
 
-    def camera_config(self, camera_id, camera_key, endpoints=None) -> str:
-        """Add the camera to the hub (any thread; blocks until the hub took it) and return its uhwg config; "" when
-        the hub is not ready or did not take it."""
+    def meet_id(self) -> str:
+        """This hub's id in the rendezvous, as its cameras are told it (the secret one, meet.hub_id_for; the older
+        public one without a kept token); a member station: the group hub's, from the server. "" without one."""
+        import meet as _meet
+
         if self._member():
-            return self._member_camera(camera_id, camera_key)
+            given = str(self._joined.get("meetHub") or "")
+            key = str(self._joined.get("hubKey") or "")
+            return given if _meet.ID.fullmatch(given) else (_meet.id_for(key) if key else "")
+        key = self.hub_key()
+        if not key:
+            return ""
+        return self._publisher.hub_id(key) if self._publisher is not None else _meet.id_for(key)
+
+    def _legacy_meet(self) -> bool:
+        """Does a camera of this hub still hold (or may hold) the older public id? Then the hub's place goes there
+        too. A camera is known to be past it once its config was seen without it (camera_config ``has``)."""
+        import meet as _meet
+
+        old = _meet.id_for(self.hub_key())
+        if self.meet_id() == old:
+            return False  # the only id there is
+        return any(peer.get("meet") is None or peer.get("meet") == old for _, peer in self._cameras())
+
+    def camera_config(self, camera_id, camera_key, endpoints=None, has=None) -> str:
+        """Add the camera to the hub (any thread; blocks until the hub took it) and return its uhwg config; "" when
+        the hub is not ready or did not take it. ``has``: the hub's rendezvous id in the camera's config as it is now
+        ("" none, None = not looked at) — the hub keeps publishing under the older id until no camera holds it."""
+        if has is not None:
+            has = re.sub(r"[^0-9a-f]", "", str(has))[:32]
+        if self._member():
+            return self._member_camera(camera_id, camera_key, has)
         hub = self.hub_key()
         points = list(endpoints if endpoints is not None else self.endpoints())
         if not hub or not points:
             return ""
         try:
-            address = self._book.put(camera_id, camera_key)
-            config = camera_config(address, hub, points, self._meet_url)
+            address = self._book.put(camera_id, camera_key, meet=has)
+            config = camera_config(address, hub, points, self._meet_url, self.meet_id())
         except ValueError:
             return ""
         ok, _ = self._apply()
@@ -1043,6 +1099,7 @@ class WireGuardHub(QObject):
             "hubKey": self.hub_key(),
             "endpoints": self.endpoints(),
             "sig": self.signature(),
+            "meetHub": self.meet_id(),  # for the members' cameras (their config's meet_hub=)
             "reach": {k: self._reach.get(k) for k in ("state", "ok", "message") if k in self._reach},
         }
 
@@ -1062,12 +1119,13 @@ class WireGuardHub(QObject):
             return None
         return dict(self.info(), address=address)
 
-    def camera_join(self, camera_id, key) -> dict | None:
-        """A member station's camera: its address here and the hub's details for its config."""
+    def camera_join(self, camera_id, key, has=None) -> dict | None:
+        """A member station's camera: its address here and the hub's details for its config (``has``: the hub's
+        rendezvous id that camera holds now; an older member station does not say)."""
         camera_id = str(camera_id or "")
         if self._member() or not camera_id or camera_id.startswith(STATION_PREFIX):
             return None
-        if not self.camera_config(camera_id, key):
+        if not self.camera_config(camera_id, key, has=has):
             return None
         return dict(self.info(), address=self._book.address_of(camera_id))
 
@@ -1257,7 +1315,7 @@ class WireGuardHub(QObject):
         data = read_json(self._joined_path, {})
         if not isinstance(data, dict) or not station_address(data.get("address")) or not valid_key(data.get("hubKey")):
             return {}
-        return {k: data.get(k) for k in ("address", "hubKey", "endpoints", "sig", "endpoint")}
+        return {k: data.get(k) for k in ("address", "hubKey", "endpoints", "sig", "endpoint", "meetHub")}
 
     def _save_joined(self):
         if self._joined_path is None:
@@ -1273,6 +1331,7 @@ class WireGuardHub(QObject):
             return {}
         points = [str(p) for p in info.get("endpoints") or () if ENDPOINT.fullmatch(str(p))]
         reach = info.get("reach") if isinstance(info.get("reach"), dict) else {}
+        given = str(info.get("meetHub") or "")
         return {
             "hubKey": info["hubKey"],
             "endpoints": points[:8],
@@ -1283,6 +1342,7 @@ class WireGuardHub(QObject):
                 "message": str(reach.get("message") or "")[:400],
             },
             "address": str(info.get("address") or ""),
+            "meetHub": given if re.fullmatch(r"[0-9a-f]{32}", given) else "",
         }
 
     def _join(self) -> dict:
@@ -1312,19 +1372,20 @@ class WireGuardHub(QObject):
             self._client_text = text if ok else ""
         if not ok:
             return dict(unreachable, message="Хаб WireGuard групи не вдалося підключити на цьому ПК. Спробую ще раз.")
-        self._joined = {k: info[k] for k in ("address", "hubKey", "endpoints", "sig")}
+        self._joined = {k: info[k] for k in ("address", "hubKey", "endpoints", "sig", "meetHub")}
         self._joined["endpoint"] = endpoint
         self._save_joined()
         return dict(info["reach"], endpoints=info["endpoints"])
 
-    def _member_camera(self, camera_id, camera_key) -> str:
+    def _member_camera(self, camera_id, camera_key, has=None) -> str:
         if self._server is None or not self.ready():
             return ""
-        info = self._clean_info(self._server.wireguard_camera(camera_id, camera_key))
+        info = self._clean_info(self._server.wireguard_camera(camera_id, camera_key, has))
         if not info or not info["endpoints"]:
             return ""
         try:
-            config = camera_config(info["address"], info["hubKey"], info["endpoints"], self._meet_url)
+            # An older group server gives no id: the public one (it publishes only that).
+            config = camera_config(info["address"], info["hubKey"], info["endpoints"], self._meet_url, info["meetHub"])
             self._group_book.set(camera_id, camera_key, info["address"])
         except ValueError:
             return ""
@@ -1450,17 +1511,15 @@ class WireGuardHub(QObject):
 
     def _ice(self, hub_key: str) -> dict | None:
         """TURN credentials from the rendezvous (reused for a few minutes); None when it has none."""
-        import meet as _meet
-
         at, ice = self._turn
         now = self._clock()
         if now - at < (TURN_REUSE_S if ice else NO_TURN_AGAIN_S):
             return ice
         token = self._publisher._token.get()
-        status, ice = self._meet_client.turn(_meet.id_for(hub_key), token)
+        status, ice = self._meet_client.turn(self.meet_id(), token)
         if status in (403, 404):  # the hub's record is not there yet: publish it, then ask once more
             self._publisher.tick(hub_key, PORT)
-            status, ice = self._meet_client.turn(_meet.id_for(hub_key), token)
+            status, ice = self._meet_client.turn(self.meet_id(), token)
         if status == 0:
             return None  # not reached: asked again at the next check
         self.turn_status = status
@@ -1647,7 +1706,11 @@ class WireGuardHub(QObject):
             for camera_id in list(self._relays):
                 self._stop_relay(camera_id, "pc-moved")
             self._silent_since.clear()
-        moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map()) if publish or self._fast() else False
+        moved = (
+            self._publisher.tick(self.hub_key(), PORT, self._relay_map(), self._legacy_meet())
+            if publish or self._fast()
+            else False
+        )
         ipv6_here = bool(self._reach.get("ipv6")) or any(e.startswith("[") for e in self.endpoints())
         apply = False
         silent = set()
@@ -1689,7 +1752,7 @@ class WireGuardHub(QObject):
                 relay = self._start_relay(camera_id, peer["key"])
                 if relay is not None:
                     point = relay.endpoint
-                    moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map()) or moved
+                    moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map(), self._legacy_meet()) or moved
             if point and relay is None and self._dialled_in():
                 point = ""  # the camera reaches this PC itself: its own address on the hub is the right one
             if point and point != self._hints.get(camera_id):
@@ -1749,10 +1812,9 @@ class WireGuardHub(QObject):
             self._relay_note[camera_id] = "no-key"
             return None
         self._relay_asked = now
-        hub_key = self.hub_key()
         try:
             status, ice = self._meet_client.turn(
-                _meet.id_for(hub_key), self._publisher._token.get(), ttl=turn_relay.RELAY_TTL_S
+                self.meet_id(), self._publisher._token.get(), ttl=turn_relay.RELAY_TTL_S
             )
         except (AttributeError, TypeError, OSError):  # a client without relays (tests, an older build's stand-in)
             status, ice = 0, None

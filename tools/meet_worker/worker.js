@@ -4,7 +4,10 @@
 //
 // PUT /v1/where/<id>   Authorization: Bearer <token>   body: JSON record (≤ 2 KB)
 //   The first writer of an id pins sha256(token); later writes need the same token (403 otherwise).
-//   An id is 32 hex chars (the writers use sha256 of their WireGuard public key: not guessable from outside).
+//   An id is 32 hex chars. A camera's is sha256 of its WireGuard public key (known only to its hub). A hub's is
+//   secret since station 2.1.38 (audit 2026-12-18: made from its write token, src/app/meet.py hub_id_for) — a GET
+//   needs no token, so the id is what keeps a record from strangers; the older hub id (sha256 of the hub's public
+//   key, which every invitation code carries) is written only while one of its cameras still holds it.
 // GET /v1/where/<id>   → {"rec": {...}, "ip": "<writer's public IP>", "at": <unix s>, "you": "<caller's IP>"}  or 404
 // GET /v1/ip           → {"ip": "<caller's public IP>"}
 // DELETE /v1/where/<id> Authorization: Bearer <MEET_ADMIN secret>  → the id is free again (the owner's escape when a
@@ -26,7 +29,8 @@
 // answer, «written: false»), so a writer may send it as often as it likes. Records live TTL_S since their last write;
 // the id stays its first writer's for good (audit 2026-12-15, B10: an id is public — a hub's is in every invitation
 // code — and anyone could take a hub's id first while its record had lapsed and lock the hub out of it).
-// Nothing here is secret: WireGuard itself proves who is on the other end.
+// WireGuard itself proves who is on the other end; a record only says where a station or a drone is — whoever has
+// its id can read that, so ids are not to be published.
 
 import { DurableObject } from "cloudflare:workers";
 
