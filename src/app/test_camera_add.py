@@ -48,6 +48,11 @@ class Prepare(QObject):
     def again(self, did):
         self.agains.append(did)
 
+    def stateText(self, did):
+        return (
+            "Оновіть станцію: на камері новіша прошивка Uhiles v9.9.9" if self.states.get(did) == "station-old" else ""
+        )
+
     def flashFor(self, did):
         return {"way": self.way, "code": self.code} if self.states.get(did) == "needs-flash" else {}
 
@@ -710,3 +715,12 @@ def test_an_other_failure_offers_no_flash_without_a_copy():
     assert add.phase == "failed" and not add.backupFailed
     add.flashWithoutBackup()
     assert reflash.started == ["c1"], "only after a failed copy"
+
+
+def test_a_camera_on_a_newer_uhiles_is_not_asked_to_be_flashed():
+    # Audit 2.1.37: our firmware, newer than this station knows — «оновіть станцію», only «Закрити».
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "station-old")
+    assert add.phase == "failed" and not add.asking and reflash.started == []
+    assert "новіша прошивка" in add.text and add.action == "close"

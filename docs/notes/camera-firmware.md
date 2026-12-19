@@ -8,6 +8,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   UHYLIANT_VERSION comes from the tag; untagged builds are `0.0.0-dev-<hash>`) → pin it in firmware_pin.py
   (version X.Y.Z, build/url vX.Y.Z, sha256, size, agent_md5 from the release's manifest.json) in the last station PR with
   the version bump → release. The release pipeline refuses another number or another agent (tools/check_release_pin.py).
+- NEWER UHILES THAN THE STATION + NO DEFAULT CHIP (audit 2.1.37, 2026-12-19; NOT released, NOT verified on hardware):
+  a camera of ours (trusted mark) on a NEWER Uhiles than the pin (firmware_pin.newer_for) is state «station-old»:
+  «Оновіть станцію: на камері новіша прошивка Uhiles vX…», stays on the home screen, flight waits, no «Додати»/wipe/
+  «Оновити» offered; «ПЗ камери» says «новіша, ніж знає станція»; «Додавання камери» ends with «Закрити». Older Uhiles
+  («Оновити») and foreign firmware / a version without a number («needs-flash») as before. Network flash
+  (camera_reflash): no «SSC30KQ unless told otherwise» — the chip is asked on the camera right before sending
+  (CHIP_COMMAND: U-Boot `soc`, else ipcinfo); another whole chip name or an unknown one (nothing / only the family
+  «ssc33x» and the search did not learn it) → nothing sent or written, a plain text. NOT changed: the exact pin (owner
+  2026-12-06 «інші не приймаються», 2026-12-15 «версії мають збігатися»); a compatibility range needs a signal the code
+  does not have (the agent's protocol VERSION stayed 5 while features were added) — options put to the owner. Open: the
+  adapter path (camera_flash.py) still assumes SSC30KQ (its instructions are SSC30KQ-only).
 - THE IMAGE CARRIES THE STATION'S AGENT BYTE FOR BYTE (drone check 2.1.24 found the image's agent was buildroot's own
   build, so the station wrote its build onto the flash overlay after every update): the agent is built only by the
   station's tools/build_agent.py with the zig pinned in tools/agent-requirements.txt (same bytes on Windows and Linux,

@@ -10,8 +10,8 @@ One formula, three ways to know how fast the battery empties (best first):
 * «voltage»: neither: the charge read from the voltage per cell on a LiPo curve, how fast it drops. Rough: a
   battery under load sags, so the hint says so.
 
-The battery is «empty» at the pilot's own warning thresholds (OSD preset card 6: «Заряд батареї нижче» and
-«Напруга на банку нижче»), whichever comes first. From the time to empty the trip home is taken off: the
+The battery is «empty» at the pilot's own warning threshold (OSD preset: «Напруга на банку нижче»; the percent
+threshold «Заряд батареї нижче» was removed by the owner on 2026-12-10). From the time to empty the trip home is taken off: the
 distance to home at the recent ground speed (RETURN_SPEED_DEFAULT when hovering), × HOME_MARGIN, + LANDING_S.
 What is shown is what remains: minutes:seconds, amber under WARN_S, red under BAD_S.
 
@@ -38,6 +38,7 @@ LANDING_S = 20.0  # to come down and land at home
 WARN_S = 120.0
 BAD_S = 45.0
 SHOW_MAX_S = 99 * 60 + 59
+CELLS_FORGET_S = 5.0  # no telemetry this long = the guessed cell count starts over (a battery swap)
 
 # A LiPo cell: volts → percent of its charge, between rest and a light load (an FPV battery's usual sag is
 # in the trend's slope, not its level, which is why the «voltage» estimate is called rough).
@@ -108,14 +109,30 @@ class TimeLeftEstimator:
     def __init__(self):
         self._samples: deque = deque()  # (t, current A, percent, cell percent from volts, ground speed m/s)
         self._consumed = self._percent_now = self._home_m = self._armed = None
+        self._cells_guess = 0  # the most cells the voltage ever showed for this battery (no count from the controller)
+        self._fed_at = None
 
     def reset(self):
         self._samples.clear()
+        self._cells_guess, self._fed_at = 0, None
+
+    def _guess_cells(self, volts) -> int:
+        """The cell count when the controller gives none: the usual guess (3.9 V a cell in flight), kept at the most it
+        ever was for this battery. Guessed afresh on every sample, a pack that sags looks like a smaller, full one
+        (audit 2.1.37: 6S under 21.45 V became «5S at 4.28 V» = 100 %, exactly when it was low)."""
+        guess = round(volts / 3.9)
+        if self._cells_guess and volts / self._cells_guess < 3.0:
+            self._cells_guess = 0  # no flying LiPo is that low: a smaller battery was put in
+        self._cells_guess = max(self._cells_guess, guess)
+        return self._cells_guess
 
     def feed(self, telemetry: dict, now: float, cell_count_hint: float = 0) -> None:
         tel = telemetry or {}
         if tel.get("connected") is not True:
             return
+        if self._fed_at is None or now - self._fed_at > CELLS_FORGET_S or tel.get("armed") is False:
+            self._cells_guess = 0  # the drone was off or stands disarmed: maybe another battery
+        self._fed_at = now
         fresh = tel.get("freshness") or {}
 
         def fresh_num(name):
@@ -130,7 +147,7 @@ class TimeLeftEstimator:
             volts = fresh_num("batteryVoltage")
             cells = _num(tel.get("cellCount")) or _num(cell_count_hint) or 0
             if volts is not None and volts > 0 and cells < 1:
-                cells = round(volts / 3.9)  # the usual guess: 3.9 V a cell in flight
+                cells = self._guess_cells(volts)
             cell = volts / cells if volts is not None and cells >= 1 else None
             if cell is not None and not 2.5 <= cell <= 4.5:
                 cell = None

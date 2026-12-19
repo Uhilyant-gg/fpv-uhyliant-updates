@@ -19,6 +19,7 @@ Item {
   if (updater.busy) return "Перевіряю…"
   if (st === "ready") return "Версію " + updater.availableVersion + " завантажено й перевірено. Перезапустіть станцію, щоб оновитися."
   if (st === "available") return "Вийшла версія " + updater.availableVersion + ": завантажу сам, щойно закінчиться політ."
+  if (st === "current" && updater.skippedVersion) return "Версія " + updater.skippedVersion + " не запустилася на цьому комп’ютері, станція повернула попередню. Чекаю на наступну версію."
   if (st === "current") return "У вас найновіша версія."
   if (st === "error" || st === "blocked") return updater.updateStatus
   return "Ще не перевірено."
@@ -50,6 +51,14 @@ Item {
    text: "⟳ Перезапустити й оновити"
    onClicked: updater.install()
    HoverHint { text: "Станція сама перевіряє підпис оновлення й цілісність файлу; встановлює лише перевірену версію, новішу за поточну." }
+  }
+  WinCheckBox {
+   objectName: "testChannel"
+   text: "Отримувати тестові версії"
+   checked: updater.testChannel
+   enabled: !updater.busy
+   onToggled: updater.setTestChannel(checked)
+   hint: "Вимкнено: станція бере лише перевірені (стабільні) версії. Увімкнено: також нові версії, які ще перевіряються."
   }
   Text { visible: updater.releaseNotes.length > 0; text: "Що нового:"; color: sub; font.bold: true }
   ListView {

@@ -27,7 +27,9 @@ lost the station's trust (no mark, a foreign one) goes back to «Пристро�
 
 A camera of ours on an OLDER Uhiles (firmware_pin.update_for) stays on the home screen (owner, 2026-12-07 «Б»): «Є нова
 прошивка vX · Оновити», flight waits (blockFor state «update»), and one «Оновити» (camera_add.update) flashes the pinned
-Uhiles; a foreign or newer build goes to «Пристрої».
+Uhiles; a foreign build goes to «Пристрої». A camera of ours on a NEWER Uhiles than this station pins
+(firmware_pin.newer_for) is «station-old»: it stays where it is with «Оновіть станцію», is never offered a flash, and
+flight waits (owner 2026-12-15: the versions must match).
 
 Never while the drone is known armed; an agent already running on the camera (it may fly the drone) is left alone.
 A camera reflashed later is prepared again: devices drops «prepared» when its firmware build changes, and every
@@ -67,9 +69,13 @@ TEXT = {
     "no-access": "Не вдалося увійти на камеру: пароль не заводський (її підготувала інша станція або її видалено з архіву). Перепрошийте її: «Пристрої» → «Прошити через адаптер».",
     "archived-other": "На цій адресі відповідає камера з архіву. Перевірте, яка камера тут увімкнена.",
     "needs-flash": "Камеру треба прошити цією станцією",
+    # A newer Uhiles than this station knows (firmware_pin.newer_for): our firmware, nothing to flash; {label} = «Uhiles vX».
+    # «Оновіть станцію» first: the home card shows only the line's beginning.
+    "station-old": "Оновіть станцію: на камері новіша прошивка {label}, ніж вона знає. Прошивати камеру не треба.",
     "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+BRIEF_STATION_OLD = "Оновіть станцію"
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
     "none": "На камері немає мітки, що її прошила ця станція.",
@@ -142,6 +148,7 @@ class CameraPreparation(QObject):
         # Our / the official pinned family on an OLDER build (owner, 2026-12-07 «Б»): the camera stays on the home
         # screen, flight waits, one «Оновити» (camera_add.update) flashes the pinned build of the same family.
         self._updates = {}  # device id -> firmware_pin.update_for(...)
+        self._newer = {}  # device id -> firmware_pin.newer_for(...): «оновіть станцію», never a flash
         self._seen_update = {}  # device id -> what the 5-minute check found (from its thread)
         self._run_async = run_async
         self._busy = ""
@@ -168,7 +175,13 @@ class CameraPreparation(QObject):
 
     @Slot(str, result=str)
     def stateText(self, device_id):
-        return TEXT.get(self._states.get(device_id, ""), "")
+        return self._text(device_id, self._states.get(device_id, ""), "")
+
+    def _text(self, device_id, state, default):
+        if state == "station-old":
+            label = (self._newer.get(device_id) or {}).get("label") or firmware_pin.OWN_NAME
+            return TEXT[state].format(label=label)
+        return TEXT.get(state, default)
 
     @Slot(str, result="QVariantMap")
     def preparedFor(self, device_id):
@@ -215,7 +228,9 @@ class CameraPreparation(QObject):
             return {"state": state, "text": "", "problem": False}
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
-        out = {"state": state, "text": TEXT.get(state, TEXT["failed"]), "problem": True}
+        out = {"state": state, "text": self._text(device_id, state, TEXT["failed"]), "problem": True}
+        if state == "station-old":
+            out["brief"] = BRIEF_STATION_OLD  # the home card's one short line (owner, 2026-12-19); the hint says it all
         if device_id in self._flash:
             out.update(flash=self._flash[device_id]["way"], reason=self._flash[device_id]["reason"])
             out["text"] = TEXT["needs-flash"]
@@ -520,6 +535,10 @@ class CameraPreparation(QObject):
             update = firmware_pin.update_for(first.get("release", ""), virtual=virtual)
             if update:
                 return {"needs": "network", "reason": "update", "update": update}
+            # A NEWER Uhiles than this station knows: our firmware, the station is the old one — never flashed over.
+            newer = firmware_pin.newer_for(first.get("release", ""), virtual=virtual)
+            if newer:
+                return {"newer": newer}
             return {"needs": "network", "reason": "firmware"}
         if trust in ("own", "group"):
             info = {"trust": trust, "by": flash_mark.station_id(mark.get("pub", "")), "at": int(mark.get("at") or 0)}
@@ -587,6 +606,12 @@ class CameraPreparation(QObject):
                 decision = self._flash_decision(device_id, host, first)
                 if decision.get("failed"):
                     result["state"] = "failed"
+                    self._finished.emit(device_id, result)
+                    return
+                if decision.get("newer"):
+                    result.update(state="station-old", newer=decision["newer"])
+                    if self._on_home(device_id):
+                        result.update(self._where(item, host, first))
                     self._finished.emit(device_id, result)
                     return
                 if decision.get("needs"):
@@ -783,13 +808,13 @@ class CameraPreparation(QObject):
         same, moved = result.pop("same", None), result.pop("moved", "")
         update_found = state == "needs-flash" and result.get("flashReason") == "update" and result.get("update")
         if (
-            state in ("needs-claim", "needs-flash")
+            state in ("needs-claim", "needs-flash", "station-old")
             and same is not True
             and not update_found
             and self._on_home(device_id)
         ):
             # Not proven to be this camera: it stays on the home screen and is looked for (owner, 2026-12-08).
-            for key in ("flashWay", "flashReason", "update"):
+            for key in ("flashWay", "flashReason", "update", "newer"):
                 result.pop(key, None)
             state = "elsewhere"
             if moved and moved != host:
@@ -804,6 +829,11 @@ class CameraPreparation(QObject):
             return
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
         update = result.pop("update", None)
+        newer = result.pop("newer", None)
+        if state == "station-old" and newer:
+            self._newer[device_id] = dict(newer)
+        else:
+            self._newer.pop(device_id, None)
         if state == "needs-flash" and reason == "update" and update:
             self._note_update(device_id, update)
             self.changed.emit()

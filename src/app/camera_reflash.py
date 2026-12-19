@@ -46,8 +46,12 @@ import nor_layout as nl
 import own_firmware
 import upgrade_progress
 
-PLATFORM = "ssc30kq"
+PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
 SENSOR = "imx335"
+# The camera's own word about its chip, asked on the camera right before anything is sent (audit 2.1.37: the chip was
+# taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
+# first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
+CHIP_COMMAND = "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name 2>/dev/null"
 PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
 UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
@@ -87,6 +91,9 @@ TEXT = {
     "no-access": "Станція не може увійти на камеру. Прошийте її через адаптер або програматор.",
     "unreachable": "Камера не відповідає по мережі.",
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
+    "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
+    "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
+    "плату. Спробуйте ще раз або прошийте через адаптер.",
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
     "refused": "Камера відмовилась записати прошивку, нічого не змінено: ",
     "corrupt": "Прошивка дійшла до камери пошкодженою. Спробуйте ще раз.",
@@ -97,6 +104,13 @@ TEXT = {
     "no-fit": "Прошивка Uhiles не вміщається в розділи флешки цієї камери, нічого не змінено. "
     "Прошийте її через адаптер.",
 }
+
+
+def chip_of(text) -> str:
+    """The chip the camera named (CHIP_COMMAND), lower case; "" when it said nothing usable."""
+    lines = str(text or "").strip().splitlines()
+    value = lines[0].strip().lower() if lines else ""
+    return value if re.fullmatch(r"[a-z0-9_.-]{2,32}", value) else ""
 
 
 def partition_sizes(text: str) -> dict:
@@ -241,8 +255,10 @@ class CameraReflash(QObject):
             self.changed.emit()
             return
         identity = item.get("openipcIdentity") or {}
-        platform = str(identity.get("platform") or PLATFORM).lower()
-        if platform != PLATFORM:
+        # No default (universality rule): a chip the search already learned and that is not ours stops here; an
+        # unknown one is asked on the camera itself (_flash, chip_of) before anything is sent.
+        platform = str(identity.get("platform") or "").strip().lower()
+        if platform and platform != PLATFORM:
             self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
             self.changed.emit()
             return
@@ -356,6 +372,8 @@ class CameraReflash(QObject):
                 result = {"state": "failed", "text": TEXT[state], "adapter": state == "no-access"}
             elif answer.get("text"):
                 result = {"state": "failed", "text": answer["text"]}
+                if answer.get("adapter"):
+                    result["adapter"] = True
         except (OSError, ValueError, nl.FlashError) as error:
             reason = str(error).strip()
             result = {"state": "failed", "text": reason if reason and len(reason) < 200 else TEXT["failed"]}
@@ -364,6 +382,16 @@ class CameraReflash(QObject):
         self._done.emit(device_id, result)
 
     def _flash(self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None):
+        # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
+        _, out = session.run(CHIP_COMMAND)
+        chip = chip_of(out)
+        if chip != PLATFORM:
+            item = next((x for x in self._devices.items if x.get("id") == device_id), {}) or {}
+            known = str((item.get("openipcIdentity") or {}).get("platform") or "").strip().lower()
+            if chip and not chip.endswith("x"):  # a whole chip name, another one («ssc33x» is only a family)
+                return {"state": "failed", "text": TEXT["chip-other"].format(chip=chip.upper())}
+            if known != PLATFORM:  # nothing or only the family here, and the search did not learn the chip either
+                return {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True}
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
