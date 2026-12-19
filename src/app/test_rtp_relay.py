@@ -430,6 +430,46 @@ def test_without_a_key_frame_the_pause_ends_after_freeze_max():
     assert len(out) == 4 and not gate.frozen, "the player must never time out on a pause"
 
 
+def test_the_pause_still_ends_after_freeze_max_while_the_link_window_is_read_every_second():
+    """link_doctor reads window() once a second: that accounting must not push the pause's start forward (audit
+    2.1.37: the picture stayed frozen for good, FREEZE_MAX_S never passed)."""
+    from rtp_relay import FREEZE_MAX_S, FrameGate
+
+    gate = FrameGate(clock=lambda: 0.0)
+    for p in frame(0, 0, key=True):
+        gate.feed(p, 0.0, 0.0)
+    for p in frame(4, 3000)[1:]:
+        gate.feed(p, 0.1, 0.1)
+    assert gate.frozen
+    first = gate.window(1.0)
+    assert first["frozenMs"] == 900 and first["frozen"]
+    late = 0.1 + FREEZE_MAX_S + 0.1
+    out = []
+    for p in frame(8, 6000):
+        out += gate.feed(p, late, late)[0]
+    assert len(out) == 4 and not gate.frozen, "reading the window must not keep the picture frozen"
+    # every millisecond of the pause is counted once: 900 in the first window, the rest in the next
+    assert gate.window(2.0)["frozenMs"] == round((late - 1.0) * 1000)
+
+
+def test_with_intra_refresh_the_pause_ends_after_freeze_max_while_the_window_is_read():
+    from rtp_relay import FREEZE_MAX_S
+
+    gate = healing_gate()
+    for p in frame(0, 0, key=True):
+        gate.feed(p, 0.0, 0.0)
+    for p in frame(4, 3000)[1:]:
+        gate.feed(p, 0.1, 0.1)
+    assert gate.frozen
+    seq, ts, now = 8, 6000, 0.2
+    while now < 0.1 + FREEZE_MAX_S + 0.3:
+        for p in frame(seq, ts):
+            gate.feed(p, now, now)
+        gate.window(now)  # read far more often than once a second: the worst case
+        seq, ts, now = seq + 4, ts + 3000, now + 0.1
+    assert not gate.frozen
+
+
 def healing_gate(wave=5):
     from rtp_relay import FrameGate
 
