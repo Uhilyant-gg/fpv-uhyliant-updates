@@ -55,7 +55,7 @@ Item {
  // The ban from the update gate (starlink_safety): the verdict says it first, never «летіти можна» under it.
  readonly property var safety: starlinkDish.safety || ({})
  readonly property bool banned: dishUp && safety.blocked === true
- readonly property string statusLevel: !dishUp ? "problem" : (banned ? (safety.reason === "faulted" ? "problem" : "attention") : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready"))))
+ readonly property string statusLevel: !dishUp ? "problem" : (banned ? (safety.reason === "faulted" ? "problem" : (safety.reason === "reboot-required" ? "attention" : "busy")) : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready"))))
  // «На зв’язку · антена гаряча, швидкість знижена»: the state, then why.
  readonly property string statusText: {
   if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
@@ -174,7 +174,7 @@ Item {
  ]
  readonly property var lastOutage: (starlinkDish.events || []).filter(function (e) { return e.kind === "outage" })[0]
  readonly property string selfTestWord: selfFailed ? "не пройшла" + (det.selfTestText && det.selfTestText.indexOf(": ") > 0 ? " (" + det.selfTestText.split(": ")[1] + ")" : "") : (det.selfTest === "passed" ? "пройдена" : (det.selfTestText || "—"))
- readonly property string stateWord: !dishUp ? "" : (statusLevel === "ready" ? "усе гаразд" : (statusLevel === "problem" ? "є проблема" : "є зауваження"))
+ readonly property string stateWord: !dishUp ? "" : (statusLevel === "ready" ? "усе гаразд" : (statusLevel === "problem" ? "є проблема" : (statusLevel === "busy" ? "в процесі" : "є зауваження")))
  readonly property var stateRows: [
   {k: "Самоперевірка", v: selfTestWord, level: selfFailed ? "warn" : ""},
   {k: "Сигнал", v: st.snrAboveNoise === undefined ? "—" : (st.snrPersistentlyLow ? "довго слабкий" : (st.snrAboveNoise ? "добрий" : "слабкий")), level: st.snrAboveNoise === false ? "warn" : ""},

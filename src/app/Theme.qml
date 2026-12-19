@@ -4,7 +4,8 @@ import QtQuick
 // works when a panel is loaded alone (tests, separate windows). Dark is the default; light is for
 // bright sun and is chosen in Settings → Appearance (saved by uiPreferences).
 //
-// State vocabulary is fixed: ready / attention / problem / unknown. A state is always shown as
+// State vocabulary is fixed: ready / busy / attention / problem / unknown («busy»: a normal process that ends by itself,
+// e.g. the dish's update or the camera's reboot by the station: blue ⟳, never red, audit 2026-12-19). A state is always shown as
 // colour + icon + word, never colour alone.
 QtObject {
  id: theme
@@ -45,6 +46,8 @@ QtObject {
  readonly property color warnTint: dark ? "#3a2f0c" : "#fbf0d4"
  readonly property color badTint: dark ? "#3d1517" : "#fbe2e2"
  readonly property color unknownTint: dark ? "#1e2731" : "#edf0f3"
+ readonly property color busy: accent
+ readonly property color busyTint: dark ? "#13273d" : "#e1eefb"
 
  // Over live video the look never changes: the picture behind decides the contrast.
  readonly property color overlay: "#d90a0f15"
@@ -90,11 +93,12 @@ QtObject {
   if (level === "ok" || level === "ready" || level === "good") return "ok"
   if (level === "warn" || level === "attention" || level === "warning" || level === "caution") return "warn"
   if (level === "bad" || level === "problem" || level === "error" || level === "danger") return "bad"
+  if (level === "busy") return "busy"  // a process that ends by itself: the window's blue
   return "off"
  }
- function winFill(level) { var l = winLevel(level); return l === "ok" ? winOkFill : (l === "warn" ? winWarnFill : (l === "bad" ? winBadFill : winMuted)) }
- function winTextOf(level) { var l = winLevel(level); return l === "ok" ? winOkText : (l === "warn" ? winWarnText : (l === "bad" ? winBadText : winText2)) }
- function winBgOf(level) { var l = winLevel(level); return l === "ok" ? winOkBg : (l === "warn" ? winWarnBg : (l === "bad" ? winBadBg : winTile)) }
+ function winFill(level) { var l = winLevel(level); return l === "busy" ? winAccentFill : l === "ok" ? winOkFill : (l === "warn" ? winWarnFill : (l === "bad" ? winBadFill : winMuted)) }
+ function winTextOf(level) { var l = winLevel(level); return l === "busy" ? winAccentText : l === "ok" ? winOkText : (l === "warn" ? winWarnText : (l === "bad" ? winBadText : winText2)) }
+ function winBgOf(level) { var l = winLevel(level); return l === "busy" ? winAccentBg : l === "ok" ? winOkBg : (l === "warn" ? winWarnBg : (l === "bad" ? winBadBg : winTile)) }
  // Numbers in the windows: «4,3», never «4.3» (the mockup).
  function winNum(value, digits) {
   if (value === null || value === undefined || value === "" || isNaN(Number(value))) return "—"
@@ -120,19 +124,28 @@ QtObject {
  function normalize(state) {
   if (state === "ready" || state === "ok" || state === "playing" || state === "connected" || state === "available" || state === "verified") return "ready"
   if (state === "problem" || state === "error" || state === "bad" || state === "disconnected" || state === "lost") return "problem"
-  if (state === "attention" || state === "warning" || state === "degraded" || state === "stale" || state === "checking" || state === "reconnecting" || state === "stalled") return "attention"
+  if (state === "busy" || state === "updating" || state === "rebooting" || state === "working") return "busy"
+  if (state === "attention" || state === "warn" || state === "warning" || state === "degraded" || state === "stale" || state === "checking" || state === "reconnecting" || state === "stalled") return "attention"
   return "unknown"
  }
  function stateColor(state) {
   var s = normalize(state)
-  return s === "ready" ? ok : (s === "problem" ? bad : (s === "attention" ? warn : unknown))
+  return s === "ready" ? ok : (s === "problem" ? bad : (s === "attention" ? warn : (s === "busy" ? busy : unknown)))
  }
  function stateTint(state) {
   var s = normalize(state)
-  return s === "ready" ? okTint : (s === "problem" ? badTint : (s === "attention" ? warnTint : unknownTint))
+  return s === "ready" ? okTint : (s === "problem" ? badTint : (s === "attention" ? warnTint : (s === "busy" ? busyTint : unknownTint)))
  }
  function stateIcon(state) {
   var s = normalize(state)
-  return s === "ready" ? "✓" : (s === "problem" ? "✕" : (s === "attention" ? "!" : "?"))
+  return s === "ready" ? "✓" : (s === "problem" ? "✕" : (s === "attention" ? "!" : (s === "busy" ? "⟳" : "?")))
  }
+ // ONE order of severity for every bar and panel (instead of a copy in each): nothing known yet (""), ready and a
+ // process in progress count as nothing wrong; unknown, then attention, then problem. «worse» keeps the worse of two.
+ function rank(state) {
+  if (state === undefined || state === null || state === "") return 0
+  var s = normalize(state)
+  return s === "problem" ? 4 : (s === "attention" ? 3 : (s === "unknown" ? 2 : (s === "busy" ? 1 : 0)))
+ }
+ function worse(a, b) { return rank(b) > rank(a) ? b : a }
 }

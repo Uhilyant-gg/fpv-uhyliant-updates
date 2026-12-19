@@ -85,8 +85,9 @@ Rectangle {
  readonly property bool preflightKnown: typeof preflightCheck !== "undefined" && preflightCheck !== null
  readonly property var preflightLink: preflightKnown ? (preflightCheck.problems, preflightCheck.problemsFor("link")) : []
  readonly property var preflightHardware: preflightKnown ? (preflightCheck.problems, preflightCheck.problemsFor("hardware")) : []
- function rank(level) { return level === "problem" ? 3 : (level === "attention" ? 2 : (level === "unknown" ? 1 : 0)) }
- function worse(a, b) { return rank(b) > rank(a) ? b : a }
+ // The one scale of severity lives in Theme (ready < busy < unknown < attention < problem).
+ function rank(level) { return theme.rank(level) }
+ function worse(a, b) { return theme.worse(a, b) }
  function problemsLevel(list) { var out = "ready"; for (var i = 0; i < list.length; i++) out = worse(out, list[i].level || "attention"); return out }
  function problemText(p) { return p.label + ": " + p.text }
  // The bar's one line: only the facts («GPS: немає фіксу»); the whole cause stays in the hover hint and the panels.
@@ -96,9 +97,9 @@ Rectangle {
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
  readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
  readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
- // The dish's own tile: an update / a reboot is a process, not a fault (yellow until the «в процесі» level), a dish
- // asking for a restart is yellow, a failed update is red.
- function dishBanLevel(reason) { return reason === "faulted" ? "problem" : "attention" }
+ // The dish's own tile: an update / a reboot is a process, not a fault («в процесі», blue), a dish asking for a restart
+ // is yellow, a failed update is red.
+ function dishBanLevel(reason) { return reason === "faulted" ? "problem" : (reason === "reboot-required" ? "attention" : "busy") }
  function armText() { return "ARM заборонено: " + armBlocked }
  // On the bar only what blocks it, in one word («ARM заборонено: зв’язок»); the whole reason is the first line of
  // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
@@ -626,6 +627,22 @@ Rectangle {
    // The hint is a child of the block, not the block itself: its own properties are named through its id
    // (2.1.2: «ReferenceError: safety is not defined»).
    HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." + starlinkStatus.cutText }
+  }
+  // «ARM заборонено» (arm_block): ONE chip for every reason, beside the three tiles and never painting them (audit
+  // 2026-12-19). Red when the station really holds the switch, amber when it cannot (a radio wired straight to the
+  // flight controller), blue while only the dish's update forbids it.
+  Item {
+   id: armChip
+   objectName: "flightBarArmChip"
+   visible: root.armBlocked !== ""
+   readonly property string level: root.armByDishOnly ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
+   Layout.preferredWidth: armChipText.implicitWidth + 28
+   Layout.preferredHeight: 26
+   Layout.alignment: Qt.AlignVCenter
+   Rectangle { anchors.fill: parent; radius: 13; color: theme.stateTint(armChip.level); border.color: theme.stateColor(armChip.level) }
+   Text { id: armChipText; anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + " ARM заборонено"; color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
+   MouseArea { anchors.fill: parent; onClicked: root.armByDishOnly ? root.openStarlink() : root.openHardware() }
+   HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — станція не може заборонити (пульт підключено до польотника напряму): не армте.") }
   }
   // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
   Info {
