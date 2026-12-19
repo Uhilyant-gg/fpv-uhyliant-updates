@@ -17,6 +17,7 @@ import app_paths
 import gui_offload
 
 import os
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -132,6 +133,22 @@ def _media_format(file_format):
     if QMediaFormat.AudioCodec.AAC in media_format.supportedAudioCodecs(QMediaFormat.ConversionMode.Encode):
         media_format.setAudioCodec(QMediaFormat.AudioCodec.AAC)
     return media_format
+
+
+MATROSKA_WITH_SOUND_BROKEN = sys.platform == 'win32'
+
+
+def container_options(options, broken=None):
+    """The options a file is really recorded with. On Windows Qt's H.264 encoder (Media Foundation) hands the Matroska
+    muxer frames whose time stamps go back as soon as a sound track is mixed in ("non monotonically increasing dts"):
+    the file comes out silent or broken. MP4 takes the same frames fine, so a recording with sound there is MP4."""
+    if (
+        (MATROSKA_WITH_SOUND_BROKEN if broken is None else broken)
+        and options.get('format') == 'mkv'
+        and options.get('sound') == '1'
+    ):
+        return dict(options, format='mp4')
+    return options
 
 
 class QtRecorderPipeline:
@@ -579,7 +596,7 @@ class DvrRuntime(QObject):
         if self._starting:
             return False
         folder = self.folder
-        options = self.options
+        options = container_options(self.options)
         name = dvr.recording_file_name(self._now(), self._camera_name)
         if options['format'] == 'mkv':
             name = name[: -len('.mp4')] + '.mkv'

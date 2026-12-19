@@ -499,3 +499,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   station camera whose video arrives becomes the home camera (kept while its video arrives, paused counts); its agent starts
   status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
   stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
+
+## Recording with sound on Windows = MP4 (2026-12-19)
+
+Default recording is MKV (#781), but on Windows Qt's H.264 encoder (h264_mf, Media Foundation) gives the Matroska muxer frames
+with going-back time stamps once a sound track is mixed in («non monotonically increasing dts», file silent/broken; the
+Windows CI test `test_the_cameras_sound_goes_into_the_recording` failed on it, also reproduced locally). The same frames in MP4
+are fine. So `dvr_runtime.container_options`: Windows + MKV + sound on = the file is recorded as MP4; sound off or other
+systems keep MKV. Cost: on Windows a recording with sound is again an MP4 (does not open after a power loss). NOT verified on
+the drone/hardware. Own fix later: a different encoder or muxing the audio separately.

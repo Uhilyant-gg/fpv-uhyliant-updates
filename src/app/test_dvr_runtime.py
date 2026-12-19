@@ -70,6 +70,11 @@ class Clock:
         return self.value
 
 
+@pytest.fixture(autouse=True)
+def _matroska_everywhere(monkeypatch):
+    monkeypatch.setattr('dvr_runtime.MATROSKA_WITH_SOUND_BROKEN', False)  # the Windows switch has its own test
+
+
 @pytest.fixture
 def make(tmp_path):
     FakePipeline.instances = []
