@@ -818,11 +818,13 @@ Item {
             // While the update runs the card shows only a spinner (owner 2026-12-09 «Б»); a failure keeps its reason.
             // A firmware update is offered by the blue button alone (owner 2026-12-15): no text under the name.
             visible: statusSlot.prepare
-            text: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
+            // «brief»: a short line that fits the card whole; the whole text is in the hint and in the camera's ⚙.
+            readonly property string full: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
+            text: !failed && block.brief ? block.brief : full
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 12
             elide: Text.ElideRight
-            HoverHint { text: parent.text }
+            HoverHint { text: parent.full }
            }
           }
          }

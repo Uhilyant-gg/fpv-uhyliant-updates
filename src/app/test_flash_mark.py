@@ -732,6 +732,7 @@ def test_a_camera_on_a_newer_uhiles_says_update_the_station_and_is_never_offered
     assert prep.flashFor("c1") == {} and prep.updateFor("c1") == {}, "no wipe, no «Оновити»"
     block = prep.blockFor("c1")
     assert block["state"] == "station-old" and block["problem"] and "flash" not in block, "flight waits, no flash"
+    assert block["brief"] == "Оновіть станцію", "the home card's short line; the whole text in the hint and the ⚙"
     assert (
         "Uhiles v9.9.9" in block["text"]
         and "Оновіть станцію" in block["text"]

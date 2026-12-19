@@ -75,6 +75,7 @@ TEXT = {
     "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+BRIEF_STATION_OLD = "Оновіть станцію"
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
     "none": "На камері немає мітки, що її прошила ця станція.",
@@ -228,6 +229,8 @@ class CameraPreparation(QObject):
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
         out = {"state": state, "text": self._text(device_id, state, TEXT["failed"]), "problem": True}
+        if state == "station-old":
+            out["brief"] = BRIEF_STATION_OLD  # the home card's one short line (owner, 2026-12-19); the hint says it all
         if device_id in self._flash:
             out.update(flash=self._flash[device_id]["way"], reason=self._flash[device_id]["reason"])
             out["text"] = TEXT["needs-flash"]
