@@ -1,1 +1,0 @@
-test_camera_zone.py test_camera_zone_qml.py test_extra_windows.py test_flight_time_left.py test_landing_zone.py test_landing_zone_qml.py test_osd_compass.py test_qml_model_bindings.py test_starlink_dish.py test_starlink_runtime.py test_zone_autozoom.py test_zone_brackets_qml.py test_zone_left_click_qml.py test_zone_state_qml.py test_zone_tracker.py 
