@@ -2,6 +2,8 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AUDIT 2.1.37, NETWORK (2026-12-18): the hub's uh-meet id is secret now, a camera listens only to the hub PC and
+  the stations, hub key rotation not built (options) — see `starlink-network.md` («NETWORK SECURITY, AUDIT 2.1.37»).
 - ONE PILOT IN A GROUP (owner 2026-12-11, «А»; goes with 2.1.16; NOT verified on hardware): the agent keeps one key
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings

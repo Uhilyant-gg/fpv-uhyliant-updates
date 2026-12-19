@@ -245,8 +245,10 @@ class FakeHub:
     def address_of(self, camera_id):
         return "10.47.1.0" if camera_id in self.added else ""
 
-    def camera_config(self, camera_id, key):
+    def camera_config(self, camera_id, key, has=None):
         import wireguard_hub
+
+        self.has = has
 
         self.added[camera_id] = key
         return wireguard_hub.camera_config("10.47.1.0", self.hub_key, self.points)
@@ -295,6 +297,7 @@ def test_our_camera_gets_the_hub_and_is_told_again_when_the_hub_moves(tmp_path, 
     wg = devices.prepared["c1"]["wireguard"]
     assert wg == {"state": "ok", "address": "10.47.1.0", "sig": hub.signature()}
     assert hub.added == {"c1": "B" * 43 + "="}
+    assert hub.has == "", "the hub is told which rendezvous id the camera held (none: a new camera)"
     assert "endpoint=93.184.216.34:51847" in camera.wg_conf and "address=10.47.1.0/16" in camera.wg_conf
     # On the home screen; the hub's public address changes: the camera is told again, but the link the video goes
     # over is NOT restarted (uhwg reads its endpoints at every try; owner's drone 2026-12-11: each restart = 5–10 s

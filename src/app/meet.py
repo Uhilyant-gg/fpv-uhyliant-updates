@@ -14,8 +14,13 @@ on the PC's side too) the direct link fails: then the hub reaches the camera thr
 - while a camera does not answer, the hub reads the camera's record and points the camera's peer at it, so the hub
   sends toward the camera while the camera sends toward the hub: both NATs open at once.
 
-The write token is random, kept in Windows Credential Manager, never logged. Nothing in a record is secret: WireGuard
-itself proves who is at the other end. The worker's address is not in the source (it names the owner's account):
+The write token is random, kept in Windows Credential Manager, never logged. WireGuard itself proves who is at the other
+end, but a record says WHERE a station or a drone is (public and LAN addresses), and the worker gives it to anyone who
+knows its id. So the hub's id is secret (audit 2026-12-18): ``hub_id_for`` makes it from the write token, the cameras
+are told it in their config (``meet_hub=``; uhwg takes any id, no firmware change). The older id, sha256 of the hub's
+public key (that key is in every invitation code, so whoever once saw a code could follow the hub for good), is still
+published only while a camera of this hub may hold it (wireguard_hub: «legacy»). A camera's own id stays sha256 of its
+public key: that key is known only to its hub. The worker's address is not in the source (it names the owner's account):
 the release writes it into agent/meet.url from the repository variable MEET_URL; FPV_MEET_URL overrides it.
 """
 
@@ -78,6 +83,16 @@ def base_url(env=None, path: Path = URL_FILE) -> str:
 def id_for(public_key: str) -> str:
     """The id of a WireGuard public key in the rendezvous (uhwg: `wg pubkey | tr -d '\\n' | sha256sum | cut -c1-32`)."""
     return hashlib.sha256(str(public_key).strip().encode("ascii")).hexdigest()[:32]
+
+
+def hub_id_for(public_key: str, token: str) -> str:
+    """The hub's secret id in the rendezvous: nobody without the hub's write token can work it out, and the token
+    cannot be worked out from it. No token = the older public id."""
+    token = str(token or "").strip()
+    if not token:
+        return id_for(public_key)
+    text = "uh-meet-hub-2\n" + token + "\n" + str(public_key).strip()
+    return hashlib.sha256(text.encode("ascii", "ignore")).hexdigest()[:32]
 
 
 def _address(value, family=None) -> str:
@@ -265,6 +280,7 @@ class HubToken:
     def __init__(self, vault=None):
         self._vault = vault
         self._value = ""
+        self.kept = False  # the token is in the vault: the same at the next start (the hub's secret id hangs on it)
         self._lock = threading.Lock()
 
     def get(self) -> str:
@@ -279,28 +295,38 @@ class HubToken:
                     stored = None
             if stored:
                 self._value = bytes(stored).decode("ascii", "ignore")
+                self.kept = True
             else:
                 self._value = secrets.token_hex(24)
                 if self._vault is not None:
                     try:
                         self._vault.put(TOKEN_KEY, self._value.encode("ascii"))
+                        self.kept = True
                     except Exception:  # noqa: BLE001
                         pass
             return self._value
 
 
 class HubPublisher:
-    """Publishes the hub's place: on a change of its addresses, else every 6 h. ``tick`` blocks (a thread)."""
+    """Publishes the hub's place: on a change of its addresses, else every hour. ``tick`` blocks (a thread)."""
 
     def __init__(self, client: Client, token: HubToken, gather, clock=time.monotonic):
         self._client, self._token, self._gather, self._clock = client, token, gather, clock
-        self._sent: tuple | None = None
-        self._at = -1e18
+        self._sent: dict[str, tuple] = {}  # record id -> (what was sent, when)
         self.state = ""  # "", "ok", "taken", "unreachable"
         self.public_ip = ""
 
-    def tick(self, hub_key: str, port: int, relay=None) -> bool:
-        """True when the hub's place changed (or was published for the first time)."""
+    def hub_id(self, hub_key: str) -> str:
+        """The id this hub publishes under: the secret one (hub_id_for) when its token is kept between starts, else
+        the older public one (a token for this run only would give the cameras a dead id at the next start)."""
+        if not hub_key:
+            return ""
+        token = self._token.get()
+        return hub_id_for(hub_key, token) if self._token.kept else id_for(hub_key)
+
+    def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True) -> bool:
+        """True when the hub's place changed (or was published for the first time). ``legacy``: a camera may still
+        hold the older public id (its config not rewritten yet), so the same record goes there too."""
         if not hub_key:
             return False
         lan, v6 = self._gather()
@@ -312,15 +338,21 @@ class HubPublisher:
         self.public_ip = seen
         now = self._clock()
         key = (json.dumps(record, sort_keys=True), seen)
-        if key == self._sent and now - self._at < REFRESH_S:
-            return False
-        status = self._client.put(id_for(hub_key), self._token.get(), record)
-        if status == 200:
-            changed = key != self._sent
-            self._sent, self._at, self.state = key, now, "ok"
-            return changed
-        self.state = "taken" if status in (401, 403) else "unreachable"
-        return False
+        ids = [self.hub_id(hub_key)]
+        if legacy and id_for(hub_key) not in ids:
+            ids.append(id_for(hub_key))
+        changed = False
+        for record_id in ids:
+            sent, at = self._sent.get(record_id, (None, -1e18))
+            if key == sent and now - at < REFRESH_S:
+                continue
+            status = self._client.put(record_id, self._token.get(), record)
+            if status == 200:
+                self._sent[record_id] = (key, now)
+                changed = changed or key != sent
+            if record_id == ids[0]:
+                self.state = "ok" if status == 200 else "taken" if status in (401, 403) else "unreachable"
+        return changed
 
 
 class CameraFinder:

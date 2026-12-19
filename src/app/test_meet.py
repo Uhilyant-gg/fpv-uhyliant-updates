@@ -133,7 +133,8 @@ def test_hub_publishes_on_a_change_and_every_six_hours_only(tmp_path):
     vault = Vault()
     h, _ = make_hub(tmp_path, server, alive=lambda ip: True, clock=clock, vault=vault)
     h.meetTick()
-    hub_id = meet.id_for(HUB)
+    hub_id = h.meet_id()
+    assert hub_id != meet.id_for(HUB) and meet.id_for(HUB) not in server.records, "the secret id only"
     assert server.records[hub_id] == ({"v": 1, "port": 51847, "lan": ["192.168.1.10"]}, "198.51.100.7")
     token = vault.data[meet.TOKEN_KEY].decode()
     assert len(token) == 48 and token not in repr(h.__dict__.get("_reach"))
@@ -150,7 +151,7 @@ def test_hub_publishes_on_a_change_and_every_six_hours_only(tmp_path):
     # the same token after a restart (Credential Manager), so the id stays ours
     h2, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=vault)
     h2.meetTick()
-    assert h2._publisher.state == "ok"
+    assert h2._publisher.state == "ok" and h2.meet_id() == hub_id
 
 
 def test_hub_points_at_a_silent_camera_and_lets_go_when_it_answers(tmp_path):
@@ -161,7 +162,8 @@ def test_hub_points_at_a_silent_camera_and_lets_go_when_it_answers(tmp_path):
     h, backend = make_hub(tmp_path, server, alive=lambda ip: answering["on"], clock=clock, reach=reach)
     camera_key = key(7)
     config = h.camera_config("cam-1", camera_key)
-    assert f"meet={URL}" in config and f"meet_hub={meet.id_for(HUB)}" in config and "listen=51848" in config
+    assert f"meet={URL}" in config and f"meet_hub={h.meet_id()}" in config and "listen=51848" in config
+    assert h.meet_id() != meet.id_for(HUB), "not the id anyone with an invitation code can work out"
     assert wh.plain_config(config) == wh.camera_config(h.address_of("cam-1"), HUB, h.endpoints())
     # the camera has not published yet: «Зв’язок» says why
     h.meetTick()
@@ -199,7 +201,7 @@ def test_cgnat_pc_says_so_in_plain_words(tmp_path):
     h.meetTick()
     assert h.meetReason("cam-2") == "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
     server.up = False
-    h._publisher._sent = None
+    h._publisher._sent = {}
     h.meetTick()
     assert h.meetReason("cam-2").startswith("Довідник недоступний")
 
@@ -321,12 +323,12 @@ def test_pc_moved_is_seen_in_2_s_and_published_at_once(tmp_path):
     place["net"] = ("192.168.1.10", "", "192.168.1.1/7/aa:bb:cc:00:00:02")
     server.ip = "203.0.113.50"
     h.netLook()
-    assert moved == [clock.now] and server.records[meet.id_for(HUB)][1] == "203.0.113.50"
+    assert moved == [clock.now] and server.records[h.meet_id()][1] == "203.0.113.50"
     assert server.writes == writes + 1
     assert h._meet_timer.interval() == meet.FAST_EVERY_S * 1000
     # a silent camera's record is read every 2 s now, not every 30 s
     camera_key = key(7)
-    h.camera_config("cam-1", camera_key)
+    h.camera_config("cam-1", camera_key, has="")  # a new camera: it never held the older id
     server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
     h.meetTick()
     clock.now += meet.FAST_EVERY_S
@@ -622,10 +624,10 @@ def test_pc_moved_while_a_look_runs_is_published_right_after_it(tmp_path):
     h._meet_busy = True  # a look still running
     server.ip = "203.0.113.77"
     h.networkMoved()
-    assert server.records[meet.id_for(HUB)][1] != "203.0.113.77", "not while busy"
+    assert server.records[h.meet_id()][1] != "203.0.113.77", "not while busy"
     h._meet_done(False)
     QCoreApplication.processEvents()
-    assert server.records[meet.id_for(HUB)][1] == "203.0.113.77"
+    assert server.records[h.meet_id()][1] == "203.0.113.77"
     assert not h._meet_again
 
 
@@ -675,3 +677,124 @@ def test_the_rendezvous_is_asked_over_ipv4_first_and_any_way_without_it():
 
     client._opens = [no_v4, any_way]
     assert client.my_ip() == "203.0.113.9" and tried == ["v4", "any"]
+
+
+# --- the hub's secret id (audit 2026-12-18): a record says where the station is, and a GET needs no token --------------
+def test_the_hubs_id_cannot_be_worked_out_from_its_public_key():
+    token = "t" * 48
+    secret = meet.hub_id_for(HUB, token)
+    assert meet.ID.fullmatch(secret) and secret != meet.id_for(HUB)
+    assert secret == meet.hub_id_for(HUB, token), "the same at every start"
+    assert secret != meet.hub_id_for(HUB, "u" * 48) and secret != meet.hub_id_for(key(3), token)
+    assert token not in secret
+    assert meet.hub_id_for(HUB, "") == meet.id_for(HUB), "no token: the older id"
+
+
+def test_without_a_kept_token_the_hub_stays_on_the_older_id(tmp_path):
+    """A token for this run only would give the cameras an id that is dead at the next start."""
+
+    class NoVault:
+        def get(self, k):
+            raise OSError("no Credential Manager")
+
+        def put(self, k, v):
+            raise OSError("no Credential Manager")
+
+    server = FakeMeet()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=NoVault())
+    h.meetTick()
+    assert h.meet_id() == meet.id_for(HUB) and list(server.records) == [meet.id_for(HUB)]
+    assert f"meet_hub={meet.id_for(HUB)}" in h.camera_config("cam-1", key(7))
+
+
+def test_the_older_id_is_published_only_while_a_camera_still_holds_it(tmp_path):
+    """A camera prepared by an older station looks for the hub under the public id: it must find the PC after a
+    network change until its config is rewritten. Once every camera's config was seen without that id, the hub's
+    place is no longer written where anyone with an invitation code could read it."""
+    server, clock = FakeMeet(), Clock()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, clock=clock)
+    old, new = meet.id_for(HUB), h.meet_id()
+    h._book.put("cam-1", key(7))  # a camera from before the update: what it holds is not known
+    h.meetTick()
+    assert server.records[new] == server.records[old], "both: the camera may still ask the older one"
+    # «Підготовка» saw the older id in its config (and now writes the new one): still both
+    config = h.camera_config("cam-1", key(7), has=old)
+    assert f"meet_hub={new}" in config
+    server.ip = "203.0.113.50"
+    h.meetTick()
+    assert server.records[old][1] == server.records[new][1] == "203.0.113.50"
+    # the next check saw the new id on the camera: the older record is left alone (it lapses on the worker)
+    h.camera_config("cam-1", key(7), has=new)
+    server.ip = "203.0.113.77"
+    h.meetTick()
+    assert server.records[new][1] == "203.0.113.77" and server.records[old][1] == "203.0.113.50"
+    # kept across a restart of the station
+    again, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=h._vault)
+    assert again.meet_id() == new and not again._legacy_meet()
+    # a camera with an older uhwg (no rendezvous in its config) never asks: no older record for it either
+    again.camera_config("cam-2", key(8), has="")
+    assert not again._legacy_meet()
+    # a camera a member's older station prepared (it does not say what the camera holds): the older id again
+    again.camera_join("cam-3", key(9))
+    assert again._legacy_meet()
+    # the same camera flashed anew (another key): not known again
+    again.camera_config("cam-1", key(10))
+    assert "meet" not in again._book.items()["cam-1"]
+
+
+def test_a_failed_write_under_the_older_id_does_not_hide_the_hubs_state(tmp_path):
+    server = FakeMeet()
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True)
+    h._book.put("cam-1", key(7))
+    server.tokens[meet.id_for(HUB)] = "someone-else"  # the older id taken by another writer
+    h.meetTick()
+    assert h._publisher.state == "ok" and h.meet_id() in server.records
+
+
+def test_a_members_camera_is_told_the_group_hubs_secret_id(tmp_path):
+    class Server:
+        def __init__(self, owner):
+            self.owner, self.has = owner, []
+
+        def wireguard_station(self, k):
+            return self.owner.station_join("abcdef0123", k)
+
+        def wireguard_camera(self, camera_id, k, has=None):
+            self.has.append(has)
+            return self.owner.camera_join(camera_id, k, has=has)
+
+        def wireguard_hub_endpoint(self):
+            return "198.51.100.7:51847"
+
+    class MemberBackend(FakeBackend):
+        def public_key(self):
+            return key(150)
+
+    (tmp_path / "o").mkdir()
+    (tmp_path / "m").mkdir()
+    owner, _ = make_hub(tmp_path / "o", FakeMeet(), alive=lambda ip: True)
+    server = Server(owner)
+    member = wh.WireGuardHub(
+        peers_path=tmp_path / "m" / "wg-peers.json",
+        backend=MemberBackend(),
+        member=lambda: True,
+        server=server,
+        run_async=False,
+        timer=False,
+        platform="win32",
+        meet_url=URL,
+    )
+    member.checkReach()
+    assert member.state == "ready" and member.meet_id() == owner.meet_id() != meet.id_for(HUB)
+    config = member.camera_config("cam-m", key(7), has=meet.id_for(HUB))
+    assert f"meet_hub={owner.meet_id()}" in config and server.has == [meet.id_for(HUB)]
+    assert owner._legacy_meet(), "that camera held the older id a moment ago"
+    member.camera_config("cam-m", key(7), has=owner.meet_id())
+    assert not owner._legacy_meet()
+    assert member.signature() == owner.signature()
+    # an older group server gives no id: the member's camera keeps the public one (the only one that hub publishes)
+    info = wh.WireGuardHub._clean_info({"hubKey": HUB, "endpoints": ["198.51.100.7:51847"], "meetHub": "x" * 32})
+    assert info["meetHub"] == ""
+    assert f"meet_hub={meet.id_for(HUB)}" in wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "")
+    with pytest.raises(ValueError):
+        wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "not-an-id")

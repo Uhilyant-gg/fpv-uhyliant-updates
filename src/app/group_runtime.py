@@ -924,9 +924,13 @@ class GroupRuntime(QObject):
                 self._account.update_server(wg=wg)
         return answer
 
-    def wireguard_camera(self, device_id, key):
-        """A camera of this station onto the group's hub ({address, hubKey, endpoints, sig}) or None. Blocking."""
-        return self._member_post('/v1/camera-wg', {'camera': str(device_id), 'key': str(key)})
+    def wireguard_camera(self, device_id, key, has=None):
+        """A camera of this station onto the group's hub ({address, hubKey, endpoints, sig, meetHub}) or None.
+        Blocking. ``has``: the hub's rendezvous id in that camera's config now ('' none; None = not looked at)."""
+        body = {'camera': str(device_id), 'key': str(key)}
+        if has is not None:
+            body['meetHas'] = str(has)
+        return self._member_post('/v1/camera-wg', body)
 
     def wireguard_hub_endpoint(self):
         """Where this station dials the hub: the hub's address that answered (the next one after the hub stops

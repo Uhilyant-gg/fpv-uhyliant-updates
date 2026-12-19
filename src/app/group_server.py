@@ -850,7 +850,7 @@ class GroupServerState:
             answer = None
         return (200, answer) if answer else (503, {'error': 'hub', 'hub': str(getattr(WIREGUARD_HUB, 'state', ''))})
 
-    def wireguard_camera(self, node, camera_id, key):
+    def wireguard_camera(self, node, camera_id, key, has=None):
         """A member's camera with our firmware: its key onto the hub, its address and the hub's details back. A key that
         replaces another one is refused while another station flies that camera (audit B1)."""
         if self.member(node) is None:
@@ -868,7 +868,8 @@ class GroupServerState:
                 self._key_journal(node, camera_id, 'key', 'busy')
                 return 409, {'error': 'busy', 'flyingBy': flying}
         try:
-            answer = WIREGUARD_HUB.camera_join(camera_id, key)
+            # ``has``: the rendezvous id that camera holds now (only a newer member station says it).
+            answer = WIREGUARD_HUB.camera_join(camera_id, key, has=has if isinstance(has, str) else None)
         except (OSError, ValueError):
             answer = None
         if known != key:
@@ -971,7 +972,9 @@ def make_handler(state, node_of, member_of=None):
             if self.path == '/v1/wg/station':
                 return self._answer(*state.wireguard_station(member, body.get('key')))
             if self.path == '/v1/camera-wg':
-                return self._answer(*state.wireguard_camera(member, body.get('camera'), body.get('key')))
+                return self._answer(
+                    *state.wireguard_camera(member, body.get('camera'), body.get('key'), body.get('meetHas'))
+                )
             if self.path == '/v1/camera-wg/remove':
                 return self._answer(*state.remove_camera_wireguard(member, body.get('camera')))
             if self.path in ('/v1/me/settings', '/v1/group/settings'):

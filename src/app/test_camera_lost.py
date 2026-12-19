@@ -218,7 +218,7 @@ def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tm
             self.calls.append(("station", node, key))
             return {"address": "10.47.0.2", "hubKey": "K"} if key == "good" else None
 
-        def camera_join(self, camera_id, key):
+        def camera_join(self, camera_id, key, has=None):
             self.calls.append(("camera", camera_id, key))
             return {"address": "10.47.1.0", "hubKey": "K"}
 

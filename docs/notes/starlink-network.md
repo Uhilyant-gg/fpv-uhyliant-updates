@@ -2,6 +2,31 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- NETWORK SECURITY, AUDIT 2.1.37 (2026-12-18; NOT released, NOT verified on a live network; owner «Роби все необхідне»):
+  (1) uh-meet: a GET needs no token and the hub's id was sha256(hub public key) — that key is in every invitation
+  code, so whoever once saw a code could read the group PC's public/LAN addresses (and, with a relay, its cameras'
+  ids) for good. Now the hub's id is SECRET: meet.hub_id_for(public key, write token) (the token must be kept in
+  Credential Manager, else the older id), cameras get it as meet_hub= (uhwg takes any id: NO firmware change, NO
+  worker redeploy; a live key, no link restart), members' cameras through the server (info «meetHub», /v1/camera-wg).
+  Transition: «Підготовка» reads the camera's config first and tells the hub which id it holds (camera_config has=,
+  members: body «meetHas»; kept in wireguard-peers.json «meet»); the hub publishes under the older id too while any
+  camera holds it or is not known (WireGuardHub._legacy_meet), then stops (that record lapses on the worker in 7
+  days). A member's station older than this change never says → the older id stays published until it updates.
+  TURN_HUBS (when the owner sets the TURN key): `python tools\meet_hub_id.py` now prints «secret,old» — both go in.
+  Not done (needs firmware + worker): encrypting the records themselves; a camera's own id is still sha256(its key),
+  known only to its hub. (2) wireguard_hub «allowed=10.47.0.0/16» was the CAMERA's side; the hub already pins every
+  peer to its own /32 (APPLY_SCRIPT), removed/«Втрачено» peers leave by syncconf at once. Narrowed: a camera now
+  takes only 10.47.0.0/24 (hub PC + stations), never another camera (CAMERA_ALLOWED; written without a link restart,
+  counts from the camera's next start: LAZY_KEYS). Left: a member station still reaches the whole /16 (it flies the
+  group's cameras; narrowing = a new SYSTEM script = one more «Так» on every PC), the hub forwards between peers
+  unfiltered. Hub key CANNOT be rotated now (made once by SYSTEM, hub.key); options for the owner: А (recommended,
+  when needed) «Новий ключ хаба» = new key + every camera prepared again on the LAN + members join again with a new
+  code; Б rotate automatically while all cameras are reachable (two keys cannot live on one WireGuard port: risky);
+  В leave. (3) rtp_relay.SenderLock SWITCH_S 0.3 s LEFT AS IT IS: the camera's own addresses always win the lock
+  back, a stranger gets in only while the camera is silent ≥0.3 s; any longer wait delays the legitimate return of a
+  camera that restarted with a new address (LAN DHCP, «Адреса станції» behind Starlink) — the owner's «fast return»;
+  inside the tunnel the only other senders are group members, who may take control anyway. A real cure = signed
+  video (firmware), not built.
 - «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and
   their PositionSource: 4/8 GPS, 5 Starlink satellites; σ>30 m «приблизна»), never the dish's GPS fix. The dish says its
   azimuth in −180…180° (now 0…360: negative read «—» while the heading came from it) and roll ≈±180° facing up (now its

@@ -86,7 +86,7 @@ def test_camera_config_and_command_are_plain_and_checked():
     text = wh.camera_config("10.47.1.4", HUB, ["203.0.113.5:51847", "[2001:db8::1]:51847"])
     assert text.splitlines() == [
         "address=10.47.1.4/16",
-        "allowed=10.47.0.0/16",
+        "allowed=10.47.0.0/24",  # the hub PC and the group's stations, never another camera
         f"hub_key={HUB}",
         "endpoint=203.0.113.5:51847",
         "endpoint=[2001:db8::1]:51847",
@@ -292,8 +292,8 @@ class Server:
     def wireguard_station(self, key):
         return self.owner.station_join("abcdef0123", key)
 
-    def wireguard_camera(self, camera_id, key):
-        return self.owner.camera_join(camera_id, key)
+    def wireguard_camera(self, camera_id, key, has=None):
+        return self.owner.camera_join(camera_id, key, has=has)
 
     def wireguard_hub_endpoint(self):
         return "[fd00::1]:51847"
@@ -329,6 +329,7 @@ def test_member_station_flies_its_cameras_through_the_groups_hub(tmp_path):
     camera = member.address_of("cam-m")
     assert camera == owner.address_of("cam-m") and camera.startswith("10.47.1.")
     assert f"hub_key={HUB}" in config and "endpoint=203.0.113.5:51847" in config
+    assert f"allowed={wh.CAMERA_ALLOWED}" in config
     assert member.signature() == owner.signature() and member.hub_key() == HUB
     assert f"peer {key(7)} {camera}\n" in owner_backend.requests[-1]
     # joining again changes nothing on the PC (no second SYSTEM task run)
@@ -479,6 +480,27 @@ def test_only_the_hubs_addresses_changed_needs_no_restart():
     assert wh.restart_needed(old, wh.camera_config("10.47.1.7", key, ["192.168.1.2:51847"]))
     assert wh.set_command(moved, restart=False).endswith("| /usr/bin/uhwg set")
     assert wh.set_command(moved).endswith("| /usr/bin/uhwg set && /usr/bin/uhwg restart")
+    # A camera prepared before the audit of 2026-12-18 holds allowed=10.47.0.0/16: the narrower range is written
+    # without dropping the link (it may be the one the video goes over) and counts from the camera's next start.
+    wide = old.replace("allowed=10.47.0.0/24", "allowed=10.47.0.0/16")
+    assert wide != old and not wh.restart_needed(wide, moved)
+
+
+def test_a_camera_takes_nothing_from_another_camera_and_the_hub_pins_every_peer():
+    """Audit 2026-12-18: the hub gives each peer only its own address (/32), a camera listens only to the hub PC and
+    the group's stations; a removed camera or station is off the hub's list at once."""
+    import ipaddress
+
+    allowed = ipaddress.ip_network(wh.CAMERA_ALLOWED)
+    assert ipaddress.ip_address(wh.HUB_IP) in allowed
+    assert all(wh.station_address(str(a)) for a in allowed if int(a) & 0xFF >= 2)
+    book = wh.PeerBook(None)
+    camera = book.put("cam-a", key(1))
+    station = book.put(wh.STATION_PREFIX + "n1", key(2), station=True)
+    assert ipaddress.ip_address(station) in allowed and ipaddress.ip_address(camera) not in allowed
+    assert "AllowedIPs = $($p[1])/32" in wh.APPLY_SCRIPT and "0.0.0.0/0" not in wh.APPLY_SCRIPT
+    book.remove("cam-a")
+    assert key(1) not in book.request_text()
 
 
 def test_elevated_command_carries_the_hashes_of_both_scripts(tmp_path):
