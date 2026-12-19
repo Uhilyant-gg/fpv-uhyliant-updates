@@ -81,6 +81,13 @@ jobs:
             python -m pytest -v -p no:cacheprovider -p ci_pytest .
             if ($LASTEXITCODE -ne 0) { throw 'Tool unit tests failed' }
           } finally { Pop-Location }
+          if ($env:UH_SHARD -eq '1/3') {
+            Push-Location src
+            try {
+              python -m pytest -v -p no:cacheprovider --ignore=app --ignore=agent --ignore=release-tools .
+              if ($LASTEXITCODE -ne 0) { throw 'Launcher and updater boundary tests failed' }
+            } finally { Pop-Location }
+          }
       - name: Flaky tests rerun (job summary)
         if: always()
         shell: pwsh
@@ -118,7 +125,7 @@ jobs:
           # PyInstaller's boot loader compiled here from its source, not the prebuilt one every PyInstaller program
           # shares: antiviruses guess at that one (Windows Defender took the launcher away after 2.0.54, 2026-12-06).
           $env:PYINSTALLER_COMPILE_BOOTLOADER = '1'
-          python -m pip install --no-binary pyinstaller pyinstaller pillow
+          python -m pip install --no-binary pyinstaller pyinstaller==6.11.1 pillow==13.0.0
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller with its own boot loader did not install' }
       - name: Build the shipped ffmpeg (composed broadcast encoder)
         uses: ./.github/actions/build-ffmpeg

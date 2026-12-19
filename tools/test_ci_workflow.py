@@ -63,3 +63,35 @@ def test_the_release_waits_for_e13_and_shards_its_own_tests():
     assert "tools/release_gate.py gate" in found["verified-source"]
     assert "shard: [1, 2, 3]" in found["source-checks"] and "-p ci_pytest" in found["source-checks"]
     assert "needs: [verified-source, source-checks, windows]" in found["sign-publish"]
+
+
+def test_a_skipped_network_bench_fails_the_job():
+    """virtual-camera-net / -e2e: every bench pytest line loads tools/ci/no_skip.py, so a missing root/WireGuard/netns is
+    a red job, not a quiet green one (the benches skip themselves when their environment is missing)."""
+    found = jobs(VERIFY)
+    for job, files in (
+        ("virtual-camera-net", ("test_hub_probe.py", "test_relay_nat.py", "test_net_move.py", "test_net_priority.py")),
+        ("virtual-camera-e2e", ("test_e2e.py",)),
+    ):
+        lines = found[job].splitlines()
+        for name in files:
+            line = next(x for x in lines if name in x and "pytest" in x)
+            assert "-p no_skip" in line, (job, name)
+        for env_line in (x for x in lines if "-p no_skip" in x):
+            assert "tools/ci" in env_line or "PYTHONPATH" in found[job], env_line
+
+
+def test_launcher_and_updater_tests_run_on_linux_and_windows():
+    """The tests directly in src/ (launcher, rollback, updater hand-off, start ack ...) are not under src/app or tools/,
+    so each job has its own step; Linux, the Windows full suite and the release's Windows source-checks all run them."""
+    for name, block in (
+        ("linux-tests", jobs(VERIFY)["linux-tests"]),
+        ("windows-full-suite", jobs(VERIFY)["windows-full-suite"]),
+        ("source-checks", jobs(OTA)["source-checks"]),
+    ):
+        assert "--ignore=app --ignore=agent --ignore=release-tools" in block, name
+
+
+def test_the_release_runs_only_from_main():
+    assert "on_main(sha)" in (ROOT / "tools/release_gate.py").read_text(encoding="utf-8")
+    assert "release_gate.py gate" in jobs(OTA)["verified-source"]

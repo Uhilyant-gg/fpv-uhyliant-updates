@@ -92,6 +92,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   firewall, composed
   recording performance, the account key in Windows Credential Manager, the video broadcast to a real
   media server, YouTube/Facebook and SRT, and the probable landing area against real flight data.
+- Not yet verified, added with 2.1.38 (state 2026-12-19; nothing here is checked until the owner's «Тести» page or a bench run
+  says so; details in releases.md «2.1.38»): stable/test channel switch and the first «promote-to-stable» (workflow never
+  run; not tried on Windows or against the real releases repository); withdrawn version and «after rollback the same version
+  is not offered» on a real update; «Оновіть станцію» on a camera with a newer Uhiles, and the network flash refusing an
+  unknown chip, on a real camera; the secret hub id and «camera listens only to the group PC and stations» on a real group
+  with the tunnel; recording to MKV (power loss mid-recording) and the sound-on-Windows MP4 exception; video after a
+  «connection reset» (Windows, mode «IPv6»); «⏸ втрати» pause end; the update download pausing in flight; FEC reset on a
+  new stream and audio by arrival time on a real drone. Covered only by CI (not hardware): manifest signature check
+  (#780), recording tests on Windows (#791/#792).
 - DRONE CHECK 2.1.24 / Uhiles 0.2.23 (Claude, 2026-12-15 13:15–13:35; no props, radio not plugged; PC and drone on the
   same Starlink router's Wi‑Fi, 192.168.1.x; the station's link = «Через WireGuard», hub on this PC). Results on the
   bench page https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh (rows 39–49).

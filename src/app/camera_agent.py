@@ -55,1148 +55,213 @@ session reads the port then (that cost the camera ≈10 % CPU in dropbear).
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 import logging
 import os
 import queue
-import re
 import socket
 import struct
 import threading
 import time
 import weakref
-import urllib.parse
 from pathlib import Path
 
 import arm_block
 import camera_journal
 import camera_pace
-import camera_metrics
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
-import camera_temp
 import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
 from rate_log import RateLog
 from json_store import read_json
 
-UDP_PORT = 5770
-# The station's own port for the agent (owner 2026-12-11, «камера сама знаходить станцію»): the agent answers to it and,
-# when it hears nothing, calls it there (hello, below), so a station started again on this PC hears the camera at once.
-# Busy (another program) = any free port, as before.
-STATION_PORT = 5769
-# Paths to the camera (LAN, WireGuard, IPv6): the one in use silent this long = the others are asked too, every status
-# request; anyway each of them is asked every PATH_PROBE_S to measure its delay.
-PATH_SILENT_S = 1.0
-PATH_SWITCH_S = 1.5  # the one in use silent this long and another answered (or the camera called from it): moved there
-PATH_FRESH_S = 1.0  # «answered» above: within this long
-PATH_PROBE_S = 5.0
-PATH_SAMPLES = 3  # a quicker path wins on the median of its last delays...
-PATH_FASTER_MS = 15  # ...when it is this much quicker
-PATH_FASTER_PART = 0.3  # ...and this part of the delay in use
-PATH_HOLD_S = 10.0  # after a move for speed, no other move for speed this long (never flaps)
-# 2: HMAC-SHA256 tag instead of the key; 3: status with the camera's health and /metrics; 4: copies of control
-# frames, spares for the video (the percent in the status request, their counts in the answer); 5: the flight
-# controller's data through the agent (type 0x84), MSP questions (type 4)
-VERSION = 5
-MAC_LEN = 16
-SEND_MS = 20
-CLOSE_STOP_S = 3.0  # the station's quit waits this long for the agent's STOP on the camera
-READ_FALLBACK_MS = 100  # the answers' safety-net read while the socket's notifier wakes the reads
-COPY_MS = 5  # the copy of each control frame goes this much later (a short break takes only one of them)
-CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
-STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
-ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
-LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
-LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
-AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
-# auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
-# the drone's own receiver in charge, another station is the pilot.
-NOT_USED = ("пульт не підключено", "вмикається лише в польотному екрані")
-NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
-ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
-# A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first
-# picture after the station's start took ~4 s, the flight controller 11 s): taken back with the stored key at the next
-# start, a full frame in milliseconds. Not answering this long (the camera restarted meanwhile): the usual start.
-PARK_ADOPT_S = 1.0
-# Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
-# no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
-# 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
-VAULT_KEY = "station/camera-agent-session"
-ORPHAN_TEXT = "агент камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)"
-# After ADOPT_S this many more asks go unanswered before a resume is given up (a GUI stall at the station's start).
-ADOPT_LATE_ASKS = 3
-ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
-SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
-RETRY_UNREACHABLE_S = 5.0  # the camera could not be reached at all (it restarts): tried again this soon
-RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
-RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
-# A reader whose agent fell silent (the camera restarted) leaves the camera to the pilot station this long, unless the
-# drone is known disarmed (audit 2.1.26 A5); it looks whether the pilot's agent runs again every READER_LOOK_S.
-READER_YIELD_S = 90.0
-READER_LOOK_S = 5.0
-STATUS_HEAD = 63
-FC_DATA_HEAD = 10
-FC_HOLD_S = 0.05  # a piece of the FC's data that overtook a lost one waits this long for it, then goes on
-FC_HOLD_MAX = 64  # pieces held at most
-FC_FRESH_S = 3.0  # fc_ready: the agent answered this recently, saying it reads the port
-# MSP commands that only read the flight controller (the agent keeps the same list: it writes no other).
-MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
-CHANNELS = 16
-AGENT = "/usr/bin/uhagent"
-# Uhiles carries the station's own agent in its read-only image (/rom); an older station put its build on the flash
-# overlay (jffs2), which hides the image's one. The drone, 2.1.24: the image's agent was another build of the same source,
-# so every update wrote 150 KB to flash again. Uhiles 2.1.25+ carries the station's binary byte for byte: an overlay
-# copy is then removed, so the image's own agent is used and nothing is written.
-ROM_AGENT = "/rom" + AGENT
-OVERLAY_AGENT = "/overlay/root" + AGENT
-AGENT_LOOK = (
-    f"for f in {AGENT} {ROM_AGENT}; do m=$(md5sum $f 2>/dev/null | cut -d' ' -f1); echo ${{m:--}}; done; "
-    f"[ -e {OVERLAY_AGENT} ] && echo overlay || echo -"
+from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reachable as camera_agent.X
+    UDP_PORT,
+    STATION_PORT,
+    PATH_SILENT_S,
+    PATH_SWITCH_S,
+    PATH_FRESH_S,
+    PATH_PROBE_S,
+    PATH_SAMPLES,
+    PATH_FASTER_MS,
+    PATH_FASTER_PART,
+    PATH_HOLD_S,
+    VERSION,
+    MAC_LEN,
+    SEND_MS,
+    CLOSE_STOP_S,
+    READ_FALLBACK_MS,
+    COPY_MS,
+    CHANNELS_MAX_AGE,
+    STATUS_MS,
+    ANSWER_MAX_AGE,
+    LOSS_WINDOW,
+    LOSS_MIN_SENT,
+    AUTO_RETRY_S,
+    NOT_USED,
+    NOT_USED_PREFIXES,
+    ADOPT_S,
+    PARK_ADOPT_S,
+    VAULT_KEY,
+    ORPHAN_TEXT,
+    ADOPT_LATE_ASKS,
+    ENSURE_MS,
+    SILENT_S,
+    RETRY_UNREACHABLE_S,
+    RETRY_FAILED_S,
+    RETRY_RUNNING_S,
+    READER_YIELD_S,
+    READER_LOOK_S,
+    STATUS_HEAD,
+    FC_DATA_HEAD,
+    FC_HOLD_S,
+    FC_HOLD_MAX,
+    FC_FRESH_S,
+    MSP_READS,
+    CHANNELS,
+    AGENT,
+    ROM_AGENT,
+    OVERLAY_AGENT,
+    AGENT_LOOK,
+    DROP_OVERLAY_AGENT,
+    CONF,
+    INIT,
+    BOOT_CONF,
+    BOOT_INIT,
+    BOOT_STARTED,
+    BOOT_VAULT,
+    BOOT_KEY_DAYS,
+    BOOT_LOOK,
+    BOOT_PROBE_S,
+    BINARY,
+    FAILSAFE_MODES,
+    STATION_FAILSAFES,
+    HOLD_DEFAULT_S,
+    HOLD_MIN_S,
+    HOLD_MAX_S,
+    STATES,
+    AGENT_PIDS,
+    KILL_AGENTS,
+    AGENT_RUNS,
+    STEERING_PIDS,
+    PID_FILE,
+    SESSION,
+    RESUME_SECRET,
+    WRAP_LABEL,
+    READ_SESSION,
+    start_text,
+    START,
+    ROM_START,
+    _NO_FC_SED,
+    NO_FC,
+    STOP,
+    PARK,
+    FORGET,
+    mac,
+    build_frame,
+    _u16,
+    PRIO_TOS,
+    mark_first,
+    build_status_request,
+    PRESETS_TEXT_MAX,
+    KEYS_DIR,
+    OFFER_KIND,
+    TAKE_KIND,
+    ACCEPT_KIND,
+    SEQ_MAX,
+    OFFER_S,
+    OFFER_RESEND_S,
+    TAKEOVER_S,
+    ACCEPT_WAIT_S,
+    _PILOT_LINE,
+    _READER_LINE,
+    _OFFER_LINE,
+    _CHANGES_LINE,
+    NAME_SEP,
+    build_offer,
+    build_claim,
+    slot_label,
+    parse_slots,
+    join_command,
+    owner_command,
+    ZONE_KIND,
+    ZONE_OFF,
+    ZONE_UNIT,
+    ZONE_VEL_MAX,
+    ZONE_LOCK,
+    ZONE_ARM,
+    ZONE_AGE_MAX,
+    build_zone_target,
+    CAMERA_TARGET_KIND,
+    _TRK_LINE,
+    parse_camera_target,
+    build_presets_table,
+    build_msp_ask,
+    parse_fc_data,
+    FcOrder,
+    ENCODER_PATH_MAX,
+    AGENT_PATHS,
+    ENCODER_ANSWER_HEAD,
+    build_encoder_request,
+    parse_encoder_answer,
+    _CPU_LINE,
+    _FPS_LINE,
+    FPS_REASONS,
+    _ZONE_LINE,
+    _BOOT_LINE,
+    _HEAT_LINE,
+    _PAUSE_LINE,
+    _pause_line,
+    _heat_line,
+    _LAT_LINE,
+    _boot_line,
+    _lat_line,
+    _fps_line,
+    VIDEO_BLOCK,
+    TRENDS,
+    _video_block,
+    HELLO_LEN,
+    _median,
+    flight_recorder_mod,
+    build_hello,
+    parse_hello,
+    _ROAM_LINE,
+    parse_status,
+    OWN_ENCODER,
+    ENCODER_WAIT_S,
+    ENCODER_BUSY_PAUSE_MS,
+    ENCODER_TRIES,
+    ENCODER_QUEUE_S,
+    encoder_key,
+    SSH_IDR,
+    SSH_IDR_GAP_S,
+    SSH_IDR_TRIES,
+    IDR_SSH_AFTER_S,
+    agent_step,
+    config_text,
+    foreign_text,
+    wrap_key,
+    unwrap_key,
+    owner_of,
+    _plain,
+    session_text,
+    boot_text,
+    boot_digest,
+    boot_seq,
+    session_record,
+    fc_conf,
+    data_part,
+    rc_of,
+    own_receiver,
+    rc_route,
+    start_command,
+    clean_hold,
+    wait_text,
+    _uptime_text,
+    health_line,
+    control_loss,
 )
-# The overlay copy goes, the kernel forgets the cached name, and /usr/bin/uhagent is read again (the image's one).
-# A temp file a failed put left there (AGENT.new) goes too. The drone, 2.1.25: right after an update from 2.1.24 the
-# image's FC scanner was started from the OLD overlay copy and keeps it mapped, so /usr/bin/uhagent still reads as the
-# old program until the camera restarts, and a put onto it failed (mv) again and again, 160 KB on flash each time, the
-# agent never started. Then the image's own copy is started from /rom for this boot (ROM_START) and nothing is written.
-DROP_OVERLAY_AGENT = (
-    f"rm -f {OVERLAY_AGENT} {AGENT}.new; sync; echo 2 > /proc/sys/vm/drop_caches; "
-    f"md5sum {AGENT} 2>/dev/null | cut -d' ' -f1"
-)
-CONF = "/etc/uhagent.conf"
-INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: removed now
-# Uhiles from 2.1.34 starts the agent at boot by itself (S97uhagent, owner's case 2026-12-17: a flight begun ≈20 s after a
-# camera update waited for the station to log in and start the agent, the first picture 3.7–3.95 s): from BOOT_CONF, a
-# status-only config with a key of this camera's own (Credential Manager BOOT_VAULT, per camera). The image never gives
-# that agent the controls (control=0, no receiver input) and puts the flight controller's port in only when that boot
-# already holds it at that speed. The station finds it with that key at once (no SSH) and turns the controls on, as
-# ever, only by starting its own agent with a fresh key. Written only when it changes (the flash), never on an image
-# without BOOT_INIT (Uhiles 2.1.33 and older, other firmware: the station starts the agent as before).
-BOOT_CONF = "/etc/uhagent.boot"
-BOOT_INIT = "/etc/init.d/S97uhagent"
-BOOT_STARTED = (
-    "uhagent.boot.conf"  # the image's start reads its config from /tmp/uhagent.boot.conf: in its command line
-)
-BOOT_VAULT = "station/camera-agent-boot"
-# The boot key is used by agent after agent (one a boot): the numbers of every request count the milliseconds since the
-# key was made, so nothing sent to an earlier boot's agent is ever taken by a later one. A new key well before the
-# numbers run out (2^32 ms ≈ 49 days).
-BOOT_KEY_DAYS = 30
-BOOT_LOOK = (
-    f"[ -x {BOOT_INIT} ] && {{ grep -v '^wkey=' {BOOT_CONF} 2>/dev/null | md5sum | cut -d' ' -f1; }} || echo none"
-)
-BOOT_PROBE_S = 1.0  # the agent in use silent this long (the camera restarts): the boot key is tried too
-BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
-FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
-# What the station offers: «Задані положення» is gone (owner 2026-12-10); an old saved «values» reads as «stop».
-STATION_FAILSAFES = ("stop", "hold")
-# «Тримати останні команди» (owner, 2026-12-10): how long the agent keeps the last channels after the link is gone
-# (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. The agent takes 0…HOLD_MAX_S.
-HOLD_DEFAULT_S = 3.0
-HOLD_MIN_S = 0.5
-HOLD_MAX_S = 10.0
-STATES = {0: "idle", 1: "active", 2: "hold", 3: "failsafe"}
-
-# The image's own flight controller scan (Uhiles 0.2.14+, S00uhfc) is the same program: `uhagent --scan-fc --hold`,
-# and it stays after boot holding the UARTs open (a later open of a held port runs no driver start-up). It is NOT the
-# station's agent: never taken for one (2.1.5 on the owner's drone, 10 of 10 boots: `pidof uhagent` saw the scanner,
-# the station never started its own agent, nothing answered /request/idr, the screen waited for a full frame for
-# ever), never stopped by the station (its held ports would be opened afresh), and no reason for start-stop-daemon
-# to refuse the start («already running»: it matched /usr/bin/uhagent): the agent is matched by its own pid file.
-AGENT_PIDS = (
-    "for p in $(pidof uhagent); do "
-    "tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null | grep -q -- --scan-fc || echo $p; done"
-)
-KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
-AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
-# An agent that may be steering the drone: never the one the image started at boot (S97uhagent: status only, always).
-STEERING_PIDS = (
-    "for p in $(pidof uhagent); do "
-    f"case \"$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null)\" in *--scan-fc*|*{BOOT_STARTED}*) ;; *) echo $p;; esac; done"
-)
-PID_FILE = "/tmp/uhagent.pid"
-# The running agent's session on the camera, in RAM (0600, gone at power-off; never in /etc, the flash): its settings,
-# WHICH STATION owns it, and its key wrapped with that station's own secret (RESUME_SECRET, Credential Manager). Every
-# station of a group logs in as root on the camera (uh_keys): only the owning station can resume the agent (opened
-# again without the key in Credential Manager); another one reads only «керує станція X» and never stops that agent.
-SESSION = "/tmp/uhagent.session"
-RESUME_SECRET = "station/agent-resume-secret"
-WRAP_LABEL = b"uhagent-session"
-# The session file, only while the agent it belongs to runs (our pid file, the agent's own command line), and the
-# camera's clock: the resumed session's numbers start past everything the old one can have sent.
-READ_SESSION = (
-    f"p=$(cat {PID_FILE} 2>/dev/null); c=$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null); "
-    f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null ;; esac; '
-    "echo now=$(cut -d. -f1 /proc/uptime)"
-)
-
-
-# Start: the agent reads its config once, then the config (with the key) is deleted; SESSION (put beside it) gets the
-# camera's clock at the start. No init script.
-def start_text(program: str = AGENT) -> str:
-    return (
-        f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
-        f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {program} -- {CONF}; sleep 1; "
-        f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
-    )
-
-
-START = start_text()
-ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhagent still shows a removed copy
-# The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
-# and without the controls; the station puts the port in once the camera has settled.
-_NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
-NO_FC = f"{_NO_FC_SED} {SESSION} 2>/dev/null; {_NO_FC_SED} {CONF}"
-STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION}; true"
-# The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so any other
-# station may replace it (session_record: control 0 is never «another station flies it»).
-PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
-FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
-
-
-def mac(key: bytes, data: bytes) -> bytes:
-    return hmac.new(key, data, hashlib.sha256).digest()[:MAC_LEN]
-
-
-def build_frame(seq: int, channels, key: bytes, kind: int = 1) -> bytes:
-    values = [max(800, min(2200, int(round(v)))) for v in list(channels)[:32]]
-    body = (
-        b"UH"
-        + bytes([VERSION, kind])
-        + struct.pack("<IB", seq & 0xFFFFFFFF, len(values))
-        + struct.pack(f"<{len(values)}H", *values)
-    )
-    return body + mac(key, body)
-
-
-def _u16(value, low=0, high=0xFFFF) -> int:
-    try:
-        return max(low, min(high, int(round(float(value)))))
-    except (TypeError, ValueError):
-        return low
-
-
-# The controls and the status first on every link (owner 2026-12-16, «телеметрія має мати максимальний пріоритет і
-# відвалюватись остання»): DSCP 46 «EF», as the camera's agent marks its answers (uhagent.c PRIO_DSCP). Windows keeps
-# the mark only under a QoS policy (an ordinary program's IP_TOS is accepted and dropped); Linux and the routers that
-# honour DSCP keep it. The video never shares this socket.
-PRIO_TOS = 0xB8
-
-
-def mark_first(sock, family) -> bool:
-    """The agent socket marked EF where the system keeps it; False when refused (nothing else changes)."""
-    try:
-        if family == socket.AF_INET6:
-            sock.setsockopt(socket.IPPROTO_IPV6, getattr(socket, "IPV6_TCLASS", 67), PRIO_TOS)
-        else:
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, PRIO_TOS)
-        if hasattr(socket, "SO_PRIORITY"):  # Linux: the PC's own queue too (band 0 of pfifo_fast, as on the camera)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, 6)
-        return True
-    except (OSError, AttributeError):
-        return False
-
-
-def build_status_request(
-    seq: int,
-    fec_pct: int,
-    key: bytes,
-    fc_data: bool = False,
-    control: bool = False,
-    video: dict | None = None,
-    hold_ms: int | None = None,
-    follow_port: int = 0,
-    pause_video: bool = False,
-) -> bytes:
-    """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
-    (bit 0), for an agent started with control=2, whether the controls are on (bit 1), and whether the main video may
-    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
-    on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
-    pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
-    0xFFFF, flags: bit 0 measured, bit 1 the video is lost) and the pilot's own kbps, fps, width, height."""
-    pct = max(0, min(50, int(fec_pct)))
-    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
-    if follow_port and hold_ms is None:
-        hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
-    values = [pct, flags]
-    if video is None and hold_ms is not None:
-        video = {"number": 0}
-    if video is not None:
-        report = video.get("report") or {}
-        own = tuple(video.get("own") or (0, 0, 0, 0))
-        ping = report.get("latencyMs")
-        values += [
-            _u16(video.get("number"), 0, 11),
-            _u16(float(report.get("lossPct") or 0) * 100),
-            _u16(report.get("jitterMs") or 0),
-            0xFFFF if ping is None else _u16(ping, 0, 0xFFFE),
-            (1 if report else 0) | (2 if report.get("lost") else 0),
-            *(_u16(v) for v in own[:4]),
-        ]
-        values += [0] * (4 - len(own[:4]))
-    if hold_ms is not None:
-        values.append(_u16(hold_ms, 0, int(HOLD_MAX_S * 1000)))
-    if follow_port:
-        # (value 12, agents with «uh_roam») the camera's video goes to the address this request comes from, this port.
-        values.append(_u16(follow_port, 0, 0xFFFF))
-    body = b"UH" + bytes([VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
-    return body + mac(key, body)
-
-
-PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
-
-# Group stations and ONE pilot (owner 2026-12-11, «А»): every station that opens a camera already flown by another one
-# puts a key of its own on the camera (KEYS_DIR, its own SSH login = group membership) and reads the agent's status only.
-# The drone changes hands only (a) when the pilot offers it (type 7) and that station accepts within OFFER_S (type 10),
-# or (b) when a station takes it (type 8) after the pilot said nothing for TAKEOVER_S: the AGENT checks that silence, so
-# no station can grab a drone whose pilot is alive. The failsafe meanwhile is the pilot's own one, unchanged.
-KEYS_DIR = "/tmp/uhagent.keys"
-OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
-SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compares 32-bit numbers)
-OFFER_S = 15.0
-TAKEOVER_S = 10.0
-ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
-_PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
-_READER_LINE = re.compile(r"^uh_reader ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
-_OFFER_LINE = re.compile(r"^uh_offer ([0-9a-f]{1,16}) (-?\d+)$", re.M)
-_CHANGES_LINE = re.compile(r"^uh_changes (\d+)$", re.M)
-NAME_SEP = "\x1f"  # «station<SEP>pilot» in one slot name
-
-
-def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
-    """The pilot offers the drone to a reader (its id), or takes the offer back (empty id)."""
-    raw = "".join(c for c in str(target_id or "").lower() if c in "0123456789abcdef")[:16].encode("ascii")
-    if len(raw) % 2:
-        raw += bytes(1)
-    body = b"UH" + bytes([VERSION, OFFER_KIND]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
-    return body + mac(key, body)
-
-
-def build_claim(seq: int, kind: int, key: bytes) -> bytes:
-    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND)."""
-    if kind not in (TAKE_KIND, ACCEPT_KIND):
-        raise ValueError(kind)
-    body = b"UH" + bytes([VERSION, kind]) + struct.pack("<IB", seq & 0xFFFFFFFF, 0)
-    return body + mac(key, body)
-
-
-def slot_label(raw: str) -> dict:
-    """A slot's name from the agent (percent-encoded «station<SEP>pilot») → {station, pilot}."""
-    text = urllib.parse.unquote(raw) if raw and raw != "-" else ""
-    station, _sep, person = text.partition(NAME_SEP)
-    return {"station": station.strip() or "інша станція", "pilot": person.strip()}
-
-
-def parse_slots(metrics: str) -> dict:
-    """The agent's lines about the stations (agents from 2026-12-11; {} from older ones)."""
-    found = _PILOT_LINE.search(metrics or "")
-    if not found:
-        return {}
-    pilot = {"id": found.group(1), "silentMs": max(0, int(found.group(2))), **slot_label(found.group(3))}
-    readers = [
-        {"id": m.group(1), "silentMs": max(0, int(m.group(2))), **slot_label(m.group(3))}
-        for m in _READER_LINE.finditer(metrics)
-    ]
-    offer = _OFFER_LINE.search(metrics)
-    changes = _CHANGES_LINE.search(metrics)
-    return {
-        "pilot": pilot,
-        "readers": readers,
-        "offer": {"to": offer.group(1), "leftMs": max(0, int(offer.group(2)))} if offer else None,
-        "changes": int(changes.group(1)) if changes else 0,
-    }
-
-
-def join_command(owner_id: str, key: bytes, name: str) -> str:
-    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent)."""
-    import shlex
-
-    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n"
-    path = f"{KEYS_DIR}/{owner_id}"
-    return (
-        f"[ -d {KEYS_DIR} ] || exit 3; umask 077; printf %s {shlex.quote(text)} > {path}.tmp && mv -f {path}.tmp {path}"
-    )
-
-
-def owner_command(owner_id: str, name: str, wkey: str) -> str:
-    """The session file names the new pilot (after a handover or a takeover): only it can resume the agent later."""
-    import shlex
-
-    lines = f"owner={owner_id}\nowner_name={_plain(name.split(NAME_SEP)[0]) or 'станція'}\n" + (
-        f"wkey={wkey}\n" if wkey else ""
-    )
-    return (
-        f"[ -f {SESSION} ] || exit 0; sed -i -e '/^owner=/d' -e '/^owner_name=/d' -e '/^wkey=/d' {SESSION}; "
-        f"printf %s {shlex.quote(lines)} >> {SESSION}"
-    )
-
-
-ZONE_KIND = 6
-ZONE_OFF = 1  # flags bit 0: the camera forgets the target
-ZONE_UNIT = 10000  # uh_zone's coordinates: the main picture's width / height
-ZONE_VEL_MAX = 32767  # units a second (int16 on the wire; uh_zone itself takes up to 40000)
-
-
-ZONE_LOCK = 2  # type 6 flags: the camera captures the object at x, y itself (its own tracker, owner 2026-12-15)
-ZONE_ARM = 4  # … a capture may come: the camera keeps its newest frames (the click is taken on the frame the pilot saw)
-ZONE_AGE_MAX = 2000  # ms
-
-
-def build_zone_target(
-    seq: int, x: int, y: int, vx: int, vy: int, key: bytes, off: bool = False, flags: int = 0, age_ms: int = 0
-) -> bytes:
-    """«Зона»'s target for the agent (type 6, owner 2026-12-10): x, y in 0..10000 of the main picture, vx, vy in units
-    a second, sent with every tracked frame. Its sequence is its own (zone_seq), never the controls' one: a target that
-    overtakes a control frame on the way must not make that frame «old» on the agent. `flags` ZONE_LOCK (with `age_ms`:
-    how old the frame the pilot clicked is) / ZONE_ARM: the camera's own tracker (a 6th value, older agents take 5)."""
-    x = max(0, min(ZONE_UNIT, int(x)))
-    y = max(0, min(ZONE_UNIT, int(y)))
-    vx = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vx)))
-    vy = max(-ZONE_VEL_MAX, min(ZONE_VEL_MAX, int(vy)))
-    bits = int(bool(off)) | (int(flags) & (ZONE_LOCK | ZONE_ARM))
-    if bits & (ZONE_LOCK | ZONE_ARM):
-        age = max(0, min(ZONE_AGE_MAX, int(age_ms)))
-        body = (
-            b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2h2H", seq & 0xFFFFFFFF, 6, x, y, vx, vy, bits, age)
-        )
-    else:
-        body = b"UH" + bytes([VERSION, ZONE_KIND]) + struct.pack("<IB2H2hH", seq & 0xFFFFFFFF, 5, x, y, vx, vy, bits)
-    return body + mac(key, body)
-
-
-CAMERA_TARGET_KIND = 0x86
-_TRK_LINE = re.compile(r"^trk s=(\d) x=(\d+) y=(\d+) q=(-?\d+) n=(\d+)$")
-
-
-def parse_camera_target(data: bytes, key: bytes) -> dict | None:
-    """The camera's own tracker, one line a tracked frame through the agent (type 0x86): {"state": 0 none / 1 holds /
-    2 searches / 3 out of the frame, "x", "y" (fractions of the picture), "score" (0..1), "n"}, else None."""
-    if len(data) < FC_DATA_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != CAMERA_TARGET_KIND:
-        return None
-    _seq, length = struct.unpack_from("<IH", data, 4)
-    if len(data) != FC_DATA_HEAD + length + MAC_LEN:
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
-        return None
-    m = _TRK_LINE.match(data[FC_DATA_HEAD : FC_DATA_HEAD + length].decode("ascii", "replace").strip())
-    if not m:
-        return None
-    return {
-        "state": int(m.group(1)),
-        "x": min(int(m.group(2)), ZONE_UNIT) / ZONE_UNIT,
-        "y": min(int(m.group(3)), ZONE_UNIT) / ZONE_UNIT,
-        "score": max(-1.0, min(1.0, int(m.group(4)) / 100.0)),
-        "n": int(m.group(5)),
-    }
-
-
-def build_presets_table(seq: int, text: str, key: bytes) -> bytes:
-    """The station's video presets for the camera to keep (type 5): their text, NUL-padded to whole values."""
-    raw = text.encode("ascii")
-    if len(raw) > PRESETS_TEXT_MAX:
-        raise ValueError("presets table too long")
-    if len(raw) % 2:
-        raw += bytes(1)
-    body = b"UH" + bytes([VERSION, 5]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
-    return body + mac(key, body)
-
-
-def build_msp_ask(seq: int, commands, key: bytes) -> bytes:
-    """MSP questions for the flight controller: command ids only, each one a read (the agent builds the frame)."""
-    ids = [int(c) for c in list(commands)[:8]]
-    if not ids or any(c not in MSP_READS for c in ids):
-        raise ValueError(f"not an MSP read: {ids!r}")
-    body = b"UH" + bytes([VERSION, 4]) + struct.pack(f"<IB{len(ids)}H", seq & 0xFFFFFFFF, len(ids), *ids)
-    return body + mac(key, body)
-
-
-def parse_fc_data(data: bytes, key: bytes):
-    """A piece of the flight controller's data from the agent: (seq, bytes), else None."""
-    if len(data) < FC_DATA_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x84:
-        return None
-    seq, length = struct.unpack_from("<IH", data, 4)
-    if len(data) != FC_DATA_HEAD + length + MAC_LEN:
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
-        return None
-    return seq, bytes(data[FC_DATA_HEAD : FC_DATA_HEAD + length])
-
-
-class FcOrder:
-    """The agent's pieces back in their order. A piece that overtook a lost one waits FC_HOLD_S for it; after that
-    the gap is skipped (the parsers find the next whole packet by themselves). An old or repeated piece is dropped."""
-
-    def __init__(self, hold_s: float = FC_HOLD_S, clock=time.monotonic):
-        self._hold, self._clock = hold_s, clock
-        self.reset()
-
-    def reset(self):
-        self._next = None
-        self._held: dict[int, tuple[float, bytes]] = {}
-        self.lost = 0
-
-    def push(self, seq: int, data: bytes) -> list[bytes]:
-        if self._next is None or (seq < self._next and self._next - seq > 1000):
-            self._next, self._held = seq, {}  # the first piece, or the agent started again (its count from 1)
-        if seq < self._next or seq in self._held:
-            return []
-        self._held[seq] = (self._clock(), data)
-        if len(self._held) > FC_HOLD_MAX:
-            return self._skip()
-        return self._release()
-
-    def flush(self) -> list[bytes]:
-        """Gaps older than the hold are given up on."""
-        if self._held and self._clock() - min(at for at, _ in self._held.values()) >= self._hold:
-            return self._skip()
-        return []
-
-    def _skip(self):
-        first = min(self._held)
-        self.lost += first - self._next
-        self._next = first
-        return self._release()
-
-    def _release(self) -> list[bytes]:
-        out = []
-        while self._next in self._held:
-            out.append(self._held.pop(self._next)[1])
-            self._next += 1
-        return out
-
-
-ENCODER_PATH_MAX = 64
-# Answered by the agent itself on our firmware (/night/*: the IR-cut filter's pins; Waybeam has no night mode).
-AGENT_PATHS = (b"/request/idr", b"/night/on", b"/night/off")
-ENCODER_ANSWER_HEAD = 12
-
-
-def build_encoder_request(seq: int, path: str, key: bytes) -> bytes:
-    """A request to the camera's own video encoder through the agent (our firmware: Waybeam's local API), e.g.
-    "/api/v1/set?video0.bitrate=4096" or "/request/idr". The agent passes nothing else."""
-    raw = path.encode("ascii")
-    if len(raw) > ENCODER_PATH_MAX or not (raw.startswith(b"/api/v1/") or raw in AGENT_PATHS):
-        raise ValueError(f"not an encoder request: {path!r}")
-    if any(b <= 32 or b > 126 for b in raw):
-        raise ValueError(f"not an encoder request: {path!r}")
-    if len(raw) % 2:
-        raw += b"\0"
-    body = b"UH" + bytes([VERSION, 3]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(raw) // 2) + raw
-    return body + mac(key, body)
-
-
-def parse_encoder_answer(data: bytes, key: bytes) -> dict | None:
-    """The agent's answer to an encoder request: its HTTP status (0 = the encoder did not answer, 400 = refused,
-    503 = another request still running) and the start of the body."""
-    if len(data) < ENCODER_ANSWER_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x83:
-        return None
-    seq, status, blen = struct.unpack_from("<IHH", data, 4)
-    if len(data) != ENCODER_ANSWER_HEAD + blen + MAC_LEN:
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
-        return None
-    body = data[ENCODER_ANSWER_HEAD : ENCODER_ANSWER_HEAD + blen].decode("utf-8", "replace")
-    return {"seq": seq, "status": status, "body": body}
-
-
-# The agent's own line after the /metrics lines (old stations skip it: no «venc» in it).
-_CPU_LINE = re.compile(r"^uh_cpu_busy_pct (\d+)$", re.M)
-# «uh_fps <delivered ×10> <sensor> <wanted> <reason> <fixes>» (agents from 2026-12-10): the frames the camera really
-# gives, read on the camera from SigmaStar's /proc (Waybeam's own figures give the configured rate, never the real).
-_FPS_LINE = re.compile(r"^uh_fps (-?\d+) (-?\d+) (-?\d+) (\d+) (\d+)$", re.M)
-FPS_REASONS = {1: "sensor-fixing", 2: "sensor-stuck", 3: "encoder"}
-# «uh_zone_fast <forwarded> <dropped as old>» (agents from 2026-12-10): the agent takes «Зона»'s target as type 6.
-_ZONE_LINE = re.compile(r"^uh_zone_fast (\d+) (\d+)( \d+)?$", re.M)
-
-
-# «uh_boot <uptime s at the first delivered frame, -1 not yet> <uptime s now>» and «uh_lat <frame interval ms×10>
-# <intra-refresh wave ms, -1 unknown> <mean frame kbit×10, -1 unknown>» (agents from 2026-12-15): the time from power-on
-# to the first frame, and the parts of the latency the camera itself knows. Old agents have neither line.
-_BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
-# «uh_heat <level 0|1|2> <warm 0.1 °C> <hot 0.1 °C> <rises>» (agents from 2026-12-15, audit №9): the agent eases the
-# video for the chip's heat (level 1: bitrate −25 %, ≤30 frames; level 2: −50 %), never stops it. Old agents: none.
-_HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
-_PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
-
-
-def _pause_line(metrics: str) -> dict | None:
-    """«uh_pause <asked> <paused> <pauses>» (agents from 2026-12-16): the station's own pause of the main video."""
-    found = _PAUSE_LINE.search(metrics)
-    if not found:
-        return None
-    return {"asked": found.group(1) == "1", "paused": found.group(2) == "1", "count": int(found.group(3))}
-
-
-def _heat_line(metrics: str) -> dict:
-    found = _HEAT_LINE.search(metrics)
-    if not found:
-        return {}
-    level, warm, hot, rises = (int(v) for v in found.groups())
-    return {"level": level, "warmC": warm / 10, "hotC": hot / 10, "rises": rises}
-
-
-_LAT_LINE = re.compile(r"^uh_lat (\d+) (-?\d+) (-?\d+)$", re.M)
-
-
-def _boot_line(metrics: str) -> dict:
-    found = _BOOT_LINE.search(metrics)
-    if not found:
-        return {}
-    first, now = (int(v) for v in found.groups())
-    return {"firstFrameS": first if first >= 0 else None, "uptimeS": now}
-
-
-def _lat_line(metrics: str) -> dict:
-    found = _LAT_LINE.search(metrics)
-    if not found:
-        return {}
-    frame10, wave, kbit10 = (int(v) for v in found.groups())
-    return {
-        "frameMs": round(frame10 / 10, 1),
-        "healMs": wave if wave >= 0 else None,
-        "frameKbit": round(kbit10 / 10, 1) if kbit10 >= 0 else None,
-    }
-
-
-def _fps_line(metrics: str) -> dict:
-    found = _FPS_LINE.search(metrics)
-    if not found:
-        return {}
-    real10, sensor, want, reason, fixes = (int(v) for v in found.groups())
-    return {
-        "realFps": round(real10 / 10, 1) if real10 >= 0 else None,
-        "sensorFps": sensor if sensor >= 0 else None,
-        "wantFps": want or None,
-        "fpsReason": FPS_REASONS.get(reason, ""),
-        "fpsFixes": fixes,
-    }
-
-
-VIDEO_BLOCK = 19  # the presets' block after the /metrics lines (flag bit 5)
-TRENDS = {1: "down", 2: "up"}
-
-
-def _video_block(data: bytes, at: int) -> dict:
-    table_id, number, flags, w, h, fps, kbps, enc, share, reason, why, trend = struct.unpack_from(
-        "<IBBHHBHHBBBB", data, at
-    )
-    return {
-        "presets": True,
-        "tableId": table_id,
-        "number": number,
-        "known": bool(flags & 1),
-        "noStation": bool(flags & 2),
-        "failed": bool(flags & 4),
-        "size": f"{w}x{h}" if w and h else "",
-        "fps": fps,
-        "bitrateKbps": kbps,
-        "encoderKbps": enc,
-        "sharePct": share,
-        "reason": reason,
-        "why": why,
-        "trend": TRENDS.get(trend, ""),
-    }
-
-
-HELLO_LEN = 18
-
-
-def _median(values) -> float:
-    ordered = sorted(values)
-    return float(ordered[len(ordered) // 2]) if ordered else 0.0
-
-
-def flight_recorder_mod():
-    """flight_recorder, imported late (it is optional in tests); None when missing."""
-    try:
-        import flight_recorder
-
-        return flight_recorder
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def build_hello(seq: int, uptime_s: int, quiet_ms: int | None, state: int, control: bool, key: bytes) -> bytes:
-    """The agent's call to the station (type 0x86, tests; the agent makes it itself)."""
-    quiet = 0xFFFFFFFF if quiet_ms is None else max(0, min(0xFFFFFFFE, int(quiet_ms)))
-    body = b"UH" + bytes([VERSION, 0x86]) + struct.pack("<IIIBB", seq, uptime_s, quiet, state, int(control))
-    return body + mac(key, body)
-
-
-def parse_hello(data: bytes, key: bytes) -> dict | None:
-    """The agent calls the station (it heard nothing from it for 2 s, or keeps a path open): signed with the session
-    key, so only this station's agent is believed. None = not a hello or not ours."""
-    if len(data) != HELLO_LEN + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x86:
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:HELLO_LEN]), data[HELLO_LEN:]):
-        return None
-    seq, uptime, quiet, state, control = struct.unpack_from("<IIIBB", data, 4)
-    return {
-        "seq": seq,
-        "uptimeS": uptime,
-        "quietMs": None if quiet == 0xFFFFFFFF else quiet,
-        "state": STATES.get(state, "idle"),
-        "control": bool(control),
-    }
-
-
-_ROAM_LINE = re.compile(r"^uh_roam (\d+) (\d+) (\d+) (\d+)$", re.M)
-
-
-def parse_status(data: bytes, key: bytes) -> dict | None:
-    if len(data) < STATUS_HEAD + MAC_LEN or data[:2] != b"UH" or data[2] != VERSION or data[3] != 0x82:
-        return None
-    mlen = struct.unpack_from("<H", data, STATUS_HEAD - 2)[0]
-    extra = len(data) - (STATUS_HEAD + mlen + MAC_LEN)
-    if extra not in (0, VIDEO_BLOCK) or (extra and not data[29] & 32):
-        return None
-    if not key or not hmac.compare_digest(mac(key, data[:-MAC_LEN]), data[-MAC_LEN:]):
-        return None
-    seq, state, frames, rejected, age, failsafe, control, temp, load, uptime, flags = struct.unpack_from(
-        "<IBIIHBBhHIB", data, 4
-    )
-    fec_pct, flows, fec_data, fec_spares, copies = struct.unpack_from("<BBIII", data, 30)
-    fc_flags, fc_bytes, fc_packets, fc_asks, fc_refused = struct.unpack_from("<BIIII", data, 44)
-    metrics = data[STATUS_HEAD : STATUS_HEAD + mlen].decode("utf-8", "replace")
-    busy = _CPU_LINE.search(metrics)
-    roam = _ROAM_LINE.search(metrics)
-    return {
-        # The agent calls the station when it is quiet and moves the video to it (value 12): its counts, or None.
-        "roam": (
-            {
-                "level": int(roam.group(1)),
-                "follows": int(roam.group(2)),
-                "hellos": int(roam.group(3)),
-                "refused": int(roam.group(4)),
-            }
-            if roam
-            else None
-        ),
-        "seq": seq,
-        "state": STATES.get(state, "idle"),
-        "frames": frames,
-        "rejected": rejected,
-        "ageMs": None if age == 0xFFFF else age,
-        "failsafe": FAILSAFE_MODES[failsafe] if failsafe < 3 else "stop",
-        "control": bool(control),
-        "tempC": None if temp == 0x7FFF else round(temp / 10, 1),
-        "load": None if load == 0xFFFF else round(load / 100, 2),
-        "uptimeS": uptime,
-        # Real CPU busy % (agents from 2026-12-07; None from older ones): the load average is no measure on the
-        # SSC30KQ, whose vendor kernel threads in D state keep it at 12–13 with the CPU 40 % idle.
-        "cpuBusy": min(int(busy.group(1)), 100) if busy else None,
-        "metricsOk": bool(flags & 1),
-        "encoderBridge": bool(flags & 8),
-        # control=2: the controls are switched by the status request, the agent is never restarted for it.
-        "switchable": bool(flags & 16),
-        # The channels' port cannot be written: at another speed than the camera's scan set, or it does not open.
-        "rcBad": bool(flags & 128),
-        "holdLive": bool(flags & 64),  # takes the hold time from the status request (no restart)
-        "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
-        "fec": {
-            "pct": fec_pct,
-            "watching": bool(flags & 2),
-            "samePort": bool(flags & 4),
-            "flows": flows,
-            "data": fec_data,
-            "spares": fec_spares,
-        },
-        "copies": copies,
-        # The presets on the camera (agents from 2026-12-09): what its encoder holds and what «Авто» does.
-        "video": _video_block(data, STATUS_HEAD + mlen) if extra else {"presets": False},
-        "fps": _fps_line(metrics),
-        "boot": _boot_line(metrics),
-        "heat": _heat_line(metrics),
-        "videoPause": _pause_line(metrics),
-        "latency": _lat_line(metrics),
-        "zoneFast": bool(_ZONE_LINE.search(metrics)),
-        # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
-        # (type 6 lock/arm, type 0x86 back)
-        "cameraTracker": bool((m := _ZONE_LINE.search(metrics)) and m.group(3)),
-        "slots": parse_slots(metrics),
-        "fc": {
-            "configured": bool(fc_flags & 1),
-            "reading": bool(fc_flags & 2),
-            "speedBad": bool(fc_flags & 4),
-            "openFailed": bool(fc_flags & 8),
-            "protocol": "MSP" if fc_flags & 16 else "MAVLink" if fc_flags & 32 else "CRSF" if fc_flags & 64 else "",
-            "rcCrsf": bool(fc_flags & 128),  # the channels go as CRSF RC_CHANNELS_PACKED
-            "bytes": fc_bytes,
-            "packets": fc_packets,
-            "asks": fc_asks,
-            "refused": fc_refused,
-        },
-    }
-
-
-# Our own firmware (own_firmware): the Waybeam encoder's HTTP API is on the camera itself only; the agent passes the
-# station's requests to it (type 3) and counts the video's bitrate itself (Waybeam has no venc /metrics).
-OWN_ENCODER = "127.0.0.1:80"
-ENCODER_WAIT_S = 1.5  # an answer from the camera's encoder through the agent
-# The agent's bridge makes ONE HTTP request at a time and answers 503 «busy» to any other meanwhile («Тести 2.1.5»: the
-# «Зона» tile sent its target and «enabled=1» at once, the second came back 503 and the zone never came on). So the
-# station sends one at a time per camera and queues the rest (GUI thread); a «busy» answer is sent again after
-# ENCODER_BUSY_PAUSE_MS, at most ENCODER_TRIES sends in all; a newer queued request to the same path with the same keys
-# replaces the older one (the zone's target at ≤5×/s never piles up). A waiter queued behind others waits up to
-# ENCODER_QUEUE_S longer than one answer.
-ENCODER_BUSY_PAUSE_MS = 150
-ENCODER_TRIES = 5
-ENCODER_QUEUE_S = 4.0
-
-
-def encoder_key(host, path) -> tuple:
-    """What makes two encoder requests the same kind: the camera, the path and the set of its query keys (the values
-    may differ: the newer one is what the station wants now)."""
-    base, _, query = str(path).partition("?")
-    keys = tuple(sorted({k for k, _ in urllib.parse.parse_qsl(query, keep_blank_values=True)}))
-    return host, base, keys
-
-
-# A full frame before the agent answers («Тести 2.1.3», 2026-12-10: the picture came ≈14 s after «Почати політ» — our
-# firmware sends a full frame only when asked, and the ask went only through the agent, which starts after the FC port's
-# stty and its own start). Meanwhile Waybeam is asked over SSH: one login, a wget on the camera's 127.0.0.1. At most
-# SSH_IDR_TRIES times, SSH_IDR_GAP_S apart, until the agent carries the asks again.
-SSH_IDR = "wget -q -T 2 -O /dev/null http://127.0.0.1/request/idr"
-SSH_IDR_GAP_S = 1.0
-SSH_IDR_TRIES = 6
-# A full frame goes to the agent straight from the asking thread (owner's bench 2026-12-16: the first picture after
-# «▶ Політ» came at 2.5–2.8 s; the video was there at 1.1 s, but the ask waited for the station's own thread, busy
-# opening the flight screen, and then went over SSH, ≈1.3 s more). SSH only when the agent said nothing this long.
-IDR_SSH_AFTER_S = 3.0
-
-
-def agent_step(look, want) -> str:
-    """What the station does with the camera's agent program, from AGENT_LOOK's answer (md5 of /usr/bin/uhagent, of
-    the image's /rom copy, «overlay» when the flash holds a copy): «keep» it, «drop» the overlay copy (the image's own
-    is the station's), or «put» the station's build."""
-    lines = (str(look or "").split() + ["-", "-", "-"])[:3]
-    have, rom, overlay = lines
-    if rom == want and overlay == "overlay":
-        return "drop"
-    return "keep" if have == want else "put"
-
-
-def config_text(
-    link: dict | None,
-    key: bytes,
-    failsafe: str,
-    values,
-    control: bool = True,
-    ours: bool = False,
-    ircut_pins=None,
-    switchable: bool = False,
-    hold_ms: int = int(HOLD_DEFAULT_S * 1000),
-    owner_id: str = "",
-    name: str = "",
-) -> str:
-    """The agent's config. link: the flight controller's port (read on the station's request; written only with
-    control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
-    bridge to its encoder, the bitrate counted by the agent)."""
-    link = fc_conf(link)
-    steer = rc_of(link) is not None
-    control = bool(control and steer)
-    # switchable: started with the controls OFF, switched on and off by the station's signed status request (no
-    # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
-    mode = 1 if control else (2 if switchable and steer else 0)
-    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"]
-    if owner_id:  # the starting station = the first pilot (group stations, owner 2026-12-11)
-        lines += [f"id={owner_id}", f"name={''.join(c for c in name if c not in chr(10) + chr(13))[:60]}"]
-    if link:
-        lines += [
-            f"port={link['port']}",
-            f"baud={int(link['baud'])}",
-            f"protocol={link['protocol'].lower()}",
-        ]
-        if link.get("rc"):  # the flight controller's CRSF receiver input on another port: the channels go there
-            lines += [
-                f"rc_port={link['rc']['port']}",
-                f"rc_baud={int(link['rc']['baud'])}",
-                f"rc_protocol={link['rc']['protocol'].lower()}",
-            ]
-    lines += [
-        f"failsafe={failsafe if failsafe in FAILSAFE_MODES else 'stop'}",
-        f"temp_cmd={camera_temp.COMMAND}",
-        # From which °C the agent eases the video (0.1 °C): agents of 2.1.31 and older default to 90 °C, this config
-        # gives every agent the owner's 87 °C without a new firmware.
-        f"heat={camera_temp.EASE_C * 10},{camera_temp.EASE_HOT_C * 10}",
-        "timeout_ms=500",
-        f"hold_ms={_u16(hold_ms, 0, int(HOLD_MAX_S * 1000))}",
-    ]
-    if ours:
-        lines += [f"encoder={OWN_ENCODER}", "watch=1"]
-        pins = [x for x in (ircut_pins or []) if isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 512]
-        if len(pins) == 2 and pins[0] != pins[1]:
-            lines.append(f"ircut={pins[0]},{pins[1]}")
-    if values:
-        lines.append("fs=" + ",".join(str(max(800, min(2200, int(v)))) for v in list(values)[:CHANNELS]))
-    return "\n".join(lines) + "\n"
-
-
-def foreign_text(name: str) -> str:
-    return f"камерою керує інша станція («{name}»): цю камеру не чіпаю — перезапустіть камеру, щоб керувати звідси"
-
-
-def wrap_key(secret: bytes, key: bytes) -> str:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    nonce = os.urandom(12)
-    return (nonce + AESGCM(secret).encrypt(nonce, key, WRAP_LABEL)).hex()
-
-
-def unwrap_key(secret: bytes, text: str) -> bytes | None:
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    try:
-        raw = bytes.fromhex(text)
-        return AESGCM(secret).decrypt(raw[:12], raw[12:], WRAP_LABEL)
-    except (ValueError, InvalidTag):
-        return None
-
-
-def owner_of(secret: bytes) -> str:
-    """A station's id in the session file: from its secret, telling nothing of it."""
-    return hashlib.sha256(b"uhagent-owner" + secret).hexdigest()[:16]
-
-
-def _plain(text) -> str:
-    return "".join(c for c in str(text or "") if c.isprintable() and c not in "=")[:40].strip()
-
-
-def session_text(conf: str, key: bytes, secret: bytes | None, name: str) -> str:
-    """SESSION: the agent's config without its key, the owning station and the key wrapped for that station only."""
-    lines = [line for line in conf.splitlines() if not line.startswith("key=")]
-    if secret:
-        lines += [f"owner={owner_of(secret)}", f"wkey={wrap_key(secret, key)}"]
-    lines.append(f"owner_name={_plain(name) or 'станція'}")
-    return "\n".join(lines) + "\n"
-
-
-def boot_text(link, key: bytes, secret: bytes | None, station_name: str, **conf) -> str:
-    """BOOT_CONF: the status-only config the image starts its agent with at boot (the flight controller's data port, never
-    the channels' own one), and the owning station's lines (as in SESSION) the agent ignores."""
-    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, **conf)
-    return text + session_text("", key, secret, station_name)
-
-
-def boot_digest(text: str) -> str:
-    """BOOT_LOOK's md5 of a boot config: without its wrapped key (a new nonce every time), so an unchanged one is never
-    written to the flash again."""
-    kept = "".join(line + "\n" for line in str(text).splitlines() if not line.startswith("wkey="))
-    return hashlib.md5(kept.encode()).hexdigest()
-
-
-def boot_seq(made: float, wall: float) -> int:
-    """The first number for a boot key's agent: the milliseconds since the key was made (never one an earlier boot's
-    agent saw)."""
-    return min(max(0, int((wall - made) * 1000)) + 1000, SEQ_MAX)
-
-
-def session_record(text, wall: float, secret: bytes | None = None) -> dict | None:
-    """READ_SESSION's answer → {owner, ownerName, mine} and, for the owning station (its secret unwraps the key), the same
-    record Credential Manager keeps (key, port, failsafe, epoch); None when no agent of ours runs there with a session
-    (an older start, a camera started again). epoch: the agent's start in wall time, from the camera's own clock."""
-    values = {}
-    for line in str(text or "").splitlines():
-        name, sep, value = line.partition("=")
-        if sep and name.strip() and name.strip() not in values:
-            values[name.strip()] = value.strip()
-    try:
-        started, now = int(values["started"]), int(values["now"])
-    except (KeyError, ValueError):
-        return None
-    if not 0 <= started <= now or not (values.get("owner") or values.get("owner_name")):
-        return None
-    mine = bool(secret) and values.get("owner") == owner_of(secret)
-    record = {
-        "owner": values.get("owner", ""),
-        "ownerName": _plain(values.get("owner_name")) or "інша станція",
-        "mine": mine,
-        "control": values.get("control", ""),
-    }
-    names = {p.lower(): p for p in fc_link_mod.PROTOCOLS}
-    link = None
-    if values.get("port"):
-        link = {
-            "port": values.get("port"),
-            "baud": values.get("baud"),
-            "protocol": names.get(values.get("protocol", "").lower()),
-        }
-        if values.get("rc_port"):
-            link["rc"] = {
-                "port": values["rc_port"],
-                "baud": values.get("rc_baud"),
-                "protocol": names.get(values.get("rc_protocol", "").lower()),
-            }
-    failsafe = values.get("failsafe")
-    # The agent's port and failsafe (no secret in them): a reader that becomes the pilot goes on with them.
-    record.update(fc=fc_conf(link), failsafe=failsafe if failsafe in FAILSAFE_MODES else "stop")
-    key = unwrap_key(secret, values.get("wkey", "")) if mine else None
-    if key and len(key) == 16:
-        record.update(key=key.hex(), epoch=wall - (now - started))
-    return record
-
-
-def fc_conf(link) -> dict | None:
-    """The part of fc_link's link the agent needs (fc_link checked the port's name; here only that it is one path
-    on one line, and a speed from the fixed list), or None."""
-    port = str((link or {}).get("port") or "")
-    if not port.startswith("/") or any(c.isspace() for c in port) or len(port) > 120:
-        return None
-    try:
-        baud = fc_link_mod.check_baud((link or {}).get("baud"))
-    except (TypeError, ValueError):
-        return None
-    protocol = (link or {}).get("protocol")
-    if protocol not in fc_link_mod.PROTOCOLS:
-        return None
-    out = {"port": port, "baud": baud, "protocol": protocol}
-    rc = (link or {}).get("rc") or {}
-    rc_port = str(rc.get("port") or "") if isinstance(rc, dict) else ""
-    try:
-        rc_baud = int(rc.get("baud")) if rc_port else 0
-    except (TypeError, ValueError):
-        rc_baud = 0
-    if (
-        rc_port.startswith("/")
-        and not any(c.isspace() for c in rc_port)
-        and len(rc_port) <= 120
-        and rc_port != port
-        and rc_baud in fc_link_mod.RC_BAUDS
-        and rc.get("protocol") == "CRSF"
-    ):
-        out["rc"] = {"port": rc_port, "baud": rc_baud, "protocol": "CRSF"}
-    return out
-
-
-def data_part(link) -> dict | None:
-    """The flight controller's data port of a fc_conf link (without the channels' own port): what the agent reads."""
-    return {k: v for k, v in link.items() if k != "rc"} if link else None
-
-
-def rc_of(link) -> dict | None:
-    """Where the agent sends the channels: the flight controller's CRSF receiver input the camera found (link "rc"),
-    else the flight controller's own port in its protocol (MSP_SET_RAW_RC, MAVLink RC override, CRSF). None: no
-    flight controller known."""
-    link = fc_conf(link)
-    if not link:
-        return None
-    return dict(link.get("rc") or {k: link[k] for k in ("port", "baud", "protocol")})
-
-
-def own_receiver(telemetry: dict) -> str:
-    """The flight controller hears its own radio receiver (owner 2026-12-10, rule 4): «RSSI 87» / «LQ 100»; "" = no.
-    MSP gives RSSI only from a receiver; ArduPilot's from RC_CHANNELS (RADIO_STATUS is a telemetry radio, not this)."""
-    telemetry = telemetry or {}
-    lq = telemetry.get("linkQuality")
-    if isinstance(lq, (int, float)) and lq > 0:
-        return f"LQ {int(lq)}"
-    rssi = telemetry.get("rssi")
-    source = telemetry.get("rssiSource")
-    if isinstance(rssi, (int, float)) and 0 < rssi < 255 and source in (None, "", "RC_CHANNELS"):
-        return f"RSSI {int(rssi)}"
-    return ""
-
-
-def rc_route(link) -> str:
-    """«CRSF (ttyS2)»: how and where the channels go, for the pilot."""
-    rc = rc_of(link)
-    return f"{rc['protocol']} ({rc['port'].replace('/dev/', '')})" if rc else ""
-
-
-def start_command(link, start: str = START) -> str:
-    """START, with the flight controller's port at the speed the station's search found. The old agent is left
-    running while the port's speed is READ (it holds the port open: no extra open of the UART), and only a different
-    speed is changed: a speed
-    change while the flight controller streams is what hung the owner's SSC30KQ (the UART driver reprograms its
-    clock/DMA, real camera 2026-12-08: the camera vanished right after `stty … 115200` at every agent restart). A
-    change is noted in the camera's own log first (fc_link.PROBE_LOG: a hang on it is found by the next search and
-    never tried again). The agent itself never changes a speed; it sets only the raw mode."""
-    link = fc_conf(link)
-    try:
-        port, baud = fc_link_mod.check_port(link["port"]), fc_link_mod.check_baud(link["baud"])
-    except (TypeError, ValueError):  # no link, or not a camera port name
-        return start
-    return f"{fc_link_mod.speed_once(port, baud, hold=NO_FC)}; {start}"
-
-
-def clean_hold(value) -> float:
-    """The pilot's hold time in seconds, kept to HOLD_MIN_S…HOLD_MAX_S in steps of 0.1 s (unknown = the default)."""
-    try:
-        seconds = float(str(value).replace(",", "."))
-    except (TypeError, ValueError):
-        return HOLD_DEFAULT_S
-    if seconds != seconds:  # NaN
-        return HOLD_DEFAULT_S
-    return round(max(HOLD_MIN_S, min(HOLD_MAX_S, seconds)), 1)
-
-
-def wait_text(why: str, seconds: float) -> str:
-    """Why the flight controller's port is not set up yet, for the pilot."""
-    left = max(1, round(seconds))
-    if why == "young":
-        return f"камера щойно ввімкнулась, порт польотника налаштую за {left} с."
-    if why == "busy":
-        return "процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
-    return (
-        "швидкість порту польотника вже мінялась після ввімкнення камери: перезавантажте камеру (вимкнути й увімкнути)."
-    )
-
-
-def _uptime_text(seconds) -> str:
-    seconds = int(seconds)
-    days, rest = divmod(seconds, 86400)
-    hours, rest = divmod(rest, 3600)
-    minutes = rest // 60
-    if days:
-        return f"{days} д {hours} год"
-    if hours:
-        return f"{hours} год {minutes} хв"
-    return f"{minutes} хв"
-
-
-def health_line(online: bool, report: dict, video: dict, reason: str = "") -> str:
-    """«На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с»; «—» for what is unknown.
-
-    The bitrate is what the camera really sends (the agent's /metrics), else its setting; the frames its setting.
-    Nothing known at all: «На зв’язку · <reason>», never a row of dashes (2.1.13 showed only «—»)."""
-    dash = "—"
-    temp = report.get("tempC")
-    busy = report.get("cpuBusy")
-    uptime = report.get("uptimeS")
-    sent = (report.get("sent") or {}).get("0")
-    kbps = sent if sent else video.get("bitrateKbps")
-    # The frames the camera really gives (the agent reads them on the camera), else its setting.
-    real = video.get("realFps")
-    fps = round(real) if real is not None else video.get("fps")
-    # The CPU busy % only: the load average is no CPU figure on the SSC30KQ (12–13 with the CPU 90 % idle).
-    cpu = f"{busy} %" if busy is not None else dash
-    head = "На зв’язку" if online else "Не в мережі"
-    if temp is None and busy is None and not uptime and not kbps and not fps:
-        return head + " · " + (reason or "камера ще не дала цифр")
-    parts = [
-        head,
-        "чип " + (f"{temp:.0f} °C" if temp is not None else dash),
-        "процесор " + cpu,
-        "працює " + (_uptime_text(uptime) if uptime else dash),
-        (f"{kbps / 1000:.1f} Мбіт/с".replace(".", ",") if kbps else dash + " Мбіт/с"),
-        (f"{fps:g} к/с" if fps else dash + " к/с"),
-    ]
-    return " · ".join(parts)
-
-
-def control_loss(counts) -> float | None:
-    """Control frames lost on the way, %: the frames the camera took against the frames the station sent over
-    the last status answers. None while too few were sent to tell."""
-    if len(counts) < 2:
-        return None
-    sent = counts[-1][0] - counts[0][0]
-    taken = counts[-1][1] - counts[0][1]
-    if sent < LOSS_MIN_SENT:
-        return None
-    return round(max(0.0, min(100.0, (1 - taken / sent) * 100)), 1)
-
 
 # Code audit 2.1.37 (topic «Керування»): a failure of the control loop or of a control frame's send used to vanish; now
 # the first one of each kind is logged at once and then at most one line per 10 s (the loop runs 50 times a second).
@@ -1343,6 +408,8 @@ class CameraAgent(QObject):
         self._reader = False  # this station reads the agent's status only: another station is the pilot
         self._claim = None  # {"kind", "until"}: accepted / taking over, the agent has not named this station yet
         self._offer = None  # {"id", "station", "pilot", "until"}: this pilot offers the drone to that station
+        self._offer_cancel_until = 0.0  # a cancelled offer is repeated until this time while the agent still lists it
+        self._offer_sent_at = 0.0
         self._declined_until = 0.0  # the offer this station said «Ні» to is not asked again until it runs out
         self._reader_left = None  # (camera, when) this station stopped reading it: its agent fell silent (A5)
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
@@ -3887,8 +2954,32 @@ class CameraAgent(QObject):
             )
         self.changed.emit()
 
+    def _offer_repeat(self):
+        """An offer / a cancel is ONE UDP packet (audit 2.1.37): it is sent again (at most once a second) while the
+        agent's own status, newer than that send, still disagrees: no offer there for ours, or one still standing
+        after «скасувати»."""
+        if self._reader or self._sock is None or not self._status:
+            return
+        now = time.monotonic()
+        if self._status_at <= self._offer_sent_at or now - self._offer_sent_at < 1.0:
+            return
+        agent_offer = (self._status.get("slots") or {}).get("offer")
+        offer = self._offer
+        if offer is not None and now <= offer["until"] and not agent_offer:
+            target = offer["id"]
+        elif offer is None and now <= self._offer_cancel_until and agent_offer:
+            target = ""
+        else:
+            return
+        self._offer_sent_at = now
+        try:
+            self._sock.sendto(build_offer(self._next_seq(), target, self._key), (self._host, UDP_PORT))
+        except OSError:
+            pass
+
     def _offer_look(self):
         """Our offer: still pending, or run out (the drone stays with this station)."""
+        self._offer_repeat()
         offer = self._offer
         if offer is None or self._reader:
             return
@@ -4027,6 +3118,8 @@ class CameraAgent(QObject):
         if target is None:
             return
         self._offer = {**target, "until": time.monotonic() + OFFER_S}
+        self._offer_cancel_until = 0.0
+        self._offer_sent_at = time.monotonic()
         try:
             self._sock.sendto(build_offer(self._next_seq(), station_id, self._key), (self._host, UDP_PORT))
         except OSError:
@@ -4039,6 +3132,8 @@ class CameraAgent(QObject):
         if self._offer is None or self._sock is None:
             return
         self._offer = None
+        self._offer_cancel_until = time.monotonic() + OFFER_RESEND_S
+        self._offer_sent_at = time.monotonic()
         try:
             self._sock.sendto(build_offer(self._next_seq(), "", self._key), (self._host, UDP_PORT))
         except OSError:

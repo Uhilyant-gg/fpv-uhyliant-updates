@@ -235,5 +235,5 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
 
 
 def is_switch_param(name: str) -> bool:
-    """A PARAM_VALUE the switches are read from."""
-    return name == "FLTMODE_CH" or (name.startswith("RC") and name.endswith("_OPTION"))
+    """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
+    return name in ("FLTMODE_CH", "ARMING_RUDDER") or (name.startswith("RC") and name.endswith("_OPTION"))

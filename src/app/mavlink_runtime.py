@@ -285,6 +285,8 @@ class MavlinkWorker(QThread):
                 # Which switch is ARM / the mode switch: the «Пульт» never puts a station action on it.
                 self._switch_params[name] = int(value)
                 self._emit(fcSwitches=ardupilot_switches(self._switch_params))
+                if name == "ARMING_RUDDER":
+                    self._emit(armingRudder=int(value))
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":

@@ -38,6 +38,18 @@ def runs_of(sha: str) -> list[dict]:
     return runs
 
 
+def compare_status(sha: str) -> str:
+    """GitHub's verdict on ``main...sha``: identical / behind (sha is on main), ahead / diverged (a branch commit)."""
+    repo = os.environ.get("GH_REPO", "")
+    out = subprocess.run(
+        ["gh", "api", f"repos/{repo}/compare/main...{sha}", "--jq", ".status"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return out.strip()
+
+
 def changed(base: str, head: str) -> list[str]:
     out = subprocess.run(["git", "diff", "--name-only", base, head], check=True, capture_output=True, text=True)
     return out.stdout.splitlines()
@@ -82,6 +94,22 @@ def classify(base: str, head: str, wait_minutes: float, runs=None, diff=None, sl
         sleep(30)
 
 
+def on_main(sha: str, status=None) -> bool:
+    """Only a commit of main may be released (a branch's workflow_dispatch run must not ship): the release's SHA is main's
+    head or an ancestor of it. Cannot tell = refused."""
+    try:
+        verdict = (status or compare_status)(sha)
+    except (subprocess.CalledProcessError, OSError):
+        verdict = "unknown"
+    if rp.on_main(verdict):
+        return True
+    print(
+        f"E13 refused for {sha}: not a commit of main (compare main...sha: {verdict}) - release from main only",
+        file=sys.stderr,
+    )
+    return False
+
+
 def gate(sha: str, wait_minutes: float, runs=None, diff=None, parent=None, sleep=None) -> bool:
     runs, diff, parent, sleep = runs or runs_of, diff or changed, parent or parent_of, sleep or time.sleep
     try:
@@ -123,6 +151,8 @@ def main(argv=None) -> int:
         sha = full_sha(a.sha)
     except subprocess.CalledProcessError:
         print(f"E13 refused: {a.sha} is not a commit here", file=sys.stderr)
+        return 1
+    if not on_main(sha):
         return 1
     return 0 if gate(sha, a.wait_minutes) else 1
 

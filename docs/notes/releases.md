@@ -2,17 +2,29 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.38 (2026-12-19): RELEASED 2.1.38 (#790; Uhiles v2.1.38 = same fw a396864, agent e3b83e76, retagged). Content: see
-  CLAUDE.md state of that day (video pause, Windows «connection reset», channels, hub id, MKV default, newer-camera guard).
-  Known bug: recording with sound on Windows in MKV breaks (h264_mf) - fixed on main in #791/#792, not released.
-  «Тести 2.1.38» https://claude.ai/artifact/5sCsJKvaW212HjeRHgsbNj. None verified on the drone.
-- UPDATE CHANNELS (2026-12-19, project audit 2.1.37, after 2.1.37; NOT verified on Windows or against the real
+- 2.1.38 (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; first run 50433688097 stopped at the E13 gate because
+  main was red: Windows MKV-with-sound bug, fixed by #791 + test #792; one source-checks shard flaked on
+  test_camera_agent ping test, passed on rerun). Uhiles v2.1.38 = fw a396864 retagged (same as v2.1.37), agent md5 74aecf4d.
+  PRs #777–#792, content in CLAUDE.md state of that day. None verified on Windows by hand, camera or drone.
+  «Тести 2.1.38» https://claude.ai/artifact/4AdRAFGpgyihsrzXK5LzbC.
+- UPDATE CHANNELS (2026-12-19, project audit 2.1.37, after 2.1.37; shipped in 2.1.38; NOT verified on Windows or against the real
   releases repository): stable + test channels, «Отримувати тестові версії» in «Оновлення», signed `withdrawn` list,
   the rolled-back version is not offered again - details in docs/REMOTE_OPERATIONS_CONCEPT.md («Stable and test
   channels…»). Workflow «FPV Uhyliant Stable Channel and Withdrawal» (release-channel.yml: promote-to-stable / withdraw +
   version) has never run. Owner steps after the release that carries this: (1) tick «Отримувати тестові версії» on his
   own station; (2) once a build is tested, run promote-to-stable for it - from then on ordinary stations take only
   stable builds. Until (2) every station keeps following test as before.
+- 2.1.38 (2026-12-19): RELEASED 2.1.38 (release PR #790; Uhiles v2.1.38 = same firmware as v2.1.37, new number; run id not
+  recorded here). Content (PRs #777-#789, after the release #791/#792 are on main, not in it): «⏸ втрати» pause ends again
+  after FREEZE_MAX_S (#777); «connection reset» on Windows no longer stops the video / camera 2 stream (#778); «Летіти»
+  guessed cell count never drops in flight (#779); the signature check of the update manifest is tested (#780); default
+  recording MKV, MP4 stays a choice (#781); a newer Uhiles says «Оновіть станцію», the network flash asks the chip (#782);
+  stable/test channels, withdrawn versions, rollback memory (#783); secret uh-meet hub id, camera listens only to the
+  group PC and stations (#784); control-loop failures logged with a rate limit (#787); update download stops in flight,
+  old packages cleaned (#786); firmware not rewritten when identical, adapter refuses a foreign chip (#788); video and
+  recording audit A: FEC reset on a new stream, audio by arrival time, recording folder not on the screen thread (#789).
+  NONE of it verified on the drone or on real hardware. After 2.1.38, on main only: audio recording on Windows goes to MP4
+  because Matroska breaks with h264_mf (#791, test #792) - so «MKV by default» holds without sound only.
 - 2.1.37 (2026-12-18): RELEASED 2.1.37 (run 50249195539; Uhiles v2.1.37 = fw a396864: fw#75 /api/v1/rest sensor 10 fps
   while paused, fw#76 agent e3b83e76 md5 74aecf4d; PRs #767–#775). Content: see CLAUDE.md state of that day. Bench 2.1.36
   (session bench-2136, bench-2136.md in the coordinator notes folder) found the bugs fixed here. None verified on the drone.

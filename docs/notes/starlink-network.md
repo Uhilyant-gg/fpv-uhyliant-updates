@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AUDIT 2.1.37 THEME Е «ЗАХИСТ» — DEFERRED (owner 2026-12-19, «Відкласти»; nothing built): (a) encrypting uh-meet records:
+  the worker adds the public IP in clear, the hub id is already secret (2.1.38) and a camera's id is known only to its hub,
+  a stolen camera already holds the hub's key and endpoint, so the gain is small; the better cure = GET only with a
+  Bearer token (worker + redeploy + firmware uhwg curl header = separate firmware release, camera version = station).
+  (b) «Новий ключ хаба» (option А): hub.key is made by the SYSTEM script, so a new key = new SCRIPT_VERSION (one «Так» per
+  PC) + every camera prepared again on the LAN + new invitation codes; station-only, no firmware change. Recommended:
+  leave now (В), do А when there is a reason (invitation code leaked, camera stolen); Б (auto rotation) stays risky.
 - NETWORK SECURITY, AUDIT 2.1.37 (2026-12-18; NOT released, NOT verified on a live network; owner «Роби все необхідне»):
   (1) uh-meet: a GET needs no token and the hub's id was sha256(hub public key) — that key is in every invitation
   code, so whoever once saw a code could read the group PC's public/LAN addresses (and, with a relay, its cameras'
