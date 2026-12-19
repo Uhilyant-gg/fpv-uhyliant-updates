@@ -63,8 +63,8 @@
   internet does not connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
   Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred.
   On main, not released (audit 2.1.37): a camera on a NEWER Uhiles says «Оновіть станцію» (never a wipe); the network
-  flash asks the camera its chip and refuses an unknown one — `camera-firmware.md`. Owner to decide: firmware
-  compatibility range instead of the exact pin (options in that note / the session report).
+  flash asks the camera its chip and refuses an unknown one — `camera-firmware.md`. Owner decided (2026-12-19): the exact
+  firmware pin stays, no compatibility range.
   NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the 2.1.37 «c» rows.
   Earlier releases: docs/notes/releases.md.
 

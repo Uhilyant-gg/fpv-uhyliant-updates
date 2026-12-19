@@ -17,7 +17,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (CHIP_COMMAND: U-Boot `soc`, else ipcinfo); another whole chip name or an unknown one (nothing / only the family
   «ssc33x» and the search did not learn it) → nothing sent or written, a plain text. NOT changed: the exact pin (owner
   2026-12-06 «інші не приймаються», 2026-12-15 «версії мають збігатися»); a compatibility range needs a signal the code
-  does not have (the agent's protocol VERSION stayed 5 while features were added) — options put to the owner. Open: the
+  does not have (the agent's protocol VERSION stayed 5 while features were added). Owner, 2026-12-19: «Лишити точний
+  збіг» — do not offer a range again. Open: the
   adapter path (camera_flash.py) still assumes SSC30KQ (its instructions are SSC30KQ-only).
 - THE IMAGE CARRIES THE STATION'S AGENT BYTE FOR BYTE (drone check 2.1.24 found the image's agent was buildroot's own
   build, so the station wrote its build onto the flash overlay after every update): the agent is built only by the
