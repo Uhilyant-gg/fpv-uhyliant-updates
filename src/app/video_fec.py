@@ -197,6 +197,7 @@ class FecReceiver:
         self._progress_at = None
         self._active_until = -1.0
         self._max_seq = None  # the newest that arrived (for the loss pattern)
+        self._ssrc = None  # the stream (source id) the data packets seen last belong to
         self._reset_window()
 
     def _reset_window(self):
@@ -235,6 +236,31 @@ class FecReceiver:
 
     # --- data packets -----------------------------------------------------------------------------------
     def feed(self, packet: bytes, now: float) -> list[tuple[bytes, float]]:
+        out = self._follow_stream(packet)
+        return out + self._feed(packet, now)
+
+    def _follow_stream(self, packet: bytes) -> list[tuple[bytes, float]]:
+        """The camera started a NEW stream (another source id; its numbers may restart anywhere, also near the old
+        ones): what is held and remembered belongs to the old one and must never be mixed into the new (audit 2.1.37,
+        A1: held packets waited for a gap that never closes, and a remembered old packet with the same number could
+        be taken for a new one when rebuilding). The old held packets still go on, in order, then all is forgotten."""
+        ssrc = struct.unpack_from("!I", packet, 8)[0]
+        if ssrc == self._ssrc:
+            return []
+        old = self._ssrc
+        self._ssrc = ssrc
+        if old is None:
+            return []
+        out = self._flush()
+        self._recent.clear()
+        self._order.clear()
+        self._groups = {k: g for k, g in self._groups.items() if k[0] == ssrc}  # spares sent ahead stay
+        self._next = None
+        self._max_seq = None
+        self._progress_at = None
+        return out
+
+    def _feed(self, packet: bytes, now: float) -> list[tuple[bytes, float]]:
         seq = _seq(packet)
         self._note_arrival(seq)
         self._remember(seq, packet)

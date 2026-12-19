@@ -311,6 +311,73 @@ def test_second_recording_gets_a_new_file(make):
     assert second == "FPV_2026-11-27_12-00-00_2.mkv"
 
 
+def test_folder_checks_run_in_the_disk_worker_not_on_the_screen_thread(make, tmp_path):
+    # Audit 2.1.37 (A3): start / setFolder / openFolder wait for the disk worker; nothing touches the disk before.
+    jobs = []
+    runtime = make(disk=jobs.append)
+    runtime.setVideoAvailable(True)
+    target = tmp_path / "Нова"
+    assert runtime.setFolder(str(target))
+    assert not target.exists() and runtime.folderIsDefault, "not yet: the worker has not run"
+    assert runtime.openFolder() and runtime.opened == []
+    assert runtime.start() and not runtime.recording and not runtime.canStart
+    assert not runtime.start(), "a second press while the folder is checked does nothing"
+    assert not (tmp_path / "Videos").exists()
+    while jobs:
+        jobs.pop(0)()
+    assert runtime.folder == str(target) and target.exists()
+    assert runtime.recording and runtime.opened == [str(tmp_path / "Videos" / "FPV Uhyliant")]
+
+
+def test_a_failed_folder_check_in_the_worker_frees_the_button(make, tmp_path):
+    jobs = []
+    runtime = make(disk=jobs.append)
+    runtime.setVideoAvailable(True)
+    blocker = tmp_path / "file.txt"
+    blocker.write_text("x")
+    runtime.setFolder(str(blocker))
+    jobs.pop(0)()
+    assert runtime.status == dvr.problem_text("folder-unavailable") and runtime.folderIsDefault
+    runtime._folder = str(blocker)
+    assert runtime.start()
+    jobs.pop(0)()
+    assert not runtime.recording and runtime.canStart, "the button is free again"
+    assert runtime.status == dvr.problem_text("folder-unavailable")
+
+
+def test_a_start_is_dropped_when_the_video_left_while_the_folder_was_checked(make):
+    jobs = []
+    runtime = make(disk=jobs.append)
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    runtime.setVideoAvailable(False)
+    jobs.pop(0)()
+    assert not runtime.recording and FakePipeline.instances == []
+
+
+def test_sound_is_placed_by_the_time_it_came_not_the_time_the_screen_got_it(make):
+    # Audit 2.1.37 (A2): after a screen stall the queued pieces arrive together; each keeps its own moment.
+    runtime = make()
+    sink = FakeSink()
+    runtime.setVideoSink(sink)
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    sent = []
+    FakePipeline.send_audio = lambda self, pcm, start_us: sent.append(start_us) or True
+    try:
+        base = runtime.clock.value
+        runtime.clock.value = base + 2.0  # the screen was stuck for 2 s, then four pieces came at once
+        for i in range(4):
+            runtime.pushAudio(bytes(1920), base + 0.5 + 0.02 * i)
+        # the first piece was heard at +0.5 s: its sound starts 20 ms before that, silence fills up to it
+        starts = [s for s in sent if s > 0]
+        assert starts and 450_000 <= starts[0] <= 500_000, sent
+        assert runtime._audio_samples * 1_000_000 // 48000 < 700_000, "not squeezed to the delivery time"
+    finally:
+        del FakePipeline.send_audio
+
+
 def test_open_folder_creates_and_opens_it(make, tmp_path):
     runtime = make()
     assert runtime.openFolder()
