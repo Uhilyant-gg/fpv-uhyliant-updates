@@ -1,7 +1,8 @@
 """This PC's hub id in the rendezvous uh-meet: the value for the worker secret TURN_HUBS (audit 2026-12-15, B5).
 
 python tools/meet_hub_id.py            (this PC's hub: its secret id made from the write token in Credential Manager,
-                                        then the older public one, comma-separated — put both into TURN_HUBS)
+                                        then the older public one, comma-separated — put on the CLIPBOARD, never
+                                        printed; paste both into TURN_HUBS)
 python tools/meet_hub_id.py <key>      (any hub's WireGuard public key: its older public id only)
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -51,8 +53,18 @@ def main(argv) -> int:
         print('No hub on this PC (' + str(HUB_PUB) + ').')
         return 1
     token = kept_token()
-    # Both: the station asks with the secret one; the older one for a station before 2.1.38.
-    print(','.join([secret_id(key, token), hub_id(key)] if token else [hub_id(key)]))
+    if not token:
+        print(hub_id(key))  # a station before the secret id: only the older public one
+        return 0
+    # The secret id lets anyone read where this PC is: never shown on the screen (it would stay in the terminal's
+    # history), only put on the clipboard for the wrangler prompt. With the older one, for a station before 2.1.38.
+    value = secret_id(key, token) + ',' + hub_id(key)
+    try:
+        subprocess.run(['clip'], input=value.encode('ascii'), check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        print('Could not put the id on the clipboard (run this on the group PC, Windows).')
+        return 1
+    print('The hub ids (secret,old) are on the clipboard: paste them (Ctrl+V) into the wrangler prompt.')
     return 0
 
 
