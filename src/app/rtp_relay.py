@@ -768,6 +768,7 @@ class RtpRelay:
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
+        self.resets = 0  # Windows «connection reset» answers on the video socket (ignored; the video goes on)
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
@@ -877,8 +878,12 @@ class RtpRelay:
         while True:
             try:
                 data, sender = sock.recvfrom(65536)
+            except ConnectionResetError:
+                continue  # Windows: an ICMP «port unreachable» answer to our own punch, not a closed socket
             except OSError:
                 return
+            if sender is None:
+                return  # Linux: the socket was shut down under us (stop)
             ip = plain_ip(sender[0])
             if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
                 self.side_refused += 1
@@ -930,6 +935,11 @@ class RtpRelay:
                         stream_sync.SYNC.camera_host = sender[0]  # its frame times (stream_sync), asked when needed
                 except TimeoutError:
                     data = None
+                except ConnectionResetError:
+                    # Windows (WSAECONNRESET): an ICMP «port unreachable» came back for a packet this socket sent
+                    # (punch toward the camera's port 9, «IPv6»). The socket is fine: the video goes on (audit 2.1.37).
+                    self.resets += 1
+                    continue
                 except OSError:
                     break
                 except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): a sender check's error never ends the video

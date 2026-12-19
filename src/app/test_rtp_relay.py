@@ -982,6 +982,58 @@ def test_a_packet_that_breaks_the_parser_never_ends_the_video():
     assert not relay.alive()
 
 
+class _ResettingSocket:
+    """A real UDP socket whose first receives fail the way Windows does after an ICMP «port unreachable»."""
+
+    def __init__(self, sock, resets):
+        self._sock, self.left = sock, resets
+
+    def recvfrom(self, size):
+        if self.left > 0:
+            self.left -= 1
+            raise ConnectionResetError(10054, "WSAECONNRESET")
+        return self._sock.recvfrom(size)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
+def test_a_windows_connection_reset_never_ends_the_video_or_the_second_stream():
+    # Audit 2.1.37: the punch toward the camera («IPv6») can come back as WSAECONNRESET on the next receive; it is
+    # an OSError, so the relay's thread ended for good and nothing restarted it.
+    listen, forward = free_udp_port(), free_udp_port()
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(2)
+    relay = RtpRelay(listen, forward)
+    real_bind, wrapped = relay._bind, []
+
+    def bind(*a):
+        sock = real_bind(*a)
+        if sock is not None:
+            sock = _ResettingSocket(sock, 2)
+            wrapped.append(sock)
+        return sock
+
+    relay._bind = bind
+    assert relay.start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        deadline = time.monotonic() + 2
+        while any(s.left for s in wrapped) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert wrapped and not any(s.left for s in wrapped)
+        assert relay.alive() and relay.resets == 2
+        assert relay._side_thread is None or relay._side_thread.is_alive()
+        camera.sendto(packet(1), ("127.0.0.1", listen))
+        assert parse_rtp(player.recv(2048))[0] == 1, "the video still plays after the resets"
+    finally:
+        relay.stop()
+        player.close()
+        camera.close()
+    assert not relay.alive()
+
+
 def test_the_pacer_sleeps_precisely_instead_of_a_tick_rounded_wait():
     # Code audit 2.1.26 (D2): the pacer's condition timeout rounded up to Windows' 15.6-ms tick.
     from rtp_relay import _PacedSender
