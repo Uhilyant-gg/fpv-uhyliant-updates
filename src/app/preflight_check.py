@@ -87,7 +87,7 @@ def problems(
     if s.get("blocked") is True:
         text = str(s.get("text") or "антена оновлюється або перезавантажується")
         short = _fit("Starlink: " + str(s["short"]) if s.get("short") else text, "Starlink: зліт заборонено")
-        out.append({"label": "Starlink", "text": text, "short": short, "group": "link", "level": "problem"})
+        out.append({"label": "Starlink", "text": text, "short": short, "group": "starlink", "level": "problem"})
     return out
 
 
@@ -137,7 +137,8 @@ class PreflightCheck(QObject):
 
     @Slot(str, result="QVariantList")
     def problemsFor(self, group):
-        """The problems the flight bar's «Зв’язок» ("link") or «Обладнання» ("hardware") block shows."""
+        """The problems the flight bar's «Зв’язок» ("link") or «Обладнання» ("hardware") block shows. The dish's update
+        ban is group "starlink": it is shown only in the «Starlink» window (audit 2026-12-19: one event, one place)."""
         return [p for p in self.problems if p.get("group") == group]
 
     @Property(bool, notify=changed)

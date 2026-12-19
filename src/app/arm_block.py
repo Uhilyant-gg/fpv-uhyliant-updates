@@ -82,11 +82,17 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(("video", "Відео", "bad", "відео втрачено"))
     else:
         items.append(("video", "Відео", "ok", "є"))
-    link = next((p for p in problems if p.get("level") == "problem" and p.get("group") != "hardware"), None)
+    link = next(
+        (p for p in problems if p.get("level") == "problem" and p.get("group") not in ("hardware", "starlink")), None
+    )
     if link is not None:
         items.append(("control", "Зв’язок", "bad", f"{link.get('label', '')}: {link.get('text', '')}".strip(": ")))
     else:
         items.append(("control", "Зв’язок", "ok", "добрий"))
+    dish = next((p for p in problems if p.get("level") == "problem" and p.get("group") == "starlink"), None)
+    if dish is not None:
+        # The dish's update ban is its own row (not «Зв’язок»: the link station↔camera is fine), but it still blocks ARM.
+        items.append(("starlink", "Starlink", "bad", str(dish.get("text") or "антена оновлюється")))
     fc_live = t.get("connected") is True and t.get("health") != "stale"
     items.append(("fc", "Польотник", "ok" if fc_live else "warn", "дані надходять" if fc_live else "не видно"))
     if fc_live and not arm_switches(t.get("fcSwitches")):
@@ -142,17 +148,29 @@ def with_starlink(problems, starlink) -> list[dict]:
     return out + _preflight_problems({}, {}, dict(starlink or {}))
 
 
-def critical(problems, prepare_block=None, video_lost=False) -> str:
-    """The first critical reason, "" when none."""
+def critical_zone(problems, prepare_block=None, video_lost=False) -> tuple[str, str]:
+    """(the first critical reason, its zone): zone "starlink" when ONLY the dish's update ban blocks (the flight bar then
+    leaves «Зв’язок» and «Обладнання» as they are: the ban is told in the message line and the «Starlink» window), else
+    "other"; ("", "") when nothing blocks. The dish's reason comes last, any other one is named first."""
+    dish = ""
     for p in problems or []:
         if (p or {}).get("level") == "problem":
-            return f"{p.get('label', '')}: {p.get('text', '')}".strip(": ")
+            text = f"{p.get('label', '')}: {p.get('text', '')}".strip(": ")
+            if p.get("group") == "starlink":
+                dish = dish or text
+            else:
+                return text, "other"
     block = dict(prepare_block or {})
     if block.get("state"):
-        return "камера: " + str(block.get("text") or "ще не готова")
+        return "камера: " + str(block.get("text") or "ще не готова"), "other"
     if video_lost:
-        return "відео втрачено"
-    return ""
+        return "відео втрачено", "other"
+    return (dish, "starlink") if dish else ("", "")
+
+
+def critical(problems, prepare_block=None, video_lost=False) -> str:
+    """The first critical reason, "" when none."""
+    return critical_zone(problems, prepare_block, video_lost)[0]
 
 
 class ArmBlock(QObject):
@@ -175,6 +193,7 @@ class ArmBlock(QObject):
         self._gps = gps
         self._active = False
         self._reason = ""
+        self._zone = ""
         self._checklist: list[dict] = []
         self._timer = QTimer(self)
         self._timer.setInterval(EVERY_MS)
@@ -183,6 +202,11 @@ class ArmBlock(QObject):
     @Property(str, notify=changed)
     def reason(self):
         return self._reason
+
+    @Property(str, notify=changed)
+    def zone(self):
+        """ "starlink": only the dish's update ban blocks; "other": anything else; "" when nothing blocks."""
+        return self._zone
 
     @Slot(bool)
     def setActive(self, on):
@@ -204,18 +228,18 @@ class ArmBlock(QObject):
 
     @Slot()
     def update(self):
-        reason, items = "", []
+        reason, zone, items = "", "", []
         if self._active:
             try:
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 if self._starlink is not None:
                     problems = with_starlink(problems, self._starlink())
-                reason = critical(problems, block, lost)
+                reason, zone = critical_zone(problems, block, lost)
                 items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps())
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
-                reason, items = "", []
-        if reason != self._reason or items != self._checklist:
-            self._reason, self._checklist = reason, items
+                reason, zone, items = "", "", []
+        if reason != self._reason or zone != self._zone or items != self._checklist:
+            self._reason, self._zone, self._checklist = reason, zone, items
             self.changed.emit()
 
 

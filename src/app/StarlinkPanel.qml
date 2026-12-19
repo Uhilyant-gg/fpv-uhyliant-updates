@@ -52,7 +52,10 @@ Item {
  readonly property bool water: dishAlerts.some(function (a) { return a.indexOf("вода") >= 0 })
  readonly property bool lowQuality: qual.pct !== undefined && qual.pct < 70
  readonly property bool slow: dishAlerts.some(function (a) { return a.indexOf("швидкість знижена") >= 0 })
- readonly property string statusLevel: !dishUp ? "problem" : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready")))
+ // The ban from the update gate (starlink_safety): the verdict says it first, never «летіти можна» under it.
+ readonly property var safety: starlinkDish.safety || ({})
+ readonly property bool banned: dishUp && safety.blocked === true
+ readonly property string statusLevel: !dishUp ? "problem" : (banned ? (safety.reason === "faulted" ? "problem" : "attention") : (pathStep !== 3 ? "attention" : (shutOff || water || (qual.pct !== undefined && qual.pct < 40) ? "problem" : (dishAlerts.length > 0 || st.currentlyObstructed || lowQuality || selfFailed ? "attention" : "ready"))))
  // «На зв’язку · антена гаряча, швидкість знижена»: the state, then why.
  readonly property string statusText: {
   if (!dishUp) return "Антена не відповідає · " + (starlinkDish.reason || "дані ще не отримано")
@@ -66,6 +69,8 @@ Item {
  // One short line: what to do.
  readonly property string adviceText: {
   if (!dishUp) return "Перевірте живлення і кабель антени; станція підключається сама."
+  if (banned) return safety.reason === "faulted" ? "Оновлення не вдалося: перезапустіть антену в «Керування антеною»."
+                   : (safety.reason === "reboot-required" ? "Потрібен перезапуск антени: зробіть його на землі." : "Зачекайте: антена впорається сама. Арм заборонений, поки вона не стабілізується.")
   if (pathStep !== 3) return "Антена шукає зв’язок. Зачекайте: станція підключиться сама."
   if (shutOff) return "Літати не варто: антена вимкнулась від перегріву. Дайте їй охолонути."
   if (water) return "Літати не варто: у приладі вода. Огляньте антену на землі."
@@ -82,13 +87,14 @@ Item {
  readonly property bool selfFailed: det.selfTest === "failed"
  readonly property string verdictTitle: {
   if (!dishUp) return "Антена не відповідає"
+  if (banned) return (safety.text || "Антена оновлюється") + " · арм заборонено"
   if (pathStep !== 3) return "Антена: " + (st.stateText || "стан невідомий")
   return "Антена на зв’язку · " + (statusLevel === "problem" ? "літати не варто" : "летіти можна")
  }
  readonly property string skyWord: !dishUp || obstructed < 0 ? "" : (st.currentlyObstructed ? "небо закрите зараз" : (obstructed >= 15 ? "небо закрите на " + pct(obstructed) + " %" : (obstructed >= 5 ? "небо частково закрите" : "небо чисте")))
  readonly property string verdictLine: {
   if (!dishUp) return (starlinkDish.reason || "дані ще не отримано") + " · станція підключається сама"
-  if (pathStep !== 3) return adviceText
+  if (banned || pathStep !== 3) return adviceText
   var parts = []
   if (dishAlerts.length > 0) parts.push(dishAlerts.join(", "))
   if (skyWord !== "") parts.push(skyWord)

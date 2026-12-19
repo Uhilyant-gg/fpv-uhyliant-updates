@@ -145,6 +145,11 @@ pump()
 # The Starlink ban (#713) replaces the flight alert (as the banner did); its row opens the Starlink window's controls.
 emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
 assert [m['key'] for m in plain(messages.property('items'))] == ['starlinkBan', 'link']
+# The banner's colour follows the cause: a process is info, a restart wanted is a warning, a failed update is an error.
+for _reason, _level in (('updating', 'info'), ('rebooting', 'info'), ('reboot-required', 'warn'), ('faulted', 'bad')):
+    emit(dish, safety={'blocked': True, 'reason': _reason, 'text': 'Антена', 'message': 'Starlink: ' + _reason})
+    assert plain(messages.property('items'))[0]['level'] == _level, _reason
+emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
 assert text.property('text') == 'Starlink оновлюється: 42 % · арм заборонено' or text.property('text') == 'Зв’язок втрачено'
 QMetaObject.invokeMethod(line, 'clicked')
 pump()

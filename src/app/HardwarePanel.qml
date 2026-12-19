@@ -56,6 +56,8 @@ Item {
  // Seen in this flight and then lost = a fault (red); never seen = a warning only (owner, 2026-12-05).
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  readonly property string armReason: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.reason || "") : ""
+ // Only the dish's update ban blocks: told in the «Starlink» window and the message line, not here.
+ readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
  readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
@@ -84,7 +86,7 @@ Item {
  // ONE plain sentence and one short line under it. Red = ARM is blocked (arm_block), yellow = a warning only.
  readonly property var verdict: {
   if (check.setup) return {level: "unknown", text: "Налаштування екрана · дрона немає", hint: "Камера й польотник не перевіряються."}
-  if (root.armReason !== "") {
+  if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."

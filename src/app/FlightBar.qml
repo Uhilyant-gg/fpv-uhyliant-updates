@@ -96,14 +96,21 @@ Rectangle {
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
  readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
  readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
+ // The dish's own tile: an update / a reboot is a process, not a fault (yellow until the «в процесі» level), a dish
+ // asking for a restart is yellow, a failed update is red.
+ function dishBanLevel(reason) { return reason === "faulted" ? "problem" : "attention" }
  function armText() { return "ARM заборонено: " + armBlocked }
  // On the bar only what blocks it, in one word («ARM заборонено: зв’язок»); the whole reason is the first line of
  // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
  function armShort() { var head = armBlocked.split(":")[0].trim(); return "ARM заборонено: " + (head.charAt(0).toLowerCase() + head.slice(1)) }
- function hardwareLevel() { return armBlocked !== "" ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
+ // is told once in the message line and in the «Starlink» window (audit 2026-12-19: one event, one place).
+ readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
+ readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
+ function hardwareLevel() { return armShownOnHardware ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
-  if (armBlocked !== "") return armShort()
+  if (armShownOnHardware) return armShort()
   if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemShort(worstProblem(preflightHardware))
   return hardwareCheck.reason
  }
@@ -613,7 +620,7 @@ Rectangle {
    value: safety.blocked === true ? (safety["short"] || safety.text)
      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
-   level: safety.blocked === true ? "problem"
+   level: safety.blocked === true ? root.dishBanLevel(safety.reason)
      : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
    onClicked: root.openStarlink()
    // The hint is a child of the block, not the block itself: its own properties are named through its id
@@ -628,7 +635,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armBlocked !== "" ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

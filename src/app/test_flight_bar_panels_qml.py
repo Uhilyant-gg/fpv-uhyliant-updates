@@ -93,7 +93,7 @@ SetupScreen = make('SetupScreen', {'active': bool})
 Guard = make('Guard', {'report': 'QVariantList', 'reportText': str, 'message': str, 'busy': bool}, {'check': ((), None, lambda self: None), 'reboot': ((), None, lambda self: None)})
 Fec = make('Fec', {'status': 'QVariantMap'})
 Station = make('Station', {'osdEnabled': bool}, {'setOSDEnabled': ((bool,), None, lambda self, v: None)})
-ArmBlockFake = make('ArmBlockFake', {'reason': str})
+ArmBlockFake = make('ArmBlockFake', {'reason': str, 'zone': str})
 Preflight = make('Preflight', {'problems': 'QVariantList', 'running': bool},
                  {'problemsFor': ((str,), 'QVariantList', lambda self, g: [p for p in self._v['problems'] if p['group'] == g])})
 
@@ -122,7 +122,7 @@ props = dict(
                                        {'name': 'Зум основного відео', 'assigned': False, 'channel': -1}]),
     station=Station(osdEnabled=True),
     preflightCheck=Preflight(problems=[], running=False),
-    armBlock=ArmBlockFake(reason=''),
+    armBlock=ArmBlockFake(reason='', zone=''),
     videoFec=Fec(status={'state': 'ready', 'text': 'Авто · запас 12 % бітрейту · відновлено 37 пак.'}),
     setupScreen=SetupScreen(active=False),
     videoPresets=VP(busy=False, label='6'),
@@ -391,8 +391,21 @@ props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена о�
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')
            for o in _sl_block.findChildren(QObject)), 'the dish blocking the take-off is in its hint'
-props['starlinkDish']._v['safety'] = {'blocked': False, 'text': '', 'progress': 0}
+# One event, one place (audit 2026-12-19): «Starlink оновлюється 25 %» forbids ARM, but only the Starlink tile speaks;
+# «Зв’язок» and «Обладнання» keep their own colour (the link and the hardware are fine).
+_own = (hw.property('level'), ln.property('level'), hw.property('value'))
+props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'updating', 'text': 'Оновлення Starlink 25%', 'short': 'оновлення 25%', 'progress': 25}
+props['armBlock']._v['reason'] = 'Starlink: оновлення 25%'; props['armBlock']._v['zone'] = 'starlink'
+props['armBlock'].changed.emit(); props['starlinkDish'].changed.emit(); app.processEvents()
+assert _sl_block.property('level') == 'attention', 'an update is not a fault'
+assert (hw.property('level'), ln.property('level'), hw.property('value')) == _own, 'Обладнання and Зв’язок are not red'
+props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка оновлення', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
+assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
+assert (hw.property('level'), ln.property('level')) == _own[:2]
+props['armBlock']._v['reason'] = ''; props['armBlock']._v['zone'] = ''
+props['starlinkDish']._v['safety'] = {'blocked': False, 'text': '', 'progress': 0}
+props['starlinkDish'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
 # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
 props['armBlock']._v['reason'] = 'відео втрачено'
 props['armBlock'].changed.emit(); app.processEvents()
