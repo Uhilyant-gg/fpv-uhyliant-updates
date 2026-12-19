@@ -397,13 +397,18 @@ _own = (hw.property('level'), ln.property('level'), hw.property('value'))
 props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'updating', 'text': 'Оновлення Starlink 25%', 'short': 'оновлення 25%', 'progress': 25}
 props['armBlock']._v['reason'] = 'Starlink: оновлення 25%'; props['armBlock']._v['zone'] = 'starlink'
 props['armBlock'].changed.emit(); props['starlinkDish'].changed.emit(); app.processEvents()
-assert _sl_block.property('level') == 'attention', 'an update is not a fault'
+assert _sl_block.property('level') == 'busy', 'an update is a process, not a fault'
 assert (hw.property('level'), ln.property('level'), hw.property('value')) == _own, 'Обладнання and Зв’язок are not red'
+_chip = child(bar, 'flightBarArmChip')
+assert _chip.property('visible') and _chip.property('level') == 'attention', 'the station holds nothing here (no agent): amber'
+assert any('Starlink: оновлення 25%' in str(o.property('text') or '') for o in _chip.findChildren(QObject)), 'the reason is in the chip hint'
 props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка оновлення', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
 assert (hw.property('level'), ln.property('level')) == _own[:2]
 props['armBlock']._v['reason'] = ''; props['armBlock']._v['zone'] = ''
+props['armBlock'].changed.emit(); app.processEvents()
+assert not _chip.property('visible'), 'no block, no chip'
 props['starlinkDish']._v['safety'] = {'blocked': False, 'text': '', 'progress': 0}
 props['starlinkDish'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
 # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
