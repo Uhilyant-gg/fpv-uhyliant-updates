@@ -103,8 +103,8 @@ OWN = {
         "version": "2.1.38",
         "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.38/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "bb479dc89e4cedf36976cfdd294bec50e4496874b06a23712fa08f327b243ed0",
-        "size": 7098953,
+        "sha256": "fd8dfd90594194c2f2ca9679c8ad669d1214c7cf31aa2837b2c88a3a193d90ce",
+        "size": 7099269,
         "agent_md5": "74aecf4ddc3cd9d5d66204e33bc658ef",
     },
 }
