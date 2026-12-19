@@ -508,6 +508,7 @@ class CameraFlash(QObject):
         chip, size = parse_flash(self._session.run("sf probe 0", 10))
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
+        check_chip(self._env)  # stops here when U-Boot names another chip: Uhiles is built for one
         nl.boot_settings(self._env, nl.layout_for(size))  # stops here when the memory split is unknown
         return f"Завантажувач зупинено. Пам’ять камери: {chip or 'SPI NOR'}, {size // nl.MIB} МБ."
 
@@ -679,6 +680,18 @@ class CameraFlash(QObject):
         written = nor.write_image(image, self._original, lambda d, t: (self._set_progress(d, t), self.changed.emit()))
         self._note_flashed(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
         return f"Прошивку записано й перевірено ({written} блоків)."
+
+
+def check_chip(env) -> None:
+    """U-Boot's own «soc» setting (OpenIPC boards keep it) must not name another whole chip: this path writes the
+    SSC30KQ image and its memory split, and a wrong chip's image can brick a board (audit 2.1.37, universality rule).
+    Nothing or only a family («ssc33x») proves nothing: the memory split and the settings block are checked after."""
+    soc = str((env or {}).get("soc", "")).strip().lower()
+    if soc and soc != PLATFORM and not soc.endswith("x"):
+        raise FlashError(
+            f"Чип цієї камери — {soc.upper()}: прошивки Uhiles для нього немає, нічого не записано. "
+            "Цей спосіб розрахований лише на SSC30KQ."
+        )
 
 
 def _said_ok(text: str) -> bool:

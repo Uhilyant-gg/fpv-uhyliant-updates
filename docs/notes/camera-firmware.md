@@ -19,7 +19,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   2026-12-06 «інші не приймаються», 2026-12-15 «версії мають збігатися»); a compatibility range needs a signal the code
   does not have (the agent's protocol VERSION stayed 5 while features were added). Owner, 2026-12-19: «Лишити точний
   збіг» — do not offer a range again. Open: the
-  adapter path (camera_flash.py) still assumes SSC30KQ (its instructions are SSC30KQ-only).
+  adapter path (camera_flash.py) instructions stay SSC30KQ-only.
+- AUDIT 2.1.37 TOPIC B (2026-12-19; NOT released, NOT verified on hardware, CI only): (1) the network flash does not write
+  the pinned image again: a camera of ours whose UHYLIANT_VERSION already equals the pin gets «нічого не записано» before any
+  backup/write (camera_reflash.TEXT["same"]); (2) FirmwareDownload.prefetch() at station start (20 s later, background,
+  silent on failure, drops caches of older pins); (3) the UART adapter path reads U-Boot's `soc` and refuses another whole
+  chip (camera_flash.check_chip); no `soc` / only a family still goes on to the memory-split check (a rescue of a camera
+  with a wiped environment must stay possible). The programmer path only knows the SPI chip, not the SoC: unchanged.
 - THE IMAGE CARRIES THE STATION'S AGENT BYTE FOR BYTE (drone check 2.1.24 found the image's agent was buildroot's own
   build, so the station wrote its build onto the flash overlay after every update): the agent is built only by the
   station's tools/build_agent.py with the zig pinned in tools/agent-requirements.txt (same bytes on Windows and Linux,

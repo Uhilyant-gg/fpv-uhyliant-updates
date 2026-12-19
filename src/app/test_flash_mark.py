@@ -437,7 +437,7 @@ SPLIT_REFUSAL = (
 def test_network_reflash_says_why_the_camera_refused(tmp_path):
     """Found on the owner's SSC30KQ (2026-12-07): sysupgrade refused and the station waited for a reboot."""
     marks = registry(tmp_path)
-    camera = Camera(upgrade_log=SPLIT_REFUSAL)
+    camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=SPLIT_REFUSAL)
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     again = []
     reflash = CameraReflash(
@@ -460,7 +460,9 @@ def test_network_reflash_says_why_the_camera_refused(tmp_path):
 
 def test_network_reflash_that_ends_while_the_camera_answers_did_not_flash(tmp_path):
     marks = registry(tmp_path)
-    camera = Camera(upgrade_log="Stopping crond: OK" + chr(10) + "majestic restarted its video" + chr(10))
+    camera = Camera(
+        release=OFFICIAL_RELEASE, upgrade_log="Stopping crond: OK" + chr(10) + "majestic restarted its video" + chr(10)
+    )
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     now = [0.0]
 
@@ -629,7 +631,7 @@ def test_a_driven_camera_is_never_retried_by_itself(tmp_path, binary):
 # --- the camera found again after a network flash (owner, 2026-12-06): a token in U-Boot ----------------------
 def test_network_reflash_writes_a_token_and_keeps_the_mac_in_u_boot(tmp_path):
     marks = registry(tmp_path)
-    camera = Camera()
+    camera = Camera(release=OFFICIAL_RELEASE)
     devices = Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
     reflash = CameraReflash(
         devices,
@@ -956,7 +958,7 @@ def make_reflash(tmp_path, camera):
 
 
 def test_an_update_keeps_the_cameras_settings(tmp_path):
-    camera = Camera()
+    camera = Camera(release=OLD_RELEASE)
     reflash, marks = make_reflash(tmp_path, camera)
     reflash.start("c1", True)
     upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
@@ -966,7 +968,7 @@ def test_an_update_keeps_the_cameras_settings(tmp_path):
 
 
 def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
-    camera = Camera()
+    camera = Camera(release=OLD_RELEASE)
     camera.upgrade_log = lambda: (
         None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
     )
@@ -978,7 +980,7 @@ def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
 
 
 def test_an_update_refused_for_another_reason_is_not_retried(tmp_path):
-    camera = Camera(upgrade_log="sysupgrade: error: firmware archive not found")
+    camera = Camera(release=OLD_RELEASE, upgrade_log="sysupgrade: error: firmware archive not found")
     reflash, marks = make_reflash(tmp_path, camera)
     reflash.start("c1", True)
     assert len([c for c in camera.ran if "sysupgrade --archive" in c]) == 1

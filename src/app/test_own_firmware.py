@@ -412,3 +412,29 @@ def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, mo
     reflash.start("c1")
     assert asked == [("192.168.1.10", True)] and reflash.stateFor("c1")["state"] == "done"
     assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "our image still gets the station's key"
+
+
+def test_a_camera_already_on_the_pinned_image_is_not_flashed_again(tmp_path, monkeypatch):
+    """Audit 2.1.37: the same image is never written again (the version is the image); an older Uhiles still updates."""
+    import test_flash_mark as tfm
+    from camera_reflash import TEXT, CameraReflash
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.1.0-x"}})
+    marks = tfm.registry(tmp_path)
+    camera = tfm.Camera(mark=marks.make([tfm.MAC]), camera_id="c1", release=OURS_RELEASE)
+    devices = tfm.Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    reflash = CameraReflash(
+        devices,
+        tfm.Passwords(),
+        camera.shell,
+        tfm.Acquisition(tfm.package(tmp_path)),
+        marks,
+        ssh_key=station_ssh_key.StationSshKey(Vault()),
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    reflash.start("c1")
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and state["text"] == TEXT["same"].format(version="0.1.0-x")
+    assert not camera.files and not any("sysupgrade" in c or "fw_setenv" in c for c in camera.ran)
+    assert not marks.pending_for("c1", [tfm.MAC])
