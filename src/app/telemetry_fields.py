@@ -62,6 +62,9 @@ NORMALIZED_FIELDS = (
     "fcCapacityMah",
     # Which radio switch is the controller's ARM / a flight mode (fc_switches): the «Пульт» never takes those.
     "fcSwitches",
+    # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only
+    # the ARM switch, so this one is named in «Готовність до зльоту» (audit 2.1.37).
+    "armingRudder",
     "health",
     "ages",
     "freshness",

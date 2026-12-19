@@ -138,3 +138,14 @@ def test_handover_compares_the_new_radio_with_the_drone():
     assert ab.handover_why(ground, None, None, False) == "", "the ground, nothing to compare: as before"
     aux = flying[:6] + [1900] + flying[7:]
     assert "AUX" in ab.handover_why(aux, flying, None, True), "switches unknown: every AUX compared"
+
+
+def test_the_readiness_list_warns_when_ardupilot_arms_by_the_rudder_stick():
+    """Audit 2.1.37: ARMING_RUDDER 1/2 arms with the stick; «Заборона арму» holds only the switch, so it is named."""
+    live = {"connected": True, "health": "ok", "fcSwitches": ARM5}
+    assert "armrudder" not in [i["key"] for i in ab.checklist([], telemetry=live)], "not read yet: nothing said"
+    assert "armrudder" not in [i["key"] for i in ab.checklist([], telemetry={**live, "armingRudder": 0})]
+    for value in (1, 2):
+        item = next(i for i in ab.checklist([], telemetry={**live, "armingRudder": value}) if i["key"] == "armrudder")
+        assert item["level"] == "warn" and "ARMING_RUDDER" in item["text"]
+    assert "armrudder" not in [i["key"] for i in ab.checklist([], telemetry={"armingRudder": 1})], "no controller"

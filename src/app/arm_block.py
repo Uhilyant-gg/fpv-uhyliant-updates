@@ -92,6 +92,13 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
     if fc_live and not arm_switches(t.get("fcSwitches")):
         # audit 2.1.26 A3: the switch «Заборона арму» holds is the controller's own; not known = nothing held.
         items.append(("armguard", "Тумблер ARM", "unknown", "не знайдено в польотнику: станція не втримає ARM"))
+    rudder = _number(t.get("armingRudder"))
+    if fc_live and rudder is not None and rudder >= 1:
+        # audit 2.1.37: ArduPilot's ARMING_RUDDER arms by the rudder stick (full right, throttle down) and the station
+        # holds only the ARM switch: «ARM заборонено» does not stop this way.
+        items.append(
+            ("armrudder", "Арм стіком", "warn", "ARMING_RUDDER: польотник армиться стіком, станція це не блокує")
+        )
     battery = next((p for p in problems if p.get("level") == "problem" and p.get("group") == "hardware"), None)
     cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
     if battery is not None:

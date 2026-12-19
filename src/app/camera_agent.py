@@ -355,6 +355,7 @@ KEYS_DIR = "/tmp/uhagent.keys"
 OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
 SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compares 32-bit numbers)
 OFFER_S = 15.0
+OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
 TAKEOVER_S = 10.0
 ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
 _PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
@@ -1343,6 +1344,8 @@ class CameraAgent(QObject):
         self._reader = False  # this station reads the agent's status only: another station is the pilot
         self._claim = None  # {"kind", "until"}: accepted / taking over, the agent has not named this station yet
         self._offer = None  # {"id", "station", "pilot", "until"}: this pilot offers the drone to that station
+        self._offer_cancel_until = 0.0  # a cancelled offer is repeated until this time while the agent still lists it
+        self._offer_sent_at = 0.0
         self._declined_until = 0.0  # the offer this station said «Ні» to is not asked again until it runs out
         self._reader_left = None  # (camera, when) this station stopped reading it: its agent fell silent (A5)
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
@@ -3887,8 +3890,32 @@ class CameraAgent(QObject):
             )
         self.changed.emit()
 
+    def _offer_repeat(self):
+        """An offer / a cancel is ONE UDP packet (audit 2.1.37): it is sent again (at most once a second) while the
+        agent's own status, newer than that send, still disagrees: no offer there for ours, or one still standing
+        after «скасувати»."""
+        if self._reader or self._sock is None or not self._status:
+            return
+        now = time.monotonic()
+        if self._status_at <= self._offer_sent_at or now - self._offer_sent_at < 1.0:
+            return
+        agent_offer = (self._status.get("slots") or {}).get("offer")
+        offer = self._offer
+        if offer is not None and now <= offer["until"] and not agent_offer:
+            target = offer["id"]
+        elif offer is None and now <= self._offer_cancel_until and agent_offer:
+            target = ""
+        else:
+            return
+        self._offer_sent_at = now
+        try:
+            self._sock.sendto(build_offer(self._next_seq(), target, self._key), (self._host, UDP_PORT))
+        except OSError:
+            pass
+
     def _offer_look(self):
         """Our offer: still pending, or run out (the drone stays with this station)."""
+        self._offer_repeat()
         offer = self._offer
         if offer is None or self._reader:
             return
@@ -4027,6 +4054,8 @@ class CameraAgent(QObject):
         if target is None:
             return
         self._offer = {**target, "until": time.monotonic() + OFFER_S}
+        self._offer_cancel_until = 0.0
+        self._offer_sent_at = time.monotonic()
         try:
             self._sock.sendto(build_offer(self._next_seq(), station_id, self._key), (self._host, UDP_PORT))
         except OSError:
@@ -4039,6 +4068,8 @@ class CameraAgent(QObject):
         if self._offer is None or self._sock is None:
             return
         self._offer = None
+        self._offer_cancel_until = time.monotonic() + OFFER_RESEND_S
+        self._offer_sent_at = time.monotonic()
         try:
             self._sock.sendto(build_offer(self._next_seq(), "", self._key), (self._host, UDP_PORT))
         except OSError:
