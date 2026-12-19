@@ -402,7 +402,7 @@ assert (hw.property('level'), ln.property('level'), hw.property('value')) == _ow
 _chip = child(bar, 'flightBarArmChip')
 assert _chip.property('visible') and _chip.property('level') == 'attention', 'the station holds nothing here (no agent): amber'
 assert any('Starlink: оновлення 25%' in str(o.property('text') or '') for o in _chip.findChildren(QObject)), 'the reason is in the chip hint'
-props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'збій оновлення', 'progress': 0}
+props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
 assert (hw.property('level'), ln.property('level')) == _own[:2]
@@ -949,7 +949,7 @@ def text_of(tile, name):
 # line is cut by design, its whole text is in the hint).
 bar.setProperty('width', 1366)
 _link, _dish, _hard = tiles()
-for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск', 'треба рестарт', 'збій оновлення', 'на зв’язку')),
+for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск', 'треба рестарт', 'помилка', 'на зв’язку')),
                       (_hard, ('Відео втрачено', 'Батарея', 'Камера', 'Зв’язок', 'Польотник', 'усе працює')),
                       (_link, ('дрон 58 мс', 'WireGuard · 3 мс'))):
     for _word in _words:

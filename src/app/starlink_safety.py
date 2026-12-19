@@ -30,7 +30,7 @@ SHORT = {
     'updating': 'оновлення',
     'reboot-required': 'треба рестарт',
     'rebooting': 'перезапуск',
-    'faulted': 'збій оновлення',
+    'faulted': 'помилка',
 }
 # The message line (owner 2026-12-16: «оновлення старлінк та потреба перезапуску забороняють арм. процес оновлення
 # показується в строці повідомлень»). On the ground the ban is said; in the air nothing is changed, only told.
