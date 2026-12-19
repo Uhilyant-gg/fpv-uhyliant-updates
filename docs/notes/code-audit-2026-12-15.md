@@ -200,3 +200,6 @@ the hub address and firewall; secrets in Credential Manager; no worker thread to
 3. Hangs + timer: C1–C5, D1, D2, D3 — strongest model (timing).
 4. CI/release hardening: B4, B6–B9, E1, E4, E6, E7, E9, E13 — cheaper model.
 5. Clean-up: F1–F16, E14, D4, D6 (10 s), D8, D9 (+ D5, D7, E5, E8, E10–E12 where they fit) — cheaper model.
+
+- **Тема Г «Оновлення» (2026-12-19):** завантаження пакета зупиняється, коли починається політ (`Updater.setFlying`), і само
+  поновлюється після польоту; старі пакети чистяться (`prune_updates`: лишається готовий, пакет поточної версії і 1 найновіший ≤30 днів).
