@@ -552,6 +552,49 @@ def test_an_unanswered_offer_leaves_the_drone_where_it_is(tmp_path):
     assert a.controlRole == "pilot" and a.enabled and a.offer == {} and "не прийняла" in a.message
 
 
+def test_a_lost_offer_and_a_lost_cancel_are_sent_again(tmp_path):
+    """Audit 2.1.37: an offer / a cancel is one UDP packet; the pilot repeats it (once a second) while the agent's newer
+    status still disagrees, and stops once it agrees."""
+    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+
+    def kinds():
+        return [d[3] for d in link_a.sent if d[3] == ca.OFFER_KIND]
+
+    def agent_says(offer):
+        a._status = {**a._status, "slots": {**(a._status.get("slots") or {}), "offer": offer}}
+        a._status_at = time.monotonic()
+
+    a.offerTo(ca.owner_of(b"b" * 32))
+    first = len(kinds())
+    agent_says(None)  # the packet was lost: the agent knows no offer
+    a._offer_repeat()
+    assert len(kinds()) == first, "within a second of the send: not yet"
+    a._offer_sent_at -= 2
+    agent_says(None)
+    a._offer_repeat()
+    assert len(kinds()) == first + 1, "newer status, no offer there: sent again"
+    a._offer_sent_at -= 2
+    agent_says({"to": a._offer["id"], "leftMs": 9000})
+    a._offer_repeat()
+    assert len(kinds()) == first + 1, "the agent has it: no more"
+
+    a.cancelOffer()
+    sent = len(kinds())
+    a._offer_sent_at -= 2
+    agent_says({"to": "x", "leftMs": 5000})  # the cancel was lost: the offer still stands
+    a._offer_repeat()
+    assert len(kinds()) == sent + 1
+    a._offer_sent_at -= 2
+    agent_says(None)
+    a._offer_repeat()
+    assert len(kinds()) == sent + 1, "the agent dropped it: done"
+    a._offer_cancel_until = time.monotonic() - 1
+    a._offer_sent_at -= 2
+    agent_says({"to": "x", "leftMs": 5000})
+    a._offer_repeat()
+    assert len(kinds()) == sent + 1, "given up after OFFER_RESEND_S"
+
+
 def test_a_station_takes_the_drone_only_after_the_pilot_was_silent_10_s(tmp_path):
     world, (a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)
     actions_b = b._actions

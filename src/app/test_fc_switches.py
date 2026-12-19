@@ -77,7 +77,7 @@ def test_mavlink_param_values_tell_the_switches():
     out = []
     worker.telemetry.connect(out.append)
     mav = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
-    for name, value in (("FLTMODE_CH", 6.0), ("RC7_OPTION", 153.0)):
+    for name, value in (("FLTMODE_CH", 6.0), ("RC7_OPTION", 153.0), ("ARMING_RUDDER", 2.0)):
         msg = mavlink.MAVLink_param_value_message(name.encode(), value, 9, 900, 0)
         msg.pack(mav)  # gives it a header (system, component, sequence) as if it came over the wire
         worker._handle(msg)
@@ -85,3 +85,4 @@ def test_mavlink_param_values_tell_the_switches():
         {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
     ]
+    assert out[-1]["armingRudder"] == 2, "the rudder-stick arming is read as it goes by (audit 2.1.37)"
