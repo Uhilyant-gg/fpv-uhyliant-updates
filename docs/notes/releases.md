@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.38 (2026-12-19): RELEASED 2.1.38 (#790; Uhiles v2.1.38 = same fw a396864, agent e3b83e76, retagged). Content: see
+  CLAUDE.md state of that day (video pause, Windows «connection reset», channels, hub id, MKV default, newer-camera guard).
+  Known bug: recording with sound on Windows in MKV breaks (h264_mf) - fixed on main in #791/#792, not released.
+  «Тести 2.1.38» https://claude.ai/artifact/5sCsJKvaW212HjeRHgsbNj. None verified on the drone.
 - UPDATE CHANNELS (2026-12-19, project audit 2.1.37, after 2.1.37; NOT verified on Windows or against the real
   releases repository): stable + test channels, «Отримувати тестові версії» in «Оновлення», signed `withdrawn` list,
   the rolled-back version is not offered again - details in docs/REMOTE_OPERATIONS_CONCEPT.md («Stable and test

@@ -53,28 +53,26 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-18): RELEASED 2.1.37 (run 50249195539; Uhiles v2.1.37 = fw a396864 (fw#75 camera rests while
-  paused, fw#76 agent); agent e3b83e76, md5 74aecf4d; PRs #767–#775). 2.1.37 = camera rests on the home screen + main video
-  waits ≤15 ms for camera 2 + sound start without stall (#770); in-flight camera restart D–G: camera 2 back in seconds, own ⚙
-  reboot not an alarm, true camera-2 outage in the summary, «Авто» ignores the boot (#773); hardware rows name every yellow/red
-  cause + «Температура» (#772), no scroll jump (#774); mini-map black strip (#771); landing card hysteresis, «Авто» limits
-  check (#768); network icons only show state, zoom window like other windows (#769); main-thread GC, e2e segfault (#767).
-  «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb (carries all unchecked of 2.1.36). Remote over mobile
-  internet does not connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
-  Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred.
-  Audit 2.1.37 network batch (NOT released): secret uh-meet hub id, cameras listen only to hub + stations; hub key
-  rotation = owner's choice — `docs/notes/starlink-network.md` (top).
-  On main, not released (audit 2.1.37): a camera on a NEWER Uhiles says «Оновіть станцію» (never a wipe); the network
-  flash asks the camera its chip and refuses an unknown one — `camera-firmware.md`. Owner decided (2026-12-19): the exact
-  firmware pin stays, no compatibility range.
-  NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the 2.1.37 «c» rows.
+- CURRENT STATE (2026-12-19): RELEASED 2.1.38 (#790; Uhiles v2.1.38 = same fw a396864, agent e3b83e76, retagged). 2.1.38 =
+  video «⏸ втрати» pause ends in time, «connection reset» on Windows no longer stops video/camera 2 (#778), «Летіти» battery
+  sag, MKV default recording, camera on a NEWER Uhiles says «Оновіть станцію», network flash asks the chip (#782, #788),
+  stable/test update channels + withdrawn versions + rollback memory (#783), secret uh-meet hub id (#784), update download
+  stops in flight (#786), control-loop errors logged (#787), video/recording audit А (#789). On main, NOT released: recording
+  with sound on Windows goes to MP4, Matroska breaks with h264_mf (#791, #792) - known bug of 2.1.38 on Windows.
+  «Тести 2.1.38» https://claude.ai/artifact/5sCsJKvaW212HjeRHgsbNj (new items + the 5 owner rows left from 2.1.37; older
+  rows stay on «Тести 2.1.37» https://claude.ai/artifact/PJhPBvdXJA2FZn1ChwQMPb). Remote over mobile internet does not
+  connect (CGNAT, no IPv6, relay off): owner may enable IPv6 on the phone APN or give the Cloudflare key.
+  Open: GUI stalls 1–2.5 s; target lock in very dark frames; option А after test flights; Betaflight GPS landing deferred;
+  hub key rotation = owner's choice (`docs/notes/starlink-network.md`). Firmware pin stays exact (owner, 2026-12-19).
+  NEXT: owner updates station + camera; Claude reruns bench rows (radio, restart, broadcast) and the «c» rows; next release
+  carries #791/#792.
   Earlier releases: docs/notes/releases.md.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
-- Update channels (2026-12-19, in main after 2.1.37, not released yet): stable/test channels, withdrawn versions, rollback
+- Update channels (2026-12-19, released in 2.1.38): stable/test channels, withdrawn versions, rollback
   memory - `docs/notes/releases.md` («UPDATE CHANNELS»). Owner after the next release: tick «Отримувати тестові версії» on
   his station, then run «promote-to-stable» for a tested build (workflow `release-channel.yml`, never run yet).
 - Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
