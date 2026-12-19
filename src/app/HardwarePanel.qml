@@ -217,18 +217,8 @@ Item {
   {k: "Порт", v: typeof fcLink !== "undefined" && fcLink !== null && fcLink.text ? fcLink.text : "—", obj: "hardwareFcPort"},
   {k: "Батарея", v: fcLive ? powerValue() : "—", obj: "hardwareFcPower"},
   {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}])
- readonly property real skyOpen: {
-  var st = dishD.side === "ground" ? ((typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.ground || {}) : {}).status || ({})) : (dishD.side === "drone" ? starlinkDish.status || ({}) : ({}))
-  return st.obstructedPct !== undefined && st.obstructedPct !== null ? 100 - Number(st.obstructedPct) : -1
- }
- readonly property string starlinkValue: {
-  if (dishD.side === undefined) return "немає антени"
-  var parts = []
-  if (skyOpen >= 0) parts.push(Math.round(skyOpen) + " %")
-  if ((dishD.power || {}).nowW !== undefined) parts.push(dishD.power.nowW + " Вт")
-  if (!parts.length) parts.push(dishD.side === "drone" ? "на дроні" : "біля ПК")
-  return parts.join(" · ")
- }
+ // The dish is not part of the hardware verdict (audit 2026-12-19): only a link to its own window.
+ readonly property string starlinkValue: dishD.side === undefined ? "немає антени" : "стан — у вікні Starlink"
  // The radio on this PC, in a word: its own row in the list (owner 2026-12-16: «зник пункт пульт»).
  readonly property string radioValue: {
   if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
@@ -332,11 +322,6 @@ Item {
    var s = streams[i]
    out.push({k: s.name + (s.kind === "thermal" ? " · тепловізор" : ""), v: (s.slot < 0 ? "на паузі" : (s.fps > 0 ? s.fps + " к/с" : "підключення…")) + (s.usb ? " · " + s.usb : ""), obj: "hardwareStream" + s.number,
              level: check.streams[i] && check.streams[i].level === "warn" ? "warn" : ""})
-  }
-  if (dishD.side !== undefined) {
-   var st = dishD.side === "ground" ? ((starlinkDish.ground || {}).status || ({})) : (dishD.side === "drone" ? (starlinkDish.status || ({})) : ({}))
-   var extra = [dishD.selfTest === "passed" ? "самоперевірка ✓" : (dishD.selfTest === "failed" ? "самоперевірка ✗" : ""), (st.alertsShort || []).join(", "), dishD.speedLimited ? "швидкість обмежена" : ""].filter(function(p) { return p !== "" })
-   if (extra.length) out.push({k: "Starlink", v: extra.join(" · "), obj: "hardwareStarlinkHealth", level: check.starlink.level === "warn" ? "warn" : ""})
   }
   if (root.trends !== null && root.trends.cellWarning) out.push({k: "Батарея", v: root.trends.cellWarning, obj: "hardwareCellTrend", level: "warn"})
   if (root.trends !== null && root.trends.tempWarning) out.push({k: "Камера", v: root.trends.tempWarning, obj: "hardwareTempTrend", level: "warn"})
@@ -525,11 +510,10 @@ Item {
      icon: "satellite"
      name: "Starlink"
      value: root.starlinkValue
-     dots: [root.levelOf(check.starlink)]
      opens: true
      topLine: true
      showChevron: root.expanded
-     hint: "Антена Starlink: відкрите небо, скільки ватів вона бере. Усі дані — у вікні Starlink."
+     hint: "Антена не входить до перевірки обладнання: її стан, оновлення і небо — у вікні Starlink. Натисніть, щоб відкрити."
      onActivated: root.openStarlink()
     }
     ListRow {

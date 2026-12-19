@@ -28,9 +28,9 @@ REASONS = {
 # The flight bar's one line after «Starlink: » (owner 2026-12-09: «скороти опис, тільки конкретика»).
 SHORT = {
     'updating': 'оновлення',
-    'reboot-required': 'потрібен рестарт',
-    'rebooting': 'перезавантаження',
-    'faulted': 'помилка оновлення',
+    'reboot-required': 'треба рестарт',
+    'rebooting': 'перезапуск',
+    'faulted': 'помилка',
 }
 # The message line (owner 2026-12-16: «оновлення старлінк та потреба перезапуску забороняють арм. процес оновлення
 # показується в строці повідомлень»). On the ground the ban is said; in the air nothing is changed, only told.

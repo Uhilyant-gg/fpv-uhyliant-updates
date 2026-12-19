@@ -119,23 +119,7 @@ QtObject {
   if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.")
   return line("ok")
  }
- // The dish's health (owner 2026-12-15: amber in the panel, «усе працює» on the bar): the same line the panel shows.
- readonly property var starlink: {
-  var d = typeof starlinkDish !== "undefined" && starlinkDish !== null ? (starlinkDish.details || ({})) : ({})
-  if (setup || d.side === undefined) return line("off")
-  var st = d.side === "ground" ? ((starlinkDish.ground || {}).status || ({})) : (d.side === "drone" ? (starlinkDish.status || ({})) : ({}))
-  var problems = (st.alerts || []).concat(d.selfTest === "failed" ? ["самоперевірка: " + d.selfTestText] : []).concat(d.speedLimited ? ["швидкість: " + d.speedLimited] : [])
-  if (!problems.length) return line("ok")
-  var selfFailed = d.selfTest === "failed"
-  var alertWord = (st.alertsShort || [])[0] || problems[0]
-  var flowing = camera.level === "ok" ? " — відео йде" : ""
-  // The dish's own words (the codes are already in plain Ukrainian: starlink_dish.SELF_TEST_CODE_TEXT / ALERT_TEXT).
-  var verdictText = selfFailed ? "Starlink: антена повідомляє про несправність (" + String(d.selfTestText || "").replace(/^помилка:?\s*/, "") + ")" + flowing
-                               : "Starlink: " + alertWord + flowing
-  var todoText = selfFailed ? "Нічого робити не треба, поки відео йде. Якщо повторюється — перезавантажте антену на землі в «Керування антеною»."
-               : "Якщо відео йде — нічого робити не треба; інакше змініть напрям польоту або дайте антені охолонути."
-  return line("warn", "Starlink: " + problems.join("; "), selfFailed ? "Starlink: самоперевірка" : fit("Starlink: " + alertWord, "Starlink: попередження"), todoText, verdictText)
- }
+ // The dish is not hardware here (audit 2026-12-19): its alerts, update and sky live in the «Starlink» window.
  readonly property var gps: {
   // ONE decision (gps_source.verdict): a drone without GPS, «Не вважати за проблему», the position from Starlink, and
   // the last GPS answer held through a late poll (owner 2026-12-10: the GPS flickered amber ↔ green indoors).
@@ -185,7 +169,7 @@ QtObject {
  }
 
  // In the panel's order: the camera, the drone, the station.
- readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, starlink, radio, recording, pc])
+ readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, radio, recording, pc])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
  // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.
@@ -205,7 +189,7 @@ QtObject {
  }
  // «Обладнання»'s three groups (owner 2026-12-10, point 2): Камера / Дрон / ПК, each its worst line.
  readonly property var cameraLines: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare])
- readonly property var droneLines: [fcLinkState, fc, power, gps, starlink]
+ readonly property var droneLines: [fcLinkState, fc, power, gps]
  readonly property var pcLines: [radio, recording, pc]
  function rank(level) { return level === "bad" ? 3 : (level === "warn" ? 2 : (level === "unknown" ? 1 : 0)) }
  // {level, brief, problem}: problem = red or amber (the group's line is coloured).

@@ -290,7 +290,7 @@ Item {
     visible: root.preflightLink.length > 0 && !check.setup
     level: "bad"
     title: "Чому червоне: перевірка зв’язку перед польотом"
-    text: "Станція перевіряє зв’язок ще раз по 20 с; щойно перевірка пройде, червоне зникне само."
+    text: "Станція перевіряє зв’язок знову й знову (тест триває 20 с); щойно перевірка пройде, червоне зникне само."
       + (typeof armBlock !== "undefined" && armBlock !== null && armBlock.reason !== "" ? " Доти ARM заборонено." : "")
     Repeater {
      model: root.preflightLink

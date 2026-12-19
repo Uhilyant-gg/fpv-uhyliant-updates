@@ -101,9 +101,9 @@ Rectangle {
  // is yellow, a failed update is red.
  function dishBanLevel(reason) { return reason === "faulted" ? "problem" : (reason === "reboot-required" ? "attention" : "busy") }
  function armText() { return "ARM заборонено: " + armBlocked }
- // On the bar only what blocks it, in one word («ARM заборонено: зв’язок»); the whole reason is the first line of
+ // On the tile only what blocks it, in one word («Відео втрачено», «Батарея»; «ARM заборонено» is the chip beside); the whole reason is the first line of
  // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
- function armShort() { var head = armBlocked.split(":")[0].trim(); return "ARM заборонено: " + (head.charAt(0).toLowerCase() + head.slice(1)) }
+ function armShort() { var head = armBlocked.split(":")[0].trim(); return head.charAt(0).toUpperCase() + head.slice(1) }
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
  // is told once in the message line and in the «Starlink» window (audit 2026-12-19: one event, one place).
  readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
