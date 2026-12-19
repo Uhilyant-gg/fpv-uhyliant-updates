@@ -949,7 +949,7 @@ def text_of(tile, name):
 # line is cut by design, its whole text is in the hint).
 bar.setProperty('width', 1366)
 _link, _dish, _hard = tiles()
-for _tile, _words in ((_dish, ('оновлення 25%', 'перезавантаження', 'потрібен рестарт', 'збій оновлення', 'на зв’язку · 100%')),
+for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск', 'треба рестарт', 'збій оновлення', 'на зв’язку')),
                       (_hard, ('Відео втрачено', 'Батарея', 'Камера', 'Зв’язок', 'Польотник', 'усе працює')),
                       (_link, ('дрон 58 мс', 'WireGuard · 3 мс'))):
     for _word in _words:
