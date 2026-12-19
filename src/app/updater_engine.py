@@ -127,7 +127,7 @@ def verify(o):
         serialization.load_pem_public_key(PUB.read_bytes()).verify(
             base64.b64decode(s['value'], validate=True), canon(o)
         )
-    except (InvalidSignature, ValueError, KeyError, OSError) as e:
+    except (InvalidSignature, ValueError, TypeError, KeyError, OSError) as e:
         raise RuntimeError('Підпис маніфесту не пройшов перевірку') from e
 
 

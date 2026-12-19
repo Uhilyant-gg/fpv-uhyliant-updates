@@ -362,6 +362,7 @@ class FrameGate:
         self._bad = False
         self._last_seq = None
         self.frozen_since = None
+        self._frozen_counted = None  # up to when the running pause is already in a window's frozenMs
         self.thawed_at = None  # when the last pause ended (the «⏸ втрати» mark stays a moment longer)
         self.refresh_frames = None  # intra refresh: frames one wave takes (None: the camera sends full frames)
         self._join_until = None  # a new decoder waits for a full frame until then (join)
@@ -382,6 +383,11 @@ class FrameGate:
     @property
     def frozen(self) -> bool:
         return self.frozen_since is not None
+
+    def _frozen_ms(self, now) -> float:
+        """Milliseconds of the running pause no window has counted yet. The pause's start (frozen_since) is never
+        moved: FREEZE_MAX_S is measured from it (audit 2.1.37: window() moved it every second, so the cap never came)."""
+        return (now - (self.frozen_since if self._frozen_counted is None else self._frozen_counted)) * 1000
 
     def _corrupt_pause(self, now) -> float:
         """Seconds of the corrupt run's pause not counted yet (the screen waits at most CORRUPT_HIDE_MAX_S)."""
@@ -425,8 +431,8 @@ class FrameGate:
     def window(self, now) -> dict:
         out = dict(self.counts)
         if self.frozen_since is not None:  # the running pause counts in its own second
-            out["frozenMs"] += (now - self.frozen_since) * 1000
-            self.frozen_since = now
+            out["frozenMs"] += self._frozen_ms(now)
+            self._frozen_counted = now
         elif self._corrupt_since is not None:
             out["frozenMs"] += self._corrupt_pause(now) * 1000
         out["frozenMs"] = round(out["frozenMs"])
@@ -549,8 +555,8 @@ class FrameGate:
             self._held_set.discard(self._held.popleft())
 
     def _thaw(self, now):
-        self.counts["frozenMs"] += (now - self.frozen_since) * 1000
-        self.frozen_since, self.thawed_at = None, now
+        self.counts["frozenMs"] += self._frozen_ms(now)
+        self.frozen_since, self._frozen_counted, self.thawed_at = None, None, now
 
     def _finish_healing(self, frame, bad, key, now):
         """Intra refresh: every frame goes on; from a broken one until a whole key frame the screen waits."""
@@ -576,13 +582,11 @@ class FrameGate:
         ask = self._ask_for_key(key, bad, now)
         if not bad and (not self.frozen or key):
             if self.frozen:
-                self.counts["frozenMs"] += (now - self.frozen_since) * 1000
-                self.frozen_since, self.thawed_at = None, now
+                self._thaw(now)
             return frame, ask
         if not bad and now - self.frozen_since > self.max_freeze_s:
             # No key frame came: the frames go on as before (the player must not time out).
-            self.counts["frozenMs"] += (now - self.frozen_since) * 1000
-            self.frozen_since, self.thawed_at = None, now
+            self._thaw(now)
             return frame, ask
         if self.frozen_since is None:
             self.frozen_since = now
