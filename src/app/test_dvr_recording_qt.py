@@ -44,7 +44,11 @@ assert code == 0, "recording did not finish"
 files = list((tmp / "rec").glob("*.mkv")) + list((tmp / "rec").glob("*.mp4"))
 assert len(files) == 1, files
 data = files[0].read_bytes()
-assert data[:4] in (b"\x1a\x45\xdf\xa3", b"\x00\x00\x00$"), data[:16]  # Matroska (the default format; MP4 on Windows with sound)
+import dvr_runtime
+if dvr_runtime.MATROSKA_WITH_SOUND_BROKEN:  # Windows records a file with sound as MP4 (container_options)
+    assert data[4:8] == b"ftyp", data[:16]
+else:
+    assert data[:4] == b"\x1a\x45\xdf\xa3", data[:16]  # Matroska (the default format)
 assert len(data) > 1000, len(data)
 assert runtime.statusLevel == "info", runtime.status
 assert runtime.lastFileName == files[0].name
