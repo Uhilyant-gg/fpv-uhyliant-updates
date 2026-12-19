@@ -41,10 +41,10 @@ timer = QTimer(); timer.timeout.connect(push); timer.start(20)
 QTimer.singleShot(30000, lambda: (print("timeout"), app.exit(2)))
 code = app.exec()
 assert code == 0, "recording did not finish"
-files = list((tmp / "rec").glob("*.mkv"))
+files = list((tmp / "rec").glob("*.mkv")) + list((tmp / "rec").glob("*.mp4"))
 assert len(files) == 1, files
 data = files[0].read_bytes()
-assert data[:4] == b"\x1a\x45\xdf\xa3", data[:16]  # Matroska (the default format)
+assert data[:4] in (b"\x1a\x45\xdf\xa3", b"\x00\x00\x00$"), data[:16]  # Matroska (the default format; MP4 on Windows with sound)
 assert len(data) > 1000, len(data)
 assert runtime.statusLevel == "info", runtime.status
 assert runtime.lastFileName == files[0].name
@@ -88,6 +88,7 @@ import numpy as np
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QImage
 from PySide6.QtMultimedia import QVideoFrame, QVideoSink
+import dvr_runtime
 from dvr_runtime import DvrRuntime
 
 app = QGuiApplication(sys.argv)
@@ -119,7 +120,7 @@ timer = QTimer(); timer.timeout.connect(push); timer.start(20)
 QTimer.singleShot(30000, lambda: (print("timeout"), app.exit(2)))
 assert app.exec() == 0, "recording did not finish"
 import av
-path = next((tmp / "rec").glob("*.mkv"))
+path = next((tmp / "rec").glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4"))
 with av.open(str(path)) as c:
     kinds = sorted(s.type for s in c.streams)
     assert kinds == ["audio", "video"], kinds
@@ -162,6 +163,7 @@ NO_SOUND_SCRIPT = (
         "assert runtime.start(), runtime.status",
         "assert runtime.setOption('sound', '0')\nassert runtime.start(), runtime.status",
     )
+    .replace('glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4")', 'glob("*.mkv")')
     .replace(
         """    assert kinds == ["audio", "video"], kinds
     sound = np.concatenate([f.to_ndarray().reshape(-1) for f in c.decode(audio=0)])""",
@@ -198,3 +200,12 @@ def test_without_sound_the_file_has_no_sound_track(tmp_path):
     output = out_path.read_text() + err_path.read_text()
     assert code == 0, output
     assert "ok" in output
+
+
+def test_windows_records_sound_into_mp4_not_matroska():
+    from dvr_runtime import container_options
+
+    both = {"format": "mkv", "sound": "1"}
+    assert container_options(both, True)["format"] == "mp4"
+    assert container_options(both, False)["format"] == "mkv"
+    assert container_options({"format": "mkv", "sound": "0"}, True)["format"] == "mkv"
