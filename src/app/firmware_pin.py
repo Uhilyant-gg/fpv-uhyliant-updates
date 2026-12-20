@@ -17,6 +17,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.40 (2026-12-21): same fw a396864 as v2.1.39, retagged so the camera number equals the station's; agent of
+    # e3b83e76 (#770), md5 74aecf4d.
     # v2.1.39 (2026-12-20): same fw a396864 as v2.1.38, retagged so the camera number equals the station's; agent of
     # e3b83e76 (#770), md5 74aecf4d.
     # v2.1.38 (2026-12-19): same fw a396864 as v2.1.37, retagged so the camera number equals the station's; agent of
@@ -101,12 +103,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.39",
-        "version": "2.1.39",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.39/"
+        "build": "v2.1.40",
+        "version": "2.1.40",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.40/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "1ddbc14863a29106f5d659d517c10172277465022825348a6e0b6524b91a0a64",
-        "size": 7099135,
+        "sha256": "366268cd12cc134a6bf4313b816475b3d1dd441ff5c2eb6e13f87114118895b2",
+        "size": 7098378,
         "agent_md5": "74aecf4ddc3cd9d5d66204e33bc658ef",
     },
 }
