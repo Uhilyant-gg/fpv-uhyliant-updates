@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.39 (2026-12-20): RELEASED 2.1.39 (run 50616695227, channel test, release PR #813). Uhiles v2.1.39 = fw a396864 retagged
+  (same as v2.1.38; the C agent did not change), agent md5 74aecf4d. PRs #802–#811 + #812 (main was red on Windows:
+  test_home_header_qml asserted the «homePasswordsUnsaved» banner hidden, but it is visible on the CI runner; the banner
+  was dropped from that quiet list, the cause (passwordsUnsaved true on a clean runner) is not investigated). Content:
+  Starlink one event in one place, new level scale («в процесі», chip «ARM заборонено»); home screen (reason beside «Політ»,
+  contrast, firewall in one button, network icon opens «Мережі камери», keyboard/Esc/focus, header on small windows);
+  flight safety (Alt+F4 asks in flight, no restart/update in flight or armed, group does not change the camera in flight);
+  start without freeze; «MKV (зі звуком буде MP4)»; «Чи все готово?» removed. NOTHING verified on the drone/hardware:
+  only CI and the 2.1.38 bench autotest on the PC.
 - 2.1.38 (2026-12-19): RELEASED 2.1.38 (run 50457052582, channel test; first run 50433688097 stopped at the E13 gate because
   main was red: Windows MKV-with-sound bug, fixed by #791 + test #792; one source-checks shard flaked on
   test_camera_agent ping test, passed on rerun). Uhiles v2.1.38 = fw a396864 retagged (same as v2.1.37), agent md5 74aecf4d.
