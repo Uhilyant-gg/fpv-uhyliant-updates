@@ -357,6 +357,16 @@ Rectangle {
     }
    }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
+   Text { text: "Додатково"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   MapSwitch {
+    switchName: "mapObstacles"
+    text: "Лінії електропередач і перешкоди"
+    hint: "Лінії електропередач, щогли, вишки й димарі з OpenStreetMap. Потрібен інтернет; побачене лишається на ПК. Видно, коли мапа наближена."
+    checked: root.hasMapLook && mapTiles.overlays.showObstacles
+    onToggled: (on) => mapTiles.overlays.setShowObstacles(on)
+   }
+   Text { text: "Потрібен інтернет"; color: root.sub; font.pixelSize: 11; Layout.fillWidth: true }
+   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
    RowLayout {
     Layout.fillWidth: true
     Text {
@@ -381,7 +391,7 @@ Rectangle {
     onMoved: mapTiles.setBrightness(value)
    }
    Text {
-    text: "Діє в усіх вікнах мапи. Мапи Esri."
+    text: "Діє в усіх вікнах мапи. Мапи Esri, перешкоди OpenStreetMap."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

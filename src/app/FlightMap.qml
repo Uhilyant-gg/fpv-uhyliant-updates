@@ -58,6 +58,10 @@ Item {
  // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
  property int drawnCount: 0
  property int drawnRevision: -1
+ readonly property var overlays: lookKnown ? mapTiles.overlays : null
+ readonly property var obstacleItems: overlays ? overlays.obstacleItems : []
+ readonly property var obstacleLines: obstacleItems.filter(function(o) { return o.kind === "line" })
+ readonly property var obstaclePoints: obstacleItems.filter(function(o) { return o.kind === "tower" })
  // Trail shown / its length (the ⚙ of the «Мапа» tile: «Слід дрона», «2 хв | 10 хв | Весь політ»).
  readonly property bool showTrail: lookKnown ? mapTiles.showTrail : true
  readonly property int trailMinutes: lookKnown ? mapTiles.trailMinutes : 0
@@ -323,6 +327,29 @@ Item {
    line.width: 3
    line.color: "#ccffb84d"
    path: root.tailPath
+  }
+  // Power lines and obstacles (OpenStreetMap), only while «Лінії електропередач і перешкоди» is on.
+  MapItemView {
+   parent: view.map
+   model: root.obstacleLines
+   delegate: MapPolyline {
+    required property var modelData
+    objectName: "flightMapObstacleLine"
+    line.width: 2
+    line.color: "#e6ff5a4d"
+    path: modelData.path.map(function(p) { return QtPositioning.coordinate(p.lat, p.lon) })
+   }
+  }
+  MapItemView {
+   parent: view.map
+   model: root.obstaclePoints
+   delegate: MapQuickItem {
+    required property var modelData
+    objectName: "flightMapObstaclePoint"
+    coordinate: QtPositioning.coordinate(modelData.lat, modelData.lon)
+    anchorPoint.x: 5; anchorPoint.y: 5
+    sourceItem: Rectangle { width: 10; height: 10; rotation: 45; color: "#e6ff5a4d"; border.color: "white"; border.width: 1 }
+   }
   }
   MapItemView {
    parent: view.map
@@ -716,7 +743,7 @@ Item {
   anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: Math.min(credit.implicitWidth + 8, root.width - 4); height: credit.implicitHeight + 2
   color: "#99000000"
-  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics"; color: "#dddddd"; font.pixelSize: 9 }
+  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: (root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics") + (root.overlays && root.overlays.showObstacles ? ", перешкоди © OpenStreetMap contributors" : ""); color: "#dddddd"; font.pixelSize: 9 }
  }
 
  // One line of the map's messages: as wide as its words, wrapped when the map is narrow.
@@ -764,6 +791,11 @@ Item {
    visible: !root.fromStarlink && (root.noFix || (!root.hasDrone && !loading))
    text: root.noCoordsText() !== "" ? "Немає GPS на дроні" : (root.noFix ? "GPS: чекаю фікс" : "Чекаю координати від польотника")
    HoverHint { text: root.noCoordsText() !== "" ? root.noCoordsText() : "Дрон з’явиться на мапі, щойно будуть координати."; delay: 500 }
+  }
+  Note {
+   objectName: "flightMapOverlayNote"
+   visible: text !== ""
+   text: root.overlays ? root.overlays.obstacleText : ""
   }
   Note {
    objectName: "flightMapAhead"

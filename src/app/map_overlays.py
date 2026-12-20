@@ -1,0 +1,268 @@
+"""What is drawn over the map from the internet: power lines and obstacles (OpenStreetMap), later the weather.
+
+Owner 2026-12-21 («Додатково», «Погода»). Each overlay is asked for only while its switch is on and only for the part
+of the map the window shows. Requests go through one background worker (the screen's thread never waits), with
+time-outs, a pause between requests and a longer pause after a failure; what was fetched is kept on disk (the
+obstacles for a week), so a place seen once is there without the internet. Without a connection the layer is
+simply empty and says «немає зв'язку».
+
+Obstacles: OpenStreetMap through the public Overpass API (power lines, masts, towers, chimneys). Its policy asks for
+an identifying User-Agent (no personal data) and a modest rate: one request at a time, a request per map «cell» of
+about 12 km, each kept for a week, never more than a few cells per view.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import gui_offload
+from map_tiles import AGENT, tile_xy
+from PySide6.QtCore import Property, QObject, QSettings, Signal, Slot
+
+OVERPASS = "https://overpass-api.de/api/interpreter"
+CELL_Z = 11  # one request per tile of this level (about 12-20 km wide)
+MIN_ZOOM = 11  # the map must show a small enough area (never one request for a whole country)
+MAX_CELLS = 9
+CELL_KEEP_S = 7 * 24 * 3600
+PAUSE_S = 2.0  # between two requests to the public server
+FAIL_PAUSE_S = 60.0  # after a failure (429, no network): not asked again for this long
+TIMEOUT_S = 25.0
+MAX_BYTES = 6 * 1024 * 1024
+MAX_ITEMS = 2500  # drawn at most (lines and points together)
+
+
+def cell_box(z, x, y):
+    """(south, west, north, east) of a tile."""
+    import math
+
+    n = 2.0**z
+
+    def lat(ty):
+        return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * ty / n))))
+
+    return lat(y + 1), x / n * 360.0 - 180.0, lat(y), (x + 1) / n * 360.0 - 180.0
+
+
+def cells_in_view(north, west, south, east, z=CELL_Z):
+    x0, y0 = tile_xy(north, west, z)
+    x1, y1 = tile_xy(south, east, z)
+    return [(int(x), int(y)) for x in range(int(x0), int(x1) + 1) for y in range(int(y0), int(y1) + 1)]
+
+
+def obstacle_query(box):
+    s, w, n, e = box
+    b = f"({s:.5f},{w:.5f},{n:.5f},{e:.5f})"
+    return (
+        f"[out:json][timeout:20][maxsize:{MAX_BYTES}];("
+        f'way["power"="line"]{b};'
+        f'node["man_made"~"^(mast|tower|chimney)$"]{b};'
+        f'node["tower:type"="communication"]{b};'
+        f"); out geom 2500;"
+    )
+
+
+def fetch_overpass(query, timeout=TIMEOUT_S):
+    body = urllib.parse.urlencode({"data": query}).encode()
+    req = urllib.request.Request(OVERPASS, data=body, headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as response:  # fixed https host
+        data = response.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("answer too big")
+    return json.loads(data)
+
+
+def parse_obstacles(doc):
+    """[{kind: 'line', path: [{lat, lon}]} | {kind: 'tower', lat, lon}] from an Overpass answer."""
+    out = []
+    for el in (doc or {}).get("elements", []):
+        try:
+            if el.get("type") == "way":
+                geom = el.get("geometry") or []
+                path = [{"lat": float(p["lat"]), "lon": float(p["lon"])} for p in geom]
+                if len(path) >= 2:
+                    out.append({"kind": "line", "path": path})
+            elif el.get("type") == "node":
+                out.append({"kind": "tower", "lat": float(el["lat"]), "lon": float(el["lon"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out[:MAX_ITEMS]
+
+
+def default_cache_dir():
+    from PySide6.QtCore import QStandardPaths
+
+    return Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "map-overlays"
+
+
+class MapOverlaysRuntime(QObject):
+    changed = Signal()
+    _loaded = Signal()
+
+    def __init__(self, cache_dir=None, look_path=None, fetcher=fetch_overpass, run_async=True, clock=time.time):
+        super().__init__()
+        self._dir = Path(cache_dir) if cache_dir else None
+        self._fetcher = fetcher
+        self._run_async = run_async
+        self._clock = clock
+        self._settings = QSettings(look_path, QSettings.IniFormat) if look_path else None
+        self._obstacles = False
+        self._load()
+        self._cells: dict[tuple[int, int], list] = {}  # kept in memory: cell -> items
+        self._wanted: list[tuple[int, int]] = []
+        self._items: list = []
+        self._text = ""
+        self._failed_at = None
+        self._busy = False
+        self._lock = threading.Lock()
+        self._worker = gui_offload.Worker("map-overlays")
+        self._loaded.connect(self._refresh)
+
+    # --- the switches -------------------------------------------------------------------
+    def _load(self):
+        if self._settings is None:
+            return
+        s = self._settings
+        s.beginGroup("flightMapOverlays")
+        self._obstacles = str(s.value("obstacles", False)).lower() in ("true", "1")
+        s.endGroup()
+
+    def _save(self):
+        if self._settings is not None:
+            s = self._settings
+            s.beginGroup("flightMapOverlays")
+            s.setValue("obstacles", self._obstacles)
+            s.endGroup()
+
+    @Property(bool, notify=changed)
+    def showObstacles(self):
+        return self._obstacles
+
+    @Slot(bool)
+    def setShowObstacles(self, on):
+        if bool(on) == self._obstacles:
+            return
+        self._obstacles = bool(on)
+        self._save()
+        if not self._obstacles:
+            self._items = []
+            self._text = ""
+        self.changed.emit()
+        if self._obstacles and self._last_view is not None:
+            self.setView(*self._last_view)
+
+    _last_view = None
+
+    @Property("QVariantList", notify=changed)
+    def obstacleItems(self):
+        return self._items if self._obstacles else []
+
+    @Property(str, notify=changed)
+    def obstacleText(self):
+        """Why the layer is empty, when the station knows: no connection, the map too wide."""
+        return self._text if self._obstacles else ""
+
+    # --- what the map window shows -----------------------------------------------------------
+    @Slot(float, float, float, float, float)
+    def setView(self, north, west, south, east, zoom):
+        self._last_view = (north, west, south, east, zoom)
+        if not self._obstacles:
+            return
+        if zoom < MIN_ZOOM or not (-85 < south <= north < 85):
+            self._wanted = []
+            self._set_text("Наблизьте мапу, щоб побачити перешкоди")
+            self._set_items([])
+            return
+        cells = cells_in_view(north, west, south, east)
+        if len(cells) > MAX_CELLS:
+            self._wanted = []
+            self._set_text("Наблизьте мапу, щоб побачити перешкоди")
+            self._set_items([])
+            return
+        self._wanted = cells
+        self._refresh()
+        missing = [c for c in cells if c not in self._cells]
+        if missing:
+            self._ask(missing)
+
+    def _set_text(self, text):
+        if text != self._text:
+            self._text = text
+            self.changed.emit()
+
+    def _set_items(self, items):
+        if items != self._items:
+            self._items = items
+            self.changed.emit()
+
+    def _refresh(self):
+        if not self._obstacles:
+            return
+        items = []
+        for c in self._wanted:
+            items += self._cells.get(c, [])
+        self._items = items[:MAX_ITEMS]
+        self.changed.emit()
+
+    # --- fetching, off the screen's thread ----------------------------------------------------------
+    def _cache_path(self, cell):
+        return self._dir / "obstacles" / f"{CELL_Z}_{cell[0]}_{cell[1]}.json" if self._dir else None
+
+    def _read_cache(self, cell):
+        path = self._cache_path(cell)
+        try:
+            if path is not None and self._clock() - path.stat().st_mtime < CELL_KEEP_S:
+                return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def _write_cache(self, cell, items):
+        path = self._cache_path(cell)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(items), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _ask(self, cells):
+        with self._lock:
+            if self._busy:
+                return
+            self._busy = True
+        if self._run_async:
+            self._worker.submit(lambda: self._fetch(cells))
+        else:
+            self._fetch(cells)
+
+    def _fetch(self, cells):
+        """Runs in the worker: from the disk if kept, else from Overpass, one cell at a time."""
+        failed = False
+        try:
+            for cell in cells:
+                items = self._read_cache(cell)
+                if items is None:
+                    if self._failed_at is not None and self._clock() - self._failed_at < FAIL_PAUSE_S:
+                        failed = True
+                        break
+                    try:
+                        items = parse_obstacles(self._fetcher(obstacle_query(cell_box(CELL_Z, *cell))))
+                    except Exception:  # noqa: BLE001 - no network, 429, a bad answer: the layer stays empty
+                        self._failed_at = self._clock()
+                        failed = True
+                        break
+                    self._write_cache(cell, items)
+                    if self._run_async:
+                        time.sleep(PAUSE_S)
+                self._cells[cell] = items
+        finally:
+            with self._lock:
+                self._busy = False
+            self._text = "Немає зв’язку: перешкоди не завантажено" if failed else ""
+            self._loaded.emit()

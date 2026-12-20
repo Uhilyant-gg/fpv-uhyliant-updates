@@ -411,6 +411,7 @@ class MapTilesRuntime(QObject):
         fallback=None,
         look_path=None,
         qt_cache=None,
+        overlays_fetcher=None,
     ):
         super().__init__()
         self._fallback = fallback  # () -> {lat, lon} when the flight controller has no GPS (Starlink)
@@ -430,6 +431,11 @@ class MapTilesRuntime(QObject):
         self._base, self._layers, self._dim = IMAGERY, [], 0
         self._trail, self._trail_minutes = True, TRAIL_DEFAULT_MINUTES
         self._load_look()
+        # What the internet adds over the map (obstacles, weather): its own switches and fetching (map_overlays.py).
+        from map_overlays import MapOverlaysRuntime
+
+        extra = {"fetcher": overlays_fetcher} if overlays_fetcher else {}
+        self._overlays = MapOverlaysRuntime(Path(root) / "overlays", look_path, run_async=run_async, **extra)
         self._telemetry = telemetry
         self._fetcher = fetcher
         self._run_async = run_async
@@ -528,6 +534,10 @@ class MapTilesRuntime(QObject):
     @Property(int, notify=lookChanged)
     def dim(self):
         return self._dim
+
+    @Property(QObject, constant=True)
+    def overlays(self):
+        return self._overlays
 
     @Property(int, notify=lookChanged)
     def brightness(self):
@@ -728,6 +738,7 @@ class MapTilesRuntime(QObject):
         if not (-90 <= south <= north <= 90):
             return
         self._view = ((north + south) / 2, (west + east) / 2)
+        self._overlays.setView(north, west, south, east, zoom)
         self._update_detail()
         wanted = []
         for level in sorted({z, min(19, z + 1)}):
