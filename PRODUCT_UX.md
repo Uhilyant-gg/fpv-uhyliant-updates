@@ -88,7 +88,7 @@ Prefer the smallest safe change that produces the largest measurable reduction i
 
 ## Primary product surfaces
 ### Operational home
-When a verified usable camera exists, video is the operational home and receives the largest useful area. Health and next action remain glanceable without displacing video.
+When a verified usable camera exists, video is the operational home and receives the largest useful area. Health stays glanceable (per-device chips) without displacing video; the home screen has no separate «Чи все готово?» block (removed 2026-12-20).
 
 The FPV workspace may show video and a live map side by side or let the operator switch between them. The map shows the drone's observed position, direction of travel and travelled track. It may also show the Starlink terminal's location when supplied by the connected terminal/API. Drone and terminal positions are distinct observations and must include their source and freshness. Never infer either position from an IP address or stale cached coordinates.
 
@@ -203,7 +203,7 @@ Destructive firmware operations require current observed device identity, compat
 ## First-run acceptance contract
 A release candidate must demonstrate the integrated journey:
 
-`install -> launch -> automatic discovery/restore -> health -> devices -> next action -> usable operation`
+`install -> launch -> automatic discovery/restore -> window visible -> devices (also an empty list) -> usable operation`
 
 Normal acceptance requires:
 - first understandable state in less than 10 seconds under defined test conditions;
@@ -211,7 +211,6 @@ Normal acceptance requires:
 - no terminal requirement;
 - manual IP only as fallback;
 - no raw technical errors in normal UI;
-- at most one primary next action;
 - a recovery route for every blocked normal state;
 - physical evidence for hardware-dependent success claims.
 

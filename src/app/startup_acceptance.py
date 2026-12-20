@@ -15,9 +15,7 @@ UI_STAGES = (
     "restore",
     "discovery",
     "window-visible",
-    "health",
     "devices",
-    "next-action",
 )
 
 
@@ -60,13 +58,13 @@ def startup_acceptance_report(
         failed_stage = failed["stage"]
         reason = "startup-stage-failed"
 
-    health = by_stage.get("health")
-    health_ms = health.get("elapsedMs") if health else None
-    if not failed_stage and not isinstance(health_ms, int):
-        failed_stage = "health"
-        reason = "startup-health-timing-missing"
-    elif not failed_stage and health_ms > threshold_ms:
-        failed_stage = "health"
+    window = by_stage.get("window-visible")
+    window_ms = window.get("elapsedMs") if window else None
+    if not failed_stage and not isinstance(window_ms, int):
+        failed_stage = "window-visible"
+        reason = "startup-window-timing-missing"
+    elif not failed_stage and window_ms > threshold_ms:
+        failed_stage = "window-visible"
         reason = "understandable-state-timeout"
 
     elapsed_values = [int(event["elapsedMs"]) for event in rows if isinstance(event.get("elapsedMs"), int)]
@@ -74,12 +72,15 @@ def startup_acceptance_report(
     devices_event = by_stage.get("devices")
     device_details = devices_event.get("detail", {}) if devices_event else {}
     device_rows = device_details.get("devices", []) if isinstance(device_details, Mapping) else []
-    health_details = health.get("detail", {}) if health else {}
-    health_value = health_details.get("health") if isinstance(health_details, Mapping) else None
-    action_event = by_stage.get("next-action")
-    action_details = action_event.get("detail", {}) if action_event else {}
-    primary_action = action_details.get("action") if isinstance(action_details, Mapping) else None
-    health_summary = health_details.get("summary", "") if isinstance(health_details, Mapping) else ""
+    # Raw technical text of a failed stage must never be what the pilot gets: the contract scans it.
+    messages = [
+        str(event.get("detail", {}).get(key, ""))
+        for event in rows
+        if event.get("status") == "error" and isinstance(event.get("detail"), Mapping)
+        for key in ("message", "type")
+    ]
+    window_details = window.get("detail", {}) if window else {}
+    window_visible = isinstance(window_details, Mapping) and window_details.get("windowVisible") is True
     discovery = by_stage.get("discovery")
     discovery_details = discovery.get("detail", {}) if discovery else {}
     discovery_mode = discovery_details.get("mode") if isinstance(discovery_details, Mapping) else None
@@ -91,17 +92,17 @@ def startup_acceptance_report(
         evidence_mode = "unclassified"
 
     snapshot = {
-        "stage": "next-action",
-        "health": health_value,
+        "stage": "devices",
         "devices": device_rows if isinstance(device_rows, (list, tuple)) else [],
-        "primaryActions": [primary_action] if primary_action else [],
-        "messages": [health_summary] if health_summary else [],
+        "messages": messages,
     }
     result = evaluate_first_run(
         snapshot,
-        elapsed_ms=health_ms if isinstance(health_ms, int) else elapsed_ms,
+        elapsed_ms=window_ms if isinstance(window_ms, int) else elapsed_ms,
         deadline_ms=threshold_ms,
     ).as_dict()
+    if not failed_stage and not window_visible:
+        failed_stage, reason = "window-visible", "startup-window-not-visible"
     if failed_stage:
         result.update(
             status="rejected",
@@ -110,7 +111,7 @@ def startup_acceptance_report(
         )
     result.update(
         thresholdMs=threshold_ms,
-        healthElapsedMs=health_ms if isinstance(health_ms, int) else None,
+        windowElapsedMs=window_ms if isinstance(window_ms, int) else None,
         latestStageElapsedMs=elapsed_ms,
         startupStages=stages,
         evidenceMode=evidence_mode,

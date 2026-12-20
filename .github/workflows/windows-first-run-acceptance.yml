@@ -118,15 +118,14 @@ jobs:
           $report = $output | ConvertFrom-Json
           if ($report.evidenceMode -ne 'network-free-packaged-first-run-fixture') { throw "Unexpected evidence mode: $($report.evidenceMode)" }
           if ($report.physicalOperationEvidence -ne 'not-collected') { throw 'Software smoke must not claim physical evidence' }
-          if ($report.healthElapsedMs -ge 10000) { throw "Health took too long: $($report.healthElapsedMs) ms" }
+          if ($report.windowElapsedMs -ge 10000) { throw "The window took too long: $($report.windowElapsedMs) ms" }
           $events = @(Get-Content $marker | ForEach-Object { $_ | ConvertFrom-Json })
           $window = $events | Where-Object stage -eq 'window-visible' | Select-Object -Last 1
           $devices = $events | Where-Object stage -eq 'devices' | Select-Object -Last 1
-          $action = $events | Where-Object stage -eq 'next-action' | Select-Object -Last 1
           $discovery = $events | Where-Object stage -eq 'discovery' | Select-Object -Last 1
           if (-not $window.detail.windowVisible) { throw 'Packaged first-run window was not visible' }
           if (@($devices.detail.devices).Count -ne 0) { throw 'Expected a clean empty device list in this fixture' }
-          if (-not $action.detail.available -or $action.detail.action -ne 'find-camera') { throw "Unexpected first-run action: $($action.detail.action)" }
+          if ($report.technicalMessageExposed) { throw 'A raw technical message was exposed during the first run' }
           if (-not $discovery.detail.networkRequestsSuppressed) { throw 'The packaged smoke must suppress network discovery' }
           Write-Output $output
       - uses: actions/upload-artifact@v4

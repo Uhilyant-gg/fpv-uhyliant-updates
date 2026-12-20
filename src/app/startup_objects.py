@@ -8,7 +8,7 @@ makes stay visible to the next parts through ``rt`` (``publish``), as they were 
 import low_latency_player  # noqa: F401 - registers LowLatencyPlayer for QML (import Uhyliant.Video)
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from automatic_backup import AutomaticBackup
-from backend import HomeDashboard, Station
+from backend import Station
 from camera_credentials import CameraCredentials
 from camera_preset_executor import CameraPresetExecutor
 from camera_presets import CameraPresets
@@ -85,7 +85,6 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     harness.mark('restore', detail={'savedDevices': d.count})
-    home = HomeDashboard(d)
     video = VideoWorkspaceRuntime(d)
     v = video.primary
     secondary = video.secondary
@@ -148,7 +147,6 @@ def build(rt):
         e,
         s,
         d,
-        home,
         video,
         v,
         secondary,
@@ -192,7 +190,6 @@ def build(rt):
         controller_source, PERSONAL_DATA / 'controller-actions.json', sticks=controller_sticks
     )
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
-    home.setController(controller)
     # The flight controller's own battery warnings become the station's thresholds (unless the pilot typed his own).
     telemetry.changed.connect(lambda: s.noteFcTelemetry(telemetry.telemetry or {}))
     # Its ARM / flight-mode switches: the «Пульт» never puts a station action on them.

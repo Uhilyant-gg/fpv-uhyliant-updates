@@ -3,7 +3,6 @@ import json, math
 from PySide6.QtCore import QObject, Property, QSettings, Signal, Slot
 from flight_alerts import DEFAULT_THRESHOLDS, FC_THRESHOLDS, fc_thresholds, validate_threshold, validate_thresholds
 import osd_elements
-from home_dashboard import home_dashboard
 import osd_fonts
 import station_settings
 from station_settings import validate_station_settings
@@ -11,66 +10,6 @@ from station_settings import validate_station_settings
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 
 DATA.mkdir(parents=True, exist_ok=True)
-
-
-class HomeDashboard(QObject):
-    changed = Signal()
-
-    def __init__(self, devices):
-        super().__init__()
-        self._devices = devices
-        self._controller = None
-        self._model = home_dashboard(self._current_items(), devices.streams)
-        devices.changed.connect(self.refresh)
-        devices.streamsChanged.connect(self.refresh)
-        devices.discoveryChanged.connect(self.refresh)
-
-    def _current_items(self):
-        # Archived cameras are out of use and do not affect the home state.
-        return [item for item in self._devices.items if not item.get('archived')]
-
-    def setController(self, controller):
-        """Include an observed RC controller in the Home next action."""
-        self._controller = controller
-        controller.changed.connect(self.refresh)
-        self.refresh()
-
-    def refresh(self):
-        controller = self._controller.evidence() if self._controller is not None else None
-        self._model = home_dashboard(self._current_items(), self._devices.streams, controller)
-        self.changed.emit()
-
-    @Property(str, notify=changed)
-    def health(self):
-        return self._model["health"]
-
-    @Property(str, notify=changed)
-    def title(self):
-        return self._model["title"]
-
-    @Property(str, notify=changed)
-    def summary(self):
-        return self._model["summary"]
-
-    @Property(int, notify=changed)
-    def deviceCount(self):
-        return self._model["deviceCount"]
-
-    @Property(int, notify=changed)
-    def verifiedCount(self):
-        return self._model["verifiedCount"]
-
-    @Property(int, notify=changed)
-    def pendingCount(self):
-        return self._model["pendingCount"]
-
-    @Property(int, notify=changed)
-    def warningCount(self):
-        return self._model["warningCount"]
-
-    @Property('QVariantMap', notify=changed)
-    def nextAction(self):
-        return dict(self._model["nextAction"])
 
 
 class Station(QObject):

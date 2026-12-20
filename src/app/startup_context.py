@@ -13,7 +13,6 @@ def expose(rt):
     ctx.setContextProperty('osdLogo', rt.osd_logo)
     for name, obj in [
         ('station', rt.s),
-        ('homeDashboard', rt.home),
         ('devicesModel', rt.d),
         ('videoRuntime', rt.v),
         ('secondaryVideoRuntime', rt.secondary),

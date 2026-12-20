@@ -14,9 +14,7 @@ class FirstRunAcceptanceCliTests(unittest.TestCase):
                 json.dumps(
                     {
                         "stage": "operation",
-                        "health": "ready",
                         "devices": [],
-                        "primaryActions": [],
                         "messages": ["Готово"],
                     }
                 ),
@@ -34,9 +32,7 @@ class FirstRunAcceptanceCliTests(unittest.TestCase):
             path.write_text(
                 json.dumps(
                     {
-                        "stage": "health",
-                        "health": "problem",
-                        "primaryActions": ["diagnose"],
+                        "stage": "devices",
                     }
                 ),
                 encoding="utf-8",
@@ -45,7 +41,7 @@ class FirstRunAcceptanceCliTests(unittest.TestCase):
                 code = first_run_acceptance.main([str(path), "--elapsed-ms", "11000"])
             self.assertEqual(1, code)
             payload = json.loads(output.call_args.args[0])
-            self.assertEqual("health", payload["stage"])
+            self.assertEqual("window-visible", payload["stage"])
             self.assertEqual("understandable-state-timeout", payload["reasonCode"])
 
 
