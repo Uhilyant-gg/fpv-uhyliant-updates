@@ -427,3 +427,32 @@ def test_a_flushed_stream_is_paced_by_the_camera_s_real_frame_times_and_kept_in_
         assert shown == [10.004]
     finally:
         frame_flush.register(54321, None)
+
+
+def test_the_sdp_file_is_read_in_the_decoders_thread_never_on_the_screens(monkeypatch, tmp_path):
+    """Stall report 2.1.39: play() read the SDP file on the screen's thread and a cold disk held it 5 s."""
+    import frame_flush
+
+    sdp = tmp_path / "v.sdp"
+    sdp.write_text("v=0\nm=video 50123 RTP/AVP 96\n")
+    threads = []
+    real = frame_flush.sdp_port
+    monkeypatch.setattr(
+        frame_flush, "sdp_port", lambda target: threads.append(threading.current_thread()) or real(target)
+    )
+    gate = threading.Event()
+
+    def opener(source, transport):
+        gate.wait(5)
+        raise OSError("closed")
+
+    player = llp.LowLatencyPlayer(opener=opener)
+    player.source = sdp.as_uri()
+    player.play()
+    try:
+        assert pump(lambda: threads)
+        assert threads[0] is not threading.main_thread()
+        assert pump(lambda: player._flush_port == 50123)
+    finally:
+        gate.set()
+        player.stop()

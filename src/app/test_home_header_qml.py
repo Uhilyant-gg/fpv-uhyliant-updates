@@ -56,6 +56,15 @@ CHECK = r"""    def check():
         QTest.keyClick(window, Qt.Key_Escape)
         spin()
         assert not one(window, 'mainMenuDrawer').property('visible'), 'Esc closes the menu'
+        for key in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):  # Tab reaches «Меню»: Enter opens it like Space (bench 2.1.39)
+            toggle.forceActiveFocus()
+            spin()
+            QTest.keyClick(window, key)
+            spin()
+            assert one(window, 'mainMenuDrawer').property('visible'), ('the key opens the menu', key)
+            QTest.keyClick(window, Qt.Key_Escape)
+            spin()
+            assert not one(window, 'mainMenuDrawer').property('visible'), ('Esc closes the menu', key)
         # Banners and the empty card exist and stay quiet while nothing asks for them (one camera, a server, no requests).
         for name in ('homeEmptyCard', 'homeNoServer', 'homeJoinRequest', 'homeRestartPending'):  # the passwords banner depends on the PC's saved keys (visible on the CI runner)
             assert not one(window, name).property('visible'), name

@@ -374,7 +374,7 @@ class LowLatencyPlayer(QObject):
         generation = self._generation
         self._stop_presenter()
         target, fmt = media_target(self._source)
-        self._flush_port = frame_flush.sdp_port(target) if fmt == "sdp" else 0
+        self._flush_port = 0  # the SDP file is read in the decoder's thread (_run): a cold disk stood the screen 5 s
         self._ts_base.reset()
         if self.pacing and (fmt == "sdp" or "://" in target):  # live video; a recorded file plays as before
             self._pacer = FramePacer()
@@ -418,6 +418,11 @@ class LowLatencyPlayer(QObject):
         return container, stream
 
     def _run(self, generation, source):
+        target, fmt = media_target(source)
+        if fmt == "sdp":
+            port = frame_flush.sdp_port(target)  # a disk read: never on the screen's thread
+            if generation == self._generation:
+                self._flush_port = port
         ways = transports_for(source)
         shown, error = False, ""
         if ways == [""]:

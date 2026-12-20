@@ -521,6 +521,9 @@ Item {
     font.pixelSize: 15
     Accessible.name: root.menuOpen ? "Закрити меню" : "Відкрити меню"
     onClicked: root.menuOpen = !root.menuOpen
+    // A Button answers Space only; Enter/Return open the menu too (bench 2.1.39: Tab reached «Меню», Enter did nothing).
+    Keys.onReturnPressed: root.menuOpen = !root.menuOpen
+    Keys.onEnterPressed: root.menuOpen = !root.menuOpen
    }
    // Window buttons, pictures only (the name shows under the mouse): minimize, full screen, other display, quit.
    RowLayout {

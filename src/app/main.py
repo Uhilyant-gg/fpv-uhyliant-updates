@@ -320,7 +320,12 @@ def schedule_start(rt, x, harness, app, root):
         window_ini = _window_paths.BASE / 'window.ini'
         window_memory.restore(root, window_ini)
         window_memory.WindowMemory(root, window_ini)  # a child of the window: lives with it
-        app.processEvents()
+        # PySide holds the GIL inside processEvents: on the owner's PC the first show of the window (video driver,
+        # DWM) took 2 s there and every other thread stood with it (stall report 2.1.39, heldMs 2027). The event
+        # loop that starts right after does the same work with the GIL released; only the acceptance smoke, which
+        # needs the window shown before it goes on, still waits here.
+        if x.first_run_acceptance_smoke:
+            app.processEvents()
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})
         start_discovery()
