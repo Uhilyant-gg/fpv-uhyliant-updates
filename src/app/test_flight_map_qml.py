@@ -245,6 +245,19 @@ pump(2.5)
 assert item.property("hasDrone") and item.property("lastKnown") and not item.property("fromStarlink")
 assert child("flightMapLostSeconds").isVisible() and item.property("lostSeconds") >= 2
 assert item.property("trailLength") == 3, "the trail stays and still reaches the grey arrow"
+# «Слід дрона»: switched off nothing is drawn (not even the piece to the arrow), back on it is the same line again.
+shown = item.property("trailLength")
+assert shown == 3 and child("flightMapTrail").property("visible"), shown
+tiles.setShowTrail(False)
+pump(0.3)
+assert item.property("trailLength") == 0 and not child("flightMapTrail").isVisible()
+tiles.setShowTrail(True)
+tiles.setTrailMinutes(0)
+pump(0.3)
+assert item.property("trailLength") == shown and child("flightMapTrail").isVisible()
+tiles.setTrailMinutes(2)
+pump(0.3)
+assert item.property("trailLength") == shown, "the points are seconds old: all inside the last 2 minutes"
 # Leaving the flight screen forgets it.
 track.setActive(False)
 pump(0.2)

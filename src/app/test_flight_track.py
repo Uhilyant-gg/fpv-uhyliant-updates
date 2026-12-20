@@ -61,3 +61,27 @@ def test_sparse_keeps_the_ends():
     pts = [(50.0, 30.0 + i * 1e-6) for i in range(100)]
     out = sparse(pts, 10)
     assert out[0] == pts[0] and out[-1] == pts[-1] and len(out) < 20
+
+
+def test_recent_keeps_only_the_last_minutes():
+    from flight_track import recent
+
+    pts = [(50.0, 30.0 + i * 0.001) for i in range(5)]
+    stamps = [0, 100, 200, 300, 400]
+    assert recent(pts, stamps, now=400, seconds=0) == pts, "0 = the whole flight"
+    assert recent(pts, stamps, now=400, seconds=120) == pts[3:]
+    assert recent(pts, stamps, now=1000, seconds=120) == [], "an old trail is gone"
+    assert recent([], [], now=5, seconds=120) == []
+
+
+def test_recent_points_follow_the_clock():
+    router, now = Router(), [0.0]
+    track = FlightTrackRuntime(router, interval_ms=10**6, clock=lambda: now[0])
+    for i in range(4):
+        now[0] = i * 100.0
+        _at(router, 50.0 + i * 0.001)
+        track.sample()
+    now[0] = 330.0
+    assert len(track.recentPoints(0)) == 4
+    assert [p['lat'] for p in track.recentPoints(2)] == [50.003], "only the last 2 minutes"
+    assert len(track.recentPoints(10)) == 4

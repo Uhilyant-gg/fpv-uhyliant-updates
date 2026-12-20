@@ -277,3 +277,38 @@ def test_no_gps_fix_is_no_place(tmp_path):
     telemetry.telemetry = {"latitude": 50.45, "longitude": 30.52, "gpsFix": 1}
     rt.check()
     assert calls == [], "the numbers of a flight controller without a fix are not fetched around"
+
+
+def test_brightness_is_the_other_side_of_the_old_dimming_and_the_old_look_moves_over(tmp_path):
+    from PySide6.QtCore import QSettings
+
+    ini = str(tmp_path / "flight-map.ini")
+    old = QSettings(ini, QSettings.IniFormat)  # a station before «Яскравість мапи»: only «dim», 45 %
+    old.beginGroup("flightMapLook")
+    old.setValue("dim", 45)
+    old.endGroup()
+    old.sync()
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
+    assert (rt.dim, rt.brightness) == (45, 55), "the same picture as before, named the other way"
+    assert (rt.showTrail, rt.trailMinutes) == (True, 10), "the trail as before, the last 10 minutes"
+    rt.setBrightness(0)
+    assert rt.brightness == 100 - mt.DIM_MAX
+    rt.setBrightness(100)
+    assert rt.dim == 0 and rt.brightness == 100
+    rt.setBrightness(80)
+    again = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
+    assert again.brightness == 80
+
+
+def test_the_trail_switch_and_length_are_kept_and_only_known_lengths_are_taken(tmp_path):
+    ini = str(tmp_path / "flight-map.ini")
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
+    seen = []
+    rt.lookChanged.connect(lambda: seen.append(1))
+    rt.setTrailMinutes(7)
+    rt.setTrailMinutes(0)
+    rt.setShowTrail(False)
+    rt.setShowTrail(False)
+    assert (rt.showTrail, rt.trailMinutes) == (False, 0) and len(seen) == 2
+    again = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
+    assert (again.showTrail, again.trailMinutes) == (False, 0)

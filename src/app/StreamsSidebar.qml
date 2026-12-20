@@ -172,7 +172,7 @@ Rectangle {
         + (source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " закриває" + (source.kind !== "map" ? ", камера перестане його надсилати." : ".")
                             : (enabled ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " показує у вікні" + (source.kind !== "map" ? ", камера почне надсилати." : ".") : "Вже відкрито три вікна."))
         + (source.kind === "thermal" ? " Shift+U — поміняти з камерою 1. ⚙ — пресет, назва." : "")
-        + (source.kind === "map" && root.hasMapLook ? " ⚙ — вигляд мапи: супутник чи схема, дороги, назви, затемнення." : "")
+        + (source.kind === "map" && root.hasMapLook ? " ⚙ — вигляд мапи: супутник чи схема, шари, слід дрона, яскравість." : "")
         + root.dotWord(dot, source.kind === "map" ? "мапу показано" : "відео йде", "чекаю відео", "відео немає")
   onClicked: source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id)
   onSettingsRequested: {
@@ -247,6 +247,36 @@ Rectangle {
  // The map's look (owner 2026-12-10): the base, what is drawn over it (each layer by itself), the dimming.
  // Kept by the station; every open map window follows it at once.
  readonly property bool hasMapLook: typeof mapTiles !== "undefined" && mapTiles !== null
+ // Owner 2026-12-21: «Основа» as a segment, layers and data as switches, the dimming as «Яскравість мапи».
+ component Segment: Button {
+  id: seg
+  property bool picked: false
+  Layout.fillWidth: true
+  padding: 6
+  contentItem: Text { text: seg.text; color: seg.picked ? theme.accent : root.fg; font.pixelSize: 12; font.bold: seg.picked; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  background: Rectangle {
+   radius: 8
+   color: seg.picked ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16) : theme.hover
+   border.color: seg.picked ? theme.accent : theme.lineStrong
+   border.width: seg.picked ? 2 : 1
+  }
+ }
+ component MapSwitch: RowLayout {
+  id: sw
+  property alias text: swText.text
+  property alias checked: swSwitch.checked
+  property alias switchName: swSwitch.objectName
+  property string hint: ""
+  signal toggled(bool on)
+  Layout.fillWidth: true
+  Text { id: swText; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap
+   HoverHint { text: sw.hint; delay: 500 } }
+  Switch {
+   id: swSwitch
+   palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
+   onToggled: sw.toggled(checked)
+  }
+ }
  Popup {
   id: mapPopup
   objectName: "mapPopup"
@@ -257,59 +287,104 @@ Rectangle {
   y: root.popupY(tileY, height)
   margins: 6
   padding: 12
-  width: 300
+  width: 340
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: 12 }
-  contentItem: ColumnLayout {
+  contentItem: Flickable {
+   objectName: "mapPopupScroll"
+   implicitHeight: mapColumn.implicitHeight
+   contentHeight: mapColumn.implicitHeight
+   clip: true
+   boundsBehavior: Flickable.StopAtBounds
+   ScrollBar.vertical: ScrollBar { policy: mapPopup.availableHeight < mapColumn.implicitHeight - 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+  ColumnLayout {
+   id: mapColumn
+   width: mapPopup.availableWidth
    spacing: 8
    Text { text: "Мапа"; color: root.fg; font.pixelSize: 14; font.bold: true }
-   Text { text: "Основа"; color: root.fg; font.pixelSize: 12 }
    RowLayout {
     spacing: 6
     Layout.fillWidth: true
     Repeater {
      model: root.hasMapLook ? mapTiles.baseChoices : []
-     Button {
+     Segment {
       required property var modelData
       objectName: "mapBase_" + modelData.key
       text: modelData.name
-      Layout.fillWidth: true
-      highlighted: mapTiles.baseMap === modelData.key
+      picked: mapTiles.baseMap === modelData.key
+      highlighted: picked
       onClicked: mapTiles.setBaseMap(modelData.key)
       HoverHint { text: modelData.hint; delay: 500 }
      }
     }
    }
-   Text { text: "Що показати на мапі"; color: root.fg; font.pixelSize: 12 }
+   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
+   Text { text: "Шари мапи"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Repeater {
     model: root.hasMapLook ? mapTiles.layerChoices : []
-    CheckBox {
+    MapSwitch {
      required property var modelData
-     objectName: "mapLayer_" + modelData.key
-     palette.windowText: root.fg  // readable on the dark menu
+     switchName: "mapLayer_" + modelData.key
      text: modelData.name
+     hint: modelData.hint
      checked: mapTiles.layers.indexOf(modelData.key) >= 0
-     onToggled: mapTiles.setLayer(modelData.key, checked)
-     Layout.fillWidth: true
-     HoverHint { text: modelData.hint; delay: 500 }
+     onToggled: (on) => mapTiles.setLayer(modelData.key, on)
     }
    }
-   Text {
-    text: "Затемнення мапи: " + dimSlider.value + " %"
-    color: root.fg; font.pixelSize: 12
-    HoverHint { text: "Для польотів уночі: темнішає лише сама мапа, а дрон, його слід, дім і точки лишаються яскравими."; delay: 500 }
+   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
+   Text { text: "Дані польоту"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   MapSwitch {
+    switchName: "mapTrail"
+    text: "Слід дрона"
+    hint: "Лінія, якою летів дрон: за GPS станції; без GPS-фіксації порожня."
+    checked: root.hasMapLook && mapTiles.showTrail
+    onToggled: (on) => mapTiles.setShowTrail(on)
+   }
+   RowLayout {
+    spacing: 6
+    Layout.fillWidth: true
+    enabled: root.hasMapLook && mapTiles.showTrail
+    opacity: enabled ? 1 : 0.5
+    Repeater {
+     model: [{ minutes: 2, name: "2 хв" }, { minutes: 10, name: "10 хв" }, { minutes: 0, name: "Весь політ" }]
+     Segment {
+      required property var modelData
+      objectName: "mapTrailLen_" + modelData.minutes
+      text: modelData.name
+      picked: root.hasMapLook && mapTiles.trailMinutes === modelData.minutes
+      highlighted: picked
+      onClicked: mapTiles.setTrailMinutes(modelData.minutes)
+     }
+    }
+   }
+   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
+   RowLayout {
+    Layout.fillWidth: true
+    Text {
+     text: "Яскравість мапи: " + brightSlider.value + " %"
+     color: root.fg; font.pixelSize: 12; Layout.fillWidth: true
+     HoverHint { text: "Для польотів уночі: темнішає лише сама мапа, а дрон, його слід, дім і точки лишаються яскравими."; delay: 500 }
+    }
+    Button {
+     objectName: "mapBrightnessReset"
+     text: "Скинути"
+     flat: true
+     enabled: root.hasMapLook && mapTiles.brightness !== 100
+     onClicked: mapTiles.setBrightness(100)
+    }
    }
    Slider {
-    id: dimSlider
-    objectName: "mapDim"
-    from: 0; to: 70; stepSize: 5; snapMode: Slider.SnapAlways
-    value: root.hasMapLook ? mapTiles.dim : 0
+    id: brightSlider
+    objectName: "mapBrightness"
+    from: 30; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
+    value: root.hasMapLook ? mapTiles.brightness : 100
     Layout.fillWidth: true
-    onMoved: mapTiles.setDim(value)
+    onMoved: mapTiles.setBrightness(value)
    }
    Text {
-    text: "Діє одразу в усіх вікнах мапи; станція це запам’ятовує. Мапи — Esri; те, що вже бачили, лишається на цьому ПК."
+    text: "Діє в усіх вікнах мапи. Мапи Esri."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
+  }
   }
  }
 
