@@ -101,6 +101,8 @@ def single_shot(delay, callback):
         app.processEvents()
         # 2.1.36 bench: the card's icons only show the state; the network is chosen in the camera's ⚙.
         assert window.findChild(QObject, 'cameraSettingsDialog').property('visible'), 'the icon opens the ⚙'
+        dialog = window.findChild(QObject, 'cameraSettingsDialog')
+        assert dialog.property('focusedKind') == 'static' and dialog.property('openKinds').toVariant() == ['static'], 'the ⚙ opens at «Мережі камери» with this kind unfolded'
         assert runtime.selected == {'c1': 'local'} and runtime.bindStatus.get('state') != 'grey', 'nothing is chosen or bound'
         window.findChild(QObject, 'cameraSettingsDialog').close()
         app.processEvents()

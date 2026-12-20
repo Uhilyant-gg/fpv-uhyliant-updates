@@ -302,6 +302,19 @@ def single_shot(delay, callback):
         assert before['cameraSettings'][3] >= 32 and before['connection-local'][3] >= 32, before
         def same(state):
             assert layout() == before, (state, before, layout())
+        # Audit 2.10: the firewall warning on a 362 px card stays whole: one compact button, its words in the hint.
+        ctx = QQmlEngine.contextForObject(one(window, 'cameraFly'))
+        firewall = ctx.contextProperty('videoFirewall')
+        if ctx.contextProperty('devicesModel').activeId == 'c1':
+            firewall._state = 'blocked'; firewall.changed.emit()
+            for _ in range(10):
+                app.processEvents()
+            allow = one(window, 'cameraUdpAllow')
+            slot = one(window, 'cameraStatusSlot')
+            assert allow.property('text') == '⚠ Дозволити відео' and slot.property('udp'), allow.property('text')
+            assert allow.property('width') <= slot.property('width'), (allow.property('width'), slot.property('width'))
+            same('firewall blocked')
+            firewall._state = 'ok'; firewall.changed.emit()
         runtime._addresses['c1']['facts'] = {'firmware': 'Uhiles 2.1.28 довга назва прошивки камери'}
         runtime.changed.emit()
         same('a long version')

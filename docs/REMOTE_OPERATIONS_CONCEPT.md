@@ -476,6 +476,11 @@ Menu:
 6. Акаунт: local, devices are bound to it; later synced through the cloud when signing in on
    another PC, and a device can be shared with another pilot.
 
+Built since (2026-12-20, home screen audit): the menu «☰» has 5 items (Що нового, Польотні логи, Налаштування станції,
+Інструкції, Гарячі клавіші); the header also has «Акаунт ▾» (accounts: switch with a password, settings, new) and
+«Сервери ▾» (servers/groups: switch, settings, add, remove). A click on a connection icon of a camera card opens the
+camera's ⚙ at «Мережі камери» with that kind unfolded and framed; the network is chosen only there.
+
 Starlink moves to the flight screen (side panel button: data, reboot only while disarmed) and its
 values can be put on the OSD. Removed: "Політ" in the menu, the "Пристрої" window, the old
 "Налаштування", "Сервіс", "Події", "Діагностика", the hardware check screen, "Вигляд" (☀ stays).
