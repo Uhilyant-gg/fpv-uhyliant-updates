@@ -49,6 +49,11 @@ LINKS['cloud'].update(handshakeAt=-1)
 LINKS['static'].update(steps=['Відкрийте роутер', 'Перекиньте порт 5600'], gateway='192.168.1.1', detail='', outside='')
 PREFS = {'order': ['local', 'starlink', 'cloud', 'static'], 'allowed': {'local': True, 'starlink': True, 'cloud': True, 'static': True}}
 pref_calls = []
+AUTO = {'on': False}
+def set_auto(self, d, on):
+    pref_calls.append(('auto', on))
+    AUTO['on'] = on
+    self.changed.emit()
 def move(self, d, k, delta):
     pref_calls.append(('move', k, delta))
     order = PREFS['order']; i = order.index(k); j = i + delta
@@ -66,6 +71,8 @@ Connections = make('Connections', {'presence': 'QVariantMap', 'statuses': 'QVari
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'linkPrefsFor': ((str,), 'QVariantMap', lambda self, d: {'order': list(PREFS['order']), 'allowed': dict(PREFS['allowed'])}),
+                    'autoFor': ((str,), bool, lambda self, d: AUTO['on']),
+                    'setAuto': ((str, bool), None, set_auto),
                     'moveKind': ((str, str, int), None, move),
                     'setAllowed': ((str, str, bool), None, allow),
                     'recheckKind': ((str, str), None, lambda self, d, k: pref_calls.append(('recheck', k))),
@@ -188,7 +195,8 @@ assert item('cameraCode').property('text') == 'ID K7Q2 · не змінюєть�
 assert item('cameraNameField').parent() == item('cameraCode').parent()
 # The networks ONCE: one row each (the old «Тип підключення» buttons and the «Зв’язок» list are one now).
 assert item('cameraLinkChoice-local').property('mark') == 'ok' and item('cameraLinkChoice-local').property('chosen')
-assert item('cameraLink-local').property('text') == 'Локальна мережа — відео йде тут'
+assert item('cameraLink-local').property('text') == 'Локальна мережа — працює'
+assert item('cameraLinkActive-local').property('visible') and not item('cameraLinkActive-cloud').property('visible'), 'the «активна зараз» mark is apart from the state'
 assert item('cameraLink-cloud').property('text') == 'WireGuard — не працює'
 assert item('cameraLink-starlink').property('text') == 'IPv6 — немає'
 assert item('cameraLink-static').property('text') == 'Адреса станції — сіра адреса провайдера'
@@ -251,6 +259,16 @@ def row_order():
     return [str(o.objectName()).split('-')[1] for o in rows]
 from PySide6.QtCore import QPointF
 assert row_order() == ['local', 'starlink', 'cloud', 'static'], row_order()
+# «Вручну» (the default here): no numbers and no arrows; «Авто»: the order with ↑↓, a click does not choose.
+assert not item('cameraLinkNumber-local').property('visible')
+assert not item('cameraLinkMove-starlink-down').parentItem().property('visible')
+item('cameraLinkMode-auto').clicked.emit()
+for _ in range(5): app.processEvents()
+assert AUTO['on'] and item('cameraLinkNumber-local').property('visible') and item('cameraLinkMove-starlink-down').parentItem().property('visible')
+item('cameraLinkChoice-cloud').clicked.emit()
+for _ in range(5): app.processEvents()
+assert chosen == [] and not visible('cameraBrokenAsk'), 'in «Авто» a click only unfolds'
+item('cameraLinkChoice-cloud').clicked.emit()
 item('cameraLinkMove-starlink-down').clicked.emit()
 for _ in range(5): app.processEvents()
 assert ('move', 'starlink', 1) in pref_calls and row_order() == ['local', 'cloud', 'starlink', 'static'], row_order()
@@ -314,7 +332,9 @@ item('cameraLinkAllowed-cloud').toggle(); item('cameraLinkAllowed-cloud').toggle
 for _ in range(5): app.processEvents()
 assert ('allow', 'cloud', False) in pref_calls
 assert item('cameraLink-cloud').property('text') == 'WireGuard — вимкнено (не дозволено)'
-assert not visible('cameraAllowAsk')
+item('cameraLinkMode-manual').clicked.emit()
+for _ in range(5): app.processEvents()
+assert not AUTO['on'] and not visible('cameraAllowAsk')
 item('cameraLinkChoice-cloud').clicked.emit()
 for _ in range(5): app.processEvents()
 assert chosen == [] and visible('cameraAllowAsk'), 'a kind that is not allowed: asked once, not taken'

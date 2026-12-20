@@ -53,6 +53,10 @@ Popup {
  readonly property string verdictLevel: !videoKind ? "warn" : ((numbers.heatLevel || 0) >= 2 ? "bad" : ((numbers.heatLevel || 0) === 1 ? "warn" : "ok"))
  readonly property bool anyOk: { for (var k in links) if (links[k] && links[k].ok) return true; return false }
  function kindName(kind) { return ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind] || kind }
+ // «Авто» (the station picks the way, ↑↓ is its order) or «Вручну» (one chosen way): the same switch as the backend's.
+ readonly property bool autoKnown: ours && typeof connectionsRuntime.autoFor === "function"
+ readonly property bool autoOn: autoKnown && (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.autoFor(deviceId))
+ function setAutoMode(on) { if (autoKnown && on !== autoOn) connectionsRuntime.setAuto(deviceId, on) }
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
@@ -103,12 +107,17 @@ Popup {
  function linkWord(kind) {
   var link = links[kind] || {}
   var chosen = links.chosen === kind
-  if (link.ok) return chosen ? "відео йде тут" : "працює"
+  if (link.ok) return "працює"
   if (link.state === "checking") return "перевіряю…"
   if (kind === "starlink" && !link.address) return "немає"
   if (link.blocked) return link.short || "не підходить"
   if (link.state === "unconfigured") return kind === "static" ? "станція визначить сама" : (canChoose(kind) ? "можна ввімкнути" : "не налаштовано")
-  return chosen ? "вибрано, не працює" : "не працює"
+  return "не працює"
+ }
+ // The rows: whether the network has a reason it fails (the › is then marked).
+ function linkHasReason(kind) {
+  var link = links[kind] || {}
+  return !link.ok && !!(link.text || link.reason)
  }
  // Green = works; amber = the chosen one does not work; grey = not working but not needed; red only when none works.
  function linkTone(kind) {
@@ -453,9 +462,21 @@ Popup {
      onClicked: videoFirewall.allow()
     }
    }
+   // «Авто / Вручну» (owner 2026-12-20): instead of mixing the order with the choice.
+   RowLayout {
+    objectName: "cameraLinkMode"
+    visible: root.autoKnown
+    spacing: 6
+    Layout.fillWidth: true
+    Text { text: "Вибір мережі"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
+    WindowButton { objectName: "cameraLinkMode-auto"; text: "Авто"; primary: root.autoOn; hint: "Станція сама вибирає мережу за порядком нижче."; onClicked: root.setAutoMode(true) }
+    WindowButton { objectName: "cameraLinkMode-manual"; text: "Вручну"; primary: !root.autoOn; hint: "Відео йде лише обраною мережею; станція її сама не міняє."; onClicked: root.setAutoMode(false) }
+    Item { Layout.fillWidth: true }
+   }
    Text {
     objectName: "cameraLinkOrderNote"
-    text: "«Авто» пробує згори вниз; ↑↓ змінюють порядок. Клік по рядку вибирає мережу, › — подробиці."
+    text: root.autoOn ? "«Авто» пробує згори вниз; ↑↓ змінюють порядок. › — подробиці."
+                      : "Вручну: клік по рядку вибирає мережу, станція сама її не міняє. › — подробиці."
     color: root.sub
     font.family: theme.font; font.pixelSize: 13
     wrapMode: Text.WordWrap
@@ -492,12 +513,13 @@ Popup {
      border.color: chosen || focusedRow ? theme.winAccentBorder : theme.winBorder
      HoverHandler { id: rowHover; cursorShape: kindButton.choosable ? Qt.PointingHandCursor : Qt.ArrowCursor }
      TapHandler { onTapped: kindButton.clicked() }
-     onClicked: if (choosable) root.pick(modelData.key)
+     // «Авто»: the click only unfolds the details (the order is the arrows'); «Вручну»: it chooses the network.
+     onClicked: { if (root.autoOn) root.toggleOpen(modelData.key); else if (choosable) root.pick(modelData.key) }
      RowLayout {
       anchors.fill: parent
       anchors.leftMargin: 10; anchors.rightMargin: 10
       spacing: 8
-      Text { objectName: "cameraLinkNumber-" + kindButton.modelData.key; text: (kindItem.index + 1) + "."; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+      Text { objectName: "cameraLinkNumber-" + kindButton.modelData.key; visible: root.autoOn; text: (kindItem.index + 1) + "."; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
       Rectangle { width: 8; height: 8; radius: 4; color: theme.winFill(kindButton.toneLevel) }
       Text {
        objectName: "cameraLink-" + kindButton.modelData.key
@@ -508,9 +530,18 @@ Popup {
        wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
        Layout.fillWidth: true
       }
+      // «Активна зараз» apart from the state dot: the network the video goes through (or is chosen but not working).
+      Rectangle {
+       objectName: "cameraLinkActive-" + kindButton.modelData.key
+       visible: kindButton.chosen
+       radius: 9; color: kindButton.mark === "ok" ? theme.winFill("ok") : theme.winFill("warn")
+       implicitWidth: activeText.implicitWidth + 14; implicitHeight: 18
+       Text { id: activeText; anchors.centerIn: parent; text: kindButton.mark === "ok" ? "активна зараз" : "вибрана"; color: theme.winBg; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold }
+      }
       // ↑↓: the order «Авто» tries; › unfolds the path, the state and «Дозволено». The area under the two buttons
       // swallows the press, so a click on them (a greyed one too) never chooses the network.
       Item {
+       visible: root.autoOn
        implicitWidth: moveRow.implicitWidth; implicitHeight: moveRow.implicitHeight
        MouseArea { anchors.fill: parent }
        Row {
@@ -535,7 +566,9 @@ Popup {
        implicitWidth: 20; implicitHeight: 20
        signal clicked()
        onClicked: root.toggleOpen(kindButton.modelData.key)
-       Icon { anchors.centerIn: parent; name: kindButton.open ? "chevron-down" : "chevron-right"; size: 15; color: theme.winText2 }
+       // A network that fails with a reason: the › is amber and bigger, so the reason is easy to find (owner 2026-12-20).
+       readonly property bool reason: root.linkHasReason(kindButton.modelData.key)
+       Icon { anchors.centerIn: parent; name: kindButton.open ? "chevron-down" : "chevron-right"; size: parent.reason ? 19 : 15; color: parent.reason ? theme.winWarnText : theme.winText2 }
        // A MouseArea, as under ↑↓: it takes the press, so «›» only unfolds and never also chooses the network (2.1.30
        // tests: a TapHandler here let the row's own tap pick WireGuard as well).
        MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
