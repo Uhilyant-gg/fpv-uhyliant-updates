@@ -167,6 +167,8 @@ Item {
 
 
  Rectangle { anchors.fill: parent; color: theme.bg }
+ // The open «☰» menu takes the keyboard focus (Tab walks its items, Esc closes it: HotkeyList promises «Esc закриває відкрите вікно»).
+ onMenuOpenChanged: if (menuOpen) drawer.forceActiveFocus()
 
  ColumnLayout {
   anchors.fill: parent
@@ -203,26 +205,30 @@ Item {
     objectName: "homeUpdateProgress"
     visible: updater.updateState === "download" || updater.updateState === "available"
     spacing: 4
+    // Long words never push the buttons off a 1024 px window: the line shrinks and is cut with «…» (audit 2.9).
+    Layout.fillWidth: true; Layout.maximumWidth: 360; Layout.minimumWidth: 0
     Text {
      id: updateProgressText
+     Layout.fillWidth: true; elide: Text.ElideRight
      text: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion + " · завантажу після польоту"
            : "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"
      color: theme.text; font.pixelSize: 14; font.bold: true
     }
-    ProgressBar { visible: updater.updateState === "download"; from: 0; to: 100; value: updater.progress; Layout.preferredWidth: updateProgressText.implicitWidth }
+    ProgressBar { visible: updater.updateState === "download"; from: 0; to: 100; value: updater.progress; Layout.fillWidth: true }
    }
    RowLayout {
     objectName: "homeUpdateReady"
     visible: updater.updateState === "ready"
     spacing: 6
+    Layout.maximumWidth: 420; Layout.minimumWidth: 0
     Button {
      objectName: "homeUpdateRestart"
      text: "⟳  Перезапустити й оновити"
      font.pixelSize: 15; font.bold: true
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
-     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok }
-     contentItem: Text { text: parent.text; font: parent.font; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok; border.color: theme.text; border.width: parent.visualFocus ? 3 : 0 }
+     contentItem: Text { text: parent.text; font: parent.font; elide: Text.ElideRight; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
     Button {
@@ -237,7 +243,8 @@ Item {
     objectName: "homeUpdateFailed"
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
-    Text { text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
+    Layout.maximumWidth: 360; Layout.minimumWidth: 0
+    Text { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -245,6 +252,7 @@ Item {
    Button {
     id: accountsButton
     objectName: "homeAccounts"
+    Accessible.name: "Акаунти: " + (account.callsign || "Акаунт")
     Layout.preferredHeight: theme.target
     Layout.maximumWidth: 220
     font.pixelSize: 15
@@ -280,13 +288,22 @@ Item {
         implicitHeight: 54
         radius: 8
         color: modelData.active ? theme.surface2 : (accountMouse.containsMouse ? theme.hover : "transparent")
-        border.color: modelData.active ? theme.accent : "transparent"
+        border.color: activeFocus ? theme.text : (modelData.active ? theme.accent : "transparent")
+        border.width: activeFocus ? 2 : 1
+        // Tab reaches the row, Enter/Space does what the click does (audit 2.7).
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: modelData.callsign + (modelData.active ? ", активний" : "")
+        function activate() { if (!modelData.active) accountSwitch.ask(modelData, false) }
+        Keys.onReturnPressed: activate()
+        Keys.onEnterPressed: activate()
+        Keys.onSpacePressed: activate()
         MouseArea {
          id: accountMouse
          anchors.fill: parent
          hoverEnabled: true
          cursorShape: accountRow.modelData.active ? Qt.ArrowCursor : Qt.PointingHandCursor
-         onClicked: if (!accountRow.modelData.active) accountSwitch.ask(accountRow.modelData, false)
+         onClicked: accountRow.activate()
         }
         RowLayout {
          anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4
@@ -322,6 +339,7 @@ Item {
       Rectangle { Layout.fillWidth: true; Layout.topMargin: 2; height: 1; color: theme.line }
       Button {
        objectName: "accountAdd"
+       Accessible.name: "Додати акаунт"
        Layout.fillWidth: true
        Layout.preferredHeight: theme.target
        flat: true
@@ -336,6 +354,7 @@ Item {
    Button {
     id: serversButton
     objectName: "homeServers"
+    Accessible.name: "Сервери"
     Layout.preferredHeight: theme.target
     Layout.maximumWidth: 300
     font.pixelSize: 15
@@ -381,13 +400,21 @@ Item {
         implicitHeight: showCode ? 92 : 56
         radius: 8
         color: modelData.active ? theme.surface2 : (rowMouse.containsMouse ? theme.hover : "transparent")
-        border.color: modelData.active ? theme.accent : "transparent"
+        border.color: activeFocus ? theme.text : (modelData.active ? theme.accent : "transparent")
+        border.width: activeFocus ? 2 : 1
+        activeFocusOnTab: true
+        Accessible.role: Accessible.Button
+        Accessible.name: modelData.name + (modelData.active ? ", активний" : "")
+        function activate() { if (!modelData.active) serverSwitch.ask(modelData, false) }
+        Keys.onReturnPressed: activate()
+        Keys.onEnterPressed: activate()
+        Keys.onSpacePressed: activate()
         MouseArea {
          id: rowMouse
          anchors.fill: parent
          hoverEnabled: true
          cursorShape: serverRow.modelData.active ? Qt.ArrowCursor : Qt.PointingHandCursor
-         onClicked: if (!serverRow.modelData.active) serverSwitch.ask(serverRow.modelData, false)
+         onClicked: serverRow.activate()
         }
         RowLayout {
          anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4
@@ -466,6 +493,7 @@ Item {
       Rectangle { Layout.fillWidth: true; Layout.topMargin: 2; height: 1; color: theme.line }
       Button {
        objectName: "serverAdd"
+       Accessible.name: "Додати сервер"
        Layout.fillWidth: true
        Layout.preferredHeight: theme.target
        flat: true
@@ -524,7 +552,8 @@ Item {
       background: Rectangle {
        radius: 9
        color: parent.down ? theme.pressed : (parent.hovered ? (modelData.icon === "power" ? theme.badTint : theme.hover) : theme.surface2)
-       border.color: modelData.icon === "power" ? theme.bad : theme.line
+       border.color: parent.visualFocus ? theme.text : (modelData.icon === "power" ? theme.bad : theme.line)
+       border.width: parent.visualFocus ? 3 : 1
       }
       contentItem: Item {
        SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: modelData.icon; color: modelData.icon === "power" ? theme.bad : theme.text }
@@ -613,7 +642,7 @@ Item {
       Layout.preferredHeight: theme.target
       onClicked: root.openDevices()
       contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.accent; border.width: 2 }
+      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: parent.visualFocus ? theme.text : theme.accent; border.width: parent.visualFocus ? 3 : 2 }
       HoverHint { text: "Станція сама знайде пристрій у мережі, запропонує прошити й перевірить його." }
      }
      // The device archive sits right of "add camera": a compact picture with the number inside.
@@ -621,7 +650,8 @@ Item {
       objectName: "homeArchive"
       Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
       onClicked: archiveDialog.open()
-      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: theme.line; border.width: 1 }
+      Accessible.name: "Архів пристроїв"
+      background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: parent.visualFocus ? theme.text : theme.line; border.width: parent.visualFocus ? 2 : 1 }
       contentItem: Item {
        SidebarIcon { anchors.centerIn: parent; width: 22; height: 22; kind: "archive"; color: theme.textDim }
        Rectangle {
@@ -856,8 +886,8 @@ Item {
            background: Rectangle {
             radius: 8
             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
-            border.color: chip.chosen ? theme.accent : (chip.answers ? theme.ok : "transparent")
-            border.width: chip.chosen ? 2 : 1
+            border.color: chip.visualFocus ? theme.text : (chip.chosen ? theme.accent : (chip.answers ? theme.ok : "transparent"))
+            border.width: chip.chosen || chip.visualFocus ? 2 : 1
            }
            contentItem: Item {
             SidebarIcon {
@@ -895,6 +925,7 @@ Item {
           onClicked: cameraSettings.show(cameraCell.modelData, updatePending ? "update" : "")
           Accessible.name: "Налаштування камери"
           ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери"
+          background: Rectangle { radius: 8; color: "transparent"; border.color: theme.text; border.width: gearButton.visualFocus ? 2 : 0 }
           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
          }
          }
@@ -929,12 +960,13 @@ Item {
            radius: theme.radius
            color: !mainButton.enabled || mainButton.waitsUpdate ? theme.surface2 : (mainButton.failedUpdate ? (mainButton.hovered ? Qt.lighter(theme.bad, 1.1) : theme.bad)
             : (mainButton.mode === "update" ? (mainButton.hovered ? Qt.lighter(theme.warn, 1.1) : theme.warn) : (mainButton.hovered ? Qt.lighter(theme.ok, 1.1) : theme.ok)))
-           border.color: mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line
+           border.color: mainButton.visualFocus ? theme.text : (mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line)
+           border.width: mainButton.visualFocus ? 3 : 1
           }
           contentItem: Text {
            text: mainButton.mode === "update" ? "↻" : "▶"
            font: mainButton.font
-           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : (theme.dark ? "#06200f" : "white"))
+           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? (theme.dark ? "#101418" : "white") : (theme.dark ? "#06200f" : "white"))
            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
           }
           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? mainButton.text : (mainButton.mode === "busy" ? "Оновлюю…" : "Політ. " + root.flyHint(cameraCell.cameraId)))) }
@@ -993,6 +1025,7 @@ Item {
  Rectangle {
   id: drawer
   objectName: "mainMenuDrawer"
+  Keys.onEscapePressed: root.menuOpen = false
   z: 11
   visible: root.menuOpen
   anchors.top: parent.top
@@ -1025,11 +1058,12 @@ Item {
      delegate: Button {
       required property var modelData
       objectName: "menu-" + modelData.action
+      Accessible.name: modelData.label + ". " + modelData.detail
       Layout.fillWidth: true
       Layout.preferredHeight: 48
       flat: true
       onClicked: root.activateMenuItem(modelData.action)
-      background: Rectangle { radius: 10; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : "transparent") }
+      background: Rectangle { radius: 10; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : "transparent"); border.color: theme.text; border.width: parent.visualFocus ? 2 : 0 }
       contentItem: RowLayout {
        spacing: 12
        Rectangle {
@@ -1142,8 +1176,8 @@ Item {
       if (groupServer.removeServer(serverRemove.target.id)) serverRemove.close()
       else serverRemove.error = "Не вдалося. Під час польоту сервери не видаляються; спробуйте ще раз."
      }
-     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.darker(theme.bad, 1.1) : theme.bad }
-     contentItem: Text { text: parent.text; font.bold: true; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.darker(theme.bad, 1.1) : theme.bad; border.color: theme.text; border.width: parent.visualFocus ? 3 : 0 }
+     contentItem: Text { text: parent.text; font.bold: true; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
   }
