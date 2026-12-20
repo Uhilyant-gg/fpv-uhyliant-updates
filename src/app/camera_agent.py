@@ -96,6 +96,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     CHANNELS_MAX_AGE,
     STATUS_MS,
     ANSWER_MAX_AGE,
+    NUMBERS_MAX_AGE,
+    SILENT_REASON,
     LOSS_WINDOW,
     LOSS_MIN_SENT,
     AUTO_RETRY_S,
@@ -939,9 +941,9 @@ class CameraAgent(QObject):
         """The camera's health from the agent: {} while the agent does not run or does not answer."""
         return self._report()
 
-    def _report(self):
+    def _report(self, max_age=ANSWER_MAX_AGE):
         st = self._status
-        if not self._session or not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
+        if not self._session or not st or time.monotonic() - self._status_at > max_age:
             return {}
         return {
             "tempC": st.get("tempC"),
@@ -991,19 +993,44 @@ class CameraAgent(QObject):
         """The camera ⚙ numbers row (2.1.26): {tempC, cpu, uptimeText, heatLevel, fps} (None = unknown) and why there
         are none ({reason}); only for the camera the agent runs on, never another camera's."""
         mine = bool(device_id) and device_id == self._device
-        report = self._report() if mine else {}
+        report = self._report(NUMBERS_MAX_AGE) if mine else {}
         video = self._video_for(mine, report, video)
         real = video.get("realFps")
         fps = round(real) if real is not None else video.get("fps")
         uptime = report.get("uptimeS")
+        reason = "" if report else self._health_reason(device_id, mine, report)
         return {
             "tempC": report.get("tempC"),
             "cpu": report.get("cpuBusy"),
             "uptimeText": _uptime_text(uptime) if uptime else "",
             "heatLevel": report.get("heatLevel") or 0,
             "fps": fps or 0,
-            "reason": "" if report else self._health_reason(device_id, mine, report),
+            "reason": reason,
+            # The agent is there but silent: the ⚙ says so in amber and offers «Перезапустити агент».
+            "silent": reason == SILENT_REASON,
+            "canRestart": reason == SILENT_REASON and self._may_restart(device_id),
         }
+
+    def _may_restart(self, device_id) -> bool:
+        """«Перезапустити агент» from the home screen's ⚙: only for the agent this station runs on that camera, with no
+        camera flown, no controls on and no other station reading — nothing then steers the drone."""
+        return (
+            bool(device_id)
+            and device_id == self._device
+            and not self._busy
+            and not self._reader
+            and not self._enabled
+            and not (getattr(self._devices, "activeId", "") or "")
+        )
+
+    @Slot(str)
+    def restartFor(self, device_id):
+        """«Перезапустити агент» (camera ⚙): the status-only agent is put on the camera again. Never in flight."""
+        device_id = str(device_id or "")
+        if not self._may_restart(device_id):
+            return
+        self._next_try = 0.0
+        self._install(self._fc_link_now(), control=False, kill=True)
 
     def _health_reason(self, device_id, mine, report) -> str:
         """Why the ⚙ status line has no numbers, in a few words."""
@@ -1017,7 +1044,7 @@ class CameraAgent(QObject):
         just_started = self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S
         if self._busy or not mine or not self._session or just_started:
             return "запускаю агента камери…"
-        return "агент камери не відповідає"
+        return SILENT_REASON
 
     @Property(str, notify=changed)
     def agentText(self):

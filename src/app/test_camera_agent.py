@@ -856,6 +856,25 @@ def test_the_camera_settings_window_shows_numbers_on_the_home_screen(tmp_path):
     agent._status_at, agent._started_at = 1.0, 0.5  # answered once, then went silent
     agent._devices.activeId = "cam"
     assert agent.healthFor("cam", True, {}) == "На зв’язку · агент камери не відповідає"
+    # The ⚙ tiles: a status that is late (5 s) keeps its numbers instead of «—» (2.1.40); then silent = amber + restart.
+    agent._devices.activeId = ""
+    agent._status = {"tempC": 52.0, "cpuBusy": 18, "uptimeS": 400}
+    agent._status_at = time.monotonic() - 5
+    late = agent.numbersFor("cam", {})
+    assert late["tempC"] == 52.0 and not late["silent"] and late["reason"] == ""
+    agent._status_at = time.monotonic() - 30
+    silent = agent.numbersFor("cam", {})
+    assert silent["tempC"] is None and silent["silent"] and silent["canRestart"]
+    assert not agent.numbersFor("cam2", {})["canRestart"], "only the camera this station's agent runs on"
+    installs = []
+    agent._install = lambda link, control, kill: installs.append((control, kill))
+    agent.restartFor("cam2")
+    assert installs == []
+    agent.restartFor("cam")
+    assert installs == [(False, True)]
+    agent._devices.activeId = "cam"  # in flight: never restarted from here
+    agent.restartFor("cam")
+    assert installs == [(False, True)] and not agent.numbersFor("cam", {})["canRestart"]
 
 
 def test_control_loss_from_the_counts():

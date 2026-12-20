@@ -47,6 +47,10 @@ COPY_MS = 5  # the copy of each control frame goes this much later (a short brea
 CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
 STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
 ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
+NUMBERS_MAX_AGE = (
+    8.0  # s: the camera ⚙ keeps the last numbers this long when a status is late (2.1.40: «—» flickered over WireGuard)
+)
+SILENT_REASON = "агент камери не відповідає"
 LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
