@@ -64,6 +64,8 @@ Popup {
  // A click on a kind that is not «Дозволено» asks once: «Так» allows it again and takes it.
  property string confirmAllow: ""
  property var openKinds: []  // the unfolded rows
+ // The kind whose icon was clicked on the home card: its row is unfolded and framed (owner 2026-12-20).
+ property string focusedKind: ""
  function toggleOpen(kind) {
   var list = openKinds.slice()
   var i = list.indexOf(kind)
@@ -149,6 +151,7 @@ Popup {
   confirmDelete = false
   confirmAllow = ""; confirmBroken = ""
   openKinds = []
+  focusedKind = ""
   open()
   nameField.forceActiveFocus()
   // On the home screen no camera is flown: the agent is started for this one, so the status line has numbers.
@@ -156,6 +159,16 @@ Popup {
   settingsScroll.contentY = 0
   // From the card's amber ⚙ or its grey «Політ» (owner 2026-12-16): straight to «Оновити прошивку».
   if (focusKind === "update") Qt.callLater(showUpdate)
+  // From a connection icon on the card: «Мережі камери», that kind unfolded and framed. Nothing is chosen by the click.
+  else if (typeof focusKind === "string" && focusKind.indexOf("link:") === 0 && ours) {
+   focusedKind = focusKind.substring(5)
+   openKinds = [focusedKind]
+   Qt.callLater(showLinks)
+  }
+ }
+ function showLinks() {
+  var y = linksSection.mapToItem(settingsColumn, 0, 0).y - 8
+  settingsScroll.contentY = Math.max(0, Math.min(y, settingsScroll.contentHeight - settingsScroll.height))
  }
  function showUpdate() {
   var y = firmwareRow.mapToItem(settingsColumn, 0, 0).y - 8
@@ -370,6 +383,7 @@ Popup {
 
   // Uhiles: the type the pilot chose + what the station knows, read-only (owner «Б», 2026-12-08).
   FoldSection {
+   id: linksSection
    objectName: "cameraOursLinks"
    visible: root.ours
    title: "Мережі камери"
@@ -386,7 +400,7 @@ Popup {
              && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
     Layout.fillWidth: true
     spacing: 8
-    Text { text: "⚠ Брандмауер не пропускає відео по UDP"; color: root.red; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Text { text: "⚠ Windows блокує відео"; color: root.red; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     WindowButton {
      text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
      enabled: videoFirewall && videoFirewall.state !== "busy"
@@ -428,8 +442,9 @@ Popup {
      implicitHeight: 44
      radius: 8
      color: chosen ? theme.winAccentBg : (rowHover.hovered && choosable ? Qt.lighter(theme.winTile, 1.08) : theme.winTile)
-     border.width: 1
-     border.color: chosen ? theme.winAccentBorder : theme.winBorder
+     readonly property bool focusedRow: root.focusedKind === modelData.key
+     border.width: focusedRow ? 2 : 1
+     border.color: chosen || focusedRow ? theme.winAccentBorder : theme.winBorder
      HoverHandler { id: rowHover; cursorShape: kindButton.choosable ? Qt.PointingHandCursor : Qt.ArrowCursor }
      TapHandler { onTapped: kindButton.clicked() }
      onClicked: if (choosable) root.pick(modelData.key)

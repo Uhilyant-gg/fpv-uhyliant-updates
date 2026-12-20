@@ -3,24 +3,16 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Home before flight: my cameras. Each card shows whether the camera is ready, its connections
-// (the ones that answer are highlighted, the pilot picks one) and one action, "Політ", which opens
+// (the ones that answer are highlighted; the network is chosen in the camera's ⚙) and one action, "Політ", which opens
 // the flight screen (the silent preflight check shows on the flight bar). Cameras that do not answer fold into "Не в мережі".
 Item {
  id: root
  signal openDevices()
  signal openUpdate()
- signal openDiagnostics()
- signal openTimeline()
- signal openOsdSettings()
  signal openBackup()
  signal openCameraPassword()
- signal openController()
- signal openPresets()
- signal openRecording()
  signal openFlights()
  signal openStationSettings()
- signal openVehicleSettings()
- signal openService()
  signal openWhatsNew()
  signal openInstructions()
  signal openHotkeys()
@@ -104,14 +96,28 @@ Item {
   var rank = function(t) { var i = order.indexOf(t.key); return i < 0 ? order.length + types.indexOf(t) : i }
   return types.slice().sort(function(a, b) { return rank(a) - rank(b) })
  }
+ // One short word under the name, so the card says why «▶» is grey without a hover (owner audit 2.3/2.5).
+ function flyReason(deviceId) {
+  if (updater.updateRequired) return "Оновіть станцію"
+  var presence = cameraPresence(deviceId)
+  if (presence === "offline") return "Не в мережі"
+  if (presence === "checking") return "Перевіряю…"
+  if (updatingNow(deviceId)) return "Оновлюю камеру"
+  if (firmwareUpdate(deviceId)) return "Оновіть камеру ⚙"
+  if (prepareBlock(deviceId).state) return ""
+  if (!canEnterFpv(deviceId)) return "Немає відео"
+  if (!(connectionsRuntime.selected[deviceId] || "")) return "Виберіть мережу ⚙"
+  if (!connectionReady(deviceId)) return "Мережа недоступна"
+  return "Готова"
+ }
  function flyHint(deviceId) {
-  if (updater.updateRequired) return "Ця версія станції застаріла й небезпечна: спершу оновіть її до " + updater.requiredVersion + "."
+  if (updater.updateRequired) return "Ця версія станції надто стара: спершу оновіть її до " + updater.requiredVersion + "."
   if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи пристрій увімкнений…"
   if (cameraPresence(deviceId) === "offline") return "Пристрій не в мережі."
   if (prepareBlock(deviceId).text) return prepareBlock(deviceId).text
-  if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відеопотік."
-  if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть тип підключення."
-  if (!connectionReady(deviceId)) return "Вибране підключення зараз недоступне."
+  if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відео."
+  if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть мережу в ⚙ камери."
+  if (!connectionReady(deviceId)) return "Вибрана мережа зараз недоступна."
   return "Відкрити відео й перейти до польоту."
  }
  // «▶ Політ» starts the flight at once (owner 2026-12-16: «прибери вікно» — no «Перед польотом» window); what is
@@ -157,7 +163,6 @@ Item {
   else if (action === "station") openStationSettings()
   else if (action === "instructions") openInstructions()
   else if (action === "hotkeys") openHotkeys()
-  else if (action === "service") openService()
  }
 
 
@@ -190,7 +195,7 @@ Item {
     Text { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
     // «Станція (розробка)»: the window has no system title bar, so the header says which code runs.
     readonly property string devStation: typeof appDevStation !== "undefined" ? appDevStation : ""
-    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? "#ff8c00" : theme.textDim; font.pixelSize: 12 }
+    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? theme.warn : theme.textDim; font.pixelSize: 12 }
    }
    // A new version downloads by itself, never in flight (owner 2026-12-10): the progress, then one button
    // «Перезапустити й оновити» + «Що нового». The bar under the words (owner, 2026-12-04).
@@ -232,7 +237,7 @@ Item {
     objectName: "homeUpdateFailed"
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
-    Text { text: "Оновлення не вдалося, спробую ще сам"; color: theme.bad; font.pixelSize: 14; font.bold: true }
+    Text { text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -771,7 +776,7 @@ Item {
             verticalAlignment: Text.AlignVCenter
             visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp)
             // Kept while the version is not read yet: the line's place is always there.
-            text: [code !== cameraCell.modelData.displayName ? code : "", firmware, addedBy].filter(function(x) { return x !== "" }).join(" · ")
+            text: [root.flyReason(cameraCell.cameraId), code !== cameraCell.modelData.displayName ? code : "", firmware, addedBy].filter(function(x) { return x !== "" }).join(" · ")
             color: theme.textDim
             font.pixelSize: 13
             elide: Text.ElideRight
@@ -792,20 +797,18 @@ Item {
             readonly property bool known: typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             visible: statusSlot.udp
-            spacing: 6
-            Text {
-             text: "⚠ Брандмауер не пропускає відео по UDP"
-             color: theme.bad; font.pixelSize: 12; font.bold: true
-             elide: Text.ElideRight; Layout.fillWidth: true
-             HoverHint { text: parent.parent.known ? videoFirewall.text : "" }
-            }
+            spacing: 0
+            // The slot is only ~137 px wide on a 362 px card: one compact button says it all, the whole text is in the hint.
             Button {
              objectName: "cameraUdpAllow"
-             text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
+             text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "⚠ Дозволити відео"
              enabled: videoFirewall && videoFirewall.state !== "busy"
-             font.pixelSize: 11; implicitHeight: 22; topPadding: 0; bottomPadding: 0
+             font.pixelSize: 11; font.bold: true; implicitHeight: 22; topPadding: 0; bottomPadding: 0; leftPadding: 6; rightPadding: 6
+             Layout.maximumWidth: statusSlot.width
              onClicked: videoFirewall.allow()
-             HoverHint { text: "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
+             Accessible.description: "Windows блокує відео"
+             contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? theme.bad : theme.textDim; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+             HoverHint { text: "Windows блокує відео від камери (UDP). " + (parent.parent.known && videoFirewall.text ? videoFirewall.text + " " : "") + "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
             }
            }
            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
@@ -843,10 +846,11 @@ Item {
            Layout.minimumWidth: 28; Layout.maximumWidth: 28
            enabled: status.state !== "unsupported"
            readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
-           Accessible.name: label
+           Accessible.name: label + (status.label ? ": " + status.label : "") + (chosen ? ", вибрано" : "")
            // The icons only SHOW the state (2.1.36 bench: a mis-click switched the camera to a network that did not work):
-           // the network is chosen only in the camera's ⚙, where a network that does not work asks first.
-           onClicked: cameraSettings.show(cameraCell.modelData, "")
+           // the network is chosen only in the camera's ⚙, where a network that does not work asks first;
+           // the click opens that ⚙ at «Мережі камери» with this kind unfolded and framed (owner 2026-12-20).
+           onClicked: cameraSettings.show(cameraCell.modelData, "link:" + modelData.key)
            ToolTip.visible: hovered; ToolTip.delay: 400
            ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : "") + " · вибір мережі — у ⚙ камери" + (modelData.hint ? "\n" + modelData.hint : "")
            background: Rectangle {
@@ -917,6 +921,7 @@ Item {
           implicitHeight: 32; padding: 0
           enabled: cameraCell.flyingBy === "" && live
           Accessible.name: mode === "fly" ? "Політ" : text
+          Accessible.description: mode === "fly" ? root.flyHint(cameraCell.cameraId) : ""
           // Update: one question, then the station flashes the camera by itself. Flight: the unchecked items, if any,
           // are shown first (owner 2026-12-15); the flight screen opens at once, the silent check's problems show on the bar.
           onClicked: waitsUpdate ? cameraSettings.show(cameraCell.modelData, "update") : (mode === "update" ? cameraAdd.act() : root.requestFlight(cameraCell.cameraId))
@@ -929,7 +934,7 @@ Item {
           contentItem: Text {
            text: mainButton.mode === "update" ? "↻" : "▶"
            font: mainButton.font
-           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : "white")
+           color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? "#101418" : (theme.dark ? "#06200f" : "white"))
            horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
           }
           HoverHint { text: cameraCell.flyingBy ? "На цьому пристрої зараз летить " + cameraCell.flyingBy + "." : (mainButton.waitsUpdate ? "Спершу оновіть камеру в ⚙" : (mainButton.mode === "update" ? mainButton.text : (mainButton.mode === "busy" ? "Оновлюю…" : "Політ. " + root.flyHint(cameraCell.cameraId)))) }
@@ -1043,7 +1048,7 @@ Item {
         objectName: "menuBadge-" + modelData.action
         visible: modelData.badge === true
         implicitWidth: badgeWord.implicitWidth + 12; implicitHeight: 18; radius: 9; color: theme.ok
-        Text { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: "#101418"; font.pixelSize: 11; font.bold: true }
+        Text { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: theme.dark ? "#06200f" : "white"; font.pixelSize: 11; font.bold: true }
        }
        Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }
@@ -1119,7 +1124,7 @@ Item {
    }
    Text {
     text: serverRemove.mode === "owner"
-          ? "Група зникне для всіх її пілотів, їхні станції відключаться від хаба WireGuard цього ПК. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
+          ? "Група зникне для всіх її пілотів, їхні станції відключаться від групової мережі цього ПК. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
           : (serverRemove.mode === "member"
              ? "Станція вийде з мережі групи й прибере цей сервер зі списку. Повернутися можна лише з новим кодом запрошення. Ви лишаєтесь на поточному сервері."
              : "Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері.")
