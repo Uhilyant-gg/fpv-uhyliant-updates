@@ -11,7 +11,7 @@ Only what the pilot flies over is fetched, at a polite pace, the way a map viewe
 
 The map's look (owner 2026-12-10, the ⚙ of the «Мапа» tile): the base («Супутник» = Esri World Imagery or
 «Схема» = Esri World Street Map), layers ticked one by one over it (Esri's own reference layers, transparent:
-«Дороги», «Назви населених пунктів і кордони») and «Затемнення мапи» for night flights. Every layer goes through
+«Дороги», «Назви і кордони») and «Яскравість мапи» (the dimming, for night flights), the drone's trail (its length). Every layer goes through
 the same server and folder; the look is kept in the map's own small file (flight-map.ini) and every open map
 window follows it at once.
 """
@@ -54,7 +54,7 @@ SOURCES = {
     "places": (
         "Reference/World_Boundaries_and_Places",
         "png",
-        "Назви населених пунктів і кордони",
+        "Назви і кордони",
         "Назви міст і сіл, кордони країн та областей поверх мапи (Esri World Boundaries and Places: назви й"
         " кордони в Esri — один шар).",
         False,
@@ -67,7 +67,10 @@ CREDIT = {
     "streets": "© Esri, HERE, Garmin, USGS, © OpenStreetMap contributors",
 }
 LAYERS_CREDIT = "HERE, Garmin, © OpenStreetMap contributors"
-DIM_MAX = 70  # «Затемнення мапи», %: the map stays readable
+DIM_MAX = 70  # the most the map is dimmed, %: it stays readable
+BRIGHTNESS_MIN = 100 - DIM_MAX  # «Яскравість мапи», %: 100 = as Esri draws it (owner 2026-12-21; it was «Затемнення»)
+TRAIL_MINUTES = (2, 10, 0)  # «Слід дрона»: the last 2 min, the last 10 min, the whole flight (0)
+TRAIL_DEFAULT_MINUTES = 10
 # Where Esri has no picture this detailed (often past level 18 in Ukraine, everywhere at sea) it answers a grey
 # «Map data not yet available» tile (the same bytes for the imagery and the street map). Never shown, never kept
 # (owner 2026-12-10): a coarser tile enlarged instead, and the map is not zoomed deeper than the pictures go.
@@ -425,6 +428,7 @@ class MapTilesRuntime(QObject):
         # The look: kept in the map's own ini file (group flightMapLook); none = only for this run (checks).
         self._settings = QSettings(look_path, QSettings.IniFormat) if look_path else None
         self._base, self._layers, self._dim = IMAGERY, [], 0
+        self._trail, self._trail_minutes = True, TRAIL_DEFAULT_MINUTES
         self._load_look()
         self._telemetry = telemetry
         self._fetcher = fetcher
@@ -525,6 +529,20 @@ class MapTilesRuntime(QObject):
     def dim(self):
         return self._dim
 
+    @Property(int, notify=lookChanged)
+    def brightness(self):
+        """«Яскравість мапи», %: the other side of the dimming (45 % dimmed = 55 % bright)."""
+        return 100 - self._dim
+
+    @Property(bool, notify=lookChanged)
+    def showTrail(self):
+        return self._trail
+
+    @Property(int, notify=lookChanged)
+    def trailMinutes(self):
+        """How much of the trail is drawn: the last N minutes, 0 = the whole flight."""
+        return self._trail_minutes
+
     @Property(str, notify=lookChanged)
     def credit(self):
         text = CREDIT[self._base]
@@ -546,6 +564,30 @@ class MapTilesRuntime(QObject):
         self._look_changed()
 
     @Slot(int)
+    def setBrightness(self, percent):
+        try:
+            value = int(percent)
+        except (TypeError, ValueError):
+            return
+        self.setDim(100 - value)
+
+    @Slot(bool)
+    def setShowTrail(self, on):
+        if bool(on) != self._trail:
+            self._trail = bool(on)
+            self._look_changed()
+
+    @Slot(int)
+    def setTrailMinutes(self, minutes):
+        try:
+            value = int(minutes)
+        except (TypeError, ValueError):
+            return
+        if value in TRAIL_MINUTES and value != self._trail_minutes:
+            self._trail_minutes = value
+            self._look_changed()
+
+    @Slot(int)
     def setDim(self, percent):
         try:
             value = max(0, min(DIM_MAX, int(percent)))
@@ -563,7 +605,22 @@ class MapTilesRuntime(QObject):
         base = str(s.value("base", IMAGERY) or IMAGERY)
         layers = s.value("layers", "") or ""
         dim = s.value("dim", 0)
+        bright = s.value("brightness", None)
+        trail = s.value("showTrail", True)
+        minutes = s.value("trailMinutes", TRAIL_DEFAULT_MINUTES)
         s.endGroup()
+        if (
+            bright is not None
+        ):  # the new key wins; an older station kept only «dim» (the same look, the other way round)
+            try:
+                dim = 100 - int(bright)
+            except (TypeError, ValueError):
+                pass
+        self._trail = str(trail).lower() not in ("false", "0")
+        try:
+            self._trail_minutes = int(minutes) if int(minutes) in TRAIL_MINUTES else TRAIL_DEFAULT_MINUTES
+        except (TypeError, ValueError):
+            self._trail_minutes = TRAIL_DEFAULT_MINUTES
         self._base = base if base in BASES else IMAGERY
         names = layers if isinstance(layers, list) else str(layers).split(",")
         self._layers = [k for k in LAYERS if k in names]
@@ -578,7 +635,10 @@ class MapTilesRuntime(QObject):
             s.beginGroup("flightMapLook")
             s.setValue("base", self._base)
             s.setValue("layers", ",".join(self._layers))
-            s.setValue("dim", self._dim)
+            s.setValue("dim", self._dim)  # kept too: an older station reads it
+            s.setValue("brightness", 100 - self._dim)
+            s.setValue("showTrail", self._trail)
+            s.setValue("trailMinutes", self._trail_minutes)
             s.endGroup()  # written to disk by QSettings itself (no sync() on every step of the dim slider)
         self.lookChanged.emit()
         if self._area is not None:  # a layer just ticked is kept around the drone too (looked up off the screen thread)

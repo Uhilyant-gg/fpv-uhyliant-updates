@@ -7,7 +7,7 @@ import QtPositioning
 // Satellite map (Esri World Imagery) for a flight window. Mouse wheel zooms, dragging pans.
 // Tiles are kept on this PC, so places already seen open without the internet.
 // Its look is the ⚙ of the «Мапа» tile (mapTiles): «Супутник» or «Схема», layers ticked over it (roads, names
-// and borders) and «Затемнення мапи»; the dimming darkens only the map's picture, never the drone, trail or marks.
+// and borders) and «Яскравість мапи»; the dimming darkens only the map's picture, never the drone, trail or marks.
 // The drone is drawn from its flight controller's GPS: an arrow along its heading, the trail it
 // flew (kept by the station: flightTrack) and its home point (can be hidden). Without a fresh position
 // the arrow stays where the drone was last seen, grey, with the seconds since. "Follow" keeps it in the middle (dragging the map turns
@@ -58,8 +58,25 @@ Item {
  // thousands of points on every telemetry sample froze the station), then a short piece to the drone now.
  property int drawnCount: 0
  property int drawnRevision: -1
+ // Trail shown / its length (the ⚙ of the «Мапа» tile: «Слід дрона», «2 хв | 10 хв | Весь політ»).
+ readonly property bool showTrail: lookKnown ? mapTiles.showTrail : true
+ readonly property int trailMinutes: lookKnown ? mapTiles.trailMinutes : 0
+ onShowTrailChanged: { drawnRevision = -1; syncTrail() }
+ onTrailMinutesChanged: { drawnRevision = -1; syncTrail() }
  function syncTrail() {
   if (!trackKnown) return
+  if (!showTrail) {  // nothing drawn, nothing rebuilt
+   if (drawnCount > 0) { trailLine.path = []; drawnCount = 0 }
+   return
+  }
+  if (trailMinutes > 0) {  // the last minutes only: the line is taken again (thinned by the station) every few seconds
+   var recent = flightTrack.recentPoints(trailMinutes), part = []
+   for (var k = 0; k < recent.length; k++) part.push(QtPositioning.coordinate(recent[k].lat, recent[k].lon))
+   trailLine.path = part
+   drawnCount = part.length
+   drawnRevision = -2
+   return
+  }
   var n = flightTrack.count
   if (flightTrack.revision !== drawnRevision || n < drawnCount) {
    var all = flightTrack.pointsFrom(0), path = []
@@ -74,11 +91,20 @@ Item {
   for (var j = 0; j < add.length; j++) trailLine.addCoordinate(QtPositioning.coordinate(add[j].lat, add[j].lon))
   drawnCount += add.length
  }
- Connections { target: root.trackKnown ? flightTrack : null; function onTrailChanged() { root.syncTrail() } }
+ Connections {
+  target: root.trackKnown ? flightTrack : null
+  function onTrailChanged() {
+   // Full trail: only the new points are added. Last minutes: the line is taken again, at most twice a second.
+   if (root.trailMinutes === 0 || flightTrack.count === 0) root.syncTrail()
+   else if (!trailThrottle.running) trailThrottle.start()
+  }
+ }
+ Timer { id: trailThrottle; interval: 500; onTriggered: root.syncTrail() }
+ Timer { interval: 2000; repeat: true; running: root.trackKnown && root.showTrail && root.trailMinutes > 0; onTriggered: root.syncTrail() }
  Component.onCompleted: syncTrail()
  // Also to the last known place (the drawn line may skip the last few metres of a long flight).
  readonly property var tailPath: {
-  if (!(fcHasDrone || lastKnown) || drawnCount === 0) return []
+  if (!showTrail || !(fcHasDrone || lastKnown) || drawnCount === 0) return []
   var last = trailLine.coordinateAt(drawnCount - 1)
   return [last, drone]
  }
@@ -235,7 +261,7 @@ Item {
    }
   }
   Rectangle {
-   // «Затемнення мапи» (for night flights): over the map's picture, under the drone, its trail, home and marks.
+   // «Яскравість мапи» (the dimming, for night flights): over the map's picture, under the drone, its trail, home and marks.
    objectName: "flightMapDim"
    anchors.fill: parent
    color: "black"
@@ -288,6 +314,7 @@ Item {
    id: trailLine
    objectName: "flightMapTrail"
    parent: view.map
+   visible: root.showTrail
    line.width: 3
    line.color: "#ccffb84d"
   }

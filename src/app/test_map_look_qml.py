@@ -105,7 +105,8 @@ assert popup.property('opened'), 'the gear opens the map look'
 content = popup.property('contentItem')
 assert find(content, 'mapBase_imagery').property('highlighted') and not find(content, 'mapBase_streets').property('highlighted')
 roads = find(content, 'mapLayer_roads')
-assert roads.property('text') == 'Дороги' and not roads.property('checked')
+assert not roads.property('checked')
+assert [c['name'] for c in tiles.layerChoices] == ['Дороги', 'Назви і кордони']
 assert find(content, 'mapLayer_places') is not None
 QMetaObject.invokeMethod(find(content, 'mapBase_streets'), 'clicked')
 roads.setProperty('checked', True)
@@ -113,13 +114,29 @@ QMetaObject.invokeMethod(roads, 'toggled')
 pump()
 assert tiles.baseMap == 'streets' and tiles.layers == ['roads']
 assert find(content, 'mapBase_streets').property('highlighted')
-dim = find(content, 'mapDim')
-dim.setProperty('value', 40)
-QMetaObject.invokeMethod(dim, 'moved')
+bright = find(content, 'mapBrightness')
+assert bright.property('value') == 100
+bright.setProperty('value', 60)
+QMetaObject.invokeMethod(bright, 'moved')
 pump()
-assert tiles.dim == 40
+assert tiles.brightness == 60 and tiles.dim == 40
+trail = find(content, 'mapTrail')
+assert trail.property('checked') and find(content, 'mapTrailLen_10').property('highlighted')
+QMetaObject.invokeMethod(find(content, 'mapTrailLen_2'), 'clicked')
+trail.setProperty('checked', False)
+QMetaObject.invokeMethod(trail, 'toggled')
+pump()
+assert tiles.trailMinutes == 2 and not tiles.showTrail
+assert find(content, 'mapTrailLen_2').property('highlighted')
+reset = find(content, 'mapBrightnessReset')
+QMetaObject.invokeMethod(reset, 'clicked')
+pump()
+assert tiles.brightness == 100
+bright.setProperty('value', 60)
+QMetaObject.invokeMethod(bright, 'moved')
 again = MapTilesRuntime(Path(tempfile.mkdtemp()), Telemetry(), serve=False, run_async=False, look_path=ini)
-assert (again.baseMap, again.layers, again.dim) == ('streets', ['roads'], 40), 'the station remembers the look'
+assert (again.baseMap, again.layers, again.brightness) == ('streets', ['roads'], 60), 'the station remembers the look'
+assert (again.showTrail, again.trailMinutes) == (False, 2)
 print('ok')
 """
 

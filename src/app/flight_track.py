@@ -67,6 +67,16 @@ def sparse(points, min_m):
     return out
 
 
+def recent(points, stamps, now, seconds):
+    """The points added within the last ``seconds`` (0 = all of them)."""
+    if seconds <= 0:
+        return list(points)
+    first = len(points)
+    while first > 0 and now - stamps[first - 1] <= seconds:
+        first -= 1
+    return list(points[first:])
+
+
 class FlightTrackRuntime(QObject):
     changed = Signal()  # the position, heading, home: twice a second
     # The trail itself: only when a point is added, the trail thinned or cleared. The map adds just the
@@ -79,6 +89,7 @@ class FlightTrackRuntime(QObject):
         self._router = router
         self._clock = clock
         self._points = []  # every point of this flight
+        self._stamps = []  # when each point was added (the clock's seconds), for «Слід дрона: 2 хв / 10 хв»
         self._drawn = []  # what the map draws: points at least self._draw_m apart (the last one always in)
         self._draw_m = STEP_M
         self._revision = 0  # grows when the old points change (thinned, cleared), not when one is added
@@ -112,7 +123,7 @@ class FlightTrackRuntime(QObject):
 
     @Slot()
     def clear(self):
-        self._points, self._last, self._seen_at, self._home = [], None, None, None
+        self._points, self._stamps, self._last, self._seen_at, self._home = [], [], None, None, None
         self._home_from_fallback = False
         self._drawn, self._draw_m = [], STEP_M
         self._heading_check.reset()
@@ -150,6 +161,7 @@ class FlightTrackRuntime(QObject):
                     pass
             if not self._points or _distance_m(self._points[-1], pos) > STEP_M:
                 self._points.append(pos)
+                self._stamps.append(self._clock())
                 self._draw(pos)
                 self.trailChanged.emit()
         self.changed.emit()
@@ -172,6 +184,16 @@ class FlightTrackRuntime(QObject):
     def pointsFrom(self, start):
         """The drawn line's points from this index on (the map asks only for the ones it has not drawn)."""
         return [{'lat': p[0], 'lon': p[1]} for p in self._drawn[max(0, int(start)) :]]
+
+    @Slot(int, result='QVariantList')
+    def recentPoints(self, minutes):
+        """The last ``minutes`` of the way (0 = all of it), thinned to what the map can draw."""
+        pts = recent(self._points, self._stamps, self._clock(), int(minutes) * 60)
+        step = STEP_M
+        while len(pts) > DRAW_MAX:
+            step *= 2
+            pts = sparse(pts, step)
+        return [{'lat': p[0], 'lon': p[1]} for p in pts]
 
     @Property(int, notify=trailChanged)
     def count(self):
