@@ -195,6 +195,9 @@ def single_shot(delay, callback):
         assert visible('cameraRebootRow'), 'it asks first'
         window.findChild(QObject, 'cameraArchive').clicked.emit()
         app.processEvents()
+        assert dialog.property('visible'), 'asks first'
+        window.findChild(QObject, 'cameraArchiveYes').clicked.emit()
+        app.processEvents()
         assert not dialog.property('visible')
         devices = runtime._devices
         assert devices.homeItems == [] and [d['id'] for d in devices.archivedItems] == ['c1']

@@ -77,6 +77,7 @@ Agent = make('Agent', {'report': 'QVariantMap'},
               'watchFor': ((str,), None, lambda self, d: watched.append(d))})
 FcLink = make('FcLink', {'text': str},
               {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
+               'plainFor': ((str,), 'QVariantMap', lambda self, d: {'plain': 'Betaflight · працює', 'tech': 'ttyS3 · 115200 · через агента камери'}),
                'hasFcFor': ((str,), bool, lambda self, d: True)})
 Guard = make('Guard', {'busy': bool, 'reportFor': str, 'message': str})
 renamed = []
@@ -194,7 +195,7 @@ raw = [t for t in shown if re.search(r'\d+\.\d+\.\d+\.\d+|[0-9a-f]{1,4}:[0-9a-f]
 # The addresses live only in the hover hints (owner 2026-12-12), never in the lines themselves.
 assert len(raw) == 4 and all(('192.168.1.10' in t or '100.71.4.9:5600' in t or '10.47.1.0' in t or '192.168.1.5:5600' in t) for t in raw), raw
 assert not any(re.search(r'\d+\.\d+\.\d+\.\d+', t) for t in [item('cameraLink-' + k).property('text') for k in ('local', 'cloud', 'starlink', 'static')])
-assert item('cameraFcLine').property('text') == 'Польотник: Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери'
+assert item('cameraFcLine').property('text') == 'Польотник: Betaflight · працює', 'plain words; ports are in the diagnostics (owner 2026-12-20)'
 assert item('cameraLinkChoice-local').property('highlighted'), 'the pilot\'s choice is marked'
 assert item('cameraLinkChoice-cloud').property('choosable'), 'configured WireGuard can be chosen'
 assert not item('cameraLinkChoice-starlink').property('choosable'), 'IPv6 greyed: the camera has none'
@@ -218,6 +219,16 @@ for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit
     assert not dialog.findChildren(QObject, gone), gone
 assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
 assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
+assert item('cameraArchive').property('text') == 'Прибрати пристрій' and item('cameraArchive').property('danger')
+assert not item('cameraNameField').property('activeFocus'), 'no focus in the name field on open (owner 2026-12-20)'
+assert item('cameraSettingsHeader').property('subtitle') == '', 'the name is not repeated in the title'
+assert item('cameraFcTech').property('text') == 'ttyS3 · 115200 · через агента камери' if dialog.findChildren(QObject, 'cameraFcTech') else True
+item('cameraArchive').clicked.emit()
+for _ in range(5): app.processEvents()
+assert visible('cameraArchiveRow') and dialog.property('visible'), 'asks first'
+item('cameraArchiveNo').clicked.emit()
+for _ in range(5): app.processEvents()
+assert not visible('cameraArchiveRow') and dialog.property('visible')
 assert not any('Станція сама перевіряє' in t or t == 'Обслуговування' for t in shown), shown
 # «Мережі камери» (owner 2026-12-16): rows in «Авто»'s order, ↑↓, each unfolds, «Дозволено».
 def row_order():
@@ -301,8 +312,8 @@ chosen.clear()
 for gone in ('videoSharpen', 'videoSharpenHint', 'videoSharpenNote', 'cameraNightRow', 'nightDay', 'nightNight', 'nightMessage'):
     assert not dialog.findChildren(QObject, gone) and not [o for o in walk(dialog.property('contentItem'), []) if o.objectName() == gone], gone
 assert not any('Чіткість' in t or 'Шторка' in t for t in texts), texts
-# «В архів» is in «Обслуговування», beside the restart (owner 2026-12-10).
-assert item('cameraArchive').property('parent') == item('cameraReboot').property('parent')
+# «Прибрати пристрій» is apart from the restart (owner 2026-12-20).
+assert item('cameraArchive').property('parent') != item('cameraReboot').property('parent')
 # The title and ✕ stand still while the rest scrolls (owner 2.1.14).
 win.resize(600, 300)
 for _ in range(10): app.processEvents()
