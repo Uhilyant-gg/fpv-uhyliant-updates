@@ -189,6 +189,12 @@ def build(rt):
     def forget_camera_key(host):
         return camera_setup.forget_host(ACCOUNT_DATA / 'camera_known_hosts', host)
 
+    def armed_or_unknown_in_flight():
+        # While a camera is flown and the flight controller says nothing, «maybe armed» counts as armed (audit 3.10):
+        # the camera is never touched then (preparation, flashing).
+        armed = (telemetry.telemetry or {}).get('armed')
+        return True if armed is None and rt.account.inFlight else armed
+
     # «Прошити цією станцією» over the network: the whole firmware, old settings wiped (owner, 2026-12-05).
     camera_reflash = CameraReflash(
         d,
@@ -197,7 +203,7 @@ def build(rt):
         acquisition,
         flash_marks,
         forget_host=forget_camera_key,
-        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        armed=armed_or_unknown_in_flight,
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
@@ -216,7 +222,7 @@ def build(rt):
         d,
         camera_passwords,
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
-        armed=lambda: (telemetry.telemetry or {}).get('armed'),
+        armed=armed_or_unknown_in_flight,
         group_active=camera_in_group,
         station_keys=group.station_keys,
         host_for=connections.control_host,
@@ -644,4 +650,8 @@ def build(rt):
     secondary.host_resolver = connections.host_for
     v.push_resolver = connections.push_url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
+    # An update restarts the station: never on an armed drone, during a broadcast, or while a camera is flown.
+    s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
+    s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
+    s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
     publish(rt, locals())

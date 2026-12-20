@@ -602,3 +602,22 @@ def test_the_settings_know_that_mkv_with_sound_is_recorded_as_mp4(make):
     import dvr_runtime
 
     assert make().mkvWithSoundIsMp4 is dvr_runtime.MATROSKA_WITH_SOUND_BROKEN
+
+
+def test_update_is_blocked_by_armed_broadcast_and_flight(tmp_path):
+    """Audit 2.1: «Перезапустити й оновити» is refused on an armed drone, during a broadcast and in flight."""
+    from backend import Station
+
+    station = Station(QSettings(str(tmp_path / "station.ini"), QSettings.IniFormat))
+    state = {"armed": False, "broadcast": False, "flight": False}
+    station.addUpdateBlocker("автопілот озброєний", lambda: state["armed"])
+    station.addUpdateBlocker("активна трансляція", lambda: state["broadcast"])
+    station.addUpdateBlocker("триває політ", lambda: state["flight"])
+    assert station.canInstallUpdate()[0]
+    for key, text in (("armed", "озброєний"), ("broadcast", "трансляція"), ("flight", "політ")):
+        state[key] = True
+        allowed, reason = station.canInstallUpdate()
+        assert not allowed and text in reason
+        state[key] = False
+    station.addUpdateBlocker("помилка", lambda: 1 / 0)
+    assert not station.canInstallUpdate()[0], "in doubt the update waits"

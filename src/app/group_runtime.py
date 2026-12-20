@@ -567,7 +567,13 @@ class GroupRuntime(QObject):
     def attach(self, devices, connections, data_folder=None):
         self._devices = devices
         self._connections = connections
-        self._sync = GroupSync(devices, connections.links_for, connections.apply_links)
+        self._sync = GroupSync(
+            devices,
+            connections.links_for,
+            connections.apply_links,
+            # The camera in flight is never changed or archived by another pilot's record until the landing.
+            hold=lambda did: bool(self._account.inFlight and did == devices.activeId),
+        )
         folder = data_folder or app_paths.ACCOUNT_DATA
         personal = data_folder or app_paths.PERSONAL_DATA
         state = folder / 'settings-sync.json'
@@ -832,7 +838,7 @@ class GroupRuntime(QObject):
             self._account.update_server(**fresh)
         if restart:
             self._restart_pending = True
-        if self._restart_pending and not self._flying:
+        if self._restart_pending and not self._flying and not self._account.inFlight:
             # Settings from another station of this pilot or group take effect after a restart.
             self._restart_pending = False
             self.restartRequested.emit()

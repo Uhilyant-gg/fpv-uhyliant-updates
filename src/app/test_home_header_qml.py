@@ -60,6 +60,7 @@ CHECK = r"""    def check():
         for name in ('homeEmptyCard', 'homeNoServer', 'homeJoinRequest', 'homeRestartPending', 'homePasswordsUnsaved'):
             assert not one(window, name).property('visible'), name
         (root / 'home-connection-tested').write_text('ok')
+        window.setProperty('closingDown', True)  # a programmatic quit never asks «Вийти?»
         app.quit()
 """
 

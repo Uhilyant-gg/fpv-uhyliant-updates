@@ -349,6 +349,7 @@ def single_shot(delay, callback):
             sheet.close()
             app.processEvents()
         (root / 'home-connection-tested').write_text('ok')
+        window.setProperty('closingDown', True)  # a programmatic quit never asks «Вийти?»
         app.quit()
     return original_single_shot(delay, verify)
 QTimer.singleShot = single_shot

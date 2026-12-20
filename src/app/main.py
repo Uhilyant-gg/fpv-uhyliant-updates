@@ -227,6 +227,9 @@ def watch_restart(rt, app):
     restart_args = []
 
     def restart_for_account():
+        # Never in flight: a restart drops the video and the control; the request is dropped and asked again later.
+        if rt.account.inFlight:
+            return
         # Each account has its own data, opened at start: start again with the chosen one. The new
         # process starts only after this one has shut down and saved everything (see the end of main).
         args = list(sys.argv[1:]) if getattr(sys, 'frozen', False) else list(sys.argv)
