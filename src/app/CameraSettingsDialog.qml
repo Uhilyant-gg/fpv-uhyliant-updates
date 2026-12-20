@@ -21,6 +21,7 @@ Popup {
  property string error: ""
  property bool confirmReboot: false
  property bool confirmDelete: false
+ property bool confirmArchive: false
  // Online = the home screen's rule: it answers, or the station has only just started and not heard it yet.
  readonly property bool online: ((connectionsRuntime.presence || {})[deviceId] || "offline") !== "offline"
  readonly property string seenText: !online && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
@@ -34,6 +35,8 @@ Popup {
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
+ // The same line in plain words; ports and speeds are in «Для діагностики» (owner 2026-12-20).
+ readonly property var fcPlain: ours && fcKnown && typeof fcLink.plainFor === "function" ? (fcLink.text, fcLink.plainFor(deviceId)) : ({})
  readonly property var numbers: ours && agentKnown ? (cameraAgent.report, cameraAgent.numbersFor(deviceId, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ({})
  readonly property bool numbersKnown: numbers.tempC !== null && numbers.tempC !== undefined || numbers.cpu !== null && numbers.cpu !== undefined || !!numbers.uptimeText
  readonly property bool prepareKnown: typeof cameraPrepare !== "undefined" && cameraPrepare !== null
@@ -134,7 +137,7 @@ Popup {
  // A click outside or Esc closes it (owner 2.1.14; the name is saved on close), not while «Перезавантажити / Видалити?»
  // waits: only its buttons then.
  focus: true
- closePolicy: confirmReboot || confirmDelete ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+ closePolicy: confirmReboot || confirmDelete || confirmArchive ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 13
  width: Math.min(540, parent ? parent.width - 40 : 540)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
@@ -149,11 +152,13 @@ Popup {
   error = ""
   confirmReboot = false
   confirmDelete = false
+  confirmArchive = false
   confirmAllow = ""; confirmBroken = ""
   openKinds = []
   focusedKind = ""
   open()
-  nameField.forceActiveFocus()
+  // The focus is NOT in «Назва» (owner 2026-12-20): a stray keypress must not rename the camera.
+  root.forceActiveFocus()
   // On the home screen no camera is flown: the agent is started for this one, so the status line has numbers.
   if (agentKnown) cameraAgent.watchFor(deviceId)
   settingsScroll.contentY = 0
@@ -196,7 +201,6 @@ Popup {
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   icon: "camera"
   title: "Налаштування камери"
-  subtitle: root.camera.name || ""
   closeName: "cameraSettingsClose"
   onCloseRequested: root.close()
  }
@@ -325,6 +329,16 @@ Popup {
    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
    Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
    Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+   // Beside the version (owner 2026-12-20): «актуальна» when it is the pinned one, «є нова» when the card offers an update.
+   Text {
+    objectName: "cameraFirmwareStatus"
+    readonly property bool current: !firmwareRow.pinned && !firmwareRow.updating && block_empty
+    readonly property bool block_empty: firmwareRow.block.state === undefined
+    visible: firmwareRow.pinned || current
+    text: firmwareRow.pinned ? "є нова" : "актуальна"
+    color: firmwareRow.pinned ? theme.winWarnText : theme.winOkText
+    font.family: theme.font; font.pixelSize: 13
+   }
    WindowButton {
     objectName: "cameraUpdate"
     visible: firmwareRow.pinned && !firmwareRow.updating
@@ -341,14 +355,15 @@ Popup {
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
   RowLayout {
    objectName: "cameraOfflineActions"
-   visible: !root.online && !root.confirmDelete
+   visible: !root.online && !root.confirmDelete && !root.confirmArchive
    Layout.fillWidth: true
    spacing: 6
    WindowButton {
     objectName: "cameraOfflineArchive"
-    text: "В архів"
+    text: "Прибрати пристрій"
+    danger: true
     hint: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві."
-    onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
+    onClicked: root.confirmArchive = true
    }
    WindowButton {
     objectName: "cameraDelete"
@@ -358,6 +373,19 @@ Popup {
     onClicked: root.confirmDelete = true
    }
    Item { Layout.fillWidth: true }
+  }
+  // «Прибрати пристрій» (online or not) asks once, as «Видалити» does (owner 2026-12-20).
+  VerdictCard {
+   objectName: "cameraArchiveRow"
+   visible: root.confirmArchive
+   level: "warn"
+   title: "Камера зникне з головного екрана. Повернути її можна в архіві. Прибрати?"
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraArchiveYes"; text: "Так, прибрати"; danger: true; onClicked: { root.confirmArchive = false; if (devicesModel.archiveDevice(root.deviceId)) root.close() } }
+    WindowButton { objectName: "cameraArchiveNo"; text: "Скасувати"; primary: true; onClicked: root.confirmArchive = false }
+    Item { Layout.fillWidth: true }
+   }
   }
   VerdictCard {
    objectName: "cameraDeleteRow"
@@ -534,7 +562,7 @@ Popup {
    Text {
     objectName: "cameraFcLine"
     visible: root.fcKnown
-    text: "Польотник: " + (root.fcLine.text || "—")
+    text: "Польотник: " + (root.fcPlain.plain || root.fcLine.text || "—")
     color: root.fcLine.ok === true ? theme.winOkText : (root.fcLine.ok === false ? theme.winWarnText : root.sub)
     font.family: theme.font; font.pixelSize: 14
     wrapMode: Text.WordWrap
@@ -556,18 +584,27 @@ Popup {
 
   // The camera's clock is set from this PC by itself at every connect (owner 2026-12-16): only shown here.
   FoldSection {
+   id: diagSection
    objectName: "cameraDiagnostics"
-   visible: root.ours && settingsColumn.facts.clockOffsetS !== undefined && settingsColumn.facts.clockOffsetS !== null
+   readonly property bool clockKnown: settingsColumn.facts.clockOffsetS !== undefined && settingsColumn.facts.clockOffsetS !== null
+   readonly property bool fcTech: !!root.fcPlain.tech
+   visible: root.ours && (clockKnown || fcTech)
    title: "Для діагностики"
    KeyValueGrid {
     boxed: true
-    rows: [{k: "Годинник камери", obj: "cameraClockOffset",
+    rows: {
+     var out = []
+     if (root.fcPlain.tech) out.push({k: "Польотник: порт", obj: "cameraFcTech", v: root.fcPlain.tech})
+     if (!diagSection.clockKnown) return out
+     out.push({k: "Годинник камери", obj: "cameraClockOffset",
             v: (function(o, ok) {
              var d = Math.abs(o) < 1 ? "збігається з ПК" : "відставав від ПК на " + Math.round(Math.abs(o)) + " с"
              if (o >= 1) d = "поспішав на " + Math.round(o) + " с"
              return d + (Math.abs(o) >= 2 ? (ok ? " · виправлено" : " · виправити не вдалося") : "")
             })(Number(settingsColumn.facts.clockOffsetS || 0), settingsColumn.facts.clockSynced === true),
-            level: settingsColumn.facts.clockSynced === false ? "warn" : ""}]
+            level: settingsColumn.facts.clockSynced === false ? "warn" : ""})
+     return out
+    }
    }
   }
 
@@ -586,11 +623,20 @@ Popup {
     hint: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі."
     onClicked: root.confirmReboot = true
    }
+   Item { Layout.fillWidth: true }
+  }
+  // Apart from the restart and red: a different, rarer act (owner 2026-12-20).
+  RowLayout {
+   visible: root.online && !root.confirmArchive && !root.confirmReboot
+   Layout.fillWidth: true
+   Layout.topMargin: 6
+   spacing: 6
    WindowButton {
     objectName: "cameraArchive"
-    text: "В архів"
+    text: "Прибрати пристрій"
+    danger: true
     hint: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві."
-    onClicked: { if (devicesModel.archiveDevice(root.deviceId)) root.close() }
+    onClicked: root.confirmArchive = true
    }
    Item { Layout.fillWidth: true }
   }

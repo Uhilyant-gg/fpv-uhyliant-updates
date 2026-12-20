@@ -90,8 +90,14 @@ def test_fc_line_found_streaming_and_not_found(tmp_path):
     fc._state, fc._via_agent = "streaming", True
     line = fc_link.FcLinkRuntime.lineFor(fc, "c1")
     assert line == {"text": "Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери", "ok": True}
-    fc._store = {"c1": {"streams": ["/dev/ttyS2"]}}
+    assert fc_link.FcLinkRuntime.plainFor(fc, "c1") == {
+        "plain": "Betaflight · працює",
+        "tech": "ttyS3 · 115200 · через агента камери",
+    }
+    fc._state = "idle"
+    assert fc_link.FcLinkRuntime.plainFor(fc, "c1")["plain"] == "Betaflight · знайдено автоматично"
     fc._state = "none"
+    fc._store = {"c1": {"streams": ["/dev/ttyS2"]}}
     line = fc_link.FcLinkRuntime.lineFor(fc, "c1")
     assert line["ok"] is False and line["text"].startswith("не знайдено: на ttyS2 невідомий потік")
     assert fc_link.FcLinkRuntime.lineFor(fc, "c2")["text"].startswith("не знайдено: станція ще не шукала")

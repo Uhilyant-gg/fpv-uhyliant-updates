@@ -909,6 +909,32 @@ class FcLinkRuntime(QObject):
             return {"text": text + " · камера знайшла сама", "ok": True}
         return {"text": text + " · знайдено раніше", "ok": True}
 
+    @Slot(str, result="QVariantMap")
+    def plainFor(self, device_id):
+        """The ⚙ «Польотник» line in plain words (owner 2026-12-20): {plain: «Betaflight · знайдено автоматично»,
+        tech: «ttyS3 · 115200 · приймач CRSF: ttyS2»} — the ports and speeds go to «Для діагностики»."""
+        device_id = str(device_id or "")
+        line = self.lineFor(device_id)
+        link = self._link(device_id)
+        if not link:
+            return {"plain": line["text"], "tech": ""}
+        name = link.get("detail") or link["protocol"]
+        parts = [link["port"].replace("/dev/", ""), str(link["baud"])]
+        if link.get("rc"):
+            parts.append(f"приймач CRSF: {link['rc']['port'].replace('/dev/', '')}")
+        base = f"{link['detail']} ({link['protocol']})" if link.get("detail") else link["protocol"]
+        rest = line["text"][len(" · ".join([base] + parts)) :]
+        tech = " · ".join(parts)
+        if "через агента" in rest:
+            tech += " · через агента камери"
+        if rest.startswith(" ✓"):
+            note = "працює"
+        elif rest.startswith(" · даних немає") or rest.startswith(" · чекаю дані"):
+            note = rest[3:]
+        else:
+            note = "знайдено автоматично"
+        return {"plain": f"{name} · {note}", "tech": tech}
+
     # --- control -------------------------------------------------------------------------------
     @Slot(bool)
     def setActive(self, active):
