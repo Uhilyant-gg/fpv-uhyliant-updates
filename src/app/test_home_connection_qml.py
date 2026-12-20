@@ -92,20 +92,41 @@ def single_shot(delay, callback):
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
         assert not find_all(window.contentItem(), 'cameraNoFc', []), 'the flight controller is not the card’s matter'
-        assert one(window, 'cameraCodeLine').property('visible'), 'nothing of the ⚙ to say: the ID line'
+        # Owner 2026-12-20: the card's info is ONLY the name and the firmware version: no ID, no status word.
+        card_text = one(window, 'cameraCodeLine').property('text')
+        for word in ('Готова', 'Не в мережі', 'Перевіряю', 'c1', ' · '):
+            assert word not in card_text, (word, card_text)
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
         assert fly.property('enabled')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
         assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
-        one(window, 'connection-static').clicked.emit()
-        app.processEvents()
-        # 2.1.36 bench: the card's icons only show the state; the network is chosen in the camera's ⚙.
-        assert window.findChild(QObject, 'cameraSettingsDialog').property('visible'), 'the icon opens the ⚙'
+        # Owner 2026-12-20: a click on an icon CHOOSES that kind and never opens the ⚙; a kind that does not work
+        # is not taken silently (2.1.36 bench).
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
-        assert dialog.property('focusedKind') == 'static' and dialog.property('openKinds').toVariant() == ['static'], 'the ⚙ opens at «Мережі камери» with this kind unfolded'
-        assert runtime.selected == {'c1': 'local'} and runtime.bindStatus.get('state') != 'grey', 'nothing is chosen or bound'
-        window.findChild(QObject, 'cameraSettingsDialog').close()
+        static = one(window, 'connection-static')
+        assert not static.property('answers'), 'this kind does not answer in the test'
+        static.clicked.emit()
         app.processEvents()
+        assert not dialog.property('visible'), 'the click never opens the ⚙'
+        assert runtime.selected == {'c1': 'local'} and runtime.bindStatus.get('state') != 'grey', 'a kind that does not work is not taken'
+        saved_starlink = dict(runtime._statuses['c1'].get('starlink', {}))
+        runtime._statuses['c1']['starlink'] = {**saved_starlink, 'state': 'available'}
+        runtime.changed.emit()
+        app.processEvents()
+        starlink = one(window, 'connection-starlink')
+        assert starlink.property('answers') and starlink.property('selectable'), 'an available kind can be chosen'
+        starlink.clicked.emit()
+        app.processEvents()
+        assert runtime.selected == {'c1': 'starlink'} and not dialog.property('visible'), 'an available kind is chosen at once'
+        assert one(window, 'connection-starlink').property('chosen'), 'the chosen one is framed'
+        starlink.clicked.emit()
+        app.processEvents()
+        assert runtime.selected == {'c1': 'starlink'}, 'the chosen one again: nothing changes'
+        runtime.select('c1', 'local')
+        runtime._statuses['c1']['starlink'] = saved_starlink
+        runtime.changed.emit()
+        app.processEvents()
+        assert runtime.selected == {'c1': 'local'}
 
         cloud = one(window, 'connection-cloud')
         assert runtime.statuses['c1']['cloud']['label'].startswith('WireGuard'), 'every camera is on Uhiles: its tunnel'

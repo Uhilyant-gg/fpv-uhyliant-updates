@@ -779,12 +779,13 @@ Item {
           spacing: 0
           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 5
-          Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter }
+          Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter
+           Accessible.description: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId)
+           HoverHint { text: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId) } }
           // Under the name one line of one height, one message at a time: who flies it now, else the camera's
-          // preparation, else the firewall; with none of these the ID and the firmware, small and grey
-          // («CDA2F2 · Uhiles 2.1.27», owner 2026-12-16), then who added a group camera. Only what the card's ⚙ sets
-          // up or explains is said here (owner 2026-12-16): the flight controller, radio, Starlink and the internet
-          // belong to the flight screen and their own windows (test_navigation_ui_policy holds the list).
+          // preparation, else the firewall; with none of these ONLY the firmware version, small and grey
+          // («Uhiles 2.1.39», owner 2026-12-20: the card says the name and the version, nothing else). The status word
+          // and the reason a flight is grey live in the hint and in Accessible.description; the camera ID is in the ⚙.
           Item {
            id: statusSlot
            objectName: "cameraStatusSlot"
@@ -799,14 +800,12 @@ Item {
                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
            Text {
             objectName: "cameraCodeLine"
-            readonly property string code: cameraCell.modelData.code || ""
             readonly property string firmware: (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}).firmware || ""
-            readonly property string addedBy: cameraCell.modelData.addedBy ? "додав: " + cameraCell.modelData.addedBy : ""
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp)
             // Kept while the version is not read yet: the line's place is always there.
-            text: [root.flyReason(cameraCell.cameraId), code !== cameraCell.modelData.displayName ? code : "", firmware, addedBy].filter(function(x) { return x !== "" }).join(" · ")
+            text: firmware
             color: theme.textDim
             font.pixelSize: 13
             elide: Text.ElideRight
@@ -877,12 +876,14 @@ Item {
            enabled: status.state !== "unsupported"
            readonly property string label: connectionsRuntime.labelFor(cameraCell.cameraId, modelData.key) || modelData.label
            Accessible.name: label + (status.label ? ": " + status.label : "") + (chosen ? ", вибрано" : "")
-           // The icons only SHOW the state (2.1.36 bench: a mis-click switched the camera to a network that did not work):
-           // the network is chosen only in the camera's ⚙, where a network that does not work asks first;
-           // the click opens that ⚙ at «Мережі камери» with this kind unfolded and framed (owner 2026-12-20).
-           onClicked: cameraSettings.show(cameraCell.modelData, "link:" + modelData.key)
+           // A click CHOOSES this kind (owner 2026-12-20; 2.1.36 let a mis-click choose a network that did not work):
+           // only a kind that answers now and is allowed is taken; one that does not work is never taken silently
+           // (its hint says why; the ask «Все одно вибрати?» stays in the camera's ⚙). Clicking the chosen one changes nothing.
+           readonly property bool allowedHere: (connectionsRuntime.linkPrefsFor(cameraCell.cameraId).allowed || ({}))[modelData.key] !== false
+           readonly property bool selectable: answers && allowedHere
+           onClicked: if (selectable && !chosen) connectionsRuntime.select(cameraCell.cameraId, modelData.key)
            ToolTip.visible: hovered; ToolTip.delay: 400
-           ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : "") + " · вибір мережі — у ⚙ камери" + (modelData.hint ? "\n" + modelData.hint : "")
+           ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (selectable ? " · натисніть, щоб вибрати" : (answers ? " · не дозволено для цієї камери (⚙)" : " · зараз не працює: не вибрано"))) + (modelData.hint ? "\n" + modelData.hint : "")
            background: Rectangle {
             radius: 8
             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")

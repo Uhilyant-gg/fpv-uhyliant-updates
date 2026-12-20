@@ -97,7 +97,9 @@ def single_shot(delay, callback):
         assert not find_all(window.contentItem(), 'cameraPreflight', []), 'no ☑ on the card'
         assert one(window, 'cameraNameLine').property('text') == 'Квадрик'
         code_line = one(window, 'cameraCodeLine')
-        assert code_line.property('visible') and code_line.property('text') and code_line.property('text') != 'Квадрик'
+        # Owner 2026-12-20: under the name ONLY the firmware version (no ID, no status word).
+        card_text = code_line.property('text')
+        assert code_line.property('visible') and card_text != 'Квадрик' and ' · ' not in card_text and 'Оновіть' not in card_text and 'Готова' not in card_text, card_text
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', fly.property('text')
         assert fly.property('waitsUpdate'), 'flight waits for the update: grey'
         gear = one(window, 'cameraSettings')
