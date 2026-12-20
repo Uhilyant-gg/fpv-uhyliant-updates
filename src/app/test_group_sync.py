@@ -196,3 +196,36 @@ def test_a_camera_this_station_added_keeps_its_address_whatever_the_server_says(
     other = dict(rogue, id='c1', addedNode='someone')
     sync.apply([other], me='me1')
     assert devices.rows['c1']['host'] == '192.168.1.66', 'another station’s camera follows the server'
+
+
+def test_group_record_of_the_camera_in_flight_waits_for_the_landing():
+    """Flight safety (audit 1.3): another pilot's record never changes or archives the camera being flown."""
+    devices, conns = FakeDevices([CAM]), FakeConnections()
+    flying = {'on': True}
+    sync = GroupSync(
+        devices, conns.links_for, conns.apply_links, clock=lambda: 50, hold=lambda did: flying['on'] and did == 'c1'
+    )
+    sync.sent(sync.changes()[0])
+    archived = dict(CAM, archived=True, host='10.0.0.9', links={})
+    assert sync.apply([archived]) == [], 'held while flying'
+    assert not devices.rows['c1'].get('archived') and devices.rows['c1']['host'] == '192.168.1.10'
+    assert sync.changes() == [], 'the held record is not sent back over the server\'s'
+    other = dict(CAM, id='c2', links={})
+    assert sync.apply([other]) == ['c2'], 'other cameras still apply'
+    flying['on'] = False
+    assert sync.apply([archived]) == ['c1'] and devices.rows['c1']['archived'], 'applied after the landing'
+
+
+def test_group_restart_waits_while_the_account_is_in_flight(tmp_path, monkeypatch):
+    """Flight safety (audit 1.2): a sync that began on the home screen never restarts the station in flight."""
+    devices, conns = FakeDevices([CAM]), FakeConnections()
+    group, _hub = make_owner(tmp_path, monkeypatch, devices, conns)
+    restarts = []
+    group.restartRequested.connect(lambda: restarts.append(1))
+    group._account.setInFlight(True)
+    group._restart_pending = True  # a restart-worthy setting arrived earlier, the flight began meanwhile
+    group._on_synced({})
+    assert restarts == [] and group._restart_pending
+    group._account.setInFlight(False)
+    group._on_synced({})
+    assert restarts == [1], 'asked again after the landing'

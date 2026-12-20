@@ -116,7 +116,16 @@ ApplicationWindow {
         if (!w.setupMode && ui.mainDetached === true && Qt.application.screens.length > 1)
             w.primaryDetached = true;
     }
-    onClosing: closingDown = true
+    // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
+    // QuitConfirm sets closingDown itself and then closes for real).
+    onClosing: function (close) {
+        if (!closingDown && connected) {
+            close.accepted = false;
+            quitConfirm.open();
+            return;
+        }
+        closingDown = true;
+    }
     onPrimaryDetachedChanged: if (prefs && !closingDown && !restoringScreen && pages.currentIndex === 1 && !setupMode)
         prefs.remember("mainDetached", primaryDetached)
     onSetupModeChanged: {

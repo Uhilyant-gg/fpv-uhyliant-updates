@@ -310,3 +310,16 @@ class NavigationUiPolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_closing_the_window_in_flight_asks_first():
+    """Audit 1.1: Alt+F4 / «Закрити» in flight opens «Вийти?» instead of closing; QuitConfirm closes for real."""
+    main = (Path(__file__).parent / 'Main.qml').read_text(encoding='utf-8')
+    quit_confirm = (Path(__file__).parent / 'QuitConfirm.qml').read_text(encoding='utf-8')
+    handler = main[main.index('onClosing: function (close)') :]
+    handler = handler[: handler.index('closingDown = true;')]
+    assert 'if (!closingDown && connected)' in handler
+    assert 'close.accepted = false;' in handler and 'quitConfirm.open();' in handler
+    assert 'w.closingDown = true;' in quit_confirm and quit_confirm.index('w.closingDown = true;') < quit_confirm.index(
+        'w.close();'
+    )

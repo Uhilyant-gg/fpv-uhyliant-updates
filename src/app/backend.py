@@ -79,6 +79,8 @@ class Station(QObject):
         self._armed = False
         self._recording = False
         self._streaming = False
+        # More reasons not to install an update now: (text, callable -> bool); a failing callable counts as «yes».
+        self._update_blockers = []
 
     def _read_alert_thresholds(self):
         try:
@@ -599,8 +601,18 @@ class Station(QObject):
     def action(self, v):
         self.notice.emit(v)
 
+    def addUpdateBlocker(self, text, active):
+        self._update_blockers.append((str(text), active))
+
     def canInstallUpdate(self):
         r = []
+        for text, active in self._update_blockers:
+            try:
+                blocked = bool(active())
+            except Exception:  # noqa: BLE001 - in doubt the update waits
+                blocked = True
+            if blocked:
+                r.append(text)
         if self._armed:
             r.append('автопілот озброєний')
         if self._recording:

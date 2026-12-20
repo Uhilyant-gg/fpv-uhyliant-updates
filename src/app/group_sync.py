@@ -42,11 +42,13 @@ def own_address(record, own):
 
 
 class GroupSync:
-    def __init__(self, devices, links_for, apply_links, clock=time.time):
+    def __init__(self, devices, links_for, apply_links, clock=time.time, hold=None):
         self.devices = devices
         self.links_for = links_for
         self.apply_links = apply_links
         self.clock = clock
+        # hold(camera id) -> True: the camera is being flown, its group record waits until the flight is over.
+        self.hold = hold or (lambda _id: False)
         self.agreed = {}
 
     def local_records(self):
@@ -80,6 +82,8 @@ class GroupSync:
             own = mine_now.get(record['id'])
             if me and own is not None and record.get('addedNode') == me:
                 record = own_address(record, own)
+            if self.hold(record['id']):
+                continue  # not marked agreed: the next sync after the flight applies it
             fp = fingerprint(record)
             if local.get(record['id']) == fp:
                 self.agreed[record['id']] = fp
