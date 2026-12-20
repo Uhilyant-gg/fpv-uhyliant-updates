@@ -128,6 +128,15 @@ QMetaObject.invokeMethod(trail, 'toggled')
 pump()
 assert tiles.trailMinutes == 2 and not tiles.showTrail
 assert find(content, 'mapTrailLen_2').property('highlighted')
+for name, getter in (('mapObstacles', lambda: tiles.overlays.showObstacles), ('mapWeather_rain', lambda: tiles.overlays.showRain),
+                     ('mapWeather_cloud', lambda: tiles.overlays.showCloud), ('mapWeather_wind', lambda: tiles.overlays.showWind)):
+    sw = find(content, name)
+    assert not sw.property('checked') and not getter(), name
+    sw.setProperty('checked', True)
+    QMetaObject.invokeMethod(sw, 'toggled')
+    pump()
+    assert getter(), name
+assert tiles.overlays.showRain and tiles.overlays.showCloud and tiles.overlays.showWind, 'all three weather switches at once'
 reset = find(content, 'mapBrightnessReset')
 QMetaObject.invokeMethod(reset, 'clicked')
 pump()

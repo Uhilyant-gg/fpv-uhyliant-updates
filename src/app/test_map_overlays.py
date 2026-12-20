@@ -78,3 +78,94 @@ def test_the_switch_is_remembered(tmp_path):
     rt = make(tmp_path, lambda q: ANSWER, ini)
     rt.setShowObstacles(True)
     assert make(tmp_path, lambda q: ANSWER, ini).showObstacles
+
+
+WEATHER = [
+    {
+        "latitude": 50.4,
+        "longitude": 30.5,
+        "current": {"precipitation": 0.4, "cloud_cover": 80, "wind_speed_10m": 6.5, "wind_direction_10m": 270},
+    },
+    {
+        "latitude": 50.5,
+        "longitude": 30.6,
+        "current": {"precipitation": 0, "cloud_cover": 10, "wind_speed_10m": 2, "wind_direction_10m": 90},
+    },
+]
+
+
+def make_weather(tmp_path, fetcher, ini=None, clock=None):
+    kw = {"clock": clock} if clock else {}
+    return mo.MapOverlaysRuntime(
+        tmp_path / "ov", look_path=ini, fetcher=lambda q: ANSWER, weather_fetcher=fetcher, run_async=False, **kw
+    )
+
+
+def test_parse_weather():
+    got = mo.parse_weather(WEATHER + [{"broken": 1}])
+    assert len(got) == 2 and got[0]["rain"] == 0.4 and got[0]["dir"] == 270 and got[1]["wind"] == 2
+    assert len(mo.weather_grid(*BOX)) == 25 and "wind_speed_10m" in mo.weather_url([(50, 30)])
+
+
+def test_weather_is_not_loaded_while_all_three_switches_are_off(tmp_path):
+    calls = []
+    rt = make_weather(tmp_path, lambda p: calls.append(p) or WEATHER)
+    rt.setView(*BOX, 12)
+    assert calls == [] and rt.weatherPoints == [] and not rt.anyWeather
+
+
+def test_the_three_switches_are_independent_one_request_serves_them_all(tmp_path):
+    calls = []
+    rt = make_weather(tmp_path, lambda p: calls.append(p) or WEATHER)
+    rt.setView(*BOX, 12)
+    rt.setWeather("wind", True)
+    assert len(calls) == 1 and len(rt.weatherPoints) == 2
+    assert (rt.showRain, rt.showCloud, rt.showWind) == (False, False, True)
+    rt.setWeather("rain", True)
+    rt.setWeather("cloud", True)
+    rt.setWeather("wind", False)
+    assert (rt.showRain, rt.showCloud, rt.showWind) == (True, True, False) and len(calls) == 1
+    rt.setWeather("nope", True)
+    rt.setWeather("rain", False)
+    rt.setWeather("cloud", False)
+    assert rt.weatherPoints == [] and rt.weatherText == ""
+
+
+def test_weather_is_asked_again_only_when_old_or_the_view_moved(tmp_path):
+    calls, now = [], [1000.0]
+    rt = make_weather(tmp_path, lambda p: calls.append(p) or WEATHER, clock=lambda: now[0])
+    rt.setWeather("rain", True)
+    rt.setView(*BOX, 12)
+    now[0] += 60
+    rt.setView(50.51, 30.41, 50.41, 30.61, 12)  # a small pan
+    assert len(calls) == 1
+    now[0] += 60
+    rt.setView(50.80, 30.90, 50.70, 31.10, 12)  # far away
+    assert len(calls) == 2
+    now[0] += 31 * 60
+    rt.setView(50.80, 30.90, 50.70, 31.10, 12)  # the numbers are old
+    assert len(calls) == 3
+
+
+def test_a_dead_network_leaves_the_weather_empty_and_does_not_block(tmp_path):
+    calls = []
+
+    def down(points):
+        calls.append(points)
+        raise OSError("no network")
+
+    rt = make_weather(tmp_path, down)
+    rt.setWeather("cloud", True)
+    rt.setView(*BOX, 12)
+    assert rt.weatherPoints == [] and "Немає зв’язку" in rt.weatherText
+    rt.setView(51.5, 31.5, 51.4, 31.7, 12)
+    assert len(calls) == 1, "after a failure the server is left alone for a while"
+
+
+def test_the_weather_switches_are_remembered(tmp_path):
+    ini = str(tmp_path / "flight-map.ini")
+    rt = make_weather(tmp_path, lambda p: WEATHER, ini)
+    rt.setWeather("rain", True)
+    rt.setWeather("wind", True)
+    again = make_weather(tmp_path, lambda p: WEATHER, ini)
+    assert (again.showRain, again.showCloud, again.showWind) == (True, False, True)

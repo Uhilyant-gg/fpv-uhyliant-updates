@@ -59,6 +59,7 @@ Item {
  property int drawnCount: 0
  property int drawnRevision: -1
  readonly property var overlays: lookKnown ? mapTiles.overlays : null
+ readonly property var weatherPoints: overlays && overlays.anyWeather ? overlays.weatherPoints : []
  readonly property var obstacleItems: overlays ? overlays.obstacleItems : []
  readonly property var obstacleLines: obstacleItems.filter(function(o) { return o.kind === "line" })
  readonly property var obstaclePoints: obstacleItems.filter(function(o) { return o.kind === "tower" })
@@ -327,6 +328,47 @@ Item {
    line.width: 3
    line.color: "#ccffb84d"
    path: root.tailPath
+  }
+  // Weather (Open-Meteo): a grid of points over the view; each switch draws its own part (rain, cloud, wind).
+  MapItemView {
+   parent: view.map
+   model: root.weatherPoints
+   delegate: MapQuickItem {
+    required property var modelData
+    objectName: "flightMapWeatherPoint"
+    coordinate: QtPositioning.coordinate(modelData.lat, modelData.lon)
+    anchorPoint.x: 40; anchorPoint.y: 40
+    sourceItem: Item {
+     width: 80; height: 80
+     Rectangle {  // cloud cover: a soft grey disc, denser the more cloud
+      objectName: "weatherCloud"
+      visible: root.overlays.showCloud
+      anchors.centerIn: parent; width: 80; height: 80; radius: 40
+      color: "#c9d3de"; opacity: Math.min(0.6, modelData.cloud / 100 * 0.6)
+     }
+     Rectangle {  // rain now (mm): blue, from a trace to a downpour
+      objectName: "weatherRain"
+      visible: root.overlays.showRain && modelData.rain >= 0.05
+      anchors.centerIn: parent
+      width: 40 + Math.min(40, modelData.rain * 20); height: width; radius: width / 2
+      color: "#2f8cff"; opacity: Math.min(0.75, 0.3 + modelData.rain / 4)
+     }
+     Column {
+      objectName: "weatherWind"
+      visible: root.overlays.showWind
+      anchors.centerIn: parent
+      Text {
+       anchors.horizontalCenter: parent.horizontalCenter
+       text: "↑"; color: "white"; font.pixelSize: 26; font.bold: true; style: Text.Outline; styleColor: "#102030"
+       rotation: modelData.dir + 180  // the wind comes FROM dir: the arrow shows where it blows to
+      }
+      Text {
+       anchors.horizontalCenter: parent.horizontalCenter
+       text: Math.round(modelData.wind) + " м/с"; color: "white"; font.pixelSize: 11; font.bold: true; style: Text.Outline; styleColor: "#102030"
+      }
+     }
+    }
+   }
   }
   // Power lines and obstacles (OpenStreetMap), only while «Лінії електропередач і перешкоди» is on.
   MapItemView {
@@ -743,7 +785,7 @@ Item {
   anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: Math.min(credit.implicitWidth + 8, root.width - 4); height: credit.implicitHeight + 2
   color: "#99000000"
-  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: (root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics") + (root.overlays && root.overlays.showObstacles ? ", перешкоди © OpenStreetMap contributors" : ""); color: "#dddddd"; font.pixelSize: 9 }
+  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: (root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics") + (root.overlays && root.overlays.showObstacles ? ", перешкоди © OpenStreetMap contributors" : "") + (root.overlays && root.overlays.anyWeather ? ", погода Open-Meteo.com" : ""); color: "#dddddd"; font.pixelSize: 9 }
  }
 
  // One line of the map's messages: as wide as its words, wrapped when the map is narrow.
@@ -795,7 +837,7 @@ Item {
   Note {
    objectName: "flightMapOverlayNote"
    visible: text !== ""
-   text: root.overlays ? root.overlays.obstacleText : ""
+   text: root.overlays ? (root.overlays.obstacleText !== "" ? root.overlays.obstacleText : root.overlays.weatherText) : ""
   }
   Note {
    objectName: "flightMapAhead"

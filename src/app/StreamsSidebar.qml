@@ -367,6 +367,19 @@ Rectangle {
    }
    Text { text: "Потрібен інтернет"; color: root.sub; font.pixelSize: 11; Layout.fillWidth: true }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
+   Text { text: "Погода · збільшує трафік"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   Repeater {
+    model: [{ key: "rain", name: "Опади" }, { key: "cloud", name: "Хмарність" }, { key: "wind", name: "Вітер" }]
+    MapSwitch {
+     required property var modelData
+     switchName: "mapWeather_" + modelData.key
+     text: modelData.name
+     hint: "Дані Open-Meteo, оновлюються раз на 30 хв. Потрібен інтернет; без нього шар порожній."
+     checked: root.hasMapLook && (modelData.key === "rain" ? mapTiles.overlays.showRain : (modelData.key === "cloud" ? mapTiles.overlays.showCloud : mapTiles.overlays.showWind))
+     onToggled: (on) => mapTiles.overlays.setWeather(modelData.key, on)
+    }
+   }
+   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
    RowLayout {
     Layout.fillWidth: true
     Text {
@@ -378,6 +391,7 @@ Rectangle {
      objectName: "mapBrightnessReset"
      text: "Скинути"
      flat: true
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.accent : root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      enabled: root.hasMapLook && mapTiles.brightness !== 100
      onClicked: mapTiles.setBrightness(100)
     }
@@ -391,7 +405,7 @@ Rectangle {
     onMoved: mapTiles.setBrightness(value)
    }
    Text {
-    text: "Діє в усіх вікнах мапи. Мапи Esri, перешкоди OpenStreetMap."
+    text: "Діє в усіх вікнах мапи. Мапи Esri, перешкоди OpenStreetMap, погода Open-Meteo."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
