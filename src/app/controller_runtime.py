@@ -118,15 +118,6 @@ class ControllerRuntime(QObject):
         if not self._timer.isActive():
             self.observe()
 
-    def evidence(self) -> dict[str, Any]:
-        """Health evidence for the Home next-action; empty while the wizard runs."""
-        if self._wizard is not None:
-            return {"health": "attention", "safeActions": []}
-        return {
-            "health": self._state.get("health", "unknown"),
-            "safeActions": list(self._state.get("safeActions") or []),
-        }
-
     @Slot()
     def observe(self):
         """Take one fresh observation without starting continuous polling."""

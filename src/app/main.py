@@ -321,20 +321,7 @@ def schedule_start(rt, x, harness, app, root):
         visible = root.isVisible()
         harness.mark('window-visible', 'ok' if visible else 'error', {'windowVisible': visible})
         start_discovery()
-        harness.mark('health', detail={'health': rt.home.health, 'summary': rt.home.summary})
-        harness.mark(
-            'devices',
-            detail={
-                'devices': [{'type': item.get('type', '')} for item in rt.d.items],
-                'verifiedCount': rt.home.verifiedCount,
-            },
-        )
-        action_available = bool(rt.home.nextAction.get('available'))
-        harness.mark(
-            'next-action',
-            'ok' if action_available else 'error',
-            {'available': action_available, 'action': rt.home.nextAction.get('action')},
-        )
+        harness.mark('devices', detail={'devices': [{'type': item.get('type', '')} for item in rt.d.items]})
         if x.first_run_acceptance_smoke:
             QTimer.singleShot(0, app.quit)
 

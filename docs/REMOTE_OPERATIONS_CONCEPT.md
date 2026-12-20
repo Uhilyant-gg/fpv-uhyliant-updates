@@ -446,7 +446,7 @@ hides the question. The station checks for a new version at start and every 30 m
 ## New home screen and menu (owner decisions, 2026-11-29)
 
 Home screen: header (logo, version, update button when a newer version exists, theme, menu, window
-buttons). "Чи все готово?" with one main action. "Мої камери" with "+ Додати камеру"; cameras that do
+buttons). "Мої камери" with "+ Додати камеру"; cameras that do
 not answer fold into "Не в мережі" and come back by themselves.
 
 Adding a camera: the station searches, offers to flash it, runs every pre-flash check itself (local

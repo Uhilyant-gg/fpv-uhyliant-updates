@@ -1,4 +1,8 @@
-"""Deterministic acceptance contract for the normal first-run journey."""
+"""Deterministic acceptance contract for the normal first-run journey.
+
+The station starts within the time budget, shows its devices (also an empty list) and shows no raw technical
+message and asks for no manual configuration or terminal.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +10,7 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Any, Callable, Iterable, Mapping
 
-STAGES = ("launch", "discovery", "health", "devices", "next-action", "operation")
-HEALTH = {"ready", "attention", "problem", "unknown"}
+STAGES = ("launch", "discovery", "window-visible", "devices", "operation")
 TECHNICAL_MARKERS = (
     "traceback",
     "exception",
@@ -26,9 +29,7 @@ class AcceptanceResult:
     elapsedMs: int
     stage: str
     reasonCode: str
-    health: str
     deviceCount: int
-    primaryAction: str | None
     manualConfigRequired: bool
     technicalMessageExposed: bool
 
@@ -38,9 +39,7 @@ class AcceptanceResult:
             "elapsedMs": self.elapsedMs,
             "stage": self.stage,
             "reasonCode": self.reasonCode,
-            "health": self.health,
             "deviceCount": self.deviceCount,
-            "primaryAction": self.primaryAction,
             "manualConfigRequired": self.manualConfigRequired,
             "technicalMessageExposed": self.technicalMessageExposed,
         }
@@ -59,10 +58,7 @@ def evaluate_first_run(
 ) -> AcceptanceResult:
     data = snapshot if isinstance(snapshot, Mapping) else {}
     stage = data.get("stage") if data.get("stage") in STAGES else "launch"
-    health = data.get("health") if data.get("health") in HEALTH else "unknown"
     devices = data.get("devices") if isinstance(data.get("devices"), (list, tuple)) else ()
-    actions = data.get("primaryActions") if isinstance(data.get("primaryActions"), (list, tuple)) else ()
-    actions = tuple(str(action) for action in actions if action)
     manual = bool(data.get("manualConfigRequired", False) or data.get("terminalRequired", False))
     technical = _technical_message(data.get("messages", ()))
 
@@ -71,28 +67,18 @@ def evaluate_first_run(
     failed_stage = stage
     if elapsed_ms > deadline_ms:
         status, reason = "rejected", "understandable-state-timeout"
-        failed_stage = "health"
+        failed_stage = "window-visible"
     elif manual:
         status, reason = "rejected", "manual-configuration-required"
     elif technical:
         status, reason = "rejected", "technical-message-exposed"
-    elif len(actions) > 1:
-        status, reason = "rejected", "multiple-primary-actions"
-        failed_stage = "next-action"
-    elif stage == "operation" and health != "ready":
-        status, reason = "rejected", "operation-not-ready"
-    elif stage != "operation" and not actions:
-        status, reason = "rejected", "recovery-action-missing"
-        failed_stage = "next-action"
 
     return AcceptanceResult(
         status=status,
         elapsedMs=max(0, int(elapsed_ms)),
         stage=failed_stage,
         reasonCode=reason,
-        health=health,
         deviceCount=len(devices),
-        primaryAction=actions[0] if len(actions) == 1 else None,
         manualConfigRequired=manual,
         technicalMessageExposed=technical,
     )

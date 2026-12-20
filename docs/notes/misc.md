@@ -58,12 +58,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - Checks before a PR: `ruff format src tools && ruff check src tools`, `cd src/app && python -m pytest -q -p no:cacheprovider .`,
   `python tools/project_doctor.py` (READY), and the QML smoke tests under xvfb.
 
-## «Чи все готово?» on the home screen: not shown, layer kept (2026-12-20)
+## «Чи все готово?» on the home screen: removed (2026-12-20)
 
-Owner decision (home screen audit 2.8): do not bring the block back. The Python layer behind it (`HomeDashboard` in
-`backend.py` → `home_dashboard.py` → `next_best_action.py` + `next_action_presentation.py`, context name `homeDashboard`)
-is read by NO QML, but it is NOT dead: `main.py` writes its `health` / `devices` / `next-action` stages to the start-up
-journal, and the first-run acceptance contract (`first_run_acceptance.py`, `startup_acceptance.py`, the packaged check in
-`.github/workflows/windows-first-run-acceptance.yml`: «find-camera» action, device list, health time) and
-`test_controller_runtime.py` / `test_qml_model_bindings.py` depend on it. Removing it means first redesigning that
-acceptance contract (stages and the CI gate), a separate task. `device_health` / `station_health` are used elsewhere too.
+Owner decision (home screen audit 2.8): the block is gone for good. Removed: `HomeDashboard` (`backend.py`), `home_dashboard.py`,
+`next_best_action.py`, `next_action_presentation.py`, `station_health.py`, `ControllerRuntime.evidence()`, the context name
+`homeDashboard` and their tests. `device_health.py` / `unified_health.py` stay (the device cards use them).
+
+The first-run acceptance contract no longer depends on it. `main.py` now writes the stages `launch`, `restore`, `discovery`,
+`window-visible`, `devices` (no `health`, no `next-action`). `startup_acceptance.py` / `first_run_acceptance.py` accept when: all
+stages are present and `ok`, the window is visible and appeared within 10 s (`windowElapsedMs`), the device list is shown (empty is
+fine), no raw technical text (traceback, errno, …) in a failed stage, no manual configuration. The packaged check in
+`.github/workflows/windows-first-run-acceptance.yml` checks the same (window visible, empty device list, network suppressed, no
+technical message). The old «one primary action / recovery action» rules went with the block.

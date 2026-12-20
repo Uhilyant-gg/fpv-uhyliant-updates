@@ -19,7 +19,7 @@ class Tests(unittest.TestCase):
             'qml-load-begin',
             'event-loop-begin',
             'startup-ready',
-            'harness.mark(\'health\'',
+            'harness.mark(\'devices\'',
         ):
             self.assertIn(value, text)
 

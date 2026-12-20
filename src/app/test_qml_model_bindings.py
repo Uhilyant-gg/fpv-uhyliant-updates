@@ -37,7 +37,6 @@ MODELS = {
     "changelog": ("changelog", "Changelog"),
     "groupServer": ("group_runtime", "GroupRuntime"),
     "setupScreen": ("setup_screen", "SetupScreen"),
-    "homeDashboard": ("backend", "HomeDashboard"),
     "devicesModel": ("devices_routeaware", "Devices"),
     "videoRuntime": ("video", "VideoRuntime"),
     "secondaryVideoRuntime": ("video", "VideoRuntime"),
