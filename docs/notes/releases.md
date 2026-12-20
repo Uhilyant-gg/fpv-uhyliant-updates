@@ -2,6 +2,17 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.40 (2026-12-21): RELEASED 2.1.40 (run 50692880269, channel test, release PR #823; the E13 gate passed on green main, the
+  flaky test_flight_bar_panels_qml did not fail this time). Uhiles v2.1.40 = fw a396864 retagged (same as v2.1.39; the C agent
+  src/agent did not change since e3b83e76), firmware run 50690939836, agent md5 74aecf4d. PRs #815–#822: station start
+  (IPv6/SDP read off the GUI thread, no processEvents — fixed blind, NOT measured; Enter opens «Меню»); device card (name +
+  firmware version only, click on the connection type selects it, a non-working type is not selectable); camera ⚙ window
+  (order, focus not in «Назва», «Прибрати пристрій» with confirmation, flight controller in plain words, firmware status,
+  «Агент не відповідає» yellow + «Перезапустити агент», camera networks «Авто / Вручну» with «активна зараз»); «Мапа» panel
+  reworked (layer switches, drone trail 2 min/10 min/whole flight, brightness instead of dimming), layer power lines and
+  obstacles (OpenStreetMap/Overpass, disk cache), weather layers rain/clouds/wind (Open-Meteo). NOTHING verified on the
+  drone/hardware: only CI.
+  LICENCE: Open-Meteo and its weather terms are non-commercial use only; to sell the station a paid subscription is needed.
 - 2.1.39 (2026-12-20): RELEASED 2.1.39 (run 50616695227, channel test, release PR #813). Uhiles v2.1.39 = fw a396864 retagged
   (same as v2.1.38; the C agent did not change), agent md5 74aecf4d. PRs #802–#811 + #812 (main was red on Windows:
   test_home_header_qml asserted the «homePasswordsUnsaved» banner hidden, but it is visible on the CI runner; the banner

@@ -54,9 +54,9 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-20): RELEASED 2.1.39 (run 50616695227, channel test; Uhiles v2.1.39 = fw a396864). What it contains,
-  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.39» is made by the coordinator (carries the
-  unchecked items of «Тести 2.1.38»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
+- CURRENT STATE (2026-12-21): RELEASED 2.1.40 (run 50692880269, channel test; Uhiles v2.1.40 = fw a396864). What it contains,
+  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.40» is made by the coordinator (carries the
+  unchecked items of «Тести 2.1.39»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter,
   ARMING_RUDDER), Ж (tidy-up) — not started; `refreshRecordings` still reads the folder on the GUI thread (`video.md`).
   Known flake: `test_camera_agent.py::test_the_ping_is_the_network_s_not_the_read_timer_s` (Windows, passes on rerun).
