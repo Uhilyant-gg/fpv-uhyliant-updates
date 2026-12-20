@@ -350,3 +350,30 @@ def test_station_report_diagnostics_never_run_route_print_on_the_screen_thread(t
         assert wait_until(lambda: diag._system["at"] is not None)
         diag.build()
     assert diag._system["routes"] == [{"destination": "0.0.0.0"}]
+
+
+def test_the_pcs_ipv6_is_read_in_a_worker_and_the_screen_only_sees_the_answer(tmp_path, gui_thread_guard, gone):
+    """Stall report 2.1.39: ``_watch_pc_ipv6`` stood the screen 2.4 s on the first start (the socket read)."""
+    import connection_profiles as cp
+    from connections_runtime import ConnectionsRuntime
+    from test_connections import FakeDevices, Prober
+
+    app()
+    reads = []
+
+    def read():
+        gui_thread_guard.blocking("pc ipv6 read")
+        reads.append(threading.current_thread().name)
+        time.sleep(0.2)
+        return "2001:db8:a::5"
+
+    rt = ConnectionsRuntime(
+        FakeDevices(), cp.ConnectionStore(tmp_path / "c.json"), prober=Prober(), run_async=True, pc_ipv6=read
+    )
+    gone.append(rt)
+    with gui_thread_guard():
+        started = time.monotonic()
+        rt.refresh()
+        assert time.monotonic() - started < 0.15, "refresh returns at once"
+        assert wait_until(lambda: rt._pc_v6[0] == "2001:db8:a::5")
+    assert reads and "MainThread" not in reads

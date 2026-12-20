@@ -109,6 +109,7 @@ class ConnectionsRuntime(QObject):
     _inspected = Signal(str, str, object)
     _ipv6Checked = Signal(str, object)
     _publicRead = Signal(object)
+    _pcV6Read = Signal()
 
     def __init__(
         self,
@@ -165,6 +166,9 @@ class ConnectionsRuntime(QObject):
         self._pc_ipv6_read = pc_ipv6 or _ipv6.pc_address
         self._pc_v6 = ("", -1e9)
         self._pc_v6_seen = None
+        self._pc_v6_busy = False
+        self._pc_v6_worker = None
+        self._pcV6Read.connect(self._watch_pc_ipv6)
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
@@ -1568,15 +1572,38 @@ class ConnectionsRuntime(QObject):
         return camera_journal.device_agent_alive(device_id) and not camera_journal.device_up_for(device_id, seconds)
 
     def _pc_ipv6(self) -> str:
-        """This PC's public IPv6 address or '' (read at most once a second)."""
+        """This PC's public IPv6 address or '' (read at most once a second). On the real station the read (a socket
+        call that took 2.4 s on a cold start, 2.1.39) runs in a worker thread and the last answer is returned
+        meanwhile; the screen's thread never waits for it."""
         address, at = self._pc_v6
-        if self._clock() - at >= 1.0:
-            try:
-                address = str(self._pc_ipv6_read() or "")
-            except Exception:  # noqa: BLE001 - no IPv6 is an answer, never an error
-                address = ""
-            self._pc_v6 = (address, self._clock())
+        if self._clock() - at < 1.0:
+            return address
+        if not self._run_async:
+            return self._read_pc_ipv6_now()
+        if not self._pc_v6_busy:
+            self._pc_v6_busy = True
+            if self._pc_v6_worker is None:
+                from gui_offload import Worker
+
+                self._pc_v6_worker = Worker("pc-ipv6")
+            self._pc_v6_worker.submit(self._read_pc_ipv6_job)
         return address
+
+    def _read_pc_ipv6_now(self) -> str:
+        try:
+            address = str(self._pc_ipv6_read() or "")
+        except Exception:  # noqa: BLE001 - no IPv6 is an answer, never an error
+            address = ""
+        self._pc_v6 = (address, self._clock())
+        return address
+
+    def _read_pc_ipv6_job(self):
+        """In the worker's thread: read, then tell the screen's thread (queued) to look at the new answer."""
+        try:
+            self._read_pc_ipv6_now()
+        finally:
+            self._pc_v6_busy = False
+        self._pcV6Read.emit()
 
     def _watch_pc_ipv6(self):
         """The PC's IPv6 address changed (another network, a new temporary address): «IPv6» cameras are pointed at
@@ -1585,6 +1612,8 @@ class ConnectionsRuntime(QObject):
         if not users:
             return
         address = self._pc_ipv6()
+        if self._run_async and self._pc_v6[1] < -1e8:
+            return  # not read even once yet: the worker's answer comes back through _pcV6Read
         if address == self._pc_v6_seen:
             return
         self._pc_v6_seen = address
