@@ -17,6 +17,8 @@ from PySide6.QtQuick import QQuickWindow
 OURS = sys.argv[1].startswith('ours')
 OLD_FIRMWARE = sys.argv[1] == 'ours-old'
 UPDATE = sys.argv[1] == 'ours-update'
+SILENT = sys.argv[1] == 'ours-silent'
+restarts = []
 app = QGuiApplication(sys.argv)
 
 def make(cls_name, fields, slots=None):
@@ -73,7 +75,8 @@ Agent = make('Agent', {'report': 'QVariantMap'},
              {'healthFor': ((str, bool, 'QVariantMap'), str,
                             lambda self, d, on, v: 'На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с'),
               'numbersFor': ((str, 'QVariantMap'), 'QVariantMap',
-                             lambda self, d, v: {'tempC': 47.0, 'cpu': 12, 'uptimeText': '2 год 5 хв', 'heatLevel': 1, 'fps': 60, 'reason': ''}),
+                             lambda self, d, v: ({'tempC': None, 'cpu': None, 'uptimeText': '', 'heatLevel': 0, 'fps': 60, 'reason': 'агент камери не відповідає', 'silent': True, 'canRestart': True} if SILENT else {'tempC': 47.0, 'cpu': 12, 'uptimeText': '2 год 5 хв', 'heatLevel': 1, 'fps': 60, 'reason': '', 'silent': False, 'canRestart': False})),
+              'restartFor': ((str,), None, lambda self, d: restarts.append(d)),
               'watchFor': ((str,), None, lambda self, d: watched.append(d))})
 FcLink = make('FcLink', {'text': str},
               {'lineFor': ((str,), 'QVariantMap', lambda self, d: {'text': 'Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери', 'ok': True}),
@@ -152,6 +155,16 @@ texts = [t for t in texts if isinstance(t, str)]
 assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
 assert visible('cameraHealth') and item('cameraHealth').property('text') == 'На зв’язку · відео через Локальна мережа · 60 к/с'
 assert watched == ['c1'], 'the open ⚙ has the agent started for its camera (2.1.13: all «—» on the home screen)'
+if SILENT:
+    # The agent is silent: amber «Агент не відповідає» + «Перезапустити агент» instead of «—» tiles (2.1.40).
+    assert visible('cameraAgentSilent') and item('cameraAgentSilent').property('title') == 'Агент не відповідає'
+    assert not [o for o in walk(dialog.property('contentItem'), []) if o.objectName() in ('cameraNumber-temp', 'cameraNumber-cpu', 'cameraNumber-uptime')]
+    assert visible('cameraNumber-flash')
+    assert not dialog.findChildren(QObject, 'cameraNumbersReason') or not visible('cameraNumbersReason')
+    item('cameraAgentRestart').clicked.emit()
+    assert restarts == ['c1'], restarts
+    print('ok')
+    sys.exit(0)
 # The numbers row: chip (amber at heat level 1), CPU, free flash, uptime.
 assert [item('cameraNumber-' + k).property('visible') for k in ('temp', 'cpu', 'flash', 'uptime')] == [True] * 4
 tiles = {k: item('cameraNumber-' + k) for k in ('temp', 'cpu', 'flash', 'uptime')}
@@ -160,6 +173,7 @@ assert number_texts == [('Чип', '47'), ('Процесор', '12'), ('Флеш
 unit_texts = [o.property('text') for o in walk(item('cameraNumber-temp'), []) if o.property('text') in ('°C ↑', '°C')]
 assert unit_texts == ['°C ↑'], unit_texts  # amber heat level: the arrow beside the unit
 assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dialog.findChildren(QObject, 'cameraFactsSummary')
+assert not visible('cameraAgentSilent'), 'the agent answers: no warning'
 if UPDATE:
     # The camera's firmware is older than the station's: «↑ Оновити до X», the same update as the device card.
     assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити прошивку до 2.1.28'
@@ -354,6 +368,10 @@ def _run(kind, extra_env=None):
 
 def test_uhiles_camera_settings_are_shown_not_typed():
     _run("ours")
+
+
+def test_silent_agent_is_said_once_with_a_restart():
+    _run("ours-silent")
 
 
 def test_update_button_only_for_older_firmware():

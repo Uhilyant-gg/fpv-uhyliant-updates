@@ -246,18 +246,35 @@ Popup {
    objectName: "cameraNumbers"
    visible: root.ours && root.online
    cols: width < 420 ? 2 : 4 // the dialog is narrow over the narrow home window: four labels would be cut
-   items: [
-    {obj: "cameraNumber-temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? String(Math.round(root.numbers.tempC)) : "—", unit: "°C",
+   // The agent is silent: no empty «—» tiles, only the flash (it is read over SSH, not from the agent).
+   items: root.numbers.silent ? [flashTile] : [tempTile, cpuTile, flashTile, uptimeTile]
+   readonly property var tempTile: ({obj: "cameraNumber-temp", label: "Чип", value: root.numbers.tempC !== null && root.numbers.tempC !== undefined ? String(Math.round(root.numbers.tempC)) : "—", unit: "°C",
      level: (root.numbers.heatLevel || 0) >= 2 ? "bad" : "", alert: (root.numbers.heatLevel || 0) > 0, trend: (root.numbers.heatLevel || 0) > 0 ? "↑" : "",
-     hint: (root.numbers.heatLevel || 0) > 0 ? "Чип гарячий: камера сама знижує бітрейт, відео не зупиняється." : ""},
-    {obj: "cameraNumber-cpu", label: "Процесор", value: root.numbers.cpu !== null && root.numbers.cpu !== undefined ? String(root.numbers.cpu) : "—", unit: "%"},
-    {obj: "cameraNumber-flash", label: "Флеш вільно", value: settingsColumn.facts.freeMb ? String(settingsColumn.facts.freeMb).replace(".", ",") : "—", unit: "МБ"},
-    {obj: "cameraNumber-uptime", label: "Працює", value: root.numbers.uptimeText || "—", unit: ""}
-   ]
+     hint: (root.numbers.heatLevel || 0) > 0 ? "Чип гарячий: камера сама знижує бітрейт, відео не зупиняється." : ""})
+   readonly property var cpuTile: ({obj: "cameraNumber-cpu", label: "Процесор", value: root.numbers.cpu !== null && root.numbers.cpu !== undefined ? String(root.numbers.cpu) : "—", unit: "%"})
+   // The place for the camera's settings (/overlay); the firmware itself goes through the camera's RAM, so it needs none (no threshold).
+   readonly property var flashTile: ({obj: "cameraNumber-flash", label: "Флеш вільно", value: settingsColumn.facts.freeMb ? String(settingsColumn.facts.freeMb).replace(".", ",") : "—", unit: "МБ",
+     hint: "Місце для налаштувань камери. Прошивка пишеться через пам’ять камери і цього місця не потребує."})
+   readonly property var uptimeTile: ({obj: "cameraNumber-uptime", label: "Працює", value: root.numbers.uptimeText || "—", unit: ""})
+  }
+  // The agent answers nowhere while the camera is «На зв’язку»: said once, in amber (2.1.40), instead of four «—».
+  VerdictCard {
+   objectName: "cameraAgentSilent"
+   visible: root.ours && root.online && !!root.numbers.silent
+   level: "warn"
+   title: "Агент не відповідає"
+   textName: "cameraAgentSilentWhy"
+   text: "Камера на зв’язку, але її агент не дає цифр (чип, процесор, час роботи). Станція сама пробує запустити його знову."
+   RowLayout {
+    visible: !!root.numbers.canRestart
+    spacing: 6
+    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити агент"; hint: "Статусний агент запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
+    Item { Layout.fillWidth: true }
+   }
   }
   Text {
    objectName: "cameraNumbersReason"
-   visible: root.ours && root.online && !root.numbersKnown && text !== ""
+   visible: root.ours && root.online && !root.numbersKnown && !root.numbers.silent && text !== ""
    text: root.numbers.reason || ""
    color: root.sub
    font.family: theme.font; font.pixelSize: 13
