@@ -102,6 +102,7 @@ class CameraPreparation(QObject):
     _rechecked = Signal(str, str)
     _stamped = Signal(str, "QVariantMap")
     _wg_synced = Signal(str, "QVariantMap")
+    _rekeyed = Signal(str, "QVariantMap")
     # For «Додавання камери»: (device id, "checked" = the camera is trusted and preparation starts, "video").
     progress = Signal(str, str)
 
@@ -111,7 +112,7 @@ class CameraPreparation(QObject):
         passwords,
         shell,
         armed=lambda: None,
-        group_active=lambda: False,
+        group_active=lambda _device_id="": False,
         host_for=None,
         clock=time.monotonic,
         run_async=True,
@@ -124,6 +125,7 @@ class CameraPreparation(QObject):
         wireguard=None,
         neighbours=camera_identity.neighbour_macs,
         station_keys=lambda: None,
+        rotation=None,
     ):
         super().__init__()
         self._neighbours = neighbours
@@ -143,6 +145,9 @@ class CameraPreparation(QObject):
         # on every group camera with our firmware, so a station taken out of the group loses its login (audit №5).
         self._station_keys = station_keys
         self._wg_next = {}  # device id -> not before (the hub's addresses not written yet)
+        # «Вийти на всіх інших ПК» (key_rotation): cameras still on the old keys / password, reached on the ground.
+        self._rotation = rotation
+        self._rekey_next = {}  # device id -> not before
         self._flash = {}  # device id -> {"way": "network" / "adapter", "reason": ...} while it needs flashing
         self._checked = {}  # device id -> when its own password was last checked
         # Our / the official pinned family on an OLDER build (owner, 2026-12-07 «Б»): the camera stays on the home
@@ -159,6 +164,7 @@ class CameraPreparation(QObject):
         self._rechecked.connect(self._recheck_done)
         self._stamped.connect(self._stamp_done)
         self._wg_synced.connect(self._wg_done)
+        self._rekeyed.connect(self._rekey_done)
         self._stamp_next = {}  # device id -> not before (a prepared camera whose id is not on it yet)
         self._driven = set()  # cameras «Додавання камери» adds right now: it decides every retry
         self._timer = QTimer(self)
@@ -296,6 +302,22 @@ class CameraPreparation(QObject):
                 self._states.pop(device_id, None)  # nothing is said until it answers (_on_reached)
             self.changed.emit()
             self._start(self._work, device_id, host)
+            return
+        # «Вийти на всіх інших ПК»: a camera still on the old keys or password gets the new ones (never while armed:
+        # above). Before the 5-minute checks, so a camera that answers is done within seconds.
+        rotation = self._rotation
+        for item in self._devices.items if rotation is not None else ():
+            device_id, host = item.get("id", ""), self._host(item)
+            prepared = (item.get("openipcIdentity") or {}).get("prepared")
+            if item.get("archived") or self.needs(item) or not prepared or not _private(host):
+                continue
+            if item.get("onboardingState", "ready") != "ready" or now < self._rekey_next.get(device_id, 0):
+                continue
+            if not rotation.pending(device_id) or self._busy_for(device_id):
+                continue
+            self._busy = device_id
+            self._rekey_next[device_id] = now + RETRY_S
+            self._start(self._rekey, device_id, host)
             return
         # Prepared cameras every 5 min: does each still take its own password (reset or reflashed = prepared again),
         # and is it still on the pinned build (updated by hand = off the home screen)? Never while armed (above).
@@ -715,20 +737,32 @@ class CameraPreparation(QObject):
             code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
         return out if code == 0 else {"state": "failed"}
 
-    def _keys_step(self, session, device_id) -> str:
+    def _keys_step(self, session, device_id, rekey=False) -> str:
         """Who may log in to this camera: exactly the group's stations (this one always). Never on a camera outside the
-        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed»."""
+        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed».
+        rekey («Вийти на всіх інших ПК»): a camera outside any group gets this station's new key alone (the account's
+        other PCs get the same key from the cloud); a group camera still waits for the group's list."""
         try:
             group_keys = self._station_keys()
         except Exception:  # noqa: BLE001 - no list = nothing touched
             group_keys = None
-        if group_keys is None or not self._group_active(device_id):
+        if rekey and not self._group_active(device_id):
+            group_keys = []
+        elif group_keys is None or not self._group_active(device_id):
             return "no-group"
         ssh_key = getattr(self._passwords, "ssh_key", None)
         try:
             own = ssh_key.public_line() if ssh_key is not None else ""
         except Exception:  # noqa: BLE001
             own = ""
+        # The group's list may still name an older key of this account (before «Вийти на всіх інших ПК» reached the
+        # group's server): never written back onto a camera.
+        old = getattr(ssh_key, "old_blobs", None)
+        try:
+            gone = old() if callable(old) else set()
+        except Exception:  # noqa: BLE001 - unreadable key store: nothing filtered
+            gone = set()
+        group_keys = [k for k in group_keys if station_ssh_key.key_blob(k) not in gone]
         wanted = station_ssh_key.wanted_keys(group_keys, own)
         if not wanted:
             return "failed"
@@ -737,6 +771,57 @@ class CameraPreparation(QObject):
             return "same"
         code, _ = session.run(station_ssh_key.camera_keys_command(wanted))
         return "ok" if code == 0 else "failed"
+
+    # --- «Вийти на всіх інших ПК» (key_rotation) -------------------------------------------------------------
+    def _rekey_session(self, session, device_id, ours) -> dict:
+        """On the camera: its flash mark signed again with the station's new key (a mark of this account's old key
+        only), and on Uhiles its list of station keys written anew without the old one."""
+        ok, by = True, ""
+        if self._marks is not None:
+            _, out = session.run(flash_mark.READ_COMMAND)
+            mark = flash_mark.parse_read(out)["mark"]
+            macs = (mark or {}).get("macs") or []
+            if mark and mark.get("pub") != self._marks.public() and self._marks.trust(mark, macs) == "own":
+                new = self._marks.make(macs)
+                ok = bool(new)
+                if new:
+                    session.run(flash_mark.write_command(new))
+                    _, out = session.run(flash_mark.READ_COMMAND)
+                    ok = flash_mark.parse_read(out)["mark"] == new
+                    if ok:
+                        self._marks.marked(new)
+                        by = flash_mark.station_id(new["pub"])
+        if ours:
+            ok = self._keys_step(session, device_id, rekey=True) in ("ok", "same") and ok
+        return {"state": "done", "ok": ok, "by": by}
+
+    def _rekey(self, device_id, host):
+        answer = {"ok": False}
+        try:
+            ours = self._key_only(device_id)
+            logins = self._logins(device_id, host) if ours else self._identity_logins(device_id, host)
+            answer = camera_setup.with_camera(
+                host, logins, self._shell, lambda session: self._rekey_session(session, device_id, ours)
+            )
+            answer = dict(answer, ok=answer.get("state") == "done" and bool(answer.get("ok")))
+            if answer["ok"] and not ours:
+                answer["ok"] = bool(self._passwords.ensure_now(device_id, host))
+        except Exception:  # noqa: BLE001 - tried again in a minute
+            answer = {"ok": False}
+        finally:
+            self._rekeyed.emit(device_id, dict(answer))
+
+    def _rekey_done(self, device_id, answer):
+        self._busy = ""
+        if answer.get("ok"):
+            self._rekey_next.pop(device_id, None)
+            item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+            prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
+            if answer.get("by") and prepared.get("flash"):
+                self._devices.mark_prepared(device_id, dict(prepared, flash=dict(prepared["flash"], by=answer["by"])))
+            self._rotation.done(device_id)
+        self.changed.emit()
+        self._soon()
 
     def _wg_sync(self, device_id, host):
         answer = {"state": "failed"}

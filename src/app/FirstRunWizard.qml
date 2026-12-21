@@ -3,9 +3,11 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Two wizards in one window.
-// Account (first start, or "＋ Додати акаунт"): welcome (first start only), call sign, e-mail and the
-// password twice, done. No server here: the first account of a station works locally with the data
-// the station already had; servers are added in "Сервери".
+// Account (first start, or "＋ Додати акаунт"): welcome (first start only), e-mail, password and call sign, then the
+// letter's code (owner 2026-12-21, plan step 2: one account, in the cloud by itself), done. With no internet the
+// account is made here and the station goes on: the cloud and its code come later by themselves (a quiet note).
+// «У мене вже є акаунт»: e-mail and password, everything comes from the cloud. No server here: the first account
+// works locally with the data the station already had; servers are added in "Сервери".
 // Server ("＋ Додати сервер"): kind (locally / own group server / join), the group's name (with the station's check
 // that this PC can be reached from the internet: the group's network is WireGuard, this PC its hub) or the
 // invitation code, starting the group, done. No password: the group servers know the pilot by the account.
@@ -24,9 +26,9 @@ Popup {
  // The cloud is at work: «Далі» waits.
  readonly property bool cloudHolds: cloudKnown && cloudAccount.busy
  readonly property var pages: flow === "cloud" ? ["welcome", "signin"] : flow === "account"
-   ? (addMode ? ["account", "done"] : ["welcome", "account", "done"])
+   ? (addMode ? ["account", "done"] : (cloudKnown ? ["welcome", "account", "code", "done"] : ["welcome", "account", "done"]))
    : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
- readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово", signin: "Вхід"})
+ readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово", signin: "Вхід", code: "Пошта"})
  readonly property int index: pages.indexOf(page)
  // «Мережа»: the group is still being created or joined (owner, «Тести 2.0.50» test 5: «Далі» went on mid-step);
  // «Далі» waits until the step has finished, with success or an error.
@@ -52,7 +54,6 @@ Popup {
   callsignField.text = addMode ? "" : account.callsign
   emailField.text = ""
   clearPasswords()
-  stationField.text = account.stationName
   open()
  }
  // A new server of the current account ("＋ Додати сервер").
@@ -65,12 +66,13 @@ Popup {
   codeField.text = ""
   open()
  }
- function clearPasswords() { passwordField.text = ""; repeatField.text = ""; showPassword = false }
+ function clearPasswords() { passwordField.text = ""; showPassword = false }
  property bool showPassword: false
  function next() {
   error = ""
   if (page === "welcome") { flow = "account"; page = "account" }
   else if (page === "account") createPerson()
+  else if (page === "code") page = "done"
   else if (page === "kind") { if (!server) createServer(); else page = "details" }
   else if (page === "details") createServer()
   else if (page === "network") { if (!groupBusy) page = "done" }
@@ -93,17 +95,17 @@ Popup {
   if (i > 0) page = pages[i - 1]
  }
  function createPerson() {
+  if (emailField.text.trim() === "") { error = "Вкажіть пошту: за нею ви ввійдете на будь-якому ПК."; return }
   if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
-  if (passwordField.text !== repeatField.text) { error = "Паролі не збігаються."; return }
   error = account.createPerson(callsignField.text, emailField.text, passwordField.text)
   if (error !== "") return
-  if (!addMode && stationField.text.trim() !== "") account.saveStationName(stationField.text)
   // Kept only until the station moves to the new account, then forgotten.
   newPassword = addMode ? passwordField.text : ""
-  // The first account goes to the cloud by itself; the code from its letter is asked on «Готово».
-  if (!addMode && cloudKnown && account.email !== "") cloudAccount.enable(passwordField.text)
+  // The account goes to the cloud by itself: now (the letter's code on the next page), or once the PC is online.
+  if (cloudKnown && addMode) cloudAccount.joinLater(account.lastCreatedId, passwordField.text)
+  else if (cloudKnown) cloudAccount.join(passwordField.text)
   clearPasswords()
-  page = "done"
+  page = !addMode && cloudKnown ? "code" : "done"
  }
  function createServer() {
   var extra = choice === "owner" ? groupField.text : (choice === "member" ? codeField.text : "")
@@ -138,7 +140,7 @@ Popup {
    spacing: 10
    Text { text: "Вітаємо у FPV Uhyliant"; color: theme.text; font.pixelSize: 26; font.bold: true }
    Text {
-    text: "Створімо ваш акаунт: позивний, пошта й пароль. Сервери груп додаються потім у «Сервери»." + (devicesModel.items.length ? "\nВаші пристрої (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
+    text: "Створімо ваш акаунт: пошта, пароль і позивний. На будь-якому іншому ПК просто увійдіть ними — усе прийде саме." + (devicesModel.items.length ? "\nВаші пристрої (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Button {
@@ -158,7 +160,7 @@ Popup {
    sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn" }
   }
 
-  // Account: call sign, e-mail, password twice (and the station's name on the first start).
+  // Account: e-mail, password, call sign — nothing else (owner 2026-12-21).
   ColumnLayout {
    objectName: "wizardAccount"
    visible: root.page === "account"
@@ -167,10 +169,8 @@ Popup {
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
-    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
-    Text { text: "Пошта для відновлення"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: emailField; objectName: "wizardEmail"; placeholderText: "name@example.com (потрібна для серверів груп)"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
+    Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: emailField; objectName: "wizardEmail"; placeholderText: "name@example.com"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
     Text { text: "Пароль"; color: theme.text; font.pixelSize: 14 }
     RowLayout {
      Layout.fillWidth: true
@@ -185,23 +185,46 @@ Popup {
       contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
      }
     }
-    Text { text: "Пароль ще раз"; color: theme.text; font.pixelSize: 14 }
-    TextField {
-     id: repeatField
-     objectName: "wizardPasswordRepeat"
-     echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-     placeholderText: "Повторіть пароль"
-     maximumLength: 128
-     Layout.fillWidth: true
+    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
+   }
+   Text { text: "Пошта й пароль — ваш вхід на будь-якому ПК. Забудете пароль — задасте новий через пошту, дані лишаться."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  }
+
+  // The letter's code: the account goes to the cloud (or, with no internet, later by itself).
+  ColumnLayout {
+   objectName: "wizardCode"
+   visible: root.page === "code"
+   Layout.fillWidth: true
+   spacing: 10
+   readonly property bool confirming: root.cloudKnown && cloudAccount.confirming
+   Text { text: "Підтвердіть пошту"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   Text {
+    objectName: "wizardCloudState"
+    text: !root.cloudKnown ? "" : (cloudAccount.busy ? "Підключаю акаунт до хмари…"
+      : (cloudAccount.state === "on" ? "✓ Акаунт у хмарі: на іншому ПК увійдіть поштою й паролем."
+      : (cloudAccount.message !== "" ? cloudAccount.message : cloudAccount.status)))
+    color: root.cloudKnown && cloudAccount.state === "on" ? theme.ok : theme.text
+    font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   RowLayout {
+    visible: parent.confirming && !cloudAccount.busy
+    Layout.fillWidth: true
+    spacing: 8
+    TextField { id: cloudCode; objectName: "wizardCloudCode"; placeholderText: "Код із листа"; maximumLength: 20; Layout.fillWidth: true }
+    Button {
+     objectName: "wizardCloudConfirm"
+     text: "Підтвердити"
+     enabled: root.cloudKnown && !cloudAccount.busy && cloudCode.text.trim() !== ""
+     onClicked: { cloudAccount.confirm(cloudCode.text); cloudCode.text = "" }
     }
-    Text { visible: !root.addMode; text: "Назва станції"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: stationField; visible: !root.addMode; objectName: "wizardStation"; placeholderText: "Наприклад, Станція 1 (необов’язково)"; maximumLength: 40; Layout.fillWidth: true }
+    Button { objectName: "wizardCloudSendAgain"; text: "Надіслати ще раз"; flat: true; onClicked: cloudAccount.sendAgain() }
    }
    Text {
-    visible: repeatField.text !== "" && passwordField.text !== repeatField.text
-    text: "Паролі не збігаються"; color: theme.bad; font.pixelSize: 12
+    visible: root.cloudKnown && cloudAccount.state !== "on"
+    text: "Можна й пізніше: станція працює без хмари, а код попросить сама (у «Акаунті»)."
+    color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text { text: "Пароль потрібен, щоб перейти на цей акаунт на станції, і для входу у ваші групи з іншого ПК."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
   // Kind of server
@@ -290,35 +313,6 @@ Popup {
    }
   }
 
-  // «Готово»: the cloud account of the new account.
-  ColumnLayout {
-   visible: root.page === "done" && root.flow === "account" && !root.addMode && root.cloudKnown && account.email !== ""
-   Layout.fillWidth: true
-   spacing: 8
-   Text {
-    objectName: "wizardCloudState"
-    readonly property bool confirming: root.cloudKnown && cloudAccount.confirming
-    text: !root.cloudKnown ? "" : (cloudAccount.busy ? "Створюю хмарний акаунт…"
-      : (confirming ? cloudAccount.message
-      : (cloudAccount.message !== "" ? cloudAccount.message + " Увімкнути можна пізніше в «Акаунті»." : "✓ Хмарний акаунт увімкнено: на іншому ПК увійдіть поштою й паролем.")))
-    color: root.cloudKnown && cloudAccount.message !== "" && !confirming ? theme.warn : theme.text
-    font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-   // The address is confirmed by the letter's code before the cloud account exists.
-   RowLayout {
-    visible: root.cloudKnown && cloudAccount.confirming
-    Layout.fillWidth: true
-    spacing: 8
-    TextField { id: cloudCode; objectName: "wizardCloudCode"; placeholderText: "Код із листа"; maximumLength: 20; Layout.fillWidth: true }
-    Button {
-     objectName: "wizardCloudConfirm"
-     text: "Підтвердити"
-     enabled: root.cloudKnown && !cloudAccount.busy && cloudCode.text.trim() !== ""
-     onClicked: { cloudAccount.confirm(cloudCode.text); cloudCode.text = "" }
-    }
-   }
-  }
-
   Text { visible: root.error !== ""; text: root.error; color: theme.bad; font.pixelSize: 13; objectName: "wizardError"; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   RowLayout {
@@ -342,11 +336,12 @@ Popup {
     objectName: "wizardNext"
     visible: root.page !== "signin"
     big: false
-    enabled: !root.groupBusy && !(root.page === "done" && root.cloudHolds)
+    enabled: !root.groupBusy && !(root.page === "code" && root.cloudHolds)
     text: root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"
-      : (root.page === "done" ? (root.flow === "server" ? "Перейти на сервер" : (root.addMode ? "Перейти на новий акаунт" : "До станції")) : "Далі")))
+      : (root.page === "code" ? (root.cloudKnown && cloudAccount.state === "on" ? "Далі" : "Пізніше")
+      : (root.page === "done" ? (root.flow === "server" ? "Перейти на сервер" : (root.addMode ? "Перейти на новий акаунт" : "До станції")) : "Далі"))))
     onClicked: root.next()
    }
   }

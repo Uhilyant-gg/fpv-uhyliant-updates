@@ -1,6 +1,8 @@
-"""The cloud account on screen (owner 2026-12-21, scheme «Б»): «Акаунт» → «Хмара», signing in and «Забули пароль?»
-(the letter's code and a new password, no recovery code), signing in from the first-start wizard.
-UH_SHOT=<file> saves a picture of «Акаунт», UH_SHOT_SIGNIN=<file> one of the sign-in after «Забули пароль?»."""
+"""The account on screen (owner 2026-12-21, scheme «Б», plan step 2 «один акаунт»): «Акаунт» with the cloud in it (no
+switch), «Вийти на всіх інших ПК», signing in and «Забули пароль?» (the letter's code and a new password), the
+first-start wizard (e-mail, password, call sign, then the letter's code).
+UH_SHOT=<file> saves a picture of «Акаунт», UH_SHOT_SIGNIN=<file> one of the sign-in after «Забули пароль?»,
+UH_SHOT_WIZARD=<file> one of the wizard's account page."""
 
 import os
 import subprocess
@@ -34,9 +36,11 @@ calls = []
 def said(name):
     return lambda self, *a: calls.append((name, *a))
 
-Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str,
+Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str, 'note': str,
                        'busy': bool, 'codeSent': bool, 'confirming': bool},
-             {'enable': ((str,), None, said('enable')), 'disable': ((), None, said('disable')),
+             {'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')),
+              'joinLater': ((str, str), None, said('joinLater')), 'sendAgain': ((), None, said('sendAgain')),
+              'logoutOthers': ((str, str), str, lambda self, a, b: (calls.append(('logoutOthers', a, b)), '')[1]),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
               'resetPassword': ((str, str, str), None, said('reset')),
               'confirm': ((str,), None, said('confirm')),
@@ -50,14 +54,16 @@ Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'h
                 'dismissSetup': ((), None, lambda self: None)})
 Devices = make('Devices', {'items': 'QVariantList'})
 Group = make('Group', {'status': str, 'message': str})
-cloud = Cloud(available=True, state='off', status='Акаунт є лише на цьому ПК.', message='',
-              busy=False, codeSent=False, confirming=False)
+Rotation = make('Rotation', {'state': 'QVariantMap'})
+cloud = Cloud(available=True, state='off', status='Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК.',
+              message='', note='Хмара: введіть пароль акаунта в «Акаунті».', busy=False, codeSent=False, confirming=False)
+rotation = Rotation(state={'at': 0, 'left': []})
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
                   inFlight=False, personId='p1', stationName='', lastCreatedId='', activeId='a')
 engine = QQmlEngine()
 ctx = engine.rootContext()
 keep = {'account': account, 'cloudAccount': cloud, 'devicesModel': Devices(items=[]),
-        'groupServer': Group(status='', message='')}
+        'groupServer': Group(status='', message=''), 'keyRotation': rotation}
 for name, obj in keep.items():
     ctx.setContextProperty(name, obj)
 
@@ -76,30 +82,37 @@ def click(root, name):
     QMetaObject.invokeMethod(find(root, name), 'clicked')
     app.processEvents()
 
-# «Акаунт»
-_c, panel = load('AccountPanel.qml', width=700, height=1100)
+# «Акаунт»: the cloud is part of the account, no switch.
+_c, panel = load('AccountPanel.qml', width=700, height=1300)
 app.processEvents()
-assert find(panel, 'cloudStatus').property('text') == 'Акаунт є лише на цьому ПК.'
-assert find(panel, 'cloudBlock').property('visible') and find(panel, 'cloudBlock').property('height') > 50
+assert find(panel, 'cloudStatus').property('text').startswith('Введіть пароль акаунта')
+assert panel.findChild(QObject, 'cloudOff') is None, 'no «Вимкнути на цьому ПК»'
+assert find(panel, 'cloudEnablePassword').property('visible'), 'an account made before: its password once'
 find(panel, 'cloudEnablePassword').setProperty('text', 'very secret words')
 click(panel, 'cloudEnable')
 assert ('enable', 'very secret words') in calls
 assert find(panel, 'cloudEnablePassword').property('text') == '', 'the password does not stay in the field'
-# A new cloud account: the code from the letter, then the account exists.
-cloud.set(confirming=True, message='Лист із кодом відправлено на pilot@example.com. Введіть код, щоб увімкнути хмару.')
+# A new account: the code from the letter, then it is in the cloud.
+cloud.set(confirming=True, note='Хмара: введіть код із листа, надісланого на pilot@example.com.',
+          status='Введіть код із листа, надісланого на pilot@example.com.')
 app.processEvents()
 assert find(panel, 'cloudConfirmCode').property('visible')
 assert not find(panel, 'cloudEnablePassword').property('visible'), 'the code, not the password again'
 find(panel, 'cloudConfirmCode').setProperty('text', 'AB12CD34')
 click(panel, 'cloudConfirm')
 assert ('confirm', 'AB12CD34') in calls
-cloud.set(confirming=False, message='')
+click(panel, 'cloudSendAgain')
+assert ('sendAgain',) in calls
+cloud.set(confirming=False, message='', state='off', note='', status='Немає інтернету: станція працює, хмара підключиться сама, щойно він з’явиться.')
 app.processEvents()
+assert not find(panel, 'cloudEnablePassword').property('visible'), 'no internet: nothing is asked'
 assert not find(panel, 'accountEmail').property('readOnly')
+assert not find(panel, 'accountLogoutOthersStart').property('enabled'), 'not in the cloud yet'
 cloud.set(state='on', status='✓ Синхронізовано о 12:00')
 app.processEvents()
-assert find(panel, 'accountEmail').property('readOnly'), 'the cloud account is known by its e-mail'
-for gone in ('recoveryCode', 'cloudNewCode'):
+assert find(panel, 'accountEmail').property('readOnly'), 'the account is known by its e-mail'
+assert not find(panel, 'cloudEnablePassword').property('visible')
+for gone in ('recoveryCode', 'cloudNewCode', 'cloudOff'):
     assert panel.findChild(QObject, gone) is None, gone
 # A new password goes through the cloud.
 panel.setProperty('changingPassword', True)
@@ -108,6 +121,25 @@ find(panel, 'accountNewPassword').setProperty('text', 'another long one')
 find(panel, 'accountRepeatPassword').setProperty('text', 'another long one')
 click(panel, 'accountPasswordSave')
 assert ('change', 'very secret words', 'another long one') in calls and ('setPassword',) not in calls
+# «Вийти на всіх інших ПК»: the current and a new password; never in flight.
+account.set(inFlight=True)
+app.processEvents()
+assert not find(panel, 'accountLogoutOthersStart').property('enabled')
+account.set(inFlight=False)
+app.processEvents()
+assert find(panel, 'accountLogoutOthersStart').property('enabled')
+click(panel, 'accountLogoutOthersStart')
+assert find(panel, 'accountLogoutNew').property('visible')
+find(panel, 'accountLogoutOld').setProperty('text', 'another long one')
+find(panel, 'accountLogoutNew').setProperty('text', 'brand new words')
+click(panel, 'accountLogoutConfirm')
+assert ('logoutOthers', 'another long one', 'brand new words') in calls
+assert not find(panel, 'accountLogoutNew').property('visible') and find(panel, 'accountLogoutNew').property('text') == ''
+rotation.set(state={'at': 1800000000, 'left': ['Ніс', 'Хвіст']})
+app.processEvents()
+assert 'Ніс, Хвіст' in find(panel, 'accountRotationState').property('text')
+cloud.set(message='✓ Інші ПК вийшли з акаунта. Ключі станції й пароль камер змінено; камери отримають їх самі, щойно будуть на зв’язку на землі.')
+app.processEvents()
 
 shot = os.environ.get('UH_SHOT')
 if shot:
@@ -170,8 +202,8 @@ ApplicationWindow {
 click(sign, 'cloudSubmit')
 assert calls[-1] == ('reset', 'pilot@example.com', 'AB12CD34', 'brand new words')
 
-# The first start: «У мене вже є акаунт»; a new first account goes to the cloud by itself.
-cloud.set(codeSent=False, state='off')
+# The first start: «У мене вже є акаунт»; a new account: e-mail, password, call sign, then the letter's code.
+cloud.set(codeSent=False, state='off', message='', note='', status='', confirming=False)
 window = QQuickWindow()
 window.resize(900, 800)
 _c3, wizard = load('FirstRunWizard.qml', parent=window.contentItem())
@@ -192,25 +224,79 @@ app.processEvents()
 assert wizard.property('page') == 'welcome'
 calls.clear()
 child('wizardNext').clicked.emit()
-for field, value in (('wizardCallsign', 'Сокіл'), ('wizardEmail', 'new@example.com'),
-                     ('wizardPassword', 'very secret words'), ('wizardPasswordRepeat', 'very secret words')):
-    child(field).setProperty('text', value)
+pages = wizard.property('pages')
+assert (pages.toVariant() if hasattr(pages, 'toVariant') else pages) == ['welcome', 'account', 'code', 'done']
+for gone in ('wizardPasswordRepeat', 'wizardStation'):
+    assert wizard.findChild(QObject, gone) is None and wizard.property('contentItem').findChild(QObject, gone) is None, gone
+child('wizardCallsign').setProperty('text', 'Сокіл')
+child('wizardPassword').setProperty('text', 'very secret words')
 child('wizardNext').clicked.emit()
 app.processEvents()
-assert wizard.property('page') == 'done' and ('enable', 'very secret words') in calls, calls
+assert wizard.property('page') == 'account' and 'пошту' in child('wizardError').property('text'), 'the e-mail is needed'
+child('wizardEmail').setProperty('text', 'new@example.com')
+child('wizardPassword').setProperty('text', 'very secret words')
+wizard_shot = os.environ.get('UH_SHOT_WIZARD')
+if wizard_shot:
+    WIZARD = b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ visible: true; width: 820; height: 560; color: theme.bg
+ font.family: theme.font; font.pixelSize: 14
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover
+ palette.highlight: theme.accent; palette.placeholderText: theme.textFaint
+ FirstRunWizard { id: w }
+ Component.onCompleted: { w.begin(false); w.next() }
+}
+'''
+    wizard_component = QQmlComponent(engine)
+    wizard_component.setData(WIZARD, QUrl.fromLocalFile(str(Path('WizardShot.qml').resolve())))
+    wizard_window = wizard_component.create()
+    assert wizard_window is not None, wizard_component.errors()
+    for _ in range(60): app.processEvents()
+    wizard_window.grabWindow().save(wizard_shot)
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'code' and ('join', 'very secret words') in calls, calls
+assert child('wizardPassword').property('text') == '', 'the password does not stay in the field'
 cloud.set(busy=True)
 app.processEvents()
 assert not child('wizardNext').property('enabled'), 'the cloud is still at work'
-cloud.set(busy=False)
+assert 'Підключаю' in child('wizardCloudState').property('text')
+cloud.set(busy=False, confirming=True, message='Лист із кодом відправлено на new@example.com. Введіть код із нього.')
 app.processEvents()
-assert child('wizardNext').property('enabled')
-cloud.set(confirming=True, message='Лист із кодом відправлено на new@example.com. Введіть код, щоб увімкнути хмару.')
-app.processEvents()
+assert child('wizardNext').property('enabled') and child('wizardNext').property('text') == 'Пізніше'
 assert 'Лист із кодом' in child('wizardCloudState').property('text')
 child('wizardCloudCode').setProperty('text', 'ZX98')
 child('wizardCloudConfirm').clicked.emit()
 app.processEvents()
 assert calls[-1] == ('confirm', 'ZX98'), calls
+cloud.set(confirming=False, message='', state='on')
+app.processEvents()
+assert child('wizardCloudState').property('text').startswith('✓') and child('wizardNext').property('text') == 'Далі'
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'done'
+# No internet: the account is made and the station goes on; the cloud follows by itself.
+cloud.set(state='off', status='Немає інтернету: станція працює, хмара підключиться сама, щойно він з’явиться.')
+wizard.begin(False)
+child('wizardNext').clicked.emit()
+for field, value in (('wizardEmail', 'new@example.com'), ('wizardPassword', 'very secret words'), ('wizardCallsign', 'Сокіл')):
+    child(field).setProperty('text', value)
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert 'Немає інтернету' in child('wizardCloudState').property('text') and child('wizardNext').property('enabled')
+# «＋ Додати акаунт»: that account goes to the cloud once the station runs it.
+calls.clear()
+account.set(lastCreatedId='p2')
+wizard.begin(True)
+for field, value in (('wizardEmail', 'two@example.com'), ('wizardPassword', 'other secret words'), ('wizardCallsign', 'Яструб')):
+    child(field).setProperty('text', value)
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'done' and calls == [('joinLater', 'p2', 'other secret words')], calls
 print('ok')
 """
 

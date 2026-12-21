@@ -93,6 +93,8 @@ Item {
     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
+  // The account is in the cloud by itself: its state, and what it needs from the pilot (one account, no switch).
+  CloudBlock { visible: root.cloudKnown; Layout.fillWidth: true }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
   // The password: one line while it is set; the fields only when changing it.
@@ -153,10 +155,92 @@ Item {
    }
   }
 
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
-  // The cloud account: the same account, cameras and settings on every PC (owner, 2026-12-21).
-  CloudBlock { visible: root.cloudKnown; Layout.fillWidth: true }
   Rectangle { visible: root.cloudKnown; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  // «Вийти на всіх інших ПК» (owner 2026-12-21): every other PC's sign-in ends, a new password, new station keys and
+  // cameras' password (each camera gets them on the ground; those not reached yet are listed).
+  ColumnLayout {
+   id: others
+   objectName: "accountLogoutOthers"
+   visible: root.cloudKnown
+   property bool asking: false
+   property bool show: false
+   property string error: ""
+   readonly property bool rotationKnown: typeof keyRotation !== "undefined" && keyRotation !== null
+   readonly property var rotation: rotationKnown ? (keyRotation.state || ({})) : ({})
+   Layout.fillWidth: true
+   Layout.topMargin: 8
+   spacing: 8
+   RowLayout {
+    visible: !others.asking
+    Layout.fillWidth: true
+    spacing: 10
+    Text {
+     text: "Загубили ПК або продали його? Інші ПК вийдуть з акаунта, а ключі станції й пароль камер зміняться."
+     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Button {
+     objectName: "accountLogoutOthersStart"
+     text: "Вийти на всіх інших ПК"
+     enabled: !account.inFlight && root.cloudKnown && (cloudAccount.state === "on" || cloudAccount.state === "offline")
+     Layout.preferredHeight: theme.target
+     onClicked: { others.error = ""; others.asking = true }
+    }
+   }
+   Text {
+    visible: !others.asking && account.inFlight
+    text: "Під час польоту недоступно."
+    color: theme.textFaint; font.pixelSize: 12
+   }
+   GridLayout {
+    visible: others.asking
+    columns: 2; columnSpacing: 12; rowSpacing: 8
+    Layout.fillWidth: true
+    Text { text: "Поточний пароль"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: othersOld; objectName: "accountLogoutOld"; echoMode: others.show ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
+    Text { text: "Новий пароль"; color: theme.text; font.pixelSize: 14 }
+    RowLayout {
+     Layout.fillWidth: true
+     spacing: 6
+     TextField { id: othersNew; objectName: "accountLogoutNew"; echoMode: others.show ? TextInput.Normal : TextInput.Password; placeholderText: "Щонайменше 8 символів"; maximumLength: 128; Layout.fillWidth: true }
+     Button {
+      Layout.preferredWidth: 40; Layout.preferredHeight: 40
+      Accessible.name: others.show ? "Сховати пароль" : "Показати пароль"
+      ToolTip.visible: hovered; ToolTip.text: Accessible.name
+      onClicked: others.show = !others.show
+      contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: others.show ? "eye-off" : "eye"; color: theme.text } }
+     }
+    }
+   }
+   RowLayout {
+    visible: others.asking
+    Layout.fillWidth: true
+    Text { objectName: "accountLogoutError"; text: others.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    Button { text: "Скасувати"; flat: true; onClicked: { othersOld.text = ""; othersNew.text = ""; others.show = false; others.error = ""; others.asking = false } }
+    Button {
+     objectName: "accountLogoutConfirm"
+     text: "Вийти на всіх інших ПК"
+     enabled: root.cloudKnown && !cloudAccount.busy
+     Layout.preferredHeight: theme.target
+     onClicked: {
+      var e = cloudAccount.logoutOthers(othersOld.text, othersNew.text)
+      if (e !== "") { others.error = e; return }
+      othersOld.text = ""; othersNew.text = ""; others.show = false; others.error = ""
+      others.asking = false
+      root.copyAgain()
+     }
+    }
+   }
+   Text {
+    objectName: "accountRotationState"
+    visible: (others.rotation.at || 0) > 0
+    text: (others.rotation.left || []).length === 0
+      ? "✓ Усі камери вже мають нові ключі й пароль."
+      : "Ще не отримали нові ключі й пароль (отримають самі, щойно будуть на зв’язку на землі): " + others.rotation.left.join(", ")
+    color: (others.rotation.left || []).length === 0 ? theme.ok : theme.warn
+    font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+  }
+  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
   // The owner's own password for all cameras (owner, 2026-12-07): kept in Windows' vault, put on every camera.
   ColumnLayout {
    id: cameraPassword
