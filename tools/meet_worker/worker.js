@@ -1,6 +1,7 @@
 // «Довідник» (rendezvous) for FPV Uhyliant: where a station / camera is now.
 // The same worker keeps the stations' cloud accounts: /v1/account/* and /v1/data, see account.js; and the firmware
-// licences: /v1/licence/*, see licence.js; and the groups: /v1/group/* and /v1/account/delete, see group.js.
+// licences: /v1/licence/*, see licence.js; the groups: /v1/group/* and /v1/account/delete, see group.js; and the
+// cameras' own passes and removed stations: /v1/cam/*, see camera.js.
 // Owner's choice 2026-12-07 («2 зараз, 1 потім»): no relay, only addresses, so a camera finds its group PC after the
 // PC changed network (and both punch through NAT at once).
 //
@@ -38,6 +39,7 @@ import { DurableObject } from "cloudflare:workers";
 import { accountRequest, keepMailKey, limited, sessionEmail } from "./account.js";
 import { licenceRequest } from "./licence.js";
 import { deleteAccount, groupRequest } from "./group.js";
+import { cameraRequest } from "./camera.js";
 
 export { Account } from "./account.js";
 export { Licences } from "./licence.js";
@@ -191,6 +193,7 @@ export default {
       if (await limited(env, ip, "licence", 600)) return json({ error: "too many" }, 429);
       return licenceRequest(request, env, url, (r) => sessionEmail(r, env));
     }
+    if (url.pathname.startsWith("/v1/cam/")) return cameraRequest(request, env, url, ip);
     const turn = url.pathname.match(/^\/v1\/turn\/([^/]+)$/);
     if (turn) return turnCredentials(request, env, turn[1], ip);
     const match = url.pathname.match(/^\/v1\/where\/([^/]+)$/);

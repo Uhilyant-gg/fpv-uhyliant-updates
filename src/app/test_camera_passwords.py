@@ -415,3 +415,31 @@ def test_a_password_just_put_on_the_camera_is_tried_at_once_despite_its_earlier_
     camera = Camera()
     runtime, vault, _ = make(camera)
     assert runtime.ensure_now("c1", HOST) and forgotten == [(HOST, "root", gens(vault)[-1])]
+
+
+def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():
+    """Plan «акаунти і групи», step 4: the camera's own pass to the cloud (camera_pass)."""
+    import camera_pass
+
+    one, vault_one, _ = make(Camera())
+    assert one.cloud_pass("c1", create=False) == {}
+    first = one.cloud_pass("c1")
+    assert camera_pass.valid(first["current"]) and first["previous"] == []
+    assert one.cloud_pass("c1") == first, "made once"
+    # every change of the camera's password makes a new pass; the old one stays «previous» (the camera still has it)
+    one.rotate_camera("c1")
+    second = one.cloud_pass("c1")
+    assert second["current"] != first["current"] and second["previous"] == [first["current"]]
+    assert one.cloud_pass("c2", create=False) == {}, "only cameras that had one"
+    # another PC of the account: the same pass, and the newer one wins on both
+    two, _, _ = make(Camera())
+    items = one.cloud_items(["c1"])
+    assert items["secret:camera-on:c1"]["pass"] == second["current"]
+    assert two.cloud_apply("secret:camera-on:c1", items["secret:camera-on:c1"])
+    assert two.cloud_pass("c1") == second
+    one._clock = lambda: 2_000_000_000
+    one.rotate_camera("c1")
+    two.cloud_apply("secret:camera-on:c1", one.cloud_items(["c1"])["secret:camera-on:c1"])
+    one.cloud_apply("secret:camera-on:c1", two.cloud_items(["c1"])["secret:camera-on:c1"])
+    assert one.cloud_pass("c1") == two.cloud_pass("c1")
+    assert two.cloud_pass("c1")["previous"][-2:] == [first["current"], second["current"]]
