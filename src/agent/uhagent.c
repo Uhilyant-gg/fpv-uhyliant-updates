@@ -1878,6 +1878,38 @@ static int vp_sel = 0;                /* 0 nothing, 1 «Авто», 2…10 the k
 static int64_t vp_heard_ms = -1;      /* the last status request with the presets block */
 static int rep_loss100 = 0, rep_jitter = 0, rep_ping = -1, rep_valid = 0, rep_lost = 0;
 static uint32_t rep_count = 0;        /* status requests with the block, ever (a new second of figures) */
+/* Numbered figures (audit 2.1.37 Є, «Авто» counter; stations from 2.1.44: flag bit 2, the number in bits 8–15). The
+ * station measures one second and sends it with every status request (2×/s, and once more on each other path it
+ * probes), while «Авто» here ticks on its own clock: counting requests judged one station second twice or skipped
+ * one as the two clocks drifted, so a single bad second could count as two and step the video down, then up again.
+ * Now each numbered second is judged exactly once, in order (up to REP_QUEUE kept between two ticks), and a tick with
+ * no new second yet only waits. A station without numbers: the old way. */
+#define REP_QUEUE 4
+typedef struct { int loss100, jitter, ping, lost; } vreport;
+static vreport rep_q[REP_QUEUE];
+static int rep_q_n = 0, rep_numbered = 0, rep_last_no = -1;
+
+/* A numbered second from a status request (under vp_lock): kept once, however many requests carry it. */
+static void vp_report_numbered(int no, int loss100, int jitter, int ping, int lost) {
+    if (no == rep_last_no) return;
+    rep_last_no = no;
+    if (rep_q_n == REP_QUEUE) {  /* ticks stalled: the oldest second goes */
+        memmove(rep_q, rep_q + 1, sizeof(vreport) * (REP_QUEUE - 1));
+        rep_q_n--;
+    }
+    rep_q[rep_q_n++] = (vreport){loss100, jitter, ping, lost};
+    rep_count++;
+}
+
+/* The seconds kept since the last tick into rep_* one at a time (0: none left). */
+static int vp_report_next(void) {
+    if (!rep_q_n) return 0;
+    vreport r = rep_q[0];
+    memmove(rep_q, rep_q + 1, sizeof(vreport) * (REP_QUEUE - 1));
+    rep_q_n--;
+    rep_loss100 = r.loss100; rep_jitter = r.jitter; rep_ping = r.ping; rep_lost = r.lost;
+    return 1;
+}
 /* What the encoder holds (as the agent set or read it), the pilot's bitrate before the spares' share. */
 static int ap_known = 0, ap_w = 0, ap_h = 0, ap_fps = 0, ap_kbps = 0, ap_enc = 0, ap_failed = 0, vp_out = 0;
 /* The picture size Waybeam runs with is known (read from it, or set by us). video0.size is NOT one of Waybeam's live
@@ -1910,6 +1942,24 @@ static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
 #define AU_SHORT_BAD 3
 #define AU_CLEAN_BEFORE 10
 static int au_clean_run = 0, au_episode_short = 0;
+/* Calm climbing (audit 2.1.37 Є, «Авто» jitter: the quality flipped down and up). A link that could not carry a rate
+ * climbed straight back to it after ~30 clean seconds, failed there again, and so on (a flip every half minute). Now «Авто» remembers the rate it
+ * stepped down FROM (au_fail_k) and climbs to AU_FAIL_NEAR of it or higher only after au_fail_hold clean seconds in a
+ * row: AU_HOLD_FIRST the first time, twice as long each time it fails there again within AU_FAIL_MEMORY seconds (up to
+ * AU_HOLD_MAX). Only an episode's first step names that rate: the steps after it in the same episode are the link
+ * being bad, not new rates that failed. Proven good there (clean long enough at it) = the gate opens; the doubling is remembered a while. The
+ * way DOWN is never slower (flight safety): only the way back up waits. Uneven arrival alone (no losses, ping fine)
+ * is a weaker sign — RFC 3550 jitter is smoothed and lags the rate change by seconds, so right after a step it still
+ * reads high — and needs twice the bad seconds (AU_JITTER_ONLY_X). A second in the middle band (neither bad nor clean)
+ * keeps the bad count instead of clearing it: an on-off lossy link (3 %, 1 %, 3 %…) no longer hides between the
+ * thresholds and never steps down; only a clean second starts the count again. */
+#define AU_FAIL_NEAR 0.95
+#define AU_HOLD_FIRST 60  /* longer than the usual climb back (×1.1 every 10 s: ~30 s from one step down) */
+#define AU_HOLD_MAX 480
+#define AU_FAIL_MEMORY 600
+#define AU_JITTER_ONLY_X 2
+static int au_fail_k = 0, au_fail_last_k = 0, au_fail_hold = 0, au_since_fail = AU_FAIL_MEMORY;
+static int au_ep_steps = 0;  /* steps down in this bad episode: only its first names the rate that failed */
 /* The station heard, but no figures to decide by (owner 2026-12-15, «Авто на камері»: «no reports = degrade step by
  * step, never stop video»). The station says its video is lost (flag bit 1: a congested link lets the small control
  * packets through and drops the video), or its figures stopped after they had come (its window closed, its own
@@ -1932,7 +1982,7 @@ static int au_quiet = 0, au_figs_seen = 0;
 #define AU_PAUSE_SKIP_MS 2000
 static int au_lowest_run = 0, au_pause_req = 0;
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES,
-       AR_SECOND_DOWN, AR_SECOND_UP, AR_PAUSE };
+       AR_SECOND_DOWN, AR_SECOND_UP, AR_PAUSE, AR_HOLD };
 
 static int vp_parse(const char *text, vpreset *slots, uint32_t *id, int *lim) {
     char buf[VP_TABLE_MAX + 1], *save = NULL;
@@ -2267,7 +2317,29 @@ static void au_good_load(void) {
 }
 
 /* The link was clean at «Авто»'s present rate long enough: that rate is the one to start (and come back) at. */
+/* A real step down FROM failed_k (losses, ping or uneven arrival; never a quiet or a frames-only step): see AU_HOLD_FIRST. */
+static void au_fail_note(int failed_k) {
+    int recent = au_fail_hold > 0 && au_since_fail < AU_FAIL_MEMORY;
+    if (recent && au_fail_last_k > 0 && failed_k >= au_fail_last_k * 0.9) {
+        /* climbed back and failed there again: wait twice as long next time */
+        au_fail_hold = au_fail_hold * 2 < AU_HOLD_MAX ? au_fail_hold * 2 : AU_HOLD_MAX;
+    } else if (!recent) {
+        au_fail_hold = AU_HOLD_FIRST;
+    }  /* still on the way down: the hold stays */
+    au_fail_k = au_fail_last_k = failed_k;
+    au_since_fail = 0;
+}
+
+/* The most «Авто» may climb to now: never into AU_FAIL_NEAR of the failed rate before au_fail_hold clean seconds. */
+static int au_gate(int want) {
+    if (au_fail_k <= 0 || want < au_fail_k * AU_FAIL_NEAR || au_clean_run >= au_fail_hold) return want;
+    int cap = (int)(au_fail_k * AU_FAIL_NEAR) / 64 * 64;
+    if (cap >= au_fail_k * AU_FAIL_NEAR) cap -= 64;
+    return cap > au_kbps ? cap : au_kbps;
+}
+
 static void au_good_note(void) {
+    if (au_fail_k > 0 && au_kbps >= au_fail_k * AU_FAIL_NEAR) au_fail_k = 0;  /* proven good there: the gate opens */
     if (au_kbps == au_good_k && au_fps == au_good_f) return;
     au_good_k = au_kbps;
     au_good_f = au_fps;
@@ -2303,7 +2375,7 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_fast = 1;
     au_target = au_good_k;
     au_quiet = au_figs_seen = 0;
-    au_on = 1;
+    au_on = 1;  /* a second kept since the last tick is judged at once (the preset by hand clears them each tick) */
 }
 
 static int au_react(void) { return lim_react < 0 || lim_react > 2 ? 1 : lim_react; }
@@ -2366,17 +2438,22 @@ static void au_second(int w, int h) {
     au_quiet_end();
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
+    if (au_since_fail < AU_FAIL_MEMORY) au_since_fail++;
     if (why) {
         if (au_bad == 0) au_episode_short = au_clean_run >= AU_CLEAN_BEFORE;  /* a new episode on a clean link */
         au_bad++;
         au_clean_run = 0;
     } else {
-        au_bad = 0;
         au_lowest_run = 0;
-        if (good) au_clean_run++;
+        if (good) {  /* clean: the count starts again; the middle band keeps it (see AU_JITTER_ONLY_X) */
+            au_bad = 0;
+            au_clean_run++;
+            au_ep_steps = 0;
+        }
     }
     au_good = good ? au_good + 1 : 0;
     int needed = react[r][0];
+    if (why == 4) needed *= AU_JITTER_ONLY_X;  /* uneven arrival alone: a weaker, lagging sign */
     if (au_episode_short && needed <= AU_SHORT_BAD) needed = AU_SHORT_BAD + 1;
     if (why) au_fast = 0;  /* the quick climb ends at the first bad second */
     /* The pilot may have moved the limits: inside them at once. */
@@ -2386,7 +2463,8 @@ static void au_second(int w, int h) {
     if (au_fps < flow) au_fps = flow;
     if (au_fps > fhigh) au_fps = fhigh;
     if (au_kbps != k0 || au_fps != f0) { au_reason = AR_LIMITS; au_why = 0; au_trend = 0; }
-    if (au_bad >= needed) {
+    int k_step = au_kbps;
+    if (why && au_bad >= needed) {
         au_bad = 0;
         au_episode_short = 0;
         au_why = why; au_trend = 1;
@@ -2394,6 +2472,7 @@ static void au_second(int w, int h) {
             th_level--;  /* owner decision A: the second stream gives way first, the main video stays */
             au_reason = AR_SECOND_DOWN;
         } else if (au_step_down(w, h)) {
+            if (au_kbps < k_step && au_ep_steps++ == 0) au_fail_note(k_step);  /* the link could not carry k_step */
             au_reason = AR_DOWN;
             au_lowest_run = 0;
         } else {
@@ -2414,10 +2493,14 @@ static void au_second(int w, int h) {
     } else if (au_fast && good) {
         /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
         int below = au_target > 0 && au_kbps < au_target;  /* back to a rate proven good */
-        int top = below && au_target < high ? au_target : high;
+        int top = au_gate(below && au_target < high ? au_target : high);
         if (au_kbps >= high) {
             au_fast = 0;
             au_good_note();
+        } else if (au_kbps >= top) {
+            au_fast = 0;  /* at the gate under a rate that failed lately: the usual climb, with its wait */
+            au_good_note();
+            au_why = 0; au_reason = AR_HOLD; au_trend = 0;
         } else if (au_good >= (below ? 1 : 2)) {
             au_good = 0;
             au_good_note();  /* clean at this rate: proven */
@@ -2430,7 +2513,7 @@ static void au_second(int w, int h) {
     } else if (au_good >= react[r][1]) {
         au_good = 0;
         au_good_note();  /* clean at this rate long enough: proven */
-        int before_k = au_kbps, before_f = au_fps;
+        int before_k = au_kbps, before_f = au_fps, held = 0;
         int c = fps_ceiling(au_kbps, flow, fhigh);
         if (au_fps < c) {
             int next = c;
@@ -2440,10 +2523,13 @@ static void au_second(int w, int h) {
         } else if (au_kbps < high) {
             int stepped = round64(au_kbps * up_k[r]);
             if (stepped <= au_kbps) stepped = au_kbps / 64 * 64 + 64;
-            au_kbps = stepped < high ? stepped : high;
+            int want = stepped < high ? stepped : high;
+            au_kbps = au_gate(want);
+            held = au_kbps < want;
         }
         au_why = 0;
         if (au_kbps != before_k || au_fps != before_f) { au_reason = AR_UP; au_trend = 2; }
+        else if (held) { au_reason = AR_HOLD; au_trend = 0; }
         else { au_reason = AR_TOP; au_trend = 0; }
     }
 }
@@ -2548,6 +2634,7 @@ static void *vp_loop(void *unused) {
     int64_t pause_until = 0, skip_until = 0;
     int64_t next_second = 0;
     uint32_t seen = 0;
+    int waited = 0, got_second = 0;  /* ticks with no new numbered second (rep_numbered); one came in this tick */
     int was_sel = 0;
     int64_t read_ms = -10000, floor_ms = 0;
     for (;;) {
@@ -2606,8 +2693,32 @@ static void *vp_loop(void *unused) {
                 au_target = au_good_k;
             }
             if (out) pause_until = 0;  /* no station: whatever gets through is the main video */
-            if (!out && second && now < skip_until) {
-                seen = rep_count;  /* paused or just back: the station's figures tell the pause, not the link */
+            if (!out && now < skip_until) {
+                if (second) seen = rep_count;  /* paused or just back: the figures tell the pause, not the link */
+                rep_q_n = 0;
+            } else if (!out && rep_valid && rep_numbered) {
+                /* Each station second once, in order, judged as soon as it comes (no wait for our own tick: never
+                 * slower than before). A tick with none new: its clock is a little behind ours, so the first such
+                 * tick only waits; from the second on the figures stopped (AU_QUIET_WAIT). */
+                if (rep_q_n) {
+                    waited = 0;
+                    got_second = 1;
+                    while (!au_pause_req && vp_report_next()) {
+                        au_figs_seen = 1;
+                        au_second(ap_w, ap_h);
+                    }
+                    rep_q_n = 0;  /* a pause asked: the rest tells the pause, not the link */
+                    seen = rep_count;
+                }
+                if (second) {
+                    if (!got_second && ++waited >= 2 && au_figs_seen) au_quiet_second(AR_NO_FIGURES, ap_w, ap_h);
+                    got_second = 0;
+                }
+                if (au_pause_req) {
+                    au_pause_req = 0;
+                    pause_until = now + AU_PAUSE_MS;
+                    skip_until = pause_until + AU_PAUSE_SKIP_MS;
+                }
             } else if (!out && second) {
                 if (rep_valid && rep_count != seen) {
                     seen = rep_count;
@@ -2625,6 +2736,7 @@ static void *vp_loop(void *unused) {
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
         } else {
             au_on = 0;
+            rep_q_n = 0;
             pause_until = 0;  /* a preset by hand: never paused */
             th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, paused only without the station */
             vpreset p = vp_slots[sel];
@@ -2727,8 +2839,14 @@ static void vp_request(const uint8_t *v, int count, int64_t now) {
     vp_sel = sel;
     vp_heard_ms = now;
     rep_valid = flags & 1;
-    rep_lost = (flags & 2) != 0;
-    if (rep_valid) {
+    rep_numbered = (flags & 4) != 0;
+    if (!rep_valid) {
+        rep_lost = (flags & 2) != 0;
+        rep_last_no = -1;
+    } else if (rep_numbered) {
+        vp_report_numbered(flags >> 8 & 0xFF, loss, jitter, ping == 0xFFFF ? -1 : ping, (flags & 2) != 0);
+    } else {
+        rep_lost = (flags & 2) != 0;
         rep_loss100 = loss; rep_jitter = jitter; rep_ping = ping == 0xFFFF ? -1 : ping;
         rep_count++;
     }

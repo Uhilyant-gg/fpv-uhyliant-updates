@@ -374,6 +374,8 @@ AUTO_REASONS = {
     11: "канал добрий — друге відео (USB) повертається",
     # The last step (owner 2026-12-16, uhagent.c AU_PAUSE_AFTER): the telemetry and the controls go last.
     12: "канал не тримає й найнижчого бітрейту — основне відео на 2 с на паузі, щоб пройшли телеметрія й керування",
+    # Audit 2.1.37 Є (uhagent.c AU_HOLD_FIRST): a rate that failed lately is tried again only after a clean wait.
+    13: "канал добрий, але трохи вище нещодавно не тримав — камера чекає, щоб якість не стрибала",
 }
 # The camera eases the video for its chip's heat (uhagent.c heat_cap, the agent's «uh_heat» level), whatever «Авто» says.
 HEAT_TEXT = {1: "камера гаряча — бітрейт −25 %, до 30 к/с", 2: "камера дуже гаряча — бітрейт −50 %, до 30 к/с"}

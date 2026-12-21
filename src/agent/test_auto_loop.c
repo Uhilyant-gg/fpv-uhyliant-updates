@@ -23,6 +23,8 @@ static void fresh(int kbps) {
     lim_min_k = 100; lim_max_k = 6144; lim_min_f = 10; lim_max_f = 60; lim_delay = 150; lim_react = 1;
     sensor_fps = 0;
     au_good_k = au_good_f = 0;
+    au_fail_k = au_fail_last_k = au_fail_hold = au_ep_steps = 0;
+    au_since_fail = AU_FAIL_MEMORY;
     au_start(kbps, 30, W, H);
     au_kbps = kbps;
     au_fps = fps_ceiling(kbps, lim_min_f, 60);
@@ -214,6 +216,98 @@ static void test_main_video_pauses_last(void) {
     th_level = TH_LEVEL_TOP;
 }
 
+static void bad_jitter(int jitter) {
+    rep_valid = 1; rep_lost = 0; rep_loss100 = 0; rep_jitter = jitter; rep_ping = 20;
+    au_second(W, H);
+}
+
+/* Audit 2.1.37 Є: the quality flipped down and up. A rate the link could not carry is climbed back to only after a
+ * clean wait, twice as long each time it fails there again; the way down is as quick as before. */
+static void test_calm_climb_back_to_a_rate_that_failed(void) {
+    fresh(4096);
+    clean(5);
+    for (int i = 0; i < 2; i++) figures(400, 20, 0);
+    CHECK("losses 4 % for 2 s: one step down from 4096 at once (not slower than before)",
+          au_kbps < 4096 && au_reason == AR_DOWN && au_fail_k == 4096 && au_fail_hold == AU_HOLD_FIRST);
+    int near = (int)(4096 * AU_FAIL_NEAR), secs = 0, held_seen = 0;
+    while (au_kbps < near && secs < 600) {
+        figures(0, 20, 0);
+        secs++;
+        if (au_reason == AR_HOLD) held_seen = 1;
+    }
+    CHECK("back near the rate that failed only after its wait (a minute clean), «тримаю» said meanwhile",
+          au_kbps >= near && secs >= AU_HOLD_FIRST && held_seen);
+    for (int i = 0; i < 5; i++) figures(400, 20, 0); /* a clean link forgives 3 lossy seconds (a handover) */
+    CHECK("failed there again: down, the next wait twice as long", au_kbps < near && au_fail_hold == 2 * AU_HOLD_FIRST);
+    near = (int)(au_fail_k * AU_FAIL_NEAR);
+    secs = 0;
+    while (au_kbps < near && secs < 900) { figures(0, 20, 0); secs++; }
+    CHECK("the second time: back only after two clean minutes", au_kbps >= near && secs >= 2 * AU_HOLD_FIRST);
+    for (int i = 0; i < 12; i++) figures(0, 20, 0);
+    CHECK("clean at it long enough: proven, the gate is open", au_fail_k == 0);
+}
+
+static void test_one_episode_names_one_failed_rate(void) {
+    fresh(4096);
+    clean(5);
+    for (int i = 0; i < 8; i++) figures(1000, 20, 0);
+    CHECK("a long lossy episode: several steps down, the failed rate is the first one", au_kbps < 2048 &&
+          au_fail_k == 4096 && au_fail_hold == AU_HOLD_FIRST);
+    int low = au_kbps;
+    for (int i = 0; i < 25; i++) figures(0, 20, 0);
+    CHECK("under the failed rate the climb is the usual one (no wait)", au_kbps > low);
+}
+
+static void test_jitter_alone_needs_longer(void) {
+    fresh(2048);
+    for (int i = 0; i < 3; i++) bad_jitter(40);
+    CHECK("uneven arrival alone 3 s (lags the rate by seconds): no step yet", au_kbps == 2048);
+    bad_jitter(40);
+    CHECK("uneven arrival alone 4 s: one step down", au_kbps < 2048 && (au_why & 4));
+    fresh(2048);
+    for (int i = 0; i < 2; i++) figures(400, 20, 0);
+    CHECK("losses still step after 2 s", au_kbps < 2048 && (au_why & 2));
+}
+
+static void test_middle_band_keeps_the_count(void) {
+    fresh(2048);
+    figures(300, 20, 0);
+    figures(100, 20, 0); /* 1 %: neither bad nor clean */
+    figures(300, 20, 0);
+    CHECK("losses 3 %, 1 %, 3 %: steps down (no hiding between the thresholds)", au_kbps < 2048 && au_reason == AR_DOWN);
+    fresh(2048);
+    figures(300, 20, 0);
+    figures(0, 20, 0);
+    figures(300, 20, 0);
+    CHECK("a clean second between: the count starts again", au_kbps == 2048);
+    fresh(2048);
+    bad_jitter(40);
+    bad_jitter(40);
+    figures(100, 20, 0);
+    CHECK("a middle-band second never steps by itself", au_kbps == 2048);
+}
+
+/* Each numbered station second judged once, in order, however many status requests carry it. */
+static void test_numbered_seconds_once_each(void) {
+    rep_q_n = 0; rep_last_no = -1; rep_count = 0;
+    vp_report_numbered(7, 400, 3, 20, 0);
+    vp_report_numbered(7, 400, 3, 20, 0); /* the same second in the next request */
+    vp_report_numbered(7, 400, 3, 20, 0); /* and on another path */
+    CHECK("the same number three times: kept once", rep_q_n == 1 && rep_count == 1);
+    vp_report_numbered(8, 0, 2, 25, 0);
+    CHECK("the next number: kept after it", rep_q_n == 2);
+    CHECK("taken in order", vp_report_next() && rep_loss100 == 400 && vp_report_next() && rep_loss100 == 0 &&
+          rep_ping == 25 && !vp_report_next());
+    for (int i = 0; i < 6; i++) vp_report_numbered(20 + i, i, 1, 20, 0);
+    CHECK("ticks stalled: the newest REP_QUEUE kept", rep_q_n == REP_QUEUE && vp_report_next() && rep_loss100 == 2);
+    rep_q_n = 0;
+    vp_report_numbered(0, 0, 1, 20, 0);
+    vp_report_numbered(1, 0, 1, 20, 1);
+    CHECK("the station's «video lost» rides with its own second", vp_report_next() && !rep_lost && vp_report_next() &&
+          rep_lost == 1);
+    rep_q_n = 0; rep_last_no = -1; rep_lost = 0;
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -225,6 +319,11 @@ int main(void) {
     test_fps_table();
     test_second_stream_yields_first();
     test_main_video_pauses_last();
+    test_calm_climb_back_to_a_rate_that_failed();
+    test_one_episode_names_one_failed_rate();
+    test_jitter_alone_needs_longer();
+    test_middle_band_keeps_the_count();
+    test_numbered_seconds_once_each();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;
