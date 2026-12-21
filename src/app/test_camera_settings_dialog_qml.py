@@ -119,6 +119,11 @@ prepared = []
 Prepare = make('Prepare', {'states': 'QVariantMap'},
                {'blockFor': ((str,), 'QVariantMap', lambda self, d: {'state': 'update', 'update': {'label': 'Uhiles 2.1.28'}} if UPDATE else {'state': 'ready'})})
 Add = make('Add', {'updating': bool, 'deviceId': str}, {'update': ((str,), None, lambda self, d: prepared.append(d))})
+stock_calls = []
+REFLASH = {}
+Reflash = make('Reflash', {'states': 'QVariantMap'},
+               {'stateFor': ((str,), 'QVariantMap', lambda self, d: dict(REFLASH)),
+                'restoreStock': ((str,), None, lambda self, d: stock_calls.append(d))})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
 facts = {'c1': {'summary': 'Uhiles 0.2.6 · флеш 16 МБ' if OURS else 'OpenIPC lite 2.6', 'firmware': 'Uhiles 0.2.6', 'freeMb': 8.5,
@@ -127,7 +132,7 @@ objs = dict(
     connectionsRuntime=Connections(presence={'c1': 'online'}, statuses=statuses, selected=selected, cameraFacts=facts, cameraSetup={},
                                    bindStatus={}, ipv6={'c1': {'pc': '', 'camera': '', 'direct': False}}),
     stationReach=Reach(revision=0), cameraZone=Zone(info=''),
-    cameraPrepare=Prepare(states={}), cameraAdd=Add(updating=False, deviceId=''),
+    cameraPrepare=Prepare(states={}), cameraAdd=Add(updating=False, deviceId=''), cameraReflash=Reflash(states={}),
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text=''), cameraGuard=Guard(busy=False, reportFor='', message=''),
     station=Station(videoSharpen=True), cameraNight=Night(busy=False, mode='day', message='День'),
@@ -251,6 +256,36 @@ assert visible('cameraArchiveRow') and dialog.property('visible'), 'asks first'
 item('cameraArchiveNo').clicked.emit()
 for _ in range(5): app.processEvents()
 assert not visible('cameraArchiveRow') and dialog.property('visible')
+# «Повернути стандартну прошивку» (owner 2026-12-21): asked first, says what goes and that the licence stays.
+assert visible('cameraRestoreStock') and not visible('cameraRestoreStockAsk')
+item('cameraRestoreStock').clicked.emit()
+for _ in range(5): app.processEvents()
+assert visible('cameraRestoreStockAsk') and not visible('cameraRestoreStock') and stock_calls == []
+what = item('cameraRestoreStockWhat').property('text')
+assert 'Захист Uhiles буде знято' in what and 'Ліцензія лишається' in what and 'безкоштовно' in what, what
+stock_shot = os.environ.get('UH_STOCK_SHOT')
+if stock_shot:
+    flick = item('cameraSettingsScroll')
+    for _ in range(10): app.processEvents()
+    flick.setProperty('contentY', max(0, flick.property('contentHeight') - flick.property('height')))
+    for _ in range(40): app.processEvents()
+    win.grabWindow().save(stock_shot)
+    item('cameraSettingsScroll').setProperty('contentY', 0)
+item('cameraRestoreStockNo').clicked.emit()
+for _ in range(5): app.processEvents()
+assert not visible('cameraRestoreStockAsk') and stock_calls == []
+item('cameraRestoreStock').clicked.emit()
+for _ in range(5): app.processEvents()
+item('cameraRestoreStockYes').clicked.emit()
+for _ in range(5): app.processEvents()
+assert stock_calls == ['c1'] and not visible('cameraRestoreStockAsk')
+REFLASH.update(state='done', stock=True, text='Камеру повернуто на стандартну прошивку OpenIPC 2.6.12.05')
+objs['cameraReflash'].changed.emit()
+for _ in range(5): app.processEvents()
+assert item('cameraRestoreStockState').property('text').startswith('Камеру повернуто'), 'what came of it, here'
+REFLASH.clear(); objs['cameraReflash'].changed.emit()
+for _ in range(5): app.processEvents()
+assert not visible('cameraRestoreStockState')
 assert not any('Станція сама перевіряє' in t or t == 'Обслуговування' for t in shown), shown
 # «Мережі камери» (owner 2026-12-16): rows in «Авто»'s order, ↑↓, each unfolds, «Дозволено».
 def row_order():
@@ -396,3 +431,10 @@ def test_silent_agent_is_said_once_with_a_restart():
 
 def test_update_button_only_for_older_firmware():
     _run("ours-update")
+
+
+def test_restore_stock_screenshot(tmp_path):
+    """One screenshot of the ⚙ with «Повернути стандартну прошивку» asked (UH_STOCK_SHOT_KEEP keeps it)."""
+    shot = os.environ.get("UH_STOCK_SHOT_KEEP") or str(tmp_path / "stock.png")
+    _run("ours", {"UH_STOCK_SHOT": shot, "UH_HEIGHT": "1100"})
+    assert Path(shot).stat().st_size > 1000

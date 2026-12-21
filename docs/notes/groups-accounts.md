@@ -34,8 +34,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (owner directly, member via /v1/camera-node/remove) + the push port forgotten (the router is NOT touched,
   owner 2026-12-05); the archive card shows who/PC/when, MGRS (click copies), access,
   «Закрити доступ» on failure; restoring a lost camera asks first (reflash advice) and gives it a new password;
-  «Пристрої» warns when a lost camera answers again. Camera passwords (camera_passwords.py; owner 2026-12-06
-  option «Б», replaced «one per camera»; NOT released, NOT verified on hardware): ONE random 20-char password for
+  «Пристрої» warns when a lost camera answers again. Camera passwords (SUPERSEDED 2026-12-21 by «HIDDEN PASSWORD PER
+  CAMERA» below; camera_passwords.py; owner 2026-12-06 option «Б», replaced «one per camera»; NOT released, NOT verified on hardware): ONE random 20-char password for
   all the owner's cameras, set on the ground — the station's (Credential Manager camera/station: gens, newest
   last, ≤8 kept as logins), in a group the group's (the group server station keeps it sealed in its .keys,
   GET /v1/camera-password for members, synced into camera/group with the network; group cameras get it too);
@@ -122,6 +122,27 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
   run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
   hand, real Cloudflare/Brevo, a real camera.
+- HIDDEN PASSWORD PER CAMERA (owner 2026-12-21; replaces «Б» one-for-all and «Задати свій»; not released, NOT verified
+  on hardware): `camera_passwords.py` makes a random 20-char password for EVERY camera (`camera/<id>` in Credential
+  Manager: `gens` newest last ≤8 kept as logins, `on` = the one on the camera + `onAt`, `login` = typed once in
+  «Додавання камери»). Never shown, typed or copied: «Акаунт» has one line «Паролі камер — окремі для кожної камери,
+  керує станція» (+ how many still wait); «Задати свій», `setOwnPassword`, `camera/own`, the home banner's «Задати
+  пароль» are gone. Only exception: the one-time claim on the official firmware's first-setup page (a person must type
+  it there; Uhiles is flashed right after and takes the station key only). Uhiles cameras: key only, no password.
+  The old shared `camera/station` / group `gens` / `camera/own` stay older logins; a camera still on one gets its own on
+  the ground (`own_state` «stale» → `ensure_now`). Changes, always stored first, put on the camera only on the ground:
+  «Втрачено» = a new one for THAT camera only (`rotate_camera`; the others keep theirs, no recheck of other cameras);
+  restore from the archive = a new one too; «Вийти на всіх інших ПК» = every camera (`rotate_all`; in a group the
+  owner's server rotates the group cameras, a member leaves them to the owner); a station removed from a group
+  (`group_server.remove`, also via remove_pilot) = the server gives every group camera a new one. Group: the server
+  keeps `keys.cameraPassword = {gens: old shared, cams: {id: gens}}` sealed; stations POST `/v1/camera-password`
+  `{propose: {id: gens}}` at each sync (the first one heard is kept), `/v1/camera-password/rotate {camera}`; stations
+  store it in `camera/group.cams`. Cloud: `secret:camera-on:<id> = {gens, on, onAt, login}` merged (union by `at`,
+  newest `on` wins); a camera new on a PC gets its secret at the next pass 3 s later (`cloud_runtime`: full pull after
+  devices arrive). 🔒 copy: `{station, cameras: {id: {gens, on}}}` (old `{id: on}` still read). «Повернути стандартну
+  прошивку» drops the camera's `on` (`flashed_stock`). Tests: `test_camera_passwords.py`, `test_cloud_runtime.py`,
+  `test_flash_mark.py` (group server), `test_camera_lost.py`, `test_key_rotation.py`; e2e `run_hidden_passwords`
+  (virtual camera: two ids → two passwords, a second «PC» logs in, a new one on the ground).
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

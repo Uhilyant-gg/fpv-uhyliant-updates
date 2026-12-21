@@ -119,6 +119,23 @@ OWN = {
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
+# «Повернути стандартну прошивку» (owner, 2026-12-21): the official OpenIPC build a camera of ours goes back to, per chip,
+# from OpenIPC's own release, refused when its SHA-256 differs. Never put on a camera by the station otherwise. The
+# build the owner's SSC30KQ came back with from «Прошивка з нуля» (2026-12-06); it has no factory password: a person
+# sets root's password on the camera's own page at the first visit.
+STOCK = {
+    "ssc30kq": {
+        "platform": "ssc30kq",
+        "variant": "lite",
+        "build": "nightly-20261205-2ec49d0",
+        "version": "2.6.12.05",
+        "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261205-2ec49d0/"
+        "openipc.ssc30kq-nor-lite-split.tgz",
+        "sha256": "c8a047adf3a686f311c4ade1b5d4fee36978867e6d364eb5a274914809cc25df",
+        "size": 8055478,
+    },
+}
+STOCK_RELEASES = "/OpenIPC/firmware/releases/download/"
 # What the operator sees for our image (owner, 2026-12-08: «Uhiles»); the camera still marks it BUILD_OPTION=uhyliant.
 OWN_NAME = "Uhiles"
 # The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
@@ -126,6 +143,12 @@ VIRTUAL_OWN = {"version": "0.1-virtual"}
 # Saved in «Підготовка» (prepared["fw"]): a station with another pin checks every camera again.
 TAG = ",".join(sorted(f"{chip}:{pin['version']}-{pin['variant']}" for chip, pin in OWN.items()))
 RELEASE_COMMAND = "cat /etc/os-release 2>/dev/null"
+
+
+def stock(platform) -> dict | None:
+    """The official OpenIPC build of this chip a camera goes back to (a copy), or None (only by wire then)."""
+    pin = STOCK.get(str(platform or "").strip().lower())
+    return dict(pin) if pin else None
 
 
 def own(platform) -> dict | None:

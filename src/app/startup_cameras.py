@@ -199,6 +199,8 @@ def build(rt):
         armed=armed_or_unknown_in_flight,
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
+        # «Повернути стандартну прошивку»: never while someone in the group flies this camera.
+        flying=lambda device_id: bool((getattr(group, '_flights', None) or {}).get(device_id)),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)

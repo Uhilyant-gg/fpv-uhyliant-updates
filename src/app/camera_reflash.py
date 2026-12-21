@@ -18,6 +18,12 @@ The camera may run anything before (official OpenIPC, an older Uhiles): sysupgra
 The camera reboots by itself; the station forgets its old SSH key and its own password (both went with the wipe)
 and «Підготовка камери» finds it wiped, writes this station's signed mark onto it and prepares it as usual.
 
+«Повернути стандартну прошивку» (owner, 2026-12-21; restore_stock): the same way back to the official OpenIPC build of
+the camera's chip (firmware_pin.STOCK): Uhiles's protection goes (its key-only login, its id, its WireGuard), the
+camera comes back wiped with the official firmware's first-setup page (a person sets root's password there). The
+camera's licence stays bound to it, so Uhiles can be put back later for free («Пристрої» → «Додати»). Never while the
+drone is known armed or someone in the group flies this camera; no flash mark is noted for it.
+
 Never while the drone is known armed. Only the SigmaStar SSC30KQ is supported (as the adapter path); any other
 camera, or one the station cannot log into, is flashed with the adapter or programmer (CameraFlashPanel).
 """
@@ -104,6 +110,12 @@ TEXT = {
     "повернути. Спробуйте ще раз або прошийте без копії.",
     "no-fit": "Прошивка Uhiles не вміщається в розділи флешки цієї камери, нічого не змінено. "
     "Прошийте її через адаптер.",
+    "download-stock": "Завантажую стандартну прошивку OpenIPC…",
+    "stock-chip": "Стандартної прошивки для чипа цієї камери у станції немає: повернути її можна лише через адаптер.",
+    "stock-done": "Камеру повернуто на стандартну прошивку OpenIPC {version}, вона перезапускається. Захисту Uhiles на ній "
+    "більше немає. Вхід: користувач root, пароль задаєте самі на сторінці камери при першому вході. Ліцензія лишається "
+    "за цією камерою: Uhiles можна поставити знову безкоштовно («Пристрої» → «Додати»).",
+    "flying": "На цій камері зараз летять: прошивати не можна.",
 }
 
 
@@ -201,6 +213,7 @@ class CameraReflash(QObject):
         armed=lambda: None,
         host_for=None,
         prepare_again=lambda device_id: None,
+        flying=lambda device_id: False,
         test_package=lambda host, ours=False: "",
         ssh_key=None,
         backup_root=lambda: None,
@@ -213,6 +226,7 @@ class CameraReflash(QObject):
         self._acq, self._marks = acquisition, marks
         self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
         self._prepare_again = prepare_again
+        self._flying = flying  # someone in the group flies this camera now (group_runtime.flights)
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
@@ -295,6 +309,44 @@ class CameraReflash(QObject):
         else:
             self._work(device_id, host, sensor, True, bool(keep), bool(no_backup))
 
+    @Slot(str)
+    def restoreStock(self, device_id):
+        """«Повернути стандартну прошивку» (camera ⚙, after the person confirmed): the official OpenIPC build of the
+        camera's chip, the camera wiped. Never while armed or flown."""
+        device_id = str(device_id or "")
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+        if item is None or self.busy(device_id):
+            return
+        if self._armed() is True or self._flying(device_id):
+            self._states[device_id] = {"state": "failed", "text": TEXT["armed" if self._armed() is True else "flying"]}
+            self.changed.emit()
+            return
+        identity = item.get("openipcIdentity") or {}
+        platform = str(identity.get("platform") or PLATFORM).strip().lower()
+        if platform != PLATFORM or firmware_pin.stock(PLATFORM) is None:
+            self._states[device_id] = {"state": "failed", "text": TEXT["stock-chip"], "adapter": True}
+            self.changed.emit()
+            return
+        host = self._host(device_id, item)
+        try:
+            private = ipaddress.ip_address(host).is_private
+        except ValueError:
+            private = False
+        if not private:
+            self._states[device_id] = {"state": "failed", "text": TEXT["unreachable"]}
+            self.changed.emit()
+            return
+        self._states[device_id] = {"state": "working", "text": TEXT["download-stock"], "step": "send", "stock": True}
+        camera_journal.restart_begins(
+            device_id, (host, item.get("host"), item.get("lastSeenAddress")), clock=self._clock
+        )
+        self.changed.emit()
+        args = (device_id, host, SENSOR, False, False, True, True)
+        if self._run_async:
+            threading.Thread(target=self._work, args=args, name="camera-stock", daemon=True).start()
+        else:
+            self._work(*args)
+
     def _progress(self, device_id, key):
         if self.busy(device_id):
             # step: which of the window's steps this is (send / write); the camera's own stage comes with _on_live.
@@ -339,7 +391,7 @@ class CameraReflash(QObject):
         else:
             session.put(path, package, 0o644)
 
-    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False):
+    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False, stock=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
             ours = bool(ours)
@@ -351,6 +403,8 @@ class CameraReflash(QObject):
             if test:
                 with open(test, "rb") as f:
                     package = f.read()
+            elif stock:
+                package = self._acq.fetch_stock_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
             else:
                 package = self._acq.fetch_own_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
             parts = nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
@@ -362,10 +416,17 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup),
+                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup, stock),
             )
             state = answer.get("state")
-            if state == "rebooting":
+            if state == "rebooting" and stock:
+                # The wipe took the camera's password and keys: its passwords stay logins only.
+                flashed = getattr(self._passwords, "flashed_stock", None)
+                if callable(flashed):
+                    flashed(device_id)
+                version = (firmware_pin.stock(PLATFORM) or {}).get("version", "")
+                result = {"state": "done", "text": TEXT["stock-done"].format(version=version), "stock": True}
+            elif state == "rebooting":
                 result = {"state": "done", "text": TEXT["reboot"]}
                 if answer.get("backupFolder"):
                     result["backupFolder"] = answer["backupFolder"]
@@ -384,7 +445,9 @@ class CameraReflash(QObject):
             result = {"state": "failed", "text": TEXT["failed"]}
         self._done.emit(device_id, result)
 
-    def _flash(self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None):
+    def _flash(
+        self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None, stock=False
+    ):
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
         _, out = session.run(CHIP_COMMAND)
         chip = chip_of(out)
@@ -451,8 +514,10 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["env"]}
         token = camera_refind.new_token()
         kept = camera_refind.write(session, token, seen["mac"])
-        # From here the camera's own password and SSH key go with the wipe: noted before the flash starts.
-        self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
+        # From here the camera's own password and SSH key go with the wipe: noted before the flash starts (not for the
+        # official firmware: a camera on it is never prepared, it waits in «Пристрої» for «Додати»).
+        if not stock:
+            self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
         if keep:
             answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
