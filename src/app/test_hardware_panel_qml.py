@@ -173,10 +173,9 @@ for it in items(hw):
 assert hw.property('fitHeight') > 300
 
 # ARM blocked: red, the reason and what to do.
-emit('armBlock', reason='Батарея: 3,40 В/банку — замало для польоту', checklist=[{'key': 'battery', 'label': 'Батарея', 'level': 'bad', 'text': '3,40 В/банку'}])
-assert find('hardwareTopText').property('text') == 'Летіти не можна · Батарея: 3,40 В/банку — замало для польоту'
-assert find('hardwareSummary').property('text').startswith('Замініть акумулятор.')
-assert find('hardwareTodoItem_battery').property('text') == '3,40 В/банку'
+emit('armBlock', reason='камера: готую камеру', checklist=[{'key': 'video', 'label': 'Відео', 'level': 'bad', 'text': 'камера: готую камеру'}])
+assert find('hardwareTopText').property('text') == 'Летіти не можна · камера: готую камеру'
+assert find('hardwareSummary').property('text').startswith('Станція готує камеру сама.')
 emit('armBlock', reason='', checklist=[])
 
 emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 61, 'cpuBusy': 30}, 'usb': {}})
@@ -185,6 +184,17 @@ emit('controllerRuntime', health='unknown', summary='Пульт не знайд�
 assert find('hardwareTopText').property('text') == 'Летіти можна · пульт не підключено', find('hardwareTopText').property('text')
 assert find('hardwareTodoItem_radio').property('text').startswith('не підключено')
 assert find('hardwareRecord').property('dots') is not None
+# A low battery on the ground is only amber, even below 3,3 V, and ARM stays free (owner 2026-12-21).
+emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
+for cell in (3.47, 3.2):
+    hw.setProperty('telemetry', dict(tele, armed=False, cellVoltage=cell, batteryVoltage=cell * 12)); app.processEvents()
+    said = find('hardwareTopText').property('text')
+    assert said == 'Летіти можна · батарея: %s В/банку — низька' % ('%.2f' % cell).replace('.', ','), said
+    assert find('hardwareSummary').property('text') == 'Замініть акумулятор на заряджений перед польотом.'
+# In flight a flat battery stays red.
+hw.setProperty('telemetry', dict(tele, armed=True, cellVoltage=3.2)); app.processEvents()
+assert find('hardwareTopText').property('text').startswith('Є несправність · батарея')
+hw.setProperty('telemetry', tele); app.processEvents()
 # All is well again.
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
 assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює', find('hardwareTopText').property('text')

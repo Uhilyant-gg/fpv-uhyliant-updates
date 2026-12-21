@@ -6,6 +6,8 @@ judged again every few seconds). A «bad» link verdict is not kept for the whol
 летіти» and «ARM заборонено» stayed red over a green chain): the 20-s test runs again, one after another, until the link
 passes; each problem names its exact cause («відео зникало 6 с») and says «перевіряю ще раз».
 
+A low battery is only amber and never blocks ARM (owner 2026-12-21).
+
 A camera without a flight controller flies too (owner): no flight-controller data means no battery or GPS to judge,
 never a problem by itself.
 """
@@ -63,13 +65,13 @@ def problems(
         cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
         if cell is not None and 0 < cell < CELL_LOW_V:
             volts = f"{cell:.2f} В/банку".replace(".", ",")
-            text = volts + " — замало для польоту"
+            text = volts + " — низька"
             short = "Батарея: " + volts
-            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
+            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "attention"})
         elif left is not None and 0 <= left < LEFT_LOW_PCT:
-            text = f"залишок {round(left)}% — замало для польоту"
+            text = f"залишок {round(left)} % — низький"
             short = f"Батарея: {round(left)} %"
-            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "problem"})
+            out.append({"label": "Батарея", "text": text, "short": short, "group": "hardware", "level": "attention"})
         fix = _number(t.get("gpsFix"))
         verdict = dict(gps or {})
         if verdict.get("gpsLevel"):
