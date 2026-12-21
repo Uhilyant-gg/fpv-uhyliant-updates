@@ -108,6 +108,11 @@ clock += 3601 * 1000;
 let status = 0;
 for (let n = 0; n < 31; n += 1) status = (await post("login", { email, authKey: "f".repeat(64) })).status;
 assert.equal(status, 429);
+// The owner, from another address, is not locked out by that.
+const locked = caller;
+caller = "9.9.9.9";
+assert.notEqual((await post("login", { email, authKey: "f".repeat(64) })).status, 429);
+caller = locked;
 caller = "2.2.2.2";
 for (let n = 0; n < 121; n += 1) status = (await post("salt", { email: `p${n}@example.com` })).status;
 assert.equal(status, 429);

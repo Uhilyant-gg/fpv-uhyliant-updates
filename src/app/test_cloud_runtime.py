@@ -1,0 +1,398 @@
+"""Two «PCs» of one pilot over the real worker on this PC (conftest.local_cloud): real accounts, cameras, passwords."""
+
+import base64
+import json
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import QCoreApplication
+
+import devices as devices_module
+from account import AccountRuntime
+from camera_passwords import CameraPasswords
+from cloud_runtime import CloudAccount
+from cloud_station import StationData
+
+EMAIL = "pilot@example.com"
+PASSWORD = "very secret words"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def app():
+    yield QCoreApplication.instance() or QCoreApplication([])
+
+
+class Vault:
+    available = True
+
+    def __init__(self):
+        self.items = {}
+
+    def put(self, key, value):
+        self.items[key] = bytes(value)
+
+    def get(self, key):
+        return self.items.get(key)
+
+    def delete(self, key):
+        self.items.pop(key, None)
+
+
+class Station:
+    def __init__(self):
+        self.settings = {"osd": {"scale": 1.0}}
+
+    def exportSettings(self):
+        return json.loads(json.dumps(self.settings))
+
+    def applySettings(self, value):
+        self.settings = json.loads(json.dumps(value))
+        return True
+
+
+class Pc:
+    """A station PC: its own folders, key store and cameras. ``boot()`` is a (re)start of the program."""
+
+    def __init__(self, root, url, monkeypatch):
+        self.root, self.url, self.monkeypatch = root, url, monkeypatch
+        self.vault, self.station = Vault(), Station()
+        self.idle, self.restarts = True, 0
+        root.mkdir(parents=True)
+        self.boot()
+
+    def use(self):
+        """The camera database is a module's global: point it at this PC."""
+        self.monkeypatch.setattr(devices_module, "DATA", self.root)
+        self.monkeypatch.setattr(devices_module, "DB", self.root / "station.db")
+
+    def server_dir(self, server_id):
+        path = self.root / "servers" / server_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def personal_dir(self, person_id):
+        path = self.root / "people" / person_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def boot(self):
+        self.use()
+        self.devices = devices_module.Devices()
+        self.account = AccountRuntime(self.root / "accounts.json", self.devices, vault=self.vault)
+        self.passwords = CameraPasswords(self.vault, self.devices, None, None)
+        data = StationData(
+            self.account,
+            self.devices,
+            self.station,
+            self.passwords,
+            self.vault,
+            folders=(self.server_dir, self.personal_dir),
+        )
+        self.cloud = CloudAccount(
+            self.account,
+            data,
+            self.vault,
+            self.url,
+            self.root / "cloud-pc.json",
+            idle=lambda: self.idle,
+            folder=self.personal_dir,
+            run_async=False,
+        )
+        self.cloud.restartRequested.connect(self._restart)
+
+    def _restart(self):
+        self.restarts += 1
+
+    def sync(self):
+        """Sync, and restart as the program would, until nothing asks for a restart."""
+        self.use()
+        for _ in range(4):
+            before = self.restarts
+            self.cloud.syncNow()
+            assert self.cloud.message == ""
+            if self.restarts == before:
+                return
+            self.boot()
+        raise AssertionError("the station restarts again and again")
+
+    def camera(self, name, host="192.168.1.10"):
+        self.use()
+        return self.devices.addDevice(name, "openipc", host, 554, "local", "")
+
+    def names(self):
+        return sorted(x["name"] for x in self.devices.items)
+
+    def marks(self):
+        return self.personal_dir(self.account.personId) / "map-marks.json"
+
+
+@pytest.fixture
+def pcs(tmp_path, local_cloud, monkeypatch):
+    def make(name):
+        return Pc(tmp_path / name, local_cloud.url, monkeypatch)
+
+    return SimpleNamespace(make=make, cloud=local_cloud)
+
+
+def first_pc(pcs):
+    one = pcs.make("one")
+    one.camera("Ніс")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    one.boot()
+    one.marks().write_text('[{"name": "База"}]', encoding="utf-8")
+    one.vault.put("station/ssh-key", b"k" * 32)
+    assert one.passwords.setOwnPassword("cameraPass123") == ""
+    one.cloud.enable(PASSWORD)
+    assert one.cloud.message == "" and len(one.cloud.recoveryCode) == 29
+    one.code = one.cloud.recoveryCode
+    one.cloud.recoveryNoted()
+    one.sync()
+    return one
+
+
+def test_a_new_pc_gets_everything_and_neither_restarts_for_nothing(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    assert two.cloud.message == "" and two.restarts == 1
+    two.boot()
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.account.email == EMAIL
+    assert two.names() == ["Ніс"]
+    assert [s["mode"] for s in two.account.servers] == ["local"]
+    assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    assert two.vault.get("station/ssh-key") == b"k" * 32
+    assert two.passwords.current() == "cameraPass123"
+    assert two.account.server_key() == one.account.server_key()
+    before = one.restarts, two.restarts
+    one.sync()
+    two.sync()
+    one.sync()
+    assert (one.restarts, two.restarts) == before
+
+
+def test_changes_spread_both_ways_and_deletions_too(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+
+    one.camera("Хвіст", "192.168.1.11")
+    two.camera("Крило", "192.168.1.12")
+    one.sync()
+    two.sync()
+    one.sync()
+    assert one.names() == two.names() == ["Крило", "Ніс", "Хвіст"]
+
+    two.use()
+    two.station.settings = {"osd": {"scale": 1.4}}
+    lost = next(x["id"] for x in two.devices.items if x["name"] == "Крило")
+    assert two.devices.archive(lost) and two.devices.deleteArchived(lost)
+    two.sync()
+    one.sync()
+    assert one.station.settings == {"osd": {"scale": 1.4}}
+    assert one.names() == two.names() == ["Ніс", "Хвіст"]
+
+
+def test_nothing_is_applied_away_from_the_home_screen(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    one.camera("Хвіст", "192.168.1.11")
+    one.sync()
+    two.idle = False
+    two.sync()
+    assert two.names() == ["Ніс"] and "головному екрані" in two.cloud.status
+    two.idle = True
+    two.sync()
+    assert two.names() == ["Ніс", "Хвіст"]
+
+
+def test_offline_changes_nothing(pcs):
+    one = first_pc(pcs)
+    one.url = "http://127.0.0.1:1"
+    one.boot()
+    one.camera("Хвіст", "192.168.1.11")
+    one.cloud.syncNow()
+    assert one.cloud.state == "offline" and one.names() == ["Ніс", "Хвіст"]
+    one.url = pcs.cloud.url
+    one.boot()
+    one.sync()
+    assert one.cloud.state == "on"
+
+
+def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    assert one.cloud.changePassword(PASSWORD, "another long one") == ""
+    assert one.account.password_ok("another long one")
+    two.use()
+    two.cloud.syncNow()
+    assert two.cloud.state == "password"
+    two.cloud.enable("another long one")
+    assert two.cloud.message == "" and two.cloud.state == "on"
+    assert two.account.password_ok("another long one")
+    assert two.account.server_key() == one.account.server_key()
+
+
+def test_a_forgotten_password_by_letter_on_a_new_pc(pcs):
+    one = first_pc(pcs)
+    code = one.code
+    two = pcs.make("two")
+    two.use()
+    two.cloud.forgot(EMAIL)
+    assert two.cloud.codeSent
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "WRONG")
+    assert "відновлення" in two.cloud.message and two.account.personId == ""
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", code)
+    assert two.restarts == 1
+    two.boot()
+    two.sync()
+    assert two.names() == ["Ніс"]
+
+
+def test_wrong_password_and_no_email(pcs):
+    one = pcs.make("one")
+    assert one.account.createPerson("Сокіл", "", PASSWORD) == ""
+    one.cloud.enable(PASSWORD)
+    assert "пошту" in one.cloud.message
+    other = pcs.make("two")
+    other.use()
+    other.cloud.signIn(EMAIL, PASSWORD)
+    assert other.cloud.message == "Пошта або пароль неправильні." and other.account.personId == ""
+
+
+def test_the_group_on_my_pc_is_joined_by_the_other_pc_and_stays_after_switching(pcs):
+    import invite_code
+
+    one = first_pc(pcs)
+    hub_key = base64.b64encode(bytes(range(32))).decode("ascii")
+    code = invite_code.make_wireguard(invite_code.new_wireguard_secret(), hub_key, ["192.0.2.7:51847"])
+    assert one.account.createServer("owner", "Схід") == ""
+    group_id = one.account.lastCreatedId
+    one.cloud.data._invite = lambda: code
+    assert one.account.switchTo(group_id)
+    one.boot()
+    one.cloud.data._invite = lambda: code
+    one.sync()
+    assert one.account.switchTo("main")
+    one.boot()
+    one.sync()
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    assert {s["id"]: s["mode"] for s in two.account.servers} == {"main": "local", group_id: "member"}
+    one.sync()
+    two.sync()
+    assert {s["id"]: s["mode"] for s in one.account.servers} == {"main": "local", group_id: "owner"}
+
+
+def test_a_new_code_and_a_reset_without_one_wait_until_it_is_written_down(pcs):
+    one = first_pc(pcs)
+    one.cloud.newRecoveryCode(PASSWORD)
+    fresh = one.cloud.recoveryCode
+    assert fresh and fresh != one.code
+    two = pcs.make("two")
+    two.use()
+    two.cloud.forgot(EMAIL)
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
+    assert two.cloud.recoveryCode and two.restarts == 0, "the code is on the screen"
+    two.cloud.recoveryNoted()
+    assert two.restarts == 1
+
+
+def joined(pcs, one=None):
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    return two
+
+
+def test_a_station_with_its_own_keys_and_password_loses_none_of_them(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.camera("Крило", "192.168.1.12")
+    assert two.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    two.boot()
+    two.vault.put("station/ssh-key", b"m" * 32)
+    assert two.passwords.setOwnPassword("otherPass456") == ""
+    two.marks().write_text('[{"name": "Своя"}]', encoding="utf-8")
+    two.cloud.enable(PASSWORD)
+    two.sync()
+    assert two.vault.get("station/ssh-key") == b"k" * 32
+    assert b"m" * 32 in two.vault.get("station/ssh-key-old")
+    assert "otherPass456" in [p for _, p in two.passwords.own("")]
+    assert (two.marks().parent / "map-marks.json.before-cloud").exists()
+    one.sync()
+    assert b"m" * 32 in one.vault.get("station/ssh-key-old")
+    assert "otherPass456" in [p for _, p in one.passwords.own("")]
+    assert one.names() == two.names() == ["Крило", "Ніс"]
+
+
+def test_a_server_made_a_group_is_not_deleted_and_nobody_restarts_in_a_loop(pcs):
+    one = first_pc(pcs)
+    two = joined(pcs)
+    one.use()
+    main = one.account.cloud_entries()[0]["id"]
+    one.account._person()["servers"][0].update(mode="owner", server={"name": "Група"})
+    one.account._save()
+    one.sync()  # no invite code yet: nothing is said about the server
+    two.sync()
+    assert [s["id"] for s in two.account.cloud_entries()] == [main]
+    one.use()
+    one.account.update_server_for(main, invite="ABC123")
+    one.sync()
+    two.sync()
+    one.sync()
+    two.sync()
+    assert two.account.cloud_entries()[0]["mode"] == "member"
+    assert one.account.cloud_entries()[0]["mode"] == "owner"
+
+
+def test_after_a_reset_without_the_code_the_pc_that_has_the_data_keeps_it(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.forgot(EMAIL)
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
+    two.cloud.recoveryNoted()
+    two.boot()
+    two.vault.put("station/ssh-key", b"n" * 32)
+    two.sync()
+    one.use()
+    one.cloud.enable("brand new words")
+    one.sync()
+    assert one.vault.get("station/ssh-key") == b"k" * 32
+    assert one.account.callsign == "Сокіл" and one.names() == ["Ніс"]
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+
+
+def test_syncing_a_camera_leaves_what_this_pc_knows_of_the_others(pcs):
+    one = first_pc(pcs)
+    two = joined(pcs)
+    two.use()
+    with two.devices._connect() as db:
+        db.execute("UPDATE devices SET last_seen_address='10.0.0.7'")
+    two.devices._load()
+    one.camera("Хвіст", "192.168.1.11")
+    one.sync()
+    two.sync()
+    two.use()
+    with two.devices._connect() as db:
+        rows = dict(db.execute("SELECT name,last_seen_address FROM devices"))
+    assert rows == {"Ніс": "10.0.0.7", "Хвіст": ""}

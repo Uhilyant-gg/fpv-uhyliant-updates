@@ -28,6 +28,7 @@ import json
 import threading
 import time
 from pathlib import Path
+import key_history
 from json_store import read_json, write_json_atomic
 
 MARK_FILE = "/etc/uhyliant-flash"
@@ -290,6 +291,16 @@ class FlashRegistry:
                 }
             self._save()
 
+    def _old_publics(self) -> set:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        out = set()
+        for raw in key_history.old_keys(self._vault, KEY_NAME):
+            public = Ed25519PrivateKey.from_private_bytes(raw).public_key()
+            out.add(_b64(public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)))
+        return out
+
     def trust(self, mark: dict, macs) -> str:
         """evaluate() with this station's key and, while it is in a group, that group's keys and marks."""
         group_id = str(self._group_id() or "")
@@ -297,4 +308,6 @@ class FlashRegistry:
             group = dict(self._data.get("group") or {})
         if not group_id or group.get("id") != group_id:
             group = {}
-        return evaluate(mark, macs, self.public(), group.get("keys") or (), group.get("marks") or ())
+        pub = str((mark or {}).get("pub", ""))
+        own = pub if pub in self._old_publics() else self.public()  # an older key of this account is its own too
+        return evaluate(mark, macs, own, group.get("keys") or (), group.get("marks") or ())

@@ -28,6 +28,9 @@ Item {
  // «Видалити акаунт?» waits: only its buttons.
  readonly property bool closeBlocked: danger.asking
  readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
+ readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
+ // The cloud account is known by its e-mail: it is not changed while the cloud is on.
+ readonly property bool inCloud: cloudKnown && cloudAccount.state !== "off"
  property string copyMessage: ""
  // No «Зберегти» (owner, 2026-12-10): a change is written by itself once typing stops or the field is left; «✓
  // Збережено» only when the station really wrote it, a red reason otherwise.
@@ -78,7 +81,7 @@ Item {
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: emailField; objectName: "accountEmail"; text: account.email; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
+   TextField { id: emailField; objectName: "accountEmail"; text: account.email; readOnly: root.inCloud; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Item { width: 1; height: 1 }
@@ -139,7 +142,8 @@ Item {
     Layout.preferredHeight: theme.target
     onClicked: {
      if (newField.text !== repeatField.text) { root.passwordMessage = "Паролі не збігаються."; return }
-     var e = account.setPassword(oldField.text, newField.text)
+     // In the cloud the new password goes there first (the other PCs ask for it).
+     var e = root.inCloud ? cloudAccount.changePassword(oldField.text, newField.text) : account.setPassword(oldField.text, newField.text)
      if (e !== "") { root.passwordMessage = e; return }
      oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false
      root.passwordMessage = "✓ Збережено"
@@ -150,6 +154,9 @@ Item {
   }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  // The cloud account: the same account, cameras and settings on every PC (owner, 2026-12-21).
+  CloudBlock { visible: root.cloudKnown; Layout.fillWidth: true }
+  Rectangle { visible: root.cloudKnown; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
   // The owner's own password for all cameras (owner, 2026-12-07): kept in Windows' vault, put on every camera.
   ColumnLayout {
    id: cameraPassword

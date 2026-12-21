@@ -20,10 +20,13 @@ Popup {
  property string error: ""
  property string newPassword: ""
  readonly property bool server: flow === "server" && choice !== "local"
- readonly property var pages: flow === "account"
+ readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
+ // The cloud is at work or the recovery code is not written down yet: «Далі» waits.
+ readonly property bool cloudHolds: cloudKnown && (cloudAccount.busy || cloudAccount.recoveryCode !== "")
+ readonly property var pages: flow === "cloud" ? ["welcome", "signin"] : flow === "account"
    ? (addMode ? ["account", "done"] : ["welcome", "account", "done"])
    : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
- readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово"})
+ readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово", signin: "Вхід"})
  readonly property int index: pages.indexOf(page)
  // «Мережа»: the group is still being created or joined (owner, «Тести 2.0.50» test 5: «Далі» went on mid-step);
  // «Далі» waits until the step has finished, with success or an error.
@@ -66,7 +69,7 @@ Popup {
  property bool showPassword: false
  function next() {
   error = ""
-  if (page === "welcome") page = "account"
+  if (page === "welcome") { flow = "account"; page = "account" }
   else if (page === "account") createPerson()
   else if (page === "kind") { if (!server) createServer(); else page = "details" }
   else if (page === "details") createServer()
@@ -85,6 +88,7 @@ Popup {
  }
  function back() {
   error = ""
+  if (flow === "cloud") { flow = "account"; page = "welcome"; return }
   var i = pages.indexOf(page)
   if (i > 0) page = pages[i - 1]
  }
@@ -96,6 +100,8 @@ Popup {
   if (!addMode && stationField.text.trim() !== "") account.saveStationName(stationField.text)
   // Kept only until the station moves to the new account, then forgotten.
   newPassword = addMode ? passwordField.text : ""
+  // The first account goes to the cloud by itself; its recovery code is shown on «Готово».
+  if (!addMode && cloudKnown && account.email !== "") cloudAccount.enable(passwordField.text)
   clearPasswords()
   page = "done"
  }
@@ -135,6 +141,21 @@ Popup {
     text: "Створімо ваш акаунт: позивний, пошта й пароль. Сервери груп додаються потім у «Сервери»." + (devicesModel.items.length ? "\nВаші пристрої (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
+   Button {
+    objectName: "wizardSignIn"
+    visible: root.cloudKnown
+    text: "У мене вже є акаунт"
+    Layout.preferredHeight: theme.target
+    onClicked: { root.error = ""; root.flow = "cloud"; root.page = "signin" }
+   }
+  }
+
+  // Signing in to the cloud account of another PC: everything comes from there.
+  Loader {
+   active: root.page === "signin"
+   visible: active
+   Layout.fillWidth: true
+   sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn" }
   }
 
   // Account: call sign, e-mail, password twice (and the station's name on the first start).
@@ -269,6 +290,20 @@ Popup {
    }
   }
 
+  // «Готово»: the cloud account of the new account and its recovery code.
+  ColumnLayout {
+   visible: root.page === "done" && root.flow === "account" && !root.addMode && root.cloudKnown && account.email !== ""
+   Layout.fillWidth: true
+   spacing: 8
+   Text {
+    objectName: "wizardCloudState"
+    text: root.cloudKnown ? (cloudAccount.busy ? "Створюю хмарний акаунт…" : (cloudAccount.message !== "" ? cloudAccount.message + " Увімкнути можна пізніше в «Акаунті»." : "✓ Хмарний акаунт увімкнено: на іншому ПК увійдіть поштою й паролем.")) : ""
+    color: root.cloudKnown && cloudAccount.message !== "" ? theme.warn : theme.text
+    font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   RecoveryCode { Layout.fillWidth: true }
+  }
+
   Text { visible: root.error !== ""; text: root.error; color: theme.bad; font.pixelSize: 13; objectName: "wizardError"; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   RowLayout {
@@ -282,7 +317,7 @@ Popup {
    }
    Button {
     objectName: "wizardBack"
-    visible: root.page === "account" && !root.addMode || root.page === "details"
+    visible: root.page === "account" && !root.addMode || root.page === "details" || root.page === "signin"
     text: "‹ Назад"; flat: true
     Layout.preferredHeight: theme.target
     onClicked: root.back()
@@ -290,8 +325,9 @@ Popup {
    Item { Layout.fillWidth: true }
    PrimaryButton {
     objectName: "wizardNext"
+    visible: root.page !== "signin"
     big: false
-    enabled: !root.groupBusy
+    enabled: !root.groupBusy && !(root.page === "done" && root.cloudHolds)
     text: root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"

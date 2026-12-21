@@ -744,6 +744,104 @@ class AccountRuntime(QObject):
         self.restartRequested.emit()
         return True
 
+    # --- the cloud account (cloud_runtime, cloud_station) --------------------------------------------
+    def password_ok(self, password):
+        person = self._person()
+        return bool(person and check_password(password, person.get('password')))
+
+    def adopt_password(self, password):
+        """The account's password as the cloud knows it (changed on another PC)."""
+        person = self._person()
+        if person is None:
+            return False
+        old_key = self.server_key(any_email=True)
+        person['password'] = hash_password(password)
+        self._remember_key(person, password)
+        if not self._save():
+            return False
+        self.keyChanged.emit(old_key, self.server_key())
+        self.changed.emit()
+        return True
+
+    def createSyncedPerson(self, callsign, email, password, keep_local):
+        """An account that came from the cloud onto a station with none. keep_local: the station already has
+        cameras, so they stay as its local server."""
+        email = norm_email(email)
+        person = self._new_person(_clean(callsign) or email.split('@')[0], email)
+        person['password'] = hash_password(password)
+        self._remember_key(person, password)
+        self._registry['active'] = person['id']
+        if keep_local and not self._registry.get('retiredMain'):
+            person['servers'].append({'id': app_paths.MAIN, 'mode': 'local', 'created': int(time.time())})
+            person['activeServer'] = app_paths.MAIN
+        self._active = person['activeServer'] or person['id']
+        if not self._save():
+            self._people().remove(person)
+            return False
+        self.changed.emit()
+        return True
+
+    def cloud_entries(self):
+        """The current account's servers, as kept (copies)."""
+        person = self._person()
+        return json.loads(json.dumps(person['servers'])) if person else []
+
+    def cloud_callsign(self, callsign):
+        person = self._person()
+        callsign = _clean(callsign)
+        if person is None or not callsign:
+            return False
+        person['callsign'] = callsign
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
+    def cloud_server(self, entry):
+        """A server of this account as another PC has it. A server kept here keeps its kind and its joining."""
+        person = self._person()
+        if person is None or not app_paths.ID_RE.fullmatch(str(entry.get('id', ''))) or entry.get('mode') not in MODES:
+            return False
+        old = next((s for s in person['servers'] if s['id'] == entry['id']), None)
+        if old is None:
+            new = dict(entry)
+            if new['mode'] == 'member':
+                new['server'] = dict(new.get('server') or {}, status='pending', network='wireguard')
+            person['servers'].append(new)
+        elif old.get('mode') != entry['mode']:
+            if old.get('mode') == 'local' and 'cloud' in entry:  # another PC made it a group: join it as a station
+                old.update(mode='member', cloud=entry['cloud'])
+                old['server'] = dict(entry.get('server') or {}, status='pending', network='wireguard')
+            elif 'cloud' in old and entry['mode'] == 'local':  # the group was dissolved
+                old['mode'] = 'local'
+                old.pop('server', None)
+                old.pop('cloud', None)
+            else:
+                return False  # not the same kind of server: nothing is changed, nothing is agreed
+        else:
+            if entry.get('server'):
+                old.setdefault('server', {}).update({k: v for k, v in entry['server'].items() if v})
+            if 'cloud' in entry:
+                old['cloud'] = entry['cloud']
+        ids = [s['id'] for s in person['servers']]
+        if person.get('activeServer') not in ids:
+            person['activeServer'] = app_paths.MAIN if app_paths.MAIN in ids else ids[0]
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
+    def cloud_remove(self, server_id):
+        """A server removed on another PC (its data here is put aside, not deleted)."""
+        person = self._person()
+        if person is None or not any(s['id'] == server_id for s in person['servers']):
+            return True
+        person['servers'] = [s for s in person['servers'] if s['id'] != server_id]
+        self._retire(server_id)
+        if person.get('activeServer') == server_id:
+            person['activeServer'] = person['servers'][0]['id'] if person['servers'] else ''
+        ok = self._save()
+        self.changed.emit()
+        return ok
+
     @Slot()
     def dismissSetup(self):
         self._dismissed = True

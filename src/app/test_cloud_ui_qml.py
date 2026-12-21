@@ -1,0 +1,193 @@
+"""The cloud account on screen (owner 2026-12-21): «Акаунт» → «Хмара», the recovery code shown once, signing in from
+the first-start wizard. UH_SHOT=<file> saves a picture of «Акаунт»."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT = r"""
+import os, sys
+from pathlib import Path
+from PySide6.QtCore import Property, QMetaObject, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+from PySide6.QtQuick import QQuickWindow
+
+app = QGuiApplication(sys.argv)
+from PySide6.QtQuickControls2 import QQuickStyle
+QQuickStyle.setStyle('Basic')
+
+def make(cls_name, fields, slots=None):
+    attrs = {'changed': Signal()}
+    for name, kind in fields.items():
+        attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
+    for name, (args, result, fn) in (slots or {}).items():
+        fn.__name__ = name
+        attrs[name] = Slot(*args, result=result)(fn)
+    attrs['__init__'] = lambda self, **v: (QObject.__init__(self), setattr(self, '_v', v))[0]
+    attrs['set'] = lambda self, **v: (self._v.update(v), self.changed.emit())
+    return type(cls_name, (QObject,), attrs)
+
+calls = []
+def said(name):
+    return lambda self, *a: calls.append((name, *a))
+
+Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str, 'recoveryCode': str,
+                       'busy': bool, 'codeSent': bool},
+             {'enable': ((str,), None, said('enable')), 'disable': ((), None, said('disable')),
+              'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
+              'resetPassword': ((str, str, str, str), None, said('reset')),
+              'newRecoveryCode': ((str,), None, said('newCode')),
+              'recoveryNoted': ((), None, lambda self: self.set(recoveryCode='')),
+              'changePassword': ((str, str), str, lambda self, a, b: (calls.append(('change', a, b)), '')[1])})
+Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'hasPassword': bool, 'inFlight': bool,
+                           'personId': str, 'stationName': str, 'lastCreatedId': str, 'activeId': str},
+               {'save': ((str, str, str), bool, lambda self, c, e, n: True),
+                'setPassword': ((str, str), str, lambda self, a, b: (calls.append(('setPassword',)), '')[1]),
+                'createPerson': ((str, str, str), str, lambda self, a, b, c: self.set(email=b) or ''),
+                'saveStationName': ((str,), None, lambda self, n: None),
+                'dismissSetup': ((), None, lambda self: None)})
+Devices = make('Devices', {'items': 'QVariantList'})
+Group = make('Group', {'status': str, 'message': str})
+cloud = Cloud(available=True, state='off', status='Акаунт є лише на цьому ПК.', message='', recoveryCode='',
+              busy=False, codeSent=False)
+account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
+                  inFlight=False, personId='p1', stationName='', lastCreatedId='', activeId='a')
+engine = QQmlEngine()
+ctx = engine.rootContext()
+keep = {'account': account, 'cloudAccount': cloud, 'devicesModel': Devices(items=[]),
+        'groupServer': Group(status='', message='')}
+for name, obj in keep.items():
+    ctx.setContextProperty(name, obj)
+
+def load(file, **props):
+    component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path(file).resolve())))
+    item = component.createWithInitialProperties(props)
+    assert item is not None, [e.toString() for e in component.errors()]
+    return component, item
+
+def find(root, name):
+    found = root.findChild(QObject, name)
+    assert found is not None, name
+    return found
+
+def click(root, name):
+    QMetaObject.invokeMethod(find(root, name), 'clicked')
+    app.processEvents()
+
+# «Акаунт»
+_c, panel = load('AccountPanel.qml', width=700, height=1100)
+app.processEvents()
+assert find(panel, 'cloudStatus').property('text') == 'Акаунт є лише на цьому ПК.'
+assert find(panel, 'cloudBlock').property('visible') and find(panel, 'cloudBlock').property('height') > 50
+find(panel, 'cloudEnablePassword').setProperty('text', 'very secret words')
+click(panel, 'cloudEnable')
+assert ('enable', 'very secret words') in calls
+assert find(panel, 'cloudEnablePassword').property('text') == '', 'the password does not stay in the field'
+assert not find(panel, 'accountEmail').property('readOnly')
+cloud.set(state='on', status='✓ Синхронізовано о 12:00', recoveryCode='ABCD-EFGH-JKLM-NPQR-STUV-WXYZ')
+app.processEvents()
+assert find(panel, 'accountEmail').property('readOnly'), 'the cloud account is known by its e-mail'
+assert find(panel, 'recoveryCode').property('visible')
+assert find(panel, 'recoveryCodeText').property('text') == 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'
+# A new password goes through the cloud.
+panel.setProperty('changingPassword', True)
+find(panel, 'accountOldPassword').setProperty('text', 'very secret words')
+find(panel, 'accountNewPassword').setProperty('text', 'another long one')
+find(panel, 'accountRepeatPassword').setProperty('text', 'another long one')
+click(panel, 'accountPasswordSave')
+assert ('change', 'very secret words', 'another long one') in calls and ('setPassword',) not in calls
+
+shot = os.environ.get('UH_SHOT')
+if shot:
+    SHOT = b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ visible: true; width: 760; height: Math.ceil(p.wantedHeight) + 40; color: theme.surface
+ font.family: theme.font; font.pixelSize: 14
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover
+ palette.highlight: theme.accent; palette.placeholderText: theme.textFaint
+ AccountPanel { id: p; anchors.fill: parent; anchors.margins: 20 }
+}
+'''
+    shot_component = QQmlComponent(engine)
+    shot_component.setData(SHOT, QUrl.fromLocalFile(str(Path('AccountPanelShot.qml').resolve())))
+    window = shot_component.create()
+    assert window is not None, shot_component.errors()
+    for _ in range(60): app.processEvents()
+    window.grabWindow().save(shot)
+
+click(panel, 'recoveryCodeNoted')
+assert not find(panel, 'recoveryCode').property('visible')
+
+# Signing in on a new PC.
+calls.clear()
+_c2, sign = load('CloudSignIn.qml', width=600)
+find(sign, 'cloudEmail').setProperty('text', 'pilot@example.com')
+find(sign, 'cloudPassword').setProperty('text', 'very secret words')
+click(sign, 'cloudSubmit')
+assert calls[-1] == ('signIn', 'pilot@example.com', 'very secret words')
+click(sign, 'cloudForgot')
+click(sign, 'cloudSubmit')
+assert calls[-1] == ('forgot', 'pilot@example.com')
+cloud.set(codeSent=True)
+app.processEvents()
+find(sign, 'cloudLetterCode').setProperty('text', 'AB12CD34')
+find(sign, 'cloudPassword').setProperty('text', 'brand new words')
+click(sign, 'cloudSubmit')
+assert calls[-1] == ('reset', 'pilot@example.com', 'AB12CD34', 'brand new words', '')
+
+# The first start: «У мене вже є акаунт»; a new first account goes to the cloud by itself.
+cloud.set(codeSent=False, state='off')
+window = QQuickWindow()
+window.resize(900, 800)
+_c3, wizard = load('FirstRunWizard.qml', parent=window.contentItem())
+wizard.begin(False)
+app.processEvents()
+
+def child(name):
+    found = wizard.findChild(QObject, name) or wizard.property('contentItem').findChild(QObject, name)
+    assert found is not None, name
+    return found
+
+child('wizardSignIn').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'signin'
+assert child('wizardNext').property('visible') is False
+child('wizardBack').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'welcome'
+calls.clear()
+child('wizardNext').clicked.emit()
+for field, value in (('wizardCallsign', 'Сокіл'), ('wizardEmail', 'new@example.com'),
+                     ('wizardPassword', 'very secret words'), ('wizardPasswordRepeat', 'very secret words')):
+    child(field).setProperty('text', value)
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'done' and ('enable', 'very secret words') in calls, calls
+cloud.set(recoveryCode='ABCD-EFGH-JKLM-NPQR-STUV-WXYZ')
+app.processEvents()
+assert not child('wizardNext').property('enabled'), 'the code is written down first'
+cloud.set(recoveryCode='')
+app.processEvents()
+assert child('wizardNext').property('enabled')
+print('ok')
+"""
+
+
+def test_cloud_ui():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    result = subprocess.run(
+        [sys.executable, "-c", SCRIPT],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout

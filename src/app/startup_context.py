@@ -25,6 +25,7 @@ def expose(rt):
         ('linkDiagnostics', rt.links),
         ('stationBackup', rt.backup),
         ('dataTransfer', rt.transfer),
+        ('cloudAccount', rt.cloud),
         ('cameraPasswords', rt.camera_passwords),
         ('pairingRegistry', rt.pairing),
         ('mavlinkRuntime', rt.m),

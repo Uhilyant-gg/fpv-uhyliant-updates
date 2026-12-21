@@ -939,6 +939,14 @@ class Devices(QObject):
 
     @Slot('QVariantMap', result=bool)
     def restoreSnapshot(self, value):
+        return self._write_snapshot(value, keep_local=False)
+
+    def mergeSnapshot(self, value) -> bool:
+        """restoreSnapshot for changes of another PC (cloud_station): what this PC alone knows about a camera it
+        keeps (where it was last seen, when it was archived, an identity not verified yet)."""
+        return self._write_snapshot(value, keep_local=True)
+
+    def _write_snapshot(self, value, keep_local):
         if not self.validateSnapshot(value):
             return False
         if not self._protect_change():
@@ -946,6 +954,12 @@ class Devices(QObject):
         try:
             with self._connect() as d:
                 d.execute('BEGIN IMMEDIATE')
+                old = {}
+                if keep_local:
+                    rows = d.execute(
+                        'SELECT id,identity_json,last_observed_at,archived_at,last_seen_address FROM devices'
+                    )
+                    old = {r[0]: r[1:] for r in rows}
                 d.execute('DELETE FROM streams')
                 d.execute('DELETE FROM devices')
                 for item in value['devices']:
@@ -967,6 +981,16 @@ class Devices(QObject):
                             archived_at,
                         ),
                     )
+                    if item['id'] in old:
+                        kept_identity, seen_at, was_archived, address = old[item['id']]
+                        d.execute(
+                            'UPDATE devices SET last_observed_at=?,last_seen_address=? WHERE id=?',
+                            (seen_at, address, item['id']),
+                        )
+                        if archived_at and was_archived:
+                            d.execute('UPDATE devices SET archived_at=? WHERE id=?', (was_archived, item['id']))
+                        if not identity:
+                            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (kept_identity, item['id']))
                 for s in value['streams']:
                     d.execute(
                         'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,?)',

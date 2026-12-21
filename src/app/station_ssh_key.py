@@ -13,6 +13,8 @@ import io
 import re
 import threading
 
+import key_history
+
 KEY_NAME = "station/ssh-key"
 COMMENT = "uhyliant-station"
 PUBLIC_LINE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [\w.@-]{1,64})?")
@@ -80,13 +82,28 @@ class StationSshKey:
 
     def login(self) -> KeyLogin:
         """The station's key for paramiko (from memory only)."""
-        import paramiko
-        from cryptography.hazmat.primitives import serialization
-
         with self._lock:
             key = self._key()
         if key is None:
             return KeyLogin(None)
+        return self._paramiko(key)
+
+    def old_logins(self) -> list:
+        """Keys this account's PCs had before (key_history): cameras flashed with them still take only those."""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        if not getattr(self._vault, "available", False):
+            return []
+        return [
+            self._paramiko(Ed25519PrivateKey.from_private_bytes(raw))
+            for raw in key_history.old_keys(self._vault, KEY_NAME)
+        ]
+
+    @staticmethod
+    def _paramiko(key) -> KeyLogin:
+        import paramiko
+        from cryptography.hazmat.primitives import serialization
+
         text = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH, serialization.NoEncryption()
         ).decode("ascii")
