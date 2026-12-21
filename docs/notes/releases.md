@@ -2,6 +2,16 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.44 (2026-12-22): RELEASED 2.1.44 (run 50916861671, channel test, release PR #849; repository verify OK test 2.1.44).
+  Uhiles v2.1.44 = fw a396864 retagged (same as v2.1.43; the C agent did not change), firmware run 50912222468, agent md5
+  74aecf4d. FIRST release that deploys the cloud Worker itself: job cloud-token (CLOUDFLARE_API_TOKEN accepted) and
+  deploy-cloud passed, uh-meet deployed version 03d8172d-d3a5-48b5-bd8e-225ca5bc3ea3 (worker/account/licence tests ok).
+  Content: #843 (release deploys the Worker, API version handshake X-Uh-Api 2, mail code before the account, mail limits,
+  empty cloud → re-upload); #845 (one account: wizard e-mail/password/call sign + mail code, offline first run, «Вийти на
+  всіх інших ПК» with key/password rotation); #846 (licences foundation, no payment, OFF until Worker secret LICENCES=on);
+  #848 (hidden per-camera passwords, «Повернути стандартну прошивку»). #849 also fixes the second flaky «spoiled token»
+  case in test_account_worker.mjs (200 local runs green). NOT in 2.1.44: #851, #852, #854 (merged after). NOT verified:
+  two PCs, real Brevo letters, real camera / stock firmware restore, Windows by hand.
 - 2.1.43 (2026-12-21): RELEASED 2.1.43 (run 50880236082, channel test, release PR #844; published release.json = 2.1.43).
   Uhiles v2.1.43 = fw a396864 retagged (same as v2.1.42; the C agent did not change), firmware run 50875399371, agent md5
   74aecf4d. Content: a low battery is a yellow warning only and never blocks ARM, red only in flight (#840); cloud scheme
