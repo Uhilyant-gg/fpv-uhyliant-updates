@@ -28,6 +28,7 @@ import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "src" / "app"
@@ -797,28 +798,18 @@ def run_ours_presets(t, devices, connections, agent):
     t.check("сенсор знову дає 30 к/с: попередження зникло", back and presets.fpsNote == "", pump(0))
 
 
-def run_ours(t, host):
-    """10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
-    «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and
-    the camera's id into U-Boot, flashes the camera's image of ours → the camera comes back with keys only (no
-    password, no web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the
-    agent bridges Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP
-    through the agent; power off/on; «Втрачено»; factory reset."""
-
+def bring_up_ours(t, host):
+    """10–10b, shared with the other drones (drone_e2e.py): the camera in its factory state (official firmware) is
+    added as a person would, flashed with Uhiles over the network and prepared as ours; everything the later steps use
+    comes back as a namespace."""
     from PySide6.QtCore import QCoreApplication
 
     import camera_add
-    import camera_agent
-    import camera_guard
-    import camera_lost
-    import camera_outgoing
     import camera_passwords
     import camera_prepare
     import camera_reflash
     import camera_refind
-    import camera_refresh
     import camera_setup
-    import fc_link
     import firmware_pin
     import flash_mark
     import route_discovery
@@ -971,6 +962,61 @@ def run_ours(t, host):
     mark = flash_mark.parse(t.admin.state()["flashMark"])
     t.check("на камері підписана мітка цієї станції", marks.trust(mark, [back["mac"]]) == "own", mark)
 
+    return SimpleNamespace(**locals())
+
+
+def run_ours(t, host):
+    """10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
+    «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and
+    the camera's id into U-Boot, flashes the camera's image of ours → the camera comes back with keys only (no
+    password, no web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the
+    agent bridges Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP
+    through the agent; power off/on; «Втрачено»; factory reset."""
+
+    import camera_agent
+    import camera_guard
+    import camera_lost
+    import camera_outgoing
+    import camera_refresh
+    import camera_setup
+    import fc_link
+    import flash_mark
+
+    ns = bring_up_ours(t, host)
+    log = t.log
+    (
+        Actions,
+        Connections,
+        FcLink,
+        Telemetry,
+        Vault,
+        add,
+        devices,
+        known,
+        login,
+        marks,
+        passwords,
+        prep,
+        pump,
+        reflash,
+        shell,
+    ) = (
+        ns.Actions,
+        ns.Connections,
+        ns.FcLink,
+        ns.Telemetry,
+        ns.Vault,
+        ns.add,
+        ns.devices,
+        ns.known,
+        ns.login,
+        ns.marks,
+        ns.passwords,
+        ns.prep,
+        ns.pump,
+        ns.reflash,
+        ns.shell,
+    )
     log("10c. Відео на «Адресу станції» (waybeam.json)")
     # Every Waybeam start from here on is counted: the station must never restart it (2026-12-09: a restart while
     # Waybeam was starting wedged the real SSC30KQ's MI pipeline and the watchdog reset it, four times in 20 min).

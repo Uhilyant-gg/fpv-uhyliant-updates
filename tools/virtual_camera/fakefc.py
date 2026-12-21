@@ -337,6 +337,7 @@ class FakeFc:
         self._seq = 0
         self._tick = 0
         self._rate = rate_hz
+        self.plugged = True  # console «польотник вимк» / a drone profile without it: its wire pulled out (silent)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         threading.Thread(target=self._read, name="fake-fc-read", daemon=True).start()
@@ -361,6 +362,7 @@ class FakeFc:
             "lastFrameAgeS": age,
             "armed": drone["armed"],
             "protocol": "MAVLink",
+            "plugged": self.plugged,
             "drone": drone,
             **self.line.state(),
         }
@@ -438,8 +440,9 @@ class FakeFc:
                 data = b"".join(self.packets(int((now - self.drone.started) * 1000)))
             last = now
             self._keep_fresh()
-            self.line.note_speed(streaming=True)
-            self.line.send(data)
+            self.line.note_speed(streaming=self.plugged)
+            if self.plugged:
+                self.line.send(data)
 
     def _keep_fresh(self):
         """A real UART keeps no old telemetry: while nobody reads the port, what waits there is thrown away
@@ -476,7 +479,7 @@ class FakeFc:
                 time.sleep(0.02)
                 continue
             self.bytes_in += len(data)
-            if not self.line.matches():
+            if not self.plugged or not self.line.matches():
                 buffer = b""
                 continue  # bytes at the wrong speed are garbage to it
             packets, buffer = parse(buffer + data)
@@ -510,7 +513,24 @@ class FakeBetaflight:
     channels of its CRSF receiver input (`rx`, FakeCrsfRx) through its channel map (`map`, AETR1234 by default) in
     its own order, else its receiver failsafe values (the station's «польотник бере канали» check reads that)."""
 
+    # MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BOARD_INFO of the bench drone's Betaflight 4.5.1.
     ANSWERS = {1: bytes((0, 1, 46)), 2: b"BTFL", 3: bytes((4, 5, 1)), 4: b"S7X2"}
+
+    def identify(self, variant: str = "BTFL", version=(4, 5, 1), api=(1, 46), board: str = "S7X2"):
+        """Which flight controller firmware answers (a drone profile: an older Betaflight, INAV…)."""
+        self.ANSWERS = {
+            1: bytes((0, *api)),
+            2: variant.encode("ascii")[:4],
+            3: bytes(version),
+            4: board.encode("ascii")[:4],
+        }
+
+    def identity(self) -> dict:
+        return {
+            "variant": self.ANSWERS[2].decode("ascii"),
+            "version": ".".join(map(str, self.ANSWERS[3])),
+            "api": ".".join(map(str, self.ANSWERS[1][1:])),
+        }
 
     def __init__(self, baud: int = 57600):
         self.line = Line(baud)
@@ -527,6 +547,7 @@ class FakeBetaflight:
         return {
             "protocol": "MSP",
             "plugged": self.plugged,
+            **self.identity(),
             "asked": self.asked,
             "map": self.map,
             "rc": self.rc_channels(),
