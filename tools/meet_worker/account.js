@@ -16,6 +16,8 @@
 // POST /v1/account/reset     {email, code, salt, authKey}     → {session, version}  (the data stays)
 // GET  /v1/data?since=N      Bearer                           → {version, data}  (data null: nothing new)
 // PUT  /v1/data              Bearer; {base, data: {…}}        → {version} | 409 conflict {version}
+// POST /v1/account/delete    Bearer; {authKey}                → {ok}  the account, its data and its place in groups go
+//   (group.js deleteAccount: a group it owns goes to an admin, else to its oldest member, else is deleted)
 // A session of an account the cloud no longer holds: 401 {error: "gone"} (the station makes it again from its copy).
 //
 // API version: the station sends «X-Uh-Api: <n>» (src/app/cloud_api.py API; none = 1, stations up to 2.1.42). The
@@ -183,6 +185,20 @@ export class Account extends DurableObject {
   async whoami(token) {
     const { account } = await this.signedIn(token);
     return account ? account.email : null;
+  }
+
+  // The password once more before the account is deleted (group.js deleteAccount).
+  async confirm(token, authKey) {
+    const { account, ...refused } = await this.signedIn(token);
+    if (!account) return refused;
+    if (!(await this.hit("confirm", 10, HOUR))) return fail("too many", 429);
+    if (!same(await sha256hex(account.serverSalt + String(authKey || "")), account.auth)) return fail("auth", 403);
+    return answer({ ok: true });
+  }
+
+  // The account and its data are gone; the e-mail may register again.
+  async erase() {
+    await this.ctx.storage.deleteAll();
   }
 
   async password(token, body) {
