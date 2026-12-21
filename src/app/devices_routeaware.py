@@ -3,7 +3,7 @@ import threading
 from PySide6.QtCore import Property, QThread, Signal, Slot
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
-from camera_identity import match_saved
+from camera_identity import chip_of, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
 from route_discovery import attach_macs, discover_targets, fingerprint, plan_targets, system_routes
 
@@ -127,9 +127,13 @@ class RouteAwareDevices(LegacyDevices):
         return sorted(hosts)
 
     def _saved_for(self, found):
-        """The saved camera a found one is: by its id, its MAC, then its address (camera_identity.match_saved)."""
+        """The saved camera a found one is: by its id, its chip serial, its MAC, then its address
+        (camera_identity.match_saved)."""
         found = found or {}
-        match = match_saved(self._items, found.get("host", ""), found.get("mac", ""), found.get("cameraId", ""))
+        chip = found.get("chip", "")
+        match = match_saved(self._items, found.get("host", ""), found.get("mac", ""), found.get("cameraId", ""), chip)
+        if match and chip and chip_of(match) == normalize_chip(chip):
+            return match  # the chip's own serial proves it, whatever firmware runs now
         if match and found.get("cameraId") != match.get("id"):
             prepared = (match.get("openipcIdentity") or {}).get("prepared") or {}
             if prepared and bool(prepared.get("ours")) != bool(found.get("ours")):

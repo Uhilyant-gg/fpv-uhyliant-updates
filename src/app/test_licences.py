@@ -135,6 +135,32 @@ def test_offline_bound_flashes_new_needs_the_cloud(cloud, tmp_path):
     assert offline.use("c2", [MAC_B]) == lic.TEXT["offline"]
 
 
+def test_a_camera_is_bound_by_its_chip_serial_and_old_mac_bindings_still_count(cloud, tmp_path):
+    chip = "1a2b3c4d5e6f"
+    assert lic.chip_key("0x1A2B3C4D5E6F") == "chip:" + chip and lic.chip_key("000000000000") == ""
+    with_chip = dict(camera("c1", MAC_A), openipcIdentity={"mac": MAC_A, "chip": chip})
+    assert lic.camera_hashes(with_chip)[0] == lic.device_hash("chip:" + chip), "the chip first"
+    owner = station(cloud.url, cloud.owner, tmp_path / "owner.json")
+    owner.adminGrant(PILOT, 2)
+    # A camera bound before by its MAC (no chip known then) stays bound once its chip is known.
+    pilot = station(cloud.url, cloud.pilot, tmp_path / "p.json", [camera("old", MAC_B)])
+    assert pilot.use("old", [MAC_B]) == ""
+    pilot = station(
+        cloud.url,
+        cloud.pilot,
+        tmp_path / "p.json",
+        [dict(camera("old", MAC_B), openipcIdentity={"mac": MAC_B, "chip": "99aa99aa99aa"}), with_chip],
+    )
+    assert pilot.questionFor("old", False)["text"] == lic.TEXT["bound"]
+    # A new camera binds its chip: erased later with a new MAC, it is still the same camera, free.
+    assert pilot.use("c1", [MAC_A], chip=chip) == ""
+    pilot.refresh()
+    assert pilot.balance == 0
+    other_pc = station(cloud.url, cloud.pilot, tmp_path / "o.json")
+    assert other_pc.use("", ["02:00:00:00:00:09"], chip=chip) == "", "the chip, whatever the MAC"
+    assert other_pc.use("", ["02:00:00:00:00:0a"], chip="77aa77aa77aa") == lic.TEXT["none"], "another chip: new"
+
+
 def test_signed_out_and_licences_off(tmp_path):
     with start_local_cloud() as off:  # LICENCES not on: everything flashes as before
         nobody = station(off.url, None, tmp_path / "a.json", [camera("c1", MAC_A)])
@@ -155,7 +181,7 @@ def test_the_adapter_path_asks_before_writing(tmp_path):
 
     flash = camera_flash.CameraFlash(acquisition=None, backup_dir=tmp_path, run_async=False)
     asked = []
-    flash.licence = lambda device_id, macs, ours: asked.append((device_id, macs, ours)) or "немає"
+    flash.licence = lambda device_id, macs, ours, chip="": asked.append((device_id, macs, ours)) or "немає"
     with pytest.raises(camera_flash.FlashError, match="немає"):
         flash._licence_ok({"ethaddr": "aa:bb:cc:00:00:01"})
     assert asked == [("", ["aa:bb:cc:00:00:01"], False)]
@@ -181,7 +207,7 @@ def test_the_network_flash_asks_before_writing_and_a_refusal_writes_nothing(tmp_
         sleep=lambda s: None,
     )
     asked = []
-    reflash.licence = lambda device_id, macs, ours: asked.append((device_id, ours)) or lic.TEXT["none"]
+    reflash.licence = lambda device_id, macs, ours, chip="": asked.append((device_id, ours)) or lic.TEXT["none"]
     reflash._acq.fetch_own_bytes = lambda platform: (tmp_path / "pkg").read_bytes()
     (tmp_path / "pkg").write_bytes(Path(reflash._acq.path).read_bytes())
     reflash.start("c1")
@@ -189,6 +215,6 @@ def test_the_network_flash_asks_before_writing_and_a_refusal_writes_nothing(tmp_
     assert reflash.stateFor("c1") == {"state": "failed", "text": lic.TEXT["none"]}
     assert not any("sysupgrade" in c or "fw_setenv" in c for c in camera.ran), "nothing written"
     # Allowed: the flash goes on as before.
-    reflash.licence = lambda device_id, macs, ours: ""
+    reflash.licence = lambda device_id, macs, ours, chip="": ""
     reflash.start("c1")
     assert reflash.stateFor("c1")["state"] == "done"

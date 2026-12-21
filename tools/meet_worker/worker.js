@@ -1,6 +1,7 @@
 // «Довідник» (rendezvous) for FPV Uhyliant: where a station / camera is now.
 // The same worker keeps the stations' cloud accounts: /v1/account/* and /v1/data, see account.js; and the firmware
-// licences: /v1/licence/*, see licence.js; and the cameras' own passes and removed stations: /v1/cam/*, see camera.js.
+// licences: /v1/licence/*, see licence.js; the groups: /v1/group/* and /v1/account/delete, see group.js; and the
+// cameras' own passes and removed stations: /v1/cam/*, see camera.js.
 // Owner's choice 2026-12-07 («2 зараз, 1 потім»): no relay, only addresses, so a camera finds its group PC after the
 // PC changed network (and both punch through NAT at once).
 //
@@ -37,10 +38,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { accountRequest, keepMailKey, limited, sessionEmail } from "./account.js";
 import { licenceRequest } from "./licence.js";
+import { deleteAccount, groupRequest } from "./group.js";
 import { cameraRequest } from "./camera.js";
 
 export { Account } from "./account.js";
 export { Licences } from "./licence.js";
+export { Groups } from "./group.js";
 
 const TTL_S = 7 * 24 * 3600;
 const MAX_TTL = 43200; // TURN credentials live at most 12 h (the station's relay asks for exactly that)
@@ -176,6 +179,14 @@ export default {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
     if (url.pathname === "/v1/ip") return json({ ip });
+    if (url.pathname === "/v1/account/delete") {
+      if (await limited(env, ip, "delete", 20)) return json({ error: "too many" }, 429);
+      return deleteAccount(request, env);
+    }
+    if (url.pathname.startsWith("/v1/group/")) {
+      if (await limited(env, ip, "group", 1200)) return json({ error: "too many" }, 429);
+      return groupRequest(request, env, url, ip);
+    }
     if (url.pathname === "/v1/data" || url.pathname.startsWith("/v1/account/"))
       return accountRequest(request, env, url, ip);
     if (url.pathname.startsWith("/v1/licence/")) {

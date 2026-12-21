@@ -434,6 +434,7 @@ class CameraPreparation(QObject):
         seen = camera_identity.parse_read(out)
         action, target = self._decide(device_id, seen["cameraId"])
         info = {"action": action, "target": target, "mac": seen["mac"], "macs": seen["macs"], "id": action == "ok"}
+        info["chip"] = seen.get("chip", "")
         if action == "write" and write:
             session.run(camera_identity.write_command(device_id))
             _, out = session.run(camera_identity.READ_COMMAND)
@@ -480,7 +481,11 @@ class CameraPreparation(QObject):
             if info.get("id"):
                 self._stamp_next.pop(device_id, None)
             self._devices.note_camera_identity(
-                device_id, info.get("mac", ""), info.get("macs") or (), {"id": True} if info.get("id") else None
+                device_id,
+                info.get("mac", ""),
+                info.get("macs") or (),
+                {"id": True} if info.get("id") else None,
+                chip=info.get("chip", ""),
             )
         self.changed.emit()
         self._soon()
@@ -712,6 +717,7 @@ class CameraPreparation(QObject):
             result["cloudPass"] = dict(answer.get("cloudPass") or {"state": "old"})
             result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
             result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
+            result["chip"] = answer.get("chip", "")
             # No RTSP on our image (the camera only sends): the encoder running is the video check.
             result["video"] = bool(answer.get("encoder"))
             result["state"] = ("ready" if result["video"] else "no-video") if parts else "failed"
@@ -986,7 +992,7 @@ class CameraPreparation(QObject):
             state = "elsewhere"
             if moved and moved != host:
                 self._devices.take_host(device_id, moved, "")
-        identity = {k: result.pop(k, None) for k in ("action", "target", "mac", "macs")}
+        identity = {k: result.pop(k, None) for k in ("action", "target", "mac", "macs", "chip")}
         if state == "identity":
             if self._states.get(device_id) == "working":
                 self._states.pop(device_id)
@@ -1027,7 +1033,9 @@ class CameraPreparation(QObject):
             self._updates.pop(device_id, None)  # before mark_prepared: «Оновлення» sees the camera ready at once
             result["at"] = int(time.time())
             self._devices.mark_prepared(device_id, result)
-            self._devices.note_camera_identity(device_id, identity["mac"] or "", identity["macs"] or ())
+            self._devices.note_camera_identity(
+                device_id, identity["mac"] or "", identity["macs"] or (), chip=identity["chip"] or ""
+            )
             self._states.pop(device_id, None)
             self._next.pop(device_id, None)
         else:

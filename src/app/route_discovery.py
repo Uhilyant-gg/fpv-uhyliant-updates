@@ -371,6 +371,7 @@ def parse_ours(text) -> dict:
         "cameraId": seen["cameraId"],
         "mac": seen["mac"],
         "macs": list(seen["macs"]),
+        "chip": seen.get("chip", ""),
         "release": parts[0],
         "version": str(release.get("UHYLIANT_VERSION") or ""),
         "soc": soc,
@@ -396,6 +397,8 @@ def _ours_into(host, result, cancel):
     result.update(camera=True, openipc=True, ours=True, cameraId=ours["cameraId"])
     if ours["mac"]:
         result["mac"] = ours["mac"]
+    if ours.get("chip"):
+        result["chip"] = ours["chip"]  # matched to a saved camera by its chip serial first (camera_identity)
     result["services"].append("SSH (ключ станції)")
     result["evidence"].append("Uhiles: /etc/os-release через SSH-ключ станції")
     identity["verified"] = True

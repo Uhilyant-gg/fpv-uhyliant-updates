@@ -94,7 +94,7 @@ def make_fakes():
             self._item(did)["onboardingState"] = state
             self.changed.emit()
 
-        def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+        def note_camera_identity(self, did, mac="", macs=(), prepared=None, chip=""):
             ident = self._item(did)["openipcIdentity"]
             ident.update(mac=mac, macs=list(macs))
             if prepared and isinstance(ident.get("prepared"), dict):
@@ -980,6 +980,14 @@ def run_ours(t, host):
     own_ip = probe.getsockname()[0]
     probe.close()
     receiver, side = _port_pair(own_ip)  # the video's port and the next one (the USB camera's own stream)
+    # Room for a few seconds of video: with the default ~200 KB the kernel dropped datagrams while this script did
+    # other work (SSH, imports), and a dropped sound packet read as the station's loss (#845, 2026-12-21).
+    receiver.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+    if hasattr(socket, "SO_RCVBUFFORCE"):  # Linux: root (CI's sudo) is not held to net.core.rmem_max (~200 KB)
+        try:
+            receiver.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUFFORCE, 8 << 20)
+        except OSError:
+            pass
     receiver.settimeout(5)
     port = receiver.getsockname()[1]
     result = camera_setup.configure_push(host, own_ip, port, passwords.logins(host), shell)
@@ -1010,6 +1018,14 @@ def run_ours(t, host):
     # The clip loops 2 s of beeps and 4 s of the board's empty input (build_tone.py). Read until one whole silence
     # with sound on both sides came (≤14 s): its cost on the link and how soon the sound is back after it.
     stream, decode, heard, video_too = camera_audio.OpusStream(), camera_audio.pyav_decoder(), [], False
+    # Start on fresh packets: what queued up during the checks above may have overflowed the socket already.
+    receiver.setblocking(False)
+    try:
+        while True:
+            receiver.recv(4096)
+    except BlockingIOError:
+        pass
+    receiver.settimeout(5)
     deadline = time.monotonic() + 14
     dtx = None
     while dtx is None and time.monotonic() < deadline:

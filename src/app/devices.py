@@ -1,7 +1,7 @@
 import json, queue, sqlite3, threading, time, uuid
 from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
-from camera_identity import normalize_mac
+from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
 
 
@@ -342,8 +342,9 @@ class Devices(QObject):
         self.changed.emit()
         return True
 
-    def note_camera_identity(self, did, mac='', macs=(), prepared=None):
-        """What the camera itself said (camera_prepare): its MAC addresses, and that its id is on it."""
+    def note_camera_identity(self, did, mac='', macs=(), prepared=None, chip=''):
+        """What the camera itself said (camera_prepare): its MAC addresses, its chip serial, and that its id is on
+        it."""
         with self._connect() as d:
             if not d.execute('SELECT 1 FROM devices WHERE id=?', (did,)).fetchone():
                 return False
@@ -352,6 +353,9 @@ class Devices(QObject):
             if macs:
                 identity['macs'] = macs
                 identity['mac'] = normalize_mac(mac) or macs[0]
+            chip = normalize_chip(chip)
+            if chip:
+                identity['chip'] = chip
             if prepared and isinstance(identity.get('prepared'), dict):
                 identity['prepared'] = dict(identity['prepared'], **prepared)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
@@ -606,7 +610,7 @@ class Devices(QObject):
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
 
     # What the station itself wrote into a camera's record: a camera found again keeps it.
-    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy', 'mac', 'macs')
+    STATION_KEYS = ('archive', 'archiveHistory', 'prepared', 'groupAddedBy', 'mac', 'macs', 'chip')
     FIRMWARE_KEYS = ('firmware', 'version', 'build', 'variant')
 
     def saveDiscoveredCamera(self, name, host, identity, streams, onboarding_state, existing_id=''):
@@ -619,6 +623,7 @@ class Devices(QObject):
         seen = normalize_mac(identity.pop('seenMac', ''))
         identity.pop('mac', None)
         identity.pop('macs', None)
+        identity.pop('chip', None)  # only what the camera itself told preparation (note_camera_identity)
         identity['onboardingState'] = onboarding_state
         name = '' if auto_name(name, host) else str(name).strip()[:80]
         with self._connect() as d:
