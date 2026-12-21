@@ -1403,6 +1403,8 @@ def run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices):
     for key, value in passwords.cloud_items([second]).items():
         two.cloud_apply(key, value)
     t.check("другий ПК після синхронізації входить з новим", two._try(host, two.target(second, create=False)) == "ok")
+    t.admin.cmd("скинути")  # the steps after the e2e (test day) take the camera in its factory state
+    t.check("камера знову в заводському стані", not t.admin.state()["claimed"])
 
 
 def run_ours_restart_resume(t, host, devices, connections, agent, fc, actions, telemetry, shell_for, vault, Vault):
