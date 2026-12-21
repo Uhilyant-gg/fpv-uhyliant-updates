@@ -54,17 +54,20 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-21): RELEASED 2.1.43 (run 50880236082, channel test; Uhiles v2.1.43 = fw a396864). What it contains,
-  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.43» is made by the coordinator (carries the
-  unchecked items of «Тести 2.1.42»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
-  Cloud account: stage 1 released, NOT checked on two PCs; stages 2–3 as designed in
-  `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`, not started. uh-meet moved to the project's
+- CURRENT STATE (2026-12-22): RELEASED 2.1.44 (run 50916861671, channel test; Uhiles v2.1.44 = fw a396864). What it contains,
+  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.44» is made by the coordinator (carries the
+  unchecked items of «Тести 2.1.43»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
+  Cloud account: one account (#845), licences foundation OFF until Worker secret LICENCES=on (#846), hidden per-camera
+  passwords (#848) released in 2.1.44, NOT checked on two PCs / real Brevo. The release now deploys the uh-meet Worker
+  itself (job deploy-cloud; 2.1.44 deployed version 03d8172d). Merged after 2.1.44, not released: #851 (groups in the
+  cloud, step 3 part 1, Worker), #852 (camera id = chip serial, MAC fallback), #854 (CI flakes). Design:
+  `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`. uh-meet moved to the project's
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter,
   ARMING_RUDDER), Ж (tidy-up) — not started.
   Flakes seen once, not fixed: `test_window_clicks_stay_qml` («the map is there», Windows), `test_camera_update_card_qml`
   (60 s timeout, Linux), `packaged-first-run` over its 10 s budget (passed on rerun).
-  NEXT: plan «акаунти і групи», step 1 = PR #843 (open, waits for the owner's Cloudflare token); then (order in
+  NEXT: plan «акаунти і групи», step 3 (groups in the cloud) continues; then (order in
   `DELIVERY_ROADMAP.md`) camera E3822A back on the network -> Cloudflare TURN key -> test day ->
   first promote-to-stable (release-channel.yml, never run) -> CI on other drone configurations -> themes Є/Ж.
 
