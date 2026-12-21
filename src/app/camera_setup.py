@@ -258,6 +258,13 @@ def _note_taken(host):
         _next_slot.pop(host, None)
 
 
+def forget_refused(host, username, secret):
+    """The camera has just been given this password (camera_passwords.ensure_now): its earlier refusal no longer holds,
+    so it is tried at once."""
+    with _refused_lock:
+        _refused.pop(_login_mark(host, username, secret), None)
+
+
 def forget_refusals():
     """For the tests."""
     with _refused_lock:

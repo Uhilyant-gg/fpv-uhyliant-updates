@@ -399,3 +399,19 @@ def test_a_new_password_made_within_the_same_second_is_still_the_newest():
         first = runtime.target("c1")
         assert runtime.rotate_camera("c1")
         assert runtime.target("c1") != first and gens(vault)[-1] == runtime.target("c1")
+
+
+def test_a_password_just_put_on_the_camera_is_tried_at_once_despite_its_earlier_refusal(monkeypatch):
+    """Virtual camera e2e 2026-12-21: the new password was refused a moment before the change, and the refusal pause
+    (camera_setup, 15 s) made the check right after the change fail."""
+    mark = camera_setup._login_mark(HOST, "root", "NewPass2345")
+    camera_setup._note_refused(mark)
+    assert camera_setup._refused_recently(mark)
+    camera_setup.forget_refused(HOST, "root", "NewPass2345")
+    assert not camera_setup._refused_recently(mark)
+    camera_setup.forget_refusals()
+    forgotten = []
+    monkeypatch.setattr(camera_setup, "forget_refused", lambda *a: forgotten.append(a))
+    camera = Camera()
+    runtime, vault, _ = make(camera)
+    assert runtime.ensure_now("c1", HOST) and forgotten == [(HOST, "root", gens(vault)[-1])]

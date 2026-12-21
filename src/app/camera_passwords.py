@@ -628,7 +628,13 @@ class CameraPasswords(QObject):
                 return {"state": "changed" if code == 0 else "failed"}
 
             result = camera_setup.with_camera(host, old, self._shell, apply)
-            if result.get("state") != "changed" or self._try(host, new) != "ok":
+            if result.get("state") != "changed":
+                return False
+            # Refused a moment ago (before the change): tried again at once, not after the refusal pause.
+            forget = getattr(camera_setup, "forget_refused", None)
+            if callable(forget):
+                forget(host, USER, new)
+            if self._try(host, new) != "ok":
                 return False
         record = self._camera(device_id)
         if record.get("on") != new or "login" in record:
