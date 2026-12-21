@@ -81,7 +81,7 @@ def verify_download(path, artifact) -> bool:
 
 def _read_response(response, limit: int, stock=False) -> bytes:
     if not allowed_url(response.geturl(), final=True, stock=stock):
-        raise ValueError("Посилання на прошивку веде не на перевірений сервер прошивки: завантаження зупинено")
+        raise ValueError("Посилання на прошивку веде не на сервер прошивки: завантаження зупинено")
     declared = response.headers.get("Content-Length")
     if declared:
         try:
