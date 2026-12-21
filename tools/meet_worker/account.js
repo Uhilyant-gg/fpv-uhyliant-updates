@@ -33,7 +33,7 @@ const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s.]{2,63}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const SALT = /^[0-9a-f]{32}$/;
 const BOX = /^[A-Za-z0-9+/=]{20,600}$/; // a wrapped data key
-const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 signs: 5 bits of a random byte, all equally likely
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -161,7 +161,7 @@ export class Account extends DurableObject {
     const account = await this.account();
     if (!account) return { code: "" };
     if (!(await this.hit("mail", 3, HOUR)) || !(await this.hit("mail-day", 10, 24 * HOUR))) return { code: "" };
-    const code = [...random(8)].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+    const code = [...random(8)].map((b) => CODE_ALPHABET[b & 31]).join("");
     await this.ctx.storage.put("code", { th: await sha256hex(code), until: (await this.now()) + CODE_S, tries: 0 });
     return { code };
   }
