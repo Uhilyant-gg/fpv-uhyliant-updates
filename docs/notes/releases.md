@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.41 (2026-12-21): RELEASED 2.1.41 (run 50806529822, channel test, release PR #830; published release.json = 2.1.41).
+  Uhiles v2.1.41 = fw a396864 retagged (same as v2.1.40; firmware main has no new commits), firmware run 50800625483, agent
+  md5 74aecf4d. Station PRs #825–#827: «Мапа» zoom-out while following the drone no longer jumps back; start no longer
+  stalls ~1 s on the first audio-output query (measured on the owner's PC with the real warm_up, not in the built exe);
+  home screen flight-controller line after leaving the flight screen; camera ⚙ «Оновити» stays after «Закрити»; fallback
+  Overpass servers for obstacles. #828/#829 (cloud account design and uh-meet Worker) are in the tagged source but add
+  nothing to the station package; the Worker is not checked on real Cloudflare. #831 (station cloud crypto/sign-in client)
+  merged after the release — not in 2.1.41. NOTHING verified on the drone/hardware: only CI.
 - 2.1.40 (2026-12-21): RELEASED 2.1.40 (run 50692880269, channel test, release PR #823; the E13 gate passed on green main, the
   flaky test_flight_bar_panels_qml did not fail this time). Uhiles v2.1.40 = fw a396864 retagged (same as v2.1.39; the C agent
   src/agent did not change since e3b83e76), firmware run 50690939836, agent md5 74aecf4d. PRs #815–#822: station start
