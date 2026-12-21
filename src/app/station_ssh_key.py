@@ -69,6 +69,11 @@ class StationSshKey:
         self._private = key
         return key
 
+    def reload(self):
+        """The key changed in the key store (key_rotation): read it again at the next use."""
+        with self._lock:
+            self._private = None
+
     def public_line(self) -> str:
         """«ssh-ed25519 AAAA… uhyliant-station», or "" when the station has no key store."""
         from cryptography.hazmat.primitives import serialization
@@ -98,6 +103,20 @@ class StationSshKey:
             self._paramiko(Ed25519PrivateKey.from_private_bytes(raw))
             for raw in key_history.old_keys(self._vault, KEY_NAME)
         ]
+
+    def old_blobs(self) -> set:
+        """The public parts (key_blob) of this account's older keys: what «Вийти на всіх інших ПК» takes off cameras."""
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        if not getattr(self._vault, "available", False):
+            return set()
+        out = set()
+        for raw in key_history.old_keys(self._vault, KEY_NAME):
+            public = Ed25519PrivateKey.from_private_bytes(raw).public_key()
+            line = public.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
+            out.add(key_blob(line.decode("ascii")))
+        return out
 
     @staticmethod
     def _paramiko(key) -> KeyLogin:

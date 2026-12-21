@@ -48,7 +48,7 @@ assert.equal((await post("salt", { email: " Pilot@Example.com " })).salt, fake);
 assert.equal((await post("register", { email, ...creds(1) })).status, 403);
 assert.equal((await post("signup", { email })).status, 200);
 assert.equal(letters.length, 1);
-assert.match(letters[0].subject, /хмарного акаунта/);
+assert.match(letters[0].subject, /вашого акаунта/);
 assert.equal((await post("register", { email, code: "AAAAAAAA", ...creds(1) })).status, 403);
 assert.equal((await post("salt", { email })).salt, fake, "nothing was made by the letter alone");
 const made = await post("register", { email, code: codeInMail(), ...creds(1) });
@@ -83,10 +83,15 @@ assert.equal((await call("PUT", "/v1/data", { base: 1, data: big }, made.session
 assert.equal((await call("GET", "/v1/data", undefined, made.session.slice(0, -1) + (made.session.endsWith("0") ? "1" : "0"))).status, 401);
 assert.equal((await call("GET", "/v1/data")).status, 401);
 
-// A new password ends every other session.
+// A new password ends every other session («Вийти на всіх інших ПК»): every other PC, however many.
+const third = await post("login", { email, authKey: creds(1).authKey });
+assert.equal(third.status, 200);
 const changed = await post("password", creds(3), login.session);
 assert.equal(changed.status, 200);
 assert.equal((await call("GET", "/v1/data", undefined, made.session)).status, 401);
+assert.deepEqual(await call("GET", "/v1/data", undefined, third.session), { status: 401, error: "session" });
+assert.equal((await call("GET", "/v1/data", undefined, login.session)).status, 401, "the old token of this PC too");
+assert.equal((await post("login", { email, authKey: creds(1).authKey })).status, 403, "the old password is gone");
 assert.deepEqual((await call("GET", "/v1/data", undefined, changed.session)).data, first);
 
 // The letter: the same answer for an unknown e-mail, a code that works once.

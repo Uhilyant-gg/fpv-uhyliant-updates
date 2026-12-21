@@ -576,6 +576,22 @@ Item {
     Layout.fillWidth: true
     Layout.fillHeight: true
     spacing: 12
+    // The account's cloud needs the pilot (the letter's code, the password): a quiet line, never a window.
+    Rectangle {
+     objectName: "homeCloudNote"
+     readonly property string note: typeof cloudAccount !== "undefined" && cloudAccount !== null ? cloudAccount.note : ""
+     visible: note !== ""
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.surface2
+     border.color: theme.line
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      Text { text: parent.parent.note; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { objectName: "homeCloudOpen"; text: "Відкрити «Акаунт»"; flat: true; onClicked: root.openAccount() }
+     }
+    }
     // A camera got a password of its own that only this PC holds (owner, 2026-12-05): save a copy.
     Rectangle {
      objectName: "homePasswordsUnsaved"

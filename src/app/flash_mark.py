@@ -200,6 +200,11 @@ class FlashRegistry:
         self._private = key
         return key
 
+    def reload(self):
+        """The key changed in the key store (key_rotation): read it again at the next use."""
+        with self._lock:
+            self._private = None
+
     def public(self) -> str:
         from cryptography.hazmat.primitives import serialization
 

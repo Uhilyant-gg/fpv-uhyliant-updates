@@ -10,7 +10,8 @@
 // POST /v1/account/register  {email, code, salt, authKey}     → {session, version: 0} | 403 code | 409 exists
 //   (plan step 1, 2026-12-21: an account exists only with a confirmed address, so no session without one)
 // POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
-// POST /v1/account/password  Bearer; {salt, authKey}          → {session}  (every other session ends)
+// POST /v1/account/password  Bearer; {salt, authKey}          → {session}  (every other session ends: a new password,
+//   and «Вийти на всіх інших ПК» on the station, plan step 2)
 // POST /v1/account/forgot    {email}                          → {ok}  (the same for an unknown e-mail) | 501
 // POST /v1/account/reset     {email, code, salt, authKey}     → {session, version}  (the data stays)
 // GET  /v1/data?since=N      Bearer                           → {version, data}  (data null: nothing new)
@@ -279,9 +280,9 @@ const LETTER = {
       "Якщо ви не просили новий пароль, просто не зважайте на цей лист.",
   },
   signup: {
-    subject: "FPV Uhyliant: код для хмарного акаунта",
-    text: "Код для хмарного акаунта FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
-      "Якщо ви не вмикали хмару на станції, просто не зважайте на цей лист.",
+    subject: "FPV Uhyliant: код для вашого акаунта",
+    text: "Код для вашого акаунта FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
+      "Якщо ви не створювали акаунт FPV Uhyliant, просто не зважайте на цей лист.",
   },
 };
 

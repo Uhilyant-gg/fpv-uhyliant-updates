@@ -217,6 +217,17 @@ def build(rt):
         backup_root=lambda: camera_flash_backup.default_root(getattr(getattr(rt, 'black_box', None), 'folder', None)),
     )
 
+    # «Вийти на всіх інших ПК» (owner 2026-12-21): new station keys and cameras' password, each camera on the ground.
+    from key_rotation import KeyRotation
+
+    key_rotation = KeyRotation(
+        WindowsCredentialSecretStore(),
+        DATA / 'key-rotation.json',
+        d,
+        passwords=camera_passwords,
+        ssh_key=station_ssh,
+        marks=flash_marks,
+    )
     # «Підготовка камери» right after flashing: own password, agent, guard, then on the home screen by itself.
     camera_prepare = CameraPreparation(
         d,
@@ -233,6 +244,7 @@ def build(rt):
         setup_check=route_discovery.setup_pending,
         is_virtual=lambda host: virtual_camera_link.enabled() and virtual_camera_link.fetch_state(host) is not None,
         wireguard=wireguard_hub,
+        rotation=key_rotation,
     )
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
     import camera_refind
@@ -312,6 +324,7 @@ def build(rt):
         DATA / 'cloud-pc.json',
         idle=station_idle,
     )
+    cloud.on_logout_others = key_rotation.rotate
     d.changed.connect(cloud.soon)
     camera_passwords.changed.connect(cloud.soon)
     account.changed.connect(cloud.soon)

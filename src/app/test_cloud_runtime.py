@@ -2,6 +2,7 @@
 
 import base64
 import json
+import urllib.request
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,9 @@ from account import AccountRuntime
 from camera_passwords import CameraPasswords
 from cloud_runtime import CloudAccount
 from cloud_station import StationData
+from flash_mark import FlashRegistry
+from key_rotation import KeyRotation
+from station_ssh_key import StationSshKey
 
 EMAIL = "pilot@example.com"
 PASSWORD = "very secret words"
@@ -99,6 +103,15 @@ class Pc:
             run_async=False,
         )
         self.cloud.restartRequested.connect(self._restart)
+        self.rotation = KeyRotation(
+            self.vault,
+            self.root / "key-rotation.json",
+            self.devices,
+            self.passwords,
+            StationSshKey(self.vault),
+            FlashRegistry(self.vault, self.root / "flash-marks.json"),
+        )
+        self.cloud.on_logout_others = self.rotation.rotate
 
     def _restart(self):
         self.restarts += 1
@@ -443,3 +456,98 @@ def test_an_old_station_is_told_to_update(pcs, monkeypatch):
     monkeypatch.setattr(cloud_api, "API", 0)
     one.cloud.syncNow()
     assert one.cloud.message == "Оновіть станцію: хмара вже не працює з цією версією."
+
+
+def letters(cloud):
+    with urllib.request.urlopen(cloud.url + "/__mail", timeout=10) as response:
+        return len(json.load(response))
+
+
+def test_offline_first_run_works_on_and_joins_the_cloud_by_itself(pcs):
+    """Plan step 2: no internet at the first start — the account is made, the station works, and once online the
+    letter's code is asked quietly; a restart in between sends no second letter."""
+    one = pcs.make("one")
+    one.url = "http://127.0.0.1:1"
+    one.boot()
+    one.camera("Ніс")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    one.cloud.join(PASSWORD)
+    assert one.cloud.state == "off" and one.cloud.message == "", "no internet is not an error"
+    assert "Немає інтернету" in one.cloud.status and one.cloud.note == "", "quiet: nothing for the pilot to do"
+    assert not one.cloud.confirming
+    one.url = pcs.cloud.url
+    one.boot()
+    one.cloud.syncNow()  # the PC is online: the station goes on by itself
+    assert one.cloud.confirming and "код із листа" in one.cloud.note
+    sent = letters(pcs.cloud)
+    one.boot()  # restarted before the code was typed
+    one.cloud.syncNow()
+    assert one.cloud.confirming and letters(pcs.cloud) == sent, "the same letter's code, no second letter"
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on" and one.cloud.note == "" and one.cloud.message == ""
+    assert one.vault.get("cloud/pending-" + one.account.personId) is None, "the password is kept no longer"
+    one.sync()
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+    for _ in range(2):  # signed in once: nothing is asked again after restarts
+        two.boot()
+        two.sync()
+        assert two.cloud.state == "on" and two.cloud.note == ""
+
+
+def test_an_account_that_exists_with_the_same_password_is_simply_joined(pcs):
+    first_pc(pcs)
+    two = pcs.make("two")
+    assert two.account.createPerson("Інший", EMAIL, PASSWORD) == ""
+    sent = letters(pcs.cloud)
+    two.cloud.join(PASSWORD)
+    assert two.cloud.state == "on" and letters(pcs.cloud) == sent, "no letter: the address is known"
+    two.sync()
+    assert two.account.callsign == "Сокіл", "the account's call sign"
+
+
+def test_another_password_in_the_cloud_stops_and_asks(pcs):
+    first_pc(pcs)
+    two = pcs.make("two")
+    assert two.account.createPerson("Інший", EMAIL, "not the same one") == ""
+    two.cloud.join("not the same one")
+    assert "з іншим паролем" in two.cloud.message and "пароль" in two.cloud.note
+    two.cloud.syncNow()
+    assert not two.cloud.busy and two.cloud.state == "off", "not retried by itself"
+
+
+def test_logout_on_all_other_pcs(pcs):
+    """«Вийти на всіх інших ПК»: the other PC is signed out, a new password, new station keys and cameras' password
+    for every PC of the account (the other PC gets them after the new password)."""
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    old_key = one.vault.get("station/ssh-key")
+    assert one.cloud.logoutOthers("wrong one!", "brand new words") == "Поточний пароль неправильний."
+    one.account.setInFlight(True)
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == "Під час польоту недоступно."
+    one.account.setInFlight(False)
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    assert one.cloud.message.startswith("✓ Інші ПК вийшли")
+    assert one.account.password_ok("brand new words") and one.cloud.state == "on"
+    assert one.vault.get("station/ssh-key") != old_key
+    assert one.rotation.state["left"] == ["Ніс"]
+    one.sync()
+    two.use()
+    two.cloud.syncNow()
+    assert two.cloud.state == "password" and "пароль" in two.cloud.note
+    two.cloud.enable(PASSWORD)
+    assert two.cloud.state == "password", "the old password opens nothing"
+    two.cloud.enable("brand new words")
+    assert two.cloud.state == "on"
+    two.sync()
+    assert two.vault.get("station/ssh-key") == one.vault.get("station/ssh-key")
+    assert two.passwords.current() == one.passwords.current() != "cameraPass123"
+    assert not two.passwords.ownPassword and not one.passwords.ownPassword

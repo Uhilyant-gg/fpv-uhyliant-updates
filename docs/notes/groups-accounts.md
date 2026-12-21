@@ -76,8 +76,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Worker `uh-meet` (`account.js`), station `cloud_api/doc/station/runtime.py`, UI `CloudSignIn/CloudBlock.qml`;
   tests run the real worker locally (`serve_local.mjs`, fixture `local_cloud`). Owner steps: `tools/meet_worker/README_UA.md`
   «Хмарний акаунт». Limits: cameras of a server go to the cloud only while the station works on that server; e-mail of a
-  linked account is read-only; no «delete the cloud account»; adding a second account on one PC does not turn the cloud on
-  by itself. Stages 2 (roles) and 3 (group server wizard) not started.
+  linked account is read-only; no «delete the cloud account»; (step 2: a second account joins the cloud after the switch). Stages 2 (roles) and 3 (group server wizard) not started.
 - CLOUD SCHEME «Б» (owner 2026-12-21, after 2.1.42; replaces «А»): no encryption on the PC, no recovery code; the Worker
   keeps the data as plain JSON (camera passwords included — the owner accepted that a broken Cloudflare account exposes
   them). «Забули пароль?» = mail code + new password, data intact even with no PC left. Each PC keeps only the session
@@ -95,6 +94,27 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per e-mail 3 letters/h per kind, 20 register/reset tries/h; per address as before (+signup 10/h). A session of an
   account the cloud lost → 401 «gone»: the station asks its password, re-registers by the letter's code and pushes its
   whole copy. NOT verified on real Cloudflare / Brevo; the deploy job never run yet.
+- PLAN STEP 2 «ОДИН АКАУНТ» (2026-12-21, after step 1 / PR #843; not released): one account = e-mail + password + call
+  sign, in the cloud by itself — no «Увімкнути хмару» / «Вимкнути на цьому ПК», no second password. Wizard: «Вітання» →
+  «Акаунт» (Пошта, Пароль with 👁, Позивний; no repeat, no station name — that is in «Сервери») → «Пошта» (the letter's
+  code; «Пізніше» allowed) → «Готово»; «У мене вже є акаунт» = sign-in as before. An e-mail that already has a cloud
+  account with the same password is simply joined (no letter). OFFLINE FIRST RUN: the profile is made and the station
+  works; the password waits in Credential Manager (`cloud/pending-<person>`, with when the letter went) until the cloud is
+  reached, every sync retries quietly; the code is then asked by a quiet home-screen line (`homeCloudNote`, from
+  `cloudAccount.note`) and in «Акаунт»; a restart within 30 min sends no second letter. Another password in the cloud /
+  closed address: retries stop, the password is asked in «Акаунт». «＋ Додати акаунт»: that account joins after the
+  station switches to it (`joinLater`). «ВИЙТИ НА ВСІХ ІНШИХ ПК» in «Акаунт» (current + new password; not in flight;
+  needs the cloud online): the Worker's `password` call ends every other session (they ask the new password), then
+  `key_rotation.py` makes new station SSH and flash-mark keys (old ones kept as logins in key_history) and a new random
+  cameras' password (the owner's own one is cleared: the other PCs knew it; synced as `secret:camera-own` with `p: ""`).
+  `camera_prepare` reaches each camera on the ground (never armed): Uhiles gets its station-key list written without the
+  old key (an old key of this account named in the group's list is never written back), its flash mark re-signed with
+  the new key; other firmware gets the new password. Cameras not reached yet are listed in «Акаунт»
+  (`key-rotation.json`, kept on the PC that pressed it). Limits: a group camera waits for the group server's list; in a
+  group whose password comes from the group server the camera password is the group owner's to change; old keys stay in
+  key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
+  run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
+  hand, real Cloudflare/Brevo, a real camera.
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

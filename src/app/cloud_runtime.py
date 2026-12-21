@@ -1,17 +1,24 @@
-"""The cloud account of the current pilot: turning it on, signing in on another PC and keeping them in step.
+"""The cloud account of the current pilot: one account (owner 2026-12-21, plan step 2), always in the cloud.
+
+The account made on this PC goes to the cloud by itself: with no internet the station works on, keeps the password in
+the key store until the cloud is reached, then the letter's code is asked quietly («Акаунт», a note on the home
+screen). Another PC signs in with the e-mail and the password and gets everything. «Вийти на всіх інших ПК» ends every
+other session and sets a new password; the station's keys and the cameras' password change after it (key_rotation).
 
 Everything that blocks (network, scrypt, files, the key store) runs in one thread (gui_offload.Worker); what touches
 the screen's objects comes back through ``_done``. Without the cloud's address (no worker in this build) the station
 works as before. Nothing here logs a password, a key or the data.
 
 Kept on this PC: ``people/<account>/cloud.json`` (the e-mail, the version and the hashes of what was agreed; no
-secrets) and in the key store (Windows Credential Manager) the session, so each PC is signed in once.
+secrets) and in the key store (Windows Credential Manager) the session, so each PC is signed in once, and, only until
+the account reaches the cloud, its password (``cloud/pending-<account>``).
 Scheme «Б» (owner 2026-12-21): no encryption on the PC and no recovery code; a forgotten password is set anew by a
 letter's code and the account's data stays in the cloud.
 """
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 
@@ -26,6 +33,9 @@ from json_store import read_json_dict, write_json_atomic
 EVERY_MS = 60_000
 SOON_MS = 3_000
 MIN_PASSWORD = 8
+# The station's own tries stop on these (the pilot is asked in «Акаунт»); the rest is tried again at the next sync.
+STUCK = ("auth", "exists", "closed", "update", "no mail")
+CODE_S = 30 * 60  # a letter's code lives this long (tools/meet_worker/account.js CODE_S): not sent again before
 
 TEXT = {
     "offline": "Немає зв’язку з хмарою: працюємо з копією на цьому ПК.",
@@ -36,7 +46,7 @@ TEXT = {
     "no mail": "Листи ще не налаштовані (ключ Brevo).",
     "mail": "Лист не відправився. Спробуйте ще раз.",
     "too many": "Забагато спроб. Зачекайте годину.",
-    "session": "Пароль змінено на іншому ПК — введіть новий пароль.",
+    "session": "Вхід на цьому ПК завершено з іншого ПК (новий пароль) — введіть новий пароль акаунта.",
     "too big": "Дані акаунта завеликі для хмари.",
     "gone": "Хмара більше не має цього акаунта. Введіть пароль станції — вона створить його знову зі своєї копії "
     "(код прийде на пошту).",
@@ -61,6 +71,8 @@ class CloudAccount(QObject):
         self._message, self._synced_at, self._code_sent = "", 0, False
         self._restart_waits = False
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
+        self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
+        self.on_logout_others = None  # main: the station's keys and the cameras' password change (key_rotation)
         data.pc_id = self._pc_id(pc_id_path)
         self._timer = QTimer(self)
         self._timer.setInterval(EVERY_MS)
@@ -132,6 +144,35 @@ class CloudAccount(QObject):
         self._save_link(link)
         # The first sync after this pulls everything: a cloud that holds nothing gets this PC's whole copy.
         self._session_over, self._gone = False, False
+        self._drop_pending()
+
+    # The password of an account not in the cloud yet (no internet at its first start): kept in the key store only
+    # until the cloud is reached, then dropped. {"p": password, "sent": when the letter with the code went}.
+    def _pending(self, person=None) -> dict:
+        person = person or self._account.personId
+        if not person or not self.available:
+            return {}
+        try:
+            raw = self._vault.get("cloud/pending-" + person)
+            value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
+        except Exception:  # noqa: BLE001 - nothing readable: nothing waits
+            return {}
+        return value if isinstance(value, dict) and isinstance(value.get("p"), str) else {}
+
+    def _put_pending(self, value, person=None) -> None:
+        person = person or self._account.personId
+        try:
+            self._vault.put("cloud/pending-" + person, json.dumps(value).encode("utf-8"))
+        except Exception:  # noqa: BLE001 - not kept: the password is asked in «Акаунт» later
+            pass
+
+    def _drop_pending(self) -> None:
+        person = self._account.personId
+        if person:
+            try:
+                self._vault.delete("cloud/pending-" + person)
+            except Exception:  # noqa: BLE001 - nothing stored
+                pass
 
     # --- what QML sees ---------------------------------------------------------------------------------
     @Property(bool, notify=changed)
@@ -159,7 +200,13 @@ class CloudAccount(QObject):
         """One line for «Акаунт»."""
         state = self.state
         if state == "off":
-            return "Акаунт є лише на цьому ПК."
+            if self.confirming:
+                return "Введіть код із листа, надісланого на " + self._account.email + "."
+            if self._pending() and not self._stuck:
+                if self._offline:
+                    return "Немає інтернету: станція працює, хмара підключиться сама, щойно він з’явиться."
+                return "Підключаю акаунт до хмари…"
+            return "Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК."
         if state == "password":
             return TEXT["gone"] if self._gone else TEXT["session"]
         if state == "offline":
@@ -170,6 +217,18 @@ class CloudAccount(QObject):
             return "Увімкнено."
         return "✓ Синхронізовано о " + time.strftime("%H:%M", time.localtime(self._synced_at))
 
+    @Property(str, notify=changed)
+    def note(self):
+        """A quiet line on the home screen when the cloud needs the pilot (never a window): '' otherwise."""
+        if not self.available or not self._account.personId:
+            return ""
+        state = self.state
+        if self.confirming:
+            return "Хмара: введіть код із листа, надісланого на " + self._account.email + "."
+        if state == "password" or (state == "off" and (self._stuck or not self._pending())):
+            return "Хмара: введіть пароль акаунта в «Акаунті»."
+        return ""
+
     @Property(bool, notify=changed)
     def codeSent(self):
         return self._code_sent
@@ -177,7 +236,10 @@ class CloudAccount(QObject):
     @Property(bool, notify=changed)
     def confirming(self):
         """A new cloud account waits for the code from its letter (``confirm``)."""
-        return self._confirm is not None
+        if self._confirm is not None:
+            return True
+        pending = self._pending() if not self._link() else {}
+        return bool(pending.get("sent")) and time.time() - pending["sent"] < CODE_S
 
     def _restart(self):
         """Now, or when the station is back on the home screen (asked again at every sync)."""
@@ -190,8 +252,9 @@ class CloudAccount(QObject):
         self.changed.emit()
 
     # --- running ---------------------------------------------------------------------------------------
-    def _run(self, job, finish):
-        """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message."""
+    def _run(self, job, finish, quiet=False):
+        """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message.
+        quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``."""
         self._busy, self._message = True, ""
         self.changed.emit()
 
@@ -208,7 +271,11 @@ class CloudAccount(QObject):
                 self._offline = error == "offline"
                 if error in ("session", "gone"):
                     self._session_over, self._gone = True, error == "gone"
-                if error:
+                if quiet and error in STUCK and not self._link():
+                    self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
+                if error == "offline" and quiet:
+                    pass
+                elif error:
                     self._message = TEXT.get(error, "Хмара відповіла помилкою. Спробуйте пізніше.")
                 else:
                     finish(result)
@@ -226,8 +293,40 @@ class CloudAccount(QObject):
 
     # --- turning it on ---------------------------------------------------------------------------------
     @Slot(str)
+    def join(self, password):
+        """The account just made on this PC goes to the cloud by itself: now, or once the PC is online (the password
+        waits in the key store until then). Nothing is asked here: the letter's code comes as a quiet note."""
+        if not self.available or not self._account.personId or not self._account.email:
+            return
+        self._stuck = False
+        self._put_pending({"p": str(password)})
+        self._enable(password)
+
+    @Slot(str, str)
+    def joinLater(self, person_id, password):
+        """«＋ Додати акаунт»: that account goes to the cloud once the station runs it (after its restart)."""
+        if self.available and person_id:
+            self._put_pending({"p": str(password)}, person_id)
+
+    def _auto_join(self):
+        """The account still waits for the cloud: tried again quietly (every sync, so soon after the PC is online)."""
+        pending = self._pending()
+        if not pending or self._stuck or self._link() or self.confirming or not self._ready():
+            return
+        self._enable(pending["p"])
+
+    @Slot(str)
     def enable(self, password):
-        """This station's account goes to the cloud (or signs in again after the password changed elsewhere)."""
+        """The account's password typed in «Акаунт»: this station's account goes to the cloud (now, or by itself once
+        the PC is online), or signs in again after the password changed elsewhere."""
+        if not self._ready():
+            return
+        self._stuck = False
+        if not self._link() and self._account.password_ok(password) and self._pending().get("p") != password:
+            self._put_pending({"p": str(password)})
+        self._enable(password)
+
+    def _enable(self, password):
         if not self._ready():
             return
         email = self._account.email
@@ -235,6 +334,12 @@ class CloudAccount(QObject):
             return self._say("Спершу вкажіть пошту в акаунті.")
         if len(password) < MIN_PASSWORD:
             return self._say("Пароль має бути щонайменше з 8 символів.")
+        pending = self._pending()
+        if pending and not self._link() and pending.get("p") == password:
+            sent = pending.get("sent") or 0
+            if sent and time.time() - sent < CODE_S:  # the letter is on its way: its code, not a new one
+                self._confirm = (email, password)
+                return self._say("Лист із кодом відправлено на " + email + ". Введіть код із нього.")
         # A new cloud account is made only with this station's own password (no typo becomes the account's) — also
         # again, when the cloud lost it: then this PC's copy goes up by itself.
         may_register = self._account.password_ok(password) or (not self._link() and not self._account.hasPassword)
@@ -253,11 +358,13 @@ class CloudAccount(QObject):
         def finish(session):
             if session is None:
                 self._confirm = (email, password)
-                self._message = "Лист із кодом відправлено на " + email + ". Введіть код, щоб увімкнути хмару."
+                if self._pending().get("p") == password:
+                    self._put_pending({"p": password, "sent": int(time.time())})
+                self._message = "Лист із кодом відправлено на " + email + ". Введіть код із нього."
                 return
             self._signed_up(password, session)
 
-        self._run(job, finish)
+        self._run(job, finish, quiet=pending.get("p") == password)
 
     def _signed_up(self, password, session):
         self._confirm = None
@@ -271,14 +378,31 @@ class CloudAccount(QObject):
     @Slot(str)
     def confirm(self, code):
         """The code from the letter: the new cloud account is made and this PC's copy goes up."""
-        if not self._ready() or self._confirm is None:
+        if not self._ready() or not self.confirming:
             return
-        email, password = self._confirm
+        email, password = self._confirm or (self._account.email, self._pending().get("p", ""))
         if email != self._account.email:  # the e-mail changed meanwhile: ask again
             self._confirm = None
-            return self._say("Пошта акаунта змінилась: увімкніть хмару ще раз.")
+            return self._say("Пошта акаунта змінилась: введіть пароль акаунта ще раз.")
         client = self._client
+        self._confirm = (email, password)
         self._run(lambda: client.register(email, str(code).strip(), password), lambda s: self._signed_up(password, s))
+
+    @Slot()
+    def sendAgain(self):
+        """«Надіслати лист ще раз»: a new code (the old one stops working)."""
+        if not self._ready() or not self.confirming:
+            return
+        email, password = self._confirm or (self._account.email, self._pending().get("p", ""))
+        client = self._client
+
+        def finish(_):
+            self._confirm = (email, password)
+            if self._pending():
+                self._put_pending({"p": password, "sent": int(time.time())})
+            self._message = "Новий лист із кодом відправлено на " + email + "."
+
+        self._run(lambda: client.signup(email), finish)
 
     # --- signing in on a station without an account ------------------------------------------------------
     def _arrive(self, session, password, document):
@@ -354,7 +478,11 @@ class CloudAccount(QObject):
         """'' when done or started (``message`` says how it ended), else why not."""
         session = self._session() if self.available else None
         if session is None:
-            return self._account.setPassword(old, new)
+            reason = self._account.setPassword(old, new)
+            if not reason and self._pending():  # not in the cloud yet: it goes there with the new one
+                self._stuck = False
+                self._put_pending({"p": new})
+            return reason
         if not self._account.password_ok(old):
             return "Поточний пароль неправильний."
         if len(new) < MIN_PASSWORD:
@@ -371,21 +499,35 @@ class CloudAccount(QObject):
         self._run(lambda: client.change_password(session, new), finish)
         return ""
 
-    @Slot()
-    def disable(self):
-        """This PC leaves the cloud; its data stays here and the cloud's stays in the cloud."""
-        person = self._account.personId
-        for name in ("cloud/token-", "cloud/key-"):  # «key-»: the data key of scheme «А», gone with it
-            try:
-                self._vault.delete(name + person)
-            except Exception:  # noqa: BLE001 - nothing stored
-                pass
-        path = self._link_path()
-        if path:
-            path.unlink(missing_ok=True)
-        self._session_over, self._offline, self._message = False, False, ""
-        self._gone, self._confirm = False, None
-        self.changed.emit()
+    @Slot(str, str, result=str)
+    def logoutOthers(self, old, new):
+        """«Вийти на всіх інших ПК»: every other PC's session ends in the cloud with a new password; then the station's
+        keys and the cameras' password change (on each camera at its next contact on the ground). '' when started
+        (``message`` says how it ended), else why not."""
+        if self._account.inFlight:
+            return "Під час польоту недоступно."
+        session = self._session() if self.available else None
+        if session is None:
+            return "Потрібен зв’язок з хмарою: спробуйте, коли станція буде онлайн."
+        if not self._account.password_ok(old):
+            return "Поточний пароль неправильний."
+        if len(new) < MIN_PASSWORD:
+            return "Пароль має бути щонайменше з 8 символів."
+        if new == old:
+            return "Новий пароль має відрізнятися від поточного."
+        if not self._ready():
+            return "Зачекайте: триває обмін з хмарою."
+        client = self._client
+
+        def finish(changed_session):
+            self._account.setPassword(old, new)
+            self._keep_session(changed_session)
+            rotated = self.on_logout_others() if self.on_logout_others is not None else ""
+            self._message = "✓ Інші ПК вийшли з акаунта. " + (rotated or "")
+            self._soon.start()
+
+        self._run(lambda: client.change_password(session, new), finish)
+        return ""
 
     # --- in step ---------------------------------------------------------------------------------------
     @Slot()
@@ -396,7 +538,7 @@ class CloudAccount(QObject):
             return
         session = self._session()
         if session is None:
-            return
+            return self._auto_join()
         link, data, client = self._link(), self.data, self._client
         ui = data.ui()
 

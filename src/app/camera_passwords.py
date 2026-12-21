@@ -222,6 +222,19 @@ class CameraPasswords(QObject):
         self.changed.emit()
         return True
 
+    def rotate_all(self) -> bool:
+        """«Вийти на всіх інших ПК»: a new random password for every camera (stored before any camera is changed; each
+        camera gets it at its next check on the ground). The owner's own password stops being the cameras' one: the
+        other PCs knew it. The older ones stay logins, so no camera is locked out."""
+        if not self.available:
+            return False
+        own = self._own()
+        if own:
+            self._keep_replaced(own, "")
+            if not self._put(OWN, {"p": "", "at": int(self._clock())}):
+                return False
+        return self.new_station_password()
+
     def _camera(self, device_id) -> dict:
         record = self._get(PREFIX + device_id) if device_id else {}
         return {k: v for k, v in record.items() if k in ("on", "at", "login")}
@@ -361,7 +374,7 @@ class CameraPasswords(QObject):
         if gens:
             out["secret:camera-station"] = sorted(gens, key=lambda g: (g["at"], g["p"]))
         own = self._get(OWN)
-        if valid(own.get("p")):
+        if valid(own.get("p")) or (own.get("p") == "" and own.get("at")):  # "": taken off by «Вийти на всіх інших ПК»
             out["secret:camera-own"] = {"p": own["p"], "at": int(own.get("at") or 0)}
         for device_id in device_ids:
             record = self._camera(device_id)
@@ -379,7 +392,7 @@ class CameraPasswords(QObject):
                 every = {g["p"]: g for g in clean_gens(value) + self._station_gens()}
                 gens = sorted(every.values(), key=lambda g: (g["at"], g["p"]))[-KEEP:]
                 ok = bool(gens) and self._put(STATION, {"gens": gens})
-        elif key == "secret:camera-own" and isinstance(value, dict) and valid(value.get("p")):
+        elif key == "secret:camera-own" and isinstance(value, dict) and (valid(value.get("p")) or value.get("p") == ""):
             self._keep_replaced(self._own(), value["p"])
             ok = self._put(OWN, {"p": value["p"], "at": int(value.get("at") or 0)})
         elif key.startswith("secret:camera-on:") and isinstance(value, dict):
