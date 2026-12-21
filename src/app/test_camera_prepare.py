@@ -32,7 +32,7 @@ class Devices(QObject):
     def mark_prepared(self, did, info):
         self.prepared[did] = info
 
-    def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+    def note_camera_identity(self, did, mac="", macs=(), prepared=None, chip=""):
         self.macs = getattr(self, "macs", {})
         self.macs[did] = (mac, list(macs), prepared)
 

@@ -13,6 +13,11 @@ A camera found by a search is matched to a saved one by, in order:
 
 So a camera whose DHCP address changed keeps its record, ID, name and own password; two cameras that swapped
 addresses are not mixed up; a reflashed camera (id gone) is still known by its MAC and gets its id again.
+
+The chip's own serial (owner's plan 2026-12-22, «one camera = one id» for licences) is the camera's lasting identity:
+burnt into the SoC (SigmaStar's eFuse id through OpenIPC's ``ipcinfo -i``, the same one uhmac makes a lost MAC from;
+another chip: /sys/devices/soc0/serial_number or /proc/cpuinfo's «Serial»), it survives any reflash, erase or new
+MAC. Read with the id and MACs (identity['chip']); a camera whose chip says nothing is known by its MAC as before.
 """
 
 from __future__ import annotations
@@ -29,11 +34,19 @@ _MAC = re.compile(
 )
 _NEIGHBOUR = re.compile(r"(\d{1,3}(?:\.\d{1,3}){3})\D[^\n]*?" + _MAC.pattern)
 
-# Reads the id and every interface's MAC in one go (busybox sh).
+# The chip's serial, every source on its own line, the first valid one wins (read-only, busybox sh).
+CHIP_COMMAND = (
+    'echo "chip $(ipcinfo -i 2>/dev/null | head -n 1)"; '
+    'echo "chip $(cat /sys/devices/soc0/serial_number 2>/dev/null | head -n 1)"; '
+    "echo \"chip $(sed -n 's/^Serial[^:]*:[[:space:]]*//p' /proc/cpuinfo 2>/dev/null | head -n 1)\""
+)
+# Reads the id, every interface's MAC and the chip's serial in one go (busybox sh).
 READ_COMMAND = (
     f"echo \"id $(cat {ID_FILE} 2>/dev/null)\"; "
-    "for i in /sys/class/net/*; do n=${i##*/}; [ \"$n\" = lo ] || echo \"mac $n $(cat $i/address 2>/dev/null)\"; done"
+    "for i in /sys/class/net/*; do n=${i##*/}; [ \"$n\" = lo ] || echo \"mac $n $(cat $i/address 2>/dev/null)\"; done; "
+    + CHIP_COMMAND
 )
+_SERIAL = re.compile(r"^[0-9a-f]{8,64}$")
 
 
 def valid_id(value) -> bool:
@@ -57,20 +70,32 @@ def normalize_mac(value) -> str:
     return mac
 
 
+def normalize_chip(value) -> str:
+    """A chip serial as lowercase hex ('0x' and spaces dropped), or '' when it is none: not 8–64 hex digits, or all
+    zeros / all f (an unreadable eFuse; the same rule as the firmware's uhmac)."""
+    text = re.sub(r"[\s:-]", "", str(value or "")).lower()
+    text = text[2:] if text.startswith("0x") else text
+    if not _SERIAL.match(text) or not text.strip("0") or not text.strip("f"):
+        return ""
+    return text
+
+
 def parse_read(text) -> dict:
-    """READ_COMMAND's answer → {'cameraId', 'mac' (eth0, else the first), 'macs' (all)}."""
-    camera_id, macs, main = "", [], ""
+    """READ_COMMAND's answer → {'cameraId', 'mac' (eth0, else the first), 'macs' (all), 'chip' (serial or '')}."""
+    camera_id, macs, main, chip = "", [], "", ""
     for line in str(text or "").splitlines():
         parts = line.split()
         if parts[:1] == ["id"] and len(parts) > 1 and valid_id(parts[1]):
             camera_id = parts[1]
+        elif parts[:1] == ["chip"] and not chip:
+            chip = normalize_chip("".join(parts[1:]))
         elif parts[:1] == ["mac"] and len(parts) > 2:
             mac = normalize_mac(parts[2])
             if mac and mac not in macs:
                 macs.append(mac)
                 if parts[1] == "eth0":
                     main = mac
-    return {"cameraId": camera_id, "mac": main or (macs[0] if macs else ""), "macs": macs}
+    return {"cameraId": camera_id, "mac": main or (macs[0] if macs else ""), "macs": macs, "chip": chip}
 
 
 def parse_neighbours(text) -> dict:
@@ -128,11 +153,22 @@ def known_macs(item) -> set:
     return macs
 
 
-def match_saved(items, host="", mac="", camera_id=""):
-    """The saved camera (deviceGroup 01; an archived one too, so a search never re-adds it) a found camera is."""
+def chip_of(item) -> str:
+    """The chip serial a saved camera's record knows, or ''."""
+    return normalize_chip((item.get("openipcIdentity") or {}).get("chip"))
+
+
+def match_saved(items, host="", mac="", camera_id="", chip=""):
+    """The saved camera (deviceGroup 01; an archived one too, so a search never re-adds it) a found camera is: by its
+    id, its chip serial, its MAC, then its address."""
     cameras = [x for x in items if x.get("deviceGroup") == "01"]
     if camera_id:
         found = next((x for x in cameras if x.get("id") == camera_id), None)
+        if found:
+            return found
+    chip = normalize_chip(chip)
+    if chip:
+        found = next((x for x in cameras if chip_of(x) == chip), None)
         if found:
             return found
     mac = normalize_mac(mac)
