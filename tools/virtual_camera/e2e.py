@@ -1378,9 +1378,20 @@ def run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices):
     t.check("«Втрачено»: новий пароль цієї камери збережено", passwords.rotate_camera(second))
     new = passwords.target(second)
     t.check("до зміни на землі камера ще з колишнім", new != second_pw and passwords._try(host, second_pw) == "ok")
+    since = time.time()
     changed = passwords.ensure_now(second, host)
     states = (passwords._try(host, new), passwords._try(host, second_pw))
     detail = {"ensure_now": changed, "new/old": states}
+    if states[0] != "ok":
+        names = {new: "<new>", second_pw: "<old>", first_pw: "<first>"}
+        seen = []
+        for event in t.admin.events():
+            if event["at"] >= since:
+                text = str(event["text"])
+                for secret, name in names.items():
+                    text = text.replace(secret, name)
+                seen.append((event["kind"], text[:120]))
+        detail["events"] = seen[-30:]
     if states[0] != "ok":
         try:  # why: the camera's own answer to the change
             with shell(host, "root", second_pw) as session:
