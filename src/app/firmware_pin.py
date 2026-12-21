@@ -124,13 +124,17 @@ OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
 # «Повернути стандартну прошивку» (owner, 2026-12-21): the official OpenIPC build a camera of ours goes back to, per chip,
 # from OpenIPC's own release, refused when its SHA-256 differs. Never put on a camera by the station otherwise. The
 # build the owner's SSC30KQ came back with from «Прошивка з нуля» (2026-12-06); it has no factory password: a person
-# sets root's password on the camera's own page at the first visit.
+# sets root's password on the camera's own page at the first visit. «mirror» = the same file in our releases repository
+# (fpv-uhyliant-releases, a pre-release per stock build), tried first; OpenIPC's own «url» only when ours is unreachable;
+# the SHA-256 is checked whichever one gave it.
 STOCK = {
     "ssc30kq": {
         "platform": "ssc30kq",
         "variant": "lite",
         "build": "nightly-20261205-2ec49d0",
         "version": "2.6.12.05",
+        "mirror": "https://github.com/Uhilyant-gg/fpv-uhyliant-releases/releases/download/"
+        "stock-ssc30kq-nightly-20261205-2ec49d0/openipc.ssc30kq-nor-lite-split.tgz",
         "url": "https://github.com/OpenIPC/firmware/releases/download/nightly-20261205-2ec49d0/"
         "openipc.ssc30kq-nor-lite-split.tgz",
         "sha256": "c8a047adf3a686f311c4ade1b5d4fee36978867e6d364eb5a274914809cc25df",
@@ -138,6 +142,7 @@ STOCK = {
     },
 }
 STOCK_RELEASES = "/OpenIPC/firmware/releases/download/"
+STOCK_MIRROR = "/Uhilyant-gg/fpv-uhyliant-releases/releases/download/stock-"
 # What the operator sees for our image (owner, 2026-12-08: «Uhiles»); the camera still marks it BUILD_OPTION=uhyliant.
 OWN_NAME = "Uhiles"
 # The virtual camera's image of ours (tools/virtual_camera, «our firmware» mode): only from a virtual camera too.
