@@ -142,11 +142,22 @@ def first_pc(pcs):
     one.marks().write_text('[{"name": "База"}]', encoding="utf-8")
     one.vault.put("station/ssh-key", b"k" * 32)
     assert one.passwords.setOwnPassword("cameraPass123") == ""
-    one.cloud.enable(PASSWORD)
-    assert one.cloud.message == "" and one.cloud.state == "on"
+    turn_on(one, pcs.cloud)
     assert one.vault.get("cloud/token-" + one.account.personId), "this PC stays signed in"
     one.sync()
     return one
+
+
+def turn_on(pc, cloud):
+    """«Увімкнути»: a new cloud account exists only once the letter's code is given."""
+    pc.use()
+    pc.cloud.enable(PASSWORD)
+    assert pc.cloud.confirming and "Лист із кодом" in pc.cloud.message
+    assert pc.cloud.state == "off", "no account before the code"
+    pc.cloud.confirm("AAAAAAAA")
+    assert "Код із листа" in pc.cloud.message and pc.cloud.confirming
+    pc.cloud.confirm(cloud.mail_code())
+    assert pc.cloud.message == "" and pc.cloud.state == "on" and not pc.cloud.confirming
 
 
 def test_a_new_pc_gets_everything_and_neither_restarts_for_nothing(pcs):
@@ -394,3 +405,41 @@ def test_syncing_a_camera_leaves_what_this_pc_knows_of_the_others(pcs):
     with two.devices._connect() as db:
         rows = dict(db.execute("SELECT name,last_seen_address FROM devices"))
     assert rows == {"Ніс": "10.0.0.7", "Хвіст": ""}
+
+
+def test_a_cloud_that_lost_the_account_gets_this_pcs_whole_copy_back(pcs):
+    """Plan step 1: the cloud holds nothing for the account (a new worker, lost storage): the station makes the
+    account again with its own password and the letter's code, and its whole copy goes up by itself."""
+    from conftest import start_local_cloud
+
+    one = first_pc(pcs)
+    with start_local_cloud() as empty:
+        one.url = empty.url
+        one.boot()
+        one.cloud.syncNow()
+        assert one.cloud.state == "password" and "більше не має" in one.cloud.status
+        one.cloud.enable("a wrong password")
+        assert one.cloud.message == "Пошта або пароль неправильні." and not one.cloud.confirming
+        one.cloud.enable(PASSWORD)
+        assert one.cloud.confirming
+        one.cloud.confirm(empty.mail_code())
+        assert one.cloud.message == "" and one.cloud.state == "on"
+        one.sync()
+        two = Pc(one.root.parent / "two", empty.url, one.monkeypatch)
+        two.use()
+        two.cloud.signIn(EMAIL, PASSWORD)
+        assert two.cloud.message == ""
+        two.boot()
+        two.sync()
+        assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+        assert two.passwords.current() == "cameraPass123"
+        assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+
+
+def test_an_old_station_is_told_to_update(pcs, monkeypatch):
+    import cloud_api
+
+    one = first_pc(pcs)
+    monkeypatch.setattr(cloud_api, "API", 0)
+    one.cloud.syncNow()
+    assert one.cloud.message == "Оновіть станцію: хмара вже не працює з цією версією."

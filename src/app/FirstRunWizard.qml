@@ -100,7 +100,7 @@ Popup {
   if (!addMode && stationField.text.trim() !== "") account.saveStationName(stationField.text)
   // Kept only until the station moves to the new account, then forgotten.
   newPassword = addMode ? passwordField.text : ""
-  // The first account goes to the cloud by itself; its recovery code is shown on «Готово».
+  // The first account goes to the cloud by itself; the code from its letter is asked on «Готово».
   if (!addMode && cloudKnown && account.email !== "") cloudAccount.enable(passwordField.text)
   clearPasswords()
   page = "done"
@@ -297,9 +297,25 @@ Popup {
    spacing: 8
    Text {
     objectName: "wizardCloudState"
-    text: root.cloudKnown ? (cloudAccount.busy ? "Створюю хмарний акаунт…" : (cloudAccount.message !== "" ? cloudAccount.message + " Увімкнути можна пізніше в «Акаунті»." : "✓ Хмарний акаунт увімкнено: на іншому ПК увійдіть поштою й паролем.")) : ""
-    color: root.cloudKnown && cloudAccount.message !== "" ? theme.warn : theme.text
+    readonly property bool confirming: root.cloudKnown && cloudAccount.confirming
+    text: !root.cloudKnown ? "" : (cloudAccount.busy ? "Створюю хмарний акаунт…"
+      : (confirming ? cloudAccount.message
+      : (cloudAccount.message !== "" ? cloudAccount.message + " Увімкнути можна пізніше в «Акаунті»." : "✓ Хмарний акаунт увімкнено: на іншому ПК увійдіть поштою й паролем.")))
+    color: root.cloudKnown && cloudAccount.message !== "" && !confirming ? theme.warn : theme.text
     font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   // The address is confirmed by the letter's code before the cloud account exists.
+   RowLayout {
+    visible: root.cloudKnown && cloudAccount.confirming
+    Layout.fillWidth: true
+    spacing: 8
+    TextField { id: cloudCode; objectName: "wizardCloudCode"; placeholderText: "Код із листа"; maximumLength: 20; Layout.fillWidth: true }
+    Button {
+     objectName: "wizardCloudConfirm"
+     text: "Підтвердити"
+     enabled: root.cloudKnown && !cloudAccount.busy && cloudCode.text.trim() !== ""
+     onClicked: { cloudAccount.confirm(cloudCode.text); cloudCode.text = "" }
+    }
    }
   }
 

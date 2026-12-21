@@ -85,6 +85,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   migration: an old encrypted record reads as empty; re-register if needed. NEEDS `npx wrangler deploy` by the owner
   (manual, `tools/meet_worker/README_UA.md`), otherwise the old Worker refuses the new station. NOT verified on real
   Cloudflare / Brevo / two PCs.
+- CLOUD PLAN STEP 1 «хмара сама себе обслуговує» (2026-12-21, after 2.1.42): the release deploys `uh-meet` itself
+  (`automated-ota.yml` jobs `cloud-token` — checked first, before the Windows build — and `deploy-cloud` before
+  `sign-publish`; repo secrets `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`, missing = red release; owner steps in
+  README_UA «Ключ Cloudflare для випуску»). API handshake: header `X-Uh-Api` (station `cloud_api.API` = 2; none = 1);
+  the Worker serves the current and previous, older → 426 «update» («Оновіть станцію»); API 1 can no longer register.
+  Registration: `signup` mails a code, `register` needs it (no account/session without a confirmed address); UI
+  «Код із листа» in «Хмара» and on the wizard's «Готово». Letters a day: 70 resets + 30 sign-ups (separate shares);
+  per e-mail 3 letters/h per kind, 20 register/reset tries/h; per address as before (+signup 10/h). A session of an
+  account the cloud lost → 401 «gone»: the station asks its password, re-registers by the letter's code and pushes its
+  whole copy. NOT verified on real Cloudflare / Brevo; the deploy job never run yet.
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

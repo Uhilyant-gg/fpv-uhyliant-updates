@@ -62,7 +62,18 @@ def test_the_release_waits_for_e13_and_shards_its_own_tests():
     found = jobs(OTA)
     assert "tools/release_gate.py gate" in found["verified-source"]
     assert "shard: [1, 2, 3]" in found["source-checks"] and "-p ci_pytest" in found["source-checks"]
-    assert "needs: [verified-source, source-checks, windows]" in found["sign-publish"]
+    assert "needs: [verified-source, source-checks, windows, deploy-cloud]" in found["sign-publish"]
+
+
+def test_the_release_deploys_the_cloud_before_the_stations_and_never_without_its_key():
+    found = jobs(OTA)
+    assert "needs: [verified-source, cloud-token]" in found["windows"]
+    token = found["cloud-token"]
+    assert "::error" in token and "exit 1" in token, "a missing key fails loudly, never skips"
+    deploy = found["deploy-cloud"]
+    assert "wrangler@4 deploy" in deploy and "working-directory: tools/meet_worker" in deploy
+    assert "secrets.CLOUDFLARE_API_TOKEN" in deploy and "secrets.CLOUDFLARE_ACCOUNT_ID" in deploy
+    assert "test_account_worker.mjs" in deploy
 
 
 def test_a_skipped_network_bench_fails_the_job():
