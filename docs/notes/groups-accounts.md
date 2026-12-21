@@ -134,3 +134,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (firmware) and the hub goes. Б = stop after step 1: the cloud for groups, one PC keeps being the network hub (less
   work, but the hub PC must stay on and reachable, extra delay). В = the old plan (group server on «Мій ПК»/VPS +
   wizard): most work, the owner runs a server.
+  OPTIONAL «СВІЙ СЕРВЕР» (asked by the coordinator 2026-12-21; default stays: the group in the cloud, nothing to rent).
+  For a group owner who does not want the group in Cloudflare: the SAME group service on his VPS, the station only
+  points that group to another address. How: the Worker code runs outside Cloudflare on `workerd` (Cloudflare's
+  open-source runtime; Durable Objects with storage on the VPS disk) — the repo already runs the real worker locally
+  (`serve_local.mjs`); HTTPS by Caddy (free certificate), TURN by coturn (already in CI), rendezvous on the same
+  service. Accounts stay in Cloudflare; only the group's records (members, roles, cameras, group camera password,
+  rendezvous of its stations/cameras) live on the VPS. The address goes inside the invite code, so members do nothing.
+  Cost for the owner: a VPS ≈ 4–6 €/month, a domain or a free DNS name; the station installs it over SSH (password not
+  kept). Size: ≈3 PRs (VPS package + SSH install, a per-group «service address» in the station and the firmware look-up,
+  CI e2e against a second local service) + upkeep: two places to update at every release, his VPS = his security.
+  What he gets: Cloudflare (the project's account) never sees that group's data. What he loses: the VPS down = that
+  group cannot be joined/changed and its cameras cannot be re-found after an IP change; updates of the VPS are his.
+  **Recommendation: not in v1.** Build v1 so that the group service address is a field of each group (in the invite
+  code and the camera's config; default = `uh-meet`): this costs nothing now and keeps «свій сервер» a ≈3-PR add-on
+  later, if a real group asks for it. Not building it at all saves the PRs and the release upkeep; the owner's
+  «simplify» rule favours waiting.
