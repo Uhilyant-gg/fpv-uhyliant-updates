@@ -390,3 +390,12 @@ def test_the_account_window_counts_the_cameras_with_their_own_password():
     runtime._devices.items.append({"id": "old", "archived": 1})
     assert runtime.coverage["total"] == 2, "an archived camera is not counted"
     assert not hasattr(runtime, "setOwnPassword"), "nobody sets a camera password by hand (owner 2026-12-21)"
+
+
+def test_a_new_password_made_within_the_same_second_is_still_the_newest():
+    runtime, vault, _ = make(Camera())
+    runtime._clock = lambda: 1000
+    for _ in range(5):
+        first = runtime.target("c1")
+        assert runtime.rotate_camera("c1")
+        assert runtime.target("c1") != first and gens(vault)[-1] == runtime.target("c1")

@@ -102,8 +102,10 @@ def clean_cameras(cams) -> dict:
     return out
 
 
-def new_gen(clock) -> dict:
-    return {"p": new_password(), "at": int(clock())}
+def new_gen(clock, after=()) -> dict:
+    """A new password, later than every one in `after` (two made within one second still sort newest last)."""
+    at = max([int(clock())] + [int(g.get("at") or 0) + 1 for g in after if isinstance(g, dict)])
+    return {"p": new_password(), "at": at}
 
 
 def change_command(password: str) -> str:
@@ -242,7 +244,8 @@ class CameraPasswords(QObject):
         """A new password for this camera on this PC (stored before any camera is changed)."""
         with self._lock:
             record = self._camera(device_id)
-            gens = self._camera_gens(device_id) + [new_gen(self._clock)]
+            known = self._camera_gens(device_id) + self._group_camera(device_id)
+            gens = self._camera_gens(device_id) + [new_gen(self._clock, known)]
             record["gens"] = gens[-KEEP:]
             return self._put_camera(device_id, record)
 

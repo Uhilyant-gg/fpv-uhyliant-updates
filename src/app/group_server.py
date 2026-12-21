@@ -661,7 +661,7 @@ class GroupServerState:
             if rotate and camera:
                 if not cp.valid_id(camera):
                     return 400, {'error': 'camera'}
-                cams[camera] = (cams.get(camera, []) + [cp.new_gen(self.clock)])[-cp.KEEP :]
+                cams[camera] = (cams.get(camera, []) + [cp.new_gen(self.clock, cams.get(camera, []))])[-cp.KEEP :]
                 changed = True
             elif rotate:
                 if member.get('role') != 'owner':
@@ -683,7 +683,7 @@ class GroupServerState:
             record = self.keys.get('cameraPassword') or {}
             cams = cp.clean_cameras(record.get('cams'))
         for device_id in list(cams):
-            cams[device_id] = (cams[device_id] + [cp.new_gen(self.clock)])[-cp.KEEP :]
+            cams[device_id] = (cams[device_id] + [cp.new_gen(self.clock, cams[device_id])])[-cp.KEEP :]
         if own and cams:
             self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
         return bool(cams)
