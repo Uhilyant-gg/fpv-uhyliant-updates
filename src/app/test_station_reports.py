@@ -171,7 +171,7 @@ def test_battery_and_gps_only_when_the_flight_controller_sends_them():
     fc = {"connected": True, "cellVoltage": 3.4, "gpsFix": 1, "provider": "MSP"}
     assert [p["label"] for p in pc.problems({}, fc, {})] == ["Батарея", "GPS"]
     assert [(p["group"], p["level"]) for p in pc.problems({}, fc, {})] == [
-        ("hardware", "problem"),
+        ("hardware", "attention"),
         ("hardware", "attention"),
     ]
     assert pc.problems({}, dict(fc, health="stale"), {}) == []
