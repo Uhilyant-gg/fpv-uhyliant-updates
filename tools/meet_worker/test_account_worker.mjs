@@ -61,7 +61,7 @@ for (const bad of ["text", [1], null])
   assert.equal((await call("PUT", "/v1/data", { base: 1, data: bad }, made.session)).status, 400);
 const big = { v: 1, items: { x: { at: 1, v: "x".repeat(1536 * 1024) } } };
 assert.equal((await call("PUT", "/v1/data", { base: 1, data: big }, made.session)).status, 413);
-assert.equal((await call("GET", "/v1/data", undefined, made.session.slice(0, -1) + "0")).status, 401);
+assert.equal((await call("GET", "/v1/data", undefined, made.session.slice(0, -1) + (made.session.endsWith("0") ? "1" : "0"))).status, 401);
 assert.equal((await call("GET", "/v1/data")).status, 401);
 
 // A new password ends every other session.
