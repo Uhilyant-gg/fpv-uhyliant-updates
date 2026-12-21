@@ -221,6 +221,8 @@ class CameraReflash(QObject):
         self._run_async, self._sleep, self._clock = run_async, sleep, clock
         self._states = {}  # device id -> {"state": working/done/failed, "text"}
         self._old_bootargs = ""  # U-Boot's bootargs before spell_out_layout, put back when sysupgrade refuses
+        # licences.Licences.use(device_id, macs, ours) -> "" or why not: asked right before a camera is written.
+        self.licence = None
         self._done.connect(self._finish)
         self._say.connect(self._progress)
         self._live.connect(self._on_live)
@@ -405,6 +407,11 @@ class CameraReflash(QObject):
             # it again only risks the flash and the camera's settings for nothing (audit 2.1.37).
             return {"state": "failed", "text": TEXT["same"].format(version=values["UHYLIANT_VERSION"])}
         keep = keep or (bool(key_line) and own_firmware.is_ours(values))
+        if self.licence is not None:
+            # A new camera spends one licence (licences.py); a camera already running Uhiles never asks.
+            refused = self.licence(device_id, macs, own_firmware.is_ours(values))
+            if refused:
+                return {"state": "failed", "text": refused}
         _, old = session.run(OLD_SYSUPGRADE)
         old = "parts" in str(old or "") and parts is not None
         if old:

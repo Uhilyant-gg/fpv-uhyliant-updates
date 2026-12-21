@@ -179,6 +179,12 @@ export class Account extends DurableObject {
     return { account };
   }
 
+  // The e-mail of a session (licence.js), or null.
+  async whoami(token) {
+    const { account } = await this.signedIn(token);
+    return account ? account.email : null;
+  }
+
   async password(token, body) {
     const { account, ...refused } = await this.signedIn(token);
     if (!account) return refused;
@@ -261,6 +267,19 @@ export class Account extends DurableObject {
 }
 
 const object = (env, name) => env.ACCOUNT.get(env.ACCOUNT.idFromName(name));
+
+const BEARER = /^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/;
+
+// The e-mail of the request's session (licence.js), or null.
+export async function sessionEmail(request, env) {
+  const match = (request.headers.get("authorization") || "").match(BEARER);
+  return match ? object(env, match[1]).whoami(match[2]) : null;
+}
+
+// True when this caller address made more than `limit` requests of `kind` this hour.
+export async function limited(env, ip, kind, limit) {
+  return !(await object(env, "ip:" + ip).hit(kind, limit, HOUR));
+}
 
 async function readBody(request) {
   const text = await request.text();

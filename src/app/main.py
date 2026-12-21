@@ -338,6 +338,7 @@ def schedule_start(rt, x, harness, app, root):
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(500, rt.group.start)
         QTimer.singleShot(2000, rt.cloud.start)
+        QTimer.singleShot(4000, rt.licences.start)
         import threading
 
         import desktop_shortcut

@@ -208,6 +208,8 @@ class CameraFlash(QObject):
         # The station's SSH key (station_ssh_key): Uhiles takes no password, its first start reads this key and the
         # camera's id from U-Boot's settings (uh_keys / uh_id), written here with the boot settings.
         self._ssh_key = ssh_key
+        # licences.Licences.use(device_id, macs, ours) -> "" or why not: asked right before a camera is written.
+        self.licence = None
         # flash_mark.FlashRegistry: a camera flashed here is noted (its MAC from the boot settings), so it gets
         # this station's mark when it comes back (owner, 2026-12-05: only cameras flashed by us are trusted).
         self._marks = marks
@@ -565,6 +567,7 @@ class CameraFlash(QObject):
         s = self._session
         if not self._backup_path:
             raise FlashError("Спершу збережіть копію завантажувача камери (попередній крок)")
+        self._licence_ok(self._env)
         kernel, rootfs = self._package()
         first_start = self._first_start()
         layout = nl.layout_for(self._flash[1])
@@ -623,6 +626,17 @@ class CameraFlash(QObject):
         self._release()
         return "Прошивку записано й перевірено. Камера перезапускається."
 
+    def _licence_ok(self, env):
+        """A new camera spends one licence (licences.py), a bound one nothing; refused = nothing is written."""
+        if self.licence is None:
+            return
+        from camera_identity import normalize_mac
+
+        mac = normalize_mac((env or {}).get("ethaddr", ""))
+        refused = self.licence("", [mac] if mac else [], False)
+        if refused:
+            raise FlashError(refused)
+
     def _note_flashed(self, env):
         """The camera was flashed from scratch here: its MAC (U-Boot's ethaddr; none = only a camera found within
         half an hour matches) is noted, so «Підготовка камери» writes this station's mark onto it."""
@@ -674,6 +688,7 @@ class CameraFlash(QObject):
         return f"Копію збережено: {path.name}"
 
     def _clip_flash(self):
+        self._licence_ok(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
         nor = self._open_spi()
         kernel, rootfs = self._package()
         image = nl.compose_image(self._original, kernel, rootfs, self._first_start())

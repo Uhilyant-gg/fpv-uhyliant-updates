@@ -95,6 +95,8 @@ Item {
   }
   // The account is in the cloud by itself: its state, and what it needs from the pilot (one account, no switch).
   CloudBlock { visible: root.cloudKnown; Layout.fillWidth: true }
+  // Firmware licences (owner 2026-12-21): «Ліцензії: N»; «Панель розробника» for the developer account only.
+  LicenceLine { Layout.fillWidth: true }
 
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
   // The password: one line while it is set; the fields only when changing it.
