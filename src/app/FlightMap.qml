@@ -146,7 +146,7 @@ Item {
   if (m.length && typeof blackBox !== "undefined" && blackBox) blackBox.note("Точка на мапі: " + m[m.length - 1].name + " · " + m[m.length - 1].mgrs)
  }
  // When the drone's position first comes, the map goes to it even if it was moved before.
- onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone) }
+ onHasDroneChanged: if (hasDrone) { follow = true; Qt.callLater(centreOnDrone, true) }
 
  Settings {
   id: saved
@@ -554,10 +554,12 @@ Item {
  // A move of the centre that the station did not make and that is not a zoom is the pilot's pan.
  property bool centring: false
  property real zoomedAt: 0
- function centreOnDrone() {
+ // closeUp: the drone's first appearance and «Стежити за дроном» only. Following itself never changes the scale
+ // (it did below level 13: scrolling out jumped back to 16 again and again).
+ function centreOnDrone(closeUp) {
   centring = true
   // From a country-wide view straight to where the drone is: streets and fields.
-  if (view.map.zoomLevel < 13) view.map.zoomLevel = 16
+  if (closeUp && view.map.zoomLevel < 13) view.map.zoomLevel = 16
   view.map.center = root.drone
   centring = false
  }
@@ -600,7 +602,7 @@ Item {
    on: root.follow
    enabled: root.hasDrone
    opacity: enabled ? 1 : 0.5
-   onClicked: { root.follow = !root.follow; if (root.follow) root.centreOnDrone() }
+   onClicked: { root.follow = !root.follow; if (root.follow) root.centreOnDrone(true) }
    HoverHint { text: root.follow ? "Мапа стежить за дроном. Перетягніть мапу, щоб роздивитися інше місце." : "Стежити за дроном"; delay: 500 }
   }
   MapButton {

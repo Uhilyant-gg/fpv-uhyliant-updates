@@ -134,6 +134,7 @@ tel.set(connected=True, latitude=50.45, longitude=30.52, heading=90, homeLatitud
 pump(0.3)
 assert item.property("hasDrone") and item.property("hasHome")
 assert not child("flightMapNoDrone").isVisible()
+assert item.property("zoom") >= 13, "from the country-wide view straight to where the drone is"
 assert abs(item.property("centerLatitude") - 50.45) < 1e-6 and abs(item.property("centerLongitude") - 30.52) < 1e-6, "the map follows the drone"
 assert child("flightMapView") is not None
 tel.set(connected=True, latitude=50.46, longitude=30.52, heading=90, homeLatitude=50.44, homeLongitude=30.52)
@@ -155,6 +156,41 @@ pump(0.2)
 assert abs(item.property("zoom") - (zoom - 2)) < 0.01, (zoom, item.property("zoom"))
 assert abs(item.property("centerLatitude") - 50.46) < 1e-6, "following: the drone stays in the middle"
 assert item.findChild(QObject, "flightMapFollow").property("on"), "a zoom is not a pan"
+pump(0.4)
+
+# Real wheel events while following (owner, 2.1.40: scrolling out jumped back in): a mouse notch is 120, a
+# precision touchpad sends small fractions of it. The scale goes one way only, the follow timer keeps it.
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QWheelEvent
+
+def wheel(angle=0, pixels=0):
+    at = QPointF(200, 150)
+    app.sendEvent(window, QWheelEvent(at, at, QPoint(0, pixels), QPoint(0, angle), Qt.NoButton, Qt.NoModifier,
+                                      Qt.NoScrollPhase, False))
+    pump(0.05)
+    return item.property("zoom")
+
+def one_way(levels, direction):
+    assert all((b - a) * direction > 0 for a, b in zip(levels, levels[1:])), levels
+
+for event in ({"angle": -120}, {"angle": -30}, {"pixels": -20}):
+    item.zoomAt(16 - item.property("zoom"), QPointF(100, 100))
+    step = abs(event.get("angle", 0) / 120 or event["pixels"] / 60)
+    levels = [item.property("zoom")] + [wheel(**event) for _ in range(int(6 / step))]
+    one_way(levels, -1)
+    assert abs(levels[-1] - 10) < 0.01, (event, levels)
+    pump(1.3)  # the once-a-second follow
+    assert abs(item.property("zoom") - 10) < 0.01, ("following keeps the pilot's scale", item.property("zoom"))
+    assert abs(child("flightMapLayer_imagery").property("zoomLevel") - item.property("zoom")) < 1e-6, "tiles at the same level"
+    assert abs(item.property("centerLatitude") - 50.46) < 1e-6
+    one_way([levels[-1]] + [wheel(**{k: -v for k, v in event.items()}) for _ in range(int(3 / step))], 1)
+# «Стежити за дроном» pressed on a wide view still brings the map close to the drone.
+follow = item.findChild(QObject, "flightMapFollow")
+item.zoomAt(8 - item.property("zoom"), QPointF(100, 100))
+follow.clicked.emit(); pump(0.1)
+assert not follow.property("on") and abs(item.property("zoom") - 8) < 0.01
+follow.clicked.emit(); pump(0.2)
+assert follow.property("on") and abs(item.property("zoom") - 16) < 0.01, item.property("zoom")
 pump(0.4)
 
 assert item.findChild(QObject, "flightMapZoomIn") is None and item.findChild(QObject, "flightMapZoomOut") is None, (
