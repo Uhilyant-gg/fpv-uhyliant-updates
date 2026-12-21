@@ -1,7 +1,10 @@
 """Obstacles over the map (OpenStreetMap): asked only while the switch is on, for the view only, kept on disk, and a
 dead network leaves the layer empty without blocking anything."""
 
+import json
+import urllib.error
 import map_overlays as mo
+import pytest
 
 BOX = (50.50, 30.40, 50.40, 30.60)  # north, west, south, east: Kyiv, about 15 km wide
 
@@ -57,10 +60,82 @@ def test_a_dead_network_leaves_the_layer_empty_and_says_so(tmp_path):
     rt = make(tmp_path, down)
     rt.setShowObstacles(True)
     rt.setView(*BOX, 14)
-    assert rt.obstacleItems == [] and "Немає зв’язку" in rt.obstacleText
+    assert rt.obstacleItems == [] and rt.obstacleText == "Сервер перешкод недоступний: перешкоди не завантажено"
     n = len(calls)
     rt.setView(*BOX, 14)
     assert len(calls) == n, "after a failure the server is left alone for a while"
+
+
+class Reply:
+    def __init__(self, body):
+        self.body = body
+
+    def read(self, n=-1):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def internet(monkeypatch, answers):
+    """urlopen by host: bytes = that answer, an exception = raised. Returns the hosts asked, in order."""
+    asked = []
+
+    def urlopen(req, timeout=None):
+        host = req.full_url.split("/")[2]
+        asked.append(host)
+        assert req.get_header("User-agent") == mo.AGENT
+        got = answers.get(host, OSError("down"))
+        if isinstance(got, Exception):
+            raise got
+        return Reply(got)
+
+    monkeypatch.setattr(mo.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(mo, "_last_good", "")
+    return asked
+
+
+KYIV = mo.obstacle_query((50.40, 30.50, 50.45, 30.58))
+GOOD = json.dumps({"elements": []}).encode()
+
+
+def test_a_busy_server_is_passed_over_and_the_mirror_that_answered_is_asked_first_next_time(monkeypatch):
+    busy = urllib.error.HTTPError(mo.OVERPASS, 502, "Bad Gateway", {}, None)
+    asked = internet(monkeypatch, {"overpass-api.de": busy, "ovp.dresel.systems": GOOD})
+    assert mo.fetch_overpass(KYIV) == {"elements": []}
+    assert asked == ["overpass-api.de", "ovp.dresel.systems"]
+    del asked[:]
+    mo.fetch_overpass(KYIV)
+    assert asked == ["ovp.dresel.systems"], "the busy one is left alone"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        b"<?xml version='1.0'?><html>runtime error: open64</html>",  # 200 with a broken database
+        json.dumps({"elements": [], "remark": "runtime error: Query timed out"}).encode(),
+    ],
+)
+def test_a_broken_answer_is_not_taken_for_an_empty_map(monkeypatch, bad):
+    asked = internet(monkeypatch, {"overpass-api.de": bad, "ovp.dresel.systems": bad})
+    with pytest.raises(Exception):
+        mo.fetch_overpass(KYIV)
+    assert asked == ["overpass-api.de", "ovp.dresel.systems", "overpass.private.coffee"]
+
+
+def test_the_europe_only_mirror_is_not_asked_about_other_places(monkeypatch):
+    asked = internet(monkeypatch, {})
+    with pytest.raises(OSError):
+        mo.fetch_overpass(mo.obstacle_query((40.70, -74.01, 40.75, -73.95)))  # New York
+    assert asked == ["overpass-api.de", "overpass.private.coffee"]
+
+
+def test_no_russian_server_is_ever_asked():
+    hosts = [url.split("/")[2] for url, _ in mo.OVERPASS_SERVERS]
+    assert not [h for h in hosts if h.endswith((".ru", "vk.com"))], "the map's view tells where the pilot flies"
 
 
 def test_too_wide_a_view_is_not_asked(tmp_path):

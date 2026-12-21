@@ -3,12 +3,14 @@
 Owner 2026-12-21 («Додатково», «Погода»). Each overlay is asked for only while its switch is on and only for the part
 of the map the window shows. Requests go through one background worker (the screen's thread never waits), with
 time-outs, a pause between requests and a longer pause after a failure; what was fetched is kept on disk (the
-obstacles for a week), so a place seen once is there without the internet. Without a connection the layer is
-simply empty and says «немає зв'язку».
+obstacles for a week), so a place seen once is there without the internet. Without an answer the layer is simply
+empty and says why («сервер перешкод недоступний»; the weather: «немає зв'язку»).
 
 Obstacles: OpenStreetMap through the public Overpass API (power lines, masts, towers, chimneys). Its policy asks for
 an identifying User-Agent (no personal data) and a modest rate: one request at a time, a request per map «cell» of
-about 12 km, each kept for a week, never more than a few cells per view.
+about 12 km, each kept for a week, never more than a few cells per view. The main server is often full (HTTP 502,
+bench 2.1.40), so a mirror is asked next, one request at a time, and the one that answered stays first. Never a
+server under Russian control: the cells asked tell where the pilot flies.
 
 Weather: Open-Meteo (free for non-commercial use, no key, CC BY 4.0; under 10 000 calls a day). One request asks a
 5x5 grid of points over the view («precipitation, cloud cover, wind») and serves all three switches («Опади»,
@@ -19,6 +21,7 @@ the view moved far, never faster than every 5 seconds, and not at all while the 
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 import urllib.parse
@@ -30,9 +33,17 @@ from map_tiles import AGENT, tile_xy
 from PySide6.QtCore import Property, QObject, QSettings, Signal, Slot
 
 OVERPASS = "https://overpass-api.de/api/interpreter"
+EUROPE = (44.0, -10.0, 71.0, 40.5)  # south, west, north, east: inside the data of the mirror that has Europe only
+# (address, where it has data; None = the whole world), in the order they are tried
+OVERPASS_SERVERS = (
+    (OVERPASS, None),
+    ("https://ovp.dresel.systems/api/interpreter", EUROPE),
+    ("https://overpass.private.coffee/api/interpreter", None),
+)
 CELL_Z = 11  # one request per tile of this level (about 12-20 km wide)
 MIN_ZOOM = 11  # the map must show a small enough area (never one request for a whole country)
 MAX_CELLS = 9
+_last_good = ""  # the server that answered last: asked first
 CELL_KEEP_S = 7 * 24 * 3600
 PAUSE_S = 2.0  # between two requests to the public server
 FAIL_PAUSE_S = 60.0  # after a failure (429, no network): not asked again for this long
@@ -77,14 +88,42 @@ def obstacle_query(box):
     )
 
 
+def overpass_servers(query):
+    """The servers that have data for this query's box, the one that answered last first."""
+    box = re.search(r"\((-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)\)", query)
+
+    def has(area):
+        if area is None:
+            return True
+        if box is None:
+            return False
+        s, w, n, e = (float(v) for v in box.groups())
+        return area[0] <= s and area[1] <= w and n <= area[2] and e <= area[3]
+
+    return sorted((url for url, area in OVERPASS_SERVERS if has(area)), key=lambda url: url != _last_good)
+
+
 def fetch_overpass(query, timeout=TIMEOUT_S):
+    """The first server that gives a whole answer; the last one's error when none does."""
+    global _last_good
     body = urllib.parse.urlencode({"data": query}).encode()
-    req = urllib.request.Request(OVERPASS, data=body, headers={"User-Agent": AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as response:  # fixed https host
-        data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("answer too big")
-    return json.loads(data)
+    failure = OSError("no server")
+    for url in overpass_servers(query):
+        req = urllib.request.Request(url, data=body, headers={"User-Agent": AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:  # fixed https hosts
+                data = response.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError("answer too big")
+            doc = json.loads(data)  # a broken mirror answers 200 with a web page
+            if "runtime error" in str(doc.get("remark", "")):
+                raise ValueError("cut answer")  # never kept for a week as «nothing here»
+        except Exception as error:  # noqa: BLE001 - busy, down, broken: the next one
+            failure = error
+            continue
+        _last_good = url
+        return doc
+    raise failure
 
 
 def parse_obstacles(doc):
@@ -327,7 +366,7 @@ class MapOverlaysRuntime(QObject):
 
     @Property(str, notify=changed)
     def obstacleText(self):
-        """Why the layer is empty, when the station knows: no connection, the map too wide."""
+        """Why the layer is empty, when the station knows: no server answered, the map too wide."""
         return self._text if self._obstacles else ""
 
     # --- what the map window shows -----------------------------------------------------------
@@ -431,5 +470,5 @@ class MapOverlaysRuntime(QObject):
         finally:
             with self._lock:
                 self._busy = False
-            self._text = "Немає зв’язку: перешкоди не завантажено" if failed else ""
+            self._text = "Сервер перешкод недоступний: перешкоди не завантажено" if failed else ""
             self._loaded.emit()

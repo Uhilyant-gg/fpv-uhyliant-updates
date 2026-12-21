@@ -2856,6 +2856,59 @@ def test_the_control_switch_says_why_it_cannot_turn_on(tmp_path):
     assert "польотник не знайдено" in agent.blockReason
 
 
+class PerCameraFc(Fc):
+    """fc_link's finds are kept per camera; with no camera flown «the current one» has none."""
+
+    def __init__(self, devices, found=("cam",), protocol="CRSF"):
+        super().__init__(protocol)
+        self.devices, self.found = devices, set(found)
+
+    def _link(self, device=None):
+        device = device or self.devices.activeId
+        return super()._link() if device in self.found else {}
+
+
+def home_screen(tmp_path, ids, found=("cam",), protocol="CRSF", binary=True):
+    """The agent on the home screen: no camera flown."""
+    agent, shell, sock, telemetry, actions = make(tmp_path, binary=binary)
+    devices = Obj(activeId="", items=[{"id": i} for i in ids])
+    agent._devices = devices
+    agent._fc_link = PerCameraFc(devices, found, protocol)
+    telemetry.telemetry = {}
+    return agent, actions
+
+
+@pytest.mark.parametrize("protocol", ["MSP", "CRSF", "MAVLink"])  # MAVLink: ArduPilot
+def test_after_vyity_the_flight_controller_is_looked_up_on_the_camera_last_flown(tmp_path, protocol):
+    agent, _ = home_screen(tmp_path, ["cam", "other"], protocol=protocol)
+    agent._home = "cam"  # flown, then «Вийти»: no camera is picked any more
+    assert "польотник не знайдено" not in agent.blockReason
+    assert agent.blockReason != "камеру не вибрано: відкрийте її польотний екран"
+
+
+def test_the_only_camera_is_the_one_asked_about_when_none_was_flown(tmp_path):
+    agent, _ = home_screen(tmp_path, ["cam"])
+    assert "польотник не знайдено" not in agent.blockReason
+
+
+@pytest.mark.parametrize(
+    "ids, why",
+    [
+        (["cam", "other"], "камеру не вибрано: відкрийте її польотний екран"),
+        ([], "камеру ще не додано"),
+    ],
+)
+def test_with_no_camera_to_ask_about_the_station_does_not_blame_the_flight_controller(tmp_path, ids, why):
+    agent, _ = home_screen(tmp_path, ids)
+    assert agent.blockReason == why
+
+
+def test_a_camera_without_a_flight_controller_still_says_so_on_the_home_screen(tmp_path):
+    agent, _ = home_screen(tmp_path, ["cam"], found=())
+    agent._home = "cam"
+    assert agent.blockReason == "польотник не знайдено на порту камери"
+
+
 def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
     agent, shell, *_ = make(tmp_path)
     shell.run = lambda c: (shell.ran.append(c) or ((0, "UHFC-WAIT busy 400") if "start-stop-daemon" in c else (0, "")))

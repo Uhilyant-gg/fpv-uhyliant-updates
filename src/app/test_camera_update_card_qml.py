@@ -236,7 +236,7 @@ def single_shot(delay, callback):
         add.close()
         app.processEvents()
         # The update running (owner 2026-12-09 «Б»): only a spinner on the card, no step text; a click shows the window.
-        add._phase = 'flash'; add._shown = False; add.changed.emit()
+        add._updating = True; add._phase = 'flash'; add._shown = False; add.changed.emit()
         app.processEvents()
         assert one(window, 'cameraUpdating').property('visible'), 'spinner while updating'
         assert not one(window, 'cameraPrepareState').property('visible'), 'no step text on the card'
