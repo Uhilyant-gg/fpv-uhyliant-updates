@@ -2,9 +2,11 @@
 
 import socket
 import struct
+import sysconfig
 import time
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QCoreApplication
 
 import camera_audio as ca
@@ -282,6 +284,43 @@ def test_the_speakers_start_and_play_in_their_own_thread_the_screen_never_waits(
     assert made[0].stopped
 
 
+def test_the_sound_outputs_are_listed_off_the_screen_thread_before_pyside_asks(monkeypatch, gui_thread_guard):
+    # Bench 2.1.40: PySide's first QMediaDevices.defaultAudioOutput() keeps Python's lock ~1 s, so the whole station
+    # stood at its start although the speakers have their own thread.
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    asked, done = [], threading.Event()
+
+    def listing():
+        gui_thread_guard.blocking("sound outputs")
+        asked.append("native")
+
+    class Devices_:
+        @staticmethod
+        def defaultAudioOutput():
+            asked.append("pyside")
+            done.set()
+            return SimpleNamespace(isNull=lambda: True)
+
+    fake = SimpleNamespace(QAudio=None, QAudioFormat=None, QAudioSink=None, QMediaDevices=Devices_)
+    monkeypatch.setitem(sys.modules, "PySide6.QtMultimedia", fake)
+    monkeypatch.setattr(ca, "list_sound_outputs", listing)
+    r = ca.AudioRuntime(Devices(), Connections(Relay()), decoder_factory=fake_decoder, run_async=True)
+    with gui_thread_guard():
+        r.warm_up()
+        assert done.wait(10)  # the speakers' thread needs no turn of the screen's
+    assert asked == ["native", "pyside"]
+    r.shutdown()
+
+
+@pytest.mark.skipif(sysconfig.get_platform() != "win-amd64", reason="Qt6Multimedia.dll, Windows x64")
+def test_the_pinned_qt_still_exports_the_sound_output_question():
+    # A PySide6 upgrade that renames it would bring the ~1 s stall back without a word.
+    assert ca.list_sound_outputs()
+
+
 def test_no_sound_device_in_the_speakers_thread_is_said(tmp_path):
     r = ca.AudioRuntime(
         Devices(), Connections(Relay()), sink_factory=lambda: None, decoder_factory=fake_decoder, run_async=True
@@ -336,7 +375,7 @@ def test_a_board_without_microphone_sends_its_noise_floor_and_muting_changes_not
         Connections(relay),
         store_path=tmp_path / "camera-audio.json",
         sink_factory=Sink,
-        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        decoder_factory=lambda: lambda payload: pieces[payload[:1]],
         clock=clock,
         run_async=False,
     )
@@ -376,7 +415,7 @@ def test_the_tile_never_flashes_for_a_board_without_microphone_at_any_flight_sta
         connections,
         store_path=tmp_path / "camera-audio.json",
         sink_factory=Sink,
-        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        decoder_factory=lambda: lambda payload: pieces[payload[:1]],
         clock=clock,
         run_async=False,
     )
@@ -567,7 +606,7 @@ def test_the_meter_shows_how_loud_not_the_loudest_sample_and_clipping_is_said(tm
         Connections(relay),
         store_path=tmp_path / "camera-audio.json",
         sink_factory=Sink,
-        decoder_factory=lambda: (lambda payload: pieces[payload[:1]]),
+        decoder_factory=lambda: lambda payload: pieces[payload[:1]],
         clock=clock,
         run_async=False,
         cleaner_factory=None,
@@ -604,7 +643,7 @@ def test_what_is_played_recorded_and_broadcast_is_the_cleaned_sound(tmp_path):
         Connections(relay),
         store_path=tmp_path / "camera-audio.json",
         sink_factory=Sink,
-        decoder_factory=lambda: (lambda payload: pieces[payload[0]]),
+        decoder_factory=lambda: lambda payload: pieces[payload[0]],
         clock=Clock(),
         run_async=False,
     )
@@ -788,7 +827,7 @@ def test_the_gain_is_heard_recorded_broadcast_and_on_the_meter_and_the_choice_is
             Connections(relay),
             store_path=store,
             sink_factory=Sink,
-            decoder_factory=lambda: (lambda payload: pieces[struct.unpack("!H", payload[:2])[0]]),
+            decoder_factory=lambda: lambda payload: pieces[struct.unpack("!H", payload[:2])[0]],
             clock=clock,
             run_async=False,
             cleaner_factory=None,
