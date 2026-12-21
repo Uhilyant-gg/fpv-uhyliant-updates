@@ -143,3 +143,35 @@ def pytest_terminal_summary(terminalreporter):
     if skipped:
         terminalreporter.write_sep("!", f"{len(skipped)} тест(ів) {AGENT_SKIP_WHY}", red=True, bold=True)
         terminalreporter.write_line("Запустіть їх у Linux / WSL (CI робить це сам): RC, failsafe, передача керування.")
+
+
+@pytest.fixture
+def local_cloud(monkeypatch):
+    """The real worker (tools/meet_worker) on this PC with its letters kept, for the cloud account's tests."""
+    import json
+    import shutil
+    import subprocess
+    import urllib.request
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import cloud_crypto
+
+    node = shutil.which('node')
+    if node is None:
+        pytest.skip('Node.js is not installed')
+    monkeypatch.setattr(cloud_crypto, 'SCRYPT_N', 2**4)  # the real cost is checked once, in test_cloud_crypto
+    script = Path(__file__).resolve().parents[2] / 'tools' / 'meet_worker' / 'serve_local.mjs'
+    process = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        url = 'http://127.0.0.1:%d' % int(process.stdout.readline())
+
+        def mail_code():
+            with urllib.request.urlopen(url + '/__mail', timeout=10) as response:
+                return json.load(response)[-1]['text'].split(': ')[1].split('\n')[0]
+
+        yield SimpleNamespace(url=url, mail_code=mail_code)
+    finally:
+        process.stdin.close()
+        process.wait(10)
+        process.stdout.close()
