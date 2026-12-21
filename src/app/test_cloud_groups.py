@@ -1,0 +1,231 @@
+import cloud_api
+import cloud_groups
+import test_wireguard_hub as twh
+from cloud_groups import CloudGroup, CloudJoin, hub_plan, member_wg, norm_code
+from group_server import wg_node
+from test_group_server import wg_group
+
+CODE = 'UH-ABCD-EFGH-JKLM'
+
+
+def test_a_cloud_code_is_read_however_it_was_typed():
+    assert norm_code('uh-abcd-efgh-jklm') == CODE
+    assert norm_code(' ABCD EFGH JKLM ') == CODE
+    assert norm_code('UHABCDEFGHJKLM') == CODE
+    assert norm_code('UH-ABCD-EFGH-JKL') == ''
+    assert norm_code('UH-ABCD-EFGH-JKL1') == '', '1 is not in the alphabet'
+    assert not cloud_groups.is_cloud_code('W' + 'A' * 40)
+
+
+def station(n, address=''):
+    return {'node': wg_node(twh.key(n)), 'wgKey': twh.key(n), 'name': 'ПК %d' % n, 'wgAddress': address}
+
+
+def a_group(*stations, gen=1, hub_node='0000000009', role='owner'):
+    members = [{'id': 'o' * 32, 'callsign': 'Сокіл', 'email': 's@x.com', 'role': 'owner', 'stations': []}]
+    for i, s in enumerate(stations):
+        members.append(
+            {'id': str(i) * 32, 'callsign': 'Пілот%d' % i, 'email': 'p%d@x.com' % i, 'role': 'pilot', 'stations': [s]}
+        )
+    return {
+        'id': 'g' * 32,
+        'name': 'Альфа',
+        'role': role,
+        'me': 'o' * 32,
+        'members': members,
+        'requests': [],
+        'code': CODE,
+        'hub': {'node': hub_node, 'key': twh.HUB, 'endpoints': ['203.0.113.5:51847']},
+        'passwordGen': gen,
+    }
+
+
+def test_the_hub_plan_adds_removes_and_never_touches_a_station_in_flight():
+    one, two = station(1), station(2)
+    plan = hub_plan(a_group(one, two), {})
+    assert [a[0] for a in plan['add']] == sorted([one['node'], two['node']])
+    on_hub = {
+        one['node']: {'wgKey': one['wgKey'], 'wgAddress': '10.47.0.2', 'callsign': 'Пілот0'},
+        'ffffffffff': {'wgKey': twh.key(5), 'wgAddress': '10.47.0.3', 'callsign': 'X'},
+    }
+    plan = hub_plan(a_group(one), on_hub)
+    assert plan['add'] == [] and plan['remove'] == ['ffffffffff'] and plan['wait'] == []
+    plan = hub_plan(a_group(one), on_hub, flying={'ffffffffff'})
+    assert plan['remove'] == [] and plan['wait'] == ['ffffffffff'], 'a station in flight waits until it lands'
+    # A member without a station on this hub left: the cameras still get a new password.
+    assert hub_plan(a_group(one, gen=3), {one['node']: on_hub[one['node']]}, applied_gen=2)['rotate']
+    assert not hub_plan(a_group(one, gen=3), {one['node']: on_hub[one['node']]}, applied_gen=0)['rotate']
+
+
+def test_a_member_station_gets_the_hub_only_with_its_address():
+    one = station(1)
+    assert member_wg(a_group(one), one['node']) is None
+    wg = member_wg(a_group(station(1, '10.47.0.4')), one['node'])
+    assert wg == {
+        'address': '10.47.0.4',
+        'hubKey': twh.HUB,
+        'endpoints': ['203.0.113.5:51847'],
+        'endpoint': '203.0.113.5:51847',
+    }
+
+
+class FakeClient:
+    """The cloud's group service of the tests: answers what it is given, remembers what it was asked."""
+
+    def __init__(self, group=None):
+        self.group = group
+        self.calls = []
+        self.reads = []  # (status, answer) to give before the group (a join waiting)
+
+    def read(self, session, gid, since=-1):
+        self.calls.append(('read', gid))
+        if self.reads:
+            state = self.reads.pop(0)
+            error = cloud_api.CloudError('not found')
+            error.answer = {'state': state}
+            raise error
+        return 7, dict(self.group)
+
+    def act(self, session, gid, action, body=None):
+        self.calls.append((action, body))
+        if action == 'code' and self.group:
+            self.group['code'] = 'UH-2222-3333-4444'
+        return {'version': 8, 'code': 'UH-2222-3333-4444'}
+
+    def join(self, session, code, callsign, station=None):
+        self.calls.append(('join', code, station))
+        return {'id': 'g' * 32, 'state': 'pending'}
+
+    def create(self, session, name, callsign):
+        self.calls.append(('create', name))
+        return {'id': 'g' * 32, 'code': CODE, 'version': 1}
+
+
+def cloud(tmp_path, client, idle=lambda: True):
+    return CloudGroup('https://m', lambda: cloud_api.Session('s@x.com', 't'), tmp_path / 'cg.json', idle, False, client)
+
+
+def test_the_hub_follows_the_cloud_group_on_the_ground_only(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1)
+    client = FakeClient(a_group(one, hub_node=state.node_id))
+    ground = {'idle': False}
+    group = cloud(tmp_path, client, idle=lambda: ground['idle'])
+    group.link('g' * 32, (state, hub))
+    assert state.station_nodes() == {}, 'in flight the hub changes nothing'
+    ground['idle'] = True
+    group.refresh()
+    on_hub = state.station_nodes()
+    assert list(on_hub) == [one['node']] and on_hub[one['node']]['wgAddress'].startswith('10.47.0.')
+    hub_call = next(c for c in client.calls if c[0] == 'hub')[1]
+    assert hub_call['key'] == hub.hub_key() and hub_call['addresses'] == {one['node']: on_hub[one['node']]['wgAddress']}
+    assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.manager
+
+    # The pilot is removed in the cloud while his station flies: it keeps its place until it lands.
+    state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот0', 'until': 10**12}
+    client.group = a_group(hub_node=state.node_id, gen=2)
+    group.refresh()
+    assert one['node'] in state.station_nodes()
+    assert group._entry()['appliedGen'] == 1, 'the cameras keep their password while he flies'
+    state.data['flights'].clear()
+    group.refresh()
+    assert state.station_nodes() == {}
+    assert group._entry()['appliedGen'] == 2
+
+
+def test_an_empty_answer_never_empties_the_hub(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1)
+    state.admit_station(one['node'], {'callsign': 'P', 'email': 'p@x.com'}, 'ПК', one['wgKey'])
+    group = cloud(tmp_path, FakeClient({'id': 'g' * 32}))
+    group.link('g' * 32, (state, hub))
+    assert one['node'] in state.station_nodes()
+
+
+class FakeHub:
+    def __init__(self):
+        self.connected = None
+
+    def ensure_ready(self):
+        return True
+
+    def own_key(self):
+        return twh.key(3)
+
+    def connect_group(self, wg):
+        self.connected = wg
+        return True
+
+
+def test_joining_by_a_cloud_code_waits_for_the_approval_and_the_address(tmp_path):
+    me = station(3)
+    client = FakeClient(a_group(dict(me), role='pilot'))
+    client.reads = ['pending', 'pending']
+    hub = FakeHub()
+    reports = []
+    join = CloudJoin(hub, client, lambda: cloud_api.Session('p@x.com', 't'), sleep=lambda s: None)
+    # Approved, but the hub has not given the address yet: it waits; then it has one.
+    real_read = client.read
+    answers = iter([None, '10.47.0.6'])
+
+    def read(session, gid, since=-1):
+        version, group = real_read(session, gid, since)
+        address = next(answers, '10.47.0.6')
+        if address:
+            group['members'][1]['stations'] = [dict(me, wgAddress=address)]
+        return version, group
+
+    client.read = read
+    result = join.run('uh abcd efgh jklm', {'callsign': 'Пілот0', 'stationName': 'ПК 3'}, lambda *a: reports.append(a))
+    assert client.calls[0] == ('join', CODE, {'node': me['node'], 'wgKey': me['wgKey'], 'name': 'ПК 3'})
+    assert result['status'] == 'approved' and result['cloudGroup'] == 'g' * 32 and result['serverOwner'] == 'Сокіл'
+    assert hub.connected['address'] == '10.47.0.6'
+    assert [r[0] for r in reports][-1] == 'approved'
+
+
+def test_a_declined_cloud_request_is_said(tmp_path):
+    client = FakeClient()
+    client.reads = ['declined']
+    join = CloudJoin(FakeHub(), client, lambda: cloud_api.Session('p@x.com', 't'), sleep=lambda s: None)
+    assert join.run(CODE, {}, lambda *a: None)['status'] == 'declined'
+    assert CloudJoin(FakeHub(), client, lambda: None).run(CODE, {}, lambda *a: None)['status'] == 'failed'
+
+
+def test_the_group_window_uses_the_cloud_when_linked(tmp_path, monkeypatch):
+    from account import AccountRuntime
+    from test_group_runtime import wg_runtime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    runtime, hub = wg_runtime(tmp_path, monkeypatch, account)
+    group = a_group(station(1))
+    group['requests'] = [{'id': 'r' * 32, 'callsign': 'Орел', 'email': 'o@x.com', 'station': {'name': 'Ноут'}}]
+    client = FakeClient(group)
+    runtime.cloud = cloud(tmp_path, client)
+    runtime.start()
+    assert account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Альфа') == ''
+    runtime.setUp(account.lastCreatedId, 'sokil-pass')
+    assert ('create', 'Альфа') in client.calls, 'the hub station makes its cloud group by itself'
+    assert account.server_info()['cloudGroup'] == 'g' * 32
+    assert runtime.inCloud and runtime.cloudRole == 'owner' and runtime.canManage
+    assert runtime.inviteCode == CODE
+    assert [r['callsign'] for r in runtime.requests] == ['Орел']
+    runtime.approve('r' * 32)
+    assert ('decide', {'account': 'r' * 32, 'approve': True}) in client.calls
+    runtime.setRole('0' * 32, 'admin')
+    runtime.handOver('0' * 32)
+    assert ('role', {'account': '0' * 32, 'role': 'admin'}) in client.calls
+    assert ('owner', {'account': '0' * 32}) in client.calls
+    runtime.removePilot('p0@x.com')
+    assert ('remove', {'account': '0' * 32}) in client.calls
+    runtime.newInviteCode()
+    assert runtime.inviteCode == 'UH-2222-3333-4444'
+    assert runtime.leaveServer()
+    assert ('delete', None) in client.calls, 'the owner deleting the server deletes the cloud group'
+
+
+def test_a_cloud_code_makes_a_member_server(tmp_path):
+    from account import AccountRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', 'uh-abcd-efgh-jklm') == ''
+    assert account.server_info()['code'] == CODE and account.mode == 'member'

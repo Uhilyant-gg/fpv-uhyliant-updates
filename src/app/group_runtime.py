@@ -15,6 +15,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
 import gui_offload
+import cloud_groups
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import GroupSync
@@ -119,6 +120,11 @@ class GroupRuntime(QObject):
         self._leaving = False
         self._left.connect(self._on_left)
         self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main: the group's network
+        # The group in the cloud (cloud_groups.CloudGroup, set by main; plan step 3): membership, roles and the code
+        # live there; this PC's hub follows it.
+        self.cloud = None
+        self._cloud_making = False
+        self._cloud_again = self._one_shot(60_000, self._cloud_retry)
         self._wg_fails = 0
         self._wg_timer = QTimer(self)
         self._wg_timer.setInterval(WG_PING_EVERY_MS)
@@ -277,8 +283,10 @@ class GroupRuntime(QObject):
         hub = self.wireguard_hub if self._account.mode == 'member' else None
         state = self._state if self._account.mode == 'owner' else None
         server, self._server = self._server, None
+        cloud_leave = self._cloud_leave_job()
 
         def work():
+            cloud_leave()
             if hub is not None:
                 hub.leave_group_tunnel()
             if server is not None:
@@ -288,6 +296,24 @@ class GroupRuntime(QObject):
 
         self._leave_in_worker('current', work)
         return True
+
+    def _cloud_leave_job(self):
+        """For the worker: the cloud group is left (or deleted by its owner) before the station leaves it here; offline
+        it is left here anyway (the owner or an admin removes the station from the cloud later)."""
+        cloud = self.cloud
+        if cloud is None or not cloud.gid or not cloud.available:
+            return lambda: None
+        gid, action = cloud.gid, 'delete' if cloud.role == 'owner' else 'leave'
+        session = cloud._session()
+
+        def job():
+            if session is not None:
+                try:
+                    cloud._client.act(session, gid, action)
+                except cloud_groups.cloud_api.CloudError:
+                    pass
+
+        return job
 
     @Slot(str, result=bool)
     def removeServer(self, server_id):
@@ -359,9 +385,59 @@ class GroupRuntime(QObject):
     def start(self):
         self._account_changed()
 
+    def _cloud_follow(self):
+        """The cloud group of the active server (its id in the server entry «cloudGroup»): the hub station follows it;
+        a hub station whose group has no cloud group yet makes one by itself (maximum automation)."""
+        cloud = self.cloud
+        if cloud is None:
+            return
+        mode, server = self._account.mode, self._account.server_info()
+        gid = str(server.get('cloudGroup') or '') if mode in ('owner', 'member') else ''
+        hub = (self._state, self.wireguard_hub) if mode == 'owner' and self._state.ready else None
+        if mode == 'member' and server.get('status') != 'approved':
+            gid = ''  # a station still joining asks through its CloudJoin
+        cloud.link(gid, hub)
+        if mode == 'owner' and self._state.ready and not gid and cloud.available and not self._cloud_making:
+            self._cloud_create()
+
+    def _cloud_create(self):
+        cloud, account_id = self.cloud, self._account.activeId
+        entry = self._account.entry(account_id)
+        self._cloud_making = True
+
+        def done(gid, error):
+            if gid:
+                self._account.update_server_for(account_id, cloudGroup=gid)
+                self._cloud_follow()
+            else:
+                # Offline or signed out: made at the next change of the account (and at the next start).
+                self._cloud_again.start()
+            self.changed.emit()
+
+        cloud.create(
+            self._state.data.get('name', '') or entry.get('server', {}).get('name', ''), entry.get('callsign', ''), done
+        )
+
+    def _cloud_retry(self):
+        self._cloud_making = False
+        self._cloud_follow()
+
+    def _cloud_removed(self, gid, state):
+        """The cloud says this account is no longer in its group: said here; the station leaves the group's network
+        only by the pilot's «Вийти з сервера» (never by itself, and never in flight)."""
+        if self._account.mode == 'member' and self._account.server_info().get('cloudGroup') == gid:
+            self._status = 'declined'
+            self._message = 'Вас вилучено з групи. Доступ до її мережі закрито — натисніть «Вийти з сервера».'
+            self.changed.emit()
+
     def _account_changed(self):
         mode = self._account.mode
         self._wg_soon.start()
+        if self.cloud is not None:
+            if self.cloud.on_removed is None:
+                self.cloud.on_removed = self._cloud_removed
+                self.cloud.changed.connect(self.changed)
+            self._cloud_follow()
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
         if mode == 'owner':
@@ -459,6 +535,7 @@ class GroupRuntime(QObject):
                 self._state = self._made
                 self._state_id = account_id
                 self._start_server()
+                self._cloud_follow()
         self.changed.emit()
 
     @Slot(str, result=str)
@@ -500,7 +577,14 @@ class GroupRuntime(QObject):
         # At once, not at the worker's first report: the wizard's «Далі» waits while this runs («Тести 2.0.50»).
         self._status, self._message = 'joining', STATE_TEXT['joining']
         self.changed.emit()
-        self._join = WireGuardJoin(self.wireguard_hub)
+        if cloud_groups.is_cloud_code(server['code']):
+            if self.cloud is None or not self.cloud.available:
+                self._status, self._message = 'failed', cloud_groups.TEXT['offline']
+                self.changed.emit()
+                return
+            self._join = self.cloud.joiner(self.wireguard_hub)
+        else:
+            self._join = WireGuardJoin(self.wireguard_hub)
         entry = self._account.entry(account_id)
         profile = {
             'callsign': entry.get('callsign', ''),
@@ -534,8 +618,10 @@ class GroupRuntime(QObject):
                 serverNode=result.get('serverNode', ''),
                 name=result.get('serverName', ''),
                 owner=result.get('serverOwner', ''),
+                **({'cloudGroup': result['cloudGroup']} if result.get('cloudGroup') else {}),
             )
             self._update_wg_timer()
+            self._cloud_follow()
         elif result.get('status') == 'declined':
             self._account.update_server_for(account_id, status='declined')
         elif result.get('error') in ERRORS:
@@ -975,20 +1061,56 @@ class GroupRuntime(QObject):
             return self._state.data.get('name', '')
         return self._account.server_info().get('name', '')
 
+    def _cloud_on(self):
+        return self.cloud is not None and bool(self.cloud.gid) and self._account.mode in ('owner', 'member')
+
+    @Property(bool, notify=changed)
+    def inCloud(self):
+        """The group lives in the cloud (membership, roles, the code); False: an older group of this PC's hub."""
+        return self._cloud_on()
+
+    @Property(str, notify=changed)
+    def cloudRole(self):
+        """This account's role in the cloud group: 'owner', 'admin', 'pilot' or '' (not in a cloud group)."""
+        if self._cloud_on():
+            return self.cloud.role or ('owner' if self._account.mode == 'owner' else '')
+        return 'owner' if self._account.mode == 'owner' else ''
+
+    @Property(bool, notify=changed)
+    def canManage(self):
+        """The owner or an admin: the code, requests, removing pilots."""
+        return self.cloudRole in ('owner', 'admin')
+
+    @Property(str, notify=changed)
+    def cloudMessage(self):
+        # Also while the hub station's cloud group is still being made (signed out, no internet): said, not hidden.
+        on = self.cloud is not None and self.cloud.available and self._account.mode in ('owner', 'member')
+        return self.cloud.message if on else ''
+
     @Property(str, notify=changed)
     def inviteCode(self):
+        if self._cloud_on():
+            return str(self.cloud.group.get('code') or '')
+        if self.cloud is not None and self.cloud.available and self._account.mode == 'owner':
+            return ''  # the cloud group is being made: its code comes in a moment (the old one would not work)
         return self._state.invite() if self._account.mode == 'owner' else ''
 
     @Property('QVariantList', notify=changed)
     def requests(self):
+        if self._cloud_on():
+            return plain(self.cloud.requests())
         return plain(self._state.pending()) if self._account.mode == 'owner' else []
 
     @Property('QVariantList', notify=changed)
     def members(self):
+        if self._cloud_on():
+            return plain(self.cloud.stations())
         return plain(self._state.members()) if self._account.mode == 'owner' else []
 
     @Property('QVariantList', notify=changed)
     def pilots(self):
+        if self._cloud_on():
+            return plain(self.cloud.pilots())
         return plain(self._state.pilots()) if self._account.mode == 'owner' else []
 
     @Property('QVariantMap', notify=changed)
@@ -1028,23 +1150,52 @@ class GroupRuntime(QObject):
     # --- owner actions ---------------------------------------------------------------------------
     @Slot(str)
     def approve(self, request_id):
+        if self._cloud_on():
+            self.cloud.act('decide', {'account': request_id, 'approve': True})
+            return
         self._state.decide(request_id, True)
         self.changed.emit()
 
     @Slot(str)
     def decline(self, request_id):
+        if self._cloud_on():
+            self.cloud.act('decide', {'account': request_id, 'approve': False})
+            return
         self._state.decide(request_id, False)
         self.changed.emit()
 
     @Slot(str)
     def removeMember(self, node):
+        """«Відключити станцію»: in a cloud group the hub takes it off at its next look (on the ground, never a
+        station in flight)."""
+        if self._cloud_on():
+            self.cloud.act('unstation', {'node': node})
+            return
         self._state.remove(node)
         self.changed.emit()
 
     @Slot(str)
     def removePilot(self, email):
+        if self._cloud_on():
+            who = next((p['id'] for p in self.cloud.pilots() if p['email'] == email), '')
+            if who:
+                self.cloud.act('remove', {'account': who})
+            return
         self._state.remove_pilot(email)
         self.changed.emit()
+
+    @Slot(str, str)
+    def setRole(self, account_id, role):
+        """The owner makes a member an admin or a pilot again."""
+        if self._cloud_on() and role in ('admin', 'pilot'):
+            self.cloud.act('role', {'account': account_id, 'role': role})
+
+    @Slot(str)
+    def handOver(self, account_id):
+        """The owner gives the group to another member (asked twice in the window) and becomes an admin. The group's
+        network stays on this PC's hub until the direct tunnels come (plan step 5)."""
+        if self._cloud_on():
+            self.cloud.act('owner', {'account': account_id})
 
     @staticmethod
     def _change_password(mode, state, url, old, new):
@@ -1064,6 +1215,9 @@ class GroupRuntime(QObject):
 
     @Slot()
     def newInviteCode(self):
+        if self._cloud_on():
+            self.cloud.act('code')
+            return
         self._state.new_code()
         self.changed.emit()
 
@@ -1075,6 +1229,8 @@ class GroupRuntime(QObject):
             QGuiApplication.clipboard().setText(self.inviteCode)
 
     def shutdown(self):
+        if self.cloud is not None:
+            self.cloud.shutdown()
         self._sync_timer.stop()
         if self._flying and self._in_group() and self._account.mode == 'owner':
             self._state.flight(self._state.node_id, self._flying, False)

@@ -223,7 +223,7 @@ Item {
    // The invitation code: copy it; «Новий код» right beside it, asks first (the old one stops working).
    ColumnLayout {
     id: invite
-    visible: groupServer.role === "owner" && groupServer.inviteCode !== ""
+    visible: groupServer.canManage && groupServer.inviteCode !== ""
     Layout.fillWidth: true
     Layout.topMargin: 4
     spacing: 6
@@ -251,6 +251,8 @@ Item {
      Button { objectName: "inviteNewConfirm"; text: "Новий код"; onClicked: { invite.asking = false; groupServer.newInviteCode() } }
     }
    }
+   // The group in the cloud (plan step 3): no internet = the copy on this PC, said in one line.
+   Text { objectName: "cloudGroupMessage"; visible: groupServer.cloudMessage !== ""; text: groupServer.cloudMessage; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Text { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
     model: groupServer.requests
@@ -263,14 +265,68 @@ Item {
     }
    }
    Text { visible: groupServer.pilots.length > 0; text: "Пілоти групи (" + groupServer.pilots.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   // Who is in the group and with which role (власник / адмін / пілот); the owner changes roles and hands the group
+   // over (asked twice), the owner and admins remove pilots.
    Repeater {
     model: groupServer.pilots
-    delegate: RowLayout {
+    delegate: ColumnLayout {
+     id: pilotRow
      required property var modelData
+     property bool asking: false
+     property int handing: 0
      Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.owner ? " · власник" : "") + " · " + modelData.email + " · станцій: " + modelData.stations; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: !modelData.owner; text: "Видалити з групи"; flat: true; onClicked: groupServer.removePilot(modelData.email)
-      ToolTip.visible: hovered; ToolTip.text: "Усі станції пілота одразу втратять доступ до мережі групи" }
+     spacing: 4
+     readonly property bool cloud: groupServer.inCloud
+     readonly property bool canRemove: cloud ? !!modelData.removable : !modelData.owner
+     RowLayout {
+      Layout.fillWidth: true
+      Text {
+       objectName: "pilotRow"
+       text: modelData.callsign + (pilotRow.cloud ? " · " + modelData.roleText + (modelData.me ? " (ви)" : "") : (modelData.owner ? " · власник" : "")) + " · " + modelData.email + " · станцій: " + modelData.stations
+       color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight
+      }
+      Button {
+       objectName: "pilotRole"
+       visible: pilotRow.cloud && !!modelData.canRole && pilotRow.handing === 0
+       text: modelData.role === "admin" ? "Зробити пілотом" : "Зробити адміном"
+       flat: true
+       onClicked: groupServer.setRole(modelData.id, modelData.role === "admin" ? "pilot" : "admin")
+       ToolTip.visible: hovered; ToolTip.text: "Адмін погоджує й видаляє пілотів, міняє код запрошення, керує камерами"
+      }
+      Button {
+       objectName: "pilotHandOver"
+       visible: pilotRow.cloud && !!modelData.canHandOver && pilotRow.handing === 0
+       text: "Передати групу"
+       flat: true
+       onClicked: pilotRow.handing = 1
+      }
+      Button { visible: pilotRow.canRemove && !pilotRow.asking && pilotRow.handing === 0; text: "Видалити з групи"; flat: true; onClicked: pilotRow.asking = true
+       ToolTip.visible: hovered; ToolTip.text: "Усі станції пілота одразу втратять доступ до мережі групи" }
+     }
+     RowLayout {
+      visible: pilotRow.asking
+      Layout.fillWidth: true
+      Text { text: "Видалити " + modelData.callsign + " з групи? Його станції втратять доступ, паролі камер групи зміняться (на землі)."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      Button { text: "Скасувати"; flat: true; onClicked: pilotRow.asking = false }
+      Button { objectName: "pilotRemoveConfirm"; text: "Видалити"; onClicked: { pilotRow.asking = false; groupServer.removePilot(modelData.email) } }
+     }
+     // Handing the group over: asked twice (spec «Етап 2»).
+     RowLayout {
+      visible: pilotRow.handing > 0
+      Layout.fillWidth: true
+      Text {
+       text: pilotRow.handing === 1
+         ? "Передати групу " + modelData.callsign + "? Він стане власником, ви — адміном."
+         : "Точно передати? Повернути групу зможе лише новий власник. Мережа групи поки лишається на " + (account.mode === "owner" ? "цьому ПК" : "ПК-сервері групи") + "."
+       color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+      }
+      Button { text: "Скасувати"; flat: true; onClicked: pilotRow.handing = 0 }
+      Button {
+       objectName: "pilotHandOverConfirm"
+       text: pilotRow.handing === 1 ? "Так, передати" : "Передати остаточно"
+       onClicked: { if (pilotRow.handing === 1) pilotRow.handing = 2; else { pilotRow.handing = 0; groupServer.handOver(modelData.id) } }
+      }
+     }
     }
    }
    Text { visible: groupServer.members.length > 0; text: "Станції групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
@@ -280,7 +336,7 @@ Item {
      required property var modelData
      Layout.fillWidth: true
      Text { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { visible: modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
+     Button { visible: groupServer.inCloud ? (modelData.role !== "owner" && !!modelData.removable) : modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
    }

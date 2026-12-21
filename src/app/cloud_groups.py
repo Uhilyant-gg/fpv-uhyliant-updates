@@ -1,0 +1,521 @@
+"""The group in the cloud (owner 2026-12-21, plan «акаунти і групи», step 3; tools/meet_worker/group.js).
+
+Who is in a group and with which role (власник / адмін / пілот), the invitation code «UH-XXXX-XXXX-XXXX», join requests
+and their approval live in the cloud account's service, not on a PC. The group's network is still the owner's PC hub
+(WireGuard, wireguard_hub): that station FOLLOWS the cloud — it puts every approved station of the group on the hub,
+publishes the hub's key and addresses, and takes a removed station off the hub (the group's camera passwords then
+change, group_server._rotate_cameras).
+
+Flight-safety rule of the plan: no cloud change ever acts on a drone in the air. The hub applies a change only while
+its own station is on the ground (``idle``) and never to a station that holds a camera for a flight now
+(group_server.flying_nodes): that one waits until it lands. A member station told it was removed only says so. The
+cloud is never needed in flight: the hub and the stations keep working from what they have.
+
+Everything that blocks (network, key store, the hub's SYSTEM task) runs in one worker thread; nothing here logs a
+session or a key.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal
+
+import cloud_api
+from gui_offload import Worker
+from json_store import read_json_dict, write_json_atomic
+
+HUB_EVERY_MS = 20_000  # the hub station: approvals reach the hub within ~20 s
+MEMBER_EVERY_MS = 60_000  # another station of the group: roles, requests (an admin), «вилучено»
+JOIN_POLL_S = 6
+CODE_SIGNS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+CODE_RE = re.compile('^[%s]{12}$' % CODE_SIGNS)
+ROLE_TEXT = {'owner': 'власник', 'admin': 'адмін', 'pilot': 'пілот'}
+TEXT = {
+    'offline': 'Немає зв’язку з хмарою: група працює з копією на цьому ПК. Зміни дійдуть, коли буде інтернет.',
+    'session': 'Увійдіть у хмарний акаунт («Акаунт»): група живе в ньому.',
+    'role': 'Це може лише власник групи або адмін.',
+    'owner': 'Власник не може вийти: спершу передайте групу іншому учаснику або видаліть її.',
+    'code': 'Код запрошення неправильний або вже не діє. Попросіть новий.',
+    'full': 'Група заповнена.',
+    'owned': 'Ця камера належить іншому акаунту.',
+    'in group': 'Ця камера вже в іншій групі.',
+    'taken': 'Ця станція вже є в групі під іншим акаунтом.',
+    'too many': 'Забагато запитів. Зачекайте.',
+    'not found': 'Групи вже немає або вас у ній немає.',
+}
+
+
+def norm_code(code) -> str:
+    """«UH-XXXX-XXXX-XXXX» from what was typed or pasted (case, spaces and dashes do not matter); '' when it is not one."""
+    plain = re.sub('[^0-9A-Z]', '', str(code or '').upper())
+    body = plain[2:] if plain.startswith('UH') and len(plain) == 14 else plain
+    return 'UH-%s-%s-%s' % (body[:4], body[4:8], body[8:]) if CODE_RE.fullmatch(body) else ''
+
+
+def is_cloud_code(code) -> bool:
+    return bool(norm_code(code))
+
+
+def text(code) -> str:
+    return TEXT.get(str(code), 'Не вдалося. Спробуйте ще раз.')
+
+
+class GroupClient(cloud_api.CloudClient):
+    def mine(self, session) -> list:
+        return list(self._call('GET', '/v1/group/mine', token=session.token).get('groups') or [])
+
+    def create(self, session, name, callsign) -> dict:
+        return self._call('POST', '/v1/group/create', {'name': name, 'callsign': callsign}, session.token)
+
+    def join(self, session, code, callsign, station=None) -> dict:
+        body = {'code': code, 'callsign': callsign}
+        if station:
+            body['station'] = station
+        return self._call('POST', '/v1/group/join', body, session.token)
+
+    def read(self, session, gid, since=-1):
+        """(version, group view or None when nothing is newer). CloudError 'not found' with ``.answer['state']``."""
+        answer = self._call('GET', '/v1/group/%s?since=%d' % (gid, since), token=session.token)
+        group = answer.get('group')
+        return int(answer.get('version') or 0), group if isinstance(group, dict) else None
+
+    def act(self, session, gid, action, body=None) -> dict:
+        return self._call('POST', '/v1/group/%s/%s' % (gid, action), body or {}, session.token)
+
+
+# --- what the hub does with the cloud's group (pure: tested without a hub) -----------------------------------------
+def hub_plan(group, on_hub, flying=(), applied_gen=0):
+    """What the hub station changes so its member stations are the cloud group's.
+
+    group: the cloud's view; on_hub: {node: member} of the hub now (group_server.station_nodes); flying: the stations
+    that hold a camera for a flight now. → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
+    'rotate': bool}: a station in flight is never removed (it waits), and the cameras get a new password when the
+    cloud's passwordGen went up without a removal here (a member without a station on this hub left)."""
+    hub_node = str(((group or {}).get('hub') or {}).get('node') or '')
+    wanted = {}
+    for member in (group or {}).get('members') or []:
+        pilot = {'callsign': str(member.get('callsign') or ''), 'email': str(member.get('email') or '')}
+        for station in member.get('stations') or []:
+            node = str(station.get('node') or '')
+            if node and node != hub_node and station.get('wgKey'):
+                wanted[node] = (node, str(station['wgKey']), pilot, str(station.get('name') or ''))
+    flying = set(flying or ())
+    add = [
+        wanted[n]
+        for n in sorted(wanted)
+        if n not in on_hub
+        or on_hub[n].get('wgKey') != wanted[n][1]
+        or not on_hub[n].get('wgAddress')
+        or on_hub[n].get('callsign') != wanted[n][2]['callsign']
+    ]
+    gone = sorted(n for n in on_hub if n not in wanted)
+    remove = [n for n in gone if n not in flying]
+    wait = [n for n in gone if n in flying]
+    gen = int((group or {}).get('passwordGen') or 0)
+    return {
+        'add': add,
+        'remove': remove,
+        'wait': wait,
+        'rotate': bool(gen > applied_gen and applied_gen and not remove),
+    }
+
+
+def my_station(group, node):
+    """This station in the cloud's group, or {}."""
+    for member in (group or {}).get('members') or []:
+        for station in member.get('stations') or []:
+            if station.get('node') == node:
+                return dict(station)
+    return {}
+
+
+def member_wg(group, node):
+    """What this member station needs to be a client of the group's hub ({address, hubKey, endpoints, endpoint}), or
+    None while the hub has not given it an address yet."""
+    import wireguard_hub
+
+    station = my_station(group, node)
+    hub = (group or {}).get('hub') or {}
+    address, key = str(station.get('wgAddress') or ''), str(hub.get('key') or '')
+    endpoints = [str(e) for e in hub.get('endpoints') or [] if wireguard_hub.ENDPOINT.fullmatch(str(e))][:8]
+    if not wireguard_hub.station_address(address) or not wireguard_hub.valid_key(key) or not endpoints:
+        return None
+    return {'address': address, 'hubKey': key, 'endpoints': endpoints, 'endpoint': endpoints[0]}
+
+
+def owner_callsign(group) -> str:
+    for member in (group or {}).get('members') or []:
+        if member.get('role') == 'owner':
+            return str(member.get('callsign') or '')[:40]
+    return ''
+
+
+class CloudJoin:
+    """Joining a group by its cloud code (runs in a worker thread; the same interface as group_client.WireGuardJoin):
+    the request goes to the cloud with this station's WireGuard key; the owner or an admin approves it on any of their
+    stations; the hub station puts this one on the hub and the cloud tells it its address."""
+
+    def __init__(self, hub, client, session, sleep=time.sleep):
+        self.hub, self.client, self.session, self.sleep = hub, client, session, sleep
+        self.cancelled = False
+
+    def run(self, code, profile, report, request_id=''):
+        from group_server import wg_node
+
+        code = norm_code(code)
+        if not code:
+            report('failed', TEXT['code'])
+            return {'status': 'failed'}
+        session = self.session()
+        if session is None:
+            report('failed', TEXT['session'])
+            return {'status': 'failed'}
+        report('joining', 'Налаштовую WireGuard на цьому ПК (Windows може попросити дозвіл — натисніть «Так»)…')
+        if self.hub is None or not self.hub.ensure_ready():
+            report(
+                'failed', 'WireGuard на цьому ПК не налаштовано. Спробуйте ще раз і погодьтеся («Так») у вікні Windows.'
+            )
+            return {'status': 'failed'}
+        own_key = self.hub.own_key()
+        node = wg_node(own_key)
+        station = {'node': node, 'wgKey': own_key, 'name': str(profile.get('stationName') or '')[:40]}
+        gid = request_id
+        if not gid:
+            try:
+                answer = self.client.join(session, code, str(profile.get('callsign') or ''), station)
+            except cloud_api.CloudError as error:
+                report('failed', text(error.code))
+                return {'status': 'failed'}
+            gid = str(answer.get('id') or '')
+        report('waiting', 'Запит надіслано. Чекаємо, поки власник або адмін групи погодить.', gid)
+        while not self.cancelled:
+            try:
+                _, group = self.client.read(session, gid)
+            except cloud_api.CloudError as error:
+                state = (getattr(error, 'answer', None) or {}).get('state', '')
+                if state == 'declined':
+                    report('declined', 'Власник групи відхилив запит.')
+                    return {'status': 'declined'}
+                if state in ('none', 'removed'):
+                    report('failed', 'Група не знає цього запиту. Надішліть запит ще раз.')
+                    return {'status': 'failed'}
+                group = None  # pending, or offline: asked again
+            if group is not None:
+                if not my_station(group, node):
+                    # A member already (this account on another PC): this station joins the same group.
+                    try:
+                        self.client.act(session, gid, 'station', station)
+                    except cloud_api.CloudError:
+                        pass
+                wg = member_wg(group, node)
+                if wg is not None:
+                    self.hub.connect_group(wg)
+                    report('approved', 'Вас прийнято до групи «' + str(group.get('name') or '') + '».')
+                    return {
+                        'status': 'approved',
+                        'network': 'wireguard',
+                        'wg': wg,
+                        'serverNode': str((group.get('hub') or {}).get('node') or ''),
+                        'serverName': str(group.get('name') or '')[:40],
+                        'serverOwner': owner_callsign(group),
+                        'cloudGroup': gid,
+                    }
+                report('waiting', 'Погоджено. Чекаємо, поки станція-сервер групи дасть адресу в мережі…', gid)
+            self.sleep(JOIN_POLL_S)
+        return {'status': 'cancelled'}
+
+
+class CloudGroup(QObject):
+    """The active account's group in the cloud, for GroupRuntime: its record (a copy kept on this PC, so the group is
+    shown without internet), the actions of the owner and admins, and — on the hub station — following it."""
+
+    changed = Signal()
+    _done = Signal(object)
+
+    def __init__(self, url, session, cache_path, idle=lambda: True, run_async=True, client=None, clock=time.time):
+        super().__init__()
+        self._client = client or (GroupClient(url) if url else None)
+        self._session_of, self._path, self._idle = session, cache_path, idle
+        self._clock = clock
+        self._run_async = run_async
+        self._worker = Worker('cloud-group') if run_async else None
+        self._cache = read_json_dict(cache_path) if cache_path else {}
+        self._gid = ''
+        self._message = ''
+        self._offline = False
+        self._busy = False
+        self._done.connect(lambda finish: finish())
+        self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
+        self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
+        self._timer = QTimer(self)
+        self._timer.setInterval(MEMBER_EVERY_MS)
+        self._timer.timeout.connect(self.refresh)
+
+    # --- what is linked / kept -----------------------------------------------------------------------------------
+    @property
+    def available(self) -> bool:
+        return self._client is not None
+
+    def link(self, gid, hub=None):
+        """Follow this group (a cloud group id) — or nothing (''). hub: (state, wireguard hub) on the hub station."""
+        gid = str(gid or '')
+        self.hub = hub
+        if gid != self._gid:
+            self._gid = gid
+            self._message = ''
+            self.changed.emit()
+        self._timer.setInterval(HUB_EVERY_MS if hub is not None else MEMBER_EVERY_MS)
+        if gid and self.available:
+            if not self._timer.isActive():
+                self._timer.start()
+            self.refresh()
+        else:
+            self._timer.stop()
+
+    @property
+    def gid(self) -> str:
+        return self._gid
+
+    @property
+    def group(self) -> dict:
+        entry = (self._cache.get('groups') or {}).get(self._gid) or {}
+        return dict(entry.get('group') or {})
+
+    def _entry(self) -> dict:
+        return dict((self._cache.get('groups') or {}).get(self._gid) or {})
+
+    def _store(self, gid, **values):
+        groups = dict(self._cache.get('groups') or {})
+        entry = dict(groups.get(gid) or {})
+        entry.update(values)
+        groups[gid] = entry
+        self._cache['groups'] = groups
+        if self._path:
+            try:
+                write_json_atomic(self._path, self._cache)
+            except OSError:
+                pass  # only a copy: the cloud is asked again
+
+    def _session(self):
+        try:
+            return self._session_of() if self._client is not None else None
+        except Exception:  # noqa: BLE001 - no key store: signed out
+            return None
+
+    # --- in the worker thread ---------------------------------------------------------------------------------
+    def _background(self, job, finish):
+        def work():
+            try:
+                outcome = job()
+            except cloud_api.CloudError as error:
+                outcome = error
+            except Exception:  # noqa: BLE001 - said as no answer
+                outcome = cloud_api.Offline()
+            self._done.emit(lambda: finish(outcome))
+
+        if self._run_async:
+            self._worker.submit(work)
+        else:
+            work()
+
+    def refresh(self):
+        """Read the group (only what is newer); on the hub station follow it (on the ground only)."""
+        gid = self._gid
+        if not gid or self._busy or not self.available:
+            return
+        session = self._session()
+        if session is None:
+            return
+        self._busy = True
+        since = int(self._entry().get('version', -1)) if self._entry().get('group') else -1
+        hub = self.hub
+        idle = bool(self._idle())
+        applied = int(self._entry().get('appliedGen') or 0)
+
+        def job():
+            version, group = self._client.read(session, gid, since)
+            group = group if group is not None else self.group
+            followed = self._follow(session, gid, group, hub, applied) if hub is not None and idle else None
+            return version, group, followed
+
+        def finish(outcome):
+            self._busy = False
+            if isinstance(outcome, cloud_api.CloudError):
+                self._offline = outcome.code == 'offline'
+                state = (getattr(outcome, 'answer', None) or {}).get('state', '')
+                if outcome.code == 'not found' and state in ('removed', 'none') and gid == self._gid:
+                    self._message = 'Вас вилучено з групи.' if state == 'removed' else TEXT['not found']
+                    if self.on_removed is not None:
+                        self.on_removed(gid, state)
+                self.changed.emit()
+                return
+            version, group, followed = outcome
+            self._offline = False
+            values = {'version': version, 'group': group}
+            if followed is not None:
+                values['appliedGen'] = followed
+            self._store(gid, **values)
+            self.changed.emit()
+
+        self._background(job, finish)
+
+    def _follow(self, session, gid, group, hub, applied_gen):
+        """The hub station makes its hub the cloud group's (worker thread). → the camera password generation now
+        applied."""
+        state, wg = hub
+        # Never from an empty answer: a group always has its owner, so no members means nothing was read.
+        if not state.ready or wg is None or not (group or {}).get('members'):
+            return applied_gen
+        on_hub = state.station_nodes()
+        plan = hub_plan(group, on_hub, state.flying_nodes(), applied_gen)
+        for node, key, pilot, name in plan['add']:
+            state.admit_station(node, pilot, name, key)
+        for node in plan['remove']:
+            state.remove(node)  # off the hub at once; every group camera gets a new password (on the ground)
+        if plan['rotate']:
+            state.rotate_cameras()
+        addresses = {n: str(m.get('wgAddress') or '') for n, m in state.station_nodes().items()}
+        hub_info = (group or {}).get('hub') or {}
+        body = {'node': state.node_id, 'key': wg.hub_key(), 'endpoints': list(wg.endpoints() or [])[:8]}
+        known = {
+            s.get('node'): s.get('wgAddress', '') for m in group.get('members') or [] for s in m.get('stations') or []
+        }
+        if (
+            hub_info.get('key') != body['key']
+            or hub_info.get('node') != body['node']
+            or list(hub_info.get('endpoints') or []) != body['endpoints']
+            or any(known.get(n, a) != a for n, a in addresses.items())
+        ):
+            self._client.act(session, gid, 'hub', dict(body, addresses=addresses))
+        gen = int(group.get('passwordGen') or 0)
+        # A station still in flight keeps the old generation «not applied»: the password changes after it lands.
+        return applied_gen if plan['wait'] else gen
+
+    # --- what GroupRuntime shows ------------------------------------------------------------------------------
+    @property
+    def role(self) -> str:
+        return str(self.group.get('role') or '') if self._gid else ''
+
+    @property
+    def manager(self) -> bool:
+        return self.role in ('owner', 'admin')
+
+    @property
+    def message(self) -> str:
+        return self._message or (TEXT['offline'] if self._offline and self._gid else '')
+
+    def requests(self):
+        return [
+            {
+                'requestId': str(r.get('id') or ''),
+                'callsign': str(r.get('callsign') or ''),
+                'email': str(r.get('email') or ''),
+                'stationName': str((r.get('station') or {}).get('name') or ''),
+            }
+            for r in self.group.get('requests') or []
+        ]
+
+    def pilots(self):
+        group = self.group
+        me, role = group.get('me', ''), group.get('role', '')
+        rows = []
+        for m in sorted(
+            group.get('members') or [],
+            key=lambda m: (('owner', 'admin', 'pilot').index(m.get('role', 'pilot')), m.get('callsign', '')),
+        ):
+            mine = m.get('id') == me
+            rows.append(
+                {
+                    'id': m.get('id', ''),
+                    'callsign': m.get('callsign', ''),
+                    'email': m.get('email', ''),
+                    'role': m.get('role', ''),
+                    'roleText': ROLE_TEXT.get(m.get('role', ''), ''),
+                    'owner': m.get('role') == 'owner',
+                    'me': mine,
+                    'stations': len(m.get('stations') or []),
+                    'removable': not mine
+                    and m.get('role') != 'owner'
+                    and (role == 'owner' or (role == 'admin' and m.get('role') == 'pilot')),
+                    'canRole': role == 'owner' and not mine and m.get('role') != 'owner',
+                    'canHandOver': role == 'owner' and not mine,
+                }
+            )
+        return rows
+
+    def stations(self):
+        group = self.group
+        me, role = group.get('me', ''), group.get('role', '')
+        hub = group.get('hub') or {}
+        rows = []
+        for m in group.get('members') or []:
+            for s in m.get('stations') or []:
+                rows.append(
+                    {
+                        'nodeId': s.get('node', ''),
+                        'stationName': s.get('name', ''),
+                        'callsign': m.get('callsign', ''),
+                        'role': 'owner' if s.get('node') == hub.get('node') else 'pilot',
+                        'removable': m.get('id') == me
+                        or role == 'owner'
+                        or (role == 'admin' and m.get('role') == 'pilot'),
+                    }
+                )
+        return rows
+
+    # --- actions ----------------------------------------------------------------------------------------------
+    def act(self, action, body=None, done=None, gid=None):
+        """One action on the group (decide, remove, role, owner, leave, delete, code, station, unstation, me…), then
+        the group read again. done(error code or ''), on the screen's thread."""
+        gid = gid or self._gid
+        session = self._session()
+        if not gid or session is None:
+            self._message = TEXT['session'] if gid else ''
+            self.changed.emit()
+            if done:
+                done('session')
+            return
+
+        def finish(outcome):
+            error = outcome.code if isinstance(outcome, cloud_api.CloudError) else ''
+            self._message = text(error) if error else ''
+            if action == 'code' and not error:
+                group = self.group
+                group['code'] = str(outcome.get('code') or '')
+                self._store(gid, group=group)
+            self.changed.emit()
+            if done:
+                done(error)
+            if not error and action not in ('leave', 'delete'):
+                self.refresh()
+
+        self._background(lambda: self._client.act(session, gid, action, body), finish)
+
+    def create(self, name, callsign, done):
+        """A new group in the cloud for this hub station; done(gid or '', error code)."""
+        session = self._session()
+        if session is None:
+            done('', 'session')
+            return
+
+        def finish(outcome):
+            if isinstance(outcome, cloud_api.CloudError):
+                self._message = text(outcome.code)
+                self.changed.emit()
+                done('', outcome.code)
+                return
+            gid = str(outcome.get('id') or '')
+            self._store(
+                gid, version=-1, group={'id': gid, 'name': name, 'role': 'owner', 'code': outcome.get('code', '')}
+            )
+            done(gid, '')
+
+        self._background(lambda: self._client.create(session, name, callsign), finish)
+
+    def joiner(self, hub):
+        return CloudJoin(hub, self._client, self._session)
+
+    def shutdown(self):
+        self._timer.stop()

@@ -35,8 +35,13 @@ Account = make('Account', {'stationName': str, 'servers': 'QVariantList', 'hasSe
                {'saveStationName': ((str,), bool, lambda self, n: calls.append(('name', n)) or True)})
 Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName': str, 'inviteCode': str,
                        'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
-                       'wireguardState': str, 'wireguardText': str},
+                       'wireguardState': str, 'wireguardText': str, 'inCloud': bool, 'cloudRole': str,
+                       'canManage': bool, 'cloudMessage': str},
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
+              'setRole': ((str, str), None, lambda self, a, r: calls.append(('role', a, r))),
+              'handOver': ((str,), None, lambda self, a: calls.append(('owner', a))),
+              'removePilot': ((str,), None, lambda self, e: calls.append(('remove', e))),
+              'removeMember': ((str,), None, lambda self, n: calls.append(('unstation', n))),
               'copyInviteCode': ((), None, lambda self: calls.append('copy')),
               'leaveServer': ((), bool, lambda self: calls.append('leave') or True)})
 Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap',
@@ -52,7 +57,8 @@ account = Account(stationName='протидія', servers=[{'name': 'Захід'
 group = Group(role='owner', status='ready', message='Сервер групи працює', serverName='Захід', inviteCode='Wabc',
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
-              wireguardState='bad', wireguardText='…')
+              wireguardState='bad', wireguardText='…', inCloud=False, cloudRole='owner', canManage=True,
+              cloudMessage='')
 hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
           turnHelpUrl='https://example.test/README_UA.md')
 
@@ -68,6 +74,14 @@ ServerPanel {
   for (var i = 0; i < it.children.length; i++) walk(it.children[i], out)
  }
  function collect() { var out = []; walk(this, out); found = out }
+ property string wanted: ""
+ property string pressedText: ""
+ function pick(it, out) {
+  if (it.visible && it.objectName === wanted) out.push(it)
+  for (var i = 0; i < it.children.length; i++) pick(it.children[i], out)
+ }
+ // The first visible item named wanted is pressed (delegates of a Repeater are not found by findChild).
+ function press() { var out = []; pick(this, out); pressedText = out.length ? out[0].text : ""; if (out.length) out[0].clicked() }
 }
 '''
 component = QQmlComponent(engine)
@@ -141,6 +155,38 @@ assert find('groupNetStatus').property('text') == '✓ Дрони з’єдну�
 assert find('groupNetDetail').property('visible') is True
 # The window is as tall as its content.
 assert 200 < panel.property('wantedHeight') < 700, panel.property('wantedHeight')
+# The group in the cloud (plan step 3): roles, an admin made in one press, the group handed over only after two «так»,
+# a pilot removed only after a question; a pilot's station shows no management.
+group.set(inCloud=True, inviteCode='UH-ABCD-EFGH-JKLM', pilots=[
+    {'id': 'a' * 32, 'callsign': 'Ухилянт', 'roleText': 'власник', 'role': 'owner', 'owner': True, 'me': True,
+     'email': 'o@example.com', 'stations': 1, 'removable': False, 'canRole': False, 'canHandOver': False},
+    {'id': 'b' * 32, 'callsign': 'Орел', 'roleText': 'пілот', 'role': 'pilot', 'owner': False, 'me': False,
+     'email': 'p@example.com', 'stations': 1, 'removable': True, 'canRole': True, 'canHandOver': True}],
+    members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0', 'removable': True},
+             {'callsign': 'Орел', 'role': 'pilot', 'stationName': 'Ноут', 'nodeId': 'n1', 'removable': True}],
+    cloudMessage='Немає зв’язку з хмарою: група працює з копією на цьому ПК. Зміни дійдуть, коли буде інтернет.')
+app.processEvents()
+rows = named('pilotRow')
+assert rows == ['Ухилянт · власник (ви) · o@example.com · станцій: 1', 'Орел · пілот · p@example.com · станцій: 1'], rows
+assert any(t.startswith('Немає зв’язку з хмарою') for t in named('cloudGroupMessage'))
+def press(name):
+    panel.setProperty('wanted', name)
+    QMetaObject.invokeMethod(panel, 'press')
+    app.processEvents()
+    return panel.property('pressedText')
+
+assert named('pilotRole') == ['Зробити адміном'], named('pilotRole')
+assert press('pilotRole') == 'Зробити адміном' and ('role', 'b' * 32, 'admin') in calls
+assert press('pilotHandOver') == 'Передати групу'
+assert press('pilotHandOverConfirm') == 'Так, передати'
+assert not any(c[0] == 'owner' for c in calls if isinstance(c, tuple)), 'asked twice'
+assert any(t.startswith('Точно передати?') for t in texts()), texts()
+assert press('pilotHandOverConfirm') == 'Передати остаточно' and ('owner', 'b' * 32) in calls
+group.set(cloudRole='pilot', canManage=False, requests=[])
+app.processEvents()
+assert find('inviteNew').property('visible') is False
+group.set(cloudRole='owner', canManage=True, cloudMessage='')
+app.processEvents()
 shot = os.environ.get('UH_SHOT')
 if shot:
     hub.set(reach={'state': 'cgnat', 'ok': False, 'message': 'Спільна (сіра) адреса, як у Starlink чи SIM.', 'cgnatHelp': 'Порт тут відкрити не можна.', 'steps': []}, turnKey='missing')
