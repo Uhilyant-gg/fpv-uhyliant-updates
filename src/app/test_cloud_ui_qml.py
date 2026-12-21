@@ -1,5 +1,6 @@
-"""The cloud account on screen (owner 2026-12-21): «Акаунт» → «Хмара», the recovery code shown once, signing in from
-the first-start wizard. UH_SHOT=<file> saves a picture of «Акаунт»."""
+"""The cloud account on screen (owner 2026-12-21, scheme «Б»): «Акаунт» → «Хмара», signing in and «Забули пароль?»
+(the letter's code and a new password, no recovery code), signing in from the first-start wizard.
+UH_SHOT=<file> saves a picture of «Акаунт», UH_SHOT_SIGNIN=<file> one of the sign-in after «Забули пароль?»."""
 
 import os
 import subprocess
@@ -33,13 +34,11 @@ calls = []
 def said(name):
     return lambda self, *a: calls.append((name, *a))
 
-Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str, 'recoveryCode': str,
+Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str,
                        'busy': bool, 'codeSent': bool},
              {'enable': ((str,), None, said('enable')), 'disable': ((), None, said('disable')),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
-              'resetPassword': ((str, str, str, str), None, said('reset')),
-              'newRecoveryCode': ((str,), None, said('newCode')),
-              'recoveryNoted': ((), None, lambda self: self.set(recoveryCode='')),
+              'resetPassword': ((str, str, str), None, said('reset')),
               'changePassword': ((str, str), str, lambda self, a, b: (calls.append(('change', a, b)), '')[1])})
 Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'hasPassword': bool, 'inFlight': bool,
                            'personId': str, 'stationName': str, 'lastCreatedId': str, 'activeId': str},
@@ -50,7 +49,7 @@ Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'h
                 'dismissSetup': ((), None, lambda self: None)})
 Devices = make('Devices', {'items': 'QVariantList'})
 Group = make('Group', {'status': str, 'message': str})
-cloud = Cloud(available=True, state='off', status='Акаунт є лише на цьому ПК.', message='', recoveryCode='',
+cloud = Cloud(available=True, state='off', status='Акаунт є лише на цьому ПК.', message='',
               busy=False, codeSent=False)
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
                   inFlight=False, personId='p1', stationName='', lastCreatedId='', activeId='a')
@@ -86,11 +85,11 @@ click(panel, 'cloudEnable')
 assert ('enable', 'very secret words') in calls
 assert find(panel, 'cloudEnablePassword').property('text') == '', 'the password does not stay in the field'
 assert not find(panel, 'accountEmail').property('readOnly')
-cloud.set(state='on', status='✓ Синхронізовано о 12:00', recoveryCode='ABCD-EFGH-JKLM-NPQR-STUV-WXYZ')
+cloud.set(state='on', status='✓ Синхронізовано о 12:00')
 app.processEvents()
 assert find(panel, 'accountEmail').property('readOnly'), 'the cloud account is known by its e-mail'
-assert find(panel, 'recoveryCode').property('visible')
-assert find(panel, 'recoveryCodeText').property('text') == 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'
+for gone in ('recoveryCode', 'cloudNewCode'):
+    assert panel.findChild(QObject, gone) is None, gone
 # A new password goes through the cloud.
 panel.setProperty('changingPassword', True)
 find(panel, 'accountOldPassword').setProperty('text', 'very secret words')
@@ -121,9 +120,6 @@ ApplicationWindow {
     for _ in range(60): app.processEvents()
     window.grabWindow().save(shot)
 
-click(panel, 'recoveryCodeNoted')
-assert not find(panel, 'recoveryCode').property('visible')
-
 # Signing in on a new PC.
 calls.clear()
 _c2, sign = load('CloudSignIn.qml', width=600)
@@ -136,10 +132,32 @@ click(sign, 'cloudSubmit')
 assert calls[-1] == ('forgot', 'pilot@example.com')
 cloud.set(codeSent=True)
 app.processEvents()
+assert sign.findChild(QObject, 'cloudRecovery') is None, 'no recovery code in scheme «Б»'
 find(sign, 'cloudLetterCode').setProperty('text', 'AB12CD34')
 find(sign, 'cloudPassword').setProperty('text', 'brand new words')
+signin_shot = os.environ.get('UH_SHOT_SIGNIN')
+if signin_shot:
+    SIGNIN = b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ visible: true; width: 560; height: s.implicitHeight + 40; color: theme.surface
+ font.family: theme.font; font.pixelSize: 14
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover
+ palette.highlight: theme.accent; palette.placeholderText: theme.textFaint
+ CloudSignIn { id: s; forgotten: true; x: 20; y: 20; width: parent.width - 40 }
+}
+'''
+    signin_component = QQmlComponent(engine)
+    signin_component.setData(SIGNIN, QUrl.fromLocalFile(str(Path('CloudSignInShot.qml').resolve())))
+    signin_window = signin_component.create()
+    assert signin_window is not None, signin_component.errors()
+    for _ in range(60): app.processEvents()
+    signin_window.grabWindow().save(signin_shot)
 click(sign, 'cloudSubmit')
-assert calls[-1] == ('reset', 'pilot@example.com', 'AB12CD34', 'brand new words', '')
+assert calls[-1] == ('reset', 'pilot@example.com', 'AB12CD34', 'brand new words')
 
 # The first start: «У мене вже є акаунт»; a new first account goes to the cloud by itself.
 cloud.set(codeSent=False, state='off')
@@ -169,10 +187,10 @@ for field, value in (('wizardCallsign', 'Сокіл'), ('wizardEmail', 'new@exam
 child('wizardNext').clicked.emit()
 app.processEvents()
 assert wizard.property('page') == 'done' and ('enable', 'very secret words') in calls, calls
-cloud.set(recoveryCode='ABCD-EFGH-JKLM-NPQR-STUV-WXYZ')
+cloud.set(busy=True)
 app.processEvents()
-assert not child('wizardNext').property('enabled'), 'the code is written down first'
-cloud.set(recoveryCode='')
+assert not child('wizardNext').property('enabled'), 'the cloud is still at work'
+cloud.set(busy=False)
 app.processEvents()
 assert child('wizardNext').property('enabled')
 print('ok')

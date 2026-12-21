@@ -566,6 +566,11 @@ Account and ends by switching to the new account (restart).
   on another PC pulls the account's servers and settings; a forgotten password is recovered by
   e-mail (Brevo with a verified sender address for now). Without internet the pilot makes a local
   account.
+- Cloud account storage (owner decision 2026-12-21, scheme «Б», replaces «А» = encryption on the PC +
+  recovery code): the cloud keeps the account's data readable (camera passwords too; the owner accepts
+  that whoever breaks into the Cloudflare account could read them). A forgotten password = mail code +
+  new password, all data comes back even with no PC left. Each PC remembers the sign-in (Windows
+  Credential Manager), so the password is typed once per PC. Details: `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`.
 
 
 ## «Перенесення даних» (owner decision, 2026-12-01)

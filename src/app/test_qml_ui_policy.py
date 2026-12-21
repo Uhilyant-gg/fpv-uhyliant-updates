@@ -20,7 +20,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "AccountPanel.qml",
                 "CloudBlock.qml",
                 "CloudSignIn.qml",
-                "RecoveryCode.qml",
                 "AudioPanel.qml",
                 "CenterPopup.qml",
                 "SideSheet.qml",

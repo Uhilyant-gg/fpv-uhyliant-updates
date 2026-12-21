@@ -143,9 +143,8 @@ def first_pc(pcs):
     one.vault.put("station/ssh-key", b"k" * 32)
     assert one.passwords.setOwnPassword("cameraPass123") == ""
     one.cloud.enable(PASSWORD)
-    assert one.cloud.message == "" and len(one.cloud.recoveryCode) == 29
-    one.code = one.cloud.recoveryCode
-    one.cloud.recoveryNoted()
+    assert one.cloud.message == "" and one.cloud.state == "on"
+    assert one.vault.get("cloud/token-" + one.account.personId), "this PC stays signed in"
     one.sync()
     return one
 
@@ -245,20 +244,22 @@ def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
     assert two.account.server_key() == one.account.server_key()
 
 
-def test_a_forgotten_password_by_letter_on_a_new_pc(pcs):
-    one = first_pc(pcs)
-    code = one.code
-    two = pcs.make("two")
+def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):
+    first_pc(pcs)
+    two = pcs.make("two")  # the old PC is gone: only the e-mail is left
     two.use()
     two.cloud.forgot(EMAIL)
     assert two.cloud.codeSent
-    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "WRONG")
-    assert "відновлення" in two.cloud.message and two.account.personId == ""
-    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", code)
-    assert two.restarts == 1
+    two.cloud.resetPassword(EMAIL, "AAAAAAAA", "brand new words")
+    assert "Код із листа" in two.cloud.message and two.account.personId == ""
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words")
+    assert two.cloud.message == "" and two.restarts == 1
     two.boot()
     two.sync()
-    assert two.names() == ["Ніс"]
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+    assert two.passwords.current() == "cameraPass123"
+    assert two.vault.get("station/ssh-key") == b"k" * 32
+    assert two.account.password_ok("brand new words")
 
 
 def test_wrong_password_and_no_email(pcs):
@@ -299,18 +300,14 @@ def test_the_group_on_my_pc_is_joined_by_the_other_pc_and_stays_after_switching(
     assert {s["id"]: s["mode"] for s in one.account.servers} == {"main": "local", group_id: "owner"}
 
 
-def test_a_new_code_and_a_reset_without_one_wait_until_it_is_written_down(pcs):
+def test_a_forgotten_password_on_the_same_pc_keeps_its_data(pcs):
     one = first_pc(pcs)
-    one.cloud.newRecoveryCode(PASSWORD)
-    fresh = one.cloud.recoveryCode
-    assert fresh and fresh != one.code
-    two = pcs.make("two")
-    two.use()
-    two.cloud.forgot(EMAIL)
-    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
-    assert two.cloud.recoveryCode and two.restarts == 0, "the code is on the screen"
-    two.cloud.recoveryNoted()
-    assert two.restarts == 1
+    one.cloud.forgot(EMAIL)
+    one.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words")
+    assert one.cloud.message == "" and one.cloud.state == "on" and one.restarts == 0
+    assert one.account.password_ok("brand new words")
+    one.sync()
+    assert one.account.callsign == "Сокіл" and one.names() == ["Ніс"]
 
 
 def joined(pcs, one=None):
@@ -363,18 +360,19 @@ def test_a_server_made_a_group_is_not_deleted_and_nobody_restarts_in_a_loop(pcs)
     assert one.account.cloud_entries()[0]["mode"] == "owner"
 
 
-def test_after_a_reset_without_the_code_the_pc_that_has_the_data_keeps_it(pcs):
+def test_after_a_reset_elsewhere_the_old_pc_asks_the_new_password_and_loses_nothing(pcs):
     one = first_pc(pcs)
     two = pcs.make("two")
     two.use()
     two.cloud.forgot(EMAIL)
-    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
-    two.cloud.recoveryNoted()
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words")
     two.boot()
-    two.vault.put("station/ssh-key", b"n" * 32)
     two.sync()
     one.use()
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
     one.cloud.enable("brand new words")
+    assert one.cloud.message == "" and one.cloud.state == "on"
     one.sync()
     assert one.vault.get("station/ssh-key") == b"k" * 32
     assert one.account.callsign == "Сокіл" and one.names() == ["Ніс"]

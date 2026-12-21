@@ -28,34 +28,39 @@ const post = (action, body, token, on) => call("POST", "/v1/account/" + action, 
 const codeInMail = () => letters.at(-1).textContent.match(/: ([2-9A-Z]{8})\n/)[1];
 
 const email = "pilot@example.com";
-const creds = (n) => ({ salt: String(n).repeat(32), authKey: String(n).repeat(64), wrapped: "W".repeat(40) + n });
-const recovery = "R".repeat(40);
+const creds = (n) => ({ salt: String(n).repeat(32), authKey: String(n).repeat(64) });
 
 // The salt of an unknown e-mail is made up and stays the same.
 const fake = (await post("salt", { email })).salt;
 assert.match(fake, /^[0-9a-f]{32}$/);
 assert.equal((await post("salt", { email: " Pilot@Example.com " })).salt, fake);
 
-const made = await post("register", { email, ...creds(1), recovery });
+const made = await post("register", { email, ...creds(1) });
 assert.equal(made.status, 200);
 assert.match(made.session, /^[0-9a-f]{32}\.[0-9a-f]{64}$/);
-assert.equal((await post("register", { email, ...creds(2), recovery })).status, 409);
+assert.equal((await post("register", { email, ...creds(2) })).status, 409);
 assert.equal((await post("salt", { email })).salt, creds(1).salt);
 
 assert.equal((await post("login", { email, authKey: creds(2).authKey })).status, 403);
 assert.equal((await post("login", { email: "nobody@example.com", authKey: creds(1).authKey })).status, 403);
 const login = await post("login", { email, authKey: creds(1).authKey });
 assert.equal(login.status, 200);
-assert.equal(login.wrapped, creds(1).wrapped);
+assert.equal(login.version, 0);
+assert.equal(login.wrapped, undefined);
 
 // Data: written only over the version that was read.
 assert.deepEqual(await call("GET", "/v1/data?since=0", undefined, login.session), { status: 200, version: 0, data: null });
-assert.equal((await call("PUT", "/v1/data", { base: 0, data: "first" }, login.session)).version, 1);
-const stale = await call("PUT", "/v1/data", { base: 0, data: "second" }, made.session);
+// Plain JSON records (scheme «Б»): what was put comes back as it was.
+const first = { v: 1, items: { account: { at: 1, v: { callsign: "Сокіл" } } } };
+assert.equal((await call("PUT", "/v1/data", { base: 0, data: first }, login.session)).version, 1);
+const stale = await call("PUT", "/v1/data", { base: 0, data: { v: 1, items: {} } }, made.session);
 assert.equal(stale.status, 409);
 assert.equal(stale.version, 1);
-assert.equal((await call("GET", "/v1/data?since=0", undefined, made.session)).data, "first");
-assert.equal((await call("PUT", "/v1/data", { base: 1, data: "x".repeat(1024 * 1024 + 1) }, made.session)).status, 413);
+assert.deepEqual((await call("GET", "/v1/data?since=0", undefined, made.session)).data, first);
+for (const bad of ["text", [1], null])
+  assert.equal((await call("PUT", "/v1/data", { base: 1, data: bad }, made.session)).status, 400);
+const big = { v: 1, items: { x: { at: 1, v: "x".repeat(1536 * 1024) } } };
+assert.equal((await call("PUT", "/v1/data", { base: 1, data: big }, made.session)).status, 413);
 assert.equal((await call("GET", "/v1/data", undefined, made.session.slice(0, -1) + "0")).status, 401);
 assert.equal((await call("GET", "/v1/data")).status, 401);
 
@@ -63,7 +68,7 @@ assert.equal((await call("GET", "/v1/data")).status, 401);
 const changed = await post("password", creds(3), login.session);
 assert.equal(changed.status, 200);
 assert.equal((await call("GET", "/v1/data", undefined, made.session)).status, 401);
-assert.equal((await call("GET", "/v1/data", undefined, changed.session)).data, "first");
+assert.deepEqual((await call("GET", "/v1/data", undefined, changed.session)).data, first);
 
 // The letter: the same answer for an unknown e-mail, a code that works once.
 assert.deepEqual(await post("forgot", { email: "nobody@example.com" }), { status: 200, ok: true });
@@ -72,28 +77,34 @@ assert.deepEqual(await post("forgot", { email }), { status: 200, ok: true });
 assert.equal(letters.length, 1);
 assert.equal(letters[0].to[0].email, email);
 let code = codeInMail();
-assert.equal((await post("reset/begin", { email, code: "AAAAAAAA" })).status, 403);
-const begin = await post("reset/begin", { email, code: code.toLowerCase() });
-assert.equal(begin.recovery, recovery);
-assert.equal(begin.data, "first");
-const reset = await post("reset", { email, code, ...creds(4), recovery, keep: true });
+assert.equal((await post("reset", { email, code: "AAAAAAAA", ...creds(4) })).status, 403);
+assert.equal((await post("reset/begin", { email, code })).status, 404, "scheme «Б» has no recovery step");
+// A new password by the letter's code: every session ends, the data stays.
+const reset = await post("reset", { email, code: code.toLowerCase(), ...creds(4) });
 assert.equal(reset.status, 200);
 assert.equal(reset.version, 1);
-assert.equal((await post("reset", { email, code, ...creds(5), recovery, keep: true })).status, 403, "once only");
+assert.equal((await post("reset", { email, code, ...creds(5) })).status, 403, "once only");
 assert.equal((await call("GET", "/v1/data", undefined, changed.session)).status, 401);
-assert.equal((await call("GET", "/v1/data", undefined, reset.session)).data, "first");
+assert.deepEqual((await call("GET", "/v1/data", undefined, reset.session)).data, first);
+assert.equal((await post("login", { email, authKey: creds(3).authKey })).status, 403);
+assert.equal((await post("salt", { email })).salt, creds(4).salt);
+assert.equal((await post("login", { email, authKey: creds(4).authKey })).status, 200);
 
-// Without the recovery code the old data goes.
+// A new letter replaces the last one's code.
 await post("forgot", { email });
-const dropped = await post("reset", { email, code: codeInMail(), ...creds(6), recovery, keep: false });
-assert.equal(dropped.version, 2);
-assert.equal((await call("GET", "/v1/data?since=1", undefined, dropped.session)).data, null);
+const older = codeInMail();
+await post("forgot", { email });
+assert.notEqual(codeInMail(), older);
+assert.equal((await post("reset", { email, code: older, ...creds(6) })).status, 403);
+clock += 3601 * 1000;
 
 // Five wrong codes and the right one no longer works; a code lapses after 30 minutes; three letters an hour.
 await post("forgot", { email });
 code = codeInMail();
-for (let n = 0; n < 5; n += 1) await post("reset/begin", { email, code: "BBBBBBBB" });
-assert.equal((await post("reset/begin", { email, code })).status, 403);
+for (let n = 0; n < 5; n += 1) await post("reset", { email, code: "BBBBBBBB", ...creds(6) });
+assert.equal((await post("reset", { email, code, ...creds(6) })).status, 403);
+await post("forgot", { email });
+await post("forgot", { email }); // the third this hour
 const sent = letters.length;
 await post("forgot", { email });
 assert.equal(letters.length, sent, "three letters an hour");
@@ -101,7 +112,7 @@ clock += 3601 * 1000;
 await post("forgot", { email });
 code = codeInMail();
 clock += 31 * 60 * 1000;
-assert.equal((await post("reset/begin", { email, code })).status, 403);
+assert.equal((await post("reset", { email, code, ...creds(6) })).status, 403);
 
 // Guessing is limited per account and per address.
 clock += 3601 * 1000;
@@ -121,9 +132,9 @@ caller = "3.3.3.3";
 // Without Brevo's key no letters; with a list of e-mails only they register.
 const bare = { ACCOUNT: namespace(mod.Account), ACCOUNT_EMAILS: "owner@example.com" };
 assert.equal((await post("forgot", { email }, undefined, bare)).status, 501);
-assert.equal((await post("register", { email, ...creds(1), recovery }, undefined, bare)).status, 403);
+assert.equal((await post("register", { email, ...creds(1) }, undefined, bare)).status, 403);
 assert.equal(
-  (await post("register", { email: "Owner@example.com", ...creds(1), recovery }, undefined, bare)).status,
+  (await post("register", { email: "Owner@example.com", ...creds(1) }, undefined, bare)).status,
   200,
 );
 assert.equal((await post("register", { email: "owner@example.com", salt: "zz" }, undefined, bare)).status, 409);
