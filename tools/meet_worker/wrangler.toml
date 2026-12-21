@@ -37,3 +37,12 @@ class_name = "Licences"
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["Licences"]
+
+# The groups (group.js): one object per group, per account's list, per camera and per invitation code.
+[[durable_objects.bindings]]
+name = "GROUPS"
+class_name = "Groups"
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["Groups"]

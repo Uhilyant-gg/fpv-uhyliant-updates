@@ -1,0 +1,615 @@
+// Groups in the cloud (owner 2026-12-21, plan «акаунти і групи», step 3; spec
+// docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md «Погоджена концепція» p.5–8, «Етап 2»;
+// research docs/notes/groups-accounts.md «RESEARCH «POINT 8»», option «А»).
+//
+// Membership and roles of a group live here, not on a PC: who is in it (owner / admin / pilot), the invitation code,
+// join requests, the group's cameras (a camera belongs to ONE account and is in at most ONE group) and its stations.
+// The group's network is still the owner's PC hub (WireGuard): that station follows this record and adds or takes off
+// the member stations (src/app/cloud_groups.py). The cloud is never needed in flight and never acts on a drone: a
+// station applies what changed here only on the ground (flight-safety rule of the plan).
+//
+// Every call: Authorization: Bearer <account id>.<session> (account.js). Answers are JSON; refusals {error}.
+// GET  /v1/group/mine                          → {groups: [{id, name, role}]}
+// POST /v1/group/create  {name, callsign}     → {id, code, version}
+// POST /v1/group/join    {code, callsign, station?: {node, wgKey, name}}
+//                                              → {id, name, state: "pending" | "member"} | 403 code | 409 full
+// GET  /v1/group/<id>?since=N                  → {version, group}  (group null: nothing newer than N)
+//                                                | 404 {state: "pending" | "declined" | "removed" | "none"} for non-members
+// POST /v1/group/<id>/<action>  body below     → {version} (and what the action gives)
+//   decide   {account, approve}        owner, admin: a join request
+//   remove   {account}                 owner: anyone but himself; admin: pilots only
+//   role     {account, role}           owner: admin | pilot
+//   owner    {account}                 owner: hands the group over, becomes an admin
+//   leave    {}                        anyone but the owner
+//   delete   {}                        owner
+//   code     {}                        owner, admin → {code}  (the old one stops working)
+//   me       {callsign}                any member
+//   station  {node, wgKey, name}       any member: this account's station (its WireGuard key)
+//   unstation {node}                   the station's member, owner, admin («Відключити станцію»)
+//   hub      {node, key, endpoints, addresses: {node: wgAddress}}   the hub's account (or the owner)
+//   camera   {camera, name}            any member: puts ITS OWN camera into the group
+//   uncamera {camera}                  the camera's owner, owner, admin
+//   service  {url}                     owner: the group's own service address (reserved for «свій сервер»; unused yet)
+// POST /v1/account/delete {authKey}            → {ok}  the account goes; its groups are handed over or deleted
+//
+// Removing a member or a station, or a member leaving: the group's camera password generation goes up
+// (passwordGen) and the station goes into «removed»; the hub station takes its peer off and the cameras get a new
+// password — both on the ground only.
+//
+// One Durable Object per group ("g:<id>"), per account ("a:<account id>": its groups), per camera ("c:<hash>": its
+// account and group) and per invitation code ("i:<sha256 of the code>").
+
+import { DurableObject } from "cloudflare:workers";
+import { limited, sessionEmail } from "./account.js";
+
+const ROLES = ["owner", "admin", "pilot"];
+const MAX = { members: 50, stations: 10, cameras: 100, requests: 20, groups: 20, removed: 50, log: 100 };
+const GROUP_ID = /^[0-9a-f]{32}$/;
+const ACCOUNT_ID = /^[0-9a-f]{32}$/;
+const CAMERA = /^[0-9a-f]{64}$/;
+const NODE = /^[0-9a-f]{10}$/;
+const WG_KEY = /^[A-Za-z0-9+/]{43}=$/;
+const ENDPOINT = /^[0-9A-Za-z.:[\]-]{3,80}$/;
+const WG_ADDRESS = /^10\.47\.0\.\d{1,3}$/;
+const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+const MAX_BODY = 16 * 1024;
+const WRITES_PER_HOUR = 600;
+
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+const answer = (body, status = 200) => ({ status, body });
+const fail = (error, status) => answer({ error }, status);
+const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+const now = () => Math.floor(Date.now() / 1000);
+
+async function sha256hex(text) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+}
+
+function clean(value, limit = 40) {
+  return String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, limit);
+}
+
+// «UH-XXXX-XXXX-XXXX»: 60 random bits; spaces, dashes and case do not matter.
+export function newCode() {
+  const signs = [...random(12)].map((b) => CODE_ALPHABET[b & 31]).join("");
+  return "UH-" + signs.slice(0, 4) + "-" + signs.slice(4, 8) + "-" + signs.slice(8);
+}
+
+export function normCode(code) {
+  const plain = String(code || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+  const body = plain.startsWith("UH") ? plain.slice(2) : plain;
+  return /^[2-9A-HJ-NP-Z]{12}$/.test(body) ? "UH-" + body.slice(0, 4) + "-" + body.slice(4, 8) + "-" + body.slice(8) : "";
+}
+
+function station(value) {
+  if (!value || typeof value !== "object") return null;
+  const node = String(value.node || "");
+  const wgKey = String(value.wgKey || "");
+  if (!NODE.test(node) || !WG_KEY.test(wgKey)) return null;
+  return { node, wgKey, name: clean(value.name) };
+}
+
+// What a member of the group sees of it (requests, the code and the log only the owner and admins).
+function view(group, me) {
+  const role = group.members[me]?.role || "";
+  const manager = role === "owner" || role === "admin";
+  return {
+    id: group.id,
+    name: group.name,
+    version: group.version,
+    role,
+    me,
+    members: Object.entries(group.members).map(([id, m]) => ({
+      id,
+      email: m.email,
+      callsign: m.callsign,
+      role: m.role,
+      since: m.since,
+      stations: Object.entries(m.stations || {}).map(([node, s]) => ({ node, ...s })),
+    })),
+    requests: manager
+      ? Object.entries(group.requests).map(([id, r]) => ({ id, email: r.email, callsign: r.callsign, station: r.station, at: r.at }))
+      : [],
+    code: manager ? group.code : "",
+    cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c })),
+    hub: group.hub,
+    service: group.service || "",
+    passwordGen: group.passwordGen,
+    removed: group.removed,
+    log: manager ? group.log : [],
+  };
+}
+
+// One object for each name: a group, an account's list of groups, a camera, an invitation code.
+export class Groups extends DurableObject {
+  // --- a group ("g:<id>") ---------------------------------------------------------------------------------
+  async group() {
+    return (await this.ctx.storage.get("g")) || null;
+  }
+
+  async save(group, who, what, whom = "") {
+    group.version += 1;
+    group.log = [...(group.log || []), { at: now(), who, what, whom }].slice(-MAX.log);
+    await this.ctx.storage.put("g", group);
+    return group.version;
+  }
+
+  async writeAllowed() {
+    const t = Date.now();
+    const recent = ((await this.ctx.storage.get("writes")) || []).filter((x) => t - x < 3600 * 1000);
+    if (recent.length >= WRITES_PER_HOUR) return false;
+    recent.push(t);
+    await this.ctx.storage.put("writes", recent);
+    return true;
+  }
+
+  async make(id, name, me, email, callsign, code) {
+    if (await this.group()) return fail("exists", 409);
+    const group = {
+      id,
+      name: clean(name) || "Моя група",
+      version: 0,
+      created: now(),
+      members: { [me]: { email, callsign: clean(callsign), role: "owner", since: now(), stations: {} } },
+      requests: {},
+      code,
+      cameras: {},
+      hub: null,
+      service: "",
+      passwordGen: 1,
+      removed: [],
+      log: [],
+    };
+    const version = await this.save(group, me, "create");
+    return answer({ id, code, version });
+  }
+
+  async read(me, since) {
+    const group = await this.group();
+    // Not a member: only where his own request stands (a waiting station asks this; strangers learn nothing).
+    if (!group || !group.members[me])
+      return answer({ error: "not found", state: group ? (group.requests[me] ? "pending" : (group.out || {})[me] || "none") : "none" }, 404);
+    return answer({ version: group.version, group: since === group.version ? null : view(group, me) });
+  }
+
+  async ask(me, email, callsign, st, code) {
+    const group = await this.group();
+    if (!group || group.code !== code) return fail("code", 403);
+    const member = group.members[me];
+    if (member) {
+      // A new PC of a member: no approval, the account is already in (spec stage 1, «Новий ПК того самого акаунта»).
+      if (st && !member.stations[st.node]) {
+        if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
+        member.stations[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: "", at: now() };
+        await this.save(group, me, "station", st.node);
+      }
+      return answer({ id: group.id, name: group.name, state: "member" });
+    }
+    if (!group.requests[me] && Object.keys(group.requests).length >= MAX.requests) return fail("full", 409);
+    if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
+    const before = group.requests[me];
+    if (group.out) delete group.out[me];
+    group.requests[me] = { email, callsign: clean(callsign) || (before ? before.callsign : ""), station: st || (before ? before.station : null), at: now() };
+    await this.save(group, me, "request");
+    return answer({ id: group.id, name: group.name, state: "pending" });
+  }
+
+  // What a former member or a declined station is told when it asks (at most 200 remembered).
+  mark(group, id, what) {
+    const out = { ...(group.out || {}) };
+    delete out[id];
+    out[id] = what;
+    group.out = Object.fromEntries(Object.entries(out).slice(-200));
+  }
+
+  // A member's stations and cameras leave with him: his stations into «removed», a new camera password.
+  dropMember(group, id, cameras) {
+    const member = group.members[id];
+    for (const node of Object.keys(member.stations || {}))
+      group.removed = [...group.removed, { node, account: id, at: now() }].slice(-MAX.removed);
+    for (const [cam, c] of Object.entries(group.cameras))
+      if (c.owner === id) {
+        cameras.push(cam);
+        delete group.cameras[cam];
+      }
+    delete group.members[id];
+    group.passwordGen += 1;
+  }
+
+  async act(me, action, body) {
+    const group = await this.group();
+    if (!group || !group.members[me]) return fail("not found", 404);
+    if (!(await this.writeAllowed())) return fail("too many", 429);
+    const role = group.members[me].role;
+    const manager = role === "owner" || role === "admin";
+    const target = String(body.account || "");
+    const other = group.members[target];
+    const freed = []; // cameras that left the group (their registry is updated by the caller)
+    const done = async (extra = {}) => answer({ version: await this.save(group, me, action, target), freed, ...extra });
+
+    switch (action) {
+      case "decide": {
+        if (!manager) return fail("role", 403);
+        const request = group.requests[target];
+        if (!request) return fail("unknown", 404);
+        delete group.requests[target];
+        if (body.approve === true) {
+          if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
+          const stations = {};
+          if (request.station)
+            stations[request.station.node] = { wgKey: request.station.wgKey, name: request.station.name, wgAddress: "", at: now() };
+          group.members[target] = { email: request.email, callsign: request.callsign, role: "pilot", since: now(), stations };
+          if (group.out) delete group.out[target];
+          return done({ joined: target });
+        }
+        this.mark(group, target, "declined");
+        return done();
+      }
+      case "remove": {
+        if (!other || target === me) return fail("unknown", 404);
+        if (other.role === "owner") return fail("role", 403);
+        if (!(role === "owner" || (role === "admin" && other.role === "pilot"))) return fail("role", 403);
+        this.dropMember(group, target, freed);
+        this.mark(group, target, "removed");
+        return done({ left: target });
+      }
+      case "role": {
+        if (role !== "owner") return fail("role", 403);
+        if (!other || other.role === "owner" || !["admin", "pilot"].includes(body.role)) return fail("bad request", 400);
+        other.role = body.role;
+        return done();
+      }
+      case "owner": {
+        if (role !== "owner") return fail("role", 403);
+        if (!other || target === me) return fail("unknown", 404);
+        other.role = "owner";
+        group.members[me].role = "admin";
+        return done();
+      }
+      case "leave": {
+        if (role === "owner") return fail("owner", 409); // hand the group over or delete it first
+        this.dropMember(group, me, freed);
+        return done({ left: me });
+      }
+      case "delete": {
+        if (role !== "owner") return fail("role", 403);
+        const members = Object.keys(group.members);
+        const cameras = Object.keys(group.cameras);
+        await this.ctx.storage.deleteAll();
+        return answer({ ok: true, members, freed: cameras, code: group.code });
+      }
+      case "code": {
+        if (!manager) return fail("role", 403);
+        const old = group.code;
+        group.code = newCode();
+        return done({ code: group.code, old });
+      }
+      case "me": {
+        group.members[me].callsign = clean(body.callsign) || group.members[me].callsign;
+        return done();
+      }
+      case "station": {
+        const st = station(body);
+        if (!st) return fail("bad request", 400);
+        const mine = group.members[me].stations;
+        if (!mine[st.node] && Object.keys(mine).length >= MAX.stations) return fail("full", 409);
+        // A key already used by another station of the group is refused: one key, one station.
+        for (const m of Object.values(group.members))
+          for (const [node, s] of Object.entries(m.stations || {}))
+            if (s.wgKey === st.wgKey && node !== st.node) return fail("taken", 409);
+        const old = mine[st.node];
+        if (old && old.wgKey === st.wgKey && old.name === st.name) return answer({ version: group.version, freed });
+        mine[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: old && old.wgKey === st.wgKey ? old.wgAddress : "", at: now() };
+        group.removed = group.removed.filter((r) => r.node !== st.node);
+        return done();
+      }
+      case "unstation": {
+        const node = String(body.node || "");
+        const owner = Object.entries(group.members).find(([, m]) => m.stations && m.stations[node]);
+        if (!owner) return fail("unknown", 404);
+        const [id, m] = owner;
+        if (id !== me && !(role === "owner" || (role === "admin" && m.role === "pilot"))) return fail("role", 403);
+        delete m.stations[node];
+        group.removed = [...group.removed, { node, account: id, at: now() }].slice(-MAX.removed);
+        group.passwordGen += 1;
+        return done();
+      }
+      case "hub": {
+        if (group.hub && group.hub.account !== me && role !== "owner") return fail("role", 403);
+        if (!group.hub && role !== "owner") return fail("role", 403);
+        const key = String(body.key || "");
+        const node = String(body.node || "");
+        if (!WG_KEY.test(key) || !NODE.test(node)) return fail("bad request", 400);
+        const endpoints = (Array.isArray(body.endpoints) ? body.endpoints : []).map(String).filter((e) => ENDPOINT.test(e)).slice(0, 8);
+        const addresses = body.addresses && typeof body.addresses === "object" ? body.addresses : {};
+        let changed = !group.hub || group.hub.key !== key || group.hub.node !== node || JSON.stringify(group.hub.endpoints) !== JSON.stringify(endpoints);
+        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints };
+        for (const m of Object.values(group.members))
+          for (const [n, s] of Object.entries(m.stations || {})) {
+            const address = String(addresses[n] ?? s.wgAddress);
+            const fine = address === "" || WG_ADDRESS.test(address);
+            if (fine && address !== s.wgAddress) {
+              s.wgAddress = address;
+              changed = true;
+            }
+          }
+        if (!changed) return answer({ version: group.version, freed });
+        return done();
+      }
+      case "camera": {
+        // The caller has already claimed the camera in its registry (cameraClaim): here it only joins the group.
+        const camera = String(body.camera || "");
+        if (!CAMERA.test(camera)) return fail("bad request", 400);
+        const there = group.cameras[camera];
+        if (there && there.owner !== me) return fail("owned", 409);
+        if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
+        const name = clean(body.name);
+        if (there && there.name === name) return answer({ version: group.version, freed });
+        group.cameras[camera] = { owner: me, name, at: now() };
+        return done();
+      }
+      case "uncamera": {
+        const camera = String(body.camera || "");
+        const there = group.cameras[camera];
+        if (!there) return fail("unknown", 404);
+        if (there.owner !== me && !manager) return fail("role", 403);
+        delete group.cameras[camera];
+        freed.push(camera);
+        return done();
+      }
+      case "service": {
+        if (role !== "owner") return fail("role", 403);
+        const url = String(body.url || "");
+        if (url && !/^https:\/\/[0-9A-Za-z.-]{3,253}(:\d{1,5})?\/?$/.test(url)) return fail("bad request", 400);
+        group.service = url.replace(/\/$/, "");
+        return done();
+      }
+      default:
+        return fail("not found", 404);
+    }
+  }
+
+  // The account is deleted: the group goes on without him (an admin, else the oldest member, becomes the owner), or
+  // is deleted when nobody else is in it. → {mine: his cameras, freed: the others' cameras now in no group, code}
+  async drop(me) {
+    const group = await this.group();
+    if (!group) return { mine: [], freed: [], code: "" };
+    delete group.requests[me];
+    if (!group.members[me]) {
+      await this.ctx.storage.put("g", group);
+      return { mine: [], freed: [], code: "" };
+    }
+    const mine = [];
+    const wasOwner = group.members[me].role === "owner";
+    this.dropMember(group, me, mine);
+    const rest = Object.entries(group.members).sort((a, b) => a[1].since - b[1].since);
+    if (rest.length === 0) {
+      const code = group.code;
+      const freed = Object.keys(group.cameras);
+      await this.ctx.storage.deleteAll();
+      return { mine, freed, code };
+    }
+    if (wasOwner) (rest.find(([, m]) => m.role === "admin") || rest[0])[1].role = "owner";
+    await this.save(group, me, "account-deleted", me);
+    return { mine, freed: [], code: "" };
+  }
+
+  // --- an account's groups ("a:<account id>") ------------------------------------------------------------
+  async list() {
+    return (await this.ctx.storage.get("groups")) || [];
+  }
+
+  async add(id) {
+    const groups = await this.list();
+    if (groups.includes(id)) return true;
+    if (groups.length >= MAX.groups) return false;
+    await this.ctx.storage.put("groups", [...groups, id]);
+    return true;
+  }
+
+  async take(id) {
+    await this.ctx.storage.put("groups", (await this.list()).filter((g) => g !== id));
+  }
+
+  // The cameras this account owns (so its deletion frees them all, also those in no group now).
+  async owned() {
+    return (await this.ctx.storage.get("cameras")) || [];
+  }
+
+  async own(camera) {
+    const cameras = await this.owned();
+    if (!cameras.includes(camera)) await this.ctx.storage.put("cameras", [...cameras, camera].slice(-1000));
+  }
+
+  // --- a camera ("c:<hash>"): {account, group} --------------------------------------------------------------
+  async camera() {
+    return (await this.ctx.storage.get("c")) || null;
+  }
+
+  // The camera is this account's (the first account to put it into a group owns it) and goes into `group`.
+  async claim(account, group) {
+    const c = await this.camera();
+    if (c && c.account !== account) return "owned";
+    if (c && c.group && c.group !== group) return "in group";
+    await this.ctx.storage.put("c", { account, group });
+    return "";
+  }
+
+  async unclaim(group) {
+    const c = await this.camera();
+    if (c && (!group || c.group === group)) await this.ctx.storage.put("c", { account: c.account, group: "" });
+  }
+
+  async forget() {
+    await this.ctx.storage.deleteAll();
+  }
+
+  // --- an invitation code ("i:<hash>") ------------------------------------------------------------------------
+  async target() {
+    return (await this.ctx.storage.get("i")) || "";
+  }
+
+  async point(id) {
+    await this.ctx.storage.put("i", id);
+  }
+}
+
+const object = (env, name) => env.GROUPS.get(env.GROUPS.idFromName(name));
+const codeObject = async (env, code) => object(env, "i:" + (await sha256hex(code)));
+
+async function readBody(request) {
+  if (request.method !== "POST") return {};
+  const text = await request.text();
+  if (text.length > MAX_BODY) return null;
+  if (!text) return {};
+  try {
+    const body = JSON.parse(text);
+    return body && typeof body === "object" && !Array.isArray(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+// The signed-in caller: {account, email} or null.
+async function caller(request, env) {
+  const match = (request.headers.get("authorization") || "").match(/^Bearer ([0-9a-f]{32})\.[0-9a-f]{64}$/);
+  if (!match) return null;
+  const email = await sessionEmail(request, env);
+  return email ? { account: match[1], email } : null;
+}
+
+// After a change: the accounts' lists and the cameras' registry follow the group.
+async function follow(env, id, result) {
+  for (const camera of result.freed || []) await object(env, "c:" + camera).unclaim(id);
+  if (result.joined) await object(env, "a:" + result.joined).add(id);
+  if (result.left) await object(env, "a:" + result.left).take(id);
+}
+
+const out = (result) => {
+  const { freed, joined, left, old, members, ...body } = result.body;
+  return json(body, result.status);
+};
+
+export async function groupRequest(request, env, url, ip) {
+  const who = await caller(request, env);
+  if (!who) return json({ error: "session" }, 401);
+  const body = await readBody(request);
+  if (body === null) return json({ error: "bad request" }, 400);
+  const me = who.account;
+  const path = url.pathname.slice("/v1/group/".length);
+
+  if (path === "mine" && request.method === "GET") {
+    const groups = [];
+    for (const id of await object(env, "a:" + me).list()) {
+      const read = await object(env, "g:" + id).read(me, -1);
+      if (read.status === 200) groups.push({ id, name: read.body.group.name, role: read.body.group.role });
+      else await object(env, "a:" + me).take(id); // left or deleted meanwhile
+    }
+    return json({ groups });
+  }
+
+  if (path === "create" && request.method === "POST") {
+    if (await limited(env, ip, "group-create", 20)) return json({ error: "too many" }, 429);
+    const id = hex(random(16));
+    if (!(await object(env, "a:" + me).add(id))) return json({ error: "full" }, 409);
+    const code = newCode();
+    await (await codeObject(env, code)).point(id);
+    const made = await object(env, "g:" + id).make(id, body.name, me, who.email, body.callsign, code);
+    return json(made.body, made.status);
+  }
+
+  if (path === "join" && request.method === "POST") {
+    // An invitation code is 60 random bits; tries are counted per caller address too.
+    if (await limited(env, ip, "group-join", 30)) return json({ error: "too many" }, 429);
+    const code = normCode(body.code);
+    if (!code) return json({ error: "code" }, 403);
+    const id = await (await codeObject(env, code)).target();
+    if (!GROUP_ID.test(id)) return json({ error: "code" }, 403);
+    const st = body.station === undefined ? null : station(body.station);
+    if (body.station !== undefined && !st) return json({ error: "bad request" }, 400);
+    const asked = await object(env, "g:" + id).ask(me, who.email, body.callsign, st, code);
+    if (asked.status === 200 && asked.body.state === "member") await object(env, "a:" + me).add(id);
+    return json(asked.body, asked.status);
+  }
+
+  const match = path.match(/^([0-9a-f]{32})(?:\/([a-z]+))?$/);
+  if (!match) return json({ error: "not found" }, 404);
+  const [, id, action] = match;
+  const group = object(env, "g:" + id);
+  if (!action) {
+    if (request.method !== "GET") return json({ error: "method" }, 405);
+    const since = Number(url.searchParams.get("since") ?? -1);
+    const read = await group.read(me, Number.isInteger(since) ? since : -1);
+    return json(read.body, read.status);
+  }
+  if (request.method !== "POST") return json({ error: "method" }, 405);
+
+  if (action === "camera") {
+    const camera = String(body.camera || "");
+    if (!CAMERA.test(camera)) return json({ error: "bad request" }, 400);
+    const read = await group.read(me, -1);
+    if (read.status !== 200) return json(read.body, read.status);
+    const refused = await object(env, "c:" + camera).claim(me, id);
+    if (refused) return json({ error: refused }, 409);
+    await object(env, "a:" + me).own(camera);
+  }
+  if (action === "uncamera") {
+    const camera = String(body.camera || "");
+    if (!CAMERA.test(camera)) return json({ error: "bad request" }, 400);
+  }
+  if (action === "decide" || action === "remove" || action === "role" || action === "owner") {
+    if (!ACCOUNT_ID.test(String(body.account || ""))) return json({ error: "bad request" }, 400);
+  }
+  if (action === "role" && !ROLES.includes(body.role)) return json({ error: "bad request" }, 400);
+
+  const result = await group.act(me, action, body);
+  if (result.status !== 200) return out(result);
+  await follow(env, id, result.body);
+  if (action === "code") {
+    await (await codeObject(env, result.body.code)).point(id);
+    await (await codeObject(env, result.body.old)).point("");
+  }
+  if (action === "delete") {
+    await (await codeObject(env, result.body.code)).point("");
+    for (const member of result.body.members) await object(env, "a:" + member).take(id);
+    for (const camera of result.body.freed) await object(env, "c:" + camera).unclaim(id);
+    return json({ ok: true });
+  }
+  return out(result);
+}
+
+// POST /v1/account/delete {authKey}: the password once more, then the account leaves every group (an owner's group
+// goes to an admin, else to its oldest member, or is deleted with nobody left), its cameras are free again and the
+// account with its data is gone.
+export async function deleteAccount(request, env) {
+  if (request.method !== "POST") return json({ error: "method" }, 405);
+  const match = (request.headers.get("authorization") || "").match(/^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/);
+  if (!match) return json({ error: "session" }, 401);
+  const body = await readBody(request);
+  if (!body) return json({ error: "bad request" }, 400);
+  const account = env.ACCOUNT.get(env.ACCOUNT.idFromName(match[1]));
+  const checked = await account.confirm(match[2], String(body.authKey || ""));
+  if (checked.status !== 200) return json(checked.body, checked.status);
+  const me = match[1];
+  for (const id of await object(env, "a:" + me).list()) {
+    const result = await object(env, "g:" + id).drop(me);
+    for (const camera of result.mine) await object(env, "c:" + camera).forget();
+    for (const camera of result.freed) await object(env, "c:" + camera).unclaim(id);
+    if (result.code) await (await codeObject(env, result.code)).point("");
+  }
+  for (const camera of await object(env, "a:" + me).owned()) {
+    const c = await object(env, "c:" + camera).camera();
+    if (c && c.account === me) await object(env, "c:" + camera).forget();
+  }
+  await object(env, "a:" + me).forget();
+  await account.erase();
+  return json({ ok: true });
+}
