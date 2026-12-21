@@ -145,22 +145,15 @@ def build(rt):
         lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
         fallback=station_logins,
         on_change=password_changed,
-        # In a group: the group's one password, from the group server (owner, 2026-12-06: «Б»).
+        # In a group: the group cameras' passwords, from the group server (one per camera, 2026-12-21).
         group_network=lambda: group._main_network() or '',
     )
     group.camera_passwords = camera_passwords
     # Each saved camera's SSH key, whatever address it is found at (audit 2026-12-15, B2).
     camera_setup.HOST_PINS = camera_setup.HostPins(ACCOUNT_DATA / 'camera_host_pins.json', camera_passwords.device_for)
 
-    def own_camera_password(password):
-        # The owner's own camera password becomes the group's too when this station runs the group's server.
-        import threading
-
-        threading.Thread(target=group.set_camera_password, args=(password,), daemon=True).start()
-
-    camera_passwords.on_own = own_camera_password
-    # A member of a group cannot set it: the group's server keeps the group's one password.
-    camera_passwords.may_set_own = lambda: not (group._main_network() and group._account.mode == 'member')
+    # In a group the group's server makes the group cameras' new passwords («Втрачено», «Вийти на всіх інших ПК»).
+    camera_passwords.group_rotate = group.rotate_camera_password
     station_ssh = rt.station_ssh  # Uhiles takes the station's key only (made before the adapter flashing)
     camera_passwords.ssh_key = station_ssh
     import route_discovery as _rd
@@ -206,6 +199,8 @@ def build(rt):
         armed=armed_or_unknown_in_flight,
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
+        # «Повернути стандартну прошивку»: never while someone in the group flies this camera.
+        flying=lambda device_id: bool((getattr(group, '_flights', None) or {}).get(device_id)),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)

@@ -22,6 +22,10 @@ Popup {
  property bool confirmReboot: false
  property bool confirmDelete: false
  property bool confirmArchive: false
+ property bool confirmStock: false
+ readonly property bool reflashKnown: typeof cameraReflash !== "undefined" && cameraReflash !== null
+ // «Повернути стандартну прошивку» (owner 2026-12-21): what the network flash says for this camera.
+ readonly property var stockState: reflashKnown && deviceId !== "" ? (cameraReflash.states, cameraReflash.stateFor(deviceId)) : ({})
  // Online = the home screen's rule: it answers, or the station has only just started and not heard it yet.
  readonly property bool online: ((connectionsRuntime.presence || {})[deviceId] || "offline") !== "offline"
  readonly property string seenText: !online && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
@@ -675,9 +679,45 @@ Popup {
    }
    Item { Layout.fillWidth: true }
   }
+  // Back to the official OpenIPC firmware (owner 2026-12-21): Uhiles's protection goes, the licence stays.
+  RowLayout {
+   visible: root.online && root.reflashKnown && !root.confirmStock && !root.confirmArchive && !root.confirmReboot && root.stockState.state !== "working"
+   Layout.fillWidth: true
+   spacing: 6
+   WindowButton {
+    objectName: "cameraRestoreStock"
+    enabled: root.flyingBy === ""
+    text: "Повернути стандартну прошивку"
+    hint: "Камера отримає звичайну прошивку OpenIPC замість Uhiles. Лише на землі, без пропелерів."
+    onClicked: root.confirmStock = true
+   }
+   Item { Layout.fillWidth: true }
+  }
+  VerdictCard {
+   objectName: "cameraRestoreStockAsk"
+   visible: root.confirmStock
+   level: "warn"
+   title: "Повернути стандартну прошивку OpenIPC?"
+   textName: "cameraRestoreStockWhat"
+   text: "Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraRestoreStockYes"; text: "Так, повернути"; danger: true; enabled: root.flyingBy === ""; onClicked: { root.confirmStock = false; cameraReflash.restoreStock(root.deviceId) } }
+    WindowButton { objectName: "cameraRestoreStockNo"; text: "Скасувати"; primary: true; onClicked: root.confirmStock = false }
+    Item { Layout.fillWidth: true }
+   }
+  }
+  Text {
+   objectName: "cameraRestoreStockState"
+   visible: text !== ""
+   text: root.stockState.stock || (root.stockState.state === "failed" && root.stockState.text) ? (root.stockState.text || "") : ""
+   color: root.stockState.state === "failed" ? root.red : root.sub
+   font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+   Layout.fillWidth: true
+  }
   // Apart from the restart and red: a different, rarer act (owner 2026-12-20).
   RowLayout {
-   visible: root.online && !root.confirmArchive && !root.confirmReboot
+   visible: root.online && !root.confirmArchive && !root.confirmReboot && !root.confirmStock
    Layout.fillWidth: true
    Layout.topMargin: 6
    spacing: 6

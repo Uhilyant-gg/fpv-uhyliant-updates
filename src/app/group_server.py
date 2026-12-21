@@ -594,6 +594,8 @@ class GroupServerState:
             if hub is not None:
                 hub.remove_station(node)
             del self.data['members'][node]
+            # It knew every group camera's password: each gets a new one, put on it on the ground (camera_prepare).
+            self._rotate_cameras()
             self.save()
             return True
 
@@ -636,29 +638,55 @@ class GroupServerState:
                 self.save()
         return 200, self.flash_trust()
 
-    # --- the group's one camera password (owner, 2026-12-06: option «Б») ------------------
-    def camera_password(self, node, rotate=False, password=''):
-        """The group's camera passwords (newest last) for a station of the group; sealed with the other secrets,
-        made on first use. rotate: «Втрачено» on any station of the group — a new one at once."""
+    # --- the group cameras' hidden passwords (owner, 2026-12-21: one per camera; was one for all) ------------
+    def camera_password(self, node, rotate=False, camera='', propose=None):
+        """The group cameras' passwords for a station of the group: {gens: the old shared ones (logins only),
+        cameras: {id: gens, newest last}}; sealed with the other secrets. propose: {id: gens} of a station's cameras
+        the server has none for yet (the first one heard is kept). rotate: «Втрачено» of `camera` on any station of
+        the group (a new one for that camera), or «Вийти на всіх інших ПК» of the owner (camera '': every camera)."""
         import camera_passwords as cp
 
         with self.lock:
-            if self.member(node) is None:
+            member = self.member(node)
+            if member is None:
                 return 403, {'error': 'member'}
-            gens = cp.clean_gens((self.keys.get('cameraPassword') or {}).get('gens'))
-            if password and cp.valid(password) and (not gens or gens[-1]['p'] != password):
-                # The owner's own password (camera_passwords, set on the server's own station only).
-                gens = [g for g in gens if g['p'] != password] + [{'p': password, 'at': int(self.clock())}]
-                gens = gens[-cp.KEEP :]
-                self.keys['cameraPassword'] = {'gens': gens}
-                if not self.sealed.save(self.keys) and self.sealed.persistent:
-                    return 503, {'error': 'vault'}
-            elif rotate or not gens:
-                gens = (gens + [{'p': cp.new_password(), 'at': int(self.clock())}])[-cp.KEEP :]
-                self.keys['cameraPassword'] = {'gens': gens}
+            record = self.keys.get('cameraPassword') or {}
+            gens = cp.clean_gens(record.get('gens'))
+            cams = cp.clean_cameras(record.get('cams'))
+            changed = False
+            for device_id, offered in cp.clean_cameras(propose).items():
+                if device_id not in cams and len(cams) < cp.MAX_CAMERAS:
+                    cams[device_id] = offered[-1:]
+                    changed = True
+            if rotate and camera:
+                if not cp.valid_id(camera):
+                    return 400, {'error': 'camera'}
+                cams[camera] = (cams.get(camera, []) + [cp.new_gen(self.clock, cams.get(camera, []))])[-cp.KEEP :]
+                changed = True
+            elif rotate:
+                if member.get('role') != 'owner':
+                    return 403, {'error': 'owner'}
+                changed = self._rotate_cameras(cams) or changed
+            if changed:
+                self.keys['cameraPassword'] = {'gens': gens, 'cams': cams}
                 if not self.sealed.save(self.keys) and self.sealed.persistent:
                     return 503, {'error': 'vault'}  # never a password that is lost at the next start
-            return 200, {'gens': gens}
+            return 200, {'gens': gens, 'cameras': cams}
+
+    def _rotate_cameras(self, cams=None):
+        """Every group camera a new password (a station that knew them left the group). Under the lock; True when any
+        changed. cams: the dict to change (else the stored one, saved by the caller)."""
+        import camera_passwords as cp
+
+        own = cams is None
+        if own:
+            record = self.keys.get('cameraPassword') or {}
+            cams = cp.clean_cameras(record.get('cams'))
+        for device_id in list(cams):
+            cams[device_id] = (cams[device_id] + [cp.new_gen(self.clock, cams[device_id])])[-cp.KEEP :]
+        if own and cams:
+            self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
+        return bool(cams)
 
     # --- the group's cameras and who flies them ----------------------------------------
     def member(self, node):
@@ -987,7 +1015,9 @@ def make_handler(state, node_of, member_of=None):
             if self.path == '/v1/ssh-keys':
                 return self._answer(*state.ssh_keys(member, body.get('key')))
             if self.path == '/v1/camera-password/rotate':
-                return self._answer(*state.camera_password(member, rotate=True))
+                return self._answer(*state.camera_password(member, rotate=True, camera=str(body.get('camera') or '')))
+            if self.path == '/v1/camera-password':
+                return self._answer(*state.camera_password(member, propose=body.get('propose')))
             self._answer(404, {'error': 'path'})
 
         def do_GET(self):

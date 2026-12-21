@@ -662,8 +662,9 @@ class GroupRuntime(QObject):
             try:
                 flash_out, outgoing = self._gather_outgoing()
                 own_key = self._own_ssh_key()
+                proposals = self._camera_proposals()
             except (OSError, ValueError, KeyError):
-                flash_out, outgoing, own_key = None, [], ''
+                flash_out, outgoing, own_key, proposals = None, [], '', {}
             result = {
                 'sent': [],
                 'cameras': None,
@@ -695,10 +696,11 @@ class GroupRuntime(QObject):
                     code, body = http_json('GET', self._server_url(f'/v1/{scope}/settings'))
                     if code == 200:
                         result['settings'][scope] = body
-                # The group's one camera password (owner, 2026-12-06: «Б»): every station logs into every camera.
-                code, body = http_json('GET', self._server_url('/v1/camera-password'))
+                # The group cameras' hidden passwords (one per camera, 2026-12-21): every station logs into every
+                # camera; this station's cameras the server has none for yet are proposed.
+                code, body = http_json('POST', self._server_url('/v1/camera-password'), {'propose': proposals})
                 if code == 200 and isinstance(body, dict):
-                    result['cameraPassword'] = body.get('gens')
+                    result['cameraPassword'] = body
                 # Who may log in to the group's cameras (audit №5): this station's key in, the members' keys back.
                 code, body = http_json('POST', self._server_url('/v1/ssh-keys'), {'key': own_key or ''})
                 if code == 200 and isinstance(body, dict):
@@ -782,9 +784,9 @@ class GroupRuntime(QObject):
                 result['settingsSent'].append((scope, blob))
         for scope, _ in self._files:
             result['settings'][scope] = self._state.settings(node, scope)[1]
-        code, body = self._state.camera_password(node)
+        code, body = self._state.camera_password(node, propose=self._camera_proposals())
         if code == 200:
-            result['cameraPassword'] = body.get('gens')
+            result['cameraPassword'] = body
         code, body = self._state.ssh_keys(node, self._own_ssh_key())
         if code == 200:
             result['sshKeys'] = body.get('keys')
@@ -861,39 +863,34 @@ class GroupRuntime(QObject):
             return None
         return list(known[1])
 
-    def rotate_camera_password(self):
-        """«Втрачено» in a group: a new group password at once (the lost camera knows the old one); the other stations
-        get it at their next sync. Blocking: call it in a thread. True when the new one is here."""
+    def _camera_proposals(self):
+        passwords = getattr(self, 'camera_passwords', None)
+        proposals = getattr(passwords, 'group_proposals', None)
+        return proposals() if callable(proposals) else {}
+
+    def rotate_camera_password(self, device_id=''):
+        """A new password for this group camera («Втрачено»: only the lost camera knew its own) or, from the group's
+        owner, for every group camera (device_id ''; «Вийти на всіх інших ПК»); the other stations get it at their
+        next sync. Blocking: call it in a thread. True when the new one is here."""
         main = self._main_network()
         passwords = getattr(self, 'camera_passwords', None)
         if not main or passwords is None:
             return False
+        device_id = str(device_id or '')
+        if not device_id and self._account.mode != 'owner':
+            return True  # every group camera's password is the group owner's to change
         try:
             if self._account.mode == 'owner':
-                code, body = self._state.camera_password(self._state.node_id, rotate=True)
+                code, body = self._state.camera_password(self._state.node_id, rotate=True, camera=device_id)
             else:
-                code, body = http_json('POST', self._server_url('/v1/camera-password/rotate'), {'rotate': True})
+                code, body = http_json(
+                    'POST', self._server_url('/v1/camera-password/rotate'), {'rotate': True, 'camera': device_id}
+                )
         except (OSError, ValueError, KeyError):
             return False
         if code != 200 or not isinstance(body, dict):
             return False
-        passwords.set_group(main, body.get('gens'))
-        return True
-
-    def set_camera_password(self, password):
-        """The owner's own camera password (camera_passwords.setOwnPassword) becomes the group's when this station
-        runs the group's server; the other stations get it at their next sync. True when it is the group's now."""
-        main = self._main_network()
-        passwords = getattr(self, 'camera_passwords', None)
-        if not main or passwords is None or self._account.mode != 'owner':
-            return False
-        try:
-            code, body = self._state.camera_password(self._state.node_id, password=password)
-        except (OSError, ValueError, KeyError):
-            return False
-        if code != 200 or not isinstance(body, dict):
-            return False
-        passwords.set_group(main, body.get('gens'))
+        passwords.set_group(main, body)
         return True
 
     def remove_camera_wireguard(self, device_id):

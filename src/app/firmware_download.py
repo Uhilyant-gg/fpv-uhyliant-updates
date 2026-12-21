@@ -25,14 +25,16 @@ def _sha(value) -> str:
     return value if len(value) == 64 and all(c in "0123456789abcdef" for c in value) else ""
 
 
-def allowed_url(value, final=False) -> bool:
-    """Our firmware repository's release on GitHub; final: where a download ended after redirects (GitHub's release
-    storage is allowed there, the file's SHA-256 is checked anyway)."""
+def allowed_url(value, final=False, stock=False) -> bool:
+    """Our firmware repository's release on GitHub (stock: OpenIPC's own release, for «Повернути стандартну
+    прошивку»); final: where a download ended after redirects (GitHub's release storage is allowed there, the file's
+    SHA-256 is checked anyway)."""
     try:
         p = urlparse(str(value or "").strip())
         if p.scheme != "https" or p.username or p.password or not p.path:
             return False
-        if p.hostname == "github.com" and p.path.startswith(firmware_pin.OWN_RELEASES):
+        releases = firmware_pin.STOCK_RELEASES if stock else firmware_pin.OWN_RELEASES
+        if p.hostname == "github.com" and p.path.startswith(releases):
             return True
         return final and p.hostname in GITHUB_ASSET_HOSTS
     except ValueError:
@@ -77,9 +79,9 @@ def verify_download(path, artifact) -> bool:
     return size == expected_size and h.hexdigest() == expected
 
 
-def _read_response(response, limit: int) -> bytes:
-    if not allowed_url(response.geturl(), final=True):
-        raise ValueError("Посилання на прошивку веде не на сервер прошивки Uhiles: завантаження зупинено")
+def _read_response(response, limit: int, stock=False) -> bytes:
+    if not allowed_url(response.geturl(), final=True, stock=stock):
+        raise ValueError("Посилання на прошивку веде не на сервер прошивки: завантаження зупинено")
     declared = response.headers.get("Content-Length")
     if declared:
         try:
@@ -111,6 +113,19 @@ class FirmwareDownload:
         self.cache = Path(cache_dir)
         self.opener = opener or urllib.request.urlopen
 
+    def fetch_stock_bytes(self, platform) -> bytes:
+        """The official OpenIPC build of this chip («Повернути стандартну прошивку»), verified in memory."""
+        pin = firmware_pin.stock(platform)
+        if pin is None:
+            raise ValueError(f"Стандартної прошивки для {platform} у станції немає: лише через адаптер")
+        path = self._fetch(pin, "openipc-", stock=True)
+        try:
+            return verified_bytes(path, pin)
+        except ValueError as error:
+            raise ValueError(
+                "Файл стандартної прошивки не збігається з перевіреним (SHA-256): нічого не записано"
+            ) from error
+
     def fetch_own_bytes(self, platform) -> bytes:
         """The pinned image itself, verified in memory (flash from these bytes, never re-read the file)."""
         path = self.fetch_own(platform)
@@ -122,15 +137,18 @@ class FirmwareDownload:
         pin = firmware_pin.own(platform)
         if pin is None:
             raise ValueError(f"Прошивки Uhiles для {platform} ще немає")
+        return self._fetch(pin, "uhiles-")
+
+    def _fetch(self, pin, prefix, stock=False) -> str:
         expected = _sha(pin.get("sha256"))
         try:
             size = int(pin.get("size"))
         except (TypeError, ValueError):
             size = 0
-        if not allowed_url(pin.get("url")) or not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
+        if not allowed_url(pin.get("url"), stock=stock) or not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
             raise ValueError("Невалідні дані прошивки")
         self.cache.mkdir(parents=True, exist_ok=True)
-        target = self.cache / ("uhiles-" + expected[:16] + ".tgz")
+        target = self.cache / (prefix + expected[:16] + ".tgz")
         if target.is_file() and verify_download(target, pin):
             return str(target)
         request = urllib.request.Request(
@@ -138,18 +156,18 @@ class FirmwareDownload:
         )
         try:
             with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
-                data = _read_response(response, size)
+                data = _read_response(response, size, stock)
         except (
             OSError
         ) as error:  # no internet and no file in the cache: said plainly, never a dead end (owner 2026-12-15)
             raise ValueError(f"Немає файлу прошивки {pin['version']} — підключіться до інтернету") from error
-        fd, tmp = tempfile.mkstemp(prefix="uhiles-", suffix=".part", dir=self.cache)
+        fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=self.cache)
         os.close(fd)
         try:
             Path(tmp).write_bytes(data)
             if not verify_download(tmp, pin):
                 raise ValueError(
-                    f"Файл прошивки не збігається з перевіреною версією Uhiles {pin['version']} (SHA-256): "
+                    f"Файл прошивки не збігається з перевіреною версією {pin['version']} (SHA-256): "
                     "прошивку не встановлено"
                 )
             os.replace(tmp, target)

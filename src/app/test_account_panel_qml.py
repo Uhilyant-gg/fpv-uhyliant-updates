@@ -35,14 +35,13 @@ Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'h
                           self.set(callsign=c.strip(), email=e.strip().lower()), self._v.get('ok', True))[-1]),
                 'setPassword': ((str, str), str, lambda self, a, b: ''),
                 'removePerson': ((str, str), str, lambda self, i, p: calls.append('remove') or '')})
-Passwords = make('Passwords', {'ownPassword': bool, 'coverage': 'QVariantMap'},
-                 {'setOwnPassword': ((str,), str, lambda self, p: '')})
+Passwords = make('Passwords', {'coverage': 'QVariantMap'}, {})
 Transfer = make('Transfer', {'lockedCopy': 'QVariantMap'},
                 {'saveLockedCopy': ((), str, lambda self: (calls.append('copy'),
                   self.set(lockedCopy={'at': 1, 'when': 'сьогодні 14:05', 'needed': False}), '')[-1])})
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pasha@example.com', hasPassword=True,
                   inFlight=False, personId='p1')
-passwords = Passwords(ownPassword=False, coverage={'on': 1, 'total': 3, 'keyOnly': 1})
+passwords = Passwords(coverage={'on': 1, 'total': 3, 'keyOnly': 1})
 transfer = Transfer(lockedCopy={'at': 0, 'when': '', 'needed': True})
 engine = QQmlEngine()
 ctx = engine.rootContext()
@@ -81,10 +80,11 @@ email.setProperty('text', account.property('email'))
 QMetaObject.invokeMethod(panel, 'saveProfile')
 # 3: the cameras' password: on how many of them it is.
 state = text('accountCameraPasswordState')
-assert 'Стоїть на 1 з 3 камер' in state and 'отримає його сама' in state and 'Uhiles (1)' in state, state
+assert state.startswith('Паролі камер — окремі для кожної камери, керує станція.') and 'Ще не отримали свій: 2' in state, state
+assert find('accountCameraPasswordField') is None, 'nobody types a camera password (owner 2026-12-21)'
 passwords.set(coverage={'on': 3, 'total': 3, 'keyOnly': 0})
 app.processEvents()
-assert 'Стоїть на 3 з 3 камер ✓' in text('accountCameraPasswordState')
+assert text('accountCameraPasswordState') == 'Паролі камер — окремі для кожної камери, керує станція.'
 # 4: the copy: «немає» + a reminder + a button that makes it.
 assert text('accountCopyState') == 'Копія даних: немає'
 assert find('accountCopyHint').property('visible') and 'новий ПК не зможе зайти на камери' in text('accountCopyHint')

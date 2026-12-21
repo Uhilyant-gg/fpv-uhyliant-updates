@@ -438,3 +438,60 @@ def test_a_camera_already_on_the_pinned_image_is_not_flashed_again(tmp_path, mon
     assert state["state"] == "failed" and state["text"] == TEXT["same"].format(version="0.1.0-x")
     assert not camera.files and not any("sysupgrade" in c or "fw_setenv" in c for c in camera.ran)
     assert not marks.pending_for("c1", [tfm.MAC])
+
+
+def test_back_to_the_stock_firmware_wipes_uhiles_and_says_the_login(tmp_path, monkeypatch):
+    """Owner, 2026-12-21: «Повернути стандартну прошивку» — the official OpenIPC build of the chip, the camera wiped
+    (no station key, no id, no flash mark noted), its passwords stay logins only, the licence stays with the camera."""
+    import test_flash_mark as tfm
+    from camera_reflash import UPGRADE, CameraReflash
+
+    monkeypatch.setattr(own_firmware.firmware_pin, "OWN", {"ssc30kq": {"version": "0.2.1-x"}})
+    marks = tfm.registry(tmp_path)
+    camera = tfm.Camera(mark=marks.make([tfm.MAC]), camera_id="c1", release=OURS_RELEASE.replace("0.1.0-x", "0.2.1-x"))
+    devices = tfm.Devices([{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {}}])
+    fetched, wiped = [], []
+
+    class Passwords(tfm.Passwords):
+        def flashed_stock(self, device_id):
+            wiped.append(device_id)
+
+    state = {"armed": True, "flying": False}
+    reflash = CameraReflash(
+        devices,
+        Passwords(),
+        camera.shell,
+        tfm.Acquisition(tfm.package(tmp_path)),
+        marks,
+        armed=lambda: state["armed"],
+        flying=lambda device_id: state["flying"],
+        ssh_key=station_ssh_key.StationSshKey(Vault()),
+        run_async=False,
+        sleep=lambda s: None,
+    )
+    reflash._acq.fetch_own_bytes = lambda platform: pytest.fail("Uhiles must not be fetched")
+    reflash._acq.fetch_stock_bytes = lambda platform: fetched.append(platform) or Path(reflash._acq.path).read_bytes()
+    reflash.restoreStock("c1")
+    assert reflash.stateFor("c1")["text"].startswith("Дрон може бути в польоті") and not camera.ran
+    state.update(armed=False, flying=True)
+    reflash.restoreStock("c1")
+    assert "летять" in reflash.stateFor("c1")["text"] and not camera.ran
+    state["flying"] = False
+    reflash.restoreStock("c1")
+    done = reflash.stateFor("c1")
+    assert done["state"] == "done" and done["stock"] and fetched == ["ssc30kq"], done
+    assert "root" in done["text"] and "Ліцензія лишається" in done["text"] and "безкоштовно" in done["text"]
+    assert any(UPGRADE in c for c in camera.ran), "wiped (-n): Uhiles's keys and settings go"
+    assert not any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "no station key for the official firmware"
+    assert not marks.pending_for("c1", [tfm.MAC]), "never prepared: it waits in «Пристрої» for «Додати»"
+    assert wiped == ["c1"]
+
+
+def test_the_stock_pin_is_openipc_s_own_release_only():
+    import firmware_download
+
+    pin = own_firmware.firmware_pin.stock("SSC30KQ")
+    assert pin and len(pin["sha256"]) == 64 and pin["size"] > 0
+    assert firmware_download.allowed_url(pin["url"], stock=True)
+    assert not firmware_download.allowed_url(pin["url"]), "the Uhiles download never takes OpenIPC's file"
+    assert own_firmware.firmware_pin.stock("hi3516ev300") is None, "another chip: only by wire"

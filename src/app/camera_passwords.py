@@ -1,31 +1,32 @@
-"""ONE strong password for all of the owner's cameras (owner, 2026-12-06: option «Б»; was one per camera).
+"""A hidden password of its own for every camera (owner, 2026-12-21; was one for all, «Б» 2026-12-06).
 
-The station keeps one random password and puts it on every camera it prepares, on the ground. In a group it is the
-group's password: the group server station keeps it (sealed, group_server) and gives it to the group's stations, so
-every station of the group logs into every camera of the group.
+Every camera gets its own random password, made by the station and never shown, typed or copied by anyone: not in
+the windows, the logs, the reports or a copy in clear. Cameras with Uhiles, our firmware, take the station's SSH key
+only (station_ssh_key): no password is ever tried there. The password is for a camera on another firmware (before
+the station flashes Uhiles onto it, or after «Повернути стандартну прошивку»).
 
-Where it lives: Windows Credential Manager on this PC only (``camera/station``: the station's passwords, newest last;
-``camera/group``: the group's, with its network) and the 🔒 part of «Перенесення даних»; never a plain file or a log.
-Per camera ``camera/<device id>`` notes which password is on that camera now (``on``): a camera that missed a
-change is known and changed when it next answers.
+Where it lives: Windows Credential Manager on this PC (``camera/<device id>``: ``gens`` = the camera's passwords,
+newest last, ``on`` = which one the camera has now, ``login`` = one a person typed in «Додавання камери»), the 🔒 part
+of «Перенесення даних» and the owner's cloud account as a service secret (``secret:camera-on:<id>``), so another PC of
+the same account opens every camera with no question. In a group the group's server station keeps the group's
+cameras' passwords (sealed, group_server, per camera) and gives them to the group's stations; a station proposes the
+password of a camera the server does not have yet, the server keeps the first one it hears.
 
-«Втрачено» (lost): a new password at once (the lost camera knows the old one); every other camera gets the new one
-at its next check on the ground (camera_prepare, every 5 minutes, never while armed); the older passwords stay as
-logins, so no camera is ever locked out.
+Before 2026-12-21 one password was shared: ``camera/station`` (and the group's ``gens``) stay only as older logins,
+so no camera is locked out; such a camera gets its own password by itself at its next check on the ground.
 
-The owner's own password (owner, 2026-12-07: «поки на всіх камерах буде пароль …, потім приймемо інше рішення»):
-typed by the owner in «Акаунт» → «Пароль камер», kept in Credential Manager (``camera/own``), never in the code (the
-repo is public). While it is set it is the password every camera gets (the group's too, when this station runs the
-group's server: group_runtime.set_camera_password); the random ones stay as logins; «Втрачено» changes nothing then
-(the owner chose this password). No copy is asked for: the owner knows it.
-
-Nothing can lock the station out: the password is stored BEFORE any camera is changed, a camera is changed with a
-login that works today, and only a login that worked with the new one is noted as «on».
+Changes (always stored BEFORE any camera is changed, put on the camera only on the ground by camera_prepare, never
+while armed or flying; the older passwords stay logins):
+- «Втрачено» (camera_lost): only the lost camera knew its own password, so only its password changes (it gets the
+  new one if it is ever taken back); the other cameras keep theirs;
+- «Вийти на всіх інших ПК» (key_rotation): every camera gets a new one (the other PCs knew them all);
+- a station removed from a group: the group's server gives every group camera a new one (group_server.remove).
 """
 
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 import time
@@ -37,14 +38,16 @@ import firmware_pin
 
 USER = "root"
 PREFIX = "camera/"
-STATION = PREFIX + "station"
-GROUP = PREFIX + "group"
-OWN = PREFIX + "own"  # the owner's own password for all cameras, typed in «Акаунт» (owner, 2026-12-07)
+STATION = PREFIX + "station"  # the old shared passwords: older logins only (no new one is made)
+GROUP = PREFIX + "group"  # the group's: {net, gens: the old shared ones, cams: {id: gens}}
+OWN = PREFIX + "own"  # the owner's own password of 2026-12-07..21: an older login only, if it is still there
 KEEP = 8  # older passwords kept as logins (cameras that missed a change)
+MAX_CAMERAS = 500  # a group or a cloud record never carries more
 # Letters and digits only: nothing a shell or a web form could take apart.
 ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # made by the station: no look-alikes
-# What a camera password may be made of (one the owner typed too): letters and digits only.
+# What a camera password may be made of: letters and digits only.
 ALLOWED = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 
 
 def new_password(length=20) -> str:
@@ -53,6 +56,12 @@ def new_password(length=20) -> str:
 
 def valid(password) -> bool:
     return isinstance(password, str) and 8 <= len(password) <= 64 and all(c in ALLOWED for c in password)
+
+
+def valid_id(device_id) -> bool:
+    return (
+        isinstance(device_id, str) and bool(_ID.fullmatch(device_id)) and device_id not in ("station", "group", "own")
+    )
 
 
 def known_login(password) -> bool:
@@ -65,8 +74,38 @@ def clean_gens(gens) -> list:
     out = []
     for gen in gens if isinstance(gens, list) else []:
         if isinstance(gen, dict) and valid(gen.get("p")) and gen["p"] not in [x["p"] for x in out]:
-            out.append({"p": gen["p"], "at": int(gen.get("at") or 0)})
+            try:
+                at = int(gen.get("at") or 0)
+            except (TypeError, ValueError):
+                at = 0
+            out.append({"p": gen["p"], "at": at})
     return out[-KEEP:]
+
+
+def merge_gens(*lists) -> list:
+    """Every password of these lists once, by when it was made (oldest first), ≤ KEEP: two PCs that each added one
+    end with the same list and the same newest."""
+    every = {}
+    for gens in lists:
+        for gen in clean_gens(gens):
+            every.setdefault(gen["p"], gen)
+    return sorted(every.values(), key=lambda g: (g["at"], g["p"]))[-KEEP:]
+
+
+def clean_cameras(cams) -> dict:
+    """{device id: gens} of a group or a copy, valid only."""
+    out = {}
+    for device_id, gens in (cams if isinstance(cams, dict) else {}).items():
+        gens = clean_gens(gens)
+        if valid_id(device_id) and gens and len(out) < MAX_CAMERAS:
+            out[device_id] = gens
+    return out
+
+
+def new_gen(clock, after=()) -> dict:
+    """A new password, later than every one in `after` (two made within one second still sort newest last)."""
+    at = max([int(clock())] + [int(g.get("at") or 0) + 1 for g in after if isinstance(g, dict)])
+    return {"p": new_password(), "at": at}
 
 
 def change_command(password: str) -> str:
@@ -79,7 +118,7 @@ def change_command(password: str) -> str:
 
 
 class CameraPasswords(QObject):
-    """The cameras' password. Put on a camera only by «Підготовка камери» (camera_prepare), on the ground."""
+    """The cameras' hidden passwords. Put on a camera only by «Підготовка камери» (camera_prepare), on the ground."""
 
     changed = Signal()
     _set = Signal(str)
@@ -100,18 +139,18 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
-        # Set by main: the owner's own password goes to the group's server too (this station runs it).
-        self.on_own = None
-        self.may_set_own = lambda: True
+        # Set by main: in a group, the group's server gives a camera (device id) or every camera ('') a new password
+        # (group_runtime.rotate_camera_password; blocking, called from a worker thread). None outside a group.
+        self.group_rotate = None
         self._shell, self._fallback = shell, fallback
         self._on_change = on_change
         self._clock = clock
         self._group_network = group_network  # the group's main network while the station is in one, else ''
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._set.connect(self._done)
         changed = getattr(devices, "changed", None)
         if changed is not None and hasattr(changed, "connect"):
-            changed.connect(self.changed)  # «стоїть на N з M камер» follows cameras added or archived
+            changed.connect(self.changed)  # «N з M камер» follows cameras added or archived
 
     # --- Credential Manager --------------------------------------------------------------------------
     @property
@@ -138,106 +177,153 @@ class CameraPasswords(QObject):
     def _station_gens(self) -> list:
         return clean_gens(self._get(STATION).get("gens"))
 
-    def _group_gens(self) -> list:
+    def _group(self) -> dict:
+        """The group's record while the station is in that group, else {}."""
         network = self._group_network() or ""
         record = self._get(GROUP)
-        return clean_gens(record.get("gens")) if network and record.get("net") == network else []
+        return record if network and record.get("net") == network else {}
 
-    def _own(self) -> str:
+    def _group_gens(self) -> list:
+        return clean_gens(self._group().get("gens"))
+
+    def _group_camera(self, device_id) -> list:
+        return clean_gens((self._group().get("cams") or {}).get(device_id)) if device_id else []
+
+    def _legacy(self) -> list:
+        """The old shared passwords (one for all cameras before 2026-12-21), newest first: logins only."""
+        out = []
         own = self._get(OWN).get("p")
-        return own if valid(own) else ""
-
-    def _gens(self) -> list:
-        """Every known password, newest first: the owner's own, the group's (while in that group), the station's."""
-        out = [self._own()] if self._own() else []
-        for gen in reversed(self._group_gens()):
-            out.append(gen["p"])
+        for password in [own] + [g["p"] for g in reversed(self._group_gens())]:
+            if valid(password) and password not in out:
+                out.append(password)
         for gen in reversed(self._station_gens()):
             if gen["p"] not in out:
                 out.append(gen["p"])
         return out
 
-    def current(self, create=True) -> str:
-        """The password every camera should have now: the group's in a group, else the station's (made and stored
+    def _camera(self, device_id) -> dict:
+        record = self._get(PREFIX + device_id) if valid_id(device_id) else {}
+        return {k: v for k, v in record.items() if k in ("gens", "on", "onAt", "at", "login")}
+
+    def _camera_gens(self, device_id) -> list:
+        return clean_gens(self._camera(device_id).get("gens"))
+
+    def _put_camera(self, device_id, record) -> bool:
+        return valid_id(device_id) and self._put(PREFIX + device_id, record)
+
+    def _gens(self, device_id) -> list:
+        """This camera's passwords, newest first: the group's for it, its own on this PC, then the old shared ones."""
+        out = []
+        for gen in reversed(self._group_camera(device_id)):
+            out.append(gen["p"])
+        for gen in reversed(self._camera_gens(device_id)):
+            if gen["p"] not in out:
+                out.append(gen["p"])
+        return out + [p for p in self._legacy() if p not in out]
+
+    def target(self, device_id, create=True) -> str:
+        """The password this camera should have now: the group's for it in a group, else its own (made and stored
         first when there is none; '' without Credential Manager)."""
-        own = self._own()
-        if own:
-            return own
-        group = self._group_gens()
+        device_id = str(device_id or "")
+        if not valid_id(device_id):
+            return ""
+        group = self._group_camera(device_id)
         if group:
             return group[-1]["p"]
-        # Outside a group, or in one whose password has not arrived yet: the station's own until it does.
         with self._lock:
-            gens = self._station_gens()
+            gens = self._camera_gens(device_id)
             if gens:
                 return gens[-1]["p"]
             if not create or not self.available:
                 return ""
-            gen = {"p": new_password(), "at": int(self._clock())}
-            return gen["p"] if self._put(STATION, {"gens": [gen]}) else ""
+            record = self._camera(device_id)
+            record["gens"] = [new_gen(self._clock)]
+            return record["gens"][0]["p"] if self._put_camera(device_id, record) else ""
 
-    def set_group(self, network, gens) -> bool:
-        """The group's passwords from the group server (group_runtime). True when they changed."""
-        gens = clean_gens(gens)
-        if not network or not gens or not self.available:
+    def _rotate_local(self, device_id) -> bool:
+        """A new password for this camera on this PC (stored before any camera is changed)."""
+        with self._lock:
+            record = self._camera(device_id)
+            known = self._camera_gens(device_id) + self._group_camera(device_id)
+            gens = self._camera_gens(device_id) + [new_gen(self._clock, known)]
+            record["gens"] = gens[-KEEP:]
+            return self._put_camera(device_id, record)
+
+    def _ids(self, archived=False) -> list:
+        return [
+            str(x.get("id") or "")
+            for x in getattr(self._devices, "items", None) or []
+            if valid_id(str(x.get("id") or "")) and (archived or not x.get("archived"))
+        ]
+
+    # --- the group (group_runtime) ---------------------------------------------------------------------
+    def set_group(self, network, body) -> bool:
+        """The group's passwords from the group's server: {gens: the old shared ones, cameras: {id: gens}} (an older
+        server sends the gens list only). True when they changed."""
+        if isinstance(body, list):
+            body = {"gens": body}
+        if not network or not isinstance(body, dict) or not self.available:
+            return False
+        gens, cams = clean_gens(body.get("gens")), clean_cameras(body.get("cameras"))
+        if not gens and not cams:
             return False
         record = self._get(GROUP)
-        if record.get("net") == network and clean_gens(record.get("gens")) == gens:
-            return False
-        if not self._put(GROUP, {"net": network, "gens": gens}):
-            return False
-        self.changed.emit()
-        return True
-
-    # --- the owner's own password (Акаунт → Пароль камер) ------------------------------------------------
-    @Property(bool, notify=changed)
-    def ownPassword(self):
-        return bool(self._own())
-
-    @Slot(str, result=str)
-    def setOwnPassword(self, password) -> str:
-        """'' when stored (every camera gets it at its next check on the ground), else why not (Ukrainian)."""
-        password = str(password or "")
-        if not valid(password):
-            return "Від 8 до 64 знаків: лише латинські літери й цифри."
-        if not self.may_set_own():
-            return "Ви учасник групи: пароль камер задає власник групи."
-        if not self.available:
-            return "Сховище паролів Windows недоступне."
-        if not self._put(OWN, {"p": password, "at": int(self._clock())}):
-            return "Не вдалося зберегти пароль."
-        if self.on_own is not None:
-            self.on_own(password)
-        self.changed.emit()
-        return ""
-
-    def new_station_password(self) -> bool:
-        """«Втрачено» outside a group: a new password at once (stored before any camera is changed)."""
-        if not self.available:
-            return False
-        with self._lock:
-            gens = self._station_gens() + [{"p": new_password(), "at": int(self._clock())}]
-            if not self._put(STATION, {"gens": gens[-KEEP:]}):
+        if record.get("net") == network:
+            # A password the server dropped stays a login here (a camera may still have it).
+            old = clean_cameras(record.get("cams"))
+            cams = {k: merge_gens(old.get(k), v) if old.get(k) else v for k, v in cams.items()}
+            gens = merge_gens(record.get("gens"), gens)
+            if clean_gens(record.get("gens")) == gens and old == cams:
                 return False
+        if not self._put(GROUP, {"net": network, "gens": gens, "cams": cams}):
+            return False
         self.changed.emit()
         return True
+
+    def group_proposals(self) -> dict:
+        """The passwords of this station's cameras the group's server does not have yet (it keeps the first one)."""
+        known = self._group().get("cams") or {}
+        out = {}
+        for device_id in self._ids():
+            gens = self._camera_gens(device_id)
+            if gens and device_id not in known:
+                out[device_id] = gens[-1:]
+        return out
+
+    # --- changes -----------------------------------------------------------------------------------------
+    def rotate_camera(self, device_id) -> bool:
+        """«Втрачено» (camera_lost): only this camera knew its own password: a new one for it (stored now; it gets it
+        on the ground if it is ever taken back). In a group the group's server makes it. Blocking: call it in a
+        thread."""
+        device_id = str(device_id or "")
+        if not valid_id(device_id) or not self.available:
+            return False
+        ok = self._rotate_local(device_id)
+        if self.group_rotate is not None and self._group_network():
+            ok = bool(self.group_rotate(device_id)) and ok
+        self.changed.emit()
+        return ok
 
     def rotate_all(self) -> bool:
-        """«Вийти на всіх інших ПК»: a new random password for every camera (stored before any camera is changed; each
-        camera gets it at its next check on the ground). The owner's own password stops being the cameras' one: the
-        other PCs knew it. The older ones stay logins, so no camera is locked out."""
+        """«Вийти на всіх інших ПК»: a new password for every camera (the other PCs knew them all); stored before any
+        camera is changed, each camera gets its own at its next check on the ground. The older ones stay logins, so
+        no camera is locked out. Blocking in a group (its server makes the group cameras' ones)."""
         if not self.available:
             return False
-        own = self._own()
-        if own:
-            self._keep_replaced(own, "")
-            if not self._put(OWN, {"p": "", "at": int(self._clock())}):
-                return False
-        return self.new_station_password()
+        ok = True
+        for device_id in self._ids(archived=True):
+            ok = self._rotate_local(device_id) and ok
+        if self.group_rotate is not None and self._group_network():
+            ok = bool(self.group_rotate("")) and ok
+        self.changed.emit()
+        return ok
 
-    def _camera(self, device_id) -> dict:
-        record = self._get(PREFIX + device_id) if device_id else {}
-        return {k: v for k, v in record.items() if k in ("on", "at", "login")}
+    @Slot(str)
+    def rotate(self, device_id):
+        """A lost camera taken back from the archive: a new password of its own, put on it at its next check."""
+        device_id = str(device_id or "")
+        if valid_id(device_id) and self.available and self._rotate_local(device_id):
+            self.changed.emit()
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
@@ -258,18 +344,18 @@ class CameraPasswords(QObject):
 
     def own(self, device_id) -> list:
         """The camera's password as noted, the one the person typed for it in «Додавання камери», then every
-        password of the station / group, newest first."""
+        password of this camera, newest first, then the old shared ones."""
         out = []
         record = self._camera(device_id)
         on, login = record.get("on"), record.get("login")
-        for password in ([on] if valid(on) else []) + ([login] if known_login(login) else []) + self._gens():
+        for password in ([on] if valid(on) else []) + ([login] if known_login(login) else []) + self._gens(device_id):
             if (USER, password) not in out:
                 out.append((USER, password))
         return out
 
     def logins(self, host) -> list:
-        """SSH: a camera that has the station's password is logged into only with the station's passwords (no
-        factory password tried). Otherwise the station's old logins too, the factory one included."""
+        """SSH: a camera that has a password of the station's is logged into only with those (no factory password
+        tried). Otherwise the factory ones too."""
         device_id = self.device_for(host)
         out = self.own(device_id)
         if not self.has_own(device_id):
@@ -336,18 +422,22 @@ class CameraPasswords(QObject):
             return own[0]
         return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]
 
+    # --- copies (station_backup, 🔒 part only) ------------------------------------------------------------
     def export(self) -> dict:
-        """For the 🔒 part of a copy: the station's passwords and which one each camera has."""
+        """For the 🔒 part of a copy: every camera's passwords and which one it has (the old shared ones too)."""
         cameras = {}
-        for item in self._devices.items:
-            on = self._camera(item.get("id", "")).get("on")
-            if valid(on):
-                cameras[item["id"]] = on
+        for device_id in self._ids(archived=True):
+            record = self._camera(device_id)
+            kept = {"gens": clean_gens(record.get("gens"))} if clean_gens(record.get("gens")) else {}
+            if valid(record.get("on")):
+                kept["on"] = record["on"]
+            if kept:
+                cameras[device_id] = kept
         gens = self._station_gens()
         return {"station": gens, "cameras": cameras} if gens or cameras else {}
 
     def restore(self, passwords) -> int:
-        """From a copy: passwords the station does not hold yet are kept as older ones (never replace its own)."""
+        """From a copy: passwords this PC does not hold yet are added (as older ones where it has its own)."""
         if not self.available or not isinstance(passwords, dict):
             return 0
         added = 0
@@ -357,10 +447,25 @@ class CameraPasswords(QObject):
             extra = [g for g in clean_gens(passwords.get("station")) if g["p"] not in known]
             if extra and self._put(STATION, {"gens": (extra + gens)[-KEEP:] if gens else extra[-KEEP:]}):
                 added += len(extra)
-        cameras = passwords.get("cameras") if isinstance(passwords.get("cameras"), dict) else {}
-        for device_id, on in cameras.items():
-            if isinstance(device_id, str) and valid(on) and not self.has_own(device_id):
-                if self._put(PREFIX + device_id, {"on": on, "at": int(self._clock())}):
+            cameras = passwords.get("cameras") if isinstance(passwords.get("cameras"), dict) else {}
+            for device_id, value in list(cameras.items())[:MAX_CAMERAS]:
+                if not valid_id(device_id):
+                    continue
+                value = {"on": value} if isinstance(value, str) else value  # a copy made before 2026-12-21
+                if not isinstance(value, dict):
+                    continue
+                record = self._camera(device_id)
+                mine = clean_gens(record.get("gens"))
+                theirs = [g for g in clean_gens(value.get("gens")) if g["p"] not in [x["p"] for x in mine]]
+                on = value.get("on")
+                if not theirs and not (valid(on) and not valid(record.get("on"))):
+                    continue
+                if theirs:
+                    # Older ones only: a password this PC made stays the camera's newest.
+                    record["gens"] = (theirs + mine)[-KEEP:] if mine else theirs
+                if valid(on) and not valid(record.get("on")):
+                    record.update(on=on, onAt=int(self._clock()))
+                if self._put_camera(device_id, record):
                     added += 1
         if added:
             self.changed.emit()
@@ -368,17 +473,23 @@ class CameraPasswords(QObject):
 
     # --- the cloud account (cloud_station) -------------------------------------------------------------
     def cloud_items(self, device_ids) -> dict:
-        """The station's passwords, the owner's own one and which one each of these cameras has."""
+        """Service secrets of the owner's account: the old shared passwords and each of these cameras' own."""
         out = {}
         gens = self._station_gens()
         if gens:
             out["secret:camera-station"] = sorted(gens, key=lambda g: (g["at"], g["p"]))
-        own = self._get(OWN)
-        if valid(own.get("p")) or (own.get("p") == "" and own.get("at")):  # "": taken off by «Вийти на всіх інших ПК»
-            out["secret:camera-own"] = {"p": own["p"], "at": int(own.get("at") or 0)}
         for device_id in device_ids:
+            if not valid_id(device_id):
+                continue
             record = self._camera(device_id)
-            kept = {k: record[k] for k in ("on", "login") if k in record}
+            kept = {"gens": sorted(clean_gens(record.get("gens")), key=lambda g: (g["at"], g["p"]))}
+            if not kept["gens"]:
+                del kept["gens"]
+            if valid(record.get("on")):
+                kept["on"] = record["on"]
+                kept["onAt"] = int(record.get("onAt") or record.get("at") or 0)
+            if known_login(record.get("login")):
+                kept["login"] = record["login"]
             if kept:
                 out["secret:camera-on:" + device_id] = kept
         return out
@@ -389,39 +500,46 @@ class CameraPasswords(QObject):
             return False
         if key == "secret:camera-station":
             with self._lock:
-                every = {g["p"]: g for g in clean_gens(value) + self._station_gens()}
-                gens = sorted(every.values(), key=lambda g: (g["at"], g["p"]))[-KEEP:]
+                gens = merge_gens(value, self._station_gens())
                 ok = bool(gens) and self._put(STATION, {"gens": gens})
-        elif key == "secret:camera-own" and isinstance(value, dict) and (valid(value.get("p")) or value.get("p") == ""):
-            self._keep_replaced(self._own(), value["p"])
-            ok = self._put(OWN, {"p": value["p"], "at": int(value.get("at") or 0)})
+        elif key == "secret:camera-own" and isinstance(value, dict):
+            # The owner's own password of an older station: an older login only.
+            ok = not valid(value.get("p")) or self._keep_old(value["p"])
         elif key.startswith("secret:camera-on:") and isinstance(value, dict):
-            record = self._camera(key.rsplit(":", 1)[1])
-            for name in ("on", "login"):
-                if name in value:
-                    self._keep_replaced(record.get(name), value[name])
-                    record[name] = value[name]
-            record["at"] = int(self._clock())
-            ok = self._put(PREFIX + key.rsplit(":", 1)[1], record)
+            device_id = key[len("secret:camera-on:") :]
+            if not valid_id(device_id):
+                return False
+            with self._lock:
+                record = self._camera(device_id)
+                record["gens"] = merge_gens(record.get("gens"), value.get("gens"))
+                on, mine = value.get("on"), record.get("on")
+                at = int(value.get("onAt") or 0) if str(value.get("onAt") or "0").isdigit() else 0
+                if valid(on) and on != mine and (not valid(mine) or at >= int(record.get("onAt") or 0)):
+                    if valid(mine) and mine not in [g["p"] for g in record["gens"]]:
+                        record["gens"] = merge_gens(record["gens"], [{"p": mine, "at": 0}])
+                    record.update(on=on, onAt=at)
+                if known_login(value.get("login")) and not known_login(record.get("login")):
+                    record["login"] = value["login"]
+                if not record["gens"]:
+                    del record["gens"]
+                ok = self._put_camera(device_id, record)
         else:
             return False
         if ok:
             self.changed.emit()
         return ok
 
-    def _keep_replaced(self, old, new) -> None:
-        """A password the cloud replaces stays a login: a camera may still have it. The current one is not changed."""
-        if not valid(old) or old == new:
-            return
+    def _keep_old(self, password) -> bool:
+        """An old shared password stays a login (a camera may still have it)."""
         with self._lock:
             gens = self._station_gens()
-            if old not in [g["p"] for g in gens]:
-                at = gens[-1]["at"] - 1 if gens else 0
-                self._put(STATION, {"gens": (gens[:-1] + [{"p": old, "at": at}] + gens[-1:])[-KEEP:]})
+            if password in [g["p"] for g in gens]:
+                return True
+            return self._put(STATION, {"gens": ([{"p": password, "at": 0}] + gens)[-KEEP:]})
 
     def forget(self, device_id):
-        """A camera deleted from the archive: what this PC noted about it leaves (the shared password stays)."""
-        if not device_id or not self.available or PREFIX + device_id in (STATION, GROUP):
+        """A camera deleted from the archive: its passwords leave this PC."""
+        if not valid_id(device_id) or not self.available:
             return
         try:
             self._vault.delete(PREFIX + device_id)
@@ -429,18 +547,24 @@ class CameraPasswords(QObject):
             return
         self.changed.emit()
 
-    def claim_password(self, device_id) -> str:
-        """The password a person types on a new camera's own first-setup page (the official OpenIPC firmware since
-        2026-12 has no factory password, and only a person may accept its licence): the current one, stored before
-        it is shown ('' without Credential Manager)."""
-        return self.current() if device_id else ""
+    def flashed_stock(self, device_id):
+        """«Повернути стандартну прошивку»: the wipe took the camera's password; its passwords stay logins, it gets a
+        new one only after a person sets one on its page (its note «on» is dropped)."""
+        if not valid_id(device_id) or not self.available:
+            return
+        with self._lock:
+            record = self._camera(device_id)
+            if record.pop("on", None) is not None:
+                record.pop("onAt", None)
+                self._put_camera(device_id, record)
+        self.changed.emit()
 
-    @Slot(str)
-    def rotate(self, device_id):
-        """A lost camera taken back from the archive: the password was changed when it was lost; it gets the
-        current one at its next check (its note is dropped, so the station logs in with any of its passwords)."""
-        if device_id and self._camera(device_id):
-            self.forget(device_id)
+    def claim_password(self, device_id) -> str:
+        """The password a person types ONCE on a new camera's own first-setup page (the official OpenIPC firmware
+        since 2026-12 has no factory password, and only a person may accept its licence): this camera's own,
+        stored before it is shown ('' without Credential Manager). The station flashes Uhiles right after, which
+        takes the station's key only."""
+        return self.target(device_id) if device_id else ""
 
     def with_factory(self, host) -> list:
         """A camera this station has just flashed from scratch: the factory login is tried too (after the own)."""
@@ -462,37 +586,37 @@ class CameraPasswords(QObject):
 
     def try_login(self, device_id, host, password) -> str:
         """«Додавання камери» → «Введіть пароль камери» (blocking, in a thread): 'ok' = it works and is kept for
-        this camera only to log in («Підготовка» then puts the station's / owner's password on it), 'refused',
+        this camera only to log in («Підготовка» then puts the camera's own hidden one on it), 'refused',
         'unreachable' or 'no-vault'."""
-        if not device_id or not known_login(password):
+        if not valid_id(str(device_id or "")) or not known_login(password):
             return "refused"
         if not self.available:
             return "no-vault"
         state = self._try(host, password)
         if state == "ok":
-            record = self._get(PREFIX + device_id)
-            record["login"] = password
-            if not self._put(PREFIX + device_id, record):
-                return "no-vault"
+            with self._lock:
+                record = self._camera(device_id)
+                record["login"] = password
+                if not self._put_camera(device_id, record):
+                    return "no-vault"
         return state
 
     def own_state(self, device_id, host) -> str:
-        """'ok', 'stale' (takes an older password of ours: change it), 'refused' (reflashed or reset) or
-        'unreachable'."""
+        """'ok', 'stale' (takes an older password: its own now), 'refused' (reflashed or reset) or 'unreachable'."""
         on = self._camera(device_id).get("on")
         if not valid(on) or self._runs_ours(device_id):
             return "ok"  # Uhiles takes the station's key only: a password tried there is only a refused login
         state = self._try(host, on)
-        if state == "ok" and on != self.current(create=False):
+        if state == "ok" and on != self.target(device_id):
             return "stale"
         return state
 
     def ensure_now(self, device_id, host) -> bool:
-        """«Підготовка камери» and the 5-minute check (blocking, in a thread, on the ground): the current password
-        works on the camera afterwards."""
+        """«Підготовка камери» and the 5-minute check (blocking, in a thread, on the ground): the camera's own
+        password works on it afterwards."""
         if not self.available:
             return False
-        new = self.current()
+        new = self.target(device_id)
         if not new:
             return False
         if self._try(host, new) != "ok":
@@ -504,11 +628,22 @@ class CameraPasswords(QObject):
                 return {"state": "changed" if code == 0 else "failed"}
 
             result = camera_setup.with_camera(host, old, self._shell, apply)
-            if result.get("state") != "changed" or self._try(host, new) != "ok":
+            if result.get("state") != "changed":
                 return False
-        if self._camera(device_id).get("on") != new:
-            if not self._put(PREFIX + device_id, {"on": new, "at": int(self._clock())}):
+            # Refused a moment ago (before the change): tried again at once, not after the refusal pause.
+            forget = getattr(camera_setup, "forget_refused", None)
+            if callable(forget):
+                forget(host, USER, new)
+            if self._try(host, new) != "ok":
                 return False
+        record = self._camera(device_id)
+        if record.get("on") != new or "login" in record:
+            with self._lock:
+                record = self._camera(device_id)
+                record.pop("login", None)  # a typed password is used once, then forgotten
+                record.update(on=new, onAt=int(self._clock()), at=int(self._clock()))
+                if not self._put_camera(device_id, record):
+                    return False
             self._set.emit(device_id)
         return True
 
@@ -519,10 +654,9 @@ class CameraPasswords(QObject):
 
     @Property("QVariantMap", notify=changed)
     def coverage(self):
-        """«Акаунт» → «Пароль камер»: {on: cameras that already have the current password, total: cameras that take a
-        password, keyOnly: cameras on Uhiles (the station's key, no password)}. A camera that still has an older one
-        gets the current one by itself at its next check on the ground (camera_prepare, every 5 minutes)."""
-        current = self.current(create=False)
+        """«Акаунт» → «Паролі камер»: {on: cameras that already have their own current password, total: cameras that
+        take a password, keyOnly: cameras on Uhiles (the station's key, no password)}. A camera still on an older
+        one gets its own by itself at its next check on the ground (camera_prepare, every 5 minutes)."""
         on = total = key_only = 0
         for item in getattr(self._devices, "items", None) or []:
             device_id = item.get("id", "")
@@ -532,6 +666,7 @@ class CameraPasswords(QObject):
                 key_only += 1
                 continue
             total += 1
+            current = self.target(device_id, create=False)
             on += bool(current) and self._camera(device_id).get("on") == current
         return {"on": on, "total": total, "keyOnly": key_only}
 
@@ -540,4 +675,9 @@ class CameraPasswords(QObject):
         return len((self.export() or {}).get("cameras") or {})
 
     def newest_change(self) -> int:
-        return max((g["at"] for g in self._station_gens()), default=0)
+        """When a camera last got a password no copy may hold yet (data_transfer: «make a copy»)."""
+        newest = max((g["at"] for g in self._station_gens()), default=0)
+        for device_id in self._ids(archived=True):
+            record = self._camera(device_id)
+            newest = max([newest, int(record.get("onAt") or 0)] + [g["at"] for g in clean_gens(record.get("gens"))])
+        return newest

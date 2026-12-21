@@ -16,7 +16,6 @@ CenterPopup {
         sourceComponent: Component {
             AccountPanel {
                 anchors.fill: parent
-                startCameraPassword: w.accountCameraPassword
                 onCloseRequested: accountSettingsPopup.close()
             }
         }

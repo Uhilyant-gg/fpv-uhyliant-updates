@@ -95,7 +95,7 @@ class CameraLost(QObject):
         # A login to the camera (our firmware: the station's key) and where it answers: the wipe on the camera.
         self._shell, self._host_for = shell, host_for
         self._devices, self._connections, self._group = devices, connections, group
-        # The cameras' one password (camera_passwords): a new one at once; the other cameras get it on the ground.
+        # The cameras' hidden passwords (camera_passwords, one per camera): the lost camera's own changes at once.
         self._passwords, self._recheck = passwords, recheck
         self._agent, self._track, self._telemetry = agent, track, telemetry
         self._run_async = run_async
@@ -145,24 +145,20 @@ class CameraLost(QObject):
         self._message = f"«{name}» в архіві як втрачена. Закриваю їй доступ…"
         self.changed.emit()
         self._close_access(device_id)
-        self._new_password()
+        self._new_password(device_id)
         return True
 
-    def _new_password(self):
-        """The lost camera knows the cameras' password: a new one now (the group's in a group), then every other
-        camera is looked at again (camera_prepare changes it there, never while armed; one that misses it is
-        changed when it next answers)."""
+    def _new_password(self, device_id):
+        """Only the lost camera knew its own password: a new one for it now (in a group the group's server makes it);
+        the other cameras keep theirs. Taken back from the archive, the camera gets the new one on the ground."""
         if self._passwords is None:
             return
 
         def work():
             try:
-                in_group = self._group is not None and bool(self._group._main_network())
-                ok = self._group.rotate_camera_password() if in_group else self._passwords.new_station_password()
-            except Exception:  # noqa: BLE001 - the 5-minute check still changes it once a new one exists
-                ok = False
-            if ok and self._recheck is not None:
-                self._recheck()
+                self._passwords.rotate_camera(device_id)
+            except Exception:  # noqa: BLE001 - its old password is noted as lost anyway; nothing else depends on it
+                pass
 
         if self._run_async:
             threading.Thread(target=work, name="camera-lost-password", daemon=True).start()

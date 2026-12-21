@@ -123,6 +123,9 @@ class Pc:
             before = self.restarts
             self.cloud.syncNow()
             assert self.cloud.message == ""
+            if self.cloud._soon.isActive():  # a camera arrived: its password comes at the next pass (3 s later)
+                self.cloud._soon.stop()
+                self.cloud.syncNow()
             if self.restarts == before:
                 return
             self.boot()
@@ -147,6 +150,15 @@ def pcs(tmp_path, local_cloud, monkeypatch):
     return SimpleNamespace(make=make, cloud=local_cloud)
 
 
+def camera_id(pc, name="Ніс"):
+    return next(x["id"] for x in pc.devices.items if x["name"] == name)
+
+
+def camera_password(pc, name="Ніс"):
+    """The camera's own hidden password on this PC ('' when it has none)."""
+    return pc.passwords.target(camera_id(pc, name), create=False)
+
+
 def first_pc(pcs):
     one = pcs.make("one")
     one.camera("Ніс")
@@ -154,7 +166,7 @@ def first_pc(pcs):
     one.boot()
     one.marks().write_text('[{"name": "База"}]', encoding="utf-8")
     one.vault.put("station/ssh-key", b"k" * 32)
-    assert one.passwords.setOwnPassword("cameraPass123") == ""
+    assert len(one.passwords.target(camera_id(one))) == 20, "the camera's own hidden password"
     turn_on(one, pcs.cloud)
     assert one.vault.get("cloud/token-" + one.account.personId), "this PC stays signed in"
     one.sync()
@@ -186,7 +198,7 @@ def test_a_new_pc_gets_everything_and_neither_restarts_for_nothing(pcs):
     assert [s["mode"] for s in two.account.servers] == ["local"]
     assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
     assert two.vault.get("station/ssh-key") == b"k" * 32
-    assert two.passwords.current() == "cameraPass123"
+    assert camera_password(two) == camera_password(one) != ""
     assert two.account.server_key() == one.account.server_key()
     before = one.restarts, two.restarts
     one.sync()
@@ -269,7 +281,7 @@ def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
 
 
 def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):
-    first_pc(pcs)
+    one = first_pc(pcs)
     two = pcs.make("two")  # the old PC is gone: only the e-mail is left
     two.use()
     two.cloud.forgot(EMAIL)
@@ -281,7 +293,7 @@ def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):
     two.boot()
     two.sync()
     assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
-    assert two.passwords.current() == "cameraPass123"
+    assert camera_password(two) == camera_password(one) != ""
     assert two.vault.get("station/ssh-key") == b"k" * 32
     assert two.account.password_ok("brand new words")
 
@@ -350,17 +362,17 @@ def test_a_station_with_its_own_keys_and_password_loses_none_of_them(pcs):
     assert two.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
     two.boot()
     two.vault.put("station/ssh-key", b"m" * 32)
-    assert two.passwords.setOwnPassword("otherPass456") == ""
+    wing = two.passwords.target(camera_id(two, "Крило"))
     two.marks().write_text('[{"name": "Своя"}]', encoding="utf-8")
     two.cloud.enable(PASSWORD)
     two.sync()
     assert two.vault.get("station/ssh-key") == b"k" * 32
     assert b"m" * 32 in two.vault.get("station/ssh-key-old")
-    assert "otherPass456" in [p for _, p in two.passwords.own("")]
+    assert camera_password(two, "Крило") == wing
     assert (two.marks().parent / "map-marks.json.before-cloud").exists()
     one.sync()
     assert b"m" * 32 in one.vault.get("station/ssh-key-old")
-    assert "otherPass456" in [p for _, p in one.passwords.own("")]
+    assert camera_password(one, "Крило") == wing
     assert one.names() == two.names() == ["Крило", "Ніс"]
 
 
@@ -445,7 +457,7 @@ def test_a_cloud_that_lost_the_account_gets_this_pcs_whole_copy_back(pcs):
         two.boot()
         two.sync()
         assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
-        assert two.passwords.current() == "cameraPass123"
+        assert camera_password(two) == camera_password(one) != ""
         assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
 
 
@@ -530,6 +542,7 @@ def test_logout_on_all_other_pcs(pcs):
     two.boot()
     two.sync()
     old_key = one.vault.get("station/ssh-key")
+    before_password = camera_password(one)
     assert one.cloud.logoutOthers("wrong one!", "brand new words") == "Поточний пароль неправильний."
     one.account.setInFlight(True)
     assert one.cloud.logoutOthers(PASSWORD, "brand new words") == "Під час польоту недоступно."
@@ -549,5 +562,4 @@ def test_logout_on_all_other_pcs(pcs):
     assert two.cloud.state == "on"
     two.sync()
     assert two.vault.get("station/ssh-key") == one.vault.get("station/ssh-key")
-    assert two.passwords.current() == one.passwords.current() != "cameraPass123"
-    assert not two.passwords.ownPassword and not one.passwords.ownPassword
+    assert camera_password(two) == camera_password(one) != before_password, "a new one, on both PCs"

@@ -149,8 +149,9 @@ def saved_camera(db: Path, host: str) -> dict:
 
 
 def own_passwords(device_id: str, vault=None) -> list:
-    """The station's camera passwords from Credential Manager (never printed): the one noted on this camera, then the
-    group's and the station's, newest first (camera_passwords, owner 2026-12-06 «Б»: one password for all)."""
+    """The station's camera passwords from Credential Manager (never printed): the one noted on this camera, then its
+    own (the group's for it, this PC's), then the old shared ones, newest first (camera_passwords, owner 2026-12-21:
+    one hidden password per camera)."""
     if not device_id:
         return []
     try:
@@ -166,7 +167,14 @@ def own_passwords(device_id: str, vault=None) -> list:
             value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
             return value if isinstance(value, dict) else {}
 
-        out = [read("camera/" + device_id).get("on")]
+        mine = read("camera/" + device_id)
+        out = [mine.get("on")]
+        out += [
+            g.get("p")
+            for g in reversed((read("camera/group").get("cams") or {}).get(device_id) or [])
+            if isinstance(g, dict)
+        ]
+        out += [g.get("p") for g in reversed(mine.get("gens") or []) if isinstance(g, dict)]
         for key in ("camera/group", "camera/station"):
             out += [g.get("p") for g in reversed(read(key).get("gens") or []) if isinstance(g, dict)]
     except Exception:  # noqa: BLE001 - no own password readable: the factory login is still tried

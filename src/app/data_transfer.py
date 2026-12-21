@@ -217,7 +217,7 @@ class DataTransfer(QObject):
     def passwordsUnsaved(self):
         """A camera has a password no encrypted copy holds yet: the home screen reminds to save one."""
         cp = self.camera_passwords
-        if cp is None or getattr(cp, 'ownPassword', False):  # the owner's own password: he knows it
+        if cp is None:
             return False
         return cp.newest_change() > self._locked_saved_at()
 

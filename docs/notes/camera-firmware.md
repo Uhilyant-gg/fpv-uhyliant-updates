@@ -269,3 +269,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   encoder was not up yet at 13 s (key-frame ask answered 0). Known limit: an OLDER station (2.1.33) on a camera with a
   boot file leaves the boot agent alone in flight («running») — only after a downgrade (old stations never write it).
   Not yet checked with the full new station + image on the drone.
+- «ПОВЕРНУТИ СТАНДАРТНУ ПРОШИВКУ» (owner 2026-12-21; not released, NOT verified on a real camera): camera ⚙ →
+  «Повернути стандартну прошивку» → one confirmation (Uhiles's protection goes, settings wiped, the licence stays bound
+  to this camera, Uhiles back for free via «Пристрої» → «Додати», login root + password set on the camera's page) →
+  `camera_reflash.restoreStock`: refused while armed / maybe armed in flight or flown by someone in the group;
+  `firmware_pin.STOCK` (SSC30KQ: OpenIPC nightly-20261205-2ec49d0 lite split, SHA-256 pinned; `firmware_download.
+  fetch_stock_bytes`, only from github.com/OpenIPC/firmware/releases) → the same network flash with `-n` (no station
+  key / id in U-Boot, no flash mark noted, no flash copy) → the camera comes back official, waiting for its first setup;
+  `camera_passwords.flashed_stock` drops its `on`. Another chip: only by wire (adapter/CH341A). Risk: OpenIPC may delete
+  old nightly releases — then the download fails with a plain message (mirror it to fpv-uhyliant-releases if needed).
+  The licence ledger (#846) needs no change: the licence is bound to the chip serial forever. e2e: 13а in run_ours.
+
