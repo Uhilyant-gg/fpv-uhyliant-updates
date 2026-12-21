@@ -26,8 +26,10 @@ sound («оновіть прошивку камери»); on 0.2.8+ the board ha
 
 from __future__ import annotations
 
+import ctypes
 import queue
 import struct
+import sysconfig
 import threading
 import time
 from pathlib import Path
@@ -275,10 +277,39 @@ class OpusStream:
             return bytes(FRAME_BYTES)
 
 
+# QMediaDevices::defaultAudioOutput() as Qt6Multimedia.dll exports it (MSVC x64: the answer goes where the first
+# argument points; a QAudioDevice is one pointer).
+_DEFAULT_OUTPUT = "?defaultAudioOutput@QMediaDevices@@SA?AVQAudioDevice@@XZ"
+_listed = []  # the answer kept: asked once in the run, Qt keeps the list itself after that
+
+
+def list_sound_outputs() -> bool:
+    """The PC's sound outputs listed by Qt while Python runs on (call it off the screen's thread).
+
+    The first such question takes Windows ~1 s, and PySide keeps Python's lock (the GIL) all that time, so the screen
+    stood with it from any thread (bench 2.1.40: 1205 and 1253 ms, «увесь Python стояв 1020 мс»). The same question
+    asked of the DLL itself lets the lock go; PySide's own call then answers at once from Qt's list. False = not
+    asked (not Windows, another Qt): PySide asks as before."""
+    if _listed or sysconfig.get_platform() != "win-amd64":
+        return bool(_listed)
+    try:
+        from PySide6 import QtMultimedia  # noqa: F401, PLC0415 - loads Qt6Multimedia.dll and what it needs
+
+        ask = ctypes.CDLL("Qt6Multimedia.dll")[_DEFAULT_OUTPUT]
+        ask.restype, ask.argtypes = None, [ctypes.c_void_p]
+        answer = (ctypes.c_void_p * 4)()
+        ask(answer)
+    except (ImportError, OSError, AttributeError, ValueError):
+        return False
+    _listed.append(answer)
+    return True
+
+
 def qt_sink():
     """The PC's default sound output (48 kHz mono 16-bit), or None when it has none."""
     from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 
+    list_sound_outputs()  # the slow first look, without holding the whole station
     device = QMediaDevices.defaultAudioOutput()
     if device.isNull():
         return None
