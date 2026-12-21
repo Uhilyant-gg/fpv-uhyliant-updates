@@ -733,3 +733,19 @@ like an Ethernet cable without the wire. The owner already has two air units.
   station follows by itself at its next sync, the old network stays until all have moved. Not yet: moving the server of a WireGuard group to another station, a group
   PC whose public address changes while a member is offline (that member needs a new code).
 
+
+## Accounts and groups in the cloud (owner approved 8 points, 2026-12-21)
+
+Replaces the older account/group sections above where they differ (local accounts, several accounts per station,
+group server on a station or a rented server, «Перенести сервер», «there are no roles»).
+- One person = one account: e-mail, password, call sign. The cloud is always on; without internet the station works
+  from its local copy. Any PC: sign in and everything comes back. Forgotten password = mail code, data kept (scheme «Б»).
+- The account owns its cameras, ONE automatic camera password, its settings and its groups.
+- Group roles: owner / admin / pilot. Invite code + approval by the owner or an admin. A removed member loses access at
+  once and the group's camera passwords change. One pilot and the handover stay as now. «Вийти на всіх інших ПК» also
+  changes the camera password.
+- Licences: later, as an account balance.
+- Group membership and roles live in the same Cloudflare Worker `uh-meet`, not on a group server on a PC or VPS; the
+  group-server wizard (stage 3) is dropped. How the group's network works without a hub PC: research in
+  `docs/notes/groups-accounts.md` («RESEARCH «POINT 8»»), recommended option «А», waiting for the owner.
+- Design: `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`.
