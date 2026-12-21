@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.42 (2026-12-21): RELEASED 2.1.42 (run 50841791095, channel test, release PR #838; published release.json = 2.1.42).
+  Uhiles v2.1.42 = fw a396864 retagged (same as v2.1.41; firmware main has no new commits, the camera gets the uh-meet
+  address from the station's config, so no rebuild was needed for the new address), firmware run 50832761006, agent md5
+  74aecf4d. Content: cloud account stage 1 (#831, #832, #834: sync between PCs, recovery code, «Хмара» in «Акаунт»);
+  MEET_URL now points to the project's own Cloudflare account (`uh-meet.fpv-uhilyant-03f.workers.dev`; the old worker
+  stays until no station/camera needs it); after-flight stall 1169 ms (bench 2.1.40): the «flight-after» chart thread
+  held Python while the screen read its values — it now pauses (#835); recordings folder read off the GUI thread (#836);
+  flight bar tile test waits for the layout (#837; the camera ping flake was already fixed by #797). NOT verified: two
+  PCs with the cloud account, real Brevo e-mail, cameras moving to the new uh-meet address, the stall on the bench.
 - 2.1.41 (2026-12-21): RELEASED 2.1.41 (run 50806529822, channel test, release PR #830; published release.json = 2.1.41).
   Uhiles v2.1.41 = fw a396864 retagged (same as v2.1.40; firmware main has no new commits), firmware run 50800625483, agent
   md5 74aecf4d. Station PRs #825–#827: «Мапа» zoom-out while following the drone no longer jumps back; start no longer

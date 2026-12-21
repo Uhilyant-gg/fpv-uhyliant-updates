@@ -54,19 +54,22 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-21): RELEASED 2.1.41 (run 50806529822, channel test; Uhiles v2.1.41 = fw a396864). What it contains,
-  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.41» is made by the coordinator (carries the
-  unchecked items of «Тести 2.1.40»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
-  Cloud account: in progress; station code from #831 on is NOT released yet (`docs/superpowers/plans/2026-12-21-cloud-account.md`).
+- CURRENT STATE (2026-12-21): RELEASED 2.1.42 (run 50841791095, channel test; Uhiles v2.1.42 = fw a396864). What it contains,
+  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.42» is made by the coordinator (carries the
+  unchecked items of «Тести 2.1.41»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
+  Cloud account: stage 1 released, NOT checked on two PCs; stages 2–3 as designed in
+  `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`, not started. uh-meet moved to the project's
+  Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter,
-  ARMING_RUDDER), Ж (tidy-up) — not started; `refreshRecordings` still reads the folder on the GUI thread (`video.md`).
-  Known flake: `test_camera_agent.py::test_the_ping_is_the_network_s_not_the_read_timer_s` (Windows, passes on rerun).
+  ARMING_RUDDER), Ж (tidy-up) — not started.
+  Flakes seen once, not fixed: `test_window_clicks_stay_qml` («the map is there», Windows), `test_camera_update_card_qml`
+  (60 s timeout, Linux), `packaged-first-run` over its 10 s budget (passed on rerun).
   NEXT (order in `DELIVERY_ROADMAP.md`): camera E3822A back on the network -> Cloudflare TURN key -> test day ->
   first promote-to-stable (release-channel.yml, never run) -> CI on other drone configurations -> themes Є/Ж.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
-- CLOUD ACCOUNT stage 1 is in `main` (2026-12-21), not released; waits for the owner: Brevo account, secrets and
+- CLOUD ACCOUNT stage 1 is released (2.1.42); waits for the owner (if not done yet): Brevo account, secrets and
   `npx wrangler deploy` (`tools/meet_worker/README_UA.md`), then a two-PC check (`groups-accounts.md`).
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
