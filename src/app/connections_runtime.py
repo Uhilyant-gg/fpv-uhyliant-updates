@@ -1242,7 +1242,14 @@ class ConnectionsRuntime(QObject):
                     addresses["pushPayload"] = payload
                     self._store.save(self._addresses)
         if first:
-            self._update_push_statuses()
+            before = self._push_shown()
+            self._update_push_statuses(emit=False)
+            if self._push_shown() != before:
+                self.changed.emit()
+
+    def _push_shown(self):
+        """What a camera's packet can change on the screen: the «Адреса станції» chip and «heard from»."""
+        return {d: (s.get("static"), self._unheard_until.get(d)) for d, s in self._statuses.items()}
 
     def _update_push_statuses(self, emit=True):
         now = self._clock()

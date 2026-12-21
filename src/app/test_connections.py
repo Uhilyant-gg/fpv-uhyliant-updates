@@ -357,6 +357,23 @@ def test_static_is_not_green_from_video_of_another_type(push_runtime):
     assert rt.statuses["c1"]["static"]["state"] == "available"
 
 
+def test_a_packet_that_changes_nothing_does_not_redraw_the_screen(push_runtime):
+    """Stall 1169 ms (bench 2.1.40): the first packet after a flight re-emitted ``changed`` with nothing new."""
+    rt = push_runtime
+    assert rt.setAddress("c1", "static", "93.170.12.5")
+    rt.select("c1", "static")
+    emitted = []
+    rt.changed.connect(lambda: emitted.append(1))
+    rt._note_packet(5600)
+    assert rt.statuses["c1"]["static"]["state"] == "available"
+    assert emitted, "the chip turned green: the screen is told"
+
+    del emitted[:]
+    rt.clock.now += 10  # the flight's relay held the port meanwhile: the next packet counts as the first again
+    rt._note_packet(5600)
+    assert not emitted
+
+
 def test_push_url_for_every_choice(push_runtime):
     """Uhiles only pushes its video: the player opens the pushed stream whatever way was chosen."""
     rt = push_runtime
