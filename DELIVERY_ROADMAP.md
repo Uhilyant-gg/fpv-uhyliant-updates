@@ -1,4 +1,4 @@
-# FPV Uhyliant — delivery roadmap (state: 2.1.38, 2026-12-19)
+# FPV Uhyliant — delivery roadmap (state: 2.1.44, 2026-12-22)
 
 Authoritative: current `main`, `CLAUDE.md` (open items) and `docs/notes/` (details per topic). The old long roadmap is kept
 verbatim in `docs/notes/roadmap-archive-2026-12-19.md` (P0.x stories, E0–E8, P1/P2 ideas, P2.6 third-party streams).
@@ -9,30 +9,54 @@ verbatim in `docs/notes/roadmap-archive-2026-12-19.md` (P0.x stories, E0–E8, P
 - Loop: audit `main` -> biggest real pain -> small vertical slice -> tests -> PR -> merge only on green CI.
 - Report the measures apart: repository software / packaged app / physical hardware / production release. No single «%».
 
-## Where we are (2.1.38, channel «test»)
+## Where we are (2.1.44, channel «test»)
 - Done, covered by CI only: station (flight screen, OSD, health/next action, devices, backups, timeline, recording, broadcast,
-  Starlink window), camera agent + Uhiles firmware (v2.1.38), control over IP, FEC video sender, WireGuard group + uh-meet,
-  update channels stable/test with withdrawn versions and rollback memory, virtual camera + e2e in CI.
-- Project audit 2.1.37: themes A–Г and Д-fixes released in 2.1.38 (list in `docs/notes/releases.md`).
+  Starlink window), camera agent + Uhiles firmware (v2.1.44), control over IP, FEC video sender, WireGuard group + uh-meet,
+  update channels stable/test with withdrawn versions and rollback memory, virtual camera + e2e in CI; one cloud account,
+  hidden per-camera passwords, licences foundation (OFF), the release deploys the uh-meet Worker itself (list in
+  `docs/notes/releases.md`).
 - NOT verified on a real camera / drone / live network / Windows by hand: everything in `docs/notes/testing.md`
-  «Not yet verified» (incl. the 2.1.38 list: channel switch, MKV after power cut, «Оновіть станцію», secret hub id,
-  video after «connection reset», FEC reset, update pause in flight).
+  «Not yet verified».
 - Physical OpenIPC hardware E2E (old E0/P0.7) stays release-blocking for hardware claims.
 
-## Next, in this order
-1. Bring camera E3822A back onto the network (owner + Claude, bench).
-2. Cloudflare TURN key from the owner (`tools/meet_worker/README_UA.md`) — relay is OFF without it.
-3. Test day: owner updates station + camera, ticks «Отримувати тестові версії», runs «Тести 2.1.38»; live Starlink test.
-4. First `promote-to-stable` (`release-channel.yml`, never run yet).
-5. CI on other drone configurations (virtual camera plays: no camera 2, UVC camera 2, no FC, older firmware, ArduPilot);
-   every change passes at least one.
-6. Audit 2.1.37 themes Є («Авто» counter/jitter, ARMING_RUDDER) and Ж (tidy-up; docs part done), then D (tests/CI).
+## Next, in this order (owner plan «План проєкту», approved 2026-12-22)
+Owner page: https://claude.ai/artifact/W6jKhQg85a2Qonr2jkV9BR. A big release is followed by a drone check before the
+next step.
 
-## Deferred (owner: «повернемося пізніше»)
-- E5 WireGuard test; theme Е (uh-meet record encryption, hub key rotation).
-- Camera firmware ideas: faster boot, thermal protection, camera black box, lower latency, A/B, signed firmware, key wipe
-  (`docs/notes/camera-firmware.md`). Herelink as IP bridge; Raspberry Pi as a device (`misc.md`).
-- Cloud accounts, paid distribution + firmware licences, group server self-check/backup (`groups-accounts.md`).
+Stage 1 — release and bench
+1. 2.1.44 released (run 50916861671).
+2. Bench check on camera E3822A.
+3. Bench check on the owner's second drone (ArduPilot + StabX, already here), incl. OSD «тримає точку».
+4. Stock firmware mirror (#850) and camera id = chip serial (#852) — merged.
+
+Stage 2 — groups and network
+1. Groups in the cloud (step 3) and uhwg multi-peer (step 4).
+2. Release 2.1.45 and a bench check on the drone BEFORE step 5.
+3. Step 5: direct tunnels (needs the owner's Cloudflare TURN key, `tools/meet_worker/README_UA.md`).
+4. Own VPS server.
+5. Security check of the new cloud code + daily cloud backup with a tested restore.
+6. Step 6: Starlink test day.
+
+Stage 3 — reliability
+1. Flaky tests.
+2. CI on other drone configurations (virtual camera plays: no camera 2, UVC camera 2, no FC, older firmware, ArduPilot);
+   every change passes at least one.
+3. Dry run of `promote-to-stable` (`release-channel.yml`, never run yet).
+4. Plain-password check in CI.
+5. Audit leftovers Є, Ж, D; uh-meet record encryption and hub key rotation.
+
+Stage 4 — camera before stable
+1. A/B update (design merged, #853).
+2. Signed firmware, key wipe, thermal protection check, faster boot, lower latency, camera black box
+   (`docs/notes/camera-firmware.md`).
+3. Ends with a full audit.
+
+Stage 5 — first stable release.
+
+Stage 6 — licences on (payment after ФОП), project protection.
+
+## Deferred (after stable only)
+- Herelink as an IP bridge; Raspberry Pi as a device (`misc.md`).
 - Additional third-party video streams (archive, P2.6).
 
 ## Release readiness
