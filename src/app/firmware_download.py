@@ -27,13 +27,13 @@ def _sha(value) -> str:
 
 def allowed_url(value, final=False, stock=False) -> bool:
     """Our firmware repository's release on GitHub (stock: OpenIPC's own release, for «Повернути стандартну
-    прошивку»); final: where a download ended after redirects (GitHub's release storage is allowed there, the file's
+    прошивку», or our mirror of it in fpv-uhyliant-releases); final: where a download ended after redirects (GitHub's release storage is allowed there, the file's
     SHA-256 is checked anyway)."""
     try:
         p = urlparse(str(value or "").strip())
         if p.scheme != "https" or p.username or p.password or not p.path:
             return False
-        releases = firmware_pin.STOCK_RELEASES if stock else firmware_pin.OWN_RELEASES
+        releases = (firmware_pin.STOCK_MIRROR, firmware_pin.STOCK_RELEASES) if stock else (firmware_pin.OWN_RELEASES,)
         if p.hostname == "github.com" and p.path.startswith(releases):
             return True
         return final and p.hostname in GITHUB_ASSET_HOSTS
@@ -145,22 +145,34 @@ class FirmwareDownload:
             size = int(pin.get("size"))
         except (TypeError, ValueError):
             size = 0
-        if not allowed_url(pin.get("url"), stock=stock) or not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
+        # Our mirror first (stock builds: fpv-uhyliant-releases), the pin's own «url» after it; each file is checked by
+        # its SHA-256, a wrong or unreachable source only moves on to the next one.
+        urls = [u for u in (pin.get("mirror"), pin.get("url")) if u]
+        if not urls or not all(allowed_url(u, stock=stock) for u in urls):
+            raise ValueError("Невалідні дані прошивки")
+        if not expected or size <= 0 or size > MAX_FIRMWARE_BYTES:
             raise ValueError("Невалідні дані прошивки")
         self.cache.mkdir(parents=True, exist_ok=True)
         target = self.cache / (prefix + expected[:16] + ".tgz")
         if target.is_file() and verify_download(target, pin):
             return str(target)
-        request = urllib.request.Request(
-            pin["url"], headers={"Accept": "application/octet-stream", "User-Agent": "FPV-Uhyliant/firmware"}
-        )
-        try:
-            with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
-                data = _read_response(response, size, stock)
-        except (
-            OSError
-        ) as error:  # no internet and no file in the cache: said plainly, never a dead end (owner 2026-12-15)
+        error = None
+        for url in urls:
+            try:
+                self._download(url, pin, size, prefix, target, stock)
+                return str(target)
+            except (OSError, ValueError) as failed:
+                error = failed
+        if isinstance(error, OSError):  # no internet and no file in the cache: said plainly (owner 2026-12-15)
             raise ValueError(f"Немає файлу прошивки {pin['version']} — підключіться до інтернету") from error
+        raise error
+
+    def _download(self, url, pin, size, prefix, target, stock):
+        request = urllib.request.Request(
+            url, headers={"Accept": "application/octet-stream", "User-Agent": "FPV-Uhyliant/firmware"}
+        )
+        with self.opener(request, timeout=NETWORK_TIMEOUT) as response:
+            data = _read_response(response, size, stock)
         fd, tmp = tempfile.mkstemp(prefix=prefix, suffix=".part", dir=self.cache)
         os.close(fd)
         try:
@@ -173,7 +185,6 @@ class FirmwareDownload:
             os.replace(tmp, target)
         finally:
             Path(tmp).unlink(missing_ok=True)
-        return str(target)
 
     def prefetch(self, delay=20.0, platforms=None) -> threading.Timer:
         """Right after the station started (so after an update too): the pinned image is fetched in the background and
