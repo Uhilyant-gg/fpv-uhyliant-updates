@@ -311,3 +311,88 @@ def test_a_new_code_and_a_reset_without_one_wait_until_it_is_written_down(pcs):
     assert two.cloud.recoveryCode and two.restarts == 0, "the code is on the screen"
     two.cloud.recoveryNoted()
     assert two.restarts == 1
+
+
+def joined(pcs, one=None):
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    return two
+
+
+def test_a_station_with_its_own_keys_and_password_loses_none_of_them(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.camera("Крило", "192.168.1.12")
+    assert two.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    two.boot()
+    two.vault.put("station/ssh-key", b"m" * 32)
+    assert two.passwords.setOwnPassword("otherPass456") == ""
+    two.marks().write_text('[{"name": "Своя"}]', encoding="utf-8")
+    two.cloud.enable(PASSWORD)
+    two.sync()
+    assert two.vault.get("station/ssh-key") == b"k" * 32
+    assert b"m" * 32 in two.vault.get("station/ssh-key-old")
+    assert "otherPass456" in [p for _, p in two.passwords.own("")]
+    assert (two.marks().parent / "map-marks.json.before-cloud").exists()
+    one.sync()
+    assert b"m" * 32 in one.vault.get("station/ssh-key-old")
+    assert "otherPass456" in [p for _, p in one.passwords.own("")]
+    assert one.names() == two.names() == ["Крило", "Ніс"]
+
+
+def test_a_server_made_a_group_is_not_deleted_and_nobody_restarts_in_a_loop(pcs):
+    one = first_pc(pcs)
+    two = joined(pcs)
+    one.use()
+    main = one.account.cloud_entries()[0]["id"]
+    one.account._person()["servers"][0].update(mode="owner", server={"name": "Група"})
+    one.account._save()
+    one.sync()  # no invite code yet: nothing is said about the server
+    two.sync()
+    assert [s["id"] for s in two.account.cloud_entries()] == [main]
+    one.use()
+    one.account.update_server_for(main, invite="ABC123")
+    one.sync()
+    two.sync()
+    one.sync()
+    two.sync()
+    assert two.account.cloud_entries()[0]["mode"] == "member"
+    assert one.account.cloud_entries()[0]["mode"] == "owner"
+
+
+def test_after_a_reset_without_the_code_the_pc_that_has_the_data_keeps_it(pcs):
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.forgot(EMAIL)
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
+    two.cloud.recoveryNoted()
+    two.boot()
+    two.vault.put("station/ssh-key", b"n" * 32)
+    two.sync()
+    one.use()
+    one.cloud.enable("brand new words")
+    one.sync()
+    assert one.vault.get("station/ssh-key") == b"k" * 32
+    assert one.account.callsign == "Сокіл" and one.names() == ["Ніс"]
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+
+
+def test_syncing_a_camera_leaves_what_this_pc_knows_of_the_others(pcs):
+    one = first_pc(pcs)
+    two = joined(pcs)
+    two.use()
+    with two.devices._connect() as db:
+        db.execute("UPDATE devices SET last_seen_address='10.0.0.7'")
+    two.devices._load()
+    one.camera("Хвіст", "192.168.1.11")
+    one.sync()
+    two.sync()
+    two.use()
+    with two.devices._connect() as db:
+        rows = dict(db.execute("SELECT name,last_seen_address FROM devices"))
+    assert rows == {"Ніс": "10.0.0.7", "Хвіст": ""}

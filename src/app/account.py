@@ -807,7 +807,17 @@ class AccountRuntime(QObject):
             if new['mode'] == 'member':
                 new['server'] = dict(new.get('server') or {}, status='pending', network='wireguard')
             person['servers'].append(new)
-        elif old.get('mode') == entry['mode']:
+        elif old.get('mode') != entry['mode']:
+            if old.get('mode') == 'local' and 'cloud' in entry:  # another PC made it a group: join it as a station
+                old.update(mode='member', cloud=entry['cloud'])
+                old['server'] = dict(entry.get('server') or {}, status='pending', network='wireguard')
+            elif 'cloud' in old and entry['mode'] == 'local':  # the group was dissolved
+                old['mode'] = 'local'
+                old.pop('server', None)
+                old.pop('cloud', None)
+            else:
+                return False  # not the same kind of server: nothing is changed, nothing is agreed
+        else:
             if entry.get('server'):
                 old.setdefault('server', {}).update({k: v for k, v in entry['server'].items() if v})
             if 'cloud' in entry:

@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 
 import app_paths
+import key_history
 from connection_profiles import ConnectionStore
 from json_store import write_text_atomic
 from settings_sync import valid_content
@@ -30,7 +31,7 @@ from settings_sync import valid_content
 PERSONAL = ("osd-presets.json", "controller-profiles.json", "controller-actions.json", "map-marks.json")
 SERVER = ("presets.json", "video-presets.json", "camera-audio.json", "osd-logo.json")
 # Of a camera's addresses only what a person or the camera's setup chose: the rest is found out again on each PC.
-LINK_KEYS = ("static", "starlink", "pushPort", "pushCodec", "starlinkSource", "staticSource", "ours", "chosen")
+LINK_KEYS = ("static", "starlink", "pushPort", "pushCodec", "starlinkSource", "staticSource", "ours")
 DEVICE_KEYS = ("name", "type", "host", "port", "connection", "notes")
 
 
@@ -41,6 +42,8 @@ def _own_address(links) -> tuple:
 
 
 KEYS = {"secret:ssh-key": "station/ssh-key", "secret:flash-key": "station/flash-key"}
+# The older keys of every PC of the account, only ever added to (key_history).
+OLD_KEYS = {"secret:ssh-old": "station/ssh-key", "secret:flash-old": "station/flash-key"}
 
 
 class StationData:
@@ -141,17 +144,25 @@ class StationData:
                 raw = None
             if raw:
                 local[key] = base64.b64encode(bytes(raw)).decode("ascii")
+        for key, target in OLD_KEYS.items():
+            old = sorted(key_history.old_keys(self.vault, target))
+            if old:
+                local[key] = base64.b64encode(b"".join(old)).decode("ascii")
         return local
 
     def observable(self, ui):
         """Which keys this PC can see now (only those can be applied, or deleted by their absence)."""
         sid, mode = ui["active"], ui["mode"]
         cameras = {x["id"] for x in ui["devices"]}
+        # A server this PC has but cannot say yet (a group not made yet): neither deleted nor overwritten.
+        unready = {e["id"] for e in ui["servers"] if self._server_value(e) is None}
 
         def check(key: str) -> bool:
             kind, _, rest = key.partition(":")
-            if key == "account" or kind == "server":
+            if key == "account":
                 return True
+            if kind == "server":
+                return rest not in unready
             if kind == "secret":
                 name, _, camera = rest.partition(":")
                 return bool(getattr(self.vault, "available", False)) and (name != "camera-on" or camera in cameras)
@@ -178,21 +189,29 @@ class StationData:
                 continue
             try:
                 if key == "account":
+                    before = self.account.callsign
                     ok = self.account.cloud_callsign(str((value or {}).get("callsign") or ""))
-                    restart |= ok
+                    restart |= ok and before != self.account.callsign
                 elif kind == "server":
+                    before = self.account.cloud_entries()
                     ok = self._apply_server(rest, value)
-                    restart |= ok
+                    restart |= ok and before != self.account.cloud_entries()
                 elif kind == "file":
                     scope, _, name = rest.partition(":")
                     folder = self._folders[1](person) if scope == "me" else self._folders[0](scope)
+                    before = self._read(folder / name)
                     ok = self._apply_file(folder / name, name, value)
-                    restart |= ok
+                    restart |= ok and before != value
                 elif kind == "osd":
                     ok = bool(self.station.applySettings(value))
                 elif key in KEYS:
+                    before = self.vault.get(KEYS[key])
                     ok = self._apply_key(KEYS[key], value)
-                    restart |= ok
+                    restart |= ok and before != self.vault.get(KEYS[key])
+                elif key in OLD_KEYS:
+                    raw = base64.b64decode(str(value).encode("ascii"), validate=True)
+                    key_history.keep_old(self.vault, OLD_KEYS[key], key_history.split(raw))
+                    ok = True
                 else:
                     ok = self.passwords is not None and self.passwords.cloud_apply(key, value)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -209,6 +228,9 @@ class StationData:
     def _apply_file(self, path, name, text) -> bool:
         if not isinstance(text, str) or not valid_content(name, text):
             return False
+        old, copy = self._read(path), Path(str(path) + ".before-cloud")
+        if old is not None and old != text and not copy.exists():
+            write_text_atomic(copy, old)  # what this PC had before the cloud first replaced it
         write_text_atomic(path, text)
         return True
 
@@ -218,7 +240,7 @@ class StationData:
             return False
         old = self.vault.get(target)
         if old and bytes(old) != raw:
-            self.vault.put(target + "-before-cloud", bytes(old))  # cameras flashed with it can still be recovered
+            key_history.keep_old(self.vault, target, [bytes(old)])  # cameras flashed with it stay reachable
         self.vault.put(target, raw)
         return True
 
@@ -272,7 +294,7 @@ class StationData:
                 archivedDeviceIds=archived,
                 activeDeviceId="",
             )
-            if not self.devices.restoreSnapshot(snapshot):
+            if not self.devices.mergeSnapshot(snapshot):
                 return False, False
             if json.dumps(links, sort_keys=True) == before:
                 return True, False

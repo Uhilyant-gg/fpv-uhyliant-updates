@@ -281,7 +281,11 @@ class CameraPasswords(QObject):
     def key_logins(self) -> list:
         """The station's key as the only login ([] without it)."""
         key = self._key()
-        return [("root", key)] if key else []
+        return ([("root", key)] if key else []) + self._old_logins()
+
+    def _old_logins(self) -> list:
+        old = getattr(self.ssh_key, "old_logins", None)
+        return [("root", k) for k in old()] if callable(old) else []
 
     def refind_logins(self, device_id, key_only=False) -> list:
         """The logins for the camera just flashed, wherever it answers (camera_refind): by the record, not by the
@@ -302,8 +306,8 @@ class CameraPasswords(QObject):
         single-core camera a whole SSH handshake). Other cameras: their passwords, the key last."""
         key = self._key()
         if self._runs_ours(device_id):
-            return [("root", key)] if key else []
-        return [*out, ("root", key)] if key else out
+            return self.key_logins()
+        return [*out, *([("root", key)] if key else []), *self._old_logins()]
 
     def has_own(self, device_id) -> bool:
         return valid(self._camera(device_id).get("on"))
@@ -376,9 +380,14 @@ class CameraPasswords(QObject):
                 gens = sorted(every.values(), key=lambda g: (g["at"], g["p"]))[-KEEP:]
                 ok = bool(gens) and self._put(STATION, {"gens": gens})
         elif key == "secret:camera-own" and isinstance(value, dict) and valid(value.get("p")):
+            self._keep_replaced(self._own(), value["p"])
             ok = self._put(OWN, {"p": value["p"], "at": int(value.get("at") or 0)})
         elif key.startswith("secret:camera-on:") and isinstance(value, dict):
-            record = {k: value[k] for k in ("on", "login") if k in value}
+            record = self._camera(key.rsplit(":", 1)[1])
+            for name in ("on", "login"):
+                if name in value:
+                    self._keep_replaced(record.get(name), value[name])
+                    record[name] = value[name]
             record["at"] = int(self._clock())
             ok = self._put(PREFIX + key.rsplit(":", 1)[1], record)
         else:
@@ -386,6 +395,16 @@ class CameraPasswords(QObject):
         if ok:
             self.changed.emit()
         return ok
+
+    def _keep_replaced(self, old, new) -> None:
+        """A password the cloud replaces stays a login: a camera may still have it. The current one is not changed."""
+        if not valid(old) or old == new:
+            return
+        with self._lock:
+            gens = self._station_gens()
+            if old not in [g["p"] for g in gens]:
+                at = gens[-1]["at"] - 1 if gens else 0
+                self._put(STATION, {"gens": (gens[:-1] + [{"p": old, "at": at}] + gens[-1:])[-KEEP:]})
 
     def forget(self, device_id):
         """A camera deleted from the archive: what this PC noted about it leaves (the shared password stays)."""

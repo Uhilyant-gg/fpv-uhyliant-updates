@@ -50,7 +50,7 @@ class Merge:
     push: bool  # the cloud's items changed
 
 
-def merge(local: dict, state: dict, remote: dict, observable) -> Merge:
+def merge(local: dict, state: dict, remote: dict, observable, prefer_mine: bool = False) -> Merge:
     items, apply, push = dict(remote), {}, False
     gone = {
         k for k, e in state.items() if not e.get("h") and k not in local and k.startswith(DELETABLE) and observable(k)
@@ -73,7 +73,10 @@ def merge(local: dict, state: dict, remote: dict, observable) -> Merge:
         if digest(theirs.get("v")) == digest(value):
             continue
         base = entry.get("base")
-        if base is None or entry.get("h") == base:
+        if base is None:
+            # A new PC takes the account's; the PC that held the data before a password reset wipes nothing of its own.
+            wins_mine = prefer_mine and value is not None
+        elif entry.get("h") == base:
             wins_mine = False
         elif digest(theirs.get("v")) == base:
             wins_mine = True

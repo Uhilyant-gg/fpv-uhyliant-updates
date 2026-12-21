@@ -71,11 +71,16 @@ export class Account extends DurableObject {
     return (await this.ctx.storage.get("a")) || null;
   }
 
+  async recent(name, window) {
+    const now = await this.now();
+    return ((await this.ctx.storage.get("hits:" + name)) || []).filter((t) => now - t < window);
+  }
+
   // At most `limit` hits in `window` seconds under `name`.
   async hit(name, limit, window) {
     const now = await this.now();
     const key = "hits:" + name;
-    const recent = ((await this.ctx.storage.get(key)) || []).filter((t) => now - t < window);
+    const recent = await this.recent(name, window);
     if (recent.length >= limit) return false;
     recent.push(now);
     await this.ctx.storage.put(key, recent);
@@ -120,11 +125,21 @@ export class Account extends DurableObject {
     return answer({ session: token, version: 0 });
   }
 
-  async login(body) {
-    if (!(await this.hit("login", 30, HOUR))) return fail("too many", 429);
+  // Only wrong passwords count, mostly against the address they come from: a stranger who knows the e-mail does not
+  // lock the owner out.
+  async login(body, ip) {
+    if (
+      (await this.recent("fail:" + ip, HOUR)).length >= 30 ||
+      (await this.recent("fail", HOUR)).length >= 300
+    )
+      return fail("too many", 429);
     const account = await this.account();
     const given = await sha256hex((account ? account.serverSalt : "") + String(body.authKey || ""));
-    if (!account || !same(given, account.auth)) return fail("auth", 403);
+    if (!account || !same(given, account.auth)) {
+      await this.hit("fail:" + ip, 30, HOUR);
+      await this.hit("fail", 300, HOUR);
+      return fail("auth", 403);
+    }
     const token = await this.session(account);
     await this.ctx.storage.put("a", account);
     return answer({ session: token, wrapped: account.wrapped, version: account.version });
@@ -308,7 +323,7 @@ export async function accountRequest(request, env, url, ip) {
   if (action === "register" && !allowed(env, email)) return json({ error: "closed" }, 403);
 
   const method = { salt: "salt", register: "register", login: "login", reset: "reset", "reset/begin": "resetBegin" };
-  const result = await account[method[action]](body);
+  const result = await account[method[action]](body, ip);
   // The token names its account, so the next request finds it without the e-mail.
   if (result.body.session) result.body.session = id + "." + result.body.session;
   return json(result.body, result.status);

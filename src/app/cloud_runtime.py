@@ -10,6 +10,7 @@ secrets) and in the key store the session and the data key.
 
 from __future__ import annotations
 
+import hashlib
 import time
 import uuid
 
@@ -56,7 +57,7 @@ class CloudAccount(QObject):
         self._done.connect(lambda finish: finish())
         self._busy, self._offline, self._session_over, self._waiting = False, False, False, False
         self._message, self._recovery, self._synced_at, self._code_sent = "", "", 0, False
-        self._restart_after_code = False
+        self._restart_after_code, self._restart_waits = False, False
         data.pc_id = self._pc_id(pc_id_path)
         self._timer = QTimer(self)
         self._timer.setInterval(EVERY_MS)
@@ -125,8 +126,14 @@ class CloudAccount(QObject):
     def _new_link(self, session) -> None:
         old = self._link()
         self._keep_session(session)
-        same = old.get("email") == session.email
-        self._save_link(dict(old, version=-1) if same else {"email": session.email, "version": -1, "state": {}})
+        key = hashlib.sha256(b"uh-data-key" + session.data_key).hexdigest()[:16]
+        link = {"email": session.email, "version": -1, "state": {}, "key": key}
+        if old.get("email") == session.email:
+            if old.get("key") == key:
+                link = dict(old, version=-1)
+            else:  # the cloud's data was wiped (a reset without the recovery code): this PC's own wins
+                link["prefer"] = True
+        self._save_link(link)
         self._session_over = False
 
     # --- what QML sees ---------------------------------------------------------------------------------
@@ -181,9 +188,15 @@ class CloudAccount(QObject):
         self.changed.emit()
         if self._restart_after_code:
             self._restart_after_code = False
-            self.restartRequested.emit()
+            self._restart()
         else:
             self.soon()
+
+    def _restart(self):
+        """Now, or when the station is back on the home screen (asked again at every sync)."""
+        self._restart_waits = not self._idle()
+        if not self._restart_waits:
+            self.restartRequested.emit()
 
     def _say(self, message):
         self._message = message
@@ -274,7 +287,7 @@ class CloudAccount(QObject):
         if self._recovery:  # the new code is on the screen: the restart waits until it is written down
             self._restart_after_code = True
         else:
-            self.restartRequested.emit()
+            self._restart()
 
     def _sign_in(self, password, session_job):
         client = self._client
@@ -387,6 +400,8 @@ class CloudAccount(QObject):
     # --- in step ---------------------------------------------------------------------------------------
     @Slot()
     def syncNow(self):
+        if self._restart_waits:
+            return self._restart()
         if not self._ready() or self._session_over:
             return
         session = self._session()
@@ -403,7 +418,8 @@ class CloudAccount(QObject):
                 version, document = client.pull(session, since)
                 if document is None and version == since:
                     return None
-                result = cloud_doc.merge(local, state, (document or {}).get("items") or {}, observable)
+                items = (document or {}).get("items") or {}
+                result = cloud_doc.merge(local, state, items, observable, prefer_mine=bool(link.get("prefer")))
                 if not result.push:
                     break
                 try:
@@ -427,8 +443,10 @@ class CloudAccount(QObject):
             self._waiting = waiting and not self._idle()
             state = cloud_doc.settle(state, local, result, applied)
             # A change that waits is asked for again: the next pull takes the whole document.
-            self._save_link(dict(self._link(), version=-1 if waiting else version, state=state))
+            saved = dict(self._link(), version=-1 if waiting else version, state=state)
+            saved.pop("prefer", None)
+            self._save_link(saved)
             if restart:
-                self.restartRequested.emit()
+                self._restart()
 
         self._run(job, finish)

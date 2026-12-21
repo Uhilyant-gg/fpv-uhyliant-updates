@@ -167,12 +167,12 @@ def build(rt):
 
     def read_ours(host):
         # The search and «Вказати IP» recognise our «Uhiles» (only SSH, the station's key): a read-only login.
-        key = station_ssh.login()
-        if not key:
+        keys = camera_passwords.key_logins()
+        if not keys:
             return None
         answer = camera_setup.with_camera(
             host,
-            [('root', key)],
+            keys,
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
             lambda session: {'state': 'done', 'text': session.run(_rd.OURS_COMMAND)[1]},
         )
@@ -295,7 +295,9 @@ def build(rt):
     def station_idle():
         # Changes from another PC are applied (and the station restarts) only on the home screen.
         return (
-            not account.inFlight
+            s.canInstallUpdate()[0]  # never armed, recording, broadcasting or flying
+            and not camera_add.shown  # a camera being added, between its flash steps too
+            and not account.inFlight
             and not d.activeId
             and not rt.camera_flash.busy
             and not rt.u.busy
