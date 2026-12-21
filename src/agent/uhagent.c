@@ -1970,7 +1970,15 @@ static int au_ep_steps = 0;  /* steps down in this bad episode: only its first n
  * station itself stays the owner's «1 А» (VP_LINK_OUT_MS: the lowest at once). */
 #define AU_QUIET_WAIT 3
 #define AU_QUIET_STEP 2
-static int au_quiet = 0, au_figs_seen = 0;
+/* Bench 2.1.44 bug 4 (owner's drone, 2026-12-22, clean LAN): after a camera restart the station has no picture for
+ * a few seconds (it waits for the first full frame and says so: video lost / no figures), «Авто» took that for a bad
+ * link and stepped 0.6 → 0.4 Mbit/s; a quiet step of the second stream then kept the quick climb back from starting
+ * (it looked only at the reason), so the video stayed low 40 s on a clean link. Now: until the station has SEEN this
+ * video once (a figure without «lost») since «Авто» started, quiet seconds only wait — up to AU_START_GRACE seconds,
+ * after that a link that never carried the video is stepped down as usual; and any quiet step, the second stream's
+ * too, starts the quick climb back once usable figures come. */
+#define AU_START_GRACE 15
+static int au_quiet = 0, au_figs_seen = 0, au_quiet_stepped = 0, au_video_seen = 0, au_unseen = 0;
 /* The very last step (owner 2026-12-16: the second stream first, then the main video's bitrate and frames, then the
  * main video pauses; the telemetry and the controls go last). At the lowest limits, AU_PAUSE_AFTER steps in a row that
  * found nothing left to lower, on losses or ping (uneven arrival alone is no reason), pause the main video for
@@ -2374,7 +2382,8 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
     au_target = au_good_k;
-    au_quiet = au_figs_seen = 0;
+    au_quiet = au_figs_seen = au_quiet_stepped = 0;
+    au_video_seen = au_unseen = 0;
     au_on = 1;  /* a second kept since the last tick is judged at once (the preset by hand clears them each tick) */
 }
 
@@ -2406,10 +2415,15 @@ static int au_step_down(int w, int h) {
  * clean the link was before (au_clean_run) is kept until a step is really taken: a short outage is no reason. */
 static void au_quiet_second(int kind, int w, int h) {
     au_bad = au_good = 0;
+    if (!au_video_seen && au_unseen < AU_START_GRACE) {
+        au_unseen++;  /* starting: the station waits for its first picture (see AU_START_GRACE) */
+        return;
+    }
     au_quiet++;
     if (au_quiet < AU_QUIET_WAIT || (au_quiet - AU_QUIET_WAIT) % AU_QUIET_STEP) return;
     au_fast = 0;
     au_clean_run = au_episode_short = 0;
+    au_quiet_stepped = 1;
     if (usb_th_on && th_level > 0) { th_level--; au_reason = AR_SECOND_DOWN; au_why = 0; au_trend = 1; return; }
     au_step_down(w, h);
     au_reason = kind; au_why = 0; au_trend = 1;
@@ -2417,8 +2431,10 @@ static void au_quiet_second(int kind, int w, int h) {
 
 /* Usable figures again after quiet seconds: a quick climb back to the last proven rate while the link stays clean. */
 static void au_quiet_end(void) {
-    int stepped = au_reason == AR_NO_VIDEO || au_reason == AR_NO_FIGURES;
+    int stepped = au_quiet_stepped;
     au_quiet = 0;
+    au_quiet_stepped = 0;
+    au_video_seen = 1;  /* the station sees this video: from now on silence counts */
     if (!stepped) return;
     au_reason = AR_NONE; au_trend = 0;
     au_fast = 1;
