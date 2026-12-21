@@ -1039,3 +1039,36 @@ def test_peek_on_the_home_screen_reads_only_the_saved_port_never_searches(tmp_pa
     assert calls and "exec cat /dev/ttyS2" in channel.command, "the saved port is read"
     rt.peek("")
     assert not rt._active and rt._device() == ""
+
+
+class ParamAgent(FakeAgent):
+    def __init__(self):
+        super().__init__()
+        self.params = []
+
+    def fc_ask_params(self, indexes):
+        self.params.append(list(indexes))
+        return True
+
+
+def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
+    """Audit 2.1.37 Є: ArduPilot's ARM switch, rudder arming and battery limits only «went by» before; now the station
+    reads them (8 a second through the agent, the whole list, then again a minute later). MSP drones: never."""
+    from fc_switches import MAV_PARAM_NAMES
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda host: None, tmp_path / "fc.json", run_async=False)
+    agent = ParamAgent()
+    rt.use_agent(agent)
+    set_found(rt, "/dev/ttyS2", 115200, "MAVLink")
+    rt.setActive(True)
+    assert rt.route == "agent" and rt._params.isActive()
+    rt._params.stop()
+    for _ in range(5):
+        rt._ask_params()
+    asked = [i for batch in agent.params for i in batch]
+    assert asked == list(range(len(MAV_PARAM_NAMES))) and all(len(b) <= 8 for b in agent.params)
+    rt._ask_params()
+    assert len(agent.params) == 5, "the whole list read: a pause"
+    rt.setExternal(True)
+    assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
+    rt.setActive(False)
