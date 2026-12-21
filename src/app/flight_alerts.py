@@ -221,8 +221,10 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if limits["cellVoltageMin"] and 0 < cells <= 12 and voltage is not None:
         per_cell = voltage / cells
         if per_cell < limits["cellVoltageMin"]:
+            # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
+            level = "warning" if telemetry.get("armed") is False else "critical"
             alerts.append(
-                {"code": "cell-voltage-low", "level": "critical", "text": f"Низька напруга: {per_cell:.2f} В на банку"}
+                {"code": "cell-voltage-low", "level": level, "text": f"Низька напруга: {per_cell:.2f} В на банку"}
             )
 
     fix = _fresh(telemetry, "gpsFix")

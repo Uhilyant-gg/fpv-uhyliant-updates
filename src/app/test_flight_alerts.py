@@ -117,6 +117,13 @@ class NewAlertsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_threshold("showFailsafe", 2)
 
+    def test_low_voltage_is_amber_on_the_ground_and_critical_in_flight(self):
+        """Owner 2026-12-21: a low battery on the ground is only a warning."""
+        for armed, level in ((False, "warning"), (True, "critical")):
+            telemetry = {"connected": True, "batteryVoltage": 13.6, "cellCount": 4, "armed": armed}
+            found = [a for a in evaluate_alerts(telemetry, {}) if a["code"] == "cell-voltage-low"]
+            self.assertEqual([a["level"] for a in found], [level])
+
     def test_removed_switches_and_battery_percent_are_gone_and_old_values_still_load(self):
         """Owner 2026-12-10: no «Заряд батареї нижче, %», no switches for LQ, GPS, battery % and recording space."""
         for name in ("batteryRemainingMin", "showBatteryRemaining", "showDiskSpace", "showLinkQuality", "showGps"):
