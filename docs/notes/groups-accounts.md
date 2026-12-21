@@ -71,7 +71,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   offline stock, legal side (OpenIPC is open source: licence our add-ons, not OpenIPC itself).
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
-- CLOUD ACCOUNT, stage 1 (merged 2026-12-21, NOT released, NOT verified on real Cloudflare / Brevo / two PCs): spec
+- CLOUD ACCOUNT, stage 1 (released in 2.1.42, NOT verified on real Cloudflare / Brevo / two PCs): spec
   `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`, plan `docs/superpowers/plans/2026-12-21-cloud-account.md`.
   Worker `uh-meet` (`account.js`), station `cloud_crypto/api/doc/station/runtime.py`, UI `CloudSignIn/CloudBlock/RecoveryCode.qml`;
   tests run the real worker locally (`serve_local.mjs`, fixture `local_cloud`). Owner steps: `tools/meet_worker/README_UA.md`
