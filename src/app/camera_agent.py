@@ -332,6 +332,9 @@ class ControlLoop:
             fine_timer.sleep_until(due, stop)
 
 
+REPORT_SECOND_S = 0.9  # a numbered second of the link's figures (QTimer's 1 s may come a little early)
+
+
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -460,6 +463,7 @@ class CameraAgent(QObject):
         self._video_report: dict = {}
         self._video_report_at = 0.0
         self._video_report_no = 0  # each second's own number (0…255): the camera judges each second once
+        self._video_report_no_at = -1e9
         self._table: tuple[str, int] | None = None
         self._table_sent_at = 0.0
         self._message = ""
@@ -2745,9 +2749,14 @@ class CameraAgent(QObject):
 
     def set_video_report(self, report: dict):
         """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
-        self._video_report_no = (self._video_report_no + 1) & 0xFF
+        now = time.monotonic()
+        if now - self._video_report_no_at >= REPORT_SECOND_S:
+            # A new number at most once a real second, however often the figures come (e2e 10d+++: twice a second
+            # counted each second twice on the camera and a Starlink handover stepped «Авто» down).
+            self._video_report_no = (self._video_report_no + 1) & 0xFF
+            self._video_report_no_at = now
         self._video_report = {**dict(report or {}), "second": self._video_report_no} if report else {}
-        self._video_report_at = time.monotonic()
+        self._video_report_at = now
 
     def set_presets_table(self, text: str, table_id: int):
         """The station's presets and «Авто»'s limits: sent when the camera holds another table."""
