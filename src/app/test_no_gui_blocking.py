@@ -197,6 +197,36 @@ def test_recordings_list_skips_a_file_deleted_meanwhile(tmp_path, monkeypatch):
     assert [r["name"] for r in runtime.recordings] == ["a.mp4"]
 
 
+def test_the_recordings_folder_is_read_off_the_screens_thread(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from PySide6.QtCore import QSettings
+
+    from dvr_runtime import DvrRuntime
+
+    app()
+    folder = tmp_path / "rec"
+    folder.mkdir()
+    (folder / "a.mp4").write_bytes(b"x")
+    runtime = DvrRuntime(settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat), default_folder=str(folder))
+    release, seen = threading.Event(), []
+    real = Path.iterdir
+
+    def slow(self):
+        if self == folder:
+            seen.append(threading.current_thread() is threading.main_thread())
+            release.wait(5)  # a sleeping disk
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", slow)
+    started = time.monotonic()
+    runtime.refreshRecordings()
+    assert time.monotonic() - started < 1 and runtime.recordings == []
+    release.set()
+    assert wait_until(lambda: [r["name"] for r in runtime.recordings] == ["a.mp4"])
+    assert seen == [False]
+
+
 def test_mavlink_stop_never_waits_and_keeps_the_running_thread(monkeypatch):
     import mavlink_runtime
 
