@@ -5,13 +5,13 @@ import { join } from "node:path";
 
 export async function loadWorker() {
   const dir = mkdtempSync(join(tmpdir(), "uh-meet-"));
-  for (const name of ["worker", "account"]) {
+  for (const name of ["worker", "account", "licence", "payments"]) {
     const source = readFileSync(new URL(`./${name}.js`, import.meta.url), "utf8")
       .replace(
         'import { DurableObject } from "cloudflare:workers";',
         "class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }",
       )
-      .replaceAll('"./account.js"', '"./account.mjs"');
+      .replace(/"\.\/(\w+)\.js"/g, '"./$1.mjs"');
     writeFileSync(join(dir, name + ".mjs"), source);
   }
   return import("file://" + join(dir, "worker.mjs").replace(/\\/g, "/"));

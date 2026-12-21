@@ -132,6 +132,12 @@ class CloudAccount(QObject):
             return None
         return cloud_api.Session(link["email"], bytes(token).decode("ascii"))
 
+    def current_session(self):
+        """The signed-in session for the licences (licences.py; any thread), None when signed out."""
+        if not self.available or self._session_over:
+            return None
+        return self._session()
+
     def _keep_session(self, session) -> None:
         self._vault.put("cloud/token-" + self._account.personId, session.token.encode("ascii"))
 

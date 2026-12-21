@@ -28,3 +28,12 @@ class_name = "Account"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Account"]
+
+# The firmware licences (licence.js): one object for the whole ledger.
+[[durable_objects.bindings]]
+name = "LICENCES_DB"
+class_name = "Licences"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["Licences"]

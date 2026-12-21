@@ -19,6 +19,8 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             {
                 "AccountPanel.qml",
                 "CloudBlock.qml",
+                "LicenceLine.qml",
+                "DeveloperPanel.qml",
                 "CloudSignIn.qml",
                 "AudioPanel.qml",
                 "CenterPopup.qml",

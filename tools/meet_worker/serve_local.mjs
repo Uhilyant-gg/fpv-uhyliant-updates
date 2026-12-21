@@ -1,15 +1,18 @@
 // The worker over HTTP on this PC, without Cloudflare and Brevo, for the station's tests: everything is in memory,
 // the letters are kept and shown at GET /__mail. Prints its port on the first line.
-//   node serve_local.mjs [--no-mail] [--emails=a@b.com,…]
+//   node serve_local.mjs [--no-mail] [--emails=a@b.com,…] [--licences] [--developers=a@b.com,…]
 import { createServer } from "node:http";
 import { loadWorker, namespace } from "./load_worker.mjs";
 
 const mod = await loadWorker();
 const flags = process.argv.slice(2);
-const env = { WHERE: namespace(mod.Where), ACCOUNT: namespace(mod.Account) };
+const env = { WHERE: namespace(mod.Where), ACCOUNT: namespace(mod.Account), LICENCES_DB: namespace(mod.Licences) };
 if (!flags.includes("--no-mail")) Object.assign(env, { BREVO_API_KEY: "test", MAIL_FROM: "station@example.com" });
 const emails = flags.find((f) => f.startsWith("--emails="));
 if (emails) env.ACCOUNT_EMAILS = emails.slice("--emails=".length);
+if (flags.includes("--licences")) env.LICENCES = "on";
+const developers = flags.find((f) => f.startsWith("--developers="));
+if (developers) env.DEVELOPER_EMAILS = developers.slice("--developers=".length);
 
 const mail = [];
 globalThis.fetch = async (url, init) => {

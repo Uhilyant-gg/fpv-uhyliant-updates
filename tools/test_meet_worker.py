@@ -11,7 +11,12 @@ HERE = Path(__file__).resolve().parent / 'meet_worker'
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='Node.js is not installed')
 @pytest.mark.parametrize(
-    ('script', 'said'), [('test_worker.mjs', 'worker ok'), ('test_account_worker.mjs', 'account ok')]
+    ('script', 'said'),
+    [
+        ('test_worker.mjs', 'worker ok'),
+        ('test_account_worker.mjs', 'account ok'),
+        ('test_licence_worker.mjs', 'licence worker: ok'),
+    ],
 )
 def test_the_worker(script, said):
     done = subprocess.run(['node', str(HERE / script)], capture_output=True, text=True, timeout=60, check=False)

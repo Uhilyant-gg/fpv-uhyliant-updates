@@ -27,6 +27,7 @@ def expose(rt):
         ('dataTransfer', rt.transfer),
         ('cloudAccount', rt.cloud),
         ('keyRotation', rt.key_rotation),
+        ('licences', rt.licences),
         ('cameraPasswords', rt.camera_passwords),
         ('pairingRegistry', rt.pairing),
         ('mavlinkRuntime', rt.m),

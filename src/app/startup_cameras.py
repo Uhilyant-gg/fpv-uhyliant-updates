@@ -328,6 +328,15 @@ def build(rt):
     d.changed.connect(cloud.soon)
     camera_passwords.changed.connect(cloud.soon)
     account.changed.connect(cloud.soon)
+    # Firmware licences (owner 2026-12-21): asked only right before a NEW camera is written, never in a flight.
+    from licences import Licences
+
+    licences = Licences(
+        '' if x.first_run_acceptance_smoke else meet.base_url(), cloud.current_session, d, DATA / 'licences.json'
+    )
+    cloud.changed.connect(licences.follow)
+    camera_reflash.licence = licences.use
+    rt.camera_flash.licence = licences.use
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):

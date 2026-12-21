@@ -147,8 +147,9 @@ def pytest_terminal_summary(terminalreporter):
 
 
 @contextlib.contextmanager
-def start_local_cloud():
-    """The real worker (tools/meet_worker/serve_local.mjs) on this PC, empty, with its letters kept."""
+def start_local_cloud(*flags):
+    """The real worker (tools/meet_worker/serve_local.mjs) on this PC, empty, with its letters kept (flags: its own,
+    e.g. --licences, --developers=a@b.com)."""
     import json
     import shutil
     import subprocess
@@ -160,7 +161,7 @@ def start_local_cloud():
     if node is None:
         pytest.skip('Node.js is not installed')
     script = Path(__file__).resolve().parents[2] / 'tools' / 'meet_worker' / 'serve_local.mjs'
-    process = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([node, str(script), *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         url = 'http://127.0.0.1:%d' % int(process.stdout.readline())
 

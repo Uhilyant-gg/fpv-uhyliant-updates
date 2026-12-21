@@ -635,6 +635,30 @@ Account and ends by switching to the new account (restart).
 
 ## Firmware licences (owner's idea, 2026-12-04; draft concept, details to be agreed later)
 
+BUILT (2026-12-21, owner: no real payment yet — no ФОП; the foundation so a provider plugs in later):
+- Cloud (`tools/meet_worker/licence.js`, tests `test_licence_worker.mjs`): one ledger per account (balance, history:
+  granted / taken / spent with the device and its name, by whom, when; bought later), device bindings (a hash of the
+  camera's MAC → the account; a bound device is free for anyone, for good), the developer = the accounts in the
+  secret DEVELOPER_EMAILS (flash free, «Панель розробника»; never in the code), the tester status «безкоштовно»,
+  prices/packs (1/5/10/50, no prices yet) kept in the cloud and changed from the developer's station without a
+  release. Licences granted to an e-mail with no account yet wait for it. Spending is OFF until the secret
+  LICENCES = on: before that every flash is free and nothing is bound.
+- Payment: `payments.js` — a provider interface (start → the provider's own page; paid → the provider's signed call
+  `/v1/licence/paid/<name>`, credited once per its ref) with the stub provider: «оплата ще не підключена». A real one
+  (monobank acquiring likely) = one module + its secrets + PAYMENT_PROVIDER.
+- Station (`licences.py`): «Ліцензії: N» in «Акаунт»; before a NEW camera is flashed (network or adapter) the one
+  question says «Прошивка використає 1 ліцензію (залишиться N−1)», with 0 «Так, прошити» is off and the reason is
+  plain; the cloud is asked again right before writing (refused = nothing written). An update of a camera that runs
+  Uhiles, or re-flashing a bound camera, asks nothing and never needs the cloud (the account's bound cameras are
+  kept on the PC); a new camera offline: «потребує зв’язку з хмарою». Nothing here touches a flight.
+- A licence is bound to the camera FOREVER (owner 2026-12-21): returning it to stock firmware (a later session) never
+  frees or refunds it, flashing Uhiles on it again stays free; no refund API or flow for users — in special cases the
+  developer grants a new licence from «Панель розробника».
+- The device key is the camera's MAC (U-Boot's ethaddr) for now; the chip's own serial comes with the camera's
+  ticket check (below), not built.
+- NOT built yet: payment, the camera's signed ticket check, the offline stock, unit pools on a group server, a
+  «write-off» for a lost drone.
+
 - What is bought: one licence = the right to flash one device with our firmware (OpenIPC plus our add-ons:
   the camera agent, controls over IP, «Авто» on the camera...). It binds for good to the device's hardware
   (the chip's serial); updating, re-flashing and recovering the same device are free. OpenIPC itself is open

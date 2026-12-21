@@ -12,6 +12,9 @@ Item {
  readonly property bool known: typeof cameraAdd !== "undefined" && cameraAdd !== null
  readonly property string phase: known ? cameraAdd.phase : ""
  readonly property bool adapter: phase === "adapter"
+ // The licence line under the one question (licences.py): {text, blocked}; re-read when the balance changes.
+ readonly property var licence: phase === "confirm" && known && typeof licences !== "undefined" && licences !== null
+   ? (licences.balance, licences.on, licences.signedIn, licences.questionFor(cameraAdd.deviceId, cameraAdd.updating)) : ({text: "", blocked: false})
  // The one question («Камеру буде прошито з нуля…»), the login being checked or asked, or the adapter flashing: only the
  // explicit buttons (owner 2.1.14). Flashing over the network goes on by itself: the window may close then.
  readonly property bool closeBlocked: phase === "confirm" || phase === "claim" || phase === "reset" || (adapter && typeof cameraFlash !== "undefined" && cameraFlash !== null && cameraFlash.busy)
@@ -152,6 +155,16 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
     spacing: 12
     Text { Layout.fillWidth: true; text: root.known ? cameraAdd.question : ""; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap }
+    // Firmware licences (licences.py): «Прошивка використає 1 ліцензію (залишиться N−1)», or why a new camera cannot
+    // be flashed now. An update asks nothing.
+    Text {
+     objectName: "cameraAddLicence"
+     visible: text !== ""
+     Layout.fillWidth: true
+     text: root.licence.text || ""
+     color: root.licence.blocked ? theme.bad : theme.text
+     font.pixelSize: 14; wrapMode: Text.WordWrap
+    }
     // Uhiles is the only firmware the station puts on a camera (owner, 2026-12-08): one question, one button.
     RowLayout {
      spacing: 12
@@ -159,6 +172,7 @@ Item {
       objectName: "cameraAddConfirm"
       big: false
       text: root.known && cameraAdd.updating ? "Оновити" : "Так, прошити"
+      enabled: !root.licence.blocked
       onClicked: cameraAdd.confirm()
       HoverHint { text: root.known && cameraAdd.updating ? "Станція запише нову версію Uhiles по мережі, а потім сама підготує камеру. Лише на землі." : "Uhiles — прошивка станції. Пароля немає: станція входить ключем, записаним під час прошивки." }
      }

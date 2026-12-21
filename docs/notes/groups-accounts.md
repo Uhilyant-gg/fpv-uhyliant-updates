@@ -69,6 +69,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   on a device, no licence = no flashing. Draft written to docs/REMOTE_OPERATIONS_CONCEPT.md («Firmware
   licences»), to be detailed later. Depends on cloud accounts. Open: price model, payment provider,
   offline stock, legal side (OpenIPC is open source: licence our add-ons, not OpenIPC itself).
+- LICENCE FOUNDATION built 2026-12-21 (PR «Ліцензії: основа»; NOT released, NOT checked on a real camera or the real
+  Cloudflare): Worker `licence.js` (ledger, bindings, developer API, prices) + `payments.js` (stub provider);
+  station `licences.py`, `LicenceLine.qml` («Ліцензії: N» in «Акаунт»), `DeveloperPanel.qml` (developer only),
+  the line under «Камеру буде прошито…» (CameraAddDialog), the gate right before writing in camera_reflash /
+  camera_flash. Off until the owner sets the Worker secrets DEVELOPER_EMAILS and LICENCES=on (README_UA.md).
+  Tests: `test_licence_worker.mjs`, `test_licences.py` (grant → flash −1 → re-flash free → take back against
+  serve_local), `test_licence_ui_qml.py`. Waits: ФОП + monobank acquiring for payment, the camera ticket check.
 - Proposed, not agreed: group server status card with self-check, group action log, group server
   backup to a file.
 - CLOUD ACCOUNT, stage 1 (released in 2.1.42, NOT verified on real Cloudflare / Brevo / two PCs): spec
