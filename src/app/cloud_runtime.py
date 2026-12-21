@@ -40,6 +40,10 @@ CODE_S = 30 * 60  # a letter's code lives this long (tools/meet_worker/account.j
 TEXT = {
     "offline": "Немає зв’язку з хмарою: працюємо з копією на цьому ПК.",
     "auth": "Пошта або пароль неправильні.",
+    # «Увійти» in «Акаунт» with a password that is not this station's and that the cloud refused (owner 2026-12-22:
+    # «Пошта або пароль неправильні» did not say which password is meant).
+    "not station": "Це не пароль акаунта на цьому ПК, і хмара його не прийняла. Введіть пароль, яким входите в "
+    "станцію.",
     "exists": "У хмарі вже є акаунт з цією поштою, але з іншим паролем. Введіть той пароль.",
     "closed": "Ця пошта не дозволена в хмарі (список ACCOUNT_EMAILS).",
     "code": "Код із листа неправильний або вже не діє.",
@@ -355,8 +359,10 @@ class CloudAccount(QObject):
             try:
                 return client.login(email, password)
             except cloud_api.CloudError as error:
-                if error.code != "auth" or not may_register:
+                if error.code != "auth":
                     raise
+                if not may_register:
+                    raise cloud_api.CloudError("not station") from error
             # No such account (or another password: then «exists»): first a letter confirms the address.
             client.signup(email)
             return None
