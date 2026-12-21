@@ -143,6 +143,23 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   прошивку» drops the camera's `on` (`flashed_stock`). Tests: `test_camera_passwords.py`, `test_cloud_runtime.py`,
   `test_flash_mark.py` (group server), `test_camera_lost.py`, `test_key_rotation.py`; e2e `run_hidden_passwords`
   (virtual camera: two ids → two passwords, a second «PC» logs in, a new one on the ground).
+- PLAN STEP 4 — CAMERA KNOWS EACH STATION + ITS OWN CLOUD PASS (2026-12-22; built, NOT released, NOT verified on a
+  real camera). Firmware `uhwg` (fpv-uhyliant-firmware PR #77): `/etc/uhyliant/wg.peers` = one peer per station
+  («<key> <ip/32> <meet id|-> <endpoint|->»), `uhwg peer list|add|del|set` act at once and are kept; the hub stays as it
+  is; a config with no hub (step 5) and up to 4 `address=` are accepted; a station with a stale handshake is looked up
+  in the rendezvous (≤ every 60 s); `uhwg token set|hash|clear` = the camera's pass (`/etc/uhyliant/cloud.token`); every
+  120 s, ONLY with a fresh station note armed=0, the camera asks `GET /v1/cam/<camera meet id>/removed` and drops those
+  stations itself (never the hub). A fresh note armed=1 refuses every `peer`/`token` change (exit 3). `uhwg clear`
+  («Втрачено») wipes stations and pass. `uhwg status`' handshake/rx/endpoint are now the hub's (were the first peer's).
+  Worker `tools/meet_worker/camera.js` (own file; storage = the `Where` class under «cam:<id>», no migration):
+  `PUT /v1/cam/<id>/pass` (first pass pins; a new one needs `{"old"}`), `GET|PUT /v1/cam/<id>/removed` (that pass
+  only), `setRemoved(env, id, keys)` for the group object (step 3/5, server side). Station: `camera_pass.py`; the pass
+  is kept in the camera's record of `camera_passwords` (`pass`, `passAt`, `passOld`; to the account with
+  `secret:camera-on:<id>`, newer wins), made anew with every camera-password change; `camera_prepare._pass_step` puts
+  it on the camera only when it has none or this account's earlier one («other» = someone else's camera, left alone,
+  looked at every 30 min), pins it in the cloud, retries every 5 min while offline. The peer LIST is not sent yet (step
+  5 gives it: `camera_pass.peers_command`). E2E: `run_ours_stations` (virtual camera, real uhwg). Firmware needs the
+  tag of the next station release (camera tag = station version).
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

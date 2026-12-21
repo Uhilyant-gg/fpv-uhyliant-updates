@@ -833,35 +833,48 @@ UHWG_URL = (
 HUB_AT = "/etc/vcam/hub_at"
 
 WG_STAND_IN = r"""#!/bin/sh
-# The virtual camera's `wg`: remembers the peer and its endpoint; a handshake happens only while the endpoint is the
-# hub's current address (/etc/vcam/hub_at). The bytes received grow every second while it is (the station's
-# heartbeat through the tunnel) and stand still otherwise; the last handshake's time stays, as in the kernel.
+# The virtual camera's `wg`: remembers each peer and its endpoint (/var/run/vcam-wg/peers: «<key> <endpoint|->»). The
+# hub (wg.conf's hub_key) shakes hands only while its endpoint is the hub's current address (/etc/vcam/hub_at); the
+# bytes received grow every second while it is (the station's heartbeat) and stand still otherwise; the last
+# handshake's time stays, as in the kernel. Another peer (a station of the group, plan step 4) never answers here.
 S=/var/run/vcam-wg
 mkdir -p "$S"
+touch "$S/peers"
+hub=$(sed -n 's/^hub_key=//p' /etc/uhyliant/wg.conf 2>/dev/null | head -n 1)
+keep() { awk -v k="$1" '$1 != k' "$S/peers" >"$S/peers.new"; echo "$1 ${2:--}" >>"$S/peers.new"; mv "$S/peers.new" "$S/peers"; }
 case "$1" in
 genkey) head -c 32 /dev/urandom | base64 ;;
 pubkey) k=$(cat); printf '%s' "$k" | sha256sum | head -c 43 | tr 'abcdef' 'ABCDEF'; echo "=" ;;
 set)
 	shift 2
+	p=
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		listen-port) echo "$2" >"$S/listen"; shift 2 ;;
 		private-key | allowed-ips | persistent-keepalive) shift 2 ;;
-		peer) echo "$2" >"$S/peer"; shift 2 ;;
-		endpoint) echo "$2" >"$S/endpoint"; shift 2 ;;
+		peer)
+			p=$2
+			grep -q "^$p " "$S/peers" || keep "$p" -
+			[ "$p" = "$hub" ] && echo "$p" >"$S/peer"
+			shift 2 ;;
+		endpoint) keep "$p" "$2"; [ "$p" = "$hub" ] && echo "$2" >"$S/endpoint"; shift 2 ;;
+		remove) awk -v k="$p" '$1 != k' "$S/peers" >"$S/peers.new"; mv "$S/peers.new" "$S/peers"; shift ;;
 		*) shift ;;
 		esac
 	done ;;
 show)
 	ep=$(cat "$S/endpoint" 2>/dev/null)
+	others=$(awk -v h="$hub" '$1 != h' "$S/peers")
 	case "$3" in
 	latest-handshakes)
 		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then date +%s >"$S/hs"; fi
-		echo "$(cat "$S/peer" 2>/dev/null) $(cat "$S/hs" 2>/dev/null || echo 0)" ;;
-	endpoints) echo "$(cat "$S/peer" 2>/dev/null) $ep" ;;
+		[ -n "$hub" ] && echo "$hub $(cat "$S/hs" 2>/dev/null || echo 0)"
+		echo "$others" | awk 'NF { print $1, 0 }' ;;
+	endpoints) [ -n "$hub" ] && echo "$hub $ep"; echo "$others" | awk 'NF { print $1, ($2 == "-" ? "(none)" : $2) }' ;;
 	transfer)
 		if [ -n "$ep" ] && [ "$ep" = "$(cat /etc/vcam/hub_at 2>/dev/null)" ]; then date +%s >"$S/rx"; fi
-		echo "$(cat "$S/peer" 2>/dev/null) $(cat "$S/rx" 2>/dev/null || echo 0) 0" ;;
+		[ -n "$hub" ] && echo "$hub $(cat "$S/rx" 2>/dev/null || echo 0) 0"
+		echo "$others" | awk 'NF { print $1, 0, 0 }' ;;
 	esac ;;
 esac
 """
@@ -871,7 +884,7 @@ IP_STAND_IN = r"""#!/bin/sh
 case "$*" in
 "link add dev wg0 type wireguard") mkdir -p /sys/class/net/wg0; rm -rf /var/run/vcam-wg ;;
 "link del dev wg0") [ -d /sys/class/net/wg0 ] || exit 1; rm -rf /sys/class/net/wg0 /var/run/vcam-wg ;;
-"address add "*" dev wg0" | "link set up dev wg0") ;;
+"address add "*" dev wg0" | "link set up dev wg0" | "route replace "*" dev wg0" | "route del "*" dev wg0") ;;
 "-6 -o address show scope global") ;;
 *) exec /bin/busybox ip "$@" ;;
 esac

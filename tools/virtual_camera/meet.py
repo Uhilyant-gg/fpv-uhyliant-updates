@@ -4,6 +4,8 @@ Same three calls and rules (first token pins an id; 403 for another; an unchange
 6 h). The «public address» of a writer is what the test says (``public``: id -> address), since here everyone
 connects from 127.0.0.1; with ``real_ip`` (net_move.py: network namespaces behind NATs) it is where the request came
 from, as on Cloudflare. ``turn``: the TURN credentials /v1/turn/<id> gives the record's owner (None: 501, no key).
+The cameras' own passes and removed stations (tools/meet_worker/camera.js, plan step 4): ``passes`` camera id ->
+sha256 of its pass, ``removed`` camera id -> station keys; the same rules (first pass pins, a new one needs the old).
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import threading
 import time
 
 ID = re.compile(r"^/v1/where/([0-9a-f]{32})$")
+CAM = re.compile(r"^/v1/cam/([0-9a-f]{32})/(pass|removed)$")
 REFRESH_S = 6 * 3600
 
 
@@ -25,6 +28,8 @@ class MeetStandIn:
         self.turn = turn
         self.public: dict[str, str] = {}
         self.writes = 0
+        self.passes: dict[str, str] = {}
+        self.removed: dict[str, list] = {}
         stand_in = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -42,7 +47,38 @@ class MeetStandIn:
             def _from(self, key):
                 return self.client_address[0] if real_ip else stand_in.public.get(key, "")
 
+            def _cam(self, method):
+                match = CAM.match(self.path)
+                auth = self.headers.get("authorization") or ""
+                token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+                body = self.rfile.read(int(self.headers.get("content-length") or 0)) if method == "PUT" else b""
+                if not match:
+                    return self._send(404, {"error": "not found"})
+                if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+                    return self._send(401, {"error": "token"})
+                cam, what = match.groups()
+                th = hashlib.sha256(token.encode()).hexdigest()
+                held = stand_in.passes.get(cam)
+                try:
+                    data = json.loads(body or b"{}")
+                except ValueError:
+                    return self._send(400, {"error": "json"})
+                if what == "pass" and method == "PUT":
+                    old = str(data.get("old") or "")
+                    if held and held != th and hashlib.sha256(old.encode()).hexdigest() != held:
+                        return self._send(403, {"error": "taken"})
+                    stand_in.passes[cam] = th
+                    return self._send(200, {"ok": True})
+                if held != th:
+                    return self._send(403, {"error": "token"})
+                if method == "GET":
+                    return self._send(200, {"removed": list(stand_in.removed.get(cam, []))})
+                stand_in.removed[cam] = sorted(set(data.get("removed") or []))
+                return self._send(200, {"ok": True})
+
             def do_GET(self):
+                if self.path.startswith("/v1/cam/"):
+                    return self._cam("GET")
                 if self.path == "/v1/ip":
                     return self._send(200, {"ip": self._from("station")})
                 match = ID.match(self.path)
@@ -52,6 +88,8 @@ class MeetStandIn:
                 return self._send(200, {"rec": stored["rec"], "ip": stored["ip"], "at": stored["at"], "you": ""})
 
             def do_PUT(self):
+                if self.path.startswith("/v1/cam/"):
+                    return self._cam("PUT")
                 match = ID.match(self.path)
                 if not match:
                     return self._send(404, {"error": "not found"})
