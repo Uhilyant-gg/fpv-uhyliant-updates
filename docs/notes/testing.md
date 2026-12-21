@@ -17,6 +17,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   frames offered, not 45 taken: Media Foundation started late, nothing recorded), home_connection_qml (8-s «checking»
   window of real time ran out on a slow runner), net_priority (2-ms socket timeout made the station's sendto time out on
   the saturated link; now non-blocking as camera_agent), route_discovery (one test reached the real 192.168.0.x).
+  Flakes fixed 2026-12-22 (#854): window_clicks_stay_qml «the map is there» (the map's Loader is asynchronous; waited a
+  fixed 0.6 s, now waits for the map), packaged-first-run over 10 s (the whole runner 4-5x slower at once; now up to
+  three launches, the budget met by the fastest, any other rejection fails at once), virtual-camera-e2e «тиша»
+  (`втрачено: 1`: the kernel dropped a sound packet when the receive socket overflowed with video while the script did
+  SSH/imports; now 8 MB buffer + drain before measuring). camera_update_card_qml «60 s timeout»: no failed run in the
+  logs, not reproduced. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
+  flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
+- OTHER DRONES IN CI (owner plan 2026-12-17, universality): tools/virtual_camera/drones.py profiles (bench, no-fc,
+  ardupilot, betaflight-old-uvc = Betaflight 4.3.2 + CRSF + USB camera 2, inav); the camera's console «дрон <профіль>»
+  / `--drone`. drone_e2e.py: add → Uhiles → prepare (bring_up_ours, shared with e2e.py), then video, agent, the
+  camera's own FC scan + the station's reading of it, FC data through the agent, camera 2 present/absent. verify.yml
+  job `virtual-camera-drones` (matrix from `changes`): a PR runs ONE profile in turn (PR number), main/nightly/manual
+  run all; ~2 min each, in parallel, below e2e's 8.5 min, so no extra wall time.
 
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then

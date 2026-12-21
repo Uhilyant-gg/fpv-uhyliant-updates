@@ -24,8 +24,8 @@ verbatim in `docs/notes/roadmap-archive-2026-12-19.md` (P0.x stories, E0–E8, P
 2. Cloudflare TURN key from the owner (`tools/meet_worker/README_UA.md`) — relay is OFF without it.
 3. Test day: owner updates station + camera, ticks «Отримувати тестові версії», runs «Тести 2.1.38»; live Starlink test.
 4. First `promote-to-stable` (`release-channel.yml`, never run yet).
-5. CI on other drone configurations (virtual camera plays: no camera 2, UVC camera 2, no FC, older firmware, ArduPilot);
-   every change passes at least one.
+5. DONE 2026-12-22: CI on other drone configurations (virtual camera plays: no FC, ArduPilot only, older Betaflight +
+   UVC camera 2, INAV; an older Uhiles is the bench e2e's 10f); every PR passes one, main all (`docs/notes/testing.md`).
 6. Audit 2.1.37 themes Є («Авто» counter/jitter, ARMING_RUDDER) and Ж (tidy-up; docs part done), then D (tests/CI).
 
 ## Deferred (owner: «повернемося пізніше»)

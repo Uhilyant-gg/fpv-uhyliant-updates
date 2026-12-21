@@ -62,11 +62,11 @@
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Є («Авто» counter/jitter,
   ARMING_RUDDER), Ж (tidy-up) — not started.
-  Flakes seen once, not fixed: `test_window_clicks_stay_qml` («the map is there», Windows), `test_camera_update_card_qml`
-  (60 s timeout, Linux), `packaged-first-run` over its 10 s budget (passed on rerun).
+  CI flakes and other drones in CI (no-fc, ArduPilot, old Betaflight + USB camera 2, INAV): done 2026-12-22,
+  `docs/notes/testing.md` («CI SPEED AND FLAKES», «OTHER DRONES IN CI»).
   NEXT: plan «акаунти і групи», step 1 = PR #843 (open, waits for the owner's Cloudflare token); then (order in
   `DELIVERY_ROADMAP.md`) camera E3822A back on the network -> Cloudflare TURN key -> test day ->
-  first promote-to-stable (release-channel.yml, never run) -> CI on other drone configurations -> themes Є/Ж.
+  first promote-to-stable (release-channel.yml, never run) -> themes Є/Ж.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
@@ -77,8 +77,6 @@
 - Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
 - DEFERRED by the owner («повернемося пізніше»): camera firmware ideas (faster boot, thermal protection, camera black box,
   lower latency, A/B, signed firmware, key wipe, IP failsafe on camera); Herelink as an IP bridge; Raspberry Pi as a device — `misc.md`, `camera-firmware.md`.
-- PLANNED (owner 2026-12-17), after a ready working version: CI on other configurations — the virtual camera plays other
-  drones (no camera 2, UVC camera 2, no FC, older verified firmware, ArduPilot); every change passes at least one.
 - Not decided/started: cloud accounts, paid distribution + firmware licences, group server self-check/action log/backup — `groups-accounts.md`.
 - Not built / unverified on hardware: almost everything marked «NOT verified» in the notes; the list is in `testing.md` («Not yet verified»).
 - Local checks: CI uses Python 3.11; CI layout, shards and the release gate: `docs/notes/testing.md` («CI SPEED AND FLAKES»).
