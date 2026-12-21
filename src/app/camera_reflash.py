@@ -472,7 +472,7 @@ class CameraReflash(QObject):
         keep = keep or (bool(key_line) and own_firmware.is_ours(values))
         if self.licence is not None:
             # A new camera spends one licence (licences.py); a camera already running Uhiles never asks.
-            refused = self.licence(device_id, macs, own_firmware.is_ours(values))
+            refused = self.licence(device_id, macs, own_firmware.is_ours(values), chip=seen.get("chip", ""))
             if refused:
                 return {"state": "failed", "text": refused}
         _, old = session.run(OLD_SYSUPGRADE)

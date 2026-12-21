@@ -94,7 +94,7 @@ def make_fakes():
             self._item(did)["onboardingState"] = state
             self.changed.emit()
 
-        def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+        def note_camera_identity(self, did, mac="", macs=(), prepared=None, chip=""):
             ident = self._item(did)["openipcIdentity"]
             ident.update(mac=mac, macs=list(macs))
             if prepared and isinstance(ident.get("prepared"), dict):

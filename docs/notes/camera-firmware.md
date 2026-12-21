@@ -153,6 +153,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   address only with «Адреса станції» chosen): not a station switch, unless the owner says he did not click. RtpStats: a new sender
   address (WireGuard → LAN) or a sequence jump ≥3000 is a restart, not loss. Real camera: check the knocks in its log,
   the search finding it at a new DHCP address, the WG→LAN switch in the preflight.
+- CHIP SERIAL = THE CAMERA'S LASTING ID (plan stage 1, 2026-12-22; not released, NOT verified on a real camera):
+  camera_identity.READ_COMMAND also reads the SoC serial — `ipcinfo -i` (SigmaStar eFuse id, the one uhmac uses), then
+  /sys/devices/soc0/serial_number, then /proc/cpuinfo «Serial»; the first 8–64 hex digits that are not all 0 / all f
+  win (identity['chip'], written only by preparation, never by a search, never wiped by an unreadable one).
+  match_saved: id → chip → MAC → IP; licences bind «chip:<serial>» (hash), MAC kept as fallback and old MAC bindings
+  still count. The UART/programmer path has no serial (U-Boot only): MAC there. The virtual camera's ipcinfo -i
+  answers 000000000000 (MAC fallback is what e2e covers). To verify on the SSC30KQ: what `ipcinfo -i` prints.
 - ONE CAMERA = ONE ID (owner chose option 1, 2026-12-05; NOT released, goes with the next release; NOT verified
   on hardware): camera_identity.py. «Підготовка камери» writes the station's device id onto the camera
   (/etc/uhyliant-id, overlay: kept across reboots, gone after a reflash; read back → prepared['id']) and notes
@@ -277,6 +284,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   fetch_stock_bytes`, only from github.com/OpenIPC/firmware/releases) → the same network flash with `-n` (no station
   key / id in U-Boot, no flash mark noted, no flash copy) → the camera comes back official, waiting for its first setup;
   `camera_passwords.flashed_stock` drops its `on`. Another chip: only by wire (adapter/CH341A). Risk: OpenIPC may delete
-  old nightly releases — then the download fails with a plain message (mirror it to fpv-uhyliant-releases if needed).
+  old nightly releases: mirrored (2026-12-22) as pre-release `stock-ssc30kq-nightly-20261205-2ec49d0` in
+  fpv-uhyliant-releases; STOCK «mirror» is tried first, OpenIPC's «url» only as a fallback, SHA-256 checked either way.
   The licence ledger (#846) needs no change: the licence is bound to the chip serial forever. e2e: 13а in run_ours.
 

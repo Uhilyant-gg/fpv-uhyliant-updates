@@ -6,8 +6,9 @@ recovering it later cost nothing. The station asks only before writing a camera 
 використає 1 ліцензію (залишиться N−1)»); an update of a camera that already runs Uhiles never asks and never calls
 the cloud. Nothing here ever touches a flight: it is asked only by the flash paths (camera_reflash, camera_flash).
 
-A camera is known by its MAC (U-Boot's ethaddr, the same as eth0 on OpenIPC; the chip's own serial comes with the
-camera's ticket check later); the cloud gets only a hash of it. Offline: a camera bound before (this PC remembers
+A camera is known by its chip's own serial (camera_identity: SigmaStar's eFuse id, read with its MACs; it survives
+any reflash or new MAC), and by its MAC (U-Boot's ethaddr, eth0 on OpenIPC) when the chip tells none; a camera bound
+before by its MAC stays bound (every key it has counts). The cloud gets only a hash of it. Offline: a camera bound before (this PC remembers
 the account's bound cameras) is flashed as usual; a new one needs the cloud, said plainly. While the cloud has
 licences off (its LICENCES var), every flash is free as before.
 
@@ -25,7 +26,7 @@ import uuid
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import cloud_api
-from camera_identity import known_macs, normalize_mac
+from camera_identity import chip_of, known_macs, normalize_chip, normalize_mac
 from json_store import read_json_dict, write_json_atomic
 
 EVERY_MS = 10 * 60_000
@@ -56,6 +57,19 @@ ADMIN_TEXT = {
 def device_key(mac) -> str:
     mac = normalize_mac(mac)
     return "mac:" + mac if mac else ""
+
+
+def chip_key(chip) -> str:
+    chip = normalize_chip(chip)
+    return "chip:" + chip if chip else ""
+
+
+def camera_hashes(item, macs=(), chip="") -> list:
+    """Every key a camera is known by, the chip serial first (the one a new binding uses), then its MACs."""
+    chips = [c for c in (normalize_chip(chip), chip_of(item or {})) if c]
+    macs = [m for m in (normalize_mac(x) for x in list(macs) + sorted(known_macs(item or {}))) if m]
+    keys = [chip_key(c) for c in dict.fromkeys(chips)] + [device_key(m) for m in dict.fromkeys(macs)]
+    return [device_hash(k) for k in keys]
 
 
 def device_hash(key: str) -> str:
@@ -251,7 +265,7 @@ class Licences(QObject):
         mine = self._mine()
         if not self.on and not mine.get("developer"):
             return {"text": "", "blocked": False}
-        hashes = [device_hash(device_key(m)) for m in known_macs(self._device(str(device_id or "")))]
+        hashes = camera_hashes(self._device(str(device_id or "")))
         if hashes and self._bound_here(hashes):
             return {"text": TEXT["bound"], "blocked": False}
         if not self.signedIn:
@@ -267,19 +281,18 @@ class Licences(QObject):
             return {"text": TEXT["none"], "blocked": True}
         return {"text": TEXT["spend"].format(left=left - 1), "blocked": False}
 
-    def use(self, device_id="", macs=(), ours=False) -> str:
+    def use(self, device_id="", macs=(), ours=False, chip="") -> str:
         """Right before a camera is written (a flash thread; blocks). "" = go on; otherwise why not, for the window.
         ours: the camera already runs Uhiles (an update): never asked, never counted."""
         if ours or self._client is None:
             return ""
         item = self._device(str(device_id or ""))
-        macs = [m for m in (normalize_mac(x) for x in list(macs) + sorted(known_macs(item))) if m]
-        hashes = [device_hash(device_key(m)) for m in dict.fromkeys(macs)]
+        hashes = camera_hashes(item, macs, chip)
         session = self._session()
         email = session.email if session is not None else ""
         if hashes and self._bound_here(hashes, email):
             return ""
-        # No MAC known (a rare adapter case): a key of its own, so the flash is still counted once.
+        # The chip serial when known, else the MAC; neither (a rare adapter case): a key of its own, so the flash is still counted once.
         device = hashes[0] if hashes else device_hash("unknown:" + uuid.uuid4().hex)
         name = str(item.get("displayName") or item.get("name") or "")[:60]
         try:
@@ -300,7 +313,7 @@ class Licences(QObject):
             return "" if not self.on else TEXT["offline"]
         mine = self._mine(email)
         if answer.get("reason") != "off":
-            mine["bound"] = list(dict.fromkeys(list(mine.get("bound") or []) + [device]))
+            mine["bound"] = list(dict.fromkeys(list(mine.get("bound") or []) + [device] + hashes))
         if "balance" in answer:
             mine["balance"] = int(answer.get("balance") or 0)
         self._store(email, mine)
