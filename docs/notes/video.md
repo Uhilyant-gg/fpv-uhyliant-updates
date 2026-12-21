@@ -7,7 +7,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (A2) `dvr_runtime.pushAudio` places sound by the time it CAME (`came_at`, monotonic), not the screen thread's delivery
   time; broadcast `pushAudio` has no timeline (the encoder paces it), left as is; (A3) `DvrRuntime` start/setFolder/openFolder
   check the folder in the disk worker (`_off_gui`); `start()` returns True when the answer comes later (status line);
-  `canStart` is false meanwhile. Not touched: `refreshRecordings` still lists the folder on the screen thread (C7).
+  `canStart` is false meanwhile. `refreshRecordings` lists the folder in the same worker too (2.1.42).
 - КАРТИНКА КАМЕРИ 2 (owner 2026-12-17; NOT released, NOT verified on the drone; firmware PR #72, station usb_picture):
   the USB device's own standard V4L2 controls (firmware uh_usbctl, GET /api/v1/usbctl through the agent: short keys
   br co sa hu sh ga gn bl wba wbt ea ex fa fo zo, [v,min,max,step,def], ≤1000 bytes; set ?br=10&co=auto, ≤64-byte

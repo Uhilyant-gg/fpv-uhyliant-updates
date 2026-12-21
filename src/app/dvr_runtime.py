@@ -238,6 +238,40 @@ class QtRecorderPipeline:
             self._on_finished(self._failed)
 
 
+def list_recordings(folder) -> list:
+    """The video files of ``folder``, newest first, by day (touches the disk: never on the screen's thread)."""
+    from datetime import date
+
+    items = []
+    try:
+        files = [p for p in Path(folder).iterdir() if p.suffix.lower() in ('.mp4', '.mkv') and p.is_file()]
+    except OSError:
+        files = []
+    today = date.today()
+    stats = []
+    for path in files:
+        try:
+            stats.append((path, path.stat()))
+        except OSError:
+            continue  # deleted meanwhile (code audit 2.1.26, C7): the list shows the rest
+    for path, stat in sorted(stats, key=lambda item: item[1].st_mtime, reverse=True)[:500]:
+        when = datetime.fromtimestamp(stat.st_mtime)
+        days = (today - when.date()).days
+        day = 'Сьогодні' if days == 0 else ('Вчора' if days == 1 else when.strftime('%d.%m.%Y'))
+        mb = stat.st_size / 1_000_000
+        items.append(
+            {
+                'path': str(path),
+                'name': path.name,
+                'day': day,
+                'time': when.strftime('%H:%M'),
+                'size': f'{mb:.0f} МБ' if mb >= 10 else f'{mb:.1f} МБ',
+                'format': path.suffix[1:].upper(),
+            }
+        )
+    return items
+
+
 class DvrRuntime(QObject):
     changed = Signal()
     recordingChanged = Signal()
@@ -324,38 +358,16 @@ class DvrRuntime(QObject):
 
     @Slot()
     def refreshRecordings(self):
-        """The video files in the recordings folder, newest first, by day."""
-        from datetime import date
+        """The video files in the recordings folder, newest first, by day. The folder is read in the disk worker
+        (a long list, a sleeping USB disk or a network folder never stop the screen); ``recordingsChanged`` follows."""
+        folder = self.folder
 
-        items = []
-        try:
-            files = [p for p in Path(self.folder).iterdir() if p.suffix.lower() in ('.mp4', '.mkv') and p.is_file()]
-        except OSError:
-            files = []
-        today = date.today()
-        stats = []
-        for path in files:
-            try:
-                stats.append((path, path.stat()))
-            except OSError:
-                continue  # deleted meanwhile (code audit 2.1.26, C7): the list shows the rest
-        for path, stat in sorted(stats, key=lambda item: item[1].st_mtime, reverse=True)[:500]:
-            when = datetime.fromtimestamp(stat.st_mtime)
-            days = (today - when.date()).days
-            day = 'Сьогодні' if days == 0 else ('Вчора' if days == 1 else when.strftime('%d.%m.%Y'))
-            mb = stat.st_size / 1_000_000
-            items.append(
-                {
-                    'path': str(path),
-                    'name': path.name,
-                    'day': day,
-                    'time': when.strftime('%H:%M'),
-                    'size': f'{mb:.0f} МБ' if mb >= 10 else f'{mb:.1f} МБ',
-                    'format': path.suffix[1:].upper(),
-                }
-            )
-        self._recordings = items
-        self.recordingsChanged.emit()
+        def done(items):
+            if items is not None:
+                self._recordings = items
+                self.recordingsChanged.emit()
+
+        self._off_gui(lambda: list_recordings(folder), done)
 
     def _inside(self, path):
         try:
