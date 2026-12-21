@@ -241,6 +241,7 @@ def watch_restart(rt, app):
 
     rt.account.restartRequested.connect(restart_for_account)
     rt.group.restartRequested.connect(restart_for_account)
+    rt.cloud.restartRequested.connect(restart_for_account)
     return restart_args
 
 
@@ -336,6 +337,7 @@ def schedule_start(rt, x, harness, app, root):
     QTimer.singleShot(0, show_home)
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(500, rt.group.start)
+        QTimer.singleShot(2000, rt.cloud.start)
         import threading
 
         import desktop_shortcut

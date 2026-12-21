@@ -285,6 +285,34 @@ def build(rt):
     )
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
+    # The pilot's cloud account (owner 2026-12-21): the account, cameras and settings on every PC he signs in on.
+    import meet
+    from cloud_runtime import CloudAccount
+    from cloud_station import StationData
+
+    cloud_vault = WindowsCredentialSecretStore()
+
+    def station_idle():
+        # Changes from another PC are applied (and the station restarts) only on the home screen.
+        return (
+            not account.inFlight
+            and not d.activeId
+            and not rt.camera_flash.busy
+            and not rt.u.busy
+            and not any(camera_reflash.busy(item['id']) for item in d.items)
+        )
+
+    cloud = CloudAccount(
+        account,
+        StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
+        cloud_vault,
+        '' if x.first_run_acceptance_smoke else meet.base_url(),
+        DATA / 'cloud-pc.json',
+        idle=station_idle,
+    )
+    d.changed.connect(cloud.soon)
+    camera_passwords.changed.connect(cloud.soon)
+    account.changed.connect(cloud.soon)
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):

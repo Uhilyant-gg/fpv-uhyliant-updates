@@ -349,6 +349,44 @@ class CameraPasswords(QObject):
             self.changed.emit()
         return added
 
+    # --- the cloud account (cloud_station) -------------------------------------------------------------
+    def cloud_items(self, device_ids) -> dict:
+        """The station's passwords, the owner's own one and which one each of these cameras has."""
+        out = {}
+        gens = self._station_gens()
+        if gens:
+            out["secret:camera-station"] = sorted(gens, key=lambda g: (g["at"], g["p"]))
+        own = self._get(OWN)
+        if valid(own.get("p")):
+            out["secret:camera-own"] = {"p": own["p"], "at": int(own.get("at") or 0)}
+        for device_id in device_ids:
+            record = self._camera(device_id)
+            kept = {k: record[k] for k in ("on", "login") if k in record}
+            if kept:
+                out["secret:camera-on:" + device_id] = kept
+        return out
+
+    def cloud_apply(self, key, value) -> bool:
+        """A record of the account from another PC. Passwords are only added: none this PC knows is dropped."""
+        if not self.available:
+            return False
+        if key == "secret:camera-station":
+            with self._lock:
+                every = {g["p"]: g for g in clean_gens(value) + self._station_gens()}
+                gens = sorted(every.values(), key=lambda g: (g["at"], g["p"]))[-KEEP:]
+                ok = bool(gens) and self._put(STATION, {"gens": gens})
+        elif key == "secret:camera-own" and isinstance(value, dict) and valid(value.get("p")):
+            ok = self._put(OWN, {"p": value["p"], "at": int(value.get("at") or 0)})
+        elif key.startswith("secret:camera-on:") and isinstance(value, dict):
+            record = {k: value[k] for k in ("on", "login") if k in value}
+            record["at"] = int(self._clock())
+            ok = self._put(PREFIX + key.rsplit(":", 1)[1], record)
+        else:
+            return False
+        if ok:
+            self.changed.emit()
+        return ok
+
     def forget(self, device_id):
         """A camera deleted from the archive: what this PC noted about it leaves (the shared password stays)."""
         if not device_id or not self.available or PREFIX + device_id in (STATION, GROUP):
