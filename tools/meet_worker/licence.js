@@ -2,7 +2,8 @@
 //
 // One licence = flashing one NEW device with our firmware. The device is bound for good (its key: sha256 the station
 // makes of the camera's own id, never the raw id); flashing a bound device again (update, re-flash, recovery) costs
-// nothing, whoever does it. Nothing here ever touches a flight or an already flashed camera: the station asks only
+// nothing, whoever does it. A binding is never released (owner 2026-12-21): returning a camera to stock firmware frees
+// and refunds nothing; in special cases the developer grants a new licence. Nothing here ever touches a flight or an already flashed camera: the station asks only
 // before writing a new device.
 //
 // Worker vars/secrets: LICENCES = "on" turns the spending on (otherwise every flash is free, nothing is bound — the

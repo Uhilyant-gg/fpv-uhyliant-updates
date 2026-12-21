@@ -651,6 +651,9 @@ BUILT (2026-12-21, owner: no real payment yet — no ФОП; the foundation so a
   plain; the cloud is asked again right before writing (refused = nothing written). An update of a camera that runs
   Uhiles, or re-flashing a bound camera, asks nothing and never needs the cloud (the account's bound cameras are
   kept on the PC); a new camera offline: «потребує зв’язку з хмарою». Nothing here touches a flight.
+- A licence is bound to the camera FOREVER (owner 2026-12-21): returning it to stock firmware (a later session) never
+  frees or refunds it, flashing Uhiles on it again stays free; no refund API or flow for users — in special cases the
+  developer grants a new licence from «Панель розробника».
 - The device key is the camera's MAC (U-Boot's ethaddr) for now; the chip's own serial comes with the camera's
   ticket check (below), not built.
 - NOT built yet: payment, the camera's signed ticket check, the offline stock, unit pools on a group server, a
