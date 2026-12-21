@@ -131,8 +131,14 @@ assert picks() == 0, ("a left click on the main video captures nothing", picks()
 right_click(outside)
 assert picks() == 1, ("a right click on the main video captures the target", picks())
 
-m = rt.open("map"); pump(0.6)
+m = rt.open("map")
+# The map's Loader is asynchronous (made over several frames): on a slow runner it took longer than a fixed 0.6 s
+# (Windows CI, 2026-12-21), so wait for the map itself, then let it settle.
+deadline = time.monotonic() + 30
+while find("extraMap%d" % m).property("item") is None and time.monotonic() < deadline:
+    pump(0.05)
 assert find("extraMap%d" % m).property("item") is not None, "the map is there"
+pump(0.3)
 right_click(middle(m))
 assert picks() == 1, "a right click on the map never reaches the main video below"
 assert marks.added == 1, ("the map itself still takes the right click (a point)", marks.added)
