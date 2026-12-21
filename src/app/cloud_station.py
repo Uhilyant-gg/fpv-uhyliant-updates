@@ -32,6 +32,14 @@ SERVER = ("presets.json", "video-presets.json", "camera-audio.json", "osd-logo.j
 # Of a camera's addresses only what a person or the camera's setup chose: the rest is found out again on each PC.
 LINK_KEYS = ("static", "starlink", "pushPort", "pushCodec", "starlinkSource", "staticSource", "ours", "chosen")
 DEVICE_KEYS = ("name", "type", "host", "port", "connection", "notes")
+
+
+def _own_address(links) -> tuple:
+    """The keys of a camera's addresses that are this PC's alone: the address the station itself put as «Адреса
+    станції» is this PC's own, another PC finds its own."""
+    return ("static", "staticSource") if (links or {}).get("staticSource") == "station" else ()
+
+
 KEYS = {"secret:ssh-key": "station/ssh-key", "secret:flash-key": "station/flash-key"}
 
 
@@ -97,7 +105,7 @@ class StationData:
             (dict(s) for s in ui["streams"] if s.get("device_id") == item.get("id")), key=lambda s: str(s.get("id"))
         )
         mine = links.get(item.get("id")) or {}
-        value["links"] = {k: mine[k] for k in LINK_KEYS if k in mine}
+        value["links"] = {k: mine[k] for k in LINK_KEYS if k in mine and k not in _own_address(mine)}
         return value
 
     def gather(self, ui) -> dict:
@@ -241,7 +249,8 @@ class StationData:
             links = ConnectionStore(path).load()
             before = json.dumps(links, sort_keys=True)
             for device_id, (_key, value) in changes.items():
-                kept = {k: v for k, v in (links.get(device_id) or {}).items() if k not in LINK_KEYS}
+                old = links.get(device_id) or {}
+                kept = {k: v for k, v in old.items() if k not in LINK_KEYS or k in _own_address(old)}
                 if value is None:
                     links.pop(device_id, None)
                     continue
