@@ -13,6 +13,27 @@ document of independent records and merges it record by record; the local files 
 
 **Spec:** `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`
 
+> **Scheme «Б» (owner decision 2026-12-21, after 2.1.42) replaces scheme «А» below.** No client-side encryption, no
+> recovery code, no data key: the Worker keeps the account's document as plain JSON. A forgotten password = the mail
+> code + a new password; the data stays. `cloud_crypto.py`, `test_cloud_crypto.py` and `RecoveryCode.qml` are gone;
+> `cloud_api.auth_key(password, salt)` (scrypt + HKDF) is all that is left of the KDF, so the password still never
+> reaches the server. Each PC keeps only the session token in the key store. Routes now:
+>
+> | Route | Body → answer |
+> |---|---|
+> | `POST /v1/account/salt` | `{email}` → `{salt}` |
+> | `POST /v1/account/register` | `{email, salt, authKey}` → `{session, version:0}` |
+> | `POST /v1/account/login` | `{email, authKey}` → `{session, version}` |
+> | `POST /v1/account/password` (Bearer) | `{salt, authKey}` → `{session}`; other sessions end |
+> | `POST /v1/account/forgot` | `{email}` → `{ok:true}` |
+> | `POST /v1/account/reset` | `{email, code, salt, authKey}` → `{session, version}`; the data stays |
+> | `GET /v1/data?since=N` (Bearer) | `{version, data: {…}|null}` |
+> | `PUT /v1/data` (Bearer) | `{base, data: {…}}` → `{version}`; 409 `conflict`; 413 over 1.5 MB of JSON |
+>
+> Station API: `register/login/change_password/reset(email, code, password) -> Session(email, token)`;
+> `CloudAccount.resetPassword(email, code, password)`; `recoveryCode`, `recoveryNoted`, `newRecoveryCode` removed.
+> The text below is the original plan of scheme «А», kept as history.
+
 ## Global Constraints
 
 - Only primitives of `cryptography`; password, keys, recovery code never logged and never sent (server gets `authKey`).

@@ -1,18 +1,18 @@
-// The stations' cloud accounts (owner 2026-12-21, docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md).
+// The stations' cloud accounts (owner 2026-12-21, scheme «Б»: docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md).
 //
-// The server keeps only what it cannot read: the data is encrypted on the PC (src/app/cloud_crypto.py), and of the
-// password the server sees a separate derived key («authKey»), of which it keeps SHA-256 with its own salt. The
-// password itself never comes here.
+// The account's data is kept here as plain JSON (the owner knowingly chose it: a forgotten password then loses nothing,
+// a new one set by a letter's code brings everything back). Of the password the server sees a key the station derives
+// from it with scrypt («authKey», src/app/cloud_api.py), of which it keeps SHA-256 with its own salt; the password
+// itself never comes here.
 //
-// POST /v1/account/salt      {email}                                   → {salt}  (an unknown e-mail: a stable made-up one)
-// POST /v1/account/register  {email, salt, authKey, wrapped, recovery} → {session, version: 0} | 409 exists | 403 closed
-// POST /v1/account/login     {email, authKey}                          → {session, wrapped, version} | 403 auth
-// POST /v1/account/password  Bearer; {salt, authKey, wrapped, recovery?} → {session}  (every other session ends)
-// POST /v1/account/forgot    {email}                                   → {ok}  (the same for an unknown e-mail) | 501
-// POST /v1/account/reset/begin {email, code}                           → {recovery, data}
-// POST /v1/account/reset     {email, code, salt, authKey, wrapped, recovery, keep} → {session, version}
-// GET  /v1/data?since=N      Bearer                                    → {version, data}  (data null: nothing new)
-// PUT  /v1/data              Bearer; {base, data}                      → {version} | 409 conflict {version}
+// POST /v1/account/salt      {email}                          → {salt}  (an unknown e-mail: a stable made-up one)
+// POST /v1/account/register  {email, salt, authKey}           → {session, version: 0} | 409 exists | 403 closed
+// POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
+// POST /v1/account/password  Bearer; {salt, authKey}          → {session}  (every other session ends)
+// POST /v1/account/forgot    {email}                          → {ok}  (the same for an unknown e-mail) | 501
+// POST /v1/account/reset     {email, code, salt, authKey}     → {session, version}  (the data stays)
+// GET  /v1/data?since=N      Bearer                           → {version, data}  (data null: nothing new)
+// PUT  /v1/data              Bearer; {base, data: {…}}        → {version} | 409 conflict {version}
 //
 // Secrets of the worker (npx wrangler secret put …, README_UA.md): BREVO_API_KEY and MAIL_FROM (the letters),
 // ACCOUNT_EMAILS (optional: only these e-mails may register, comma-separated).
@@ -27,12 +27,11 @@ const SESSION_S = 180 * 24 * HOUR;
 const CODE_S = 30 * 60;
 const CODE_TRIES = 5;
 const SESSIONS = 20; // per account: the oldest ends when one more is made
-const MAX_DATA = 1024 * 1024; // the encrypted document
+const MAX_DATA = 1536 * 1024; // the document as JSON text (a Durable Object keeps at most 2 MB in one value)
 const MAX_BODY = MAX_DATA + 4096;
 const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s.]{2,63}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const SALT = /^[0-9a-f]{32}$/;
-const BOX = /^[A-Za-z0-9+/=]{20,600}$/; // a wrapped data key
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 signs: 5 bits of a random byte, all equally likely
 
 const json = (value, status = 200) =>
@@ -59,7 +58,7 @@ function same(a, b) {
 }
 
 function credentials(body) {
-  return SALT.test(body.salt) && HEX64.test(body.authKey) && BOX.test(body.wrapped);
+  return SALT.test(body.salt) && HEX64.test(body.authKey);
 }
 
 export class Account extends DurableObject {
@@ -103,8 +102,6 @@ export class Account extends DurableObject {
     account.salt = body.salt;
     account.serverSalt = hex(random(16));
     account.auth = await sha256hex(account.serverSalt + body.authKey);
-    account.wrapped = body.wrapped;
-    if (body.recovery) account.recovery = body.recovery;
   }
 
   async session(account) {
@@ -117,7 +114,7 @@ export class Account extends DurableObject {
 
   async register(body) {
     if (await this.account()) return fail("exists", 409);
-    if (!credentials(body) || !BOX.test(body.recovery)) return fail("bad request", 400);
+    if (!credentials(body)) return fail("bad request", 400);
     const account = { email: body.email, version: 0, sessions: [] };
     await this.setPassword(account, body);
     const token = await this.session(account);
@@ -142,7 +139,7 @@ export class Account extends DurableObject {
     }
     const token = await this.session(account);
     await this.ctx.storage.put("a", account);
-    return answer({ session: token, wrapped: account.wrapped, version: account.version });
+    return answer({ session: token, version: account.version });
   }
 
   async signedIn(token) {
@@ -163,7 +160,7 @@ export class Account extends DurableObject {
   async password(token, body) {
     const account = await this.signedIn(token);
     if (!account) return fail("session", 401);
-    if (!credentials(body) || (body.recovery && !BOX.test(body.recovery))) return fail("bad request", 400);
+    if (!credentials(body)) return fail("bad request", 400);
     await this.setPassword(account, body);
     account.sessions = [];
     const next = await this.session(account);
@@ -191,24 +188,14 @@ export class Account extends DurableObject {
     return false;
   }
 
-  async resetBegin(body) {
-    const account = await this.account();
-    if (!account || !(await this.codeOk(body.code))) return fail("code", 403);
-    return answer({ recovery: account.recovery, data: (await this.ctx.storage.get("data")) || null });
-  }
-
   async reset(body) {
     const account = await this.account();
     if (!account || !(await this.codeOk(body.code))) return fail("code", 403);
-    if (!credentials(body) || !BOX.test(body.recovery)) return fail("bad request", 400);
+    if (!credentials(body)) return fail("bad request", 400);
     await this.setPassword(account, body);
     account.sessions = [];
     const token = await this.session(account);
-    // Without the recovery code the old data cannot be read by anyone: it goes, the station sends its own again.
-    if (body.keep !== true) {
-      await this.ctx.storage.delete("data");
-      account.version += 1;
-    }
+    // Only the password changes: the account's data stays as it is.
     await this.ctx.storage.delete("code");
     await this.ctx.storage.put("a", account);
     return answer({ session: token, version: account.version });
@@ -217,19 +204,29 @@ export class Account extends DurableObject {
   async pull(token, since) {
     const account = await this.signedIn(token);
     if (!account) return fail("session", 401);
-    const data = since === account.version ? null : (await this.ctx.storage.get("data")) || null;
-    return answer({ version: account.version, data });
+    const text = since === account.version ? null : await this.ctx.storage.get("data");
+    // Kept as JSON text; a value from before scheme «Б» (an encrypted box, not an object) reads as nothing.
+    let data = null;
+    try {
+      data = typeof text === "string" ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    return answer({ version: account.version, data: data && typeof data === "object" && !Array.isArray(data) ? data : null });
   }
 
   async push(token, body) {
     const account = await this.signedIn(token);
     if (!account) return fail("session", 401);
-    if (!Number.isInteger(body.base) || typeof body.data !== "string" || !body.data) return fail("bad request", 400);
-    if (body.data.length > MAX_DATA) return fail("too big", 413);
+    const data = body.data;
+    if (!Number.isInteger(body.base) || !data || typeof data !== "object" || Array.isArray(data))
+      return fail("bad request", 400);
+    const text = JSON.stringify(data);
+    if (text.length > MAX_DATA) return fail("too big", 413);
     if (body.base !== account.version) return answer({ error: "conflict", version: account.version }, 409);
     if (!(await this.hit("push", 600, HOUR))) return fail("too many", 429);
     account.version += 1;
-    await this.ctx.storage.put("data", body.data);
+    await this.ctx.storage.put("data", text);
     await this.ctx.storage.put("a", account);
     return answer({ version: account.version });
   }
@@ -250,7 +247,7 @@ async function readBody(request) {
 
 async function sendMail(env, to, code) {
   const text =
-    "Код відновлення входу у FPV Uhyliant: " + code + "\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
+    "Код для нового пароля у FPV Uhyliant: " + code + "\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
     "Якщо ви не просили новий пароль, просто не зважайте на цей лист.";
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
@@ -284,7 +281,7 @@ function allowed(env, email) {
 }
 
 // Limits per caller address (requests an hour), so one address cannot walk through e-mails or send letters.
-const PER_ADDRESS = { salt: 120, register: 10, login: 60, forgot: 10, reset: 30, "reset/begin": 30 };
+const PER_ADDRESS = { salt: 120, register: 10, login: 60, forgot: 10, reset: 30 };
 
 export async function accountRequest(request, env, url, ip) {
   if (url.pathname === "/v1/data") {
@@ -332,7 +329,7 @@ export async function accountRequest(request, env, url, ip) {
   }
   if (action === "register" && !allowed(env, email)) return json({ error: "closed" }, 403);
 
-  const method = { salt: "salt", register: "register", login: "login", reset: "reset", "reset/begin": "resetBegin" };
+  const method = { salt: "salt", register: "register", login: "login", reset: "reset" };
   const result = await account[method[action]](body, ip);
   // The token names its account, so the next request finds it without the e-mail.
   if (result.body.session) result.body.session = id + "." + result.body.session;

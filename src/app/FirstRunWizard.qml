@@ -21,8 +21,8 @@ Popup {
  property string newPassword: ""
  readonly property bool server: flow === "server" && choice !== "local"
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
- // The cloud is at work or the recovery code is not written down yet: «Далі» waits.
- readonly property bool cloudHolds: cloudKnown && (cloudAccount.busy || cloudAccount.recoveryCode !== "")
+ // The cloud is at work: «Далі» waits.
+ readonly property bool cloudHolds: cloudKnown && cloudAccount.busy
  readonly property var pages: flow === "cloud" ? ["welcome", "signin"] : flow === "account"
    ? (addMode ? ["account", "done"] : ["welcome", "account", "done"])
    : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
@@ -290,7 +290,7 @@ Popup {
    }
   }
 
-  // «Готово»: the cloud account of the new account and its recovery code.
+  // «Готово»: the cloud account of the new account.
   ColumnLayout {
    visible: root.page === "done" && root.flow === "account" && !root.addMode && root.cloudKnown && account.email !== ""
    Layout.fillWidth: true
@@ -301,7 +301,6 @@ Popup {
     color: root.cloudKnown && cloudAccount.message !== "" ? theme.warn : theme.text
     font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   RecoveryCode { Layout.fillWidth: true }
   }
 
   Text { visible: root.error !== ""; text: root.error; color: theme.bad; font.pixelSize: 13; objectName: "wizardError"; wrapMode: Text.WordWrap; Layout.fillWidth: true }

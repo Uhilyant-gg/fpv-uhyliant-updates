@@ -23,13 +23,11 @@ ColumnLayout {
   TextField { id: letter; visible: root.forgotten && cloudAccount.codeSent; objectName: "cloudLetterCode"; maximumLength: 20; Layout.fillWidth: true }
   Text { visible: password.visible; text: root.forgotten ? "Новий пароль" : "Пароль"; color: theme.text; font.pixelSize: 14 }
   TextField { id: password; visible: !root.forgotten || cloudAccount.codeSent; objectName: "cloudPassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
-  Text { visible: recovery.visible; text: "Код відновлення"; color: theme.text; font.pixelSize: 14 }
-  TextField { id: recovery; visible: root.forgotten && cloudAccount.codeSent; objectName: "cloudRecovery"; placeholderText: "Якщо записували"; maximumLength: 40; font.family: "monospace"; Layout.fillWidth: true }
  }
  Text {
-  visible: recovery.visible && recovery.text.trim() === ""
-  text: "Без коду відновлення вхід повернеться, а дані в хмарі зітруться (на ПК, де вони є, завантажаться знову)."
-  color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+  visible: root.forgotten
+  text: cloudAccount.codeSent ? "Введіть код із листа й новий пароль — усі дані акаунта лишаться." : "Надішлемо на пошту код, щоб задати новий пароль. Дані акаунта не зникнуть."
+  color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
  }
  Text {
   objectName: "cloudSignInMessage"
@@ -37,10 +35,8 @@ ColumnLayout {
   text: cloudAccount.busy ? "Зачекайте…" : cloudAccount.message
   color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
  }
- RecoveryCode { Layout.fillWidth: true }
  RowLayout {
   Layout.fillWidth: true
-  visible: cloudAccount.recoveryCode === ""
   Button {
    objectName: "cloudForgot"
    text: root.forgotten ? "Я згадав пароль" : "Забули пароль?"
@@ -56,7 +52,7 @@ ColumnLayout {
    onClicked: {
     if (!root.forgotten) cloudAccount.signIn(email.text, password.text)
     else if (!cloudAccount.codeSent) cloudAccount.forgot(email.text)
-    else cloudAccount.resetPassword(email.text, letter.text, password.text, recovery.text)
+    else cloudAccount.resetPassword(email.text, letter.text, password.text)
    }
   }
  }

@@ -155,12 +155,12 @@ def local_cloud(monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace
 
-    import cloud_crypto
+    import cloud_api
 
     node = shutil.which('node')
     if node is None:
         pytest.skip('Node.js is not installed')
-    monkeypatch.setattr(cloud_crypto, 'SCRYPT_N', 2**4)  # the real cost is checked once, in test_cloud_crypto
+    monkeypatch.setattr(cloud_api, 'SCRYPT_N', 2**4)  # the real cost is checked once, in test_cloud_api
     script = Path(__file__).resolve().parents[2] / 'tools' / 'meet_worker' / 'serve_local.mjs'
     process = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:

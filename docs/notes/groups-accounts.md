@@ -73,8 +73,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   backup to a file.
 - CLOUD ACCOUNT, stage 1 (released in 2.1.42, NOT verified on real Cloudflare / Brevo / two PCs): spec
   `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`, plan `docs/superpowers/plans/2026-12-21-cloud-account.md`.
-  Worker `uh-meet` (`account.js`), station `cloud_crypto/api/doc/station/runtime.py`, UI `CloudSignIn/CloudBlock/RecoveryCode.qml`;
+  Worker `uh-meet` (`account.js`), station `cloud_api/doc/station/runtime.py`, UI `CloudSignIn/CloudBlock.qml`;
   tests run the real worker locally (`serve_local.mjs`, fixture `local_cloud`). Owner steps: `tools/meet_worker/README_UA.md`
   «Хмарний акаунт». Limits: cameras of a server go to the cloud only while the station works on that server; e-mail of a
   linked account is read-only; no «delete the cloud account»; adding a second account on one PC does not turn the cloud on
   by itself. Stages 2 (roles) and 3 (group server wizard) not started.
+- CLOUD SCHEME «Б» (owner 2026-12-21, after 2.1.42; replaces «А»): no encryption on the PC, no recovery code; the Worker
+  keeps the data as plain JSON (camera passwords included — the owner accepted that a broken Cloudflare account exposes
+  them). «Забули пароль?» = mail code + new password, data intact even with no PC left. Each PC keeps only the session
+  token in Windows Credential Manager. The server still never sees the password (scrypt `authKey` from the PC). No
+  migration: an old encrypted record reads as empty; re-register if needed. NEEDS `npx wrangler deploy` by the owner
+  (manual, `tools/meet_worker/README_UA.md`), otherwise the old Worker refuses the new station. NOT verified on real
+  Cloudflare / Brevo / two PCs.
