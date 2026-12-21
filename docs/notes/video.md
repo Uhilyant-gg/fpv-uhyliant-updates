@@ -2,6 +2,17 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AUDIT 2.1.37 THEME Є «Авто» calm (2026-12-22; NOT released, NOT verified on hardware; C unit tests + CI): (1) counter —
+  the station numbers each measured second (status request video flags bit 2, number in bits 8–15,
+  `camera_agent.set_video_report` / `camera_agent_wire._second_flags`); the agent judges each numbered second once, in
+  order (`vp_report_numbered`, queue of 4), a tick with no new second waits one tick; old stations/agents work as before.
+  (2) calm climb — the rate «Авто» stepped down FROM (first step of a bad episode) is climbed back to (≥95 % of it)
+  only after 60 clean seconds, doubled each repeat failure within 10 min (max 8 min); proven good there opens it;
+  reason 13 «канал добрий, але трохи вище нещодавно не тримав — камера чекає». (3) uneven arrival alone needs twice the
+  bad seconds; a middle-band second (neither bad nor clean) keeps the bad count instead of clearing it. The way down is
+  unchanged (flight safety). Needs a Uhiles tag with this agent. Owner check: «Авто» on a weak link no longer flips
+  down/up every ~30 s.
+
 - AUDIT 2.1.37 THEME A «Відео й запис» (NOT released, NOT verified on hardware; tests only): (A1) `video_fec.FecReceiver` forgets held/remembered
   packets and spares of the old stream when the data packets' source id changes (before: only on a ≥JUMP number jump);
   (A2) `dvr_runtime.pushAudio` places sound by the time it CAME (`came_at`, monotonic), not the screen thread's delivery

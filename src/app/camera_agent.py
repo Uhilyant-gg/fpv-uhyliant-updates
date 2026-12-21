@@ -459,6 +459,7 @@ class CameraAgent(QObject):
         self._video_want: dict | None = None
         self._video_report: dict = {}
         self._video_report_at = 0.0
+        self._video_report_no = 0  # each second's own number (0…255): the camera judges each second once
         self._table: tuple[str, int] | None = None
         self._table_sent_at = 0.0
         self._message = ""
@@ -2744,7 +2745,8 @@ class CameraAgent(QObject):
 
     def set_video_report(self, report: dict):
         """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
-        self._video_report = dict(report or {})
+        self._video_report_no = (self._video_report_no + 1) & 0xFF
+        self._video_report = {**dict(report or {}), "second": self._video_report_no} if report else {}
         self._video_report_at = time.monotonic()
 
     def set_presets_table(self, text: str, table_id: int):

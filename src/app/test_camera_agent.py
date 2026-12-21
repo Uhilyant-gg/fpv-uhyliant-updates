@@ -1708,6 +1708,21 @@ def test_the_chosen_preset_and_the_links_figures_go_in_the_status_request():
     assert ca.build_status_request(10, 0, KEY)[8] == 2, "without presets: the old two values"
 
 
+def test_each_second_of_figures_carries_its_own_number():
+    """Audit 2.1.37 Є: the request goes 2×/s (and on each path probed) with the same second; «Авто» on the camera
+    counted requests, so one bad second could count twice. Each second now carries a number (flag bit 2, bits 8–15);
+    older agents read bits 0–1 only."""
+    numbered = {"number": 1, "report": {"lossPct": 0, "jitterMs": 2, "latencyMs": 40, "second": 0x1A5}}
+    flags = struct.unpack_from("<11H", ca.build_status_request(1, 0, KEY, video=numbered), 9)[6]
+    assert flags & 3 == 1 and flags & 4 and flags >> 8 == 0xA5
+    lost = {"number": 1, "report": {"lost": 1, "second": 3}}
+    assert struct.unpack_from("<11H", ca.build_status_request(2, 0, KEY, video=lost), 9)[6] == 3 | 4 | 3 << 8
+    old = {"number": 1, "report": {"lossPct": 0}}
+    assert struct.unpack_from("<11H", ca.build_status_request(3, 0, KEY, video=old), 9)[6] == 1, "no number: as before"
+    none = {"number": 1, "report": {}}
+    assert struct.unpack_from("<11H", ca.build_status_request(4, 0, KEY, video=none), 9)[6] == 0
+
+
 def test_the_presets_table_fits_one_tagged_packet():
     raw = ca.build_presets_table(3, "id=0000abcd\nlim=512 6144 10 60 150 1\n", KEY)
     assert raw[3] == 5 and raw[8] == (len(raw) - 9 - ca.MAC_LEN) // 2 and raw[-ca.MAC_LEN :] == ca.mac(KEY, raw[:-16])
@@ -1776,6 +1791,15 @@ def test_the_table_goes_when_the_camera_holds_another_and_the_number_with_every_
     agent._read_answers()
     request = [d for d, _ in sock.sent if d[3] == 2][-1]
     assert struct.unpack_from("<11H", request, 9)[2:6] == (2, 0, 3, 40)
+    first = struct.unpack_from("<11H", request, 9)[6]
+    agent._ask_status()
+    again = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
+    assert first & 4 and again == first, "the same second in the next request: the same number"
+    agent.set_video_report({"lossPct": 0, "jitterMs": 3, "latencyMs": 40})
+    agent._ask_status()
+    later = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
+    assert later >> 8 == ((first >> 8) + 1) & 0xFF, "the next second: the next number"
+    agent._read_answers()
     state = agent.video_state()
     assert state["presets"] and state["number"] == 2 and state["tableOk"] and state["bitrateKbps"] == 2048
     agent._ask_status()
