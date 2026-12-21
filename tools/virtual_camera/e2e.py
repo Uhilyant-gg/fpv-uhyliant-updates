@@ -1347,7 +1347,8 @@ def run_ours(t, host):
         not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
         after["flashMark"],
     )
-    run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices)
+    # (`forget` above was reused for the guard's answer: the known-hosts entry is dropped directly here.)
+    run_hidden_passwords(t, host, passwords, shell, lambda h: camera_setup.forget_host(known, h), Vault, devices)
 
 
 def run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices):
