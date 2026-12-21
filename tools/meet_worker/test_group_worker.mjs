@@ -80,7 +80,11 @@ assert.equal(asked.id, gid);
 assert.equal(asked.state, "pending");
 assert.equal(asked.name, "Альфа");
 assert.equal((await post("/v1/group/join", { code: made.code, callsign: "Грім" }, pilot)).status, 200); // asked again: one request
-assert.equal((await get("/v1/group/" + gid, pilot)).status, 404); // not a member yet
+const waiting = await get("/v1/group/" + gid, pilot);
+assert.equal(waiting.status, 404); // not a member yet: only where the request stands
+assert.equal(waiting.state, "pending");
+assert.equal(waiting.group, undefined);
+assert.equal((await get("/v1/group/" + gid, stranger)).state, "none");
 g = await group(gid, owner);
 assert.equal(g.requests.length, 1);
 assert.equal(g.requests[0].callsign, "Грім");
@@ -130,6 +134,7 @@ assert.equal((await post(`/v1/group/${gid}/role`, { account: idOf(pilot), role: 
 assert.equal((await post(`/v1/group/${gid}/delete`, {}, admin)).status, 403);
 // An admin declines the stranger and makes a new code: the old one stops working.
 assert.equal((await post(`/v1/group/${gid}/decide`, { account: idOf(stranger), approve: false }, admin)).status, 200);
+assert.equal((await get("/v1/group/" + gid, stranger)).state, "declined");
 const fresh = await post(`/v1/group/${gid}/code`, {}, admin);
 assert.equal(fresh.status, 200);
 assert.notEqual(fresh.code, made.code);
@@ -170,6 +175,7 @@ assert.ok(g.removed.some((r) => r.node === node(4)));
 // Removing the pilot: he loses the group at once, his stations go, his camera leaves it, a new password.
 assert.equal((await post(`/v1/group/${gid}/remove`, { account: idOf(pilot) }, admin)).status, 200);
 assert.equal((await get("/v1/group/" + gid, pilot)).status, 404);
+assert.equal((await get("/v1/group/" + gid, pilot)).state, "removed");
 assert.deepEqual((await get("/v1/group/mine", pilot)).groups, [{ id: other.id, name: "Бета", role: "owner" }]);
 g = await group(gid, owner);
 assert.equal(g.passwordGen, gen + 2);

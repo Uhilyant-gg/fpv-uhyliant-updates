@@ -13,7 +13,8 @@
 // POST /v1/group/create  {name, callsign}     → {id, code, version}
 // POST /v1/group/join    {code, callsign, station?: {node, wgKey, name}}
 //                                              → {id, name, state: "pending" | "member"} | 403 code | 409 full
-// GET  /v1/group/<id>?since=N                  → {version, group}  (group null: nothing newer than N) | 404 for strangers
+// GET  /v1/group/<id>?since=N                  → {version, group}  (group null: nothing newer than N)
+//                                                | 404 {state: "pending" | "declined" | "removed" | "none"} for non-members
 // POST /v1/group/<id>/<action>  body below     → {version} (and what the action gives)
 //   decide   {account, approve}        owner, admin: a join request
 //   remove   {account}                 owner: anyone but himself; admin: pilots only
@@ -173,7 +174,9 @@ export class Groups extends DurableObject {
 
   async read(me, since) {
     const group = await this.group();
-    if (!group || !group.members[me]) return fail("not found", 404);
+    // Not a member: only where his own request stands (a waiting station asks this; strangers learn nothing).
+    if (!group || !group.members[me])
+      return answer({ error: "not found", state: group ? (group.requests[me] ? "pending" : (group.out || {})[me] || "none") : "none" }, 404);
     return answer({ version: group.version, group: since === group.version ? null : view(group, me) });
   }
 
@@ -193,9 +196,18 @@ export class Groups extends DurableObject {
     if (!group.requests[me] && Object.keys(group.requests).length >= MAX.requests) return fail("full", 409);
     if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
     const before = group.requests[me];
+    if (group.out) delete group.out[me];
     group.requests[me] = { email, callsign: clean(callsign) || (before ? before.callsign : ""), station: st || (before ? before.station : null), at: now() };
     await this.save(group, me, "request");
     return answer({ id: group.id, name: group.name, state: "pending" });
+  }
+
+  // What a former member or a declined station is told when it asks (at most 200 remembered).
+  mark(group, id, what) {
+    const out = { ...(group.out || {}) };
+    delete out[id];
+    out[id] = what;
+    group.out = Object.fromEntries(Object.entries(out).slice(-200));
   }
 
   // A member's stations and cameras leave with him: his stations into «removed», a new camera password.
@@ -235,8 +247,10 @@ export class Groups extends DurableObject {
           if (request.station)
             stations[request.station.node] = { wgKey: request.station.wgKey, name: request.station.name, wgAddress: "", at: now() };
           group.members[target] = { email: request.email, callsign: request.callsign, role: "pilot", since: now(), stations };
+          if (group.out) delete group.out[target];
           return done({ joined: target });
         }
+        this.mark(group, target, "declined");
         return done();
       }
       case "remove": {
@@ -244,6 +258,7 @@ export class Groups extends DurableObject {
         if (other.role === "owner") return fail("role", 403);
         if (!(role === "owner" || (role === "admin" && other.role === "pilot"))) return fail("role", 403);
         this.dropMember(group, target, freed);
+        this.mark(group, target, "removed");
         return done({ left: target });
       }
       case "role": {
