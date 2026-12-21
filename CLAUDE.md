@@ -65,6 +65,8 @@
 
 ### Still-open owner decisions / TODOs (details in the notes files)
 
+- CLOUD ACCOUNT stage 1 is in `main` (2026-12-21), not released; waits for the owner: Brevo account, secrets and
+  `npx wrangler deploy` (`tools/meet_worker/README_UA.md`), then a two-PC check (`groups-accounts.md`).
 - Waiting for the owner: results of the latest «Тести» page (any unchecked item carries over to the next); live Starlink test day
   (owner powers the drone, Claude runs it); his Cloudflare TURN key (`tools/meet_worker/README_UA.md`) — relay OFF without it.
 - Code audit 2.1.26 answered by the owner (2026-12-15): fix batches per `docs/notes/code-audit-2026-12-15.md` («Owner decisions»).
