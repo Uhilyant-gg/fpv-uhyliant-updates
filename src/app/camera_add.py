@@ -710,6 +710,9 @@ class CameraAdd(QObject):
         if self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
             self._give_back()
             self._phase = ""
+        if self._phase in ("", "done"):
+            # Nothing runs any more: left true, the camera's ⚙ hid «Оновити» until the station was restarted.
+            self._updating = False
         self._shown = False
         self.changed.emit()
 

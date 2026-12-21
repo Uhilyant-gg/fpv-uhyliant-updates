@@ -1160,11 +1160,15 @@ class CameraAgent(QObject):
             return "пульт як джойстик: керувати дроном можна лише через наш скрипт (усі канали)"
         if via != "script":
             return "пульт не підключено"
-        try:
-            link = self._fc_link._link() if hasattr(self._fc_link, "_link") else {}
-        except Exception:  # noqa: BLE001 - no flight controller known
-            link = {}
-        if not rc_of(link):
+        device = self._control_camera()
+        if not device:
+            # Not «польотника нема»: no camera is picked, so none was looked at (bench 2.1.40, after «Вийти»).
+            return (
+                "камеру не вибрано: відкрийте її польотний екран"
+                if getattr(self._devices, "items", None)
+                else "камеру ще не додано"
+            )
+        if not rc_of(self._control_link(device)):
             return "польотник не знайдено на порту камери"
         left = self._fc_wait_until - time.monotonic()
         if self._fc_wait_why:
@@ -1189,6 +1193,33 @@ class CameraAgent(QObject):
             # since 2.1.33 (#732), and the controls came on there by themselves; the radio's ARM then armed the drone.
             return "вмикається лише в польотному екрані"
         return ""
+
+    def _control_camera(self) -> str:
+        """The camera the controls belong to now: the flown one, the one whose ⚙ is open, the one last flown (the
+        home screen keeps no camera picked), else the only camera there is with an agent. "" = none to speak of."""
+        device = self._wanted()
+        if device:
+            return device
+        items = getattr(self._devices, "items", None)
+        ids = [d.get("id") for d in items if isinstance(d, dict)] if isinstance(items, list) else []
+        able = [i for i in ids if i and self._has_agent(i)]
+        return able[0] if len(able) == 1 else ""
+
+    def _control_link(self, device) -> dict:
+        """That camera's flight controller port as fc_link found it ({} = none). With no camera picked fc_link's
+        «current» one is nobody, so it is asked by the camera's id."""
+        get = getattr(self._fc_link, "_link", None)
+        try:
+            if not callable(get):
+                return {}
+            if device and not getattr(self._devices, "activeId", ""):
+                try:
+                    return get(device)
+                except TypeError:  # an fc_link without the per-camera look (tests)
+                    pass
+            return get()
+        except Exception:  # noqa: BLE001 - no flight controller known
+            return {}
 
     def _flown(self) -> bool:
         """That camera's flight screen is open (the agent's camera is the active one): the only place the controls come

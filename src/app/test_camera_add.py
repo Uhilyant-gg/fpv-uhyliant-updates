@@ -494,6 +494,17 @@ def test_update_asks_once_then_flashes_the_same_family_and_keeps_the_camera_on_t
     prepare.update = {}
     devices.prepared()
     assert add.phase == "done" and "Прошивку оновлено до Uhiles v0.2.1" in add.text
+    add.close()
+    assert not add.updating  # a newer build later: «Оновити» is offered in the ⚙ again
+
+
+@pytest.mark.parametrize("armed", [False, True])  # the question's «Скасувати»/×, and «Закрити» after a refusal
+def test_a_closed_update_window_does_not_leave_the_camera_looking_as_if_it_updates(armed):
+    add, devices, prepare, reflash, now = make_update(armed=armed)
+    add.update("c1")
+    add.close()
+    assert not add.updating, "the camera's ⚙ hides «Оновити» while this is true"
+    assert reflash.started == []
 
 
 def test_an_update_writes_its_timeline_with_the_seconds_of_each_step(tmp_path):
