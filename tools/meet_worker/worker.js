@@ -34,7 +34,7 @@
 // its id can read that, so ids are not to be published.
 
 import { DurableObject } from "cloudflare:workers";
-import { accountRequest } from "./account.js";
+import { accountRequest, keepMailKey } from "./account.js";
 
 export { Account } from "./account.js";
 
@@ -163,6 +163,11 @@ async function turnCredentials(request, env, id, ip) {
 }
 
 export default {
+  // wrangler.toml [triggers]
+  async scheduled(_event, env) {
+    await keepMailKey(env);
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
