@@ -6,13 +6,19 @@
 // itself never comes here.
 //
 // POST /v1/account/salt      {email}                          → {salt}  (an unknown e-mail: a stable made-up one)
-// POST /v1/account/register  {email, salt, authKey}           → {session, version: 0} | 409 exists | 403 closed
+// POST /v1/account/signup    {email}                          → {ok}  a letter with a code | 409 exists | 403 closed
+// POST /v1/account/register  {email, code, salt, authKey}     → {session, version: 0} | 403 code | 409 exists
+//   (plan step 1, 2026-12-21: an account exists only with a confirmed address, so no session without one)
 // POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
 // POST /v1/account/password  Bearer; {salt, authKey}          → {session}  (every other session ends)
 // POST /v1/account/forgot    {email}                          → {ok}  (the same for an unknown e-mail) | 501
 // POST /v1/account/reset     {email, code, salt, authKey}     → {session, version}  (the data stays)
 // GET  /v1/data?since=N      Bearer                           → {version, data}  (data null: nothing new)
 // PUT  /v1/data              Bearer; {base, data: {…}}        → {version} | 409 conflict {version}
+// A session of an account the cloud no longer holds: 401 {error: "gone"} (the station makes it again from its copy).
+//
+// API version: the station sends «X-Uh-Api: <n>» (src/app/cloud_api.py API; none = 1, stations up to 2.1.42). The
+// current one and the one before are served; an older one gets 426 {error: "update"} («оновіть станцію»).
 //
 // Secrets of the worker (npx wrangler secret put …, README_UA.md): BREVO_API_KEY and MAIL_FROM (the letters),
 // ACCOUNT_EMAILS (optional: only these e-mails may register, comma-separated).
@@ -22,7 +28,14 @@
 
 import { DurableObject } from "cloudflare:workers";
 
+export const API = 2;
 const HOUR = 3600;
+const DAY = 24 * HOUR;
+// Letters a day for all accounts together (Brevo's free plan: 300; the station takes at most 100): a new password
+// has its own share, so a flood of sign-ups never stops one.
+const MAIL_DAY = { reset: 70, signup: 30 };
+// Per e-mail an hour, whatever the address (an address has its own limits below).
+const PER_EMAIL = { register: 20, reset: 20 };
 const SESSION_S = 180 * 24 * HOUR;
 const CODE_S = 30 * 60;
 const CODE_TRIES = 5;
@@ -112,12 +125,19 @@ export class Account extends DurableObject {
     return token;
   }
 
+  async exists() {
+    return Boolean(await this.account());
+  }
+
   async register(body) {
     if (await this.account()) return fail("exists", 409);
+    if (!(await this.hit("register", PER_EMAIL.register, HOUR))) return fail("too many", 429);
+    if (!(await this.codeOk("signup", body.code))) return fail("code", 403);
     if (!credentials(body)) return fail("bad request", 400);
     const account = { email: body.email, version: 0, sessions: [] };
     await this.setPassword(account, body);
     const token = await this.session(account);
+    await this.ctx.storage.delete("code:signup");
     await this.ctx.storage.put("a", account);
     return answer({ session: token, version: 0 });
   }
@@ -142,24 +162,25 @@ export class Account extends DurableObject {
     return answer({ session: token, version: account.version });
   }
 
+  // The account of a session, or the refusal: «gone» when the cloud no longer holds the account at all.
   async signedIn(token) {
     const account = await this.account();
-    if (!account) return null;
+    if (!account) return fail("gone", 401);
     const th = await sha256hex(token);
     const now = await this.now();
     const session = (account.sessions || []).find((s) => same(s.th, th) && s.until > now);
-    if (!session) return null;
+    if (!session) return fail("session", 401);
     // Sliding: written again only once a day.
     if (session.until - now < SESSION_S - 24 * HOUR) {
       session.until = now + SESSION_S;
       await this.ctx.storage.put("a", account);
     }
-    return account;
+    return { account };
   }
 
   async password(token, body) {
-    const account = await this.signedIn(token);
-    if (!account) return fail("session", 401);
+    const { account, ...refused } = await this.signedIn(token);
+    if (!account) return refused;
     if (!credentials(body)) return fail("bad request", 400);
     await this.setPassword(account, body);
     account.sessions = [];
@@ -168,42 +189,48 @@ export class Account extends DurableObject {
     return answer({ session: next });
   }
 
-  // A code for one letter: at most 3 an hour and 10 a day, each new one replaces the last.
-  async newCode() {
-    const account = await this.account();
-    if (!account) return { code: "" };
-    if (!(await this.hit("mail", 3, HOUR)) || !(await this.hit("mail-day", 10, 24 * HOUR))) return { code: "" };
+  // A code for one letter of a kind (reset, signup): at most 3 an hour and 10 a day per e-mail, each new one replaces
+  // the last of its kind. "" when the limit is reached.
+  async newCode(kind) {
+    if (!(await this.hit("mail:" + kind, 3, HOUR)) || !(await this.hit("mail-day:" + kind, 10, DAY))) return "";
     const code = [...random(8)].map((b) => CODE_ALPHABET[b & 31]).join("");
-    await this.ctx.storage.put("code", { th: await sha256hex(code), until: (await this.now()) + CODE_S, tries: 0 });
-    return { code };
+    const until = (await this.now()) + CODE_S;
+    await this.ctx.storage.put("code:" + kind, { th: await sha256hex(code), until, tries: 0 });
+    return code;
   }
 
-  async codeOk(code) {
-    const stored = await this.ctx.storage.get("code");
+  async forgot() {
+    return { code: (await this.account()) ? await this.newCode("reset") : "" };
+  }
+
+  async codeOk(kind, code) {
+    const key = "code:" + kind;
+    const stored = await this.ctx.storage.get(key);
     if (!stored || stored.until < (await this.now()) || stored.tries >= CODE_TRIES) return false;
     const given = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (same(await sha256hex(given), stored.th)) return true;
     stored.tries += 1;
-    await this.ctx.storage.put("code", stored);
+    await this.ctx.storage.put(key, stored);
     return false;
   }
 
   async reset(body) {
     const account = await this.account();
-    if (!account || !(await this.codeOk(body.code))) return fail("code", 403);
+    if (!(await this.hit("reset", PER_EMAIL.reset, HOUR))) return fail("too many", 429);
+    if (!account || !(await this.codeOk("reset", body.code))) return fail("code", 403);
     if (!credentials(body)) return fail("bad request", 400);
     await this.setPassword(account, body);
     account.sessions = [];
     const token = await this.session(account);
     // Only the password changes: the account's data stays as it is.
-    await this.ctx.storage.delete("code");
+    await this.ctx.storage.delete("code:reset");
     await this.ctx.storage.put("a", account);
     return answer({ session: token, version: account.version });
   }
 
   async pull(token, since) {
-    const account = await this.signedIn(token);
-    if (!account) return fail("session", 401);
+    const { account, ...refused } = await this.signedIn(token);
+    if (!account) return refused;
     const text = since === account.version ? null : await this.ctx.storage.get("data");
     // Kept as JSON text; a value from before scheme «Б» (an encrypted box, not an object) reads as nothing.
     let data = null;
@@ -216,8 +243,8 @@ export class Account extends DurableObject {
   }
 
   async push(token, body) {
-    const account = await this.signedIn(token);
-    if (!account) return fail("session", 401);
+    const { account, ...refused } = await this.signedIn(token);
+    if (!account) return refused;
     const data = body.data;
     if (!Number.isInteger(body.base) || !data || typeof data !== "object" || Array.isArray(data))
       return fail("bad request", 400);
@@ -245,18 +272,28 @@ async function readBody(request) {
   }
 }
 
-async function sendMail(env, to, code) {
-  const text =
-    "Код для нового пароля у FPV Uhyliant: " + code + "\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
-    "Якщо ви не просили новий пароль, просто не зважайте на цей лист.";
+const LETTER = {
+  reset: {
+    subject: "FPV Uhyliant: код для нового пароля",
+    text: "Код для нового пароля у FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
+      "Якщо ви не просили новий пароль, просто не зважайте на цей лист.",
+  },
+  signup: {
+    subject: "FPV Uhyliant: код для хмарного акаунта",
+    text: "Код для хмарного акаунта FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
+      "Якщо ви не вмикали хмару на станції, просто не зважайте на цей лист.",
+  },
+};
+
+async function sendMail(env, to, code, kind) {
   const response = await fetch("https://api.brevo.com/v3/smtp/email", {
     method: "POST",
     headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
       sender: { name: "FPV Uhyliant", email: env.MAIL_FROM },
       to: [{ email: to }],
-      subject: "FPV Uhyliant: код для нового пароля",
-      textContent: text,
+      subject: LETTER[kind].subject,
+      textContent: LETTER[kind].text.replace("CODE", code),
     }),
   });
   return response.ok;
@@ -281,9 +318,21 @@ function allowed(env, email) {
 }
 
 // Limits per caller address (requests an hour), so one address cannot walk through e-mails or send letters.
-const PER_ADDRESS = { salt: 120, register: 10, login: 60, forgot: 10, reset: 30 };
+const PER_ADDRESS = { salt: 120, signup: 10, register: 20, login: 60, forgot: 10, reset: 30 };
+
+// The station's API version (header X-Uh-Api; none = 1). null when it is served.
+function tooOld(request, action) {
+  const raw = request.headers.get("x-uh-api");
+  const api = raw === null ? 1 : Number(raw);
+  if (!Number.isInteger(api) || api < API - 1) return json({ error: "update", api: API }, 426);
+  // API 1 made an account without a confirmed address: that is no longer done.
+  if (api < 2 && action === "register") return json({ error: "update", api: API }, 426);
+  return null;
+}
 
 export async function accountRequest(request, env, url, ip) {
+  const old = tooOld(request, url.pathname.slice("/v1/account/".length));
+  if (old) return old;
   if (url.pathname === "/v1/data") {
     const auth = request.headers.get("authorization") || "";
     const match = auth.match(/^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/);
@@ -318,16 +367,19 @@ export async function accountRequest(request, env, url, ip) {
   const id = (await sha256hex("uh-account\n" + email)).slice(0, 32);
   const account = object(env, id);
   body.email = email;
+  if ((action === "signup" || action === "register") && !allowed(env, email)) return json({ error: "closed" }, 403);
 
-  if (action === "forgot") {
+  if (action === "forgot" || action === "signup") {
     if (!env.BREVO_API_KEY || !env.MAIL_FROM) return json({ error: "no mail" }, 501);
-    // Brevo's free plan has 300 letters a day: all accounts together send at most 100.
-    if (!(await object(env, "mail").hit("all", 100, 24 * HOUR))) return json({ error: "too many" }, 429);
-    const { code } = await account.newCode();
-    if (code && !(await sendMail(env, email, code))) return json({ error: "mail" }, 502);
+    const kind = action === "forgot" ? "reset" : "signup";
+    if (kind === "signup" && (await account.exists())) return json({ error: "exists" }, 409);
+    // Each kind of letter has its own daily share of all accounts' letters.
+    if (!(await object(env, "mail").hit(kind, MAIL_DAY[kind], DAY))) return json({ error: "too many" }, 429);
+    const code = kind === "reset" ? (await account.forgot()).code : await account.newCode("signup");
+    if (kind === "signup" && !code) return json({ error: "too many" }, 429);
+    if (code && !(await sendMail(env, email, code, kind))) return json({ error: "mail" }, 502);
     return json({ ok: true });
   }
-  if (action === "register" && !allowed(env, email)) return json({ error: "closed" }, 403);
 
   const method = { salt: "salt", register: "register", login: "login", reset: "reset" };
   const result = await account[method[action]](body, ip);

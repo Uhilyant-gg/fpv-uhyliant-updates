@@ -19,6 +19,9 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
+# The cloud API this station speaks (tools/meet_worker/account.js API): the worker serves it and the one before;
+# an older station is told «update».
+API = 2
 TIMEOUT_S = 10
 MAX_ANSWER = 4 * 1024 * 1024
 # Fixed here: nothing the server answers can make them weaker. ~0.3 s and 128 MB, in a thread, never on the screen's.
@@ -39,8 +42,8 @@ def auth_key(password: str, salt: bytes) -> str:
 
 
 class CloudError(Exception):
-    """The server's refusal, by its code: auth, exists, closed, code, session, conflict, too many, no mail, email,
-    too big, server."""
+    """The server's refusal, by its code: auth, exists, closed, code, session, gone (the cloud lost the account),
+    update (this station is too old for the cloud), conflict, too many, no mail, email, too big, server."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -64,7 +67,7 @@ class Session:
 def http(method, url, body=None, token="", timeout=TIMEOUT_S):
     """(status, answer). Offline when there is no answer at all."""
     data = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station"}
+    headers = {"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station", "X-Uh-Api": str(API)}
     if token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -106,9 +109,14 @@ class CloudClient:
         salt = new_salt()
         return {"email": email, "salt": salt.hex(), "authKey": auth_key(password, salt)}
 
-    def register(self, email: str, password: str) -> Session:
-        answer = self._account("register", self._new_password(password, email))
-        return Session(email, answer["session"])
+    def signup(self, email: str) -> None:
+        """A letter with the code that confirms a new account's address (nothing is made yet)."""
+        self._account("signup", {"email": email})
+
+    def register(self, email: str, code: str, password: str) -> Session:
+        body = self._new_password(password, email)
+        body["code"] = code
+        return Session(email, self._account("register", body)["session"])
 
     def login(self, email: str, password: str) -> Session:
         salt = self._account("salt", {"email": email})["salt"]

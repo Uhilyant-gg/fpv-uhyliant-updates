@@ -3,6 +3,7 @@
 Without this a stuck test keeps CI "in progress" for hours with no log.
 """
 
+import contextlib
 import faulthandler
 import gc
 import sys
@@ -145,9 +146,9 @@ def pytest_terminal_summary(terminalreporter):
         terminalreporter.write_line("Запустіть їх у Linux / WSL (CI робить це сам): RC, failsafe, передача керування.")
 
 
-@pytest.fixture
-def local_cloud(monkeypatch):
-    """The real worker (tools/meet_worker) on this PC with its letters kept, for the cloud account's tests."""
+@contextlib.contextmanager
+def start_local_cloud():
+    """The real worker (tools/meet_worker/serve_local.mjs) on this PC, empty, with its letters kept."""
     import json
     import shutil
     import subprocess
@@ -155,12 +156,9 @@ def local_cloud(monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace
 
-    import cloud_api
-
     node = shutil.which('node')
     if node is None:
         pytest.skip('Node.js is not installed')
-    monkeypatch.setattr(cloud_api, 'SCRYPT_N', 2**4)  # the real cost is checked once, in test_cloud_api
     script = Path(__file__).resolve().parents[2] / 'tools' / 'meet_worker' / 'serve_local.mjs'
     process = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
@@ -175,3 +173,13 @@ def local_cloud(monkeypatch):
         process.stdin.close()
         process.wait(10)
         process.stdout.close()
+
+
+@pytest.fixture
+def local_cloud(monkeypatch):
+    """The real worker (tools/meet_worker) on this PC with its letters kept, for the cloud account's tests."""
+    import cloud_api
+
+    monkeypatch.setattr(cloud_api, 'SCRYPT_N', 2**4)  # the real cost is checked once, in test_cloud_api
+    with start_local_cloud() as cloud:
+        yield cloud

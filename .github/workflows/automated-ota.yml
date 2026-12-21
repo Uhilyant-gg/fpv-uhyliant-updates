@@ -92,8 +92,34 @@ jobs:
         if: always()
         shell: pwsh
         run: python tools/ci/rerun_summary.py "$env:UH_RERUN_LOG"
+  cloud-token:
+    # The cloud service uh-meet (tools/meet_worker) goes out with every published release (deploy-cloud), so its key is
+    # checked first: a missing or wrong one stops the release here, before the long Windows build, never skips.
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cloudflare key for the cloud service is there and works
+        if: ${{ inputs.publish }}
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=No Cloudflare key::The release deploys the cloud service uh-meet itself and needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (how to make them: tools/meet_worker/README_UA.md, «Ключ Cloudflare для випуску»)."
+            exit 1
+          fi
+          # One harmless read with the key: the account's Workers (it needs the same Workers permission as a deploy).
+          code=$(curl -sS -o /tmp/answer.json -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts")
+          if [ "$code" != "200" ]; then
+            echo "::error title=Cloudflare key refused::Cloudflare answered $code to the key in CLOUDFLARE_API_TOKEN for the account CLOUDFLARE_ACCOUNT_ID: a wrong account id, an expired key or one without «Workers Scripts: Edit» (tools/meet_worker/README_UA.md)."
+            exit 1
+          fi
   windows:
-    needs: [verified-source]
+    needs: [verified-source, cloud-token]
     timeout-minutes: 60
     permissions: {contents: read}
     runs-on: windows-latest
@@ -259,9 +285,35 @@ jobs:
             installer-output/*.exe
           if-no-files-found: error
           retention-days: 7
+  deploy-cloud:
+    # The cloud service goes out before the stations (sign-publish): it serves the stations' API version and the one
+    # before (account.js API), so the stations already out keep working and the new ones find their API there.
+    if: ${{ inputs.publish }}
+    needs: [verified-source, source-checks, windows, cloud-token]
+    permissions: {contents: read}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ github.sha }}"}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: The worker's own checks
+        run: |
+          node tools/meet_worker/test_worker.mjs
+          node tools/meet_worker/test_account_worker.mjs
+      - name: Deploy uh-meet (wrangler deploy)
+        working-directory: tools/meet_worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          npx --yes wrangler@4 deploy
   sign-publish:
     if: ${{ inputs.publish }}
-    needs: [verified-source, source-checks, windows]
+    needs: [verified-source, source-checks, windows, deploy-cloud]
     permissions: {contents: write}
     timeout-minutes: 30
     runs-on: ubuntu-latest

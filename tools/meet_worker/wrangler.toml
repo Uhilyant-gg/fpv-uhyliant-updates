@@ -1,4 +1,5 @@
-# «Довідник» uh-meet (worker.js). The owner deploys it from this folder with his own Cloudflare login:
+# «Довідник» uh-meet (worker.js). Every published release deploys it (automated-ota.yml, deploy-cloud, with the
+# repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID); by hand from this folder with a Cloudflare login:
 #   cd tools\meet_worker; npx wrangler deploy
 # The same name as before: the same address, nothing to change in the station or on the cameras.
 name = "uh-meet"

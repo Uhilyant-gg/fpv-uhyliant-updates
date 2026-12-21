@@ -10,9 +10,17 @@ EMAIL = "pilot@example.com"
 PASSWORD = "very secret words"
 
 
+def new_account(client, cloud, email=EMAIL, password=PASSWORD):
+    client.signup(email)
+    return client.register(email, cloud.mail_code(), password)
+
+
 def test_register_sign_in_and_exchange(local_cloud):
     client = cloud_api.CloudClient(local_cloud.url)
-    session = client.register(EMAIL, PASSWORD)
+    with pytest.raises(cloud_api.CloudError) as unconfirmed:
+        client.register(EMAIL, "AAAAAAAA", PASSWORD)
+    assert unconfirmed.value.code == "code", "no account without the letter's code"
+    session = new_account(client, local_cloud)
     assert client.pull(session) == (0, None)
     assert client.push(session, 0, {"a": 1}) == 1
     other = client.login(EMAIL, PASSWORD)
@@ -23,7 +31,7 @@ def test_register_sign_in_and_exchange(local_cloud):
     assert stale.value.code == "conflict"
     for call, expected in (
         (lambda: client.login(EMAIL, "another password"), "auth"),
-        (lambda: client.register(EMAIL, PASSWORD), "exists"),
+        (lambda: client.signup(EMAIL), "exists"),
     ):
         with pytest.raises(cloud_api.CloudError) as error:
             call()
@@ -38,7 +46,7 @@ def test_the_password_never_leaves_the_data_goes_as_plain_json(local_cloud):
         return cloud_api.http(method, url, body, token)
 
     client = cloud_api.CloudClient(local_cloud.url, transport=recording)
-    session = client.register(EMAIL, PASSWORD)
+    session = new_account(client, local_cloud)
     client.push(session, 0, {"camera": "cam-password-123"})
     client.login(EMAIL, PASSWORD)
     everything = "".join(sent)
@@ -59,7 +67,7 @@ def test_the_auth_key_is_slow_salted_and_fixed():
 
 def test_a_new_password_by_letter_keeps_the_data(local_cloud):
     client = cloud_api.CloudClient(local_cloud.url)
-    session = client.register(EMAIL, PASSWORD)
+    session = new_account(client, local_cloud)
     client.push(session, 0, {"a": 1})
 
     client.forgot(EMAIL)
@@ -77,7 +85,7 @@ def test_a_new_password_by_letter_keeps_the_data(local_cloud):
 
 def test_changing_the_password_keeps_the_data(local_cloud):
     client = cloud_api.CloudClient(local_cloud.url)
-    session = client.register(EMAIL, PASSWORD)
+    session = new_account(client, local_cloud)
     client.push(session, 0, {"a": 1})
     changed = client.change_password(session, "another long one")
     assert client.pull(changed) == (1, {"a": 1})
@@ -89,3 +97,14 @@ def test_no_answer_is_offline():
     client = cloud_api.CloudClient("http://127.0.0.1:1")
     with pytest.raises(cloud_api.Offline):
         client.login(EMAIL, PASSWORD)
+
+
+def test_the_station_says_its_api_version_and_an_old_one_is_told_to_update(local_cloud, monkeypatch):
+    client = cloud_api.CloudClient(local_cloud.url)
+    new_account(client, local_cloud)
+    monkeypatch.setattr(cloud_api, "API", 0)
+    with pytest.raises(cloud_api.CloudError) as old:
+        client.login(EMAIL, PASSWORD)
+    assert old.value.code == "update"
+    monkeypatch.setattr(cloud_api, "API", 1)  # the one before is still served (stations up to 2.1.42)
+    assert client.login(EMAIL, PASSWORD).email == EMAIL

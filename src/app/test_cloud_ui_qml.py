@@ -35,10 +35,11 @@ def said(name):
     return lambda self, *a: calls.append((name, *a))
 
 Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str,
-                       'busy': bool, 'codeSent': bool},
+                       'busy': bool, 'codeSent': bool, 'confirming': bool},
              {'enable': ((str,), None, said('enable')), 'disable': ((), None, said('disable')),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
               'resetPassword': ((str, str, str), None, said('reset')),
+              'confirm': ((str,), None, said('confirm')),
               'changePassword': ((str, str), str, lambda self, a, b: (calls.append(('change', a, b)), '')[1])})
 Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'hasPassword': bool, 'inFlight': bool,
                            'personId': str, 'stationName': str, 'lastCreatedId': str, 'activeId': str},
@@ -50,7 +51,7 @@ Account = make('Account', {'displayName': str, 'callsign': str, 'email': str, 'h
 Devices = make('Devices', {'items': 'QVariantList'})
 Group = make('Group', {'status': str, 'message': str})
 cloud = Cloud(available=True, state='off', status='Акаунт є лише на цьому ПК.', message='',
-              busy=False, codeSent=False)
+              busy=False, codeSent=False, confirming=False)
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
                   inFlight=False, personId='p1', stationName='', lastCreatedId='', activeId='a')
 engine = QQmlEngine()
@@ -84,6 +85,16 @@ find(panel, 'cloudEnablePassword').setProperty('text', 'very secret words')
 click(panel, 'cloudEnable')
 assert ('enable', 'very secret words') in calls
 assert find(panel, 'cloudEnablePassword').property('text') == '', 'the password does not stay in the field'
+# A new cloud account: the code from the letter, then the account exists.
+cloud.set(confirming=True, message='Лист із кодом відправлено на pilot@example.com. Введіть код, щоб увімкнути хмару.')
+app.processEvents()
+assert find(panel, 'cloudConfirmCode').property('visible')
+assert not find(panel, 'cloudEnablePassword').property('visible'), 'the code, not the password again'
+find(panel, 'cloudConfirmCode').setProperty('text', 'AB12CD34')
+click(panel, 'cloudConfirm')
+assert ('confirm', 'AB12CD34') in calls
+cloud.set(confirming=False, message='')
+app.processEvents()
 assert not find(panel, 'accountEmail').property('readOnly')
 cloud.set(state='on', status='✓ Синхронізовано о 12:00')
 app.processEvents()
@@ -193,6 +204,13 @@ assert not child('wizardNext').property('enabled'), 'the cloud is still at work'
 cloud.set(busy=False)
 app.processEvents()
 assert child('wizardNext').property('enabled')
+cloud.set(confirming=True, message='Лист із кодом відправлено на new@example.com. Введіть код, щоб увімкнути хмару.')
+app.processEvents()
+assert 'Лист із кодом' in child('wizardCloudState').property('text')
+child('wizardCloudCode').setProperty('text', 'ZX98')
+child('wizardCloudConfirm').clicked.emit()
+app.processEvents()
+assert calls[-1] == ('confirm', 'ZX98'), calls
 print('ok')
 """
 
