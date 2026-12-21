@@ -456,6 +456,24 @@ def build_presets_table(seq: int, text: str, key: bytes) -> bytes:
     return body + mac(key, body)
 
 
+# ArduPilot parameter READS (audit 2.1.37 Є), in the same type-4 packet as the MSP questions: id MAV_PARAM_BASE + the
+# index into fc_switches.MAV_PARAM_NAMES (= uhagent.c MAV_PARAMS); the agent builds PARAM_REQUEST_READ by that name.
+# An older agent refuses these ids (nothing written): the parameters then stay unknown, as before.
+MAV_PARAM_BASE = 0x100
+
+
+def build_param_ask(seq: int, indexes, key: bytes) -> bytes:
+    """Up to 8 ArduPilot parameters to read, by their index in MAV_PARAM_NAMES (never a write)."""
+    from fc_switches import MAV_PARAM_NAMES
+
+    ids = [int(i) for i in list(indexes)[:8]]
+    if not ids or any(not 0 <= i < len(MAV_PARAM_NAMES) for i in ids):
+        raise ValueError(f"not a parameter the station reads: {ids!r}")
+    ids = [MAV_PARAM_BASE + i for i in ids]
+    body = b"UH" + bytes([VERSION, 4]) + struct.pack(f"<IB{len(ids)}H", seq & 0xFFFFFFFF, len(ids), *ids)
+    return body + mac(key, body)
+
+
 def build_msp_ask(seq: int, commands, key: bytes) -> bytes:
     """MSP questions for the flight controller: command ids only, each one a read (the agent builds the frame)."""
     ids = [int(c) for c in list(commands)[:8]]

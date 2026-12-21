@@ -132,3 +132,66 @@ def test_prefetch_offline_changes_nothing_and_never_raises(tmp_path, pinned):
     old.write_bytes(b"kept: no new image arrived")
     fd.FirmwareDownload(tmp_path, opener=offline).prefetch(delay=0).join(5)
     assert old.exists() and not list(tmp_path.glob("uhiles-" + pinned["sha256"][:16] + "*"))
+
+
+STOCK_IMAGE = b"openipc stock " * 50
+MIRROR = "https://github.com/Uhilyant-gg/fpv-uhyliant-releases/releases/download/stock-x/openipc.tgz"
+OPENIPC = "https://github.com" + firmware_pin.STOCK_RELEASES + "nightly-x/openipc.tgz"
+
+
+@pytest.fixture
+def stock_pinned(monkeypatch):
+    pin = {"version": "2.6.x", "variant": "lite", "mirror": MIRROR, "url": OPENIPC, "size": len(STOCK_IMAGE)}
+    pin["sha256"] = hashlib.sha256(STOCK_IMAGE).hexdigest()
+    monkeypatch.setitem(firmware_pin.STOCK, "ssc30kq", pin)
+    return pin
+
+
+def test_stock_firmware_comes_from_our_mirror_first(tmp_path, stock_pinned):
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        return Response(STOCK_IMAGE)
+
+    assert fd.FirmwareDownload(tmp_path, opener=opener).fetch_stock_bytes("ssc30kq") == STOCK_IMAGE
+    assert calls == [MIRROR], "OpenIPC's site is not asked when our copy is fine"
+
+
+@pytest.mark.parametrize("mirror_fails", ["offline", "wrong file", "wrong host"])
+def test_stock_firmware_falls_back_to_openipc_with_the_same_check(tmp_path, stock_pinned, mirror_fails):
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        if request.full_url == MIRROR:
+            if mirror_fails == "offline":
+                raise OSError("404")
+            if mirror_fails == "wrong host":
+                return Response(STOCK_IMAGE, "https://evil.example/x")
+            return Response(b"x" * len(STOCK_IMAGE))
+        return Response(STOCK_IMAGE)
+
+    assert fd.FirmwareDownload(tmp_path, opener=opener).fetch_stock_bytes("ssc30kq") == STOCK_IMAGE
+    assert calls == [MIRROR, OPENIPC]
+
+
+def test_stock_firmware_wrong_everywhere_or_offline_is_refused(tmp_path, stock_pinned):
+    with pytest.raises(ValueError, match="SHA-256"):
+        fd.FirmwareDownload(tmp_path, opener=lambda r, timeout: Response(b"y" * len(STOCK_IMAGE))).fetch_stock_bytes(
+            "ssc30kq"
+        )
+
+    def offline(request, timeout):
+        raise OSError("no network")
+
+    with pytest.raises(ValueError, match="підключіться до інтернету"):
+        fd.FirmwareDownload(tmp_path, opener=offline).fetch_stock_bytes("ssc30kq")
+    assert not list(tmp_path.glob("*.tgz")) and not list(tmp_path.glob("*.part"))
+
+
+def test_the_stock_mirror_is_only_for_stock_builds():
+    assert fd.allowed_url(MIRROR, stock=True) and fd.allowed_url(OPENIPC, stock=True)
+    assert not fd.allowed_url(MIRROR), "Uhiles is never taken from the stock mirror"
+    other = "https://github.com/Uhilyant-gg/fpv-uhyliant-releases/releases/download/v2.1.43/x.zip"
+    assert not fd.allowed_url(other, stock=True), "only the stock-* releases of our releases repository"

@@ -9,7 +9,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer,
 from pymavlink import mavutil
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
-from fc_switches import ardupilot_switches, is_switch_param  # noqa: E402
+from fc_switches import ardupilot_rudder, ardupilot_switches, is_switch_param  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
 # listening on every interface let anyone on the LAN / Starlink side feed the OSD fake telemetry.
@@ -287,6 +287,7 @@ class MavlinkWorker(QThread):
                 self._emit(fcSwitches=ardupilot_switches(self._switch_params))
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
+                self._emit(rudderArm=ardupilot_rudder(self._switch_params))
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":

@@ -125,3 +125,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - Bench 2.1.32 (2026-12-16): the station's own camera update/reboot opens a window (`camera_journal.restart_begins/ends`, all addresses of the camera) in which «Камера зникла» is not told; it closes when the camera is back, or 240 s after the operation. UART/programmer flashing is not covered.
 - «5Б»: `control_notice.py` puts «Керування з пульта ввімкнено · COM19» / вимкнено / втрачено in the flight message line, events and the black box.
 - Audit 2.1.37, theme Є (station only, NOT released): the pilot's offer / cancel of the handover is sent again (≤1/s, a cancel for 5 s) while the agent's newer status disagrees (`_offer_repeat`); ArduPilot `ARMING_RUDDER` is read from PARAM_VALUE as it goes by and «Готовність до зльоту» says «Арм стіком» (amber) when it is 1/2, because «Заборона арму» holds only the ARM switch. Still needs the firmware + a bench: «Авто» measurement counter and jitter band — `docs/notes/video.md`.
+- Audit 2.1.37 Є, part 2 (2026-12-22; NOT released, NOT verified on a drone; CI only): the station READS ArduPilot's
+  parameters itself (they only «went by» before, so on a plain ArduPilot nothing was known): `fc_switches.MAV_PARAM_NAMES`
+  (FLTMODE_CH, ARMING_RUDDER, RCMAP_YAW, BATT_*, RC1–16_OPTION, RC1–16_REVERSED) through the agent — type-4 ids
+  0x100+index, the agent writes PARAM_REQUEST_READ by name (target 0/0), nothing else on a MAVLink port; 8 a second, the
+  whole list, then again every 60 s (`fc_link._ask_params`); older agents refuse the ids. «Заборона арму» now also holds
+  the rudder stick (`ArmHold`, telemetry `rudderArm`): drone KNOWN disarmed + a critical reason → yaw ≤ 1800 µs (≥ 1200
+  reversed), the arming gesture needs > ~1945; held on after the block until the stick comes back; armed = never touched.
+  Not covered: PX4 MAN_ARM_GESTURE (PX4 not supported), Betaflight/INAV (no stick arming in current firmware), a pilot
+  flying from his own radio (nothing goes through the station).

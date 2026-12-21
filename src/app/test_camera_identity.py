@@ -40,8 +40,9 @@ def test_read_answer_gives_id_and_every_mac_eth0_first():
         "cameraId": "0123456789abcdef0123456789abcdef",
         "mac": A,
         "macs": ["00:11:22:33:44:77", A],
+        "chip": "",
     }
-    assert ci.parse_read("id \nmac eth0 \n") == {"cameraId": "", "mac": "", "macs": []}
+    assert ci.parse_read("id \nmac eth0 \n") == {"cameraId": "", "mac": "", "macs": [], "chip": ""}
     with pytest.raises(ValueError):
         ci.write_command("x; reboot")
 
@@ -201,3 +202,34 @@ def test_a_camera_deleted_from_the_archive_is_found_again_as_a_new_one(station):
     assert "prepared" not in new["openipcIdentity"] and "archiveHistory" not in new["openipcIdentity"]
     # Preparation then reads the old id off the camera: no record knows it, no own password, not prepared here.
     assert ci.decide(new["id"], old, station.items) == ("adopt", old)
+
+
+def test_the_chip_serial_first_valid_source_wins_zeros_mean_none():
+    text = "id c1\nmac eth0 00:11:22:33:44:55\nchip 000000000000\nchip 0x1A2B3C4D5E6F\nchip 99999999\n"
+    assert ci.parse_read(text)["chip"] == "1a2b3c4d5e6f", "ipcinfo all zeros: the next source"
+    assert ci.parse_read("chip 1a2b 3c4d\n")["chip"] == "1a2b3c4d"
+    for bad in ("", "ffffffff", "xyz12345", "1234", "0" * 8, "a" * 65, None):
+        assert ci.normalize_chip(bad) == "", bad
+    assert ci.parse_read("chip \nchip \nchip \n")["chip"] == "", "no source: MAC as before"
+    assert "ipcinfo -i" in ci.READ_COMMAND and "/proc/cpuinfo" in ci.READ_COMMAND, "SigmaStar first, any chip after"
+
+
+def test_the_chip_serial_finds_a_camera_whatever_its_mac_and_address():
+    items = [cam("c1", "192.168.1.10", [A]), cam("c2", "192.168.1.11", [B])]
+    items[0]["openipcIdentity"]["chip"] = "1a2b3c4d5e6f"
+    assert ci.chip_of(items[0]) == "1a2b3c4d5e6f" and ci.chip_of(items[1]) == ""
+    found = ci.match_saved(items, "192.168.1.11", "02:00:00:00:00:01", chip="1A2B3C4D5E6F")
+    assert found["id"] == "c1", "a new MAC on another address: the chip says who it is"
+    assert ci.match_saved(items, "192.168.1.11", B, chip="ffeeddccbbaa")["id"] == "c2", "unknown chip: MAC as before"
+    assert ci.match_saved(items, "192.168.1.50", "", camera_id="c2", chip="1a2b3c4d5e6f")["id"] == "c2", "id first"
+
+
+def test_the_record_keeps_the_chip_the_camera_told(station):
+    did = station.saveDiscoveredCamera("Cam", "192.168.1.10", {"name": "OpenIPC"}, [], "ready")
+    assert station.note_camera_identity(did, A, [A], chip="0x1A2B3C4D5E6F")
+    assert station.items[0]["openipcIdentity"]["chip"] == "1a2b3c4d5e6f"
+    # A search afterwards keeps it, and a search never writes one itself.
+    station.saveDiscoveredCamera("Cam", "192.168.1.77", {"name": "OpenIPC", "chip": "bad"}, [], "ready", did)
+    assert ci.chip_of(station.items[0]) == "1a2b3c4d5e6f"
+    station.note_camera_identity(did, A, [A], chip="000000000000")
+    assert ci.chip_of(station.items[0]) == "1a2b3c4d5e6f", "an unreadable chip never wipes a known serial"

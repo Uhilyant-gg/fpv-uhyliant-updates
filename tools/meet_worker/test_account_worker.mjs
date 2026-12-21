@@ -12,6 +12,8 @@ let clock = Date.now();
 Date.now = () => clock;
 
 const env = { ACCOUNT: namespace(mod.Account), BREVO_API_KEY: "k", MAIL_FROM: "from@example.com" };
+// A wrong token: the last character always changes, so it never equals the real one.
+const spoil = (token) => token.slice(0, -1) + (token.endsWith("0") ? "1" : "0");
 let caller = "1.1.1.1";
 let api = "2";
 async function call(method, path, body, token, on = env) {
@@ -80,7 +82,7 @@ for (const bad of ["text", [1], null])
   assert.equal((await call("PUT", "/v1/data", { base: 1, data: bad }, made.session)).status, 400);
 const big = { v: 1, items: { x: { at: 1, v: "x".repeat(1536 * 1024) } } };
 assert.equal((await call("PUT", "/v1/data", { base: 1, data: big }, made.session)).status, 413);
-assert.equal((await call("GET", "/v1/data", undefined, made.session.slice(0, -1) + (made.session.endsWith("0") ? "1" : "0"))).status, 401);
+assert.equal((await call("GET", "/v1/data", undefined, spoil(made.session))).status, 401);
 assert.equal((await call("GET", "/v1/data")).status, 401);
 
 // A new password ends every other session («Вийти на всіх інших ПК»): every other PC, however many.
@@ -170,7 +172,7 @@ assert.equal((await post("login", { email: "bad" })).status, 400);
 const lost = { ...env, ACCOUNT: namespace(mod.Account) };
 const kept = await register("kept@example.com", creds(1), lost);
 assert.equal((await call("GET", "/v1/data", undefined, made.session, lost)).error, "gone");
-assert.equal((await call("GET", "/v1/data", undefined, kept.session.slice(0, -1) + "0", lost)).error, "session");
+assert.equal((await call("GET", "/v1/data", undefined, spoil(kept.session), lost)).error, "session");
 
 // The API version: none (stations up to 2.1.42) still signs in and syncs, but makes no account without a code;
 // an older one is told to update.

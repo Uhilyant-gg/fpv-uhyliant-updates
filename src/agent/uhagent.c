@@ -1687,14 +1687,57 @@ static void fc_read(int sock, int64_t now) {
     }
 }
 
-/* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. */
+/* ArduPilot parameters the station READS (audit 2.1.37 Є: ARM switch, rudder arming, battery limits): id
+ * MAV_PARAM_BASE + the index here (= fc_switches.MAV_PARAM_NAMES, same order). Only PARAM_REQUEST_READ by one of these
+ * names is ever written; nothing sets a parameter. */
+#define MAV_PARAM_BASE 0x100
+static const char *const MAV_PARAMS[] = {
+    "FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW", "BATT_LOW_VOLT", "BATT_LOW_MAH", "BATT_CAPACITY",
+    "RC1_OPTION", "RC2_OPTION", "RC3_OPTION", "RC4_OPTION", "RC5_OPTION", "RC6_OPTION", "RC7_OPTION", "RC8_OPTION",
+    "RC9_OPTION", "RC10_OPTION", "RC11_OPTION", "RC12_OPTION", "RC13_OPTION", "RC14_OPTION", "RC15_OPTION", "RC16_OPTION",
+    "RC1_REVERSED", "RC2_REVERSED", "RC3_REVERSED", "RC4_REVERSED", "RC5_REVERSED", "RC6_REVERSED", "RC7_REVERSED",
+    "RC8_REVERSED", "RC9_REVERSED", "RC10_REVERSED", "RC11_REVERSED", "RC12_REVERSED", "RC13_REVERSED",
+    "RC14_REVERSED", "RC15_REVERSED", "RC16_REVERSED"};
+#define MAV_PARAMS_N ((int)(sizeof MAV_PARAMS / sizeof MAV_PARAMS[0]))
+
+/* MAVLink 2 PARAM_REQUEST_READ (20) for one of MAV_PARAMS: param_index −1 (by name), target 0/0 (any system: the
+ * flight controller answers whatever its SYSID_THISMAV). Out: the frame's length. */
+static int mav_param_frame(uint8_t *buf, int which) {
+    uint8_t p[20];
+    memset(p, 0, sizeof p);
+    p[0] = 0xFF; p[1] = 0xFF;  /* int16 −1 */
+    size_t nl = strlen(MAV_PARAMS[which]);
+    memcpy(p + 4, MAV_PARAMS[which], nl < 16 ? nl : 16);
+    int len = 20;
+    while (len > 1 && p[len - 1] == 0) len--;
+    buf[0] = 0xFD; buf[1] = (uint8_t)len; buf[2] = 0; buf[3] = 0; buf[4] = mav_seq++;
+    buf[5] = 255; buf[6] = 190;  /* a ground station */
+    buf[7] = 20; buf[8] = 0; buf[9] = 0;
+    memcpy(buf + 10, p, (size_t)len);
+    uint16_t crc = 0xFFFF;
+    for (int i = 1; i < 10 + len; i++) crc_acc(buf[i], &crc);
+    crc_acc(214, &crc);  /* CRC_EXTRA of PARAM_REQUEST_READ */
+    buf[10 + len] = crc & 0xff; buf[11 + len] = crc >> 8;
+    return 12 + len;
+}
+
+/* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. On a
+ * MAVLink port: only the parameter reads above. */
 static void fc_ask(const uint8_t *values, int count, int64_t now) {
     if (now - fc_ask_window_ms >= 1000) { fc_ask_window_ms = now; fc_ask_in_window = 0; }
     for (int i = 0; i < count && i < FC_ASK_MAX; i++) {
         int cmd = values[2 * i] | values[2 * i + 1] << 8;
-        if (mavlink || crsf || !port[0] || fc_fd < 0 || !fc_reading(now) || fc_speed_bad || !msp_read_ok(cmd) ||
-            fc_ask_in_window >= FC_ASK_PER_S) {
+        if (crsf || !port[0] || fc_fd < 0 || !fc_reading(now) || fc_speed_bad || fc_ask_in_window >= FC_ASK_PER_S ||
+            (mavlink ? cmd < MAV_PARAM_BASE || cmd >= MAV_PARAM_BASE + MAV_PARAMS_N : !msp_read_ok(cmd))) {
             fc_refused++;
+            continue;
+        }
+        if (mavlink) {
+            uint8_t f[32];
+            int n = mav_param_frame(f, cmd - MAV_PARAM_BASE);
+            if (write(fc_fd, f, (size_t)n) == (ssize_t)n) fc_asks++;
+            else fc_refused++;
+            fc_ask_in_window++;
             continue;
         }
         uint8_t f[6] = {'$', 'M', '<', 0, (uint8_t)cmd, (uint8_t)cmd};

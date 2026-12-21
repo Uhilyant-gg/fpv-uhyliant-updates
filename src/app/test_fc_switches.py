@@ -86,3 +86,46 @@ def test_mavlink_param_values_tell_the_switches():
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
     ]
     assert out[-1]["armingRudder"] == 2, "the rudder-stick arming is read as it goes by (audit 2.1.37)"
+
+
+def test_ardupilot_rudder_arming_and_its_stick():
+    from fc_switches import MAV_PARAM_NAMES, ardupilot_rudder, is_switch_param
+
+    assert ardupilot_rudder({}) is None and ardupilot_rudder({"ARMING_RUDDER": 0}) is None
+    assert ardupilot_rudder({"ARMING_RUDDER": 2}) == {"channel": 3, "reversed": False}, "RCMAP_YAW default 4"
+    params = {"ARMING_RUDDER": 1, "RCMAP_YAW": 1, "RC1_REVERSED": 1}
+    assert ardupilot_rudder(params) == {"channel": 0, "reversed": True}
+    assert all(is_switch_param(n) for n in ("RCMAP_YAW", "RC4_REVERSED", "ARMING_RUDDER"))
+    assert len(MAV_PARAM_NAMES) == len(set(MAV_PARAM_NAMES)) and all(len(n) <= 16 for n in MAV_PARAM_NAMES)
+
+
+def test_the_agents_parameter_list_is_the_stations():
+    """uhagent.c MAV_PARAMS = fc_switches.MAV_PARAM_NAMES, same order (the ids are indexes)."""
+    import re
+    from pathlib import Path
+
+    from fc_switches import MAV_PARAM_NAMES
+
+    source = (Path(__file__).resolve().parents[1] / "agent" / "uhagent.c").read_text(encoding="utf-8")
+    block = source[source.index("MAV_PARAMS[] = {") : source.index("};", source.index("MAV_PARAMS[] = {"))]
+    assert tuple(re.findall(r'"([A-Z0-9_]+)"', block)) == MAV_PARAM_NAMES
+
+
+def test_mavlink_param_values_tell_the_rudder_stick():
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    from mavlink_runtime import MavlinkWorker
+
+    worker = MavlinkWorker("udp:0", 0)
+    out = []
+    worker.telemetry.connect(out.append)
+    mav = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    for name, value in (("ARMING_RUDDER", 2.0), ("RCMAP_YAW", 2.0), ("RC2_REVERSED", 1.0)):
+        msg = mavlink.MAVLink_param_value_message(name.encode(), value, 9, 900, 0)
+        msg.pack(mav)
+        worker._handle(msg)
+    assert out[-1]["rudderArm"] == {"channel": 1, "reversed": True}
+    msg = mavlink.MAVLink_param_value_message(b"ARMING_RUDDER", 0.0, 9, 900, 0)
+    msg.pack(mav)
+    worker._handle(msg)
+    assert out[-1]["rudderArm"] is None

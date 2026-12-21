@@ -142,7 +142,7 @@ class Devices(QObject):
     def mark_prepared(self, did, info):
         self.prepared[did] = info
 
-    def note_camera_identity(self, did, mac="", macs=(), prepared=None):
+    def note_camera_identity(self, did, mac="", macs=(), prepared=None, chip=""):
         pass
 
     def unprepare(self, did):

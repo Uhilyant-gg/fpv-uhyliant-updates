@@ -487,11 +487,14 @@ def test_back_to_the_stock_firmware_wipes_uhiles_and_says_the_login(tmp_path, mo
     assert wiped == ["c1"]
 
 
-def test_the_stock_pin_is_openipc_s_own_release_only():
+def test_the_stock_pin_is_our_mirror_then_openipc_s_own_release():
     import firmware_download
 
     pin = own_firmware.firmware_pin.stock("SSC30KQ")
     assert pin and len(pin["sha256"]) == 64 and pin["size"] > 0
     assert firmware_download.allowed_url(pin["url"], stock=True)
+    assert firmware_download.allowed_url(pin["mirror"], stock=True) and "fpv-uhyliant-releases" in pin["mirror"]
+    assert pin["mirror"].rsplit("/", 1)[1] == pin["url"].rsplit("/", 1)[1], "the same file"
+    assert not firmware_download.allowed_url(pin["mirror"]), "the Uhiles download never takes a stock file"
     assert not firmware_download.allowed_url(pin["url"]), "the Uhiles download never takes OpenIPC's file"
     assert own_firmware.firmware_pin.stock("hi3516ev300") is None, "another chip: only by wire"
