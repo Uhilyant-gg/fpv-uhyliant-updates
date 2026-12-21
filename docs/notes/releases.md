@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.43 (2026-12-21): RELEASED 2.1.43 (run 50880236082, channel test, release PR #844; published release.json = 2.1.43).
+  Uhiles v2.1.43 = fw a396864 retagged (same as v2.1.42; the C agent did not change), firmware run 50875399371, agent md5
+  74aecf4d. Content: a low battery is a yellow warning only and never blocks ARM, red only in flight (#840); cloud scheme
+  «Б» — no client-side encryption and no recovery code, «Забули пароль?» keeps the data, the sign-in is remembered in
+  Windows Credential Manager, old encrypted cloud records read as empty (register again) (#841); docs: account concept and
+  «group in the cloud» research (#842). The uh-meet Worker was redeployed by hand with scheme «Б» (version ce0e3ec1).
+  #844 also fixes the flaky Worker test (a «spoiled» token could equal the real one). PR #843 (Worker auto-deploy) is NOT
+  in this release. NOT verified: real Cloudflare / Brevo with two PCs, the battery warning on the drone.
 - 2.1.42 (2026-12-21): RELEASED 2.1.42 (run 50841791095, channel test, release PR #838; published release.json = 2.1.42).
   Uhiles v2.1.42 = fw a396864 retagged (same as v2.1.41; firmware main has no new commits, the camera gets the uh-meet
   address from the station's config, so no rebuild was needed for the new address), firmware run 50832761006, agent md5
