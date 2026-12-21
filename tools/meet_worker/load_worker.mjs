@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export async function loadWorker() {
   const dir = mkdtempSync(join(tmpdir(), "uh-meet-"));
-  for (const name of ["worker", "account", "licence", "payments", "group"]) {
+  for (const name of ["worker", "account", "licence", "payments", "group", "camera"]) {
     const source = readFileSync(new URL(`./${name}.js`, import.meta.url), "utf8")
       .replace(
         'import { DurableObject } from "cloudflare:workers";',

@@ -426,3 +426,91 @@ def test_a_group_camera_gets_exactly_the_groups_station_keys():
         )
         prep.check()
         assert not any("station_keys" in c for c in camera.ran), (active, keys)
+
+
+def test_the_camera_gets_its_cloud_pass_on_the_ground_once_and_never_someone_elses(monkeypatch):
+    """Plan «акаунти і групи», step 4: the camera's own pass to the cloud (camera_pass): put on it when it has none
+    (or this account's earlier one), pinned in the cloud; another person's pass and an older firmware are left alone;
+    never while armed."""
+    import camera_pass
+    import wireguard_hub
+
+    current, older = camera_pass.new_pass(), camera_pass.new_pass()
+    pinned = []
+    monkeypatch.setattr(
+        camera_pass, "register", lambda key, value, old="", **_: pinned.append((key, value, old)) or True
+    )
+
+    class WithPass(Passwords):
+        def cloud_pass(self, did, create=True):
+            return {"current": current, "previous": [older]}
+
+    class PassCamera(Camera):
+        def __init__(self, held, **kw):
+            super().__init__(**kw)
+            self.held = held  # what `uhwg token hash` says (None: an older firmware without it)
+
+        def shell(self, host, user, password):
+            session = super().shell(host, user, password)
+            camera, run = self, session.run
+
+            def answer(command):
+                if command == camera_pass.HASH_COMMAND:
+                    camera.ran.append(command)
+                    return (0, camera.held) if camera.held is not None else (1, "usage: uhwg pubkey|set")
+                if command == camera_pass.set_command(current):
+                    camera.ran.append("token set")
+                    camera.held = camera_pass.pass_hash(current)
+                    return 0, ""
+                if command == wireguard_hub.PUBKEY_COMMAND:
+                    return 0, "K" * 43 + "=\n"
+                return run(command)
+
+            session.run = answer
+            return session
+
+    cases = (
+        ("none", True, "ok"),
+        (camera_pass.pass_hash(older), True, "ok"),  # rotated
+        (camera_pass.pass_hash(current), False, "ok"),  # already there: only pinned
+        (camera_pass.pass_hash("z" * 40), False, "other"),
+        (None, False, "old"),
+    )
+    for held, sets, state in cases:
+        pinned.clear()
+        camera = PassCamera(held)
+        prep, devices = make(camera, passwords=WithPass())
+        prep.check()
+        noted = devices.prepared["c1"]["cloudPass"]
+        assert noted["state"] == state, held
+        assert ("token set" in camera.ran) == sets, held
+        if state == "ok":
+            assert noted["cloud"] and noted["hash"] == camera_pass.pass_hash(current)[:16]
+            assert pinned[0] == ("K" * 43 + "=", current, "")
+        else:
+            assert pinned == []
+    # armed: the preparation does not even start
+    camera = PassCamera("none")
+    prep, devices = make(camera, passwords=WithPass(), armed=lambda: True)
+    prep.check()
+    assert "token set" not in camera.ran
+
+
+def test_a_prepared_camera_without_its_pass_in_the_cloud_is_looked_at_again():
+    import camera_pass
+
+    current = camera_pass.new_pass()
+
+    class WithPass(Passwords):
+        def cloud_pass(self, did, create=True):
+            return {"current": current, "previous": []}
+
+    prep, _ = make(Camera(), passwords=WithPass())
+    ok = {"state": "ok", "cloud": True, "hash": camera_pass.pass_hash(current)[:16]}
+    assert not prep._pass_due("c1", {"cloudPass": ok})
+    assert prep._pass_due("c1", {"cloudPass": dict(ok, cloud=False)}), "offline then: the cloud later"
+    assert prep._pass_due("c1", {"cloudPass": dict(ok, hash="0" * 16)}), "a new pass (rotation)"
+    assert prep._pass_due("c1", {})
+    assert not prep._pass_due("c1", {"cloudPass": {"state": "old"}})
+    plain, _ = make(Camera())
+    assert not plain._pass_due("c1", {}), "a store without passes: nothing"

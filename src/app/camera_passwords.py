@@ -21,6 +21,10 @@ while armed or flying; the older passwords stay logins):
   new one if it is ever taken back); the other cameras keep theirs;
 - «Вийти на всіх інших ПК» (key_rotation): every camera gets a new one (the other PCs knew them all);
 - a station removed from a group: the group's server gives every group camera a new one (group_server.remove).
+
+The camera's pass to the cloud (camera_pass, plan «акаунти і групи» step 4) lives in the same record (``pass``,
+``passAt``, ``passOld`` = this account's earlier ones, so a camera still holding one of them gets the new one) and goes
+to the account with it; every change of the camera's password above makes a new pass too.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import camera_pass
 import camera_setup
 import firmware_pin
 
@@ -42,6 +47,7 @@ STATION = PREFIX + "station"  # the old shared passwords: older logins only (no 
 GROUP = PREFIX + "group"  # the group's: {net, gens: the old shared ones, cams: {id: gens}}
 OWN = PREFIX + "own"  # the owner's own password of 2026-12-07..21: an older login only, if it is still there
 KEEP = 8  # older passwords kept as logins (cameras that missed a change)
+KEEP_PASSES = 3  # this account's earlier cloud passes of a camera (one still holding one gets the new one)
 MAX_CAMERAS = 500  # a group or a cloud record never carries more
 # Letters and digits only: nothing a shell or a web form could take apart.
 ALPHABET = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # made by the station: no look-alikes
@@ -203,7 +209,9 @@ class CameraPasswords(QObject):
 
     def _camera(self, device_id) -> dict:
         record = self._get(PREFIX + device_id) if valid_id(device_id) else {}
-        return {k: v for k, v in record.items() if k in ("gens", "on", "onAt", "at", "login")}
+        return {
+            k: v for k, v in record.items() if k in ("gens", "on", "onAt", "at", "login", "pass", "passAt", "passOld")
+        }
 
     def _camera_gens(self, device_id) -> list:
         return clean_gens(self._camera(device_id).get("gens"))
@@ -241,13 +249,41 @@ class CameraPasswords(QObject):
             return record["gens"][0]["p"] if self._put_camera(device_id, record) else ""
 
     def _rotate_local(self, device_id) -> bool:
-        """A new password for this camera on this PC (stored before any camera is changed)."""
+        """A new password for this camera on this PC (stored before any camera is changed); a new cloud pass too."""
         with self._lock:
             record = self._camera(device_id)
             known = self._camera_gens(device_id) + self._group_camera(device_id)
             gens = self._camera_gens(device_id) + [new_gen(self._clock, known)]
             record["gens"] = gens[-KEEP:]
+            if camera_pass.valid(record.get("pass")):
+                self._new_pass(record)
             return self._put_camera(device_id, record)
+
+    # --- the camera's pass to the cloud (camera_pass) -------------------------------------------------------
+    def _new_pass(self, record):
+        old = [p for p in record.get("passOld") or [] if camera_pass.valid(p)]
+        if camera_pass.valid(record.get("pass")):
+            old.append(record["pass"])
+        record["pass"] = camera_pass.new_pass()
+        record["passAt"] = int(self._clock())
+        record["passOld"] = old[-KEEP_PASSES:]
+
+    def cloud_pass(self, device_id, create=True) -> dict:
+        """The camera's pass to the cloud: {current, previous: this account's earlier ones}; made and stored first
+        when there is none ({} without Credential Manager or for a bad id)."""
+        device_id = str(device_id or "")
+        if not valid_id(device_id) or not self.available:
+            return {}
+        with self._lock:
+            record = self._camera(device_id)
+            if not camera_pass.valid(record.get("pass")):
+                if not create:
+                    return {}
+                self._new_pass(record)
+                if not self._put_camera(device_id, record):
+                    return {}
+            previous = [p for p in record.get("passOld") or [] if camera_pass.valid(p)]
+            return {"current": record["pass"], "previous": previous}
 
     def _ids(self, archived=False) -> list:
         return [
@@ -490,9 +526,34 @@ class CameraPasswords(QObject):
                 kept["onAt"] = int(record.get("onAt") or record.get("at") or 0)
             if known_login(record.get("login")):
                 kept["login"] = record["login"]
+            if camera_pass.valid(record.get("pass")):
+                kept["pass"] = record["pass"]
+                kept["passAt"] = int(record.get("passAt") or 0)
+                kept["passOld"] = [p for p in record.get("passOld") or [] if camera_pass.valid(p)][-KEEP_PASSES:]
             if kept:
                 out["secret:camera-on:" + device_id] = kept
         return out
+
+    @staticmethod
+    def _merge_pass(record, value):
+        """The newer pass wins (by passAt); every pass either side had stays a «previous» one."""
+        theirs, mine = value.get("pass"), record.get("pass")
+        at = value.get("passAt") if isinstance(value.get("passAt"), int) else 0
+        old = [p for p in (record.get("passOld") or []) + list(value.get("passOld") or []) if camera_pass.valid(p)]
+        newer = (at, str(theirs)) > (int(record.get("passAt") or 0), str(mine))  # same second: the same one on every PC
+        if camera_pass.valid(theirs) and theirs != mine and (not camera_pass.valid(mine) or newer):
+            if camera_pass.valid(mine):
+                old.append(mine)
+            record.update({"pass": theirs, "passAt": at})
+        elif camera_pass.valid(theirs) and theirs != mine:
+            old.append(theirs)
+        current = record.get("pass")
+        kept = []
+        for p in old:
+            if p != current and p not in kept:
+                kept.append(p)
+        if kept:
+            record["passOld"] = kept[-KEEP_PASSES:]
 
     def cloud_apply(self, key, value) -> bool:
         """A record of the account from another PC. Passwords are only added: none this PC knows is dropped."""
@@ -520,6 +581,7 @@ class CameraPasswords(QObject):
                     record.update(on=on, onAt=at)
                 if known_login(value.get("login")) and not known_login(record.get("login")):
                     record["login"] = value["login"]
+                self._merge_pass(record, value)
                 if not record["gens"]:
                     del record["gens"]
                 ok = self._put_camera(device_id, record)

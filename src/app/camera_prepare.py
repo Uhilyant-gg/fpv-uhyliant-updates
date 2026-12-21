@@ -46,6 +46,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_identity
 import camera_journal
+import camera_pass
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -361,11 +362,14 @@ class CameraPreparation(QObject):
         for item in self._devices.items:
             device_id, host = item.get("id", ""), self._host(item)
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
-            if not signature or item.get("archived") or self.needs(item) or not prepared.get("ours"):
+            if item.get("archived") or self.needs(item) or not prepared.get("ours"):
                 continue
             if item.get("onboardingState", "ready") != "ready" or not _private(host):
                 continue
-            if (prepared.get("wireguard") or {}).get("sig") == signature or now < self._wg_next.get(device_id, 0):
+            if now < self._wg_next.get(device_id, 0):
+                continue
+            hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
+            if not hub_due and not self._pass_due(device_id, prepared):
                 continue
             self._busy = device_id
             self._wg_next[device_id] = now + RECHECK_S
@@ -689,7 +693,16 @@ class CameraPreparation(QObject):
             encoder, _ = session.run("pidof waybeam >/dev/null")
             wireguard = self._wireguard_step(session, device_id)
             keys = self._keys_step(session, device_id)
-            return dict(ident, state="done", parts=code == 0, encoder=encoder == 0, wireguard=wireguard, keys=keys)
+            cloud = self._pass_step(session, device_id)
+            return dict(
+                ident,
+                state="done",
+                parts=code == 0,
+                encoder=encoder == 0,
+                wireguard=wireguard,
+                keys=keys,
+                cloudPass=cloud,
+            )
 
         answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, apply)
         state = answer.get("state")
@@ -701,6 +714,7 @@ class CameraPreparation(QObject):
             parts = bool(answer.get("parts"))
             result.update(ours=True, password="key", agent=parts, guard=parts)
             result["wireguard"] = dict(answer.get("wireguard") or {"state": "no-hub"})
+            result["cloudPass"] = dict(answer.get("cloudPass") or {"state": "old"})
             result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
             result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
             result["chip"] = answer.get("chip", "")
@@ -742,6 +756,64 @@ class CameraPreparation(QObject):
                 return out
             code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
         return out if code == 0 else {"state": "failed"}
+
+    def _pass_step(self, session, device_id) -> dict:
+        """The camera's own pass to the cloud (camera_pass; plan «акаунти і групи», step 4): {state: ok / old (a
+        firmware without it) / other (a pass this account never had: someone else's camera) / armed / failed /
+        no-store, hash: its first 16 hex, cloud: pinned in the cloud}. Never blocks preparation; never while armed
+        (the camera refuses then too)."""
+        get = getattr(self._passwords, "cloud_pass", None)
+        if not callable(get):
+            return {"state": "no-store"}
+        _, out = session.run(camera_pass.HASH_COMMAND)
+        camera_hash = camera_pass.parse_hash(out)
+        if camera_hash is None:
+            return {"state": "old"}
+        try:
+            passes = get(device_id) or {}
+        except Exception:  # noqa: BLE001 - no store: nothing changed on the camera
+            passes = {}
+        current, previous = passes.get("current", ""), list(passes.get("previous") or [])
+        if not camera_pass.valid(current):
+            return {"state": "no-store"}
+        what = camera_pass.decide(camera_hash, current, previous)
+        if what == "other":
+            return {"state": "other"}
+        if self._armed() is True:
+            return {"state": "armed"}
+        if what == "set":
+            code, _ = session.run(camera_pass.set_command(current))
+            if code != 0:
+                return {"state": "armed" if code == camera_pass.ARMED_EXIT else "failed"}
+        code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
+        key = ((out or "").strip().splitlines() or [""])[-1]
+        cloud = False
+        if code == 0 and wireguard_hub.valid_key(key):
+            # the cloud may still hold one of this account's earlier passes (a rotation done offline): newest first
+            for old in [""] + list(reversed(previous)):
+                if camera_pass.register(key, current, old=old):
+                    cloud = True
+                    break
+        return {"state": "ok", "hash": camera_pass.pass_hash(current)[:16], "cloud": cloud}
+
+    def _pass_due(self, device_id, prepared) -> bool:
+        """Our camera whose pass is not on it and in the cloud yet (a new camera, a rotation, offline before)."""
+        noted = prepared.get("cloudPass") or {}
+        if noted.get("state") == "old":
+            return False  # an older firmware: prepared again when its build changes
+        get = getattr(self._passwords, "cloud_pass", None)
+        try:
+            passes = get(device_id, create=False) if callable(get) else {}
+        except Exception:  # noqa: BLE001
+            passes = {}
+        current = (passes or {}).get("current", "")
+        if not camera_pass.valid(current):
+            return noted.get("state") != "no-store" and callable(get)
+        return not (
+            noted.get("state") == "ok"
+            and noted.get("cloud")
+            and noted.get("hash") == camera_pass.pass_hash(current)[:16]
+        )
 
     def _keys_step(self, session, device_id, rekey=False) -> str:
         """Who may log in to this camera: exactly the group's stations (this one always). Never on a camera outside the
@@ -840,6 +912,7 @@ class CameraPreparation(QObject):
                     "state": "done",
                     "wireguard": self._wireguard_step(session, device_id),
                     "keys": self._keys_step(session, device_id),
+                    "cloudPass": self._pass_step(session, device_id),
                 },
             )
         except Exception:  # noqa: BLE001 - tried again in 5 minutes
@@ -852,9 +925,18 @@ class CameraPreparation(QObject):
         wireguard = answer.get("wireguard") if answer.get("state") == "done" else None
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
+        cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
+        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "failed"):
+            prepared = dict(prepared, cloudPass=cloud)
+            self._devices.mark_prepared(device_id, prepared)
+            if cloud.get("state") == "other":
+                # someone else's camera (in a group): looked at again now and then, not every 5 minutes
+                self._wg_next[device_id] = self._clock() + RECHECK_S * 6
         if isinstance(wireguard, dict) and prepared and wireguard.get("state") == "ok":
-            self._devices.mark_prepared(device_id, dict(prepared, wireguard=wireguard))
-            self._wg_next.pop(device_id, None)
+            prepared = dict(prepared, wireguard=wireguard)
+            self._devices.mark_prepared(device_id, prepared)
+            if not self._pass_due(device_id, prepared) and (prepared.get("cloudPass") or {}).get("state") != "other":
+                self._wg_next.pop(device_id, None)  # else tried again in 5 minutes (offline: the cloud later)
         self.changed.emit()
         self._soon()
 

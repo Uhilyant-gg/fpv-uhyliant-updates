@@ -2337,6 +2337,7 @@ def run_ours_meet(t, host, shell, login):
         run_ours_video_after_move(t, host, shell, login, own_ip, home)
         run_ours_fast_return(t, host, shell, login, hub, stand_in, camera, alive, place, starlink)
         run_ours_cable_moved(t, stand_in, camera, alive, meet.id_for(camera_key.strip()))
+        run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camera_key.strip())
         run_ours_ipv6(t, host, shell, login, own_ip)
     finally:
         camera(
@@ -2344,6 +2345,89 @@ def run_ours_meet(t, host, shell, login):
         )
         camera("uhwg clear")
         stand_in.close()
+
+
+def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camera_key):
+    """10g-. Plan «акаунти і групи», step 4 (firmware uhwg): the camera keeps one WireGuard peer per station of its
+    group beside the hub, has its own pass to the cloud (given by «Підготовка», pinned in the cloud), and drops a
+    station removed from its group by itself — only on the ground (FLIGHT SAFETY: armed = nothing changes)."""
+    from types import SimpleNamespace
+
+    import camera_guard
+    import camera_pass
+    import camera_prepare
+    import meet
+
+    t.log("10g-. Камера знає кожну станцію напряму; свій пропуск до хмари; видалена станція зникає лише на землі")
+    _code, out = camera(camera_pass.HASH_COMMAND)
+    if camera_pass.parse_hash(out) is None:
+        t.check("uhwg з кількома станціями на віртуальній камері", False, out)
+        return
+    t.check("«Підготовка» вже дала камері пропуск до хмари", camera_pass.parse_hash(out) not in (None, "none"), out)
+    camera("uhwg token clear")  # this part's own store (below): the camera starts with no pass
+    current = camera_pass.new_pass()
+
+    class Store:
+        def cloud_pass(self, _device_id, create=True):
+            return {"current": current, "previous": []}
+
+    cam_id = meet.id_for(camera_key)
+    before = os.environ.get("FPV_MEET_URL")
+    os.environ["FPV_MEET_URL"] = url
+    try:
+        with shell(host, *login) as session:
+            out = camera_prepare.CameraPreparation._pass_step(
+                SimpleNamespace(_passwords=Store(), _armed=lambda: False), session, DEVICE_ID
+            )
+    finally:
+        if before is None:
+            os.environ.pop("FPV_MEET_URL", None)
+        else:
+            os.environ["FPV_MEET_URL"] = before
+    held = camera_pass.parse_hash(camera(camera_pass.HASH_COMMAND)[1])
+    t.check(
+        "«Підготовка» дала камері її пропуск до хмари й закріпила його там",
+        out.get("state") == "ok"
+        and out.get("cloud")
+        and held == camera_pass.pass_hash(current)
+        and stand_in.passes.get(cam_id) == held,
+        out,
+    )
+
+    st1, st2 = "1" * 43 + "=", "2" * 43 + "="
+    lines = [camera_pass.peer_line(st1, "10.48.0.2/32"), camera_pass.peer_line(st2, "10.48.0.3/32")]
+
+    def peers():
+        return {p["key"] for p in camera_pass.parse_peers(camera(camera_pass.PEER_LIST_COMMAND)[1])}
+
+    try:
+        camera(camera_guard.note_command(False))
+        code, _ = camera(camera_pass.peers_command(lines))
+        t.check(
+            "камера тримає дві станції групи, а хаб на зв’язку як був",
+            code == 0 and peers() == {st1, st2} and alive(""),
+            camera("uhwg status")[1],
+        )
+        camera(camera_guard.note_command(True))
+        code, _ = camera(camera_pass.peers_command(lines[:1]))
+        t.check(
+            "дрон заармлений: камера відмовляє міняти станції",
+            code == camera_pass.ARMED_EXIT and peers() == {st1, st2},
+            code,
+        )
+        t.check("станцію видалено з групи (хмара)", camera_pass.write_removed(camera_key, current, [st1], base=url))
+        camera("uhwg removed-tick")
+        t.check("у польоті камера видалену станцію не чіпає", peers() == {st1, st2}, peers())
+        camera(camera_guard.note_command(False))
+        camera("uhwg removed-tick")
+        t.check(
+            "після посадки камера сама прибрала видалену станцію, решта й хаб на місці",
+            peers() == {st2} and alive(""),
+            peers(),
+        )
+    finally:
+        camera(f"rm -f {camera_guard.NOTE}")
+        camera(camera_pass.peers_command([]))
 
 
 def run_ours_ipv6(t, host, shell, login, own_ip):

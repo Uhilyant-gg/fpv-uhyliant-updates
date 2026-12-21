@@ -16,6 +16,7 @@ from cloud_station import StationData
 from flash_mark import FlashRegistry
 from key_rotation import KeyRotation
 from station_ssh_key import StationSshKey
+from windows_secret_store import WindowsCredentialSecretStore
 
 EMAIL = "pilot@example.com"
 PASSWORD = "very secret words"
@@ -26,20 +27,28 @@ def app():
     yield QCoreApplication.instance() or QCoreApplication([])
 
 
-class Vault:
-    available = True
+class CredentialApi:
+    """Windows Credential Manager in memory: what the station's real key store writes to."""
 
     def __init__(self):
         self.items = {}
 
-    def put(self, key, value):
-        self.items[key] = bytes(value)
+    def put(self, target, value):
+        self.items[target] = bytes(value)
 
-    def get(self, key):
-        return self.items.get(key)
+    def get(self, target):
+        return self.items.get(target)
 
-    def delete(self, key):
-        self.items.pop(key, None)
+    def delete(self, target):
+        self.items.pop(target, None)
+
+
+class Vault(WindowsCredentialSecretStore):
+    """The station's real key store (its rules on the keys) over the in-memory Credential Manager: a key the real
+    one refuses fails here too (2026-12-22: «cloud/…» was refused, so no PC ever kept its cloud session)."""
+
+    def __init__(self):
+        super().__init__(api=CredentialApi(), platform="win32")
 
 
 class Station:
@@ -309,6 +318,23 @@ def test_wrong_password_and_no_email(pcs):
     assert other.cloud.message == "Пошта або пароль неправильні." and other.account.personId == ""
 
 
+def test_an_account_made_before_the_cloud_goes_up_with_the_stations_own_password(pcs):
+    """2026-12-22, the owner's station: an account made before the cloud (a password, no cloud link) and «Увійти» in
+    «Акаунт». A password that is not the station's is said plainly; the station's own one asks for the letter's code,
+    and the session is kept in the real key store's rules (it refused «cloud/…» before), so the PC stays signed in."""
+    one = pcs.make("one")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    assert one.cloud.state == "off" and one.cloud.note != ""
+    one.cloud.enable("not the station's password")
+    assert one.cloud.message.startswith("Це не пароль акаунта на цьому ПК") and not one.cloud.confirming
+    one.cloud.enable(PASSWORD)
+    assert one.cloud.confirming and one.vault.get("cloud/pending-" + one.account.personId)
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.message == "" and one.cloud.state == "on"
+    one.boot()
+    assert one.cloud.state == "on" and one.vault.get("cloud/token-" + one.account.personId)
+
+
 def test_the_group_on_my_pc_is_joined_by_the_other_pc_and_stays_after_switching(pcs):
     import invite_code
 
@@ -444,7 +470,7 @@ def test_a_cloud_that_lost_the_account_gets_this_pcs_whole_copy_back(pcs):
         one.cloud.syncNow()
         assert one.cloud.state == "password" and "більше не має" in one.cloud.status
         one.cloud.enable("a wrong password")
-        assert one.cloud.message == "Пошта або пароль неправильні." and not one.cloud.confirming
+        assert one.cloud.message.startswith("Це не пароль акаунта на цьому ПК") and not one.cloud.confirming
         one.cloud.enable(PASSWORD)
         assert one.cloud.confirming
         one.cloud.confirm(empty.mail_code())
