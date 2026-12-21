@@ -1378,12 +1378,17 @@ def run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices):
     t.check("«Втрачено»: новий пароль цієї камери збережено", passwords.rotate_camera(second))
     new = passwords.target(second)
     t.check("до зміни на землі камера ще з колишнім", new != second_pw and passwords._try(host, second_pw) == "ok")
-    t.check(
-        "на землі камера отримала новий, старий більше не входить",
-        passwords.ensure_now(second, host)
-        and passwords._try(host, new) == "ok"
-        and passwords._try(host, second_pw) == "refused",
-    )
+    changed = passwords.ensure_now(second, host)
+    states = (passwords._try(host, new), passwords._try(host, second_pw))
+    detail = {"ensure_now": changed, "new/old": states}
+    if states[0] != "ok":
+        try:  # why: the camera's own answer to the change
+            with shell(host, "root", second_pw) as session:
+                detail["change"] = session.run(camera_passwords.change_command(new).split(" || ")[0] + "; echo rc=$?")
+                detail["tmp"] = session.run("ls -la /tmp /usr/sbin/chpasswd 2>&1 | head -20")
+        except Exception as error:  # noqa: BLE001 - only said in the check's detail
+            detail["login"] = repr(error)
+    t.check("на землі камера отримала новий, старий більше не входить", changed and states == ("ok", "refused"), detail)
     for key, value in passwords.cloud_items([second]).items():
         two.cloud_apply(key, value)
     t.check("другий ПК після синхронізації входить з новим", two._try(host, two.target(second, create=False)) == "ok")
