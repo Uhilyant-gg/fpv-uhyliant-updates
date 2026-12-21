@@ -2375,8 +2375,7 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_fast = 1;
     au_target = au_good_k;
     au_quiet = au_figs_seen = 0;
-    rep_q_n = 0;  /* seconds kept while «Авто» was off say nothing of now */
-    au_on = 1;
+    au_on = 1;  /* a second kept since the last tick is judged at once (the preset by hand clears them each tick) */
 }
 
 static int au_react(void) { return lim_react < 0 || lim_react > 2 ? 1 : lim_react; }
@@ -2635,7 +2634,7 @@ static void *vp_loop(void *unused) {
     int64_t pause_until = 0, skip_until = 0;
     int64_t next_second = 0;
     uint32_t seen = 0;
-    int waited = 0;  /* ticks with no new numbered second (rep_numbered) */
+    int waited = 0, got_second = 0;  /* ticks with no new numbered second (rep_numbered); one came in this tick */
     int was_sel = 0;
     int64_t read_ms = -10000, floor_ms = 0;
     for (;;) {
@@ -2694,23 +2693,34 @@ static void *vp_loop(void *unused) {
                 au_target = au_good_k;
             }
             if (out) pause_until = 0;  /* no station: whatever gets through is the main video */
-            if (!out && second && now < skip_until) {
-                seen = rep_count;  /* paused or just back: the station's figures tell the pause, not the link */
+            if (!out && now < skip_until) {
+                if (second) seen = rep_count;  /* paused or just back: the figures tell the pause, not the link */
                 rep_q_n = 0;
-            } else if (!out && second) {
-                if (rep_valid && rep_numbered && (rep_q_n || waited < 1)) {
-                    /* Each station second once, in order; none new yet: its clock is a little behind ours, wait. */
-                    waited = rep_q_n ? 0 : waited + 1;
+            } else if (!out && rep_valid && rep_numbered) {
+                /* Each station second once, in order, judged as soon as it comes (no wait for our own tick: never
+                 * slower than before). A tick with none new: its clock is a little behind ours, so the first such
+                 * tick only waits; from the second on the figures stopped (AU_QUIET_WAIT). */
+                if (rep_q_n) {
+                    waited = 0;
+                    got_second = 1;
                     while (!au_pause_req && vp_report_next()) {
                         au_figs_seen = 1;
                         au_second(ap_w, ap_h);
                     }
                     rep_q_n = 0;  /* a pause asked: the rest tells the pause, not the link */
                     seen = rep_count;
-                } else if (rep_valid && rep_numbered) {
-                    waited++;  /* two ticks and still no new second: the figures stopped (AU_QUIET_WAIT) */
-                    if (au_figs_seen) au_quiet_second(AR_NO_FIGURES, ap_w, ap_h);
-                } else if (rep_valid && rep_count != seen) {
+                }
+                if (second) {
+                    if (!got_second && ++waited >= 2 && au_figs_seen) au_quiet_second(AR_NO_FIGURES, ap_w, ap_h);
+                    got_second = 0;
+                }
+                if (au_pause_req) {
+                    au_pause_req = 0;
+                    pause_until = now + AU_PAUSE_MS;
+                    skip_until = pause_until + AU_PAUSE_SKIP_MS;
+                }
+            } else if (!out && second) {
+                if (rep_valid && rep_count != seen) {
                     seen = rep_count;
                     au_figs_seen = 1;
                     au_second(ap_w, ap_h);
