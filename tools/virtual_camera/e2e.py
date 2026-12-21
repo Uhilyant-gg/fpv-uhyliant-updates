@@ -2317,6 +2317,8 @@ def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camer
     if camera_pass.parse_hash(out) is None:
         t.check("uhwg з кількома станціями на віртуальній камері", False, out)
         return
+    t.check("«Підготовка» вже дала камері пропуск до хмари", camera_pass.parse_hash(out) not in (None, "none"), out)
+    camera("uhwg token clear")  # this part's own store (below): the camera starts with no pass
     current = camera_pass.new_pass()
 
     class Store:
