@@ -944,6 +944,17 @@ def sizes():
     return {(t.property('width'), t.property('height')) for t in tiles() if t.property('visible')}
 def text_of(tile, name):
     return next(o for o in tile.findChildren(QObject) if o.objectName() == name)
+def settled(text, truncated):
+    # A layout gives a Text its new width only when the window is polished, some milliseconds later: right after one
+    # processEvents() the width is still the previous word's (CI flake: ('flightBarStarlinkStatus', 'треба рестарт')).
+    # Wait for the layout; a word that really does not fit stays cut and fails after the 3 s.
+    import time
+    end = time.monotonic() + 3
+    app.processEvents()
+    while text.property('truncated') != truncated and time.monotonic() < end:
+        time.sleep(0.01)
+        app.processEvents()
+    return text.property('truncated') == truncated
 # The words the bar itself puts into the three tiles are never cut at the laptop's 1366 px (audit 2026-12-19: «Starlink:
 # оновлення …», «ARM заборонено: sta…» were): the tile's value fits, whatever the cause (the link tile's own «дрон · сервер»
 # line is cut by design, its whole text is in the hint).
@@ -956,7 +967,7 @@ for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск',
         _tile.setProperty('value', _word); app.processEvents()
         _v = text_of(_tile, 'infoValue')
         if _v.property('implicitWidth') > 20:  # real fonts only
-            assert not _v.property('truncated'), (_tile.objectName(), _word)
+            assert settled(_v, False), (_tile.objectName(), _word)
 for width in (1600, 1000):
     bar.setProperty('width', width)
     link, dish, hard = tiles()
@@ -974,7 +985,7 @@ for width in (1600, 1000):
     # Cut or not needs real fonts (here a test machine without them may give every text 1 px).
     if width >= 1100 and text_of(hard, 'infoValue').property('implicitWidth') > 20:
         assert text_of(hard, 'infoTail').property('visible') and text_of(hard, 'infoTail').property('text') == ' (+3)'
-        assert text_of(hard, 'infoValue').property('truncated'), 'the long value is cut inside the tile'
+        assert settled(text_of(hard, 'infoValue'), True), 'the long value is cut inside the tile'
         assert hard.property('cutText').startswith(' Повністю: Обладнання — камера гаряча 85 °C'), hard.property('cutText')
         hint = [o.property('text') for o in hard.findChildren(QObject) if 'HoverHint' in o.metaObject().className()]
         assert hint and hint[0].endswith('Повністю: Обладнання — ' + hard.property('value') + '.'), 'the whole text in the hint'
