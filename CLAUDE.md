@@ -54,9 +54,9 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-21): RELEASED 2.1.42 (run 50841791095, channel test; Uhiles v2.1.42 = fw a396864). What it contains,
-  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.42» is made by the coordinator (carries the
-  unchecked items of «Тести 2.1.41»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
+- CURRENT STATE (2026-12-21): RELEASED 2.1.43 (run 50880236082, channel test; Uhiles v2.1.43 = fw a396864). What it contains,
+  PRs and owner decisions: `docs/notes/releases.md`. Owner page «Тести 2.1.43» is made by the coordinator (carries the
+  unchecked items of «Тести 2.1.42»). NOT verified on Windows by hand, a real camera, the drone or a live network — CI only.
   Cloud account: stage 1 released, NOT checked on two PCs; stages 2–3 as designed in
   `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`, not started. uh-meet moved to the project's
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
@@ -64,7 +64,8 @@
   ARMING_RUDDER), Ж (tidy-up) — not started.
   Flakes seen once, not fixed: `test_window_clicks_stay_qml` («the map is there», Windows), `test_camera_update_card_qml`
   (60 s timeout, Linux), `packaged-first-run` over its 10 s budget (passed on rerun).
-  NEXT (order in `DELIVERY_ROADMAP.md`): camera E3822A back on the network -> Cloudflare TURN key -> test day ->
+  NEXT: plan «акаунти і групи», step 1 = PR #843 (open, waits for the owner's Cloudflare token); then (order in
+  `DELIVERY_ROADMAP.md`) camera E3822A back on the network -> Cloudflare TURN key -> test day ->
   first promote-to-stable (release-channel.yml, never run) -> CI on other drone configurations -> themes Є/Ж.
 
 ### Still-open owner decisions / TODOs (details in the notes files)
