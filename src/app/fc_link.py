@@ -41,6 +41,7 @@ from rate_log import RateLog
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
+from fc_switches import MAV_PARAM_NAMES
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
@@ -62,6 +63,8 @@ AUTO_BAUDS = (115200, 57600, 230400, 420000, 921600, 460800, 38400, 19200, 9600)
 NEVER_PORTS = ("/dev/ttyS0",)  # the camera's console, whatever the kernel command line says
 WRITES_MAX = 64  # SSH writes waiting for a stuck channel before new ones are dropped
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
+PARAM_TICK_MS = 1000
+PARAM_SWEEP_S = 60
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
 # "Which flight controller are you?" in MSP v1, written as octal for busybox printf.
@@ -746,6 +749,13 @@ class FcLinkRuntime(QObject):
         self._poll.setInterval(250)
         self._poll.timeout.connect(self._ask_msp)
         self._poll_index = 0
+        # ArduPilot (MAVLink through the agent): its switches, rudder arming and battery limits are READ (audit 2.1.37
+        # Є): 8 parameters every PARAM_TICK_MS, the whole list once, then again every PARAM_SWEEP_S.
+        self._params = QTimer(self)
+        self._params.setInterval(PARAM_TICK_MS)
+        self._params.timeout.connect(self._ask_params)
+        self._param_index = 0
+        self._param_rest = 0
         self._data_at = -1e9
         self._told_streaming = -1
         self._external = False
@@ -1350,6 +1360,9 @@ class FcLinkRuntime(QObject):
         self._agent.fc_start(lambda data: self._take(generation, protocol, bytes(data)))
         if protocol == "MSP" and not self._external:
             self._poll.start()
+        if protocol == "MAVLink" and not self._external:
+            self._param_index, self._param_rest = 0, 0
+            self._params.start()
         self._route_timer.start()
 
     def _ensure_mavlink_listens(self):
@@ -1403,6 +1416,7 @@ class FcLinkRuntime(QObject):
         self._external = bool(on)
         if on:
             self._poll.stop()
+            self._params.stop()
             if self._via_agent:
                 self._restart()  # the configurator writes: through SSH only
         elif (self._channel is not None or self._via_agent) and (self._use_link() or {}).get("protocol") == "MSP":
@@ -1451,6 +1465,23 @@ class FcLinkRuntime(QObject):
             self._msp.feed(data)
         elif protocol == "CRSF" and self._crsf is not None:
             self._crsf.feed(data)
+
+    def _ask_params(self):
+        """The next 8 ArduPilot parameters to read through the agent; after the whole list a pause (PARAM_SWEEP_S)."""
+        if self._param_rest > 0:
+            self._param_rest -= 1
+            return
+        if not self._via_agent or self._external:
+            return
+        batch = list(range(self._param_index, min(self._param_index + 8, len(MAV_PARAM_NAMES))))
+        try:
+            self._agent.fc_ask_params(batch)
+        except Exception:  # noqa: BLE001
+            pass
+        self._param_index = batch[-1] + 1
+        if self._param_index >= len(MAV_PARAM_NAMES):
+            self._param_index = 0
+            self._param_rest = PARAM_SWEEP_S * 1000 // PARAM_TICK_MS
 
     def _ask_msp(self):
         # msp_runtime.poll_command: MSP_STATUS (ARM) every other question, live values and the controller's settings
@@ -1563,6 +1594,7 @@ class FcLinkRuntime(QObject):
 
     def _close(self):
         self._poll.stop()
+        self._params.stop()
         self._route_timer.stop()
         if self._via_agent:
             self._via_agent = False

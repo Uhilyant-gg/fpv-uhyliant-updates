@@ -65,6 +65,8 @@ NORMALIZED_FIELDS = (
     # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only
     # the ARM switch, so this one is named in «Готовність до зльоту» (audit 2.1.37).
     "armingRudder",
+    # {channel, reversed} of the stick that arms (ARMING_RUDDER ≥ 1): «Заборона арму» holds it too (fc_switches).
+    "rudderArm",
     "health",
     "ages",
     "freshness",

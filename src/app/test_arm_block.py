@@ -163,3 +163,35 @@ def test_the_readiness_list_warns_when_ardupilot_arms_by_the_rudder_stick():
         item = next(i for i in ab.checklist([], telemetry={**live, "armingRudder": value}) if i["key"] == "armrudder")
         assert item["level"] == "warn" and "ARMING_RUDDER" in item["text"]
     assert "armrudder" not in [i["key"] for i in ab.checklist([], telemetry={"armingRudder": 1})], "no controller"
+
+
+def test_the_hold_keeps_the_rudder_stick_from_arming_an_ardupilot():
+    """Audit 2.1.37 Є: ARMING_RUDDER arms with the yaw stick full right (throttle down, 2 s). While «Заборона арму»
+    holds a drone known disarmed, the yaw goes out no further than 60 % of its travel, on the arming side only; an armed
+    drone (and its disarm by yaw left) is never touched."""
+    reason = {"now": "відео втрачено"}
+    hold = ab.ArmHold(lambda: reason["now"])
+    sticks = [1500, 1500, 1000, 2000]  # yaw (channel 4) full right, throttle down: the arming gesture
+    rudder = {"channel": 3, "reversed": False}
+    out = hold.apply(sticks, False, None, rudder)
+    assert out[3] == 1800 and hold.holding, "no ARM switch known: the stick is still held"
+    assert hold.apply([1500, 1500, 1000, 1000], False)[3] == 1000, "yaw left (disarm side) as it is"
+    assert hold.apply(sticks, True)[3] == 2000, "an armed drone is never touched"
+    reason["now"] = ""
+    assert hold.apply(sticks, False)[3] == 2000, "the armed frame ended the hold; nothing to hold now"
+    reversed_hold = ab.ArmHold(lambda: "батарея")
+    out = reversed_hold.apply([1500, 1500, 1000, 1000], False, None, {"channel": 3, "reversed": True})
+    assert out[3] == 1200, "RC4_REVERSED: the arming side is the low end"
+    off = ab.ArmHold(lambda: "батарея")
+    assert off.apply(sticks, False, None, {})[3] == 2000 and not off.holding, "ARMING_RUDDER 0: nothing held"
+
+
+def test_after_the_block_the_rudder_stays_held_until_the_stick_comes_back():
+    reason = {"now": "відео втрачено"}
+    hold = ab.ArmHold(lambda: reason["now"])
+    rudder = {"channel": 3, "reversed": False}
+    hold.apply([1500, 1500, 1000, 2000], False, None, rudder)
+    reason["now"] = ""
+    assert hold.apply([1500, 1500, 1000, 2000], False)[3] == 1800, "lifted with the stick still right: held on"
+    assert hold.apply([1500, 1500, 1000, 1500], False)[3] == 1500 and not hold.holding
+    assert hold.apply([1500, 1500, 1000, 2000], False)[3] == 2000, "the pilot's own gesture after that arms"
