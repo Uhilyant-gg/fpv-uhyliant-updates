@@ -113,6 +113,15 @@ class CloudClient:
         answer = self._account("password", body, session.token)
         return Session(session.email, answer["session"], session.data_key)
 
+    def new_recovery_code(self, session: Session, password: str) -> tuple[Session, str]:
+        code = cloud_crypto.new_recovery_code()
+        body = self._new_password(password, session.email, session.data_key)
+        body["recovery"] = cloud_crypto.wrap(
+            cloud_crypto.recovery_key(code, session.email), session.data_key, session.email
+        )
+        answer = self._account("password", body, session.token)
+        return Session(session.email, answer["session"], session.data_key), code
+
     def forgot(self, email: str) -> None:
         self._account("forgot", {"email": email})
 

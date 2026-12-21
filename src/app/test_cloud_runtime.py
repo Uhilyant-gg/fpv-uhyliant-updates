@@ -144,6 +144,8 @@ def first_pc(pcs):
     assert one.passwords.setOwnPassword("cameraPass123") == ""
     one.cloud.enable(PASSWORD)
     assert one.cloud.message == "" and len(one.cloud.recoveryCode) == 29
+    one.code = one.cloud.recoveryCode
+    one.cloud.recoveryNoted()
     one.sync()
     return one
 
@@ -245,7 +247,7 @@ def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
 
 def test_a_forgotten_password_by_letter_on_a_new_pc(pcs):
     one = first_pc(pcs)
-    code = one.cloud.recoveryCode
+    code = one.code
     two = pcs.make("two")
     two.use()
     two.cloud.forgot(EMAIL)
@@ -295,3 +297,17 @@ def test_the_group_on_my_pc_is_joined_by_the_other_pc_and_stays_after_switching(
     one.sync()
     two.sync()
     assert {s["id"]: s["mode"] for s in one.account.servers} == {"main": "local", group_id: "owner"}
+
+
+def test_a_new_code_and_a_reset_without_one_wait_until_it_is_written_down(pcs):
+    one = first_pc(pcs)
+    one.cloud.newRecoveryCode(PASSWORD)
+    fresh = one.cloud.recoveryCode
+    assert fresh and fresh != one.code
+    two = pcs.make("two")
+    two.use()
+    two.cloud.forgot(EMAIL)
+    two.cloud.resetPassword(EMAIL, pcs.cloud.mail_code(), "brand new words", "")
+    assert two.cloud.recoveryCode and two.restarts == 0, "the code is on the screen"
+    two.cloud.recoveryNoted()
+    assert two.restarts == 1

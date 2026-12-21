@@ -56,6 +56,7 @@ class CloudAccount(QObject):
         self._done.connect(lambda finish: finish())
         self._busy, self._offline, self._session_over, self._waiting = False, False, False, False
         self._message, self._recovery, self._synced_at, self._code_sent = "", "", 0, False
+        self._restart_after_code = False
         data.pc_id = self._pc_id(pc_id_path)
         self._timer = QTimer(self)
         self._timer.setInterval(EVERY_MS)
@@ -178,6 +179,11 @@ class CloudAccount(QObject):
     def recoveryNoted(self):
         self._recovery = ""
         self.changed.emit()
+        if self._restart_after_code:
+            self._restart_after_code = False
+            self.restartRequested.emit()
+        else:
+            self.soon()
 
     def _say(self, message):
         self._message = message
@@ -265,7 +271,10 @@ class CloudAccount(QObject):
             return self._say("Не вдалося зберегти акаунт на цьому ПК.")
         self.data.apply(servers)
         self._new_link(session)
-        self.restartRequested.emit()
+        if self._recovery:  # the new code is on the screen: the restart waits until it is written down
+            self._restart_after_code = True
+        else:
+            self.restartRequested.emit()
 
     def _sign_in(self, password, session_job):
         client = self._client
@@ -343,6 +352,23 @@ class CloudAccount(QObject):
         self._run(lambda: client.change_password(session, new), finish)
         return ""
 
+    @Slot(str)
+    def newRecoveryCode(self, password):
+        """The code was lost: a new one (the old one stops working)."""
+        session = self._session() if self.available else None
+        if session is None or not self._ready():
+            return
+        if not self._account.password_ok(password):
+            return self._say("Пароль неправильний.")
+        client = self._client
+
+        def finish(result):
+            changed_session, code = result
+            self._keep_session(changed_session)
+            self._recovery = code
+
+        self._run(lambda: client.new_recovery_code(session, password), finish)
+
     @Slot()
     def disable(self):
         """This PC leaves the cloud; its data stays here and the cloud's stays in the cloud."""
@@ -395,7 +421,7 @@ class CloudAccount(QObject):
                 return
             version, state, local, result = outcome
             applied, restart = set(), False
-            if result.apply and self._idle():
+            if result.apply and self._idle() and not self._recovery:
                 applied, restart = data.apply(result.apply)
             waiting = bool(set(result.apply) - applied)
             self._waiting = waiting and not self._idle()
