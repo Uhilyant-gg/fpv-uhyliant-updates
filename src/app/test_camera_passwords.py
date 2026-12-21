@@ -1,4 +1,4 @@
-"""A password of its own for every camera: set on the ground, never locking the station out."""
+"""A hidden password of its own for every camera (owner 2026-12-21): set on the ground, never locking the station out."""
 
 import json
 
@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 import camera_setup
-from camera_passwords import ALPHABET, PREFIX, CameraPasswords, change_command, new_password
+from camera_passwords import ALPHABET, PREFIX, CameraPasswords, change_command, merge_gens, new_password
 
 
 class Vault:
@@ -100,29 +100,35 @@ def station(vault):
     return [g["p"] for g in record(vault, "station").get("gens", [])]
 
 
-def test_one_password_for_every_camera_and_only_it_once_set():
-    # Owner, 2026-12-06: option «Б» — one strong password for all of the owner's cameras.
+def gens(vault, key="c1"):
+    return [g["p"] for g in record(vault, key).get("gens", [])]
+
+
+def test_every_camera_gets_its_own_password_and_only_it_once_set():
+    # Owner, 2026-12-21: a separate hidden random password per camera (was one for all).
     camera, other = Camera(), Camera()
     runtime, vault, changes = make(camera)
     assert runtime.logins(HOST) == [("root", "12345")]
 
     assert runtime.ensure_now("c1", HOST)
     APP.processEvents()
-    shared = station(vault)[-1]
-    assert camera.password == shared and len(shared) == 20 and changes == ["c1"]
-    assert record(vault) == {"on": shared, "at": record(vault)["at"]}, "the camera's note: which one it has"
-    assert runtime.logins(HOST) == [("root", shared)], "no factory password tried any more"
-    assert runtime.logins("fd00::1") == [("root", shared)], "the ZeroTier address is the same camera"
-    assert runtime.first_login(HOST) == ("root", shared)
+    first = gens(vault)[-1]
+    assert camera.password == first and len(first) == 20 and changes == ["c1"]
+    assert record(vault)["on"] == first, "the camera's note: which one it has"
+    assert runtime.logins(HOST) == [("root", first)], "no factory password tried any more"
+    assert runtime.logins("fd00::1") == [("root", first)], "the tunnel address is the same camera"
+    assert runtime.first_login(HOST) == ("root", first)
+    assert station(vault) == [], "no shared password is made"
 
     runtime._shell = other.shell
     assert runtime.ensure_now("c2", "192.168.1.11")
-    assert other.password == shared and station(vault) == [shared], "the same password on the second camera"
+    second = gens(vault, "c2")[-1]
+    assert other.password == second != first, "two cameras, two different passwords"
     camera.commands.clear()
     runtime._shell = camera.shell
     assert runtime.ensure_now("c1", HOST)
     assert not any("chpasswd" in c for c in camera.commands), "set once"
-    assert runtime.export()["cameras"] == {"c1": shared, "c2": shared} and runtime.count == 2
+    assert set(runtime.export()["cameras"]) == {"c1", "c2"} and runtime.count == 2
 
 
 def test_the_password_is_stored_before_any_camera_is_changed_and_a_failed_change_keeps_the_old_login():
@@ -130,24 +136,38 @@ def test_the_password_is_stored_before_any_camera_is_changed_and_a_failed_change
     camera.fail_change = True
     runtime, vault, changes = make(camera)
     assert not runtime.ensure_now("c1", HOST)
-    assert camera.password == "12345" and changes == [] and record(vault) == {}
-    shared = station(vault)[-1]
-    assert runtime.logins(HOST) == [("root", shared), ("root", "12345")]
+    assert camera.password == "12345" and changes == [] and "on" not in record(vault)
+    own = gens(vault)[-1]
+    assert runtime.logins(HOST) == [("root", own), ("root", "12345")]
     camera.fail_change = False
-    assert runtime.ensure_now("c1", HOST) and camera.password == shared, "the same password tried again"
+    assert runtime.ensure_now("c1", HOST) and camera.password == own, "the same password tried again"
 
 
-def test_lost_a_new_password_and_cameras_that_missed_it_are_known_and_changed_when_they_answer():
+def test_a_camera_on_the_old_shared_password_gets_its_own_on_the_ground():
+    camera = Camera("Shared2345678")
+    runtime, vault, _ = make(camera)
+    vault.put(PREFIX + "station", json.dumps({"gens": [{"p": "Shared2345678", "at": 1}]}).encode())
+    vault.put(PREFIX + "c1", json.dumps({"on": "Shared2345678", "at": 1}).encode())
+    assert runtime.own_state("c1", HOST) == "stale", "an older password: its own one now"
+    assert runtime.ensure_now("c1", HOST)
+    assert camera.password == gens(vault)[-1] != "Shared2345678"
+    assert ("root", "Shared2345678") in runtime.logins(HOST), "the old one stays a login"
+    assert runtime.own_state("c1", HOST) == "ok"
+
+
+def test_lost_only_that_camera_gets_a_new_password_and_it_is_changed_on_the_ground():
     camera = Camera()
     runtime, vault, _ = make(camera)
     runtime.ensure_now("c1", HOST)
-    old = station(vault)[-1]
-    assert runtime.own_state("c1", HOST) == "ok"
-    assert runtime.new_station_password()
-    new = station(vault)[-1]
-    assert new != old and station(vault) == [old, new]
+    runtime._shell = Camera().shell
+    runtime.ensure_now("c2", "192.168.1.11")
+    runtime._shell = camera.shell
+    old, other = gens(vault)[-1], gens(vault, "c2")
+    assert runtime.rotate_camera("c1")
+    new = gens(vault)[-1]
+    assert new != old and gens(vault) == [old, new] and gens(vault, "c2") == other, "the others keep theirs"
     assert runtime.own_state("c1", HOST) == "stale"
-    assert runtime.logins(HOST) == [("root", old), ("root", new)], "the old one still logs in"
+    assert runtime.logins(HOST)[:2] == [("root", old), ("root", new)], "the old one still logs in"
     assert runtime.ensure_now("c1", HOST)
     assert camera.password == new and runtime.own_state("c1", HOST) == "ok"
     camera.password = "12345"  # reflashed
@@ -155,35 +175,93 @@ def test_lost_a_new_password_and_cameras_that_missed_it_are_known_and_changed_wh
     assert runtime.own_state("c1", "192.168.1.250") == "unreachable"
 
 
-def test_in_a_group_the_groups_password_is_used_and_the_stations_kept_as_a_login():
+def test_log_out_others_gives_every_camera_a_new_one_and_the_group_server_too():
+    runtime, vault, _ = make(Camera())
+    runtime.ensure_now("c1", HOST)
+    asked = []
+    runtime.group_rotate = lambda device_id: asked.append(device_id) or True
+    before = gens(vault)
+    assert runtime.rotate_all() and asked == [], "outside a group: this PC only"
+    assert len(gens(vault)) == 2 and gens(vault)[0] == before[0] and len(gens(vault, "c2")) == 1
+    runtime._group_network = lambda: "8056c2e21c000001"
+    assert runtime.rotate_all() and asked == [""], "in a group: the group's server makes the group cameras' ones"
+    assert runtime.rotate_camera("c2") and asked == ["", "c2"]
+
+
+def test_in_a_group_the_groups_password_for_the_camera_is_used_and_this_pcs_kept_as_a_login():
     camera = Camera()
     runtime, vault, _ = make(camera)
     runtime.ensure_now("c1", HOST)
-    mine = station(vault)[-1]
+    mine = gens(vault)[-1]
     network = []
     runtime._group_network = lambda: network[0] if network else ""
-    assert not runtime.set_group("", [{"p": "Grp2345678", "at": 1}])
-    assert runtime.set_group("8056c2e21c000001", [{"p": "Grp2345678", "at": 1}, {"p": "bad pass;", "at": 2}])
-    assert runtime.current() == mine, "outside that group the station's own"
+    body = {"gens": [{"p": "OldShared2345", "at": 1}], "cameras": {"c1": [{"p": "Grp2345678", "at": 5}], "x;": []}}
+    assert not runtime.set_group("", body)
+    assert runtime.set_group("8056c2e21c000001", body)
+    assert runtime.target("c1") == mine, "outside that group this PC's own"
     network.append("8056c2e21c000001")
-    assert runtime.current() == "Grp2345678" and runtime.own_state("c1", HOST) == "stale"
+    assert runtime.target("c1") == "Grp2345678" and runtime.own_state("c1", HOST) == "stale"
     assert runtime.ensure_now("c1", HOST) and camera.password == "Grp2345678"
-    assert runtime.logins(HOST) == [("root", "Grp2345678"), ("root", mine)]
-    assert not runtime.set_group("8056c2e21c000001", [{"p": "Grp2345678", "at": 1}]), "nothing new"
+    assert runtime.logins(HOST)[:3] == [("root", "Grp2345678"), ("root", mine), ("root", "OldShared2345")]
+    assert not runtime.set_group("8056c2e21c000001", body), "nothing new"
+    # c2 has none in the group yet: proposed (the server keeps the first one it hears).
+    assert runtime.group_proposals() == {}
+    runtime.target("c2")
+    assert list(runtime.group_proposals()) == ["c2"]
+    # An older group server sends its gens list only.
+    assert runtime.set_group("8056c2e21c000001", [{"p": "OldShared9999", "at": 2}])
+    assert ("root", "OldShared9999") in runtime.logins(HOST)
 
 
-def test_a_copy_adds_passwords_as_older_ones_and_restore_of_a_lost_camera_drops_its_note():
+def test_a_copy_adds_passwords_and_restore_of_a_lost_camera_gives_it_a_new_one():
     camera = Camera()
     runtime, vault, _ = make(camera)
     runtime.ensure_now("c1", HOST)
-    shared = station(vault)[-1]
-    copy = {"station": [{"p": "Wxder2345", "at": 1}, {"p": "bad;", "at": 2}], "cameras": {"c2": "Wther2345", "c1": "x"}}
-    assert runtime.restore(copy) == 2
-    assert station(vault) == ["Wxder2345", shared], "older ones only: the current one stays"
-    assert record(vault, "c2")["on"] == "Wther2345" and record(vault)["on"] == shared
+    own = gens(vault)[-1]
+    copy = {
+        "station": [{"p": "Wxder2345", "at": 1}, {"p": "bad;", "at": 2}],
+        "cameras": {"c2": "Wther2345", "c1": {"gens": [{"p": "Older2345", "at": 0}], "on": "x"}},
+    }
+    assert runtime.restore(copy) == 3
+    assert station(vault) == ["Wxder2345"]
+    assert record(vault, "c2")["on"] == "Wther2345", "a copy made before 2026-12-21"
+    assert gens(vault) == ["Older2345", own] and record(vault)["on"] == own, "older ones only: its own stays newest"
     assert runtime.restore(copy) == 0
     runtime.rotate("c1")
-    assert record(vault) == {} and runtime.logins(HOST)[0] == ("root", shared)
+    assert gens(vault)[-1] != own and record(vault)["on"] == own, "a new one, put on it at its next check"
+
+
+def test_another_pc_of_the_account_opens_every_camera_with_no_question():
+    camera, other = Camera(), Camera()
+    one, vault_one, _ = make(camera)
+    one.ensure_now("c1", HOST)
+    one._shell = other.shell
+    one.ensure_now("c2", "192.168.1.11")
+    items = one.cloud_items(["c1", "c2"])
+    assert set(items) == {"secret:camera-on:c1", "secret:camera-on:c2"}
+    two, vault_two, _ = make(Camera())
+    for key, value in items.items():
+        assert two.cloud_apply(key, value)
+    two._shell = camera.shell
+    assert two.logins(HOST)[0] == ("root", camera.password) and two.own_state("c1", HOST) == "ok"
+    two._shell = other.shell
+    assert two.logins("192.168.1.11")[0] == ("root", other.password)
+    # Both PCs add one at once: each keeps both and they agree on the newest.
+    one.rotate_camera("c1")
+    two.rotate_camera("c1")
+    a, b = one.cloud_items(["c1"]), two.cloud_items(["c1"])
+    one.cloud_apply("secret:camera-on:c1", b["secret:camera-on:c1"])
+    two.cloud_apply("secret:camera-on:c1", a["secret:camera-on:c1"])
+    assert gens(vault_one) == gens(vault_two) and len(gens(vault_one)) == 3
+    assert one.target("c1") == two.target("c1")
+    assert not two.cloud_apply("secret:camera-on:bad id", {"gens": []})
+
+
+def test_merge_keeps_every_password_once_oldest_first():
+    assert merge_gens([{"p": "Aaaaaaaa1", "at": 2}], [{"p": "Bbbbbbbb1", "at": 1}, {"p": "Aaaaaaaa1", "at": 2}]) == [
+        {"p": "Bbbbbbbb1", "at": 1},
+        {"p": "Aaaaaaaa1", "at": 2},
+    ]
 
 
 def test_passwords_are_safe_in_a_shell():
@@ -198,29 +276,40 @@ def test_without_credential_manager_nothing_changes():
     camera = Camera()
     runtime, vault, _ = make(camera)
     vault.available = False
-    assert not runtime.ensure_now("c1", HOST)
+    assert not runtime.ensure_now("c1", HOST) and not runtime.rotate_camera("c1") and not runtime.rotate_all()
     assert camera.password == "12345" and runtime.logins(HOST) == [("root", "12345")]
 
 
-def test_a_camera_deleted_from_the_archive_leaves_only_its_note_behind():
+def test_a_camera_deleted_from_the_archive_takes_its_passwords_with_it():
     runtime, vault, _ = make(Camera())
     runtime.ensure_now("c1", HOST)
     runtime.forget("c1")
     runtime.forget("station")
-    assert record(vault) == {} and station(vault), "the shared password stays"
+    assert record(vault) == {}
 
 
-def test_a_new_camera_s_first_setup_password_is_the_shared_one_stored_before_it_is_shown():
-    """Official OpenIPC 2026-12+: no factory password; a person types the station's password on the camera's page."""
+def test_a_new_camera_s_first_setup_password_is_its_own_stored_before_it_is_shown():
+    """Official OpenIPC 2026-12+: no factory password; a person types the camera's password once on its page."""
     camera = Camera()
     runtime, vault, _ = make(camera)
     first = runtime.claim_password("c1")
-    assert len(first) == 20 and station(vault) == [first]
-    assert runtime.claim_password("c2") == first, "one password for every camera"
+    assert len(first) == 20 and gens(vault) == [first]
+    assert runtime.claim_password("c2") != first, "one password per camera"
+    assert runtime.claim_password("c1") == first
     assert runtime.logins(HOST)[0] == ("root", first)
     camera.password = first  # the person saved it on the camera's page
     assert runtime.ensure_now("c1", HOST)
     assert record(vault)["on"] == first and not any("chpasswd" in c for c in camera.commands)
+
+
+def test_back_to_stock_firmware_drops_the_note_and_keeps_the_logins():
+    camera = Camera()
+    runtime, vault, _ = make(camera)
+    runtime.ensure_now("c1", HOST)
+    own = gens(vault)[-1]
+    runtime.flashed_stock("c1")
+    assert "on" not in record(vault) and gens(vault) == [own]
+    assert ("root", "12345") in runtime.logins(HOST), "the factory login is tried again"
 
 
 def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
@@ -279,27 +368,8 @@ def test_a_camera_the_search_recognised_as_uhiles_takes_only_the_key_even_withou
     assert isinstance(others[-1][1], station_ssh_key.KeyLogin) and len(others) > 1
 
 
-def test_the_owners_own_password_goes_on_every_camera_and_no_copy_is_asked():
-    # Owner, 2026-12-07: one password of his own for all cameras for now (typed in «Акаунт», never in the code).
-    camera = Camera()
-    runtime, vault, changes = make(camera)
-    runtime.ensure_now("c1", HOST)
-    random_one = station(vault)[-1]
-    told = []
-    runtime.on_own = told.append
-    assert runtime.setOwnPassword("short1") != "" and not runtime.ownPassword
-    assert runtime.setOwnPassword("with space1") != ""
-    assert runtime.setOwnPassword("Owner01234") == "" and runtime.ownPassword and told == ["Owner01234"]
-    assert runtime.current() == "Owner01234" and runtime.own_state("c1", HOST) == "stale", "changed at its next check"
-    assert runtime.ensure_now("c1", HOST) and camera.password == "Owner01234"
-    assert runtime.logins(HOST)[0] == ("root", "Owner01234") and ("root", random_one) in runtime.logins(HOST)
-    assert runtime.new_station_password() and runtime.current() == "Owner01234", "«Втрачено» keeps the owner's"
-    runtime.may_set_own = lambda: False
-    assert "власник групи" in runtime.setOwnPassword("Other01234") and runtime.current() == "Owner01234"
-
-
-def test_a_password_the_person_knows_logs_in_once_and_the_camera_then_gets_the_station_s():
-    # Owner, 2026-12-07 («б»): the typed password is only for logging in; «Підготовка» puts the station's on it.
+def test_a_password_the_person_knows_logs_in_once_and_the_camera_then_gets_its_own():
+    # Owner, 2026-12-07 («б»): the typed password is only for logging in; «Підготовка» puts the camera's own on it.
     camera = Camera("my pass!7")
     runtime, vault, changes = make(camera)
     assert runtime.try_login("c1", HOST, "wrong") == "refused" and "login" not in record(vault)
@@ -307,15 +377,16 @@ def test_a_password_the_person_knows_logs_in_once_and_the_camera_then_gets_the_s
     assert runtime.try_login("c1", HOST, "my pass!7") == "ok" and record(vault)["login"] == "my pass!7"
     assert ("root", "my pass!7") in runtime.logins(HOST)
     assert runtime.ensure_now("c1", HOST)
-    assert camera.password == station(vault)[-1] and "login" not in record(vault), "used once, then forgotten"
+    assert camera.password == gens(vault)[-1] and "login" not in record(vault), "used once, then forgotten"
 
 
-def test_the_account_window_counts_the_cameras_with_the_current_password():
+def test_the_account_window_counts_the_cameras_with_their_own_password():
     camera = Camera()
     runtime, vault, _ = make(camera)
     assert runtime.coverage == {"on": 0, "total": 2, "keyOnly": 0}
     assert runtime.ensure_now("c1", HOST)
     APP.processEvents()
-    assert runtime.coverage == {"on": 1, "total": 2, "keyOnly": 0}, "c2 gets it at its next check"
+    assert runtime.coverage == {"on": 1, "total": 2, "keyOnly": 0}, "c2 gets its own at its next check"
     runtime._devices.items.append({"id": "old", "archived": 1})
     assert runtime.coverage["total"] == 2, "an archived camera is not counted"
+    assert not hasattr(runtime, "setOwnPassword"), "nobody sets a camera password by hand (owner 2026-12-21)"

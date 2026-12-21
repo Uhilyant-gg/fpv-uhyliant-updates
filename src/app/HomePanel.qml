@@ -10,7 +10,6 @@ Item {
  signal openDevices()
  signal openUpdate()
  signal openBackup()
- signal openCameraPassword()
  signal openFlights()
  signal openStationSettings()
  signal openWhatsNew()
@@ -603,9 +602,8 @@ Item {
      border.color: theme.warn
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { text: "Задайте свій пароль камер — тоді ви його знатимете, і копія не потрібна."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; flat: true; onClicked: root.openBackup() }
-      Button { objectName: "homePasswordsSetOwn"; text: "Задати пароль"; highlighted: true; onClicked: root.openCameraPassword() }
+      Text { text: "Нові паролі камер ще не в копії даних."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
      }
     }
     // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced

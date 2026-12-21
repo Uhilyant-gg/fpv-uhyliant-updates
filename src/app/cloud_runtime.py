@@ -580,9 +580,14 @@ class CloudAccount(QObject):
             waiting = bool(set(result.apply) - applied)
             self._waiting = waiting and not self._idle()
             state = cloud_doc.settle(state, local, result, applied)
+            # A camera new on this PC: its hidden password (secret:camera-on:<id>) is taken at the next pass, once the
+            # camera is here (camera_passwords; owner 2026-12-21: the other PC opens it with no question).
+            arrived = any(key.startswith("device:") for key in applied)
             # A change that waits is asked for again: the next pull takes the whole document.
-            self._save_link(dict(self._link(), version=-1 if waiting else version, state=state))
+            self._save_link(dict(self._link(), version=-1 if waiting or arrived else version, state=state))
             if restart:
                 self._restart()
+            elif arrived:
+                self._soon.start()
 
         self._run(job, finish)

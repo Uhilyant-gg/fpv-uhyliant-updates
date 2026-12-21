@@ -149,30 +149,22 @@ def test_access_text():
 
 class PasswordsSpy:
     def __init__(self):
-        self.new = 0
+        self.rotated = []
 
-    def new_station_password(self):
-        self.new += 1
+    def rotate_camera(self, device_id):
+        self.rotated.append(device_id)
         return True
 
 
-@pytest.mark.parametrize("in_group", [False, True])
-def test_lost_gives_the_cameras_a_new_password_and_looks_at_every_other_camera_again(devices, in_group):
-    # Owner, 2026-12-06 («Б»): the lost camera knows the one password — a new one at once (the group's in a group).
+def test_lost_gives_only_that_camera_a_new_password_and_leaves_the_others_alone(devices):
+    # Owner, 2026-12-21: one hidden password per camera — only the lost camera knew its own (camera_passwords makes
+    # the group's in a group).
     did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
-    group, passwords, rechecks = Group(), PasswordsSpy(), []
-    group._main_network = lambda: "net1" if in_group else ""
-    group.rotated = 0
-
-    def rotate():
-        group.rotated += 1
-        return True
-
-    group.rotate_camera_password = rotate
+    passwords, rechecks = PasswordsSpy(), []
     runtime = CameraLost(
         devices,
         Connections(),
-        group,
+        Group(),
         Agent(),
         None,
         None,
@@ -181,8 +173,8 @@ def test_lost_gives_the_cameras_a_new_password_and_looks_at_every_other_camera_a
         recheck=lambda: rechecks.append(1),
     )
     assert runtime.markLost(did)
-    assert (group.rotated, passwords.new) == ((1, 0) if in_group else (0, 1))
-    assert rechecks == [1], "the other cameras get it at their next check, on the ground"
+    assert passwords.rotated == [did]
+    assert rechecks == [], "the other cameras keep their own passwords: nothing to change on them"
 
 
 @pytest.mark.parametrize(("hub_ok", "access"), [(True, "closed"), (False, "failed")])

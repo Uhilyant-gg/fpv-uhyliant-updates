@@ -117,7 +117,7 @@ def station(tmp_path, armed=False, group=None, keys=None):
     devices = Devices([item, {"id": "c2", "name": "Хвіст", "archived": True}])
     passwords = CameraPasswords(vault, devices, None, None)
     passwords.ssh_key = ssh
-    assert passwords.setOwnPassword("ownPassword123") == ""
+    assert passwords.target("c1") and passwords.target("c2"), "each camera's own hidden password"
     rotation = KeyRotation(vault, tmp_path / "key-rotation.json", devices, passwords, ssh, marks)
     state = {"armed": armed}
     prep = CameraPreparation(
@@ -151,16 +151,16 @@ def station(tmp_path, armed=False, group=None, keys=None):
 def test_new_keys_and_password_at_once_old_ones_kept_as_logins(tmp_path):
     s = station(tmp_path)
     old_ssh, old_flash_raw = s["vault"].get(SSH_KEY), s["vault"].get(FLASH_KEY)
-    before = s["passwords"].current()
-    assert before == "ownPassword123"
+    before = s["passwords"].target("c1")
+    other = s["passwords"].target("c2")
     assert "камери отримають" in s["rotation"].rotate()
     assert s["vault"].get(SSH_KEY) != old_ssh and s["vault"].get(FLASH_KEY) != old_flash_raw
     assert old_ssh in key_history.old_keys(s["vault"], SSH_KEY), "a camera not reached yet still lets us in"
     assert old_flash_raw in key_history.old_keys(s["vault"], FLASH_KEY)
     assert s["ssh"].public_line() != s["old_line"], "read again from the key store, not the old one in memory"
     assert s["marks"].public() != s["old_flash"]
-    assert not s["passwords"].ownPassword, "the other PCs knew the owner's own password"
-    assert s["passwords"].current() not in ("", before)
+    assert s["passwords"].target("c1") not in ("", before), "the other PCs knew every camera's password"
+    assert s["passwords"].target("c2") not in ("", other), "an archived camera too (it may be taken back)"
     assert ("root", before) in s["passwords"].own("c1"), "the old one stays a login"
     assert s["rotation"].state["left"] == ["Ніс"], "an archived camera is not waited for"
     assert s["marks"].trust(s["mark"], [MAC]) == "own", "cameras flashed before stay trusted"

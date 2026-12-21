@@ -1080,7 +1080,6 @@ ApplicationWindow {
             onOpenDevices: devices.open()
             onOpenUpdate: updatePopup.open()
             onOpenBackup: w.openStationSettings("backup")
-            onOpenCameraPassword: w.openAccount("cameraPassword")
             // The daily checks run silently (owner, 2026-12-05 «менше кнопок», option А); no window (owner,
             // 2026-12-08): a problem shows on the flight bar's «Обладнання» / «Зв’язок» with its reason.
             onConnectDevice: function (deviceId) {
@@ -1884,14 +1883,11 @@ ApplicationWindow {
         }
         openHub(stationSettingsPopup, stationSettingsPopup.content, key === "appearance" ? "" : key);
     }
-    property bool accountCameraPassword: false
     function openAccount(key) {
         if (key === "server") {
             serverSettingsPopup.content.active = true;
             serverSettingsPopup.open();
         } else {
-            // From the home screen's reminder: «Пароль камер» opens ready for typing.
-            accountCameraPassword = key === "cameraPassword";
             accountSettingsPopup.content.active = true;
             accountSettingsPopup.open();
         }

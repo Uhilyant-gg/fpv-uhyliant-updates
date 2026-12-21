@@ -840,26 +840,30 @@ def test_a_prepared_camera_that_got_a_newer_uhiles_waits_for_the_station_update(
     assert not any("sysupgrade" in c for c in camera.ran)
 
 
-def test_the_group_server_keeps_one_sealed_camera_password_for_its_stations(tmp_path):
-    # Owner, 2026-12-06 («Б»): the group's one camera password, given only to the group's stations.
+def test_the_group_server_keeps_a_sealed_password_per_group_camera(tmp_path):
+    # Owner, 2026-12-21: one hidden password per camera, the group's server keeps the group cameras' ones.
     state = group_state(tmp_path)
-    code, body = state.camera_password("bb")
-    assert code == 200 and len(body["gens"]) == 1 and len(body["gens"][0]["p"]) == 20
-    first = body["gens"][0]["p"]
-    assert state.camera_password("aa")[1]["gens"][-1]["p"] == first, "the same for every station"
+    offered = {"c1": [{"p": "First2345678", "at": 1}], "c2": [{"p": "Second234567", "at": 1}], "bad id": []}
+    code, body = state.camera_password("bb", propose=offered)
+    assert code == 200 and body["cameras"] == {k: v for k, v in offered.items() if k != "bad id"}
+    taken = state.camera_password("aa", propose={"c1": [{"p": "Other2345678", "at": 2}]})[1]
+    assert taken["cameras"]["c1"] == offered["c1"], "the first one heard is kept"
     assert state.camera_password("zz")[0] == 403, "not a member"
     state.save()
-    assert first not in (tmp_path / "group.json").read_text(encoding="utf-8"), "never in the plain file"
-    code, body = state.camera_password("bb", rotate=True)  # «Втрачено» on a member's station
-    assert code == 200 and [g["p"] for g in body["gens"]][0] == first and body["gens"][-1]["p"] != first
+    assert "First2345678" not in (tmp_path / "group.json").read_text(encoding="utf-8"), "never in the plain file"
+    code, body = state.camera_password("bb", rotate=True, camera="c1")  # «Втрачено» on a member's station
+    assert code == 200 and body["cameras"]["c1"][0]["p"] == "First2345678" and len(body["cameras"]["c1"]) == 2
+    assert body["cameras"]["c2"] == offered["c2"], "only the lost camera's changes"
+    assert state.camera_password("bb", rotate=True)[0] == 403, "every camera: the group's owner only"
+    code, every = state.camera_password("aa", rotate=True)
+    assert code == 200 and all(len(g) >= 2 for g in every["cameras"].values())
     again = GroupServerState(tmp_path / "group.json", vault=state.sealed.vault)
     again.data["members"] = state.data["members"]
-    assert again.camera_password("aa")[1]["gens"] == body["gens"], "sealed and read back"
-    # The owner's own password (camera_passwords.setOwnPassword on the server's own station): the newest one.
-    code, body = again.camera_password("aa", password="Owner01234")
-    assert code == 200 and body["gens"][-1]["p"] == "Owner01234"
-    assert again.camera_password("bb")[1]["gens"][-1]["p"] == "Owner01234", "every station gets it"
-    assert again.camera_password("aa", password="bad pass;")[1]["gens"][-1]["p"] == "Owner01234"
+    assert again.camera_password("aa")[1]["cameras"] == every["cameras"], "sealed and read back"
+    # A station removed from the group knew them all: every group camera gets a new one.
+    assert again.remove("bb")
+    after = again.camera_password("aa")[1]["cameras"]
+    assert all(after[k][-1] != every["cameras"][k][-1] for k in after)
 
 
 # --- an older build of the pinned family (owner, 2026-12-07 «Б»): «Є нова прошивка · Оновити» on the home card ----------
