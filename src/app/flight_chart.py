@@ -49,6 +49,7 @@ def _bands(rows, key):
     """[start, end] seconds where rows[key] is truthy."""
     out, start, last_t = [], None, None
     for row in rows:
+        flight_recorder.breathe()
         t = row.get("t")
         on = bool(row.get(key))
         if on and start is None:
@@ -69,6 +70,7 @@ def _series(rows, key):
     size = len(points) / (MAX_POINTS / 2)
     out, i = [], 0.0
     while int(i) < len(points):
+        flight_recorder.breathe()
         bucket = points[int(i) : max(int(i) + 1, int(i + size))]
         lo = min(bucket, key=lambda p: p[1])
         hi = max(bucket, key=lambda p: p[1])
@@ -84,6 +86,7 @@ def build(path) -> str:
         return ""
     lanes = []
     for key, title, unit in LANES:
+        flight_recorder.breathe()
         points = _series(rows, key)
         if points and any(v for _, v in points):
             lanes.append(

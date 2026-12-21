@@ -291,12 +291,29 @@ def stop() -> dict:
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------
+BUSY_S, NAP_S = 0.004, 0.002
+_turn = threading.local()
+
+
+def breathe():
+    """Called inside the long loops that read a flight back. In a background thread («flight-after») it sleeps a
+    moment every few milliseconds: while such a loop holds Python, every value the screen reads back waits for it
+    (stall 1169 ms on bench 2.1.40). The screen's thread itself never sleeps."""
+    if threading.current_thread() is threading.main_thread():
+        return
+    now = time.perf_counter()
+    if now - getattr(_turn, "since", 0.0) >= BUSY_S:
+        time.sleep(NAP_S)
+        _turn.since = time.perf_counter()
+
+
 def read_lines(path):
     """Every JSON line of a recorder file; a file cut by a power loss gives what was flushed."""
     out = []
     try:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             while True:
+                breathe()
                 try:
                     line = handle.readline()
                 except (EOFError, OSError):
@@ -319,6 +336,7 @@ def load(path) -> tuple[dict, list[dict], list[dict]]:
         return {}, [], []
     header, rows, events, state = lines[0], [], [], {}
     for line in lines[1:]:
+        breathe()
         if "ev" in line:
             events.append(line)
             continue

@@ -1,5 +1,6 @@
 import gzip
 import json
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -123,6 +124,26 @@ def test_chart_marks_outages_and_holds_and_lists_events(tmp_path):
     assert [lane["key"] for lane in data["lanes"]] == ["fps", "vbat"]
     assert data["events"][0]["kind"] == "Камера зникла"
     assert "<script>\"" not in page.split("const D = ", 1)[1].split(";\n", 1)[0]
+
+
+def test_building_the_chart_in_the_background_lets_the_screen_in(tmp_path, monkeypatch):
+    """Stall 1169 ms (bench 2.1.40): the «flight-after» thread held Python while it drew the chart, so every value the
+    screen read back waited for it. Off the screen's thread the chart now pauses often; on it, it never sleeps."""
+    recorder = fr.start(tmp_path, {"flight": {"started": "x"}})
+    for i in range(50):
+        recorder.sample({"fps": 30 + i % 2})
+    fr.stop()
+    naps = []
+    monkeypatch.setattr(fr, "BUSY_S", 0.0)
+    monkeypatch.setattr(fr.time, "sleep", lambda s: naps.append(threading.current_thread().name))
+
+    assert flight_chart.write(tmp_path)
+    assert not naps, "the screen's thread never sleeps"
+
+    worker = threading.Thread(target=flight_chart.write, args=(tmp_path,), name="flight-after")
+    worker.start()
+    worker.join(10)
+    assert naps.count("flight-after") > 10
 
 
 def test_chart_keeps_spikes_when_thinning_long_flights():
