@@ -86,6 +86,7 @@ cd tools\meet_worker; npx wrangler secret put MEET_ADMIN
 2. Додайте й підтвердьте адресу відправника: «Senders, domains & dedicated IPs» → «Senders» → «Add a sender»
    (Brevo надішле на неї лист із підтвердженням). Власний домен не потрібен.
 3. Створіть ключ: «SMTP & API» → «API Keys» → «Generate a new API key». Скопіюйте його: удруге не покаже.
+   Сервіс сам щопонеділка звертається до Brevo цим ключем: Brevo вимикає ключ, яким 90 днів не користувались.
 4. У Brevo «Security» → «Authorised IPs»: блокування невідомих IP для API-ключів має бути **вимкнене**
    (адреси Cloudflare змінюються, інакше листи не відправлятимуться).
 

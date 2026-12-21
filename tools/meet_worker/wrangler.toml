@@ -6,6 +6,10 @@ main = "worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
+# Mondays 04:17 UTC: the Brevo key stays in use (account.js keepMailKey).
+[triggers]
+crons = ["17 4 * * MON"]
+
 # One Durable Object per id; SQLite-backed (the kind the free plan has).
 [[durable_objects.bindings]]
 name = "WHERE"

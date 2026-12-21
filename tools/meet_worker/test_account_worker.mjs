@@ -128,4 +128,13 @@ assert.equal(
 );
 assert.equal((await post("register", { email: "owner@example.com", salt: "zz" }, undefined, bare)).status, 409);
 assert.equal((await post("login", { email: "bad" })).status, 400);
+// The weekly check: one read with the key, nothing is sent; without a key no request at all.
+const asked = [];
+globalThis.fetch = async (url, init) => {
+  asked.push([String(url), init.method || "GET", init.headers["api-key"]]);
+  return new Response("{}", { status: 200 });
+};
+await mod.default.scheduled({}, env);
+await mod.default.scheduled({}, bare);
+assert.deepEqual(asked, [["https://api.brevo.com/v3/smtp/statistics/aggregatedReport?days=1", "GET", "k"]]);
 console.log("account ok");

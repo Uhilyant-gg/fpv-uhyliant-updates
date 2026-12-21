@@ -265,6 +265,16 @@ async function sendMail(env, to, code) {
   return response.ok;
 }
 
+// Brevo switches off an API key left unused for 90 days, and a letter here is rare: once a week one harmless read with
+// the key (the sending statistics, within its «Transactional email» permission; nothing is sent).
+export async function keepMailKey(env) {
+  if (!env.BREVO_API_KEY) return;
+  const response = await fetch("https://api.brevo.com/v3/smtp/statistics/aggregatedReport?days=1", {
+    headers: { "api-key": env.BREVO_API_KEY, accept: "application/json" },
+  });
+  if (!response.ok) console.error("Brevo key check: " + response.status); // never the key itself
+}
+
 function allowed(env, email) {
   const list = String(env.ACCOUNT_EMAILS || "")
     .toLowerCase()
