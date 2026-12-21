@@ -23,6 +23,11 @@ from preflight_check import problems as _preflight_problems
 
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
+# ArduPilot's rudder arming (ARMING_RUDDER ≥ 1) needs the yaw stick over 4000 of 4500 (≈1945 µs on 1000…2000 with its
+# dead zone) for 2 s. While «Заборона арму» holds a drone KNOWN disarmed, the yaw goes out no further than this: 60 % of
+# its travel, far from the gesture whatever the radio's end points; a disarmed drone does nothing with its yaw.
+RUDDER_HOLD_US = 300  # from the centre (1500 µs)
+RUDDER_CENTRE = 1500
 
 
 def arm_switches(switches) -> list[tuple[int, list[tuple[int, int]]]]:
@@ -101,10 +106,17 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(("armguard", "Тумблер ARM", "unknown", "не знайдено в польотнику: станція не втримає ARM"))
     rudder = _number(t.get("armingRudder"))
     if fc_live and rudder is not None and rudder >= 1:
-        # audit 2.1.37: ArduPilot's ARMING_RUDDER arms by the rudder stick (full right, throttle down) and the station
-        # holds only the ARM switch: «ARM заборонено» does not stop this way.
+        # audit 2.1.37: ArduPilot's ARMING_RUDDER arms by the rudder stick (full right, throttle down). With the
+        # station's control on, «Заборона арму» holds that stick too (ArmHold, rudderArm); from the pilot's own radio
+        # nothing can be held.
         items.append(
-            ("armrudder", "Арм стіком", "warn", "ARMING_RUDDER: польотник армиться стіком, станція це не блокує")
+            (
+                "armrudder",
+                "Арм стіком",
+                "warn",
+                "ARMING_RUDDER: польотник армиться стіком; під час «ARM заборонено» станція не дає стіку дійти до "
+                "арму, лише коли керування йде через станцію",
+            )
         )
     battery = next((p for p in problems if p.get("label") == "Батарея"), None)
     cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
@@ -255,30 +267,55 @@ class ArmHold:
     def __init__(self, reason=lambda: ""):
         self._reason = reason
         self._targets: list = []
+        self._rudder: dict | None = None  # ArduPilot ARMING_RUDDER: {channel, reversed} of the yaw that arms
         self.holding = False
 
     @property
     def unknown(self) -> bool:
         return not self._targets
 
-    def apply(self, channels, armed, switches=None):
+    def apply(self, channels, armed, switches=None, rudder=None):
+        """``rudder``: telemetry's rudderArm (None = not given now: the last one stands; {} = rudder arming off)."""
         channels = list(channels)
         if switches is not None:
             self._targets = arm_switches(switches)  # kept while the controller's setup is not re-read
+        if rudder is not None:
+            self._rudder = dict(rudder) or None
         targets = [(ch, r) for ch, r in self._targets if 0 <= ch < len(channels)]
-        if not targets or armed is True or (armed is not False and not self.holding):
+        yaw = _rudder_channel(self._rudder, len(channels))
+        if (not targets and yaw is None) or armed is True or (armed is not False and not self.holding):
             self.holding = False
             return channels
         up = any(_in(channels[ch], r) for ch, r in targets)
+        if yaw is not None:
+            up = up or _rudder_out(channels[yaw[0]], yaw[1])
         if bool(self._reason()) or (self.holding and up):
             self.holding = True
             for ch, ranges in targets:
                 value = hold_value(ranges)
                 if value is not None:
                     channels[ch] = value
+            if yaw is not None:
+                ch, rev = yaw
+                limit = RUDDER_CENTRE - RUDDER_HOLD_US if rev else RUDDER_CENTRE + RUDDER_HOLD_US
+                channels[ch] = max(channels[ch], limit) if rev else min(channels[ch], limit)
         else:
             self.holding = False
         return channels
+
+
+def _rudder_channel(rudder, count) -> tuple[int, bool] | None:
+    """(yaw index, reversed) of an ArduPilot that arms by the rudder stick, when the frames reach that channel."""
+    try:
+        ch = int((rudder or {})["channel"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (ch, bool(rudder.get("reversed"))) if 0 <= ch < count else None
+
+
+def _rudder_out(value, reversed_) -> bool:
+    """The yaw stick past what a hold lets out, on the arming side."""
+    return value < RUDDER_CENTRE - RUDDER_HOLD_US if reversed_ else value > RUDDER_CENTRE + RUDDER_HOLD_US
 
 
 THROTTLE = 2  # AETR: channel 3 is the throttle (Betaflight / INAV default map, ArduPilot's RCMAP_THROTTLE 3)

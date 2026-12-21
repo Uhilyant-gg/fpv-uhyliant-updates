@@ -1447,6 +1447,16 @@ def test_msp_questions_are_read_only():
             ca.build_msp_ask(5, bad, KEY)
 
 
+def test_ardupilot_parameter_reads_are_indexes_into_a_fixed_list():
+    from fc_switches import MAV_PARAM_NAMES
+
+    frame = ca.build_param_ask(4, [0, 1], KEY)
+    assert frame[3] == 4 and struct.unpack_from("<IB2H", frame, 4) == (4, 2, 0x100, 0x101)
+    for bad in ([len(MAV_PARAM_NAMES)], [], [-1]):
+        with pytest.raises(ValueError):
+            ca.build_param_ask(5, bad, KEY)
+
+
 class FcSock(AnswerSock):
     """Status answers saying the agent reads the FC port, and its pieces of the data."""
 
@@ -1553,6 +1563,42 @@ def fc_status(sock, addr, seq, want):
         st = ca.parse_status(data, KEY)
         if st is not None:
             return st
+
+
+def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent_binary):
+    """Audit 2.1.37 Є: an ArduPilot's parameters are READ by name (PARAM_REQUEST_READ, index −1); MSP ids, unknown
+    indexes and anything else are refused."""
+    import termios
+
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    master, slave, path = open_pty(termios.B115200)
+    port = free_port()
+    link = {"port": path, "baud": 115200, "protocol": "MAVLink"}
+    conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+    (tmp_path / "conf").write_text(conf)
+    proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    time.sleep(0.2)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(1)
+    addr = ("127.0.0.1", port)
+    try:
+        st = fc_status(sock, addr, 1, True)
+        assert st["fc"]["reading"]
+        sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125]), addr)
+        raw = read_all(master)
+        parser = mavlink.MAVLink(None)
+        got = [m for m in parser.parse_buffer(raw) or []]
+        assert [(m.get_type(), m.param_id, m.param_index) for m in got] == [
+            ("PARAM_REQUEST_READ", "ARMING_RUDDER", -1),
+            ("PARAM_REQUEST_READ", "RC16_REVERSED", -1),
+        ], raw
+        st = fc_status(sock, addr, 3, True)
+        assert st["fc"]["asks"] == 2 and st["fc"]["refused"] == 2
+    finally:
+        proc.kill()
+        os.close(master)
+        os.close(slave)
 
 
 def test_the_agent_reads_the_flight_controller_and_asks_only_msp_reads(tmp_path, agent_binary):

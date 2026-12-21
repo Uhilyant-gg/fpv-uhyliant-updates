@@ -8,7 +8,10 @@ would also arm/disarm the drone or change its mode. Read only, from what the con
   over the whole travel is always on (no switch). The permanent ids differ between the two firmwares: names come from
   the firmware's own table, an unknown firmware's ranges all count as «режим польотника» (never assigned).
 * ArduPilot (MAVLink): FLTMODE_CH (the mode switch's channel, 0 = none) and RCn_OPTION (any function on a switch,
-  41/153/154 = ARM) as their PARAM_VALUE go by (the station never asks for parameters itself).
+  41/153/154 = ARM) from their PARAM_VALUE. The station READS them (audit 2.1.37 Є: they only «went by» before, so on a
+  plain ArduPilot drone nothing was ever known): MAV_PARAM_NAMES through the camera's agent, PARAM_REQUEST_READ by
+  name, never a write. ARMING_RUDDER, RCMAP_YAW and RCn_REVERSED say whether the rudder stick arms and which channel
+  that is (``ardupilot_rudder``).
 
 The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name, kind "arm"|"mode"|"other", block}
 (one entry per channel, names joined), or None while nothing is known. An "arm" entry also has ``armUs``: the
@@ -236,4 +239,35 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
 
 def is_switch_param(name: str) -> bool:
     """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
-    return name in ("FLTMODE_CH", "ARMING_RUDDER") or (name.startswith("RC") and name.endswith("_OPTION"))
+    return name in ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW") or (
+        name.startswith("RC") and name.endswith(("_OPTION", "_REVERSED"))
+    )
+
+
+# The ArduPilot parameters the station reads (PARAM_REQUEST_READ through the agent, by index into this list: the
+# agent's MAV_PARAMS in uhagent.c is the same list, in the same order). Only reads; nothing is ever set.
+MAV_PARAM_NAMES = (
+    ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW", "BATT_LOW_VOLT", "BATT_LOW_MAH", "BATT_CAPACITY")
+    + tuple(f"RC{n}_OPTION" for n in range(1, 17))
+    + tuple(f"RC{n}_REVERSED" for n in range(1, 17))
+)
+
+
+def ardupilot_rudder(params: dict) -> dict | None:
+    """ArduPilot arms by the rudder stick (ARMING_RUDDER 1 arm / 2 arm+disarm; ArduCopter/Plane: yaw full right —
+    over 4000 of 4500 — with the throttle down, for 2 s): {channel (0-based yaw), reversed}. None: not known yet or
+    off (0). RCMAP_YAW not seen = its default 4, RCn_REVERSED not seen = not reversed."""
+    try:
+        rudder = int(params.get("ARMING_RUDDER"))
+    except (TypeError, ValueError):
+        return None
+    if rudder < 1:
+        return None
+    try:
+        yaw = int(params.get("RCMAP_YAW") or 4)
+    except (TypeError, ValueError):
+        yaw = 4
+    if not 1 <= yaw <= 16:
+        yaw = 4
+    reversed_ = bool(int(params.get(f"RC{yaw}_REVERSED") or 0))
+    return {"channel": yaw - 1, "reversed": reversed_}

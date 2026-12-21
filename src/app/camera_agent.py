@@ -200,6 +200,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     parse_camera_target,
     build_presets_table,
     build_msp_ask,
+    build_param_ask,
     parse_fc_data,
     FcOrder,
     ENCODER_PATH_MAX,
@@ -492,6 +493,7 @@ class CameraAgent(QObject):
         self._ctl_lock = threading.Lock()
         self._armed_seen = None  # the flight controller's last «armed» the control thread could read
         self._switches_seen = None  # … and its ARM / mode switches (fc_switches)
+        self._rudder_seen = None  # … and the stick that arms it (rudderArm; {} = rudder arming off)
         self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
         self._copy_timer = QTimer(self)
@@ -1885,6 +1887,8 @@ class CameraAgent(QObject):
             telemetry = getattr(self._telemetry, "telemetry", None) or {}
             self._armed_seen = telemetry.get("armed")
             self._switches_seen = telemetry.get("fcSwitches")
+            if "rudderArm" in telemetry:
+                self._rudder_seen = telemetry.get("rudderArm") or {}  # {} = known off
         except Exception:  # noqa: BLE001 - read while the screen changed it: the last values stand
             pass
         return self._armed_seen, self._switches_seen
@@ -1907,7 +1911,7 @@ class CameraAgent(QObject):
             # «Заборона арму» (arm_block): a critical problem keeps the controller's ARM switch off while the drone is
             # known disarmed (and on while a hold goes on with the arm state turned unknown).
             armed, switches = self._armed_for_hold()
-            channels = hold.apply(channels, armed, switches)
+            channels = hold.apply(channels, armed, switches, self._rudder_seen)
         sent = [int(round(v)) for v in channels]
         with self._ctl_lock:
             self._seq += 1
@@ -2678,6 +2682,17 @@ class CameraAgent(QObject):
         seq = self._next_seq()
         try:
             self._sock.sendto(build_msp_ask(seq, [command], self._key), (self._host, UDP_PORT))
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def fc_ask_params(self, indexes) -> bool:
+        """ArduPilot parameters to READ through the agent (fc_switches.MAV_PARAM_NAMES indexes): the answers come back
+        as PARAM_VALUE in the flight controller's own data."""
+        if not self._fc_on or self._sock is None or not self._key or self._reader:
+            return False
+        try:
+            self._sock.sendto(build_param_ask(self._next_seq(), indexes, self._key), (self._host, UDP_PORT))
             return True
         except (OSError, ValueError):
             return False
