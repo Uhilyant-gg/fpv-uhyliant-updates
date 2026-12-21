@@ -377,7 +377,7 @@ _found = preflight_check.problems(
     {'connected': True, 'cellVoltage': 3.4, 'gpsFix': 0, 'provider': 'MSP'}, {}, retesting=True)
 props['preflightCheck']._v['problems'] = _found
 props['preflightCheck'].changed.emit(); app.processEvents()
-assert hw.property('level') == 'problem' and hw.property('value') == 'Батарея: 3,40 В/банку', hw.property('value')
+assert [(p['short'], p['level']) for p in _found if p['label'] == 'Батарея'] == [('Батарея: 3,40 В/банку', 'attention')]
 assert ln.property('level') == 'problem' and ln.property('value') == 'відео зникало 6 с', ln.property('value')
 assert [p['short'] for p in _found if p['label'] == 'GPS'] == ['GPS: немає фіксу']
 hint = hw.findChildren(QObject)

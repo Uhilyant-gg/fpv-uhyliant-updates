@@ -6,12 +6,14 @@ import itertools
 import arm_block
 import hardware_autofix
 import hardware_trends
+import preflight_check
+import pytest
 from hardware_autofix import HardwareAutoFix
 from hardware_trends import Trend
 
 LINK_BAD = {"label": "Зв’язок", "text": "відео зникало 6 с", "group": "link", "level": "problem"}
 STARLINK = {"label": "Starlink", "text": "антена оновлюється", "group": "starlink", "level": "problem"}
-BATTERY = {"label": "Батарея", "text": "3,40 В/банку — замало для польоту", "group": "hardware", "level": "problem"}
+BATTERY = {"label": "Батарея", "text": "3,40 В/банку — низька", "group": "hardware", "level": "attention"}
 GPS = {"label": "GPS", "text": "немає фіксу", "group": "hardware", "level": "attention"}
 TELE = [
     {},
@@ -50,7 +52,7 @@ def test_checklist_bad_exactly_when_arm_is_blocked():
 
 def test_checklist_names_each_cause_on_its_tick():
     items = {i["key"]: i for i in arm_block.checklist([BATTERY, GPS], {}, False, {"connected": True}, 85)}
-    assert items["battery"]["level"] == "bad" and "замало" in items["battery"]["text"]
+    assert items["battery"]["level"] == "warn" and "низька" in items["battery"]["text"]
     assert items["gps"]["level"] == "warn"
     assert items["temp"]["level"] == "warn" and items["temp"]["text"].startswith("85 °C")
     assert items["control"]["level"] == "ok" and items["video"]["level"] == "ok" and items["fc"]["level"] == "ok"
@@ -65,14 +67,24 @@ def test_checklist_names_each_cause_on_its_tick():
 
 def test_arm_block_object_publishes_the_checklist_only_on_the_flight_screen():
     tele = {"connected": True, "cellVoltage": 3.4}
-    block = arm_block.ArmBlock(problems=lambda: [BATTERY], telemetry=lambda: tele, camera_temp=lambda: 61)
+    block = arm_block.ArmBlock(problems=lambda: [LINK_BAD, BATTERY], telemetry=lambda: tele, camera_temp=lambda: 61)
     block.update()
     assert block.reason == "" and block.checklist == []
     block.setActive(True)
-    assert block.reason.startswith("Батарея")
-    assert [i["level"] for i in block.checklist if i["key"] == "battery"] == ["bad"]
+    assert block.reason.startswith("Зв’язок")
+    assert [i["level"] for i in block.checklist if i["key"] == "battery"] == ["warn"]
     block.setActive(False)
     assert block.checklist == []
+
+
+@pytest.mark.parametrize("tele", [{"cellVoltage": 3.47}, {"cellVoltage": 2.9}, {"batteryRemaining": 5}])
+def test_a_low_battery_never_blocks_arm(tele):
+    """Owner 2026-12-21: only an amber warning, however low."""
+    found = preflight_check.problems({}, {"connected": True, **tele}, {})
+    assert [(p["label"], p["level"]) for p in found] == [("Батарея", "attention")]
+    assert arm_block.critical(found) == ""
+    items = arm_block.checklist(found, telemetry={"connected": True, **tele})
+    assert [i["level"] for i in items if i["key"] == "battery"] == ["warn"]
 
 
 def feed(trend, values, start=0.0):

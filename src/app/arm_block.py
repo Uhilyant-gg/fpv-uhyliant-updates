@@ -1,12 +1,13 @@
 """«Заборона арму» (owner, 2026-12-08: «просто при критичних помилках заборона арму і червоний значок біля обладнання»).
 
-While the flight screen is open the station knows a CRITICAL problem: the battery too low to fly, the link «bad»,
+While the flight screen is open the station knows a CRITICAL problem: the link «bad»,
 Starlink updating or rebooting (preflight_check, level "problem"), the camera held by «Підготовка» (e.g. «Оновити»
 pending) or the video lost. Then ``reason`` says it: the flight bar's «Обладнання» is red with «ARM заборонено: …», and
 with «Керування дроном через станцію» on, camera_agent keeps the arm switch off in the frames it sends. The switch is the
 one the flight controller itself arms with (fc_switches: its channel and arming range, audit 2.1.26 A3); while it is not
 known nothing is held, and «Обладнання» says so. The station never disarms a drone that is already armed (it only shows
-red) and never sends an arm value. A non-critical problem (GPS without a fix) is only amber, nothing is blocked.
+red) and never sends an arm value. A non-critical problem (a low battery — owner 2026-12-21, GPS without a fix) is only
+amber, nothing is blocked.
 
 The drone's Starlink dish (owner 2026-12-16: «оновлення старлінк та потреба перезапуску забороняють арм») is read
 straight from its update gate (starlink_safety) every tick, not only through the check at «Почати політ»: an update that
@@ -105,10 +106,10 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
         items.append(
             ("armrudder", "Арм стіком", "warn", "ARMING_RUDDER: польотник армиться стіком, станція це не блокує")
         )
-    battery = next((p for p in problems if p.get("level") == "problem" and p.get("group") == "hardware"), None)
+    battery = next((p for p in problems if p.get("label") == "Батарея"), None)
     cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
     if battery is not None:
-        items.append(("battery", "Батарея", "bad", str(battery.get("text") or "замало для польоту")))
+        items.append(("battery", "Батарея", "warn", str(battery.get("text") or "низька")))
     elif fc_live and cell is not None and cell > 0:
         items.append(("battery", "Батарея", "ok", f"{cell:.2f} В/банку".replace(".", ",")))
     elif fc_live and left is not None and left >= 0:

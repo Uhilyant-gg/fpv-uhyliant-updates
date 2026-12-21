@@ -88,6 +88,9 @@ assert block.property('level') == 'attention' and block.property('value') == 'б
 empty = dict(low, cellVoltage=3.2)
 bar.setProperty('telemetry', empty); hw.setProperty('telemetry', empty)
 app.processEvents()
+assert lvl('power') == 'warn' and block.property('level') == 'attention', 'on the ground only amber (owner 2026-12-21)'
+bar.setProperty('telemetry', dict(empty, armed=True)); hw.setProperty('telemetry', dict(empty, armed=True))
+app.processEvents()
 assert lvl('power') == 'bad' and block.property('value') == 'батарея: 3,20 В/банку', block.property('value')
 bar.setProperty('telemetry', tele); hw.setProperty('telemetry', tele)
 app.processEvents()

@@ -134,7 +134,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   on the home screen (active camera cleared at start). «Передпольотна перевірка» window removed: the silent checks' problems
   show on the bar's «Зв’язок»/«Обладнання» (preflight_check group/level, rechecked every 3 s). «Заборона арму» (owner: «при критичних
   помилках заборона арму і червоний значок біля обладнання»): arm_block.py — critical = preflight level "problem"
-  (battery, link bad, Starlink), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
+  (link bad, Starlink; a low battery is only amber and never blocks — owner 2026-12-21), «Підготовка» blocking the active camera, video lost; «Обладнання» red «ARM заборонено:
   …»; with control over IP the agent's frames keep channel 5 (AUX1) low while the drone is KNOWN disarmed, held until the
   pilot lowers the switch (no arm by itself when the block lifts), an armed drone never touched. NOT verified on the
   virtual camera (fakefc) yet; an ARM on another AUX channel is not covered. Then (21:11 + 21:13 on the real camera: it vanished

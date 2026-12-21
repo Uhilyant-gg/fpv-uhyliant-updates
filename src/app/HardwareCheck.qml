@@ -115,8 +115,9 @@ QtObject {
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
   var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
-  if ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10)) return line("bad", "батарея розряджена: " + words, "батарея: " + words)
-  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.")
+  // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
+  if (t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }
  // The dish is not hardware here (audit 2026-12-19): its alerts, update and sky live in the «Starlink» window.
@@ -208,7 +209,6 @@ QtObject {
  // What the pilot should do about «ARM заборонено» (arm_block.critical's reasons), in a few words.
  function armAction(reason) {
   var r = String(reason || "")
-  if (r.indexOf("Батарея") === 0) return "замініть акумулятор"
   if (r.indexOf("Зв’язок") === 0) return "подробиці — у «Зв’язок»"
   if (r.indexOf("Starlink") === 0) return "дочекайтеся, поки антена оновиться"
   if (r.indexOf("відео") === 0) return "станція відновлює відео сама"
