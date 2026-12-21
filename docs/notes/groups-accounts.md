@@ -85,3 +85,68 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   migration: an old encrypted record reads as empty; re-register if needed. NEEDS `npx wrangler deploy` by the owner
   (manual, `tools/meet_worker/README_UA.md`), otherwise the old Worker refuses the new station. NOT verified on real
   Cloudflare / Brevo / two PCs.
+- RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
+  the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
+  **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes
+  its own tunnel end and the camera keeps one WireGuard peer per station (a firmware change).**
+  What the group PC does today and what replaces it:
+  | Today (group PC) | Code | Without a group PC |
+  |---|---|---|
+  | members, e-mail+password (PBKDF2), join request → owner approves, remove pilot/station, station names | `group_server.py` `request/decide/remove_pilot/remove` | a «Group» Durable Object in `uh-meet` next to `account.js`; who = the cloud account's session; roles owner/admin/pilot |
+  | invite code «W…» (hub key, ≤4 addresses, 80-bit secret) + WireGuard lobby 10.46.0.2 | `invite_code.py`, `group_client.WireGuardJoin`, hub `set_lobby` | a short code checked by the Worker over HTTPS; no lobby, no reach check before «Створити групу» |
+  | group settings, drone/video presets, personal settings | `/v1/group/settings`, `/v1/me/settings`, `group_sync.py` | group settings in the Group object; personal ones already in the account (stage 1) |
+  | camera list «додав», «Летить: <who>» lock, key journal | `/v1/cameras`, `/v1/flight`, `_key_journal` | the Group object (lock = a record with a time-out; the camera agent stays the real authority) |
+  | group camera password (gens, sealed in `.keys`), rotate on «Втрачено» | `/v1/camera-password[/rotate]` | the Group object (readable, as scheme «Б» already accepted); the change on each camera stays a station job (`camera_prepare` «stale» check) |
+  | stations' SSH keys, flash trust | `/v1/ssh-keys`, `/v1/flash` | the Group object |
+  | WireGuard hub: one key (SYSTEM), every camera and member station is its peer, it forwards camera → hub PC → member | `wireguard_hub.py` | **every station is its own tunnel end** (a lone station already is); the camera has one peer per station of its group(s) |
+  | rendezvous: the hub publishes its place, the camera looks it up, both punch | `meet.py`, firmware `uhwg` | the same, per station (every station publishes; the camera looks up the stations it has) |
+  | TURN relay for CGNAT on both ends, outside check | `turn_relay.py`, `hub_probe.py` | the same code, run by every station for its own link |
+  | handover, one pilot, reader status | camera agent `uhagent` (per-station key slots), `camera_agent.py` | unchanged: it never needed the hub, only a path to the camera |
+  Firmware: `uhwg` today sets ONE peer (`hub_key`, `endpoint`, `allowed=10.47.0.0/24`). Kernel WireGuard takes many;
+  needed: `peer=<key> <its /32> <meet id>` lines (≈1 firmware PR, Uhiles release). Addresses: the Worker hands out
+  unique ones (stations 10.48.x.y, cameras 10.49.x.y), so a station in two groups never collides.
+  Who changes a camera's peer list: ADDING — only a station over its existing tunnel/SSH (`uhwg set`), as today;
+  REMOVING — also the camera itself: at every look-up it reads «peers removed» from the Worker (the Worker can only
+  take a peer away, never add one, so a broken Cloudflare account can ground a camera but not open it).
+  What is lost: (1) creating/joining a group needs internet (flying does not: the station keeps a local copy of the
+  group, its cameras and passwords; LAN flights work offline as now); (2) the «own server on a VPS/Мій ПК» idea and the
+  stage-3 wizard — dropped, that is the gain; (3) a removed member is cut off when each camera next looks up (≈1 min)
+  or a station touches it, not at once as on a hub (cameras switched off then: at their next boot, before any flight);
+  (4) group data sits readable in Cloudflare (already accepted with scheme «Б»).
+  What is gained: no PC must stay on for the group (today the hub PC asleep = every member grounded); member video goes
+  camera → its pilot directly, not through a hub PC on another ISP (less delay, one hop fewer to fail); no UPnP/router
+  step for a group; one service for accounts, groups, rendezvous and TURN.
+  Risks: (a) Cloudflare free tier — Workers and Durable Objects about 100 000 requests a day each (check the current
+  page before building); a group of 5 PCs + 10 cameras looking every 30 s ≈ 43 000 → look-ups only while a link is
+  stale, sync on change (WebSocket with hibernation), not by a timer; TURN has a free monthly allowance, 4 Mbit/s video
+  ≈ 1.8 GB/h. (b) Cloud down: flights in progress go on (the tunnel is direct); a camera whose IP changed cannot be
+  found again until it is back (the same as today: the hub uses uh-meet too) — LAN and «Адреса станції» still work;
+  joins, approvals, removals and rotations wait. Rule: no step of a flight ever waits for the Worker. (c) Every
+  station behind CGNAT (Starlink without IPv6, SIM) now needs its own reachability or TURN — today only the hub PC
+  did; Starlink gives public IPv6, so mostly direct; TURN covers the rest (needs the owner's TURN key). (d) The camera
+  keeps a link to several stations: only stations whose rendezvous record is fresh get keepalives.
+  Size: about 8 station/worker PRs + 1 firmware PR — Worker Group object + tests (2), station groups through the cloud
+  with roles/invite/approval UI (2), per-station tunnel end for group cameras + peer adding/removing (2), removal of
+  `group_server.py`/lobby/`WireGuardJoin`/`GroupReach` (1), CI e2e: two stations + virtual camera with two peers +
+  local Worker (1); firmware `uhwg` many peers + «removed» look-up (1). The old plan's stages 2–3 were 5 PRs plus a VPS.
+  Options: **А (recommended)** = all of the above, in two steps: first groups in the cloud while the PC hub still
+  carries the network (stations then need no group server; works with today's firmware), then per-station tunnels
+  (firmware) and the hub goes. Б = stop after step 1: the cloud for groups, one PC keeps being the network hub (less
+  work, but the hub PC must stay on and reachable, extra delay). В = the old plan (group server on «Мій ПК»/VPS +
+  wizard): most work, the owner runs a server.
+  OPTIONAL «СВІЙ СЕРВЕР» (asked by the coordinator 2026-12-21; default stays: the group in the cloud, nothing to rent).
+  For a group owner who does not want the group in Cloudflare: the SAME group service on his VPS, the station only
+  points that group to another address. How: the Worker code runs outside Cloudflare on `workerd` (Cloudflare's
+  open-source runtime; Durable Objects with storage on the VPS disk) — the repo already runs the real worker locally
+  (`serve_local.mjs`); HTTPS by Caddy (free certificate), TURN by coturn (already in CI), rendezvous on the same
+  service. Accounts stay in Cloudflare; only the group's records (members, roles, cameras, group camera password,
+  rendezvous of its stations/cameras) live on the VPS. The address goes inside the invite code, so members do nothing.
+  Cost for the owner: a VPS ≈ 4–6 €/month, a domain or a free DNS name; the station installs it over SSH (password not
+  kept). Size: ≈3 PRs (VPS package + SSH install, a per-group «service address» in the station and the firmware look-up,
+  CI e2e against a second local service) + upkeep: two places to update at every release, his VPS = his security.
+  What he gets: Cloudflare (the project's account) never sees that group's data. What he loses: the VPS down = that
+  group cannot be joined/changed and its cameras cannot be re-found after an IP change; updates of the VPS are his.
+  **Recommendation: not in v1.** Build v1 so that the group service address is a field of each group (in the invite
+  code and the camera's config; default = `uh-meet`): this costs nothing now and keeps «свій сервер» a ≈3-PR add-on
+  later, if a real group asks for it. Not building it at all saves the PRs and the release upkeep; the owner's
+  «simplify» rule favours waiting.
