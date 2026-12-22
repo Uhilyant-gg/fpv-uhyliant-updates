@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- CAMERA 2: PICTURES COME, THE WINDOW IS EMPTY (bench 2.1.46, 19:28 and 19:30; for 2.1.47; NOT checked on the drone). NOT the new
+- CAMERA 2: PICTURES COME, THE WINDOW IS EMPTY (bench 2.1.46, 19:28 and 19:30; released in 2.1.47; NOT checked on the drone). NOT the new
   capture card, NOT the tunnel, NOT new in 2.1.46: 2.1.45 does the same on this PC. The window's loopback port was taken by the
   station itself: (1) `camera_thermal._sock` was never bound, Windows gave it, at the first packet, the port next to the one just
   found free (the player's RTCP port); (2) `push_video.free_loopback_port` checked 0.0.0.0, and Windows lets that pass while

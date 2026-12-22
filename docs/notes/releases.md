@@ -2,13 +2,23 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.47 (2026-12-22): PREPARED, not released (the coordinator starts the release). Uhiles v2.1.47 = a NEW build, fw 5e50e583 (fw#80; agent
-  of station f421e17b, md5 e7278add; was 50253184), firmware run 51137990963. Kernel, network start and boot scripts are the same.
-  Content: #880 (bench 2.1.46: ARM switch up at the first «▶», FC data after a camera restart in flight, deleted camera, height,
-  «Камеру 2 не видно», controls without the 1–2 s gap) and #881 (camera 2's empty window, why a USB camera
-  does not fit, one restart told once):
-  `control-fc.md`, `video.md`, `osd-ui.md`, `groups-accounts.md`.
-  NOT verified: a real camera and the drone, the new image's boot, two PCs in a group, Windows by hand.
+- 2.1.47 (2026-12-22): RELEASED 2.1.47 (run 51144266582, channel test, station commit fe95e49a, PRs #880 and #881; published
+  test/release.json = 2.1.47, package sha256 28ae4ad1…; stable still has no release). Uhiles v2.1.47 = a NEW build, fw 5e50e583
+  (fw#80, firmware run 51137990963): the agent of station f421e17b, md5 e7278add, 176744 bytes (was 50253184). Both images
+  unpacked and compared: of 221 files only /usr/bin/uhagent and os-release differ from v2.1.46. Cloud: cloud-token and
+  deploy-cloud passed, uh-meet version 29cb5e46-37b9-4788-ba90-9ff69d6d1184 (the Worker's code did not change).
+  Content: #880 (bench 2.1.46: ARM switch up at the first «▶», FC data after a camera restart in flight, the controls back without
+  the 1–2 s gap, a deleted camera stays deleted, height only over the take-off point, «Камеру 2 не видно», closing the station
+  with the motors on) and #881 (camera 2's empty window, the window says why a USB camera does not fit, one camera restart
+  told once): `control-fc.md`, `video.md`, `osd-ui.md`, `groups-accounts.md`.
+  LIMITS: the controls come back without the gap only from the second start of the camera with a 2.1.47 station on, and not on
+  the new pilot's station after a handover (the old way, 1–2 s); controls on + an agent without the FC port + arm state unknown =
+  the agent is not started again (on purpose, it may be flying); a station older than 2.1.47 cannot delete a group's camera for
+  everyone; USB cameras with MJPG only are not supported, the window only says so; a stock-OpenIPC camera with a password of its
+  own on a PC with no group and no cloud loses its only copy when it is deleted (as before).
+  CI: the test process crashed once on Linux (exit code 139, run 51129532815, linux-tests 3/3); the same job was green in every
+  later run, the cause is NOT found: `testing.md`. CodeQL alert 58 (push_video.py, the port check on 0.0.0.0) is left open.
+  NOT verified: the drone and a real camera (the new image's boot and update too), two PCs in a group, Windows by hand.
 - 2.1.46 (2026-12-22): RELEASED 2.1.46 (run 51042346629, channel test, release PR #878, station commit 63eabc46; published
   release.json = 2.1.46). Uhiles v2.1.46 = fw a3ead605 retagged (same as v2.1.45; the C agent did not change), firmware run
   51023454626, agent md5 50253184. The camera must still be updated: an older number does not fly (#864). Cloud: cloud-token and

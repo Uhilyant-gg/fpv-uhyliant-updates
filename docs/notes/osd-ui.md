@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- BENCH 2.1.46, SCREENS AND SUMMARY (2026-12-22, for 2.1.47; NOT checked by hand): HEIGHT on the OSD is only the one over the
+- BENCH 2.1.46, SCREENS AND SUMMARY (2026-12-22, released in 2.1.47; NOT checked by hand): HEIGHT on the OSD is only the one over the
   take-off point (MSP_ALTITUDE, or GPS height minus the height at arming; MAVLink GLOBAL_POSITION_INT, VFR_HUD only when a
   controller never sends it): the height over the sea never takes turns with it. SUMMARY: a battery taken off with the
   drone known disarmed is no failure (`flight_verdict.ground_power_offs`); a camera boot from before «▶» neither; one camera
