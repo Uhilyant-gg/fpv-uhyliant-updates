@@ -1517,3 +1517,45 @@ def test_a_camera_the_station_restarts_is_not_offline_until_its_time_runs_out(pu
     assert told[-1] == "offline", "it did not come back: said at once, not at the next look"
     rt.stop()
     camera_journal.clear()
+
+
+def test_a_read_that_ends_after_the_station_closed_is_no_error(tmp_path, monkeypatch):
+    """Bench 2.1.47, bug 10: «Internal C++ object (ConnectionsRuntime) already deleted» in crash-reports at every closing
+    that met a camera being read: the thread told its result to an object that was gone."""
+    import threading
+
+    import shiboken6
+
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(str(args.exc_value)))
+    go, asked = threading.Event(), []
+
+    def slow(kind, result):
+        def read(*_args):
+            asked.append(kind)
+            go.wait(10)
+            return result
+
+        return read
+
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=slow("prober", None),
+        run_async=True,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        camera_inspect=slow("inspect", {"state": "failed"}),
+        ipv6_check=slow("ipv6", {}),
+    )
+    before = set(threading.enumerate())
+    rt.refresh()  # knocks on the camera
+    rt._statuses["c1"] = {"local": {"state": "available"}}
+    rt._auto_inspect("c1")
+    workers = [t for t in threading.enumerate() if t not in before and "work" in t.name]
+    assert len(workers) >= 2, asked
+    shiboken6.delete(rt)  # the station closes while the camera is still being read
+    go.set()
+    for t in workers:
+        t.join(10)
+    assert {"prober", "inspect"} <= set(asked) and errors == [], errors

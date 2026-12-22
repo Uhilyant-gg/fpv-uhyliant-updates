@@ -279,6 +279,21 @@ assert text("controllerStatusLine").startswith("Пульт підключено"
 low = find("controllerStatusCard").property("height")
 assert low < 60 < tall, (low, tall)
 
+# Bench 2.1.47, bug 9: «Вік команд пульта на дроні» on the home screen kept the last flight's «18 мс зараз».
+def age_now():
+    return find("controllerAgeChart").property("nowText")
+agent._devices.activeId = "cam"
+agent._status, agent._status_at = {"state": "active", "ageMs": 18}, time.monotonic()
+agent.changed.emit()
+for _ in range(10): actions.noteLink(agent.link)
+app.processEvents()
+assert find("controllerAgeChart").property("hasData") and age_now() == "18", (agent.link, age_now())
+agent._enabled = False  # the flight is over
+agent.changed.emit()
+for _ in range(10): actions.noteLink(agent.link)
+app.processEvents()
+assert agent.link == {"on": False} and age_now() == "—", age_now()
+
 print("ok")
 """
 

@@ -31,6 +31,7 @@ from camera_journal import (
     PROBE_EVERY_S,
     SILENT_S,
     agent_heard_all,
+    back_after_restart,
     knock,
     last_heard,
     last_state,
@@ -234,7 +235,7 @@ class CameraBlackBox(QObject):
                 if saved is not None and self._wall_boot(boot) - saved >= RESTART_SLACK_S:
                     if not self._already_told(boot) and not self._was_planned(boot):
                         self._remember_told(boot)
-                        self._restarted(host, boot, unwatched=True)
+                        self._restarted(host, boot, 0.0, unwatched=True)
                 continue
             if boot - known < RESTART_SLACK_S:
                 continue
@@ -244,17 +245,25 @@ class CameraBlackBox(QObject):
             if self._already_told(boot) or self._was_planned(boot):
                 continue
             self._remember_told(boot)
-            self._restarted(host, boot)
+            self._restarted(host, boot, known)
 
-    def _restarted(self, host, boot, unwatched=False):
+    def _ordered(self, host, down: float, before: float) -> bool:
+        """Did a command of the station bring the camera down at ``down`` (its new boot, or its last answer)? One order
+        explains one restart, the first after it (bench 2.1.47, bug 4: the camera came back from it, hung 16 s later and
+        was told as «Очікувано»). before: the boot known until now."""
+        used = max((t for t in (back_after_restart(host), before) if t < down), default=0.0)
+        return any(
+            re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] > max(used, down - 120)
+            for a in recent(host)
+        )
+
+    def _restarted(self, host, boot, before, unwatched=False):
+        """before: the boot known until now."""
         uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
         expected = (
             host in self._restarting
-            or restarted_by_station(host, clock=self._clock)
-            or any(
-                re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and a["at"] >= boot - 120
-                for a in recent(host)
-            )
+            or restarted_by_station(host, clock=self._clock, boot=boot)
+            or self._ordered(host, boot, before)
         )
 
         def work():
@@ -380,9 +389,7 @@ class CameraBlackBox(QObject):
             if last
             else ""
         )
-        expected = any(
-            re.search(r"\b(reboot|sysupgrade|poweroff)\b", a["action"]) and heard_at - a["at"] < 120 for a in actions
-        )
+        expected = self._ordered(host, heard_at, self._boots.get(host, 0.0))
         extra = {
             "camera": {"host": host},
             "silentSeconds": round(now - heard_at, 1),

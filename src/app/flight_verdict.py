@@ -35,9 +35,10 @@ from datetime import datetime, timedelta
 RED_NO_VIDEO_S = 5  # more seconds without video than this (one outage or all together) = red
 DISTURBED_FROZEN_MS = 500  # the picture held still this long in a stretch of loss = the loss disturbed it
 DISTURBED_HIDDEN = 3  # or this many broken frames hidden
-# … and a pause of the picture the eye can see at all: a few frames hidden at 60–90 fps are 7–40 ms (bench 2.1.45, bug 8:
-# «картинка зупинялась … (пауз 0 с)» made 3 clean flights of 6 yellow).
-DISTURBED_SEEN_MS = 50
+# … and a pause of the picture the pilot notices: a few frames hidden at 60–90 fps are 7–40 ms (bench 2.1.45, bug 8:
+# «картинка зупинялась … (пауз 0 с)» made 3 clean flights of 6 yellow), two frames at 25 fps are 55 ms (bench 2.1.47:
+# «пауз 0,1 с», yellow again). Short ones that come in a row still count by DISTURBED_FROZEN_MS.
+DISTURBED_SEEN_MS = 200
 DISTURBED_GAP_S = 5  # stretches of disturbed picture closer than this are one
 CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the camera's last answer: it matches an outage that
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it

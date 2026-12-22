@@ -203,16 +203,25 @@ def restarting(clock=time.monotonic) -> tuple[set[str], set[str]]:
     return expected, over - expected
 
 
-def restarted_by_station(host: str, within: float = BACK_KEPT_S, clock=time.monotonic) -> bool:
+def back_after_restart(host: str) -> float:
+    """When the camera at this address answered again after the station's last restart of it (clock()), 0.0 never. That
+    restart is over: a later boot is not its doing (bench 2.1.47: a hang 16 s after it was told as «Очікувано»)."""
+    host = str(host or "")
+    with _lock:
+        return max((b["back"] for b in _backs.values() if host in b["hosts"]), default=0.0)
+
+
+def restarted_by_station(host: str, within: float = BACK_KEPT_S, clock=time.monotonic, boot: float = 0.0) -> bool:
     """The station itself restarted (updated, rebooted) the camera at this address and it came back within ``within``
-    seconds, or it is restarting it now: a new boot of it is the station's own, never a failure."""
+    seconds, or it is restarting it now: a new boot of it is the station's own, never a failure. boot: when it began
+    (clock()): one after the camera had answered again is another restart."""
     now = clock()
     host = str(host or "")
     with _lock:
         for device, r in _restarts.items():
             if host in (r["hosts"] | _device_hosts.get(device, set())):
                 return True
-        return any(host in b["hosts"] and now - b["back"] < within for b in _backs.values())
+        return any(host in b["hosts"] and now - b["back"] < within and boot <= b["back"] for b in _backs.values())
 
 
 def station_restart(clock=time.monotonic, device: str = "") -> float | None:

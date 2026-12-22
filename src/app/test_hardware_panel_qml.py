@@ -192,6 +192,18 @@ assert 'саме' in find('hardwareSummary').property('text') or 'самі' in f
 said = texts()
 assert 'имкніть і ввімкніть дрон' not in said and 'Летіти не можна' not in said and 'немає кадрів' not in said, said
 # It did not come back: the real alarm, with what to do.
+# Bench 2.1.47, bug 8: a green dot next to «Польотник: немає даних» (the port's own state still said «дані надходять»).
+put('flightAlerts', make('SeenFc', {'telemetrySeen': bool})(telemetrySeen=True))
+put('fcLink', make('PortFc', {'expecting': bool, 'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str}, {})(
+    expecting=False, text='дані надходять', streaming=True, manual={}, bauds=[], ports=[], auditBusy=False, uartAuditText=''))
+hw.setProperty('telemetry', {}); hw.setProperty('telemetry', {'connected': False}); app.processEvents()
+def fc_dot():
+    dots = find('hardwareFcRow').property('dots')
+    return (dots.toVariant() if hasattr(dots, 'toVariant') else dots)[0]
+assert hw.property('fcWord') == 'немає даних' and fc_dot() == 'unknown', (hw.property('fcWord'), fc_dot())
+hw.setProperty('telemetry', tele); app.processEvents()
+assert fc_dot() == 'ok', 'its data come: green again'
+hw.setProperty('telemetry', {'connected': False}); app.processEvents()
 emit('linkMonitor', rebooting=False, cameraRestarting=False)
 emit('armBlock', reason='відео втрачено', zone='other')
 assert find('hardwareTopText').property('text') == 'Летіти не можна · відео втрачено'

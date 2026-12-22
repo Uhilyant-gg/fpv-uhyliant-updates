@@ -350,6 +350,7 @@ Item {
     visible: root.hasAgent && hasData
     plotHeight: 52
     title: "Вік команд пульта на дроні"
+    live: root.ageKnown  // on the home screen nothing is sent: no «18 мс зараз» of the last flight (bench 2.1.47)
     unit: "мс"
     values: root.ageHist.values || []
     lost: root.ageHist.lost || []

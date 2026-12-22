@@ -15,12 +15,14 @@ from fc_switches import (  # noqa: E402
     ardupilot_switches_known,
     is_switch_param,
 )
+from ground_height import GroundHeight  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
 # listening on every interface let anyone on the LAN / Starlink side feed the OSD fake telemetry.
 DEFAULT_ENDPOINT = "udpin:127.0.0.1:14550"
 OLD_DEFAULTS = ("udpin:0.0.0.0:14550",)  # a setting saved by an older build is moved to this PC only
 HEARTBEAT_TIMEOUT = 3.0
+HEARTBEAT_FRESH_S = 3.0  # «armed» older than this is not known: the height is then never held at 0 (ground_height)
 HEIGHT_WAIT_S = 5.0  # GLOBAL_POSITION_INT gets this long from the start before VFR_HUD’s height is taken
 PRESETS = {"UDP Listen": DEFAULT_ENDPOINT, "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
 STALE_AFTER = {
@@ -124,6 +126,7 @@ class MavlinkWorker(QThread):
         self._home = None
         self._position = None
         self._last_heartbeat = 0.0
+        self._ground = GroundHeight()
         self._started = time.monotonic()
         self._received = 0
         self._bad = 0
@@ -259,6 +262,7 @@ class MavlinkWorker(QThread):
         if kind == "HEARTBEAT" and self._accept_identity(msg):
             self._last_heartbeat = time.monotonic()
             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
+            self._ground.note_armed(armed)
             try:
                 mode = mavutil.mode_string_v10(msg)
             except Exception:
@@ -347,13 +351,17 @@ class MavlinkWorker(QThread):
             )
         elif kind == "GLOBAL_POSITION_INT":
             self._position = (msg.lat / 1e7, msg.lon / 1e7)
+            fresh = time.monotonic() - self._last_heartbeat <= HEARTBEAT_FRESH_S
+            height = self._ground.over_take_off(
+                _num(getattr(msg, "relative_alt", None), 1000.0), self._data.get("armed") if fresh else None
+            )
             hdg = getattr(msg, "hdg", 65535)
             self._emit(
                 "position",
                 latitude=self._position[0] if any(self._position) else None,
                 longitude=self._position[1] if any(self._position) else None,
-                altitude=msg.relative_alt / 1000.0,
-                relativeAltitude=_num(getattr(msg, "relative_alt", None), 1000.0),
+                altitude=height,
+                relativeAltitude=height,
                 velocityNorth=_num(getattr(msg, "vx", None), 100.0),
                 velocityEast=_num(getattr(msg, "vy", None), 100.0),
                 velocityDown=_num(getattr(msg, "vz", None), 100.0),

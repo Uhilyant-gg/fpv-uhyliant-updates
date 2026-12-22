@@ -64,6 +64,39 @@ class Tests(unittest.TestCase):
         self.assertEqual((snapshot['latitude'], snapshot['longitude']), (49.99, 30.0))
         self.assertEqual((snapshot['homeLatitude'], snapshot['homeLongitude']), (50.0, 30.0))
 
+    def test_the_height_stays_0_on_the_ground_while_the_barometer_drifts(self):
+        """Bench 2.1.47, bug 5, on ArduPilot and PX4: the take-off point is set when the motors arm."""
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+
+        def look(armed, height, late=0.0):
+            source = {'get_srcSystem': lambda: 1, 'get_srcComponent': lambda: 1}
+            position = SimpleNamespace(
+                get_type=lambda: 'GLOBAL_POSITION_INT',
+                lat=0,
+                lon=0,
+                relative_alt=round(height * 1000),
+                hdg=9000,
+                **source,
+            )
+            heartbeat = SimpleNamespace(
+                get_type=lambda: 'HEARTBEAT', base_mode=128 if armed else 0, custom_mode=0, type=2, autopilot=3,
+                system_status=3, mavlink_version=3, **source,
+            )  # fmt: skip
+            with patch.object(worker, '_account', return_value=True):
+                worker._handle(heartbeat)
+                worker._last_heartbeat -= late
+                worker._handle(position)
+            snapshot = worker._snapshot()
+            return snapshot['altitude'], snapshot['relativeAltitude']
+
+        for height in (0.6, 2.2, -1.9):
+            self.assertEqual(look(False, height), (0, 0))
+        self.assertEqual(look(False, 7.0, late=4.0), (7.0, 7.0), 'the arm state is old: never hidden')
+        for height in (1.4, 40.0):
+            self.assertEqual(look(True, height), (height, height))
+        self.assertEqual(look(False, 38.0), (38.0, 38.0))
+        self.assertEqual(look(False, 1.2), (0, 0))
+
     def test_one_height_over_the_take_off_point_not_the_one_over_the_sea(self):
         hud = SimpleNamespace(get_type=lambda: 'VFR_HUD', groundspeed=3.0, heading=90, alt=195.0, climb=0.0)
         position = SimpleNamespace(
