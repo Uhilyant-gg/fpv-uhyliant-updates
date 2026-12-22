@@ -233,7 +233,7 @@ Item {
   if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
   if (controllerRuntime.absent === true) return "не підключено"
   if (controllerRuntime.health !== "ready") return controllerRuntime.summary || "немає даних"
-  if (check.controlOff.level === "bad") return "керування вимкнено · " + check.controlOff.brief
+  if (check.controlOff.level === "bad") return check.controlOff.brief  // short: what to do; the verdict above says why
   var n = typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.channels ? controllerActions.channels.length : 0
   return n > 0 ? "готовий · " + n + " каналів" : "готовий"
  }

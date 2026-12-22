@@ -223,7 +223,7 @@ emit('controllerRuntime', health='ready', summary='Пульт готовий', a
 emit('cameraAgent', controlOff=dict(CONTROL_ARM_UP))
 assert find('hardwareTopText').property('text') == 'Летіти не можна · опустіть тумблер ARM', find('hardwareTopText').property('text')
 assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find('hardwareSummary').property('text')
-assert hw.property('radioValue') == 'керування вимкнено · опустіть тумблер ARM', hw.property('radioValue')
+assert hw.property('radioValue') == 'опустіть тумблер ARM', hw.property('radioValue')
 if os.environ.get('UH_SHOT_ARM'):
     win.grabWindow().save(os.environ['UH_SHOT_ARM'])
 emit('cameraAgent', controlOff={})
