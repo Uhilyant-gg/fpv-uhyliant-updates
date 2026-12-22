@@ -317,3 +317,128 @@ def test_a_new_agent_is_not_started_twice_before_its_first_answer(tmp_path):
     agent._status = {"switchable": True}
     agent._ask_status()
     assert agent.enabled and shell.ran == []
+
+
+# --- the camera's own agent takes the controls itself (type 11, uhagent 2.1.47) ---------------------------------------
+NONCE = "5a" * 16
+TAKE = f"uh_take {NONCE}\n".encode()
+
+
+def _asked(sock, key):
+    """(sequence, text lines) of the last «take the controls» request, signed with the boot key."""
+    data = [d for d, _ in sock.sent if d[3] == ca.CONTROLS_KIND][-1]
+    assert _signed_by(data, key)
+    text = data[9 : -ca.MAC_LEN].rstrip(b"\0").decode()
+    return int.from_bytes(data[4:8], "little"), dict(line.split("=", 1) for line in text.splitlines())
+
+
+def _restarted_in_flight(tmp_path, metrics=TAKE):
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    agent._telemetry.telemetry = {"armed": True, "rcChannels": [1500, 1600, 1000, 1400]}
+    agent._devices.activeId = "cam"
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    agent._ask_status()
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, boot)][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0), metrics=metrics))
+    agent._read_answers()
+    shell.ran.clear()
+    agent._controls_back()
+    return agent, shell, sock, boot
+
+
+def test_after_a_restart_in_flight_the_cameras_own_agent_takes_the_controls_without_ssh(tmp_path):
+    """Owner 2026-12-22 (bench 2.1.46, bug 2): 1–2 s more without controls and telemetry, while the station logged in and
+    put its own agent there. Now the camera's agent takes them: no login, no second restart, a fresh key."""
+    agent, shell, sock, boot = _restarted_in_flight(tmp_path)
+    assert shell.ran == [], "nothing over SSH"
+    assert agent._boot_agent and agent.control_health()[0] == "lost", "not said to be back before it is"
+    seq, asked = _asked(sock, boot)
+    assert asked["nonce"] == NONCE and asked["port"] == "/dev/ttyS2" and asked["baud"] == "115200"
+    assert asked["protocol"] == "msp" and asked["failsafe"] == "stop" and asked["timeout_ms"] == "500"
+    key = ca.take_key(boot, NONCE, bytes.fromhex(asked["salt"]))
+    assert ca.unwrap_key(agent._resume_secret(), asked["wkey"]) == key, "this station takes it back after a crash"
+    sock.sent.clear()
+    agent._take_tick()
+    assert _asked(sock, boot)[0] == seq, "its answer may be lost: the very same request again"
+    sock.sent.clear()
+    sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent.enabled and agent._live and not agent._boot_agent and not agent._busy
+    assert agent._key == key and shell.ran == []
+    bit = [d for d, _ in sock.sent if d[3] == 2][-1]
+    assert _signed_by(bit, key) and bit[11] & 2, "the controls' bit goes at once"
+    agent._send_frame()
+    frame = [d for d, _ in sock.sent if d[3] == 1][-1]
+    assert _signed_by(frame, key) and int.from_bytes(frame[4:8], "little") < 100, "new numbers for the new key"
+    stored = json.loads(bytes(agent._vault.get(ca.VAULT_KEY)).decode())
+    assert stored["key"] == key.hex()
+
+
+def test_a_refusal_or_silence_gives_the_usual_start_over_ssh(tmp_path):
+    for n, how in enumerate(("refused", "silent")):
+        (tmp_path / how).mkdir()
+        agent, shell, sock, boot = _restarted_in_flight(tmp_path / how)
+        seq, _ = _asked(sock, boot)
+        if how == "refused":  # answered with the old key: nothing taken
+            sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0)))
+            agent._read_answers()
+        else:
+            agent._take["until"] = time.monotonic() - 0.1
+            agent._take_tick()
+        conf = shell.files[ca.CONF][0].decode()
+        assert "control=1" in conf and agent.enabled and not agent._boot_agent, how
+        assert agent._take is None and not agent._take_timer.isActive()
+
+
+def test_an_older_agent_is_never_asked(tmp_path):
+    """Uhiles 2.1.46 and older: its agent does not name its start, the station starts its own at once, as before."""
+    agent, shell, sock, _ = _restarted_in_flight(tmp_path, metrics=b"")
+    assert not [d for d, _ in sock.sent if d[3] == ca.CONTROLS_KIND]
+    assert "control=1" in shell.files[ca.CONF][0].decode() and agent.enabled
+
+
+def test_at_home_the_cameras_own_agent_takes_the_controls_only_when_nothing_has_to_be_renewed(tmp_path):
+    """On the ground the usual start also renews the camera's boot config, its key and the program: the shorter way only
+    when they are what this station would leave there now. The controls stay off until «▶»."""
+    for n, same in enumerate((True, False)):
+        (tmp_path / str(n)).mkdir()
+        agent, shell, sock, telemetry, _ = _boot_agent_at_home(tmp_path / str(n), False)
+        agent._status = {**agent._status, "take": NONCE}
+        record = agent._boot_record("cam")
+        digest = agent._boot_for("cam", agent._fc_link_now())[1]
+        agent._boot_keep("cam", {**record, "put": agent._boot_mark(digest if same else "another")})
+        agent._ensure()
+        if not same:
+            assert "control=2" in shell.files[ca.CONF][0].decode() and not agent._take
+            continue
+        assert shell.ran == [] and agent._take
+        seq, asked = _asked(sock, BOOT_KEY)
+        key = ca.take_key(BOOT_KEY, NONCE, bytes.fromhex(asked["salt"]))
+        sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+        agent._read_answers()
+        assert not agent.enabled and not agent._boot_agent and agent._status["switchable"] and shell.ran == []
+        agent._ensure()
+        assert shell.ran == [], "nothing more to do"
+        agent._devices.activeId = "cam"
+        agent._ask_status()
+        assert agent.enabled and shell.ran == [], "«▶»: the status request's bit only"
+
+
+def test_a_station_that_only_read_the_camera_leaves_the_controls_to_its_pilot(tmp_path):
+    """Two stations, the camera restarts in flight: the reader finds the boot agent (its own boot key is there), but the
+    pilot's station puts the controls back; taken by the reader, the pilot would be locked out in the air."""
+    agent, shell, sock, telemetry, _ = _boot_agent_at_home(tmp_path, None)
+    agent._status = {**agent._status, "take": NONCE}
+    agent._reader_left = ("cam", time.monotonic())
+    agent._ensure()
+    assert shell.ran == [] and not agent._take and agent._boot_agent
+
+
+def test_a_request_that_waits_ends_with_the_session(tmp_path):
+    agent, shell, sock, _ = _restarted_in_flight(tmp_path)
+    assert agent._busy and agent._take
+    agent._stop_sending()
+    assert not agent._busy and agent._take is None and not agent._take_timer.isActive()

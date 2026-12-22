@@ -143,9 +143,11 @@ INIT = "/etc/init.d/S98uhagent"  # 2.0.39–2.0.42 started the agent at boot: re
 # camera update waited for the station to log in and start the agent, the first picture 3.7–3.95 s): from BOOT_CONF, a
 # status-only config with a key of this camera's own (Credential Manager BOOT_VAULT, per camera). The image never gives
 # that agent the controls (control=0, no receiver input) and puts the flight controller's port in only when that boot
-# already holds it at that speed. The station finds it with that key at once (no SSH) and turns the controls on, as
-# ever, only by starting its own agent with a fresh key. Written only when it changes (the flash), never on an image
-# without BOOT_INIT (Uhiles 2.1.33 and older, other firmware: the station starts the agent as before).
+# already holds it at that speed. The station finds it with that key at once (no SSH). The controls: since 2.1.47 the
+# config says take=1 and that same agent takes them when the station asks, signed with that key (build_take; status only
+# until then, one try a start, nobody without the key); an older agent, a refusal or no answer: the station starts its
+# own agent with a fresh key, as before. Written only when it changes (the flash), never on an image without BOOT_INIT
+# (Uhiles 2.1.33 and older, other firmware: the station starts the agent as before).
 BOOT_CONF = "/etc/uhagent.boot"
 BOOT_INIT = "/etc/init.d/S97uhagent"
 BOOT_STARTED = (
@@ -159,6 +161,13 @@ BOOT_KEY_DAYS = 30
 BOOT_LOOK = (
     f"[ -x {BOOT_INIT} ] && {{ grep -v '^wkey=' {BOOT_CONF} 2>/dev/null | md5sum | cut -d' ' -f1; }} || echo none"
 )
+# The controls to that very agent (owner 2026-12-22: no 1–2 s without controls and telemetry after a camera restart in
+# flight; bench 2.1.46, bug 2). «take=1» in BOOT_CONF lets an agent of 2.1.47 and newer give them to the station whose
+# key it has, once a start, on one signed request (type 11: build_take) that names the number of this start (its status
+# line «uh_take»). From it on both sides use a new key (take_key). Asked a few times, then the station starts its own
+# agent over SSH as before (an older agent never says «uh_take»: at once).
+TAKE_EVERY_MS = 100
+TAKE_WAIT_S = 1.0
 BOOT_PROBE_S = 1.0  # the agent in use silent this long (the camera restarts): the boot key is tried too
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
@@ -183,7 +192,8 @@ AGENT_PIDS = (
 )
 KILL_AGENTS = f"for p in $({AGENT_PIDS}); do kill $p 2>/dev/null; done"
 AGENT_RUNS = f'[ -n "$({AGENT_PIDS})" ]'
-# An agent that may be steering the drone: never the one the image started at boot (S97uhagent: status only, always).
+# An agent that may be steering the drone: never the one the image started at boot (S97uhagent: status only;
+# once it took the controls, build_take, it names itself uhagent.conf and counts as one that may steer).
 STEERING_PIDS = (
     "for p in $(pidof uhagent); do "
     f"case \"$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null)\" in *--scan-fc*|*{BOOT_STARTED}*) ;; *) echo $p;; esac; done"
@@ -336,6 +346,7 @@ PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 # no station can grab a drone whose pilot is alive. The failsafe meanwhile is the pilot's own one, unchanged.
 KEYS_DIR = "/tmp/uhagent.keys"
 OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
+CONTROLS_KIND = 11  # the controls to the agent the image started at boot (build_take)
 SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compares 32-bit numbers)
 OFFER_S = 15.0
 OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
@@ -362,6 +373,28 @@ def build_claim(seq: int, kind: int, key: bytes) -> bytes:
     if kind not in (TAKE_KIND, ACCEPT_KIND):
         raise ValueError(kind)
     body = b"UH" + bytes([VERSION, kind]) + struct.pack("<IB", seq & 0xFFFFFFFF, 0)
+    return body + mac(key, body)
+
+
+def take_key(key: bytes, nonce: str, salt: bytes) -> bytes:
+    """The key both sides use once the camera's own agent has taken the controls (never the boot key again)."""
+    return hmac.new(key, b"uh-take" + nonce.encode() + salt, hashlib.sha256).digest()[:16]
+
+
+def take_text(nonce: str, salt: bytes, link: dict, failsafe: str, hold_ms: int, wkey: str) -> str:
+    """What the camera's own agent needs for the controls: the lines config_text gives an agent the station starts."""
+    conf = config_text(link, bytes(16), failsafe, [], switchable=True, control=False, hold_ms=hold_ms).splitlines()
+    names = ("port=", "baud=", "protocol=", "rc_", "failsafe=", "timeout_ms=", "hold_ms=")
+    lines = [f"nonce={nonce}", f"salt={salt.hex()}", *(x for x in conf if x.startswith(names)), f"wkey={wkey}"]
+    return "\n".join(lines) + "\n"
+
+
+def build_take(seq: int, text: str, key: bytes) -> bytes:
+    data = text.encode()
+    data += b"\0" * (len(data) % 2)
+    if len(data) > 510:
+        raise ValueError("take request too long")
+    body = b"UH" + bytes([VERSION, CONTROLS_KIND]) + struct.pack("<IB", seq & 0xFFFFFFFF, len(data) // 2) + data
     return body + mac(key, body)
 
 
@@ -620,6 +653,7 @@ _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
 # video for the chip's heat (level 1: bitrate −25 %, ≤30 frames; level 2: −50 %), never stops it. Old agents: none.
 _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 _PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
+_TAKE_LINE = re.compile(r"^uh_take ([0-9a-f]{32})$", re.M)
 
 
 def _pause_line(metrics: str) -> dict | None:
@@ -811,6 +845,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "boot": _boot_line(metrics),
         "heat": _heat_line(metrics),
         "videoPause": _pause_line(metrics),
+        # The camera's own agent (started at boot) can take the controls: the number of its start (build_take).
+        "take": m.group(1) if (m := _TAKE_LINE.search(metrics)) else "",
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
@@ -977,9 +1013,10 @@ def session_text(conf: str, key: bytes, secret: bytes | None, name: str) -> str:
 
 def boot_text(link, key: bytes, secret: bytes | None, station_name: str, **conf) -> str:
     """BOOT_CONF: the status-only config the image starts its agent with at boot (the flight controller's data port, never
-    the channels' own one), and the owning station's lines (as in SESSION) the agent ignores."""
+    the channels' own one), that this station may give it the controls (take=1; older agents skip the line), and the
+    owning station's lines (as in SESSION) the agent ignores."""
     text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, **conf)
-    return text + session_text("", key, secret, station_name)
+    return text + "take=1\n" + session_text("", key, secret, station_name)
 
 
 def boot_digest(text: str) -> str:

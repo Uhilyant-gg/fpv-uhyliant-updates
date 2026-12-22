@@ -191,6 +191,12 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     NAME_SEP,
     build_offer,
     build_claim,
+    CONTROLS_KIND,
+    build_take,
+    take_key,
+    take_text,
+    TAKE_EVERY_MS,
+    TAKE_WAIT_S,
     slot_label,
     parse_slots,
     join_command,
@@ -402,6 +408,11 @@ class CameraAgent(QObject):
         self._adopt_boot = None
         self._boot_probe = None
         self._boot_agent = False
+        # … and that agent asked to take the controls (_take_ask): the request that waits for its answer, the start (its
+        # number) already asked, the flight controller's port the agent before the restart had.
+        self._take = None
+        self._take_asked = ""
+        self._fc_before = None
         # Reopened in flight (owner 2026-12-11): the camera whose agent this station left steering. Its agent is taken
         # back on the home screen with the controls' bit on but NO frames sent («головне, щоб failsafe продовжився,
         # поки я не зайду в польотний екран»): the drone stays in its failsafe until that camera's flight screen is
@@ -500,6 +511,9 @@ class CameraAgent(QObject):
         self._enc_retry.setSingleShot(True)
         self._enc_retry.setInterval(ENCODER_BUSY_PAUSE_MS)
         self._enc_retry.timeout.connect(self._enc_resend)
+        self._take_timer = QTimer(self)
+        self._take_timer.setInterval(TAKE_EVERY_MS)
+        self._take_timer.timeout.connect(self._take_tick)
         self._done.connect(self._finish)
         # The control frames go from their own thread (ControlLoop), never paced by the screen's thread: a 1-s screen
         # stall held them 983 ms (bench 2026-12-10). The lock keeps the numbers, the sent frames and the judge whole.
@@ -1432,7 +1446,7 @@ class CameraAgent(QObject):
             # The agent runs with this port and control=2: switched on by the next status request, no restart.
             self._control_on(live=True)
             self._ask_status()
-        else:
+        elif not (self._boot_current(self._device, link) and self._take_ask(link, control=True)):
             self._install(link, control=True, kill=True)
 
     def _note_steering(self, on: bool):
@@ -1734,6 +1748,10 @@ class CameraAgent(QObject):
                     # unknown when this agent never had the controls (status only: it steers nothing). CI chaos
                     # 2026-12-11: «only on the known ground» was a dead end — with the camera's own scan the arm
                     # state comes only through the agent that has the port. Known armed: left as it is.
+                    if self._boot_agent and self._yield_to_pilot(device):
+                        return  # this station only read the camera: its pilot puts the controls back first (A5)
+                    if self._boot_current(device, link) and self._take_ask(link, control=False):
+                        return  # the camera's own agent takes them itself: no login, no restart
                     self._install(link, control=False, kill=True)
                 return
             if self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S + RETRY_FAILED_S:
@@ -1971,6 +1989,7 @@ class CameraAgent(QObject):
 
     def _stop_sending(self):
         """The controls stop; the session (key, socket, status) ends too: a new one is started after this."""
+        self._take_end()
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed) and self._enabled:
             feed(False)
@@ -2234,6 +2253,10 @@ class CameraAgent(QObject):
             if answer is not None:
                 self._enc_answer(answer)
                 continue
+            take = self._take
+            taken = take is not None and parse_status(data, take["key"]) is not None
+            if taken:
+                self._take_taken()
             status = parse_status(data, self._key)
             if status is None:
                 probe = self._boot_probe
@@ -2254,6 +2277,10 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            if taken and self._enabled:
+                self._ask_status()  # the controls' bit at once
+            elif take is not None and status["seq"] == take["seq"] and self._take is take:
+                self._take_failed("не взяв")
             self._note_pause(status.get("videoPause"))
             self._role_from(status)
             self._match_look()
@@ -3471,7 +3498,7 @@ class CameraAgent(QObject):
             if have != digest:
                 shell.put(BOOT_CONF, text.encode(), 0o600)
                 camera_journal.note(self._host_of(device), "агент: налаштування запуску при старті камери", "так")
-            self._boot_keep(device, record)
+            self._boot_keep(device, {**record, "put": self._boot_mark(digest)})
         except Exception:  # noqa: BLE001 - the camera starts no agent at boot then; the station does, as before
             pass
 
@@ -3487,10 +3514,12 @@ class CameraAgent(QObject):
 
     def _take_boot_agent(self, key, record, status):
         """The camera restarted and its own boot agent answered: it is the one in use now (status only), with no SSH.
-        Controls that were on go on again only through a new agent with a fresh key (this one steers nothing)."""
+        Controls that were on go on again once it takes them (_take_ask), else through a new agent with a fresh key."""
         self._boot_probe = None
         self._key = key
         self._boot_agent = True
+        if rc_of(self._fc_conf):
+            self._fc_before = (self._device, self._fc_conf)
         self._fc_conf = record.get("fc") if (status.get("fc") or {}).get("configured") else None
         self._epoch = float(record["made"])
         self._epoch_mono = self._mono() - max(0.0, self._wall() - self._epoch)
@@ -3511,9 +3540,123 @@ class CameraAgent(QObject):
             QTimer.singleShot(0, self._controls_back)
 
     def _controls_back(self):
-        """The controls were on when the camera restarted: a new agent with them (the boot agent, status only, goes)."""
+        """The controls were on when the camera restarted: its own agent takes them; an older one, or one that cannot, goes
+        and a new agent with them is started."""
         if self._enabled and self._boot_agent and not self._busy:
-            self._install(None, control=True, kill=True)
+            link = self._fc_link_now()
+            if rc_of(link) is None and self._fc_before and self._fc_before[0] == self._device:
+                link = self._fc_before[1]
+            if not self._take_ask(link, control=True):
+                self._install(None, control=True, kill=True)
+
+    def _boot_mark(self, digest) -> str:
+        """The boot config and the agent program this station leaves on a camera, in one word (kept with the boot key)."""
+        binary = hashlib.md5(self._binary.read_bytes()).hexdigest() if self._binary.is_file() else "-"
+        return f"{digest}:{binary}"
+
+    def _boot_current(self, device, link) -> bool:
+        """On the ground: the camera's own agent has all this station would give one it starts now (the boot config with
+        a key that is not old, the program). Else the station starts its own, which also renews them."""
+        record = self._boot_record(device) if self._boot_agent else None
+        boot = self._boot_for(device, link) if record else None
+        return bool(boot) and boot[2]["key"] == record["key"] and record.get("put") == self._boot_mark(boot[1])
+
+    def _take_ask(self, link, control) -> bool:
+        """Asks the camera's own agent (started at boot, status only) to take the controls: True = asked, the answer comes
+        within TAKE_WAIT_S or the station starts its own agent as before. Asked once a start of that agent. control:
+        they are switched on right after (else they stay off until «▶»)."""
+        nonce, secret, link = self._status.get("take") or "", self._resume_secret(), fc_conf(link)
+        if self._take or not self._boot_agent or self._sock is None or not secret or rc_of(link) is None:
+            return False
+        if not nonce or nonce == self._take_asked:
+            return False
+        salt = self._random(16)
+        key = take_key(self._key, nonce, salt)
+        seq = self._next_seq()
+        try:
+            text = take_text(nonce, salt, link, self._failsafe, self.hold_ms(), wrap_key(secret, key))
+            packet = build_take(seq, text, self._key)
+        except ValueError:
+            return False
+        self._take_asked = nonce
+        self._take = {
+            "packet": packet,
+            "seq": seq,
+            "key": key,
+            "link": link,
+            "failsafe": self._failsafe,
+            "control": control,
+            "until": time.monotonic() + TAKE_WAIT_S,
+        }
+        self._busy = True  # nothing else is started on the camera meanwhile
+        self._take_send()
+        self._take_timer.start()
+        self.changed.emit()
+        return True
+
+    def _take_send(self):
+        try:
+            self._sock.sendto(self._take["packet"], (self._host, UDP_PORT))
+        except (OSError, AttributeError):
+            pass  # the next one goes in TAKE_EVERY_MS
+
+    def _take_tick(self):
+        if self._take is None:
+            self._take_timer.stop()
+        elif time.monotonic() >= self._take["until"]:
+            self._take_failed("не відповів")
+        else:
+            self._take_send()
+
+    def _take_end(self):
+        """The request is over, whatever came of it."""
+        take, self._take = self._take, None
+        self._take_timer.stop()
+        if take is not None:
+            self._busy = False
+        return take
+
+    def _take_failed(self, why):
+        """The camera's own agent did not take the controls: the station's own one, by the usual rules."""
+        take = self._take_end()
+        camera_journal.note(self._host, f"агент: агент камери {why} керування, запускаю новий", "ні")
+        if self._enabled:
+            self._controls_back()
+        elif take["control"]:
+            self.setEnabled(True)  # looked at afresh: a second has passed
+        else:
+            self._ensure()
+
+    def _take_taken(self):
+        """The camera's own agent answered with the new key: it is an agent like any the station starts now, the controls
+        switched by the status request's bit."""
+        take = self._take_end()
+        with self._ctl_lock:
+            # The numbers first: the control thread reads the key, then takes a number (never an old, large one with it).
+            self._seq = 0
+            self._sent_count = 0
+            self._key = take["key"]
+        self._zone_seq = 0
+        self._counts = []
+        self._boot_agent = False
+        self._boot_probe = None
+        read, self._fc_conf = self._fc_conf, take["link"]
+        if data_part(read) != data_part(take["link"]):
+            self._fc_restart()
+        self._fc_wait_until = 0.0
+        self._fc_wait_why = ""
+        self._running_fs = take["failsafe"]
+        self._started_at = time.monotonic()
+        self._epoch = self._wall()
+        self._epoch_mono = self._mono()
+        self._store_session()
+        self._orphan = ""
+        self._foreign.pop(self._device, None)
+        camera_journal.note(self._host, "агент: агент камери взяв керування (без входу по SSH)", "так")
+        if self._enabled or take["control"]:
+            self._control_on(live=True)
+        else:
+            self._note_steering(False)
 
     def _resume_secret(self, create=True) -> bytes | None:
         """This station's own secret the session file's key is wrapped with (Credential Manager; made once)."""
