@@ -17,6 +17,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.48 (2026-12-22): a new build, fw 074af3e2: fw#82 (the camera's hang in flight: the zone window's port never without
+    # buffers while it closes) and fw#81 (camera 2: USB cameras with MJPG only, card and USB camera swapped by themselves).
+    # Only waybeam and os-release differ from v2.1.47; the same agent, md5 e7278add.
     # v2.1.47 (2026-12-22): a new build, fw 5e50e583: only the agent is new (station #880: after a camera restart in flight
     # the agent the image started takes the controls itself), md5 e7278add (fw#80). Boot scripts and kernel as in v2.1.46.
     # v2.1.46 (2026-12-22): same fw a3ead605 as v2.1.45, retagged so the camera number equals the station's; the same agent,
@@ -117,12 +120,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.47",
-        "version": "2.1.47",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.47/"
+        "build": "v2.1.48",
+        "version": "2.1.48",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.48/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "55a578d4bf8a62fa2b5643289ace57e87e188c9c3d08659a15d176e698db26ac",
-        "size": 7105063,
+        "sha256": "db1b7c81a0a0338f50c2188125b531381fca7250d5cf21f0df35cb4f8e24850f",
+        "size": 7116088,
         "agent_md5": "e7278add38da7df2f90b5fb58cb65817",
     },
 }
