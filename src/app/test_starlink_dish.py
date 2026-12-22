@@ -342,6 +342,25 @@ def test_outage_list_alone_is_gps_time():
     assert sd.outage_cause(hist, 40).startswith("перешкода в небі")
 
 
+def test_events_dated_in_the_future_have_no_time():
+    """The owner's dish, 2.1.44: seven outages of its own start, written before it knew the time, lay ahead of its «now»;
+    clamped to 0 s ago they came back as new in every flight."""
+    now = int(HISTORY_NOW * 1e9)
+
+    def event(reason, start, seconds):
+        return msg(1, vint(2, reason) + vint(3, start) + vint(4, int(seconds * 1e9)))
+
+    log = msg(1011, event(3, now + 90 * 10**9, 75.3) + event(7, now - 8 * 10**9, 0.8) + vint(3, now))
+    old, fresh = sd.history(sd.decode(vint(1, 10) + log), HISTORY_NOW)["events"]
+    assert old["seconds"] == 75.3 and old["agoS"] is None and fresh["agoS"] == 8.0
+    assert [e["seconds"] for e in sd.recent_events({"events": [old, fresh]}, 60)] == [0.8]
+    # The outage list alone goes by the PC's clock: some seconds of difference are not the future.
+    start = int((HISTORY_NOW - sd.GPS_UNIX_OFFSET_S) * 1e9)
+    for ahead, expected in ((5, 0.0), (300, None)):
+        outage = msg(1009, vint(1, 6) + vint(2, start + ahead * 10**9) + vint(3, 10**9))
+        assert sd.history(sd.decode(vint(1, 10) + outage), HISTORY_NOW)["events"][0]["agoS"] == expected
+
+
 def test_power_and_self_test_of_firmware_2026_11():
     power = sd.power(sd.history(recorded(HISTORY_2026_11, sd.DISH_GET_HISTORY), HISTORY_NOW))
     assert (power["avgW"], power["maxW"], power["minutes"]) == (39, 79, 15) and len(power["series"]) == 90

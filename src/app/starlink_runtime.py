@@ -55,6 +55,7 @@ DIAGNOSTICS_EVERY_S = 60  # the dish's self-test changes rarely
 CLIENTS_EVERY_S = 30  # the Starlink router's clients, while the Starlink window is open
 GROUND_TIMEOUT_S = 1.5  # the dish next to the PC answers in a few ms; a PC without one must not wait long
 EVENTS_SHOWN = 30  # the Starlink window's outage list
+DRONE_DISH_WAIT_S = 20  # an outage of the PC's dish waits this long for the drone's: they may be one dish
 FLIGHT_EVENT_SLACK_S = 5  # an event that began this long before «Почати політ» still belongs to the flight
 EARLY_DROP_PCT = 2.0  # the dish loses this many pings: the video's spares go up before the picture suffers (p7)
 EARLY_WINDOW_S = 5
@@ -168,6 +169,7 @@ class StarlinkRuntime(QObject):
         self._diag_busy = {"drone": False, "ground": False}
         self._recent_drop = {"drone": 0.0, "ground": 0.0}  # the most lost pings over the last seconds (history)
         self._seen_events: set = set()
+        self._drone_told = False  # the drone's dish has answered (or has said it is not there) in this flight
         self._flight_wall = None  # when the flight screen opened (this PC's clock)
         self._clients: list = []
         self._clients_at = -1e9
@@ -376,6 +378,8 @@ class StarlinkRuntime(QObject):
         """Each outage a dish reports while the flight screen is open: once, for «Підсумок польоту» (p2)."""
         if self._flight_wall is None:
             return
+        if side == "ground" and not self._drone_told and self._wall() - self._flight_wall < DRONE_DISH_WAIT_S:
+            return  # whose dish it is, is not known yet (one for the PC and the drone?): told at the next read
         for event in self._events[side]:
             mark = (event["dish"], event["key"])
             if mark in self._seen_events or event.get("ongoing"):
@@ -547,6 +551,7 @@ class StarlinkRuntime(QObject):
             self._dish_seen, self._no_dish_at = False, -1e9
             self._ground_seen, self._no_ground_at = False, -1e9
             self._flight_wall, self._seen_events = self._wall(), set()
+            self._drone_told = False
             self._timer.start()
             self.poll()
         else:
@@ -923,6 +928,7 @@ class StarlinkRuntime(QObject):
 
     def _apply(self, result):
         self._busy = False
+        self._drone_told = True
         if "error" in result:
             self._available, self._reason = False, result["error"]
             if not self._dish_seen and self._host():

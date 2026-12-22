@@ -478,6 +478,23 @@ def test_outages_during_the_flight_go_to_the_flight_summary_once():
     assert len(seen) == 1, "each outage only once"
 
 
+def test_an_outage_waits_until_it_is_known_whose_dish_it_is():
+    """The first seconds of a flight: the PC's dish answers before the drone's, and they may be one dish (2.1.44: «Starlink
+    біля ПК» in some summaries of the same place)."""
+    ground = Direct(ground_answers())
+    now = [HISTORY_NOW]
+    rt = make_two(ground, wall=lambda: now[0], drone_status=STATUS_2026_11)
+    seen = []
+    rt.outageSeen.connect(lambda data: seen.append(dict(data)))
+    rt._flight_wall = now[0] - 1
+    hist = {"events": [{"key": "e1", "kind": "outage", "text": "обрив", "agoS": 0.5, "seconds": 1.0, "ongoing": False}]}
+    rt._take_history("ground", hist)
+    assert seen == [], "not «біля ПК» while the drone's dish is not known"
+    now[0] += 30
+    rt._take_history("ground", hist)
+    assert [e["side"] for e in seen] == ["ground"], "no answer from the drone: told all the same"
+
+
 def test_an_outage_is_blamed_on_the_dish_next_to_the_pc_when_the_drones_lost_nothing():
     start_gps_ns = int((HISTORY_NOW - 3 - sd.GPS_UNIX_OFFSET_S) * 1e9)
     pc_outage = vint(1, 10) + msg(1009, vint(1, 7) + vint(2, start_gps_ns) + vint(3, 2_000_000_000))
