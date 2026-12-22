@@ -1744,6 +1744,11 @@ class ConnectionsRuntime(QObject):
         fill = getattr(self._devices, "fillIdentity", None)
         if fill is not None:
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
+        note_firmware = getattr(self._devices, "note_firmware", None)
+        if note_firmware is not None:
+            from camera_inspect import firmware_name
+
+            note_firmware(device_id, firmware_name(addresses["facts"]))
         addresses_changed = False
         camera_v6 = [a for a in result.get("ipv6") or [] if _ipv6_global(a)]
         if camera_v6 and addresses.get("starlinkSource") != "manual":

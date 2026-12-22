@@ -187,6 +187,9 @@ class Devices(QObject):
                 identity = json.loads(r[8]) if r[8] else {}
             except ValueError:
                 identity = {}
+            running = identity.pop('firmwareNow', '')  # what the camera itself said last (note_firmware)
+            if running:
+                identity['firmware'] = running
             onboarding_state = str(identity.get('onboardingState') or 'ready')
             item = {
                 'id': r[0],
@@ -337,6 +340,22 @@ class Devices(QObject):
             if 'prepared' not in identity:
                 return False
             identity.pop('prepared')
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+        return True
+
+    def note_firmware(self, did, name):
+        """The firmware the camera runs now, as the station read it on the camera itself: the record said the one of the
+        last search for months («Uhiles 2.1.28» in the reports of a 2.1.45 camera, bench 2.1.45). Kept beside the
+        search's own word, which decides whether the camera was reflashed (saveDiscoveredCamera)."""
+        name = str(name or '').strip()
+        item = next((x for x in self._items if x['id'] == did), None)
+        if not name or item is None or (item.get('openipcIdentity') or {}).get('firmware') == name:
+            return False
+        with self._connect() as d:
+            identity = self._identity(d, did)
+            identity['firmwareNow'] = name
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
         self.changed.emit()

@@ -505,10 +505,15 @@ class CameraAgent(QObject):
         self._ctl_lock = threading.Lock()
         self._armed_seen = None  # the flight controller's last «armed» the control thread could read
         self._switches_seen = None  # … and its ARM / mode switches (fc_switches)
-        self._arm_map = ("", None)  # (camera, its controller's switches as last named): kept while a poll leaves them out
+        self._arm_map = (
+            "",
+            None,
+        )  # (camera, its controller's switches as last named): kept while a poll leaves them out
         self._map_wait_s = ARM_MAP_WAIT_S
         self._ground_at = ("", 0.0)  # (camera, since when its controller says «disarmed» without naming its switches)
-        self._arm_look = 0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
+        self._arm_look = (
+            0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
+        )
         self._rudder_seen = None  # … and the stick that arms it (rudderArm; {} = rudder arming off)
         self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
@@ -1019,6 +1024,10 @@ class CameraAgent(QObject):
             real = (self._status.get("fps") or {}).get("realFps")
             if real is not None:
                 video["realFps"] = real
+        if mine and self.video_paused(self._device):
+            # At home the camera rests and sends no video: neither its setting nor a frame counted while it went to
+            # sleep is a frame rate (the ⚙ said 5, 15, 30 к/с in turn, bench 2.1.44).
+            return {"paused": True}
         return video
 
     @Slot(str, bool, "QVariantMap", result=str)
@@ -1679,9 +1688,7 @@ class CameraAgent(QObject):
                 want = data_part(link) if self._boot_agent else link
                 # That agent can never take the controls. With a radio here it is replaced on the home screen already:
                 # replaced after «▶» it cut telemetry and the controls off for 1–2 s (bench 2.1.45, bug 5).
-                before_flight = (
-                    self._boot_agent and not self._flown() and getattr(self._actions, "via", "") == "script"
-                )
+                before_flight = self._boot_agent and not self._flown() and getattr(self._actions, "via", "") == "script"
                 if (
                     link
                     and (want != self._fc_conf or before_flight)

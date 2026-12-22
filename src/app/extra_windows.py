@@ -13,6 +13,8 @@ it into any shape. The lock is kept per stream and camera, with the place and si
 from __future__ import annotations
 
 import copy
+import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -38,6 +40,8 @@ THERMAL_ID = "uh-thermal"
 MAX_PLACES = 16  # windows whose last place is kept (per camera)
 # Each window's last place, lock aside, kept per stream also while it is not open (the key is the older «closed»).
 PLACES = "closed"
+FILE_LOOK_S = 2.0  # the store's file is looked at this often for another writer (never on the GUI thread)
+NO_FILE = ()  # its mark when there is none
 # Windows never lie over each other (owner's rule, 2026-12-07: «вікна ніколи не накладаються»): window_layout.py
 # places them: a drop snaps to edges and neighbours, covered windows move aside. The «Розкладки вікон» panel and its
 # «Вільне розміщення» are gone (owner, 2026-12-09: «просто прибери вікно і все»).
@@ -153,7 +157,12 @@ class ExtraWindowsRuntime(QObject):
         self._devices = devices
         self._workspace = workspace
         self._path = Path(store_path)
-        self._kept: tuple = (None, {})  # (the file's mark, what it holds): see _load
+        self._kept: tuple = (None, {})  # (the file's mark, what it holds; None = never looked): see _load
+        self._kept_lock = threading.Lock()
+        self._saves = 0
+        self._clock = time.monotonic
+        self._looked_at = time.monotonic()
+        self._looking = False
         factory = runtime_factory or (lambda: VideoRuntime(devices))
         self._runtimes = [factory() for _ in range(MAX_WINDOWS)]
         for runtime in self._runtimes:
@@ -196,7 +205,7 @@ class ExtraWindowsRuntime(QObject):
         return self._camera_data().get("usbOff") is True
 
     def _set_usb_off(self, off: bool):
-        entry = self._camera_data()
+        entry = self._camera_data(sure=True)
         if bool(entry.get("usbOff")) != off:
             if off:
                 entry["usbOff"] = True
@@ -436,7 +445,7 @@ class ExtraWindowsRuntime(QObject):
         """Fit or fill the window, the OSD in it, «Антитуман»."""
         if (key not in DISPLAY_DEFAULT and key not in PC_PICTURE_KEYS) or not stream_id:
             return
-        entry = self._camera_data()
+        entry = self._camera_data(sure=True)
         display = entry.get("display") if isinstance(entry.get("display"), dict) else {}
         for saved in display.values():
             if isinstance(saved, dict):
@@ -473,7 +482,7 @@ class ExtraWindowsRuntime(QObject):
             value = {"f": round(f, 4), "rx": round(_clamp(rx, 0.0, 1.0), 5), "ry": round(_clamp(ry, 0.0, 1.0), 5)}
         except (TypeError, ValueError):
             return
-        entry = self._camera_data()
+        entry = self._camera_data(sure=True)
         if entry.get("mainZoom") != value:
             entry["mainZoom"] = value
             self._write_camera(entry)
@@ -568,7 +577,7 @@ class ExtraWindowsRuntime(QObject):
         """The pilot closed a window: the next start opens the others only; its place is kept for when it opens again."""
         if 0 <= index < MAX_WINDOWS and self._slots[index]["open"]:
             slot = self._slots[index]
-            entry = self._camera_data()
+            entry = self._camera_data(sure=True)
             _keep_place(entry, slot["streamId"], _geometry(slot))
             self._write_camera(entry)
             thermal = slot["streamId"] == THERMAL_ID
@@ -616,7 +625,7 @@ class ExtraWindowsRuntime(QObject):
             | ({"zoom": s["zoom"]} if s.get("zoom") else {})
             for item, s in zip(self._current(), [s for s in self._slots if s["open"]])
         ]
-        entry = self._camera_data()
+        entry = self._camera_data(sure=True)
         before = dict(entry)
         entry["session"] = session
         # Each open window's place is also kept by stream: a window that opens later than the others (camera 2) or
@@ -755,7 +764,7 @@ class ExtraWindowsRuntime(QObject):
         unlocked = [s for s in self._unlocked() if s != stream]
         if not on:
             unlocked.append(stream)
-        entry = self._camera_data()
+        entry = self._camera_data(sure=True)
         entry["unlocked"] = unlocked[-MAX_PLACES:]
         self._write_camera(entry)
         self.changed.emit()
@@ -878,39 +887,67 @@ class ExtraWindowsRuntime(QObject):
             self._runtimes[index].playbackError(message)
 
     # --- the store: per camera, the last session's windows ---------------------------
-    def _load(self) -> dict:
-        """The file's data, a copy of its own. Read again only when the file itself changed (the account's sync, a
-        restore): the windows ask for it many times a second on the GUI thread, and one slow read there stood the
-        screen for 397 ms at the flight's start (bench 2.1.44)."""
-        mark = self._file_mark()
-        if mark is None or mark != self._kept[0]:
-            self._kept = (mark, read_json_dict(self._path))
+    def _load(self, sure=False) -> dict:
+        """The file's data, a copy of its own. The windows ask for it many times a second on the GUI thread: they get what
+        is in memory. Another writer of the file (the account's sync, a restore) is looked for every FILE_LOOK_S in a
+        thread of its own: one slow look at the disk stood the screen for 397 ms at the flight's start (bench 2.1.44)
+        and 56–150 ms in flight (2.1.45). `sure`: before a write the file is looked at now, so nobody's change is lost."""
+        if sure or self._kept[0] is None:
+            self._look_at_file()
+        elif not self._looking and self._clock() - self._looked_at >= FILE_LOOK_S:
+            self._looking = True
+            self._looked_at = self._clock()
+            self._in_background(self._look_later)
         return copy.deepcopy(self._kept[1])
+
+    @staticmethod
+    def _in_background(work):
+        threading.Thread(target=work, name="windows-file", daemon=True).start()
+
+    def _look_later(self):
+        try:
+            self._look_at_file()
+        finally:
+            self._looking = False
+
+    def _look_at_file(self):
+        """The file read again when it itself changed; a save made meanwhile wins over what was read before it."""
+        saves = self._saves
+        mark = self._file_mark()
+        if mark == self._kept[0]:
+            return
+        data = read_json_dict(self._path)
+        with self._kept_lock:
+            if saves == self._saves:
+                self._kept = (mark, data)
 
     def _file_mark(self):
         try:
             stat = self._path.stat()
         except OSError:
-            return None
+            return NO_FILE
         return stat.st_mtime_ns, stat.st_size
 
     def _save(self, data: dict):
         write_json_atomic(self._path, data, ensure_ascii=False)
-        self._kept = (self._file_mark(), copy.deepcopy(data))
+        mark = self._file_mark()
+        with self._kept_lock:
+            self._saves += 1
+            self._kept = (mark, copy.deepcopy(data))
 
-    def _camera_data(self, data=None) -> dict:
-        data = self._load() if data is None else data
+    def _camera_data(self, data=None, sure=False) -> dict:
+        data = self._load(sure) if data is None else data
         entry = data.get(self._camera_key())
         return entry if isinstance(entry, dict) else {}
 
     def forget(self, device_id):
         """A camera deleted from the archive: its window arrangement goes."""
-        data = self._load()
+        data = self._load(sure=True)
         if device_id and data.pop(device_id, None) is not None:
             self._save(data)
 
     def _write_camera(self, entry: dict):
-        data = self._load()
+        data = self._load(sure=True)
         data[self._camera_key()] = entry
         self._save(data)
 

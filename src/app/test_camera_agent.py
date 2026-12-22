@@ -4338,6 +4338,21 @@ def test_a_paused_video_keeps_the_home_chips_green_only_while_the_agent_says_so(
     assert not agent.video_paused("cam"), "an agent silent for a while proves nothing"
 
 
+def test_a_resting_camera_has_no_frame_rate(tmp_path, monkeypatch):
+    """Bench 2.1.44: at home the camera sends no video, its ⚙ said 5, 15 and 30 к/с in turn."""
+    agent, *_ = make(tmp_path)
+    agent._session, agent._device = True, "cam"
+    agent._status = {"videoPause": {"asked": True, "paused": True, "count": 1}, "fps": {"realFps": 5.0}}
+    agent._status_at = time.monotonic()
+    monkeypatch.setattr(agent, "_report", lambda *a: {"tempC": 60, "cpuBusy": 12, "uptimeS": 600, "sent": {"0": 900}})
+    setting = {"fps": 30, "bitrateKbps": 4000}
+    assert agent.numbersFor("cam", setting)["fps"] == 0 and agent.numbersFor("cam", setting)["tempC"] == 60
+    line = agent.healthFor("cam", True, setting)
+    assert line.endswith("відео на паузі") and "к/с" not in line and "Мбіт/с" not in line, line
+    agent._status = {"videoPause": {"asked": False, "paused": False, "count": 1}, "fps": {"realFps": 28.0}}
+    assert agent.numbersFor("cam", setting)["fps"] == 28 and "28 к/с" in agent.healthFor("cam", True, setting)
+
+
 def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_binary):
     """Bit 2 of the pilot's status request: Waybeam's outgoing off; the bit cleared: back with a full frame at once; the
     station gone silent (dead, closed, restarted): back by itself after VP_ST_LEASE_MS (4 s)."""

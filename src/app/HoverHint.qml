@@ -8,6 +8,8 @@ Item {
  property int delay:5000
  // The tip under the item instead of above it (a heading above stays readable).
  property bool below:false
+ // A long hint wraps: in one line it was wider than half the screen (bench 2.1.45, the camera 2 tile, the capture).
+ property int widest:380
  anchors.fill:target
  z:1000
  HoverHandler{id:hover;acceptedDevices:PointerDevice.Mouse|PointerDevice.TouchPad}
@@ -18,5 +20,8 @@ Item {
  onVisibleChanged:if(!visible){showTimer.stop();tip.close()}
  Connections{target:hover;function onHoveredChanged(){if(hover.hovered&&root.visible&&root.text!==""){showTimer.restart()}else{showTimer.stop();tip.close()}}}
  // Never forever: gone after 10 s even when a «left» was missed.
- ToolTip{id:tip;text:root.text;delay:0;timeout:10000;visible:false;y:root.below?root.height+4:-implicitHeight-3}
+ ToolTip{id:tip;objectName:"hoverHintTip";text:root.text;contentWidth:Math.min(Math.ceil(measure.implicitWidth),root.widest)
+  contentItem:Text{text:tip.text;font:tip.font;color:tip.palette.toolTipText;wrapMode:Text.Wrap}
+  Text{id:measure;visible:false;text:tip.text;font:tip.font}
+  delay:0;timeout:10000;visible:false;y:root.below?root.height+4:-implicitHeight-3}
 }

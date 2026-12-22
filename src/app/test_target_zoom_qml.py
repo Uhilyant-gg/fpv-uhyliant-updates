@@ -107,9 +107,17 @@ Item {
   Rectangle { objectName: "osd-battery"; x: 0; y: 0; width: 0; height: 0; color: "transparent" }
  }
  TargetFrame { video: photo; zoom: zoom }
- TargetZoom { id: targetZoom; objectName: "targetZoom"; video: photo; area: area; osd: osd }
+ TargetZoom { id: targetZoom; objectName: "targetZoom"; video: photo; area: area; osd: osd; z: ZOOM_Z }
+ // The main video's own buttons lie over the whole video, as in the flight screen (Main.qml).
+ MainVideoTools { z: TOOLS_Z }
 }
 '''
+# The real order of the flight screen: the hover goes only to the topmost item, never to the ones under it.
+import re
+main = Path('Main.qml').read_text(encoding='utf-8')
+def layer(kind):
+    return re.search(r'\n +' + kind + r' \{.*?\n +z: ([0-9.]+)', main, re.S).group(1)
+qml = qml.replace(b'ZOOM_Z', layer('TargetZoom').encode()).replace(b'TOOLS_Z', layer('MainVideoTools').encode())
 path = Path('_target_zoom_scene.qml')
 path.write_bytes(qml)
 try:
@@ -312,6 +320,12 @@ try:
     QTest.mouseMove(view, QPoint(int(box.property('x') + bw / 2 + 3), int(box.property('y') + bh / 2 + 3)))
     settle(0.3)
     assert tools.property('visible'), 'the buttons show under the mouse'
+    lock = box.findChild(QQuickItem, 'targetZoomLock')
+    spot = lock.mapToItem(root, lock.width() / 2, lock.height() / 2)
+    QTest.mouseMove(view, QPoint(int(spot.x()) - 1, int(spot.y())))
+    QTest.mouseMove(view, QPoint(int(spot.x()), int(spot.y())))
+    settle(0.3)
+    assert lock.property('hovered'), 'the button itself is under the mouse, not the window-wide hint'
     assert box.findChild(QQuickItem, 'targetZoomLock') is not None and box.findChild(QQuickItem, 'targetZoomClose') is not None
     # drag the bottom right corner out: the shape stays
     ratio = bw / bh

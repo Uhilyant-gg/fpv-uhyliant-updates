@@ -676,6 +676,42 @@ def test_a_file_changed_by_the_accounts_sync_or_a_restore_is_read_again(tmp_path
     assert rt.mainDisplay["fill"] is True
     other = {"c1": {"display": {"main": {"fill": False, "osd": True}}}, "c9": {}}
     (tmp_path / "windows.json").write_text(json.dumps(other), encoding="utf-8")
+    rt._in_background = lambda work: work()  # the look every FILE_LOOK_S, here at once
+    rt._looked_at = -1e9
     assert rt.mainDisplay["fill"] is False
     (tmp_path / "windows.json").unlink()
+    rt._looked_at = -1e9
     assert rt.mainDisplay == rt.display("nothing"), "no file: the defaults"
+
+
+def test_the_screens_thread_never_looks_at_the_disk_for_the_window_places(tmp_path):
+    """Bench 2.1.45: a look at the file many times a second on the GUI thread stood the picture for 56–150 ms."""
+    import json
+    import threading
+
+    rt, _ = make(tmp_path)
+    rt.setMainZoom(2, 0.1, 0.1)  # the file is there
+    looks = []
+    inner = rt._file_mark
+    rt._file_mark = lambda: (looks.append(threading.current_thread() is threading.main_thread()), inner())[1]
+    now = [1000.0]
+    rt._clock, rt._looked_at = lambda: now[0], 1000.0
+    for _ in range(50):
+        rt._camera_data()
+        now[0] += 0.05
+    for thread in [t for t in threading.enumerate() if t.name == "windows-file"]:
+        thread.join(5)
+    assert looks and not any(looks), "looked at in a thread of its own, about once in two seconds"
+    assert len(looks) <= 2, looks
+
+    # The account's sync wrote the file: seen soon, and never written over by a save made before it was seen.
+    path = tmp_path / "windows.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**data, "another-camera": {"usbOff": True}}), encoding="utf-8")
+    rt.setMainZoom(3, 0.1, 0.1)
+    assert json.loads(path.read_text(encoding="utf-8"))["another-camera"] == {"usbOff": True}
+    path.write_text(json.dumps({"another-camera": {"usbOff": False}, "padding": {}}), encoding="utf-8")
+    rt._in_background = lambda work: work()
+    now[0] += 5
+    rt._load()
+    assert rt._load()["another-camera"] == {"usbOff": False}

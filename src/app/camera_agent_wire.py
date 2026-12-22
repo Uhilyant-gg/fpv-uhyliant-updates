@@ -1172,6 +1172,10 @@ def health_line(online: bool, report: dict, video: dict, reason: str = "") -> st
         "чип " + (f"{temp:.0f} °C" if temp is not None else dash),
         "процесор " + cpu,
         "працює " + (_uptime_text(uptime) if uptime else dash),
+    ]
+    if video.get("paused"):  # the camera rests at home: no bitrate, no frames
+        return " · ".join([*parts, "відео на паузі"])
+    parts += [
         (f"{kbps / 1000:.1f} Мбіт/с".replace(".", ",") if kbps else dash + " Мбіт/с"),
         (f"{fps:g} к/с" if fps else dash + " к/с"),
     ]

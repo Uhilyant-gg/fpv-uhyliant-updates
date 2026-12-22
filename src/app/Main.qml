@@ -1514,7 +1514,10 @@ ApplicationWindow {
                     osd: flightOsd
                     pictureSettings: w.bigWindow ? (w.bigWindow.win.display || null) : extraWindows.mainDisplay
                     visible: active && frame.width > 0 && !primaryDetached && !w.osdMoving
-                    z: 6
+                    // Over the main video's own buttons (mainVideoTools, z 29, as big as the whole video), under the windows
+                    // (from 29.5): Qt gives the hover only to the topmost item, so under them the zoom window never knew of
+                    // the mouse and its lock and ✕ never showed (bench 2.1.45, bug 7).
+                    z: 29.2
                     obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
                         extraRepeater.count > 0 && extraRepeater.itemAt(0) ? extraRepeater.itemAt(0).box : null,
                         extraRepeater.count > 1 && extraRepeater.itemAt(1) ? extraRepeater.itemAt(1).box : null,

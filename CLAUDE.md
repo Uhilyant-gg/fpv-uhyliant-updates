@@ -68,6 +68,7 @@
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started; Є is
   released in 2.1.45 (#856, #857), not checked on a drone.
+  Bench 2.1.45 bugs 1–10: fixed in main for 2.1.46, not released, not checked on the drone (`control-fc.md`, `osd-ui.md`).
   Bench 2.1.44 bug 5 (fps dips every 3 s) is open: read the black box event «gui-small-stalls» of the next flight.
   CI flakes and other drones in CI (no-fc, ArduPilot, old Betaflight + USB camera 2, INAV): done 2026-12-22,
   `docs/notes/testing.md` («CI SPEED AND FLAKES», «OTHER DRONES IN CI»).

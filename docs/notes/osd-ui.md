@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.45, WINDOWS (2026-12-22, for 2.1.46; NOT checked by hand): the zoom window lies over the main video's buttons
+  (z 29.2: Qt gives the hover only to the topmost item), its hint lies under its own buttons. `StillTimer.qml` instead of
+  `Timer.restart()` for «shown while the mouse moves»: restart() toggles `running`, the buttons were hidden and shown at every
+  move and lost their hover. `HoverHint` wraps at 380 px. `UnifiedChart`: «—» for «зараз» when the newest point has no value
+  and no link. The WireGuard icon: an address that did not answer is asked again in 15 s (`camera_journal.OTHER_RETRY_S`), one
+  that answered every 5 min. The radio is «не підключено» only after a 3 s first look. The record's firmware = what the
+  camera itself said last (`devices.note_firmware`). A resting camera has no к/с in ⚙. `extra_windows`: the store's file is
+  looked at every 2 s in a thread, never on the GUI thread.
 - «НАЛАШТУВАННЯ СТАНЦІЇ» (owner 2026-12-16): «Польотний екран» removed; Пульт · OSD · Відеопотоки · Запис відео ·
   Трансляція · Перенесення даних. «OSD» = OsdSettingsPanel in the hub; «Відеопотоки» = VideoPresetsPanel (inHub) with
   StreamCameras on top (Камера 1 / Камера 2 · USB; a camera not connected keeps the choice: videoPresets.chooseCamera,

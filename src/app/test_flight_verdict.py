@@ -511,7 +511,9 @@ def test_the_battery_unplugged_after_the_landing_is_told_with_its_time_and_is_no
 def test_a_camera_2_that_died_alone_or_long_before_is_still_told():
     alone = with_camera2(flight(armed=False), gone_from=334)
     verdict = fv.build(alone, [], STARTED, 480)
-    assert verdict["level"] == "warn" and "камера 2 (USB) без картинки (тривало 2 хв 26 с)" in verdict["causes"][0]["text"]
+    assert (
+        verdict["level"] == "warn" and "камера 2 (USB) без картинки (тривало 2 хв 26 с)" in verdict["causes"][0]["text"]
+    )
     before = with_camera2(lost(flight(armed=False), 334, 146), gone_from=234)
     verdict = fv.build(before, [], STARTED, 480)
     assert verdict["level"] == "warn"

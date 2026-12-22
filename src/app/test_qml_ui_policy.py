@@ -32,6 +32,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ProblemCard.qml",
                 "ReportsPanel.qml",
                 "Theme.qml",
+                "StillTimer.qml",
                 "BroadcastSettingsPanel.qml",
                 "CameraSettingsDialog.qml",
                 "CameraLinkDetails.qml",

@@ -55,7 +55,13 @@ Rectangle {
         var top = Math.max(plotMax, isNaN(threshold) ? plotMax : threshold) * 1.15
         return top > scaleLow ? top : scaleLow + 1
     }
-    readonly property string nowText: lastValue === null ? "—" : theme.winNum(lastValue, decimals)
+    // No reading and no link at the newest point: there is no value now, the last known one is an old one («Вік команд …
+    // мс зараз» kept a number while nothing was sent, bench 2.1.45).
+    function silentNow(points) {
+        return points.length > 0 && lost.length > 0 && lost[lost.length - 1] === true
+               && (points[points.length - 1] === null || points[points.length - 1] === undefined)
+    }
+    readonly property string nowText: lastValue === null || silentNow(values) ? "—" : theme.winNum(lastValue, decimals)
     Theme { id: theme }
     Layout.fillWidth: true
     implicitHeight: col.implicitHeight + 16
@@ -73,7 +79,7 @@ Rectangle {
             spacing: 6
             Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
             Text { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? chart.label1 + " " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
-            Text { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Text { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + (chart.silentNow(chart.values2) ? "—" : theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals)); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
             Text { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
         Canvas {
