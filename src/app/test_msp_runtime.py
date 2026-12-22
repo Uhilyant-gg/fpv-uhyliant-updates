@@ -160,6 +160,31 @@ class MspRuntimeTests(unittest.TestCase):
         runtime.start_polling(same_controller=False)
         self.assertFalse(runtime._own_height, 'another drone: asked anew')
 
+    def test_the_height_stays_0_on_the_ground_while_the_barometer_drifts(self):
+        """Bench 2.1.47, bug 5: 1–2 m on the table before arming; Betaflight and INAV set 0 only when the motors arm."""
+
+        def look(runtime, armed, height, sensors=0x03):
+            runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, sensors, int(armed), 0)))
+            runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', round(height * 100))))
+            return runtime.telemetry.get('altitude'), runtime.telemetry.get('relativeAltitude')
+
+        for sensors in (0x03, 0x0B):  # barometer; + GPS (a disarmed Betaflight then gives its height over the sea)
+            runtime = MspRuntime()
+            for height in (0.4, 1.3, 2.1, -1.8, 181.0 if sensors == 0x0B else 3.5):
+                self.assertEqual(look(runtime, False, height, sensors), (0, 0), (sensors, height))
+            for height in (0.0, 1.4, 30.0, -4.0):
+                self.assertEqual(look(runtime, True, height, sensors), (height, height), 'armed: always as it is')
+            self.assertEqual(look(runtime, False, 28.5, sensors), (28.5, 28.5), 'disarmed in the air, or on a roof')
+            self.assertEqual(look(runtime, False, 1.6, sensors), (0, 0), 'landed where it took off')
+            runtime.start_polling(same_controller=False)
+            self.assertEqual(look(runtime, False, 6.0, sensors), (0, 0), 'another drone: not flown yet')
+        # The arm state not known (a station opened in the air whose status is late): the height is never hidden.
+        runtime = MspRuntime()
+        look(runtime, True, 12.0)
+        runtime._values['armed'] = None
+        runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 150)))
+        self.assertEqual(runtime.telemetry.get('altitude'), 1.5)
+
     def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
         # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
         # once in 2.5 s and went unknown at 3 s after one late answer; now every other question.

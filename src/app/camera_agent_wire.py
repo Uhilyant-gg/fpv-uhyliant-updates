@@ -112,6 +112,7 @@ ENSURE_MS = 5000  # how often the station checks that the agent runs on the conn
 SILENT_S = 20.0  # no status answer this long: the station looks whether the agent still runs
 RETRY_UNREACHABLE_S = 5.0  # the camera could not be reached at all (it restarts): tried again this soon
 RETRY_FAILED_S = 60.0  # the agent could not be put on the camera: next try after this
+PORT_RETRY_S = 15.0  # in the air, an agent without the controller's port is started again no sooner than this
 RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look again after this
 # A reader whose agent fell silent (the camera restarted) leaves the camera to the pilot station this long, unless the
 # drone is known disarmed (audit 2.1.26 A5); it looks whether the pilot's agent runs again every READER_LOOK_S.
@@ -212,6 +213,9 @@ PID_FILE = "/tmp/uhagent.pid"
 # station of a group logs in as root on the camera (uh_keys): only the owning station can resume the agent (opened
 # again without the key in Credential Manager); another one reads only «керує станція X» and never stops that agent.
 SESSION = "/tmp/uhagent.session"
+# The next agent's, put there before START takes the running one's place (its kill, then this name): a link that breaks in
+# between leaves the running agent with its own file, or nobody could ever take it back.
+SESSION_NEXT = "/tmp/uhagent.session.next"
 RESUME_SECRET = "station/agent-resume-secret"
 WRAP_LABEL = b"uhagent-session"
 # The session file, only while the agent it belongs to runs (our pid file, the agent's own command line), and the
@@ -227,7 +231,7 @@ READ_SESSION = (
 # camera's clock at the start. No init script.
 def start_text(program: str = AGENT) -> str:
     return (
-        f"{KILL_AGENTS}; rm -f {INIT}; sleep 1; "
+        f"{KILL_AGENTS}; mv -f {SESSION_NEXT} {SESSION}; rm -f {INIT}; sleep 1; "
         f"start-stop-daemon -S -b -q -m -p {PID_FILE} -x {program} -- {CONF}; sleep 1; "
         f"rm -f {CONF}; echo started=$(cut -d. -f1 /proc/uptime) >> {SESSION}; {AGENT_RUNS}"
     )
@@ -238,8 +242,8 @@ ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhage
 # The flight controller's port has to wait (a young or busy camera, fc_link.speed_once): the agent starts without it
 # and without the controls; the station puts the port in once the camera has settled.
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
-NO_FC = f"{_NO_FC_SED} {SESSION} 2>/dev/null; {_NO_FC_SED} {CONF}"
-STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION}; true"
+NO_FC = f"{_NO_FC_SED} {SESSION_NEXT} 2>/dev/null; {_NO_FC_SED} {CONF}"
+STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION} {SESSION_NEXT}; true"
 # The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so any other
 # station may replace it (session_record: control 0 is never «another station flies it»).
 PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"

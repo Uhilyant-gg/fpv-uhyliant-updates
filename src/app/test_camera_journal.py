@@ -354,6 +354,86 @@ def test_the_stations_own_reboot_stays_expected_after_the_camera_answers(tmp_pat
     assert told[-1][0] == "back" and told[-1][1]["expected"] is True and told[-1][1]["reason"] == ""
 
 
+def _hang_after_an_ordered_restart(box, clock, agent):
+    """The station restarts the camera, it comes back, and 16 s later it hangs: the watchdog restarts it. agent: its
+    agent answers at this address (else only its uptime is read here: the agent answers at the other one)."""
+
+    def answers():
+        cj.heard(HOST, agent=agent, clock=clock)
+
+    box._wall = lambda: 1_000_000.0 + clock.t
+    answers()
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 10
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.note(HOST, "sync; reboot", "код 0", answered=True, clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.GONE_S + 12
+    box.tick()  # gone, the station's own restart
+    camera_pace.note_uptime(HOST, 8)
+    answers()
+    clock.t += 1
+    box.tick()  # back
+    clock.t += 16
+    answers()
+    box.tick()
+    if agent:
+        clock.t += cj.SILENT_S + 1
+        box.tick()  # silent, no knock is answered: «Камера зникла»
+        clock.t += 5
+    clock.t += 20  # the watchdog restarted it
+    camera_pace.note_uptime(HOST, 12)
+
+
+HUNG = "format=1\nreason=watchdog\ncrash=0\nram=0\nflash=1\n---\n"
+
+
+def test_a_hang_soon_after_the_stations_own_restart_is_not_expected(tmp_path, monkeypatch):
+    """Bench 2.1.47, bug 4: «Очікувано (станція перезапускала камеру) · … сторожовий таймер (камера зависла …)»."""
+    box, reports, clock = make_box(tmp_path, FakeSession(lastboot=HUNG), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told = []
+    box.cameraEvent.connect(lambda _kind, data: told.append(dict(data)))
+    _hang_after_an_ordered_restart(box, clock, agent=False)
+    box.tick()
+    written = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(reports.folder.glob("*.json"))]
+    hang = written[-1]
+    assert hang["kind"] == "camera-restart" and hang["reason"] == "watchdog"
+    assert "Очікувано" not in hang["summary"] and hang["expected"] is False and hang["problem"] is True, hang["summary"]
+    assert [d["expected"] for d in told] == [True, False], "the first boot was ordered, the second was not"
+
+
+def test_a_camera_lost_soon_after_the_stations_own_restart_is_not_expected(tmp_path, monkeypatch):
+    box, reports, clock = make_box(tmp_path, FakeSession(uptime="12.0 1.0", lastboot=HUNG), [False] * 5)
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    _hang_after_an_ordered_restart(box, clock, agent=True)
+    written = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(reports.folder.glob("*.json"))]
+    gone = [r for r in written if r["kind"] == "camera-lost"]
+    assert len(gone) == 1 and gone[0]["expected"] is False and gone[0]["problem"] is True, gone
+    assert "Очікувано" not in gone[0]["summary"]
+
+
+def test_an_ordered_restart_read_minutes_later_is_still_expected(tmp_path, monkeypatch):
+    box, reports, clock = make_box(tmp_path, FakeSession(), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    cj.heard(HOST, clock=clock)
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.note(HOST, "sync; reboot", "код 0", answered=True, clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.GONE_S + 12
+    box.tick()
+    cj.heard(HOST, clock=clock)
+    clock.t += 1
+    box.tick()  # back
+    clock.t += cj.BACK_KEPT_S + 20
+    camera_pace.note_uptime(HOST, cj.BACK_KEPT_S + 28)  # its uptime is read only now
+    box.tick()
+    assert read_report(reports)["expected"] is True
+
+
 def test_station_restart_is_said_while_the_camera_boots_and_a_moment_after():
     clock = Clock()
     assert cj.station_restart(clock=clock) is None

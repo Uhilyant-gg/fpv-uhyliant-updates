@@ -3269,7 +3269,8 @@ def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_
     shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.STEERING_PIDS else (0, ""))[1]
     files = dict(shell.files)
     agent._ensure()
-    assert shell.ran == [ca.STEERING_PIDS] and shell.files == files, "an agent still running there is left alone"
+    assert shell.ran == [ca.STEERING_PIDS, ca.READ_SESSION], "only looked at: whose agent it is"
+    assert shell.files == files, "an agent still running there is left alone"
     assert agent.enabled
     agent._next_try = 0.0
     agent._status_at = agent._started_at = long_ago
@@ -3987,7 +3988,7 @@ def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_p
     agent._next_try = 0.0
     agent._ensure()
     assert agent._session and agent.foreign_for("cam") == "" and agent.stuckText == ""
-    assert "owner_name=" in shell.files[ca.SESSION][0].decode() and shell.files[ca.SESSION][1] == 0o600
+    assert "owner_name=" in shell.files[ca.SESSION_NEXT][0].decode() and shell.files[ca.SESSION_NEXT][1] == 0o600
 
 
 def test_a_status_only_agent_of_another_station_may_be_replaced(tmp_path):

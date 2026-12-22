@@ -341,3 +341,114 @@ def test_arm_raised_while_the_camera_restarts_never_reaches_the_flight_controlle
     assert until(lambda: rc_frames(cam.heard(0.02)) > 0, 1), "lowered: the sticks at once"
     assert agent.controlOff == {}
     agent._stop_sending()
+
+
+def test_the_answers_of_the_take_over_are_lost_and_the_controls_still_come_back(tmp_path, camera, monkeypatch):
+    """The camera's agent took the controls, but the link swallowed its answers and the login after them: the station
+    finds its own agent running, reads the key it has now from the camera and flies on; the agent is not restarted."""
+    cam = camera()
+    agent, shell, telemetry, _, until = _station(tmp_path, cam, monkeypatch)
+    telemetry.telemetry = {"armed": True, "rcChannels": STICKS[:4]}
+    cam.off()
+    until(lambda: False, 1.5)
+    cam.heard(0.05)
+    cam.boot()
+    booted = time.monotonic()
+
+    class Deaf:
+        """The socket, with everything that comes after the take-over request lost."""
+
+        def __init__(self, sock):
+            self._sock, self.lost = sock, 0
+
+        def recvfrom(self, size):
+            data = self._sock.recvfrom(size)
+            if agent._take is None and not self.lost:
+                return data
+            self.lost += 1
+            raise BlockingIOError
+
+        def __getattr__(self, name):
+            return getattr(self._sock, name)
+
+    shell_for, logins = agent._shell_for, []
+
+    def login(host):
+        logins.append(host)
+        if len(logins) == 1:
+            raise OSError("link down")
+        return shell_for(host)
+
+    def run(command):
+        shell.ran.append(command)
+        if command == ca.STEERING_PIDS:
+            return 0, f"{cam.proc.pid}\n"
+        if command == ca.READ_SESSION:
+            return 0, cam.session.read_text() + f"now={1 + int(time.monotonic() - booted)}\n"
+        return 0, ""
+
+    agent._shell_for, shell.run = login, run
+    agent._sock = Deaf(agent._sock)
+    pid = cam.proc.pid
+
+    def back():
+        agent._ensure()
+        return rc_frames(cam.heard(0.01)) > 0
+
+    assert until(back, 15), (agent._status, shell.ran, logins)
+    assert shell.ran == [ca.STEERING_PIDS, ca.READ_SESSION] and shell.files == {}, "only looked at"
+    assert cam.proc.pid == pid and cam.proc.poll() is None and agent.enabled and not agent._boot_agent
+    assert until(lambda: agent._status.get("control") and time.monotonic() - agent._status_at < 0.5, 3)
+    print(f"the sticks were back {time.monotonic() - booted:.1f} s after the agent started")
+    agent._stop_sending()
+
+
+@pytest.mark.parametrize("armed", [True, False])
+@pytest.mark.parametrize("point", ["asked", "taken", "steering"])
+def test_the_camera_goes_away_again_right_after_it_came_back(tmp_path, camera, monkeypatch, point, armed):
+    """2.1.47: the camera hung a few seconds after its video came back. The controls come back from the second restart too;
+    the ARM switch raised meanwhile reaches the flight controller only when the drone may be flying."""
+    cam = camera()
+    agent, shell, telemetry, actions, until = _station(tmp_path, cam, monkeypatch)
+    switches = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1700, 2100)]}]
+    telemetry.telemetry = {"armed": armed, "rcChannels": STICKS[:4], "fcSwitches": switches}
+    actions.channels[4] = 1900 if armed else 1000
+    until(lambda: False, 0.6)
+    telemetry.telemetry = {"armed": None}
+    shell_for = agent._shell_for
+
+    def login(host):
+        if cam.proc.poll() is not None:
+            raise OSError("no route")  # nobody logs in to a camera that is off
+        return shell_for(host)
+
+    agent._shell_for = login
+    # Every MSP_SET_RAW_RC counts here, whatever is in it: with the ARM switch up too.
+    cam_frames = lambda wait: cam.heard(wait).count(b"$M<\n\xc8")  # noqa: E731
+    cam.off()
+    until(lambda: False, 1.3)
+    cam.boot()
+    there = {
+        "asked": lambda: agent._take is not None,
+        "taken": lambda: not agent._boot_agent and agent._key != BOOT_KEY and agent._take_asked != "",
+        "steering": lambda: cam_frames(0.01) > 0,
+    }[point]
+    first = agent._take_asked
+    assert until(lambda: agent._take_asked != first and there(), 3), agent._status
+    cam.off()
+    until(lambda: False, 1.3)
+    actions.channels[4] = 1900
+    cam.heard(0.05)
+    cam.boot()
+    if armed:
+        started = time.monotonic()
+        assert until(lambda: cam_frames(0.01) > 0, 5), agent._status
+        assert time.monotonic() - started < 3 and agent.controlOff == {}
+    else:
+        assert until(lambda: not agent._boot_agent and agent._status.get("control"), 5), agent._status
+        until(lambda: False, 0.5)
+        assert cam_frames(0.05) == 0 and agent.controlOff.get("key") == "arm"
+        actions.channels[4] = 1000
+        assert until(lambda: cam_frames(0.02) > 0, 1), "lowered: the sticks at once"
+    assert agent.enabled and not agent._busy
+    agent._stop_sending()

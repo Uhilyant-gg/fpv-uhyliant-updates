@@ -100,7 +100,7 @@ def test_packet_loss_is_a_cause_only_when_the_picture_really_stopped():
 
 
 def test_a_pause_with_no_packet_lost_is_not_blamed_on_the_link():
-    paused = flight(**{"47": {"lossPct": 0.0, "frozenMs": 78, "hiddenFrames": 6}})
+    paused = flight(**{"47": {"lossPct": 0.0, "frozenMs": 250, "hiddenFrames": 6}})
     verdict = fv.build(paused, [], STARTED, 480)
     assert verdict["level"] == "warn"
     assert "канал не встигав" not in verdict["causes"][0]["text"]
@@ -646,8 +646,15 @@ def test_a_pause_nobody_can_see_does_not_make_a_clean_flight_yellow():
         **{"47": {"lossPct": 0.0, "frozenMs": 7, "hiddenFrames": 2}, "50": {"frozenMs": 18, "hiddenFrames": 2}}
     )
     assert fv.build(two, [], STARTED, 480)["level"] == "ok"
-    seen = flight(**{"47": {"lossPct": 2.0, "frozenMs": 115, "hiddenFrames": 4}})
+    # Bench 2.1.47, bug 7: one pause of 55 ms at 25 fps («пауз 0,1 с») in a minute of clean video, yellow again.
+    for hidden, frozen, loss in ((4, 55, 0.0), (4, 115, 2.0), (6, 149, 0.0)):
+        blink = flight(**{"35": {"lossPct": loss, "frozenMs": frozen, "hiddenFrames": hidden}})
+        assert fv.build(blink, [], STARTED, 480)["level"] == "ok", (hidden, frozen)
+    seen = flight(**{"47": {"lossPct": 2.0, "frozenMs": 220, "hiddenFrames": 4}})
     assert fv.build(seen, [], STARTED, 480)["level"] == "warn"
+    # Many short ones in a row do disturb: half a second in all.
+    row = flight(**{str(t): {"lossPct": 2.0, "frozenMs": 110, "hiddenFrames": 4} for t in range(47, 52)})
+    assert fv.build(row, [], STARTED, 480)["level"] == "warn"
 
 
 def test_the_picture_settling_after_the_stations_own_restart_is_part_of_it():

@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
+
 import camera_agent as ca
 from test_camera_agent import Fc, Vault, make, status_bytes
 
@@ -586,7 +588,7 @@ def test_other_work_on_the_camera_ends_and_the_controls_come_back(tmp_path):
     agent._busy = True  # its own short work over SSH
     _boot_agent_answers(agent, sock, boot)
     assert not agent._take
-    agent._finish("owner", None)
+    agent._finish("drop", None)
     agent._ensure()
     assert agent._take, "asked"
     _it_takes_them(agent, sock, boot)
@@ -604,3 +606,332 @@ def test_the_cameras_status_agent_is_no_flight_controller_that_ignores_the_chann
         agent._judge_read()
         agent._judge._miss_since = time.monotonic() - 60
     assert agent.takes is None and agent.controlOff == {}
+
+
+# --- the controls always come back (found by the review of #885) ----------------------------------------------------
+
+
+def _camera_with_an_agent(shell, session, pids="812\n"):
+    """An agent that may steer runs on the camera; its session file says ``session()``."""
+    run = shell.run
+
+    def answer(command):
+        if command == ca.STEERING_PIDS:
+            shell.ran.append(command)
+            return 0, pids
+        if command == ca.READ_SESSION:
+            shell.ran.append(command)
+            return 0, session() + "\nstarted=40\nnow=52\n"
+        return run(command)
+
+    shell.run = answer
+    return run
+
+
+def _looks(agent, later, quiet):
+    """_ensure's next look, the camera silent for ``quiet`` seconds."""
+    agent._status_at = agent._started_at = time.monotonic() - quiet
+    agent._next_try = min(agent._next_try, time.monotonic())
+    agent._ensure()
+    while later.works:
+        later.login()
+
+
+def test_the_controls_come_back_when_the_answers_of_the_take_over_were_lost(tmp_path):
+    """The camera's agent took the controls, but every answer was lost and the login failed with it: it runs with a key
+    the station never heard to work. The next look reads the key from the camera; nothing is stopped."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    _boot_agent_answers(agent, sock, boot)
+    _, asked = _asked(sock, boot)
+    key = ca.take_key(boot, NONCE, bytes.fromhex(asked["salt"]))
+    later.works.clear()  # the dropped repair
+    agent._take["until"] = time.monotonic() - 0.1
+    agent._take_tick()
+    shell_for = agent._shell_for
+
+    def refused(_host):
+        raise OSError("link down")
+
+    agent._shell_for = refused
+    later.login()
+    assert agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S
+    agent._shell_for = shell_for  # the link is back
+    session = ca.session_text("control=2\nfailsafe=hold\n", key, agent._resume_secret(), "PC")
+    _camera_with_an_agent(shell, lambda: session)
+    shell.ran.clear()
+    shell.files.clear()
+    _looks(agent, later, quiet=6)
+    assert agent._key == key and agent.enabled and agent._live and not agent._boot_agent and not agent._busy
+    assert set(shell.ran) == {ca.STEERING_PIDS, ca.READ_SESSION} and not shell.files, "nothing stopped or written"
+    sock.sent.clear()
+    agent._send_frame()
+    frame = [d for d, _ in sock.sent if d[3] == 1][-1]
+    assert _signed_by(frame, key)
+    seq = int.from_bytes([d for d, _ in _status_requests(agent, sock)][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=key, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent.enabled and agent._key == key and time.monotonic() - agent._status_at < 1
+
+
+def _status_requests(agent, sock):
+    sock.sent.clear()
+    agent._ask_status()
+    return [x for x in sock.sent if x[0][3] == 2]
+
+
+def test_the_controls_come_back_when_ssh_broke_right_after_the_start(tmp_path):
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    run = shell.run
+
+    def breaks(command):
+        if "start-stop-daemon" in command:
+            raise OSError("connection reset")  # the agent runs, the station never hears it
+        return run(command)
+
+    shell.run = breaks
+    later.login()
+    assert not agent._busy and agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S, "in flight: soon again"
+    session, conf = (shell.files[path][0].decode() for path in (ca.SESSION_NEXT, ca.CONF))
+    key = bytes.fromhex(next(x for x in conf.splitlines() if x.startswith("key="))[4:])
+    shell.run = run
+    _camera_with_an_agent(shell, lambda: session)
+    shell.files.clear()
+    _looks(agent, later, quiet=6)
+    assert agent._key == key != boot and agent.enabled and not shell.files
+
+
+@pytest.mark.parametrize("whose", ["another station", "the same key", "no session file"])
+def test_an_agent_that_is_not_a_lost_one_of_ours_is_left_alone(tmp_path, whose):
+    """Another station's agent may be flying the drone; with the key this station uses only the link is down."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    later.works.clear()
+    agent._busy = False
+    before = agent._key
+    secret = b"o" * 32 if whose == "another station" else agent._resume_secret()
+    key = before if whose == "the same key" else bytes(16)
+    text = "" if whose == "no session file" else ca.session_text("control=1\n", key, secret, "PC")
+    _camera_with_an_agent(shell, lambda: text)
+    shell.ran.clear()
+    shell.files.clear()
+    _looks(agent, later, quiet=ca.SILENT_S + 1)
+    assert agent._key == before and agent.enabled and not shell.files and not agent._busy
+    assert set(shell.ran) == {ca.STEERING_PIDS, ca.READ_SESSION}
+    assert ca.RETRY_UNREACHABLE_S < agent._next_try - time.monotonic() <= ca.RETRY_RUNNING_S
+
+
+@pytest.mark.parametrize("armed", [True, None, False])
+def test_the_controls_come_back_in_the_air_after_the_port_had_to_wait(tmp_path, armed):
+    """The camera is too young to touch the controller's port: the agent starts without it, so nobody steers. A drone in
+    the air got its controls back only after the landing."""
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=armed)
+    run, young = shell.run, [True]
+
+    def waits(command):
+        if "start-stop-daemon" in command and young[0]:
+            shell.ran.append(command)
+            return 0, "UHFC-WAIT young 46"
+        return run(command)
+
+    shell.run = waits
+    later.login()
+    assert agent.enabled and ca.rc_of(agent._fc_conf) is None and agent._fc_wait_why == "young"
+    said = {"cpuBusy": 5, "fc": {"configured": False}}
+    agent._status, agent._status_at = said | {"uptimeS": 50}, time.monotonic()
+    agent._ensure()
+    assert not later.works, "not before the camera has settled"
+    young[0] = False
+    agent._status, agent._status_at = said | {"uptimeS": 400}, time.monotonic()
+    agent._fc_wait_until = 0.0
+    agent._ensure()
+    if armed is not False:  # on the known ground at once, as before
+        assert not later.works, "not at every look"
+        agent._started_at -= ca.PORT_RETRY_S
+        agent._ensure()
+    assert len(later.works) == 1
+    later.login()
+    assert agent.enabled and ca.rc_of(agent._fc_conf) and agent._steering
+
+
+@pytest.mark.parametrize("status", [{}, {"fc": {"configured": True}}])
+@pytest.mark.parametrize("armed", [True, None])
+def test_an_agent_whose_port_the_station_only_does_not_know_is_never_restarted_in_the_air(tmp_path, armed, status):
+    """The station's record has no port, but the agent does not say so itself: it may be steering the drone."""
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=armed)
+    later.login()
+    agent._fc_conf = None
+    agent._status, agent._status_at = status and status | {"uptimeS": 400, "cpuBusy": 5}, time.monotonic()
+    agent._ensure()
+    assert not later.works
+
+
+def test_a_drone_left_armed_on_the_home_screen_gets_its_controls_back_too(tmp_path):
+    """«Вийти» in flight, the camera restarts, the start's answer is lost: a drone known armed is flown from the home
+    screen as well, so the agent found there must not wait for the flight screen."""
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=True)
+    later.works.clear()
+    agent._busy = False
+    agent._home, agent._devices.activeId = "cam", ""
+    key = bytes([0x5A]) * 16
+    session = ca.session_text("control=1\nfailsafe=hold\n", key, agent._resume_secret(), "PC")
+    _camera_with_an_agent(shell, lambda: session)
+    _looks(agent, later, quiet=ca.SILENT_S + 1)
+    assert agent._key == key and agent.enabled
+    sock.sent.clear()
+    agent._send_frame()
+    assert [d for d, _ in sock.sent if d[3] == 1 and _signed_by(d, key)], "the sticks go on"
+
+
+def test_an_agent_with_the_port_is_never_restarted_in_the_air(tmp_path):
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=True)
+    later.login()
+    assert ca.rc_of(agent._fc_conf)
+    agent._status, agent._status_at = {"uptimeS": 400, "cpuBusy": 5}, time.monotonic()
+    crsf = {"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"}
+    agent._fc_link.rc = crsf  # the scan names another input for the channels
+    agent._ensure()
+    assert not later.works, "it steers now: only on the known ground"
+
+
+def test_the_new_pilots_note_on_the_camera_never_ends_a_repair(tmp_path):
+    """_become_pilot's own SSH work never set _busy: its end let a second repair begin beside the first one, or the old one
+    stop the agent that had just taken the controls."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    agent._finish("owner", None)
+    assert agent._busy and agent._repair is not None
+    agent._next_try = 0.0
+    agent._ensure()
+    assert len(later.works) == 1, "one repair at a time"
+    _boot_agent_answers(agent, sock, boot)
+    key = _it_takes_them(agent, sock, boot)
+    shell.ran.clear()
+    later.login()
+    assert not any("kill" in c for c in shell.ran) and not shell.files and agent._key == key
+
+
+def test_no_frame_can_carry_an_old_number_under_a_new_key(tmp_path):
+    """The control thread takes a number and the key at any moment: a large old number under the new key would make the
+    agent refuse every later frame as an old one."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    with agent._ctl_lock:
+        agent._seq = 900_000
+    old, seen, lock = agent._key, [], agent._ctl_lock
+
+    class Watched:
+        def __enter__(self):
+            seen.append((agent._seq, agent._key))
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            seen.append((agent._seq, agent._key))
+            return lock.__exit__(*exc)
+
+    agent._ctl_lock = Watched()
+    later.login()
+    assert agent._key != old and (0, agent._key) in seen
+    assert not [x for x in seen if x[1] != old and x[0] >= 900_000], seen
+
+
+def _waits(shell, why):
+    """The camera starts every agent without the controller's port: it has to wait."""
+    run, starts = shell.run, []
+
+    def answer(command):
+        if "start-stop-daemon" in command:
+            starts.append(command)
+            return 0, f"UHFC-WAIT {why} 400"
+        return run(command)
+
+    shell.run = answer
+    return starts
+
+
+def test_a_busy_camera_is_not_loaded_with_a_start_at_every_look(tmp_path):
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=True)
+    starts = _waits(shell, "busy")
+    later.login()
+    for _ in range(5):
+        agent._status = {"uptimeS": 400, "cpuBusy": 40, "fc": {"configured": False}}
+        agent._status_at = time.monotonic()
+        agent._ensure()
+        while later.works:
+            later.login()
+    assert len(starts) == 1
+
+
+def test_an_old_word_of_no_port_stops_nothing(tmp_path):
+    """The camera is silent since: another station's agent may fly the drone there by now."""
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=None)
+    _waits(shell, "young")
+    later.login()
+    agent._status = {"uptimeS": 400, "cpuBusy": 5, "fc": {"configured": False}}
+    agent._started_at, agent._status_at = time.monotonic() - 60, time.monotonic() - 15
+    agent._fc_wait_until = 0.0
+    agent._ensure()
+    assert not later.works
+
+
+def test_a_station_opened_again_keeps_its_hold_when_it_finds_its_lost_agent(tmp_path):
+    """Owner 2026-12-11: reopened in flight, no frame goes before that camera's flight screen is shown."""
+    agent, shell, sock, boot, later = _repairing(tmp_path, armed=True)
+    later.works.clear()
+    agent._busy = False
+    agent._devices.activeId = ""
+    agent._hold_frames, agent._resume = True, "cam"
+    key = bytes([0x5A]) * 16
+    session = ca.session_text("control=1\nfailsafe=hold\n", key, agent._resume_secret(), "PC")
+    _camera_with_an_agent(shell, lambda: session)
+    _looks(agent, later, quiet=ca.SILENT_S + 1)
+    assert agent._key == key and agent._hold_frames
+    sock.sent.clear()
+    agent._send_frame()
+    assert not [d for d, _ in sock.sent if d[3] == 1]
+
+
+def test_a_link_that_breaks_before_the_start_leaves_the_lost_agent_findable(tmp_path):
+    """The take-over's answers are lost, the station's own start follows and the link breaks after its files are written,
+    before the start command: the agent that has the controls still runs, with its own session file."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    _boot_agent_answers(agent, sock, boot)
+    _, asked = _asked(sock, boot)
+    lost = ca.take_key(boot, NONCE, bytes.fromhex(asked["salt"]))
+    later.works.clear()
+    agent._take["until"] = time.monotonic() - 0.1
+    agent._take_tick()
+    run = shell.run
+
+    def breaks(command):
+        if "start-stop-daemon" in command:
+            raise OSError("link down")
+        return run(command)
+
+    shell.run = breaks
+    later.login()
+    shell.run = run
+    assert ca.SESSION not in shell.files, "the running agent's file is as it was"
+    assert (
+        ca.START.index("kill") < ca.START.index(f"mv -f {ca.SESSION_NEXT} {ca.SESSION}") < ca.START.index("start-stop")
+    )
+    session = ca.session_text("control=2\nfailsafe=hold\n", lost, agent._resume_secret(), "PC")
+    _camera_with_an_agent(shell, lambda: session)
+    _looks(agent, later, quiet=6)
+    assert agent._key == lost and agent.enabled and agent._live
+
+
+def test_a_failed_login_is_forgotten_once_the_same_agent_answers(tmp_path):
+    """Else every later gap of 3 s in the link would start a login in flight."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    shell_for = agent._shell_for
+
+    def refused(_host):
+        raise OSError("link down")
+
+    agent._shell_for = refused
+    later.login()
+    agent._shell_for = shell_for
+    seq = int.from_bytes(_status_requests(agent, sock)[-1][0][4:8], "little")
+    sock.answers.append(status_bytes(seq, key=agent._key, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    agent._next_try = 0.0
+    agent._status_at = agent._started_at = time.monotonic() - 4
+    agent._ensure()
+    assert not later.works

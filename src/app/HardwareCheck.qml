@@ -114,9 +114,9 @@ QtObject {
  readonly property var fc: {
   if (setup) return line("off")
   if (fcLive) return line("ok")
-  // Silent on purpose, back with the camera. The camera is back and the controller's data are not yet: still checking,
-  // never «усе працює» (bench 2.1.46: green for 9 s, and the data did not come at all).
-  if (rebooting) return fcSeen && camera.level === "ok" ? line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.") : line("off")
+  // Silent on purpose, back with the camera: still checking until its data come, never green (bench 2.1.46: «усе працює»
+  // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
+  if (rebooting) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
   if (stuck) return line("bad", "польотник: немає даних — " + stuck, "агент камери: перезапустіть камеру")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).

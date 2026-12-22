@@ -34,6 +34,7 @@ Rectangle {
     property string spanText: "15 хв тому"
     property string endText: "зараз"       // the right end of the time axis
     property bool showNow: true            // the value now in the title line (a past flight has none)
+    property bool live: true               // false: nothing is measured now, the last value is an old one: «—»
     property string emptyText: "ще немає даних"
     property int plotHeight: 76
     readonly property var numbers: values.filter(function(v) { return v !== null && v !== undefined && !isNaN(v) })
@@ -61,7 +62,7 @@ Rectangle {
         return points.length > 0 && lost.length > 0 && lost[lost.length - 1] === true
                && (points[points.length - 1] === null || points[points.length - 1] === undefined)
     }
-    readonly property string nowText: lastValue === null || silentNow(values) ? "—" : theme.winNum(lastValue, decimals)
+    readonly property string nowText: !live || lastValue === null || silentNow(values) ? "—" : theme.winNum(lastValue, decimals)
     Theme { id: theme }
     Layout.fillWidth: true
     implicitHeight: col.implicitHeight + 16
