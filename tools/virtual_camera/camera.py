@@ -169,11 +169,15 @@ class VirtualCamera:
 
     @usb_camera.setter
     def usb_camera(self, kind: str):
-        """Plugged in or out: the kernel lists it as the real camera's does (uh_pip and the station's login read it)."""
         self.usb_kind = kind
+        self._list_usb()
+
+    def _list_usb(self):
+        """The kernel lists what is plugged in as the real camera's does (the station's login reads it), also after a
+        flash made the camera's files anew."""
         node = rootfs.inside(self.root, "/sys/class/video4linux/video0")
         shutil.rmtree(node, ignore_errors=True)
-        if kind:
+        if self.usb_kind:
             (node / "device").mkdir(parents=True)
             (node / "name").write_text("USB Video" + chr(10), encoding="utf-8")
             (node / "idVendor").write_text("534d" + chr(10), encoding="utf-8")
@@ -459,6 +463,7 @@ class VirtualCamera:
         else:
             rootfs.install_scripts(self.root, self.mac, self.firmware)  # the «firmware» part: this tool's version
         rootfs.check_not_standalone(self.root)
+        self._list_usb()
         if self.ours:  # uhwg (our firmware's own script) and its stand-ins: the rendezvous e2e (step 10g)
             self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox")
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
