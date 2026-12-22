@@ -244,3 +244,14 @@ def test_the_weather_switches_are_remembered(tmp_path):
     rt.setWeather("wind", True)
     again = make_weather(tmp_path, lambda p: WEATHER, ini)
     assert (again.showRain, again.showCloud, again.showWind) == (True, False, True)
+
+
+def test_zoomed_in_again_the_hint_to_zoom_in_is_gone_at_once(tmp_path):
+    # Bench 2.1.44, bug 8: «Наблизьте мапу, щоб побачити перешкоди» stayed over the obstacles already drawn.
+    rt = make(tmp_path, lambda q: ANSWER)
+    rt.setShowObstacles(True)
+    rt.setView(*BOX, 14)
+    rt.setView(*BOX, 5)
+    assert "Наблизьте" in rt.obstacleText
+    rt.setView(*BOX, 14)
+    assert rt.obstacleItems and rt.obstacleText == ""

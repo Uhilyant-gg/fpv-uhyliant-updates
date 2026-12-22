@@ -647,3 +647,35 @@ def test_camera_2_keeps_its_size_after_a_station_restart_and_a_reconnect(tmp_pat
     pip2.available = True
     pip2.changed.emit()
     assert _geometry(rt2, tid) == before
+
+
+def test_showing_the_windows_does_not_read_the_disk_every_time(tmp_path, monkeypatch):
+    # Bench 2.1.44, bug 5: the screen stood 397 ms at the flight's start inside display() → the store's file.
+    import extra_windows
+
+    reads = []
+    real = extra_windows.read_json_dict
+    monkeypatch.setattr(extra_windows, "read_json_dict", lambda path: reads.append(path) or real(path))
+    rt, _ = make(tmp_path)
+    rt.setDisplay("main", "fill", True)
+    reads.clear()
+    for _ in range(50):
+        assert rt.mainDisplay["fill"] is True and rt.mainZoom["f"] == 1.0
+        assert rt.windows and rt.display("sub")["fill"] is False
+    assert reads == [], "what was just written is known"
+    rt.display("main")["fill"] = False
+    rt._camera_data()["display"]["main"]["fill"] = False
+    assert rt.mainDisplay["fill"] is True, "a caller's copy never changes what is kept"
+
+
+def test_a_file_changed_by_the_accounts_sync_or_a_restore_is_read_again(tmp_path):
+    import json
+
+    rt, _ = make(tmp_path)
+    rt.setDisplay("main", "fill", True)
+    assert rt.mainDisplay["fill"] is True
+    other = {"c1": {"display": {"main": {"fill": False, "osd": True}}}, "c9": {}}
+    (tmp_path / "windows.json").write_text(json.dumps(other), encoding="utf-8")
+    assert rt.mainDisplay["fill"] is False
+    (tmp_path / "windows.json").unlink()
+    assert rt.mainDisplay == rt.display("nothing"), "no file: the defaults"

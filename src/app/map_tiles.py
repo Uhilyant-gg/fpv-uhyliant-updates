@@ -444,6 +444,7 @@ class MapTilesRuntime(QObject):
         self._queue: list[tuple[str, int, int, int]] = []
         self._done = 0
         self._total = 0
+        self._taken = 0  # tiles the worker has taken from the queue in this run (the screen hears of them later)
         self._busy = False
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -753,8 +754,9 @@ class MapTilesRuntime(QObject):
             first = set(missing)
             self._queue = missing + [t for t in self._queue if t not in first]
             if not self._busy:
-                self._done = 0
-            self._total = self._done + len(self._queue)
+                self._done = self._taken = 0
+            # From what the worker really took, not from what the screen has heard of («3 з 2», bench 2.1.44).
+            self._total = self._taken + len(self._queue)
         if self._queue and not self._busy:
             self._busy = True
             self.changed.emit()
@@ -773,13 +775,15 @@ class MapTilesRuntime(QObject):
                 if not self._queue:
                     break
                 key, *tile = self._queue.pop(0)
-                total = self._total
+                self._taken += 1
             store = self._stores[key]
             if not store.has(*tile):
                 store.get_or_fetch(*tile, fetcher=self._fetcher)
                 if self._run_async:
                     time.sleep(PACE_S)
             done += 1
+            with self._lock:  # more may have been asked for meanwhile
+                total = self._taken + len(self._queue)
             self._progress.emit(done, total)
         self._store.prune()
         self._progress.emit(-1, 0)

@@ -550,3 +550,29 @@ def test_another_cameras_restart_never_calms_the_flown_ones_loss():
     clock.t += 10
     assert cj.station_restart(clock=clock, device="cam") is None
     assert cj.station_restart(clock=clock, device="other") == 10 and cj.station_restart(clock=clock) == 10
+
+
+def test_a_camera_switched_on_while_the_station_is_open_is_not_told_as_a_closed_station(tmp_path, monkeypatch):
+    # Bench 2.1.44, bug 8: the station was open, the camera got its power, the report said «поки станцію було закрито».
+    clock, wall = Clock(), Clock()
+    wall.t = 1_700_000_000.0
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash", wall=wall)
+    boots = tmp_path / "camera-boots.json"
+    boots.write_text(json.dumps({HOST: wall.t - 90_000}), encoding="utf-8")  # an earlier run saw an older boot
+    box = CameraBlackBox(
+        reports,
+        lambda host: FakeSession(lastboot="format=1\nreason=power-on\ncrash=0\nram=0\nflash=1\n---\n"),
+        knock=lambda h: True,
+        run_async=False,
+        clock=clock,
+        boots_file=boots,
+        wall=wall,
+    )
+    clock.t += 60
+    wall.t += 60
+    camera_pace.note_uptime(HOST, 11)
+    box.tick()
+    report = read_report(reports)
+    assert "закрито" not in report["summary"] and report["reason"] == "power-on"
+    assert report["unwatched"] is True and report["problem"] is False, "still nothing to worry about"

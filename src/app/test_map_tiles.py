@@ -312,3 +312,23 @@ def test_the_trail_switch_and_length_are_kept_and_only_known_lengths_are_taken(t
     assert (rt.showTrail, rt.trailMinutes) == (False, 0) and len(seen) == 2
     again = mt.MapTilesRuntime(tmp_path, Telemetry(), serve=False, run_async=False, look_path=ini)
     assert (again.showTrail, again.trailMinutes) == (False, 0)
+
+
+def test_the_counter_never_says_more_than_all(tmp_path):
+    # Bench 2.1.44, bug 8: «Мапа навколо дрона: 3 з 2» — tiles were asked for while others were on their way.
+    real = fake_fetch([])
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), fetcher=real, serve=False, run_async=False)
+    said, more = [], [[(mt.IMAGERY, 3, 5, 5)], [(mt.IMAGERY, 3, 6, 6), (mt.IMAGERY, 3, 6, 5)]]
+    rt._progress.disconnect(rt._apply_progress)  # the screen's thread is late: it hears of the progress afterwards
+    rt._progress.connect(lambda done, total: said.append((done, total)))
+
+    def fetch(*tile, **kw):
+        if more:
+            rt._enqueue(more.pop(0))
+        return real(*tile, **kw)
+
+    rt._fetcher = fetch
+    rt._enqueue([(mt.IMAGERY, 3, 4, 4), (mt.IMAGERY, 3, 4, 5)])
+    said = [s for s in said if s[0] >= 0]
+    assert [d for d, _t in said] == [1, 2, 3, 4, 5]
+    assert all(done <= total for done, total in said) and said[-1] == (5, 5), said
