@@ -132,7 +132,7 @@ May be split in two (2a = the first five points, 2b = the rest).
   *first* in the config, so an older firmware after a rollback still talks to the hub.
 - **`uhwg apply`:** config and whole peer list in one stdin, applied at once. The previous state is kept and comes back
   by itself if the station that wrote it has no handshake within 120 s. A converted camera can so never cut itself off.
-  Refused while armed.
+  Refused while armed. If the drone is armed inside those 120 s (over the LAN, say), the return waits for disarming.
 - **Removal removes everything of that station:** the peer, its SSH key (through `uhkeys`), its agent key.
 - **Removal without a pilot.** Allowed with a fresh `armed=0` and no fresh `armed=1`, and also when no station has been
   connected since the camera's start or for 10 min, unless the flight controller itself says «armed». Without this a
@@ -315,7 +315,7 @@ on known addresses.
 - **Worker** (`test_*_worker.mjs`, `test_cloud_groups.py`, `test_cloud_leave.py` over `serve_local.mjs`): letters only
   from `want`; a removal still there after a simulated 30 days; every way out of a group fills `removed`; the limit is
   per camera, not per address; two cameras with the same address get different ones.
-- **`uhwg`** in the firmware repo: `apply` returns by itself; removal while any fresh note says armed = refused;
+- **`uhwg`** in the firmware repo: `apply` returns by itself, and not while armed; removal while any fresh note says armed = refused;
   `u` from a second station does not hide `armed=1`; an old config is read.
 - **`virtual-camera-net`** (namespaces, real WireGuard, real `uhwg`, coturn), new scenarios with stations A and B:
   A and B connected at once; A moves, back in ≤ 10 s, B not interrupted; the camera moves, both back; A off, B not
