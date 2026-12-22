@@ -242,7 +242,7 @@ def agent_heard_all() -> dict[str, float]:
 
 AGENT_FRESH_S = 3.0  # the agent answers 2×/s: an answer this fresh means the camera is there, no knock needed
 KNOCK_KEEP_S = 30.0  # a camera that answered a knock (agent elsewhere) is knocked again only this often
-OTHER_RETRY_S = 15.0  # … one that did not answer its last knock (the tunnel comes up after the LAN): again this soon
+OTHER_RETRY_S = 15.0  # … at home, one that did not answer its last knock (the tunnel is up after the LAN): this soon
 OTHER_KNOCK_S = 300.0  # another address of a camera whose agent answers (WireGuard / IPv6 beside the LAN)
 
 
@@ -287,16 +287,16 @@ class Knocks:
         self._at: dict[str, float] = {}  # host -> when it was last knocked
         self.sent = 0  # knocks that went out (tests, measurements)
 
-    def needed(self, host: str, device_id: str = "") -> bool:
+    def needed(self, host: str, device_id: str = "", flying: bool = False) -> bool:
         if agent_alive(host):
             return False
         if agent_alive(host, within=self._keep_s):
             return True  # the agent went quiet just now: is the camera still there?
         if device_id and device_agent_alive(device_id):
-            # Only an address that answered can rest that long: after a camera restart the tunnel is up some seconds
-            # after the LAN, and one failed knock kept its icon grey for 5 minutes (bench 2.1.45, bug 9). One that did
-            # not answer leaves nothing in the camera's log.
-            wait = self._other_s if host in self._ok else min(OTHER_RETRY_S, self._other_s)
+            # At home only an address that answered rests that long: after a camera restart the tunnel is up some
+            # seconds after the LAN, and one failed knock kept its icon grey for 5 minutes (bench 2.1.45, bug 9). One
+            # that did not answer leaves nothing in the camera's log. In flight nobody is bothered: every 5 minutes.
+            wait = self._other_s if flying or host in self._ok else min(OTHER_RETRY_S, self._other_s)
             return self._clock() - self._at.get(host, -1e18) >= wait
         return self._clock() - self._ok.get(host, -1e18) >= self._keep_s
 

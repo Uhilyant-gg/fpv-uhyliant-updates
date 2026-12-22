@@ -1452,6 +1452,16 @@ def test_the_tunnel_address_that_did_not_answer_is_asked_again_soon(tmp_path):
         clock.now += 5
     assert green_at is not None and green_at <= 30, green_at
     assert len(knocks) <= 5, "answered: left alone again (OTHER_KNOCK_S)"
+    # A flight with a tunnel that is down: the camera's link is left alone (CI e2e «жодного «стуку» в порт 22»).
+    rt.pauseListening()
+    rt._knocks.done("10.47.1.0", False)
+    before = rt._knocks.sent
+    for _ in range(24):
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        rt.refresh()
+        clock.now += 5
+    assert rt._knocks.sent == before, "two minutes of flight without a knock"
+    rt.resumeListening()
     # a tunnel that never comes up is asked a few times a minute at most, not at every look
     prober.reachable.pop("10.47.1.0")
     rt._knocks._ok.clear()

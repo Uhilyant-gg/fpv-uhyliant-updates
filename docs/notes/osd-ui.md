@@ -6,7 +6,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (z 29.2: Qt gives the hover only to the topmost item), its hint lies under its own buttons. `StillTimer.qml` instead of
   `Timer.restart()` for «shown while the mouse moves»: restart() toggles `running`, the buttons were hidden and shown at every
   move and lost their hover. `HoverHint` wraps at 380 px. `UnifiedChart`: «—» for «зараз» when the newest point has no value
-  and no link. The WireGuard icon: an address that did not answer is asked again in 15 s (`camera_journal.OTHER_RETRY_S`), one
+  and no link. The WireGuard icon: at home an address that did not answer is asked again in 15 s (`camera_journal.OTHER_RETRY_S`), one
   that answered every 5 min. The radio is «не підключено» only after a 3 s first look. The record's firmware = what the
   camera itself said last (`devices.note_firmware`). A resting camera has no к/с in ⚙. `extra_windows`: the store's file is
   looked at every 2 s in a thread, never on the GUI thread.

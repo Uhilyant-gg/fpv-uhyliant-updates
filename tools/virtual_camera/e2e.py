@@ -1604,6 +1604,7 @@ def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login,
     t.check("агент відповідає від імені цієї камери", camera_journal.device_agent_alive(DEVICE_ID))
     starlink.setActive(True)  # the flight screen: the dish panel asks at once, then every 3 s
     guard.tick()  # the guard's note: its session is kept from now on
+    rt.pauseListening()  # the flight screen is open (Main.qml): only at home a dead address is asked again soon
     rt.refresh()  # the first look: the tunnel address is knocked once (then only every 5 minutes)
     knocks.clear()
     since = time.time()
