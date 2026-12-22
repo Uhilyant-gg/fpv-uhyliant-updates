@@ -2542,12 +2542,12 @@ class CameraAgent(QObject):
             return
         self._enc_flight = None
         item = flight["item"]
-        for i, newer in enumerate(self._enc_queue):
-            if newer["key"] == item["key"]:  # a newer one of the same kind came meanwhile: that one goes instead
-                newer = self._enc_queue.pop(i)
-                item = {**newer, "waits": item["waits"] + newer["waits"], "tries": item["tries"]}
+        for newer in self._enc_queue:
+            if newer["key"] == item["key"]:  # a newer one of the same kind came meanwhile: that one goes, in its turn
+                newer["waits"], newer["tries"] = item["waits"] + newer["waits"], item["tries"]
                 break
-        self._enc_transmit(item)
+        else:
+            self._enc_transmit(item)
         self._enc_next()
 
     def _enc_timeout(self):
