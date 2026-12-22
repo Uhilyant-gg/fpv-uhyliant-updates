@@ -220,7 +220,7 @@ def test_the_group_window_uses_the_cloud_when_linked(tmp_path, monkeypatch):
     runtime.newInviteCode()
     assert runtime.inviteCode == 'UH-2222-3333-4444'
     assert runtime.leaveServer()
-    assert ('delete', None) in client.calls, 'the owner deleting the server deletes the cloud group'
+    assert ('delete', {'everyone': True}) in client.calls, 'the owner deleting the server deletes the cloud group'
 
 
 def test_a_cloud_code_makes_a_member_server(tmp_path):
@@ -238,26 +238,24 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
 
     account = AccountRuntime(tmp_path / 'accounts.json')
     runtime, _ = wg_runtime(tmp_path, monkeypatch, account)
-    client = FakeClient(a_group())
+    client = FakeClient()
     runtime.cloud = cloud(tmp_path, client)
     assert account.createLocal('Сокіл', 's@x.com', '') == ''
     assert account.setPassword('', 'sokil-pass') == ''
-    for mode, extra in (('member', CODE), ('owner', 'Бета')):
+    # Whose the group is decides, not what the server is here (test_cloud_leave: over the real worker).
+    for mode, extra, role, action in (
+        ('member', CODE, 'pilot', 'leave'),
+        ('owner', 'Бета', 'owner', 'delete'),
+        ('owner', 'Гамма', 'admin', 'leave'),
+    ):
         assert account.createServer(mode, extra) == ''
-        account.update_server_for(account.lastCreatedId, cloudGroup=mode[0] * 32)
+        sid = account.lastCreatedId
+        account.update_server_for(sid, cloudGroup=mode[0] * 32)
+        client.group = dict(a_group(station(1), role=role), me='0' * 32 if role != 'owner' else 'o' * 32)
+        runtime.askLeave(sid)
         client.calls.clear()
-        refusals = ['role'] if mode == 'owner' else []  # the owner has handed the group over: he leaves it
-
-        def act(session, gid, action, body=None, refusals=refusals):
-            client.calls.append((action, gid))
-            if refusals:
-                raise cloud_api.CloudError(refusals.pop())
-            return {'version': 8}
-
-        client.act = act
-        assert runtime.removeServer(account.lastCreatedId)
-        expected = [('leave', 'm' * 32)] if mode == 'member' else [('delete', 'o' * 32), ('leave', 'o' * 32)]
-        assert client.calls == expected
+        assert runtime.removeServer(sid)
+        assert [c[0] for c in client.calls] == [action]
         assert [s['mode'] for s in account.servers] == ['local']
 
 

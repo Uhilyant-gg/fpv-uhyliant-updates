@@ -61,7 +61,8 @@
   Cloud: one account, registration by a live group code (#865), group in the cloud with roles (#851, #855); licences foundation
   OFF until Worker secret LICENCES=on (#846). The release deploys the uh-meet Worker itself (2.1.45 deployed version fc406a8d).
   In main after 2.1.45, not released: the station registers its cameras in the cloud group by itself, «Видалити акаунт
-  назавжди» (`groups-accounts.md`, «STEP 3, CAMERAS»; the release also deploys the Worker fix).
+  назавжди», «Вийти» never deletes a group for everyone (`groups-accounts.md`, «STEP 3, CAMERAS» and the entry after it;
+  the release also deploys the Worker fixes).
   Not done in the cloud: step 5 (direct tunnels: station list to the camera, `setRemoved`). Design:
   `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`. uh-meet moved to the project's
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.

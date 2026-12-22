@@ -198,10 +198,23 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   STILL MISSING UNTIL STEP 5: a member reaches the group's cameras only through the hub PC (its records, addresses,
   passwords, «Летить»); hub off = the member sees the cloud list and cannot fly over the internet. After the hub's owner
   hands the group over or deletes the account, the network does not move to another PC.
-  OPEN: a member station whose account was given the ownership and presses «Вийти з сервера» deletes the whole cloud group
-  (`_cloud_leave_job`), and the question there does not say so.
   Tests: `test_cloud_cameras.py`, `test_cloud_groups.py`, `test_cloud_runtime.py`, `test_cloud_ui_qml.py`,
   `test_camera_release.py`, `test_release_worker.mjs`.
+- «ВИЙТИ» NEVER DELETES A GROUP FOR EVERYONE (2026-12-22; built, NOT released, NOT verified on real Cloudflare or two PCs:
+  tests of two and three stations over the real Worker run locally, `test_cloud_leave.py`). Reproduced before the fix: after
+  a hand-over the new owner's «Вийти з сервера» deleted the cloud group; so did the owner's SECOND PC (it joins his own group
+  in mode `member`), with no hand-over at all. Cause: the words came from `account.mode`, the action from the cloud role.
+  Now both come from one place, `cloud_groups.leave_view` (by the cloud's record: role, `hub.account`, who else is in it):
+  owner whose account has the hub PC (also on his other PC) → «Видалити сервер групи», «зникне для всіх»; owner without
+  the hub → «Вийти з сервера», the group goes to an admin, else to its oldest member (the question names him), and apart
+  «Видалити групу для всіх…»; a former owner → «Вийти», and that the group's network on this PC stops; alone → it is gone.
+  «✕» in the list of servers asks the same (`askLeave` reads the cloud first; before, an owner there was refused silently and
+  stayed the owner of a group he could not see). The cloud first: no answer / signed out / refused → nothing changes on
+  the PC either and the window says why (`leaveError`); never in flight, also when it begins while the cloud answers.
+  Worker (no migration): `leave` by an owner hands the group over (`heir`, the same as on account deletion) or, with nobody
+  left, deletes it; `delete` needs `{everyone: true}`, else from an owner whose account has no hub it is only `leave` (so a
+  2.1.45 station does no harm after a hand-over). NOT covered for 2.1.45: the owner's second PC there still deletes (the
+  cloud cannot tell it from the server PC) → update it. A new station with the old Worker: an owner is refused, nothing changes.
 - «ПОВЕРНУТИ СТАНДАРТНУ ПРОШИВКУ» FREES THE CAMERA IN THE CLOUD (2026-12-22; CI only, NOT on a real camera/Cloudflare):
   Worker `POST /v1/group/release {cameras}` — only the camera's own account: out of its group (version+log as
   `uncamera`), its `c:`/`a:` records gone; anyone else 403 «owned»; a repeat is harmless (`test_release_worker.mjs`).

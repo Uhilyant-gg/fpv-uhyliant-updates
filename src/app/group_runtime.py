@@ -73,7 +73,8 @@ class GroupRuntime(QObject):
     _synced = Signal(object)
     _probed = Signal(object)
     _pinged = Signal(int)
-    _left = Signal(str)  # 'current' / 'all': the hub's work for leaving is done
+    # ('current' / 'all' / 'other:<server id>', why not or ''): the cloud's and the hub's work for leaving is done
+    _left = Signal(str, str)
 
     def __init__(
         self,
@@ -118,6 +119,7 @@ class GroupRuntime(QObject):
         self._probing = False
         self._probed.connect(self._on_probed)
         self._leaving = False
+        self._leave_error = ''
         self._left.connect(self._on_left)
         self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main: the group's network
         # The group in the cloud (cloud_groups.CloudGroup, set by main; plan step 3): membership, roles and the code
@@ -249,99 +251,130 @@ class GroupRuntime(QObject):
     # on the screen's thread only after it is done, so a restart never cuts the hub's change in half.
     @Property(bool, notify=changed)
     def leaving(self):
-        """Leaving a server: the hub's work is under way (the station restarts when it is done)."""
+        """Leaving a server: the cloud's and the hub's work is under way (the station restarts when it is done)."""
         return self._leaving
+
+    @Property(str, notify=changed)
+    def leaveError(self):
+        """Why the last «Вийти» / «Видалити» changed nothing; '' otherwise."""
+        return self._leave_error
 
     def _on_a_server(self):
         return any(s.get('id') == self._account.activeId for s in self._account.servers)
 
-    def _leave_in_worker(self, what, work):
-        self._leaving = True
+    def _leave_in_worker(self, what, work, cloud=lambda: ''):
+        """cloud: the cloud's part, first. Without its «done» nothing is left on this PC either: the group would lose its
+        network, or go on with an owner who does not see it (2026-12-22)."""
+        self._leaving, self._leave_error = True, ''
         self.changed.emit()
 
         def job():
+            error = cloud()
+            if not error and (self._flying or self._account.inFlight):
+                error = 'flight'  # it began meanwhile: this PC's network and list wait until the pilot asks again
             try:
-                work()
+                if not error:
+                    work()
             except Exception:  # noqa: BLE001 - the account still changes: the group is left on this PC
                 pass
             finally:
-                self._left.emit(what)
+                self._left.emit(what, error)
 
         self._work(job)
 
-    def _on_left(self, what):
+    def _on_left(self, what, error):
         self._leaving = False
-        ok = self._account.leaveCurrent() if what == 'current' else self._account.leave_all()
-        if not ok:
-            self._message = 'Не вдалося вийти з групи. Спробуйте ще раз.'
+        if error:
+            self._leave_error = cloud_groups.leave_text(error)
+            if self.cloud is not None:
+                self.cloud.refresh()  # whose the group is may be the reason
+        elif what.startswith('other:'):
+            if not self._account.remove_other(what[len('other:') :]):
+                self._leave_error = 'Не вдалося прибрати сервер. Спробуйте ще раз.'
+        elif not (self._account.leaveCurrent() if what == 'current' else self._account.leave_all()):
+            self._leave_error = 'Не вдалося вийти з групи. Спробуйте ще раз.'
         self.changed.emit()
+
+    def _saved(self, server_id):
+        """(a server of this station, its cloud group or '')."""
+        server_id = server_id or self._account.activeId
+        s = next((x for x in self._account.all_servers() if x.get('id') == server_id), {})
+        gid = str((s.get('server') or {}).get('cloudGroup') or '') if s.get('mode') in ('owner', 'member') else ''
+        return s, gid if self.cloud is not None and self.cloud.available else ''
+
+    @Slot(str, result='QVariantMap')
+    def leaveInfo(self, server_id):
+        """What leaving this server ('' = the current one) does, for the question (cloud_groups.leave_view)."""
+        s, gid = self._saved(server_id)
+        return cloud_groups.leave_view(s.get('mode', 'local'), *(self.cloud.known(gid) if gid else ()))
+
+    @Property('QVariantMap', notify=changed)
+    def leaveView(self):
+        return self.leaveInfo('')
+
+    @Slot(str)
+    def askLeave(self, server_id):
+        """The question is opened: the cloud is asked whose the group is now, and the question follows its answer."""
+        gid = self._saved(server_id)[1]
+        if self._leave_error:
+            self._leave_error = ''
+            self.changed.emit()
+        if gid:
+            self.cloud.look_at(gid)
 
     @Slot(result=bool)
     def leaveServer(self):
-        """Leave the current server (a member: this PC leaves the hub's tunnel) or delete the own group (the owner:
-        its lobby and member stations come off the hub), then restart on another account. True: started."""
-        if self._flying or self._account.inFlight or self._leaving or not self._on_a_server():
+        """The current server is left, or deleted when that is what ``leaveView`` says; then the station restarts on
+        another one. True: started (``leaving``, then ``leaveError`` when nothing changed)."""
+        return self._leave_current(self.leaveView['action'])
+
+    @Slot(result=bool)
+    def deleteGroupForAll(self):
+        """«Видалити групу для всіх»: its owner's own choice instead of leaving it."""
+        return self._leave_current('delete' if self.leaveView['everyone'] else '')
+
+    def _leave_current(self, action):
+        if self._flying or self._account.inFlight or self._leaving or not self._on_a_server() or not action:
             return False
+        gid = self._saved('')[1]
         hub = self.wireguard_hub if self._account.mode == 'member' else None
         state = self._state if self._account.mode == 'owner' else None
-        server, self._server = self._server, None
-        cloud_leave = self._cloud_leave_job()
 
         def work():
-            cloud_leave()
             if hub is not None:
                 hub.leave_group_tunnel()
+            server, self._server = self._server, None
             if server is not None:
                 server.shutdown()
             if state is not None:
                 state.delete_group()
 
-        self._leave_in_worker('current', work)
+        self._leave_in_worker('current', work, *([self.cloud.leave_job(gid, action)] if gid else []))
         return True
-
-    def _cloud_leave_job(self, gid='', own=False):
-        """For the worker: the cloud group is left (or deleted by its owner) before the station leaves it here; offline
-        it is left here anyway (the owner or an admin removes the station from the cloud later). gid, own: a group this
-        station is not on now, and whether it was made here (default: the active one)."""
-        cloud = self.cloud
-        if cloud is None or not (gid or cloud.gid) or not cloud.available:
-            return lambda: None
-        owner = own if gid else cloud.role == 'owner'
-        gid = gid or cloud.gid
-        session = cloud._session()
-
-        def job():
-            for action in ('delete', 'leave') if owner else ('leave',):
-                try:
-                    if session is not None:
-                        cloud._client.act(session, gid, action)
-                    return
-                except cloud_groups.cloud_api.CloudError as error:
-                    if error.code != 'role':  # handed over meanwhile: this account is only a member and leaves
-                        return
-
-        return job
 
     @Slot(str, result=bool)
     def removeServer(self, server_id):
-        """Delete a saved server from the list without moving to it (owner, 2026-12-06, «А»): an own group is deleted
-        (its member stations off the hub; the hub's lobby belongs to the active group and stays), another's is left."""
-        if self._flying or self._account.inFlight or not server_id or server_id == self._account.activeId:
+        """A saved server goes from the list without moving to it (owner, 2026-12-06, «А»): what ``leaveInfo`` said, in
+        the cloud first, then here (a group's server on this PC: its member stations off the hub; the hub's lobby
+        belongs to the active group and stays). True: started or done, as in ``leaveServer``."""
+        if self._flying or self._account.inFlight or self._leaving:
             return False
-        s = next((x for x in self._account.all_servers() if x.get('id') == server_id), None)
-        if s is None:
+        s, gid = self._saved(server_id)
+        if not server_id or server_id == self._account.activeId or not s:
             return False
         own, path, vault = s.get('mode') == 'owner', self._path_for(server_id), self._vault
-        # Left in the cloud too: else this account's cameras would stay «in another group» with no way to it.
-        gid = str((s.get('server') or {}).get('cloudGroup') or '')
-        cloud_leave = self._cloud_leave_job(gid, own) if gid else lambda: None
 
         def work():
-            cloud_leave()
             if own:
                 GroupServerState(path, vault=vault).delete_group(lobby=False)
 
-        if own or gid:
+        if gid:
+            action = self.leaveInfo(server_id)['action']
+            if not action:
+                return False
+            self._leave_in_worker('other:' + server_id, work, self.cloud.leave_job(gid, action))
+            return True
+        if own:
             self._work(work)
         return self._account.remove_other(server_id)
 

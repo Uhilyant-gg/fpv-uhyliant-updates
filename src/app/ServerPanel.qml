@@ -21,8 +21,10 @@ Item {
   return ok
  }
  // A group being made or joined, or a «…?» question asked: only the explicit buttons.
- readonly property bool closeBlocked: leave.asking || local.asking || invite.asking || ["creating", "joining", "moving"].indexOf(groupServer.status) >= 0
+ readonly property bool closeBlocked: leave.asking || groupServer.leaving || local.asking || invite.asking || ["creating", "joining", "moving"].indexOf(groupServer.status) >= 0
 
+ // The question at the very bottom is read whole, also in a window lower than its content.
+ function showBottom() { scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height) }
  // The title and «Закрити» stand still; only the rest scrolls under them (owner 2.1.14).
  RowLayout {
   id: header
@@ -358,7 +360,7 @@ Item {
     delegate: Text { required property var modelData; objectName: "groupCameraNote"; text: modelData; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
-  // Leaving the current server (a member), deleting the own group (the owner) or removing the local
+  // Leaving the current server, deleting the own group (its owner in the cloud) or removing the local
   // server: asked first, the station then restarts on the account's next server.
   // Set apart at the very bottom (owner, 2026-12-10): a dangerous action, always asked first.
   Rectangle { visible: account.hasServer; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 18 }
@@ -369,29 +371,44 @@ Item {
    Layout.fillWidth: true
    spacing: 8
    property bool asking: false
-   readonly property string what: account.mode === "owner" ? "Видалити сервер групи" : (account.mode === "member" ? "Вийти з сервера" : "Видалити локальний сервер")
-   readonly property string consequence: account.mode === "owner"
-     ? "Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні пристрої й пресети."
-     : (account.mode === "member"
-       ? "Станція вийде з мережі групи. Камери й налаштування лишаються на сервері групи — повернутися можна за кодом запрошення."
-       : "Камери цього сервера зникнуть зі станції (вони збережуться окремою папкою на диску). Акаунт лишається.")
+   // What leaving does comes from the station, by whose the group is in the cloud (GroupRuntime.leaveView): never from
+   // account.mode alone, a group is handed over and its owner has other PCs.
+   readonly property var info: groupServer.leaveView || ({})
+   // «Видалити групу для всіх»: the owner's own second choice, asked apart.
+   property bool forAll: false
+   readonly property string action: forAll ? (info.everyone ? "delete" : "") : (info.action || "")
+   property string askedAction: ""
+   readonly property string what: forAll ? "Видалити групу для всіх" : (info.title || "")
+   function ask(all) { root.message = ""; asking = false; forAll = all; askedAction = action; asking = true; groupServer.askLeave(""); Qt.callLater(root.showBottom) }
+   // The cloud's answer changed what the button does (the group was handed over meanwhile): asked anew.
+   onActionChanged: { if (asking && askedAction !== "" && action !== askedAction) asking = false; else askedAction = action }
    RowLayout {
-    visible: !leave.asking
+    visible: !leave.asking && !groupServer.leaving
     Layout.fillWidth: true
     spacing: 10
     Button {
      objectName: "accountLeaveStart"
-     text: leave.what + "…"
+     text: (leave.info.title || "") + "…"
      flat: true
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
-     onClicked: leave.asking = true
+     onClicked: leave.ask(false)
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
+    Button {
+     objectName: "groupDeleteStart"
+     visible: !!leave.info.everyone
+     text: "Видалити групу для всіх…"
+     flat: true
+     enabled: !account.inFlight
+     Layout.preferredHeight: theme.target
+     onClicked: leave.ask(true)
      contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
     Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
    Text { visible: leave.asking; text: leave.what + "?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
-   Text { visible: leave.asking; text: leave.consequence + " Станція перезапуститься."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text { objectName: "accountLeaveText"; visible: leave.asking; text: (leave.forAll ? leave.info.everyone : leave.info.text) + (leave.action === "" ? "" : " Станція перезапуститься."); color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     visible: leave.asking
     Layout.alignment: Qt.AlignRight
@@ -399,10 +416,17 @@ Item {
     Button {
      objectName: "accountLeaveConfirm"
      text: leave.what
-     onClicked: { leave.asking = false; root.message = groupServer.leaveServer() ? "" : "Не вдалося. Спробуйте ще раз." }
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     enabled: leave.action !== "" && !account.inFlight
+     onClicked: {
+      var started = leave.forAll ? groupServer.deleteGroupForAll() : groupServer.leaveServer()
+      leave.asking = false
+      root.message = started ? "" : "Не вдалося. Спробуйте ще раз."
+     }
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
+   Text { visible: groupServer.leaving; text: "Зачекайте: прибираю сервер…"; color: theme.textDim; font.pixelSize: 13 }
+   Text { objectName: "accountLeaveError"; visible: text !== "" && !leave.asking; text: groupServer.leaveError || ""; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    Text { visible: root.message !== ""; text: root.message; color: theme.bad; font.pixelSize: 13 }
   }
  }
