@@ -18,6 +18,7 @@ position — gps_source.quiet).
 from __future__ import annotations
 
 import math
+from collections import deque
 from typing import Any, Mapping
 import camera_temp
 
@@ -48,6 +49,7 @@ SWITCH_FOR = {
     "far-from-home": "showFarFromHome",
     "failsafe": "showFailsafe",
     "disarmed": "showDisarmed",
+    "disarmed-air": "showDisarmed",
     "camera-hot": "showCameraHot",
 }
 FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
@@ -147,7 +149,8 @@ def evaluate_alerts(
 
     session: what this flight has seen (gpsSeen: a 3D fix was there; gpsQuiet: gps_source says the GPS is no
     problem — no GPS on this drone, the pilot said so, or Starlink gives the position; disarmedRecently: the motors
-    were switched off after being armed, within the last seconds). station: cameraTempC, cameraHeatLevel (the camera's
+    were switched off after being armed, within the last seconds: "air" = in the air for sure, disarmedAtM the height;
+    True = where is not known). station: cameraTempC, cameraHeatLevel (the camera's
     agent eased the video for the heat: 1 or 2). Alerts switched off by the operator are left out.
     """
     limits = validate_thresholds(thresholds)
@@ -235,6 +238,71 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if limits["homeDistanceMax"] and distance is not None and distance > limits["homeDistanceMax"]:
         alerts.append({"code": "far-from-home", "level": "warning", "text": f"Далеко від дому: {_km(distance)}"})
 
-    if session.get("disarmedRecently"):
+    if session.get("disarmedRecently") == "air":
+        height = _number(session.get("disarmedAtM"))
+        text = "Мотори вимкнено у повітрі" + (f" · висота {height:.0f} м" if height is not None else "")
+        alerts.append({"code": "disarmed-air", "level": "warning", "text": text})
+    elif session.get("disarmedRecently"):
         alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено (disarm)"})
     return alerts
+
+
+class DisarmWatch:
+    """Where the drone was when its motors stopped: "air" / "ground" / "" (cannot tell), for any flight controller.
+
+    Bench 2.1.45, bug 3: a drone with no height (the key was there, its value None) was «у повітрі» at every disarm. In
+    the air is claimed only from the last seconds it was armed: the height over the take-off point (MAVLink, MSP with a
+    barometer or GPS; else the plain altitude against the one it was armed at), and it did not stand still there (a
+    landing on a hill or a roof). Data that stopped before the disarm prove nothing."""
+
+    GROUND_M = 2.0  # up to this: a landing
+    AIR_M = 5.0  # over this and not standing still: in the air; between them only when it moves
+    MOVES_MS = 2.0
+    RECENT_S = 3.0  # the last armed reading is at most this old at the disarm
+    REST_S = 2.0  # stood still this long: attitude within REST_DEG, height within REST_M (a hovering drone never does)
+    REST_DEG = 0.3
+    REST_M = 0.3
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._start = None  # the plain altitude at arming
+        self._alive = False  # … and a plain altitude other than 0 was seen (0 for ever = no sensor behind it)
+        self._seen: deque = deque()  # (t, height, roll, pitch, speed) while armed
+
+    def note_armed(self, t: float, telemetry: Mapping[str, Any]):
+        plain = _fresh(telemetry, "altitude")
+        if plain is not None:
+            self._alive = self._alive or plain != 0
+            if self._start is None:
+                self._start = plain
+        height = _fresh(telemetry, "relativeAltitude")
+        if height is None and "relativeAltitude" not in (telemetry.get("freshness") or {}):
+            height = plain - self._start if plain is not None and self._alive else None
+        self._seen.append((t, height, *(_fresh(telemetry, k) for k in ("roll", "pitch", "groundSpeed"))))
+        while t - self._seen[0][0] > self.REST_S + 2:
+            self._seen.popleft()
+
+    def _rests(self, now: float) -> bool:
+        last = [s for s in self._seen if now - s[0] <= self.REST_S + 1]
+        if len(last) < 3 or last[-1][0] - last[0][0] < self.REST_S / 2:
+            return False
+        for column, limit in ((1, self.REST_M), (2, self.REST_DEG), (3, self.REST_DEG)):
+            values = [s[column] for s in last if s[column] is not None]
+            if len(values) < 3 or max(values) - min(values) > limit:
+                return False
+        return True
+
+    def disarmed(self, t: float) -> tuple[str, float | None]:
+        """(where, the height over the take-off point or None)."""
+        if not self._seen or t - self._seen[-1][0] > self.RECENT_S:
+            return "", None
+        _, height, _, _, speed = self._seen[-1]
+        if height is None:
+            return "", None
+        if height <= self.GROUND_M:
+            return "ground", height
+        if height > self.AIR_M:
+            return ("" if self._rests(t) else "air"), height
+        return ("air" if speed is not None and speed >= self.MOVES_MS else ""), height

@@ -117,6 +117,14 @@ class MspRuntimeTests(unittest.TestCase):
             runtime.feed(response_v1(MSP_ATTITUDE, struct.pack('<hhh', 0, 0, 0)))
         self.assertIsNone(runtime.telemetry['armed'])
 
+    def test_the_height_over_the_take_off_point_only_with_a_sensor_behind_it(self):
+        """Bench 2.1.45, bug 3: Betaflight without a barometer or GPS answers MSP_ALTITUDE with 0: that is no height."""
+        for sensors, height in ((0x01, None), (0x03, 12.34), (0x09, 12.34)):  # ACC only; + BARO; + GPS
+            runtime = MspRuntime()
+            runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, sensors, 0x1, 0)))
+            runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 1234)))
+            self.assertEqual(runtime.telemetry.get('relativeAltitude'), height, sensors)
+
     def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
         # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
         # once in 2.5 s and went unknown at 3 s after one late answer; now every other question.
