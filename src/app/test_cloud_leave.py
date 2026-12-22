@@ -9,7 +9,7 @@ import pytest
 import test_wireguard_hub as twh
 from account import AccountRuntime
 from cloud_groups import CloudGroup, CloudJoin, GroupClient
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QTimer
 from test_cloud_api import PASSWORD, new_account
 from test_group_runtime import wg_runtime
 
@@ -59,6 +59,15 @@ class Station:
             client=GroupClient(world.url, self._transport),
         )
         self.group.start()
+        world.stations.append(self)
+
+    def switch_off(self):
+        """After the test: a station left running asked the stopped worker again from a later test's event loop, on its
+        main thread (run_async=False), 2 s each on Windows (11 stations stood test_encoder_queue still for 18 s)."""
+        self.online = False
+        for part in (self.group, self.group.cloud):
+            for timer in part.findChildren(QTimer):
+                timer.stop()
 
     def _restarted(self):
         self.restarts += 1
@@ -92,7 +101,7 @@ class Station:
 @pytest.fixture
 def world(local_cloud, tmp_path, monkeypatch):
     client = GroupClient(local_cloud.url)
-    w = SimpleNamespace(url=local_cloud.url, folder=tmp_path, monkeypatch=monkeypatch, client=client)
+    w = SimpleNamespace(url=local_cloud.url, folder=tmp_path, monkeypatch=monkeypatch, client=client, stations=[])
 
     def owner(name='a', callsign='Сокіл'):
         s = Station(w, name, new_account(client, local_cloud, name + '@example.com'))
@@ -127,7 +136,9 @@ def world(local_cloud, tmp_path, monkeypatch):
             return None
 
     w.owner, w.member, w.group_of = owner, member, group_of
-    return w
+    yield w
+    for station in w.stations:
+        station.switch_off()
 
 
 def roles(group):
