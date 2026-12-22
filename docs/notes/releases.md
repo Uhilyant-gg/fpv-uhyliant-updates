@@ -2,6 +2,27 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.45 (2026-12-22): RELEASED 2.1.45 (run 50947255549, channel test, release PR #869, station commit 5ac3b0d0; published
+  release.json = 2.1.45). Uhiles v2.1.45 = a NEW build, fw a3ead605 (firmware run 50943779234): fw#77 (`uhwg`: several
+  stations, the camera's cloud pass), fw#78 (camera 2: the black edges are cut again after «яскравість → Авто»), fw#79 (agent
+  of station ab4aa692, md5 50253184, 172080 bytes; was 74aecf4d). Cloud: cloud-token and deploy-cloud passed, uh-meet version
+  fc406a8d-4275-4dc2-8f5a-b7bbd0b92972; the only new migration is v4 (class Groups added), v1-v3 (Where, Account, Licences)
+  unchanged, nothing deleted or renamed.
+  Content: #851/#855 (group in the cloud: roles, join by the code UH-…, the PC hub follows the cloud on the ground only);
+  #865 (registration by a live invitation code, DEVELOPER_EMAILS always may, «Код групи» in the wizard); #861 (the Windows key
+  store takes «cloud/…» keys: the cloud sign-in is kept); #858 (camera's cloud pass); #864 (an outdated or unchecked camera
+  does not fly; opens after 45 s with «Прошивку не перевірено» when the check cannot finish); #856/#863 («Авто» counts each
+  second once, calm climb, waits for the first picture after a camera restart); #857 (ArduPilot: arming by stick held, parameters
+  read only); #867 (flash copy on Uhiles, old Starlink outages, calm ordered camera restart, start pause); #852 (camera known by
+  the chip serial); #850 (stock firmware from our mirror); #866 (stock restore frees the camera in the cloud).
+  CI/docs only: #853, #854, #859, #860, #862, #868 (one test line: the Windows clock step made «the next second» fail).
+  LIMITS: the station does NOT register its cameras in the cloud group yet (only the Worker route exists), so #866 has nothing
+  to free in practice and is not in «Що нового», although the ⚙ confirmation already says that the camera is freed in the
+  cloud; `setRemoved` has no caller and the station list is not sent to the camera (step 5); the fps dips every 3 s are only
+  measured («gui-small-stalls» in the black box), NOT fixed.
+  NOT verified: a real camera and the drone (first image with a new agent since 2.1.37), Windows by hand, two PCs, real Brevo
+  letters, ArduPilot hardware, `ipcinfo -i` on the real chip. The virtual-camera e2e runs the same agent source (x86) and the
+  same `uhwg` code, not the image itself: `uh_pip` has only the firmware's host tests.
 - 2.1.44 (2026-12-22): RELEASED 2.1.44 (run 50916861671, channel test, release PR #849; repository verify OK test 2.1.44).
   Uhiles v2.1.44 = fw a396864 retagged (same as v2.1.43; the C agent did not change), firmware run 50912222468, agent md5
   74aecf4d. FIRST release that deploys the cloud Worker itself: job cloud-token (CLOUDFLARE_API_TOKEN accepted) and
