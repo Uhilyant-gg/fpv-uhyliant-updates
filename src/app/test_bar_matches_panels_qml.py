@@ -111,6 +111,31 @@ assert block.property('level') == 'ready' and block.property('value') == 'усе
 # A camera stream of its own without frames still says so.
 emit('extraWindows', windows=[dict(thermal_win, fps=0)])
 assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: немає кадрів', block.property('value')
+# Camera 2 cannot send at all, or the camera paused it, and the reason is known: it is told, never «підключення…» and
+# «відновлює потік сама» (bench 2.1.47, a USB camera with MJPG only).
+def said():
+    lines = [str(r) for r in (hwcheck.property('reasons').toVariant() if hasattr(hwcheck.property('reasons'), 'toVariant') else hwcheck.property('reasons'))]
+    s = hwcheck.property('streams')
+    s = (s.toVariant() if hasattr(s, 'toVariant') else s)[0]
+    row = child(hw, 'hardwareStreamRow2').property('value')
+    hw.setProperty('expanded', True); app.processEvents()
+    return ' | '.join(lines + [s['todo'], row])
+no_way = 'не надсилає: ця USB-камера дає лише MJPG завеликого розміру'
+emit('extraWindows', windows=[dict(thermal_win, fps=0, why=no_way)])
+assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: не надсилає', block.property('value')
+assert no_way in said() and 'підключення' not in said() and 'сама' not in said(), said()
+assert child(hw, 'hardwareTopText').property('text') == 'Летіти можна · Кам 2: не надсилає'
+def todo():
+    s = hwcheck.property('streams')
+    return (s.toVariant() if hasattr(s, 'toVariant') else s)[0]['todo']
+assert todo() == 'Ця USB-камера дає лише MJPG завеликого розміру. Для польоту камера 2 не потрібна.', todo()
+pause = 'пауза — процесор камери зайнятий основним відео; повернеться саме'
+emit('extraWindows', windows=[dict(thermal_win, fps=0, why='', rest=pause)])
+assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: пауза', block.property('value')
+assert pause in said() and 'підключення' not in said() and 'перевірте' not in said(), said()
+assert todo() == 'Процесор камери зайнятий основним відео; повернеться саме.', todo()
+emit('extraWindows', windows=[dict(thermal_win, why='', rest='')])
+assert block.property('level') == 'ready' and '25 к/с' in said(), said()
 emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)])
 assert block.property('level') == 'ready'
 # The USB device's line follows camera 2's own stream (2.1.33 bench: the camera no longer sends usb.enabled, and
@@ -122,6 +147,27 @@ emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)]
 assert lvl('usb') == 'off' and block.property('level') == 'ready'
 emit('extraWindows', windows=[], sources=[])
 assert lvl('usb') == 'warn' and block.property('value') == 'камера 2: немає відео', block.property('value')
+# Camera 2 swapped in flight (owner 2026-12-22): the camera was read once, with the capture card in; the lines are about
+# the device that is there now, and while none is, nobody is sent to check a cable.
+Pip = make('Pip', {'noDevice': bool, 'available': bool, 'cameraId': str, 'deviceName': str, 'summary': str, 'lagging': bool, 'receivedKbps': int})
+props['cameraPip'] = Pip(noDevice=True, available=False, cameraId='c1', deviceName='', summary='', lagging=False, receivedKbps=0)
+ctx.setContextProperty('cameraPip', props['cameraPip'])
+emit('cameraFeatures', usbText='USB Video · режими: 720x576 25 к/с')
+app.processEvents()
+assert lvl('usb') == 'off' and block.property('level') == 'ready', (lvl('usb'), block.property('value'))
+usb_src = {'id': 'uh-thermal', 'kind': 'thermal', 'number': 2, 'slot': 0}
+usb_win = {'open': True, 'kind': 'video', 'streamId': 'uh-thermal', 'number': 2, 'fps': 25}
+def camera2():
+    hw.setProperty('expanded', True)
+    rows = hw.property('diagRows')
+    rows = rows.toVariant() if hasattr(rows, 'toVariant') else rows
+    row = [r for r in rows if r['obj'] == 'hardwareStream2'][0]
+    return child(hw, 'hardwareStreamRow2').property('name'), row['k'], row['v']
+for label, device in (('Тепловізор · USB', 'Тепловізор USB (ircam-composite)'), ('Камера 2 · USB', 'Аналогова камера (граббер)')):
+    emit('cameraPip', noDevice=False, available=True, deviceName=device)
+    emit('extraWindows', windows=[dict(usb_win, name=label)], sources=[dict(usb_src, name=label)])
+    assert camera2() == (label, label, '25 к/с · ' + device), camera2()
+ctx.setContextProperty('cameraPip', None)
 emit('cameraFeatures', features={'usb': {}, 'health': {'videoService': True, 'tempC': 61}})
 assert lvl('usb') == 'off' and block.property('level') == 'ready'
 emit('extraWindows', windows=[thermal_win], sources=[thermal_src])

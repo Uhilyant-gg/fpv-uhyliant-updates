@@ -2,6 +2,28 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA HANG (`mi_sys`): BENCH CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#82; props off, disarmed, a fan on the
+  camera). The port must close many times while the main video plays. On the camera, in a loop: `/api/v1/zone?enabled=1`, then
+  `/api/v1/zone?x=5120&y=4300`, 1 s, `/api/v1/zone?enabled=0`, 1 s (put `enabled` back as it was at the end). First 2.1.47, at
+  most 10 min: a hang shows as a restart by the watchdog and `u32OutputPortBufCntQuota` in the kernel log; count the cycles.
+  Then the new build, three times as many cycles: no restart, no such line, the zone window and «Захват цілі» work as before.
+  No hang on 2.1.47 in 10 min = the check says nothing about the fix, the proof stays the code and its test. By hand: «Захват
+  цілі» on, flight mode, restart the camera several times and wait 10 s after each return of the video.
+- CAMERA 2 SWAPPED: DRONE CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#81; no props, disarmed; the capture card
+  534d:0021 and the thermal camera 32c9:2004). Each time: the picture of the new one by itself within ~5 s, its name and kind in the
+  window, ⚙ and «Обладнання», nothing of the old one, no camera restart, the main video and the controls without a gap. (1) Flight
+  mode, camera 2 open: card → out → USB camera → out → card. (2) The same without waiting between out and in. (3) Camera 2's
+  window closed: swap, then open it. (4) Power on with the USB camera in, then with the card in. (5) The card's brightness set in ⚙:
+  after USB camera → card it is back, the USB camera has its own. (6) The card without a signal: named, not «не підтримується».
+  Watch the camera's log for `[uh_pip]` lines and «gives …»; whether the socket takes a plug under power at all is seen only here.
+- MJPG CAMERA 2: DRONE CHECK (2026-12-22, NOT done; needs the firmware of fpv-uhyliant-firmware#81 and the thermal camera
+  32c9:2004; no props). (1) `/api/v1/pip`: `offers` (all sizes and rates; a raw format among them?), `usb.supported` true, kind
+  thermal. (2) Picture right: colours, blacks and whites not cut, no shift, the window names the thermal camera. (3) `mjpg.ms` and
+  the JPEG's size against the expected 9–12 ms; `mjpg.fps`, `why`, `bad`. (4) CPU %, temperature, main video fps / bitrate / delay and the
+  controls' delay: camera 2 closed, then open for ≥ 10 min; none of the main ones may get worse. (5) Load it (zone window, target
+  lock, «Максимум»): camera 2 loses frames first, then pauses with «процесор камери…», returns by itself. (6) Pull the USB plug and
+  put it back in; restart the camera with it plugged in. (7) The YUYV capture card and, if there is one, a raw thermal core: as before
+  (fps, black bands, CPU). (8) A plain webcam with MJPG only (1280x720): half size.
 - A CRASH OF THE TEST PROCESS (2026-12-22, CI run 51129532815, linux-tests 3/3, exit code 139): seen once, right after the last
   test of `test_cloud_runtime.py`; the same commit passed the job in the PR and in the next full run, five repeats on Windows
   too. Cause NOT found: pytest keeps fd 2 in a file while a test runs, so the stack was lost with the process.

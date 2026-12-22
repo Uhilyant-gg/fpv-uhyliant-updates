@@ -195,6 +195,12 @@ class UsbPicture(QObject):
     def _camera(self) -> str:
         return str(getattr(self._pip, "cameraId", "") or "") if getattr(self._pip, "available", False) else ""
 
+    def _read(self, camera) -> dict:
+        """What was read of the device in use; {} while another one was there at the last read (swapped a moment ago)."""
+        state = self._state.get(camera) or {}
+        dev = str(getattr(self._pip, "deviceId", "") or "")
+        return state if not dev or state.get("id") == dev else {}
+
     def _choices(self, camera, dev) -> dict:
         with self._lock:
             return dict((self._saved.get(camera) or {}).get(dev) or {})
@@ -213,7 +219,7 @@ class UsbPicture(QObject):
             # firmware, the pilot is told to update it.
             out.update(known=True, old=True, message=update_text())
             return out
-        state = self._state.get(camera)
+        state = self._read(camera)
         if not state:
             return out
         controls, dev = state["c"], state["id"]
@@ -268,7 +274,7 @@ class UsbPicture(QObject):
     def set(self, key, value):
         """A row's value; for a row with an automatic switch, a value switches it off and «auto» switches it on."""
         camera = self._camera()
-        state = self._state.get(camera) or {}
+        state = self._read(camera)
         controls, dev = state.get("c") or {}, state.get("id") or ""
         if not camera or not dev or key not in controls:
             return
@@ -301,7 +307,7 @@ class UsbPicture(QObject):
     def resetAll(self):
         """Everything back to the device's own: every value «Авто», every automatic switch on its default."""
         camera = self._camera()
-        state = self._state.get(camera) or {}
+        state = self._read(camera)
         dev = state.get("id") or ""
         if not camera or not dev:
             return
@@ -337,7 +343,7 @@ class UsbPicture(QObject):
         if self._watching and self._clock() - self._watched_at >= WATCH_POLL_S:
             self._watched_at = self._clock()
             self._kick(camera)
-        elif dev and (camera, dev) not in self._synced:
+        elif dev and ((camera, dev) not in self._synced or not self._read(camera)):
             self._kick(camera)
 
     # --- inside -------------------------------------------------------------------------------
@@ -408,6 +414,9 @@ class UsbPicture(QObject):
                         if after is None and not refused:
                             break  # no answer: the rest waits for the next look
                         continue
+                    if after["id"] != state["id"]:
+                        state = after  # swapped right now: the rest was the other one's
+                        break
                     state = after
                 if message and diff:
                     state = self._ask(camera, host)[0] or state
@@ -426,6 +435,9 @@ class UsbPicture(QObject):
                 for key in state["_failed"]:
                     self._failed.setdefault(camera, {})[key] = state["_why"]
         elif state is not None:
+            if (self._state.get(camera) or state).get("id") != state.get("id"):
+                self._failed.pop(camera, None)  # another device: the old one's refusals are not its
+                self._message.pop(camera, None)
             self._state[camera] = state
             if final and camera not in self._again:
                 if not message:

@@ -150,7 +150,10 @@ class SecondPresets(QObject):
     def _source(self) -> tuple[int, int, int, bool]:
         usb = self._state().get("usb") or {}
         raw = bool(getattr(self._pip, "rawOnly", False))
-        return int(usb.get("width") or 0), int(usb.get("height") or 0), int(usb.get("fps") or 0), not raw
+        w, h = int(usb.get("width") or 0), int(usb.get("height") or 0)
+        if (self._state().get("mjpg") or {}).get("half"):  # too big an MJPG: the camera always decodes half of it
+            w, h, raw = w // 2, h // 2, True
+        return w, h, int(usb.get("fps") or 0), not raw
 
     def _steps(self) -> dict:
         """The station's steps (keys 3…0 → kbit/s), as edited in «Відеопотоки»; an empty slot keeps the default."""

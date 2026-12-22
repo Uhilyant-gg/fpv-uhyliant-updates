@@ -2,6 +2,43 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA 2 SWAPPED: CAPTURE CARD ↔ USB CAMERA (owner 2026-12-22 «камера має працювати і з uvc і з картою захоплення, оприділяти
+  автоматично»; NOT released, NOT verified on the drone; firmware fpv-uhyliant-firmware#81, station PR #884). No setting, no button.
+  Firmware: his card is 534d:0021 «USB Video»; any 534d / 345f video device is a card now (they only capture), an unknown one is
+  known by its BIGGEST raw size (720 or 704 x 576 / 480); 160x120 means a thermal core only as the biggest size.
+  `uh_usb_pick`: the pilot's choice while it is there, else the first that gives a picture; the chosen one plugged in later beside
+  another is taken by itself. Pulled out = everything known of it is forgotten (the encoder's 30-s retry, the MJPG budget, the
+  black bands) and the next look comes at once, then every 2 s; the stream asked for goes on with the next device. A device that is
+  there but still starting, or silent, is `usb-stream` and tried again (2 s; a silent one started again after 5, 10, 20, 40 s),
+  before it was «not supported» until replugged, or waited for ever; the encoder opens only once the device streams.
+  Found on the way: a card pulled out exactly while its buffers were asked for left the old addresses, unmapped a second time (in
+  the main video's process); fixed. `tests/test_uh_pip_swap.c` runs uh_pip.c itself with played V4L2 devices and clock (17 cases).
+  Station: a camera that had a USB device is asked every 3 s also without one (others 5 s, was 30); the window opens before the
+  camera is told hold (it was hold=1, hold=0 at each return). Per device, not per window: the sliders of «Картинка» are shown and
+  sent only for the device that is there, this PC's levels are kept as `uh-thermal@vvvv:pppp`; «Обладнання» names the device
+  from camera_pip, not from what was read once at the login; `second_camera` remembers the last device («тепер інший…»).
+  e2e 12+ (`usb card|mjpg`, `hold` in the virtual camera). NOT automatic: what is behind a card (a thermal or a day camera: a
+  card cannot tell, the pilot names it once); H.264-only devices; a recording running through a swap keeps its first name.
+- USB CAMERAS WITH MJPG ONLY AS CAMERA 2 (owner 2026-12-22 «Так, додай»; NOT released, NOT verified on the drone; firmware
+  Uhilyant-gg/fpv-uhyliant-firmware#81 waits for the coordinator's word, station PR of the same day). The owner's thermal camera
+  32c9:2004 «ircam-composite» (REV 0419; also RNDIS network, HID and serial, not used): MJPG 640x512 at 50 fps, read from this
+  PC's own OBS log; whether it has other sizes or a raw format is NOT known, the camera now writes it itself (`offers` in
+  /api/v1/pip, the camera's log «gives …», the flight's black box event `camera2-mjpg`).
+  Numbers (SSC30KQ = one Cortex-A7 core at 800 MHz, no JPEG decoder in hardware; the camera's own compiler, instructions counted
+  under qemu, the model checked on the target tracker's known cost: ±25 %): 640x512 4:2:0 = 6 ms at 37 KB a picture, 9 ms at
+  80 KB, 4:2:2 at 45 KB 9 ms, 1280x720 at half size 17 ms; + ~3 ms for memory and the move into the encoder. 25 fps = 23–30 % of
+  the core, free in flight 30–47 % → expected 10–25 fps. MJPG passed on as it is = 7–16 Mbit/s against ~0.4 of H.265: rejected.
+  Way: own baseline decoder `uh_mjpeg_core` (NEON) → NV12 16…235 → the same H.265 encoder (VENC ch2). Every second
+  `uh_mjpeg_gov` decides from the core's real load (≤ 85 % with camera 2), a picture's cost and the chip's heat how many pictures
+  are decoded: fewer, then a pause (< 5 fps), back by itself slowly; 86 °C → 15 fps, 92 → 8, 100 → pause. Its thread runs at
+  nice +10. Starts at 10 fps. Raw formats stay first and go the old way; MJPG over 720x576 = the smallest such size, decoded at
+  half (webcam 1280x720 → 640x360); H.264 only = still not supported. Broken, cut, foreign pictures never reach the encoder
+  (fuzz under ASan/UBSan, NEON = plain C byte for byte, libjpeg as the judge, all in the firmware's CI).
+  Station: `mjpg` {half, fps, ms, bad, why} → «кадрів менше: …» / «пауза — процесор камери зайнятий…» / «…камера гаряча…» apart
+  from the link's pause (level 0); an older firmware (no `offers`) → «оновіть прошивку», not «buy another capture card».
+  Virtual camera: `usb mjpg [важко|зайнято|жар]`, `usb h264` = the unsupported one; the «inav» drone has an MJPG camera 2.
+  ON THE DRONE: check list in `testing.md` («MJPG CAMERA 2: DRONE CHECK»). Seen on the way, not touched: a raw NV12 device on a
+  halved preset gets its top left quarter (DIVP scales only YUYV/UYVY).
 - CAMERA 2: PICTURES COME, THE WINDOW IS EMPTY (bench 2.1.46, 19:28 and 19:30; released in 2.1.47; NOT checked on the drone). NOT the new
   capture card, NOT the tunnel, NOT new in 2.1.46: 2.1.45 does the same on this PC. The window's loopback port was taken by the
   station itself: (1) `camera_thermal._sock` was never bound, Windows gave it, at the first packet, the port next to the one just
@@ -16,7 +53,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   A USB CAMERA WE CANNOT TAKE (owner's thermal camera 32c9:2004, MJPG only): the window was black (the player counts as playing
   as soon as it opens the address), the reason stood twice in the ⚙. Now `camera_pip.cannotWhy` (unsupported device, a fault, an
   old firmware) is written in the window and once in the ⚙. The landing mark's «+» no longer stands in the middle of an extra
-  window without a prediction. MJPG cameras themselves are NOT supported (not part of 2.1.47).
+  window without a prediction. MJPG cameras themselves are NOT supported in 2.1.47 (see the entry above).
 - BENCH 2.1.44 BUGS 4–6 (2026-12-22; NOT released, NOT verified on hardware): (4) after a camera restart «Авто» took the
   station's wait for the first picture for a bad link (0.6 → 0.4 Mbit/s on a clean LAN) and a quiet step of camera 2
   kept the quick climb back from starting — agent: until the station has seen the video once since «Авто» started,
@@ -77,7 +114,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   relay.punch punches IPv6 from both ports, WireGuard needs nothing, Windows firewall rule is per program.
   Firmware uh_usbdev: every /dev/video* classified (VID/PID table + UVC formats): grabber (YUYV 720×576, black bands
   cropped only there), USB thermal (Y16/GREY, stacked image+temperature rows cut, Y16→8 bit auto contrast, window
-  only), USB camera; MJPEG/H.264-only = «не підтримується» (no CPU decode, no passthrough). Presets auto/min/bal/max
+  only), USB camera; MJPEG/H.264-only = «не підтримується» (no CPU decode, no passthrough; MJPG since 2026-12-22 decoded, top entry). Presets auto/min/bal/max
   (≈0.4 / 0.15 @10 fps / 0.4 / 1 Mbit/s, scaled to the device's pixels); agent th_level 3→2→1→0(pause) BEFORE the
   main video steps down (decision A), back one level every 5 clean s after 10 s, main encoder gets kbps − the stream's
   full-level kbps (≥ half). Station: «USB-пристрої» in camera ⚙ (ThermalPipBox.qml: list, pick, grabber rename,

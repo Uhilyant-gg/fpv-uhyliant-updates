@@ -257,3 +257,28 @@ def test_parse_drops_unknown_and_bad_controls():
     assert got == {"id": "534d:0021", "c": {"br": {"v": 0, "min": -1, "max": 1, "step": 1, "def": 0}}}
     assert up.parse({"ok": False}) is None and up.parse(None) is None
     assert up.parse({"ok": True, "id": "../x", "c": {}})["id"] == ""
+
+
+def test_a_swapped_device_never_shows_or_gets_the_other_ones_controls(tmp_path):
+    """Card → webcam → card: the rows of the one that is there, a slider never writes to the other one."""
+    pic, camera, pip = make(tmp_path)
+    pic.watch(True)
+    pic.set("br", 10)
+    pic.watch(False)
+    camera.refuse = {"co"}
+    pic.set("co", 5)
+    assert rows(pic)["co"]["failed"]
+    camera.refuse = set()
+    card, webcam = camera.controls, {k: list(v) for k, v in WEBCAM.items()}
+    camera.controls, camera.dev = webcam, "046d:0825"
+    pip.deviceId = "046d:0825"
+    assert not pic.view()["known"] and rows(pic) == {}, "not the card's rows while the webcam's are read"
+    pic.set("sa", 1)
+    pic.resetAll()
+    assert not [c for c in sets(camera) if "sa=" in c]
+    pic.tick()
+    assert rows(pic)["br"]["value"] == 128 and not rows(pic)["co"]["failed"] and pic.view()["message"] == ""
+    camera.controls, camera.dev = card, "534d:0021"
+    pip.deviceId = "534d:0021"
+    pic.tick()  # both were read before: read again all the same
+    assert rows(pic)["br"]["value"] == 10 and "sa" in rows(pic)

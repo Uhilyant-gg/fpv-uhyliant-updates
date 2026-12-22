@@ -22,7 +22,7 @@ GET /api/v1/intra/status              the intra refresh it runs (video0.resilien
                                       clip itself keeps its full frames: only the station's side is exercised.
 GET /api/v1/pip?enabled=1&swap=0&size=30&corner=tr   picture-in-picture with a USB camera (our module in Waybeam): state, and
                                       changes (400 for a bad key/value); the USB camera is «plugged in» from the
-                                      console (`usb yuyv|mjpg|вимк`). The picture itself is not composed here.
+                                      console (`usb yuyv|mjpg|h264|вимк`). The picture itself is not composed here.
 GET /api/v1/picture?brightness=60&nr3d=auto   picture settings (our uh_picture, image 0.2.8+): state, and changes
                                       (0..100 / saturation 0..127 / nr3d, wdr, mono 0|1|on|off; each also auto), kept in
                                       /etc/uhpicture.conf; 400 for a bad value. Nothing is drawn differently here.
@@ -387,18 +387,47 @@ PIP_USB = {
         "id": "534d:2109",
         "why": "",
     },
+    # The owner's own capture card: it calls itself only «USB Video» (its name and sizes tell nobody that it is a card).
+    "card": {
+        "name": "USB Video",
+        "format": "YUYV",
+        "width": 720,
+        "height": 576,
+        "fps": 25,
+        "ok": True,
+        "kind": "grabber",
+        "id": "534d:0021",
+        "why": "",
+    },
+    # The owner's thermal camera (2026-12-22): MJPG 640x512 at 50 fps and nothing else, decoded on the camera's CPU.
     "mjpg": {
-        "name": "HD Webcam",
+        "name": "ircam-composite",
         "format": "MJPG",
+        "width": 640,
+        "height": 512,
+        "fps": 50,
+        "ok": True,
+        "kind": "thermal",
+        "id": "32c9:2004",
+        "why": "",
+        "offers": "MJPG 640x512@50",
+    },
+    # A device we cannot take.
+    "h264": {
+        "name": "HD Webcam",
+        "format": "H264",
         "width": 1280,
         "height": 720,
         "fps": 30,
         "ok": False,
         "kind": "camera",
         "id": "046d:0825",
-        "why": "mjpeg",
+        "why": "h264",
+        "offers": "H264 1280x720@30",
     },
 }
+# What the camera's CPU leaves for decoding an MJPG camera 2 (uh_mjpeg_gov): (pictures a second, what holds them).
+MJPG_LOAD = {"": (25, ""), "busy": (13, "cpu"), "full": (0, "cpu"), "hot": (0, "heat")}
 PIP_PRESETS = ("auto", "min", "bal", "max")
 PIP_PRESET_KBPS = {"auto": 400, "min": 150, "bal": 400, "max": 1000}
 
@@ -410,13 +439,15 @@ class Pip:
     """The camera's picture-in-picture module (uh_pip.c), as the station sees it through the agent: the same
     answers, settings kept in /etc/uhpip.conf (default: on, not swapped, 30 %, top-right; corner: Uhiles 2.1.30+)."""
 
-    def __init__(self, path: Path, usb=lambda: ""):
+    def __init__(self, path: Path, usb=lambda: "", load=lambda: ""):
         self.path = Path(path)
-        self.usb = usb  # → "", "yuyv" or "mjpg": what is plugged into the camera's USB now
+        self.usb = usb  # → "" or a key of PIP_USB: what is plugged into the camera's USB now
+        self.load = load  # → a key of MJPG_LOAD: how busy the camera is now
         self._lock = threading.Lock()
         self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr", "preset": "auto", "dev": ""}
-        # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port.
-        self.live = {"stream": False, "level": 3, "pdelta": 1}
+        # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port;
+        # held while the station's window of camera 2 is closed.
+        self.live = {"stream": False, "level": 3, "pdelta": 1, "hold": False}
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
@@ -449,6 +480,9 @@ class Pip:
                 if key == "stream" and value in ("0", "1"):
                     live["stream"] = value == "1"
                     continue
+                if key == "hold" and value in ("0", "1"):
+                    live["hold"] = value == "1"
+                    continue
                 if key == "level" and value.isdigit() and 0 <= int(value) <= 3:
                     live["level"] = int(value)
                     continue
@@ -477,12 +511,20 @@ class Pip:
                 self._save()
         return 200, self.status()
 
+    def _mjpg(self) -> dict:
+        """What the camera says about decoding an MJPG camera 2 ({} = another one)."""
+        if self.usb() != "mjpg":
+            return {}
+        fps, why = MJPG_LOAD[self.load()]
+        return {"half": False, "fps": fps, "ms": 9.1, "bad": 0, "why": why}
+
     def stream_step(self) -> int:
         """The port step the USB camera's own stream goes to now (0: not sent: off, not asked, paused by the link)."""
         usb = PIP_USB.get(self.usb())
         with self._lock:
             s, live = dict(self.settings), dict(self.live)
         sending = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and live["level"] > 0)
+        sending = sending and not live["hold"] and self._mjpg().get("fps") != 0
         return live["pdelta"] if sending else 0
 
     def status(self) -> dict:
@@ -492,10 +534,16 @@ class Pip:
             s = dict(self.settings)
         with self._lock:
             live = dict(self.live)
-        stream_on = bool(usb and usb["ok"] and s["enabled"] and live["stream"])
-        active = bool(usb and usb["ok"] and s["enabled"]) and not stream_on
+        stream_on = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and not live["hold"])
+        active = bool(usb and usb["ok"] and s["enabled"]) and not live["stream"]
         error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
         kbps = PIP_PRESET_KBPS[s["preset"]] // (2 if live["level"] == 2 else 1)
+        mjpg = self._mjpg()
+        paused = live["level"] == 0 or mjpg.get("fps") == 0
+        fps = min(10 if live["level"] == 1 else 25, mjpg.get("fps", 25))
+        extra = {"mjpg": mjpg} if mjpg else {}
+        if usb and usb.get("offers"):
+            extra["offers"] = {usb["id"]: usb["offers"]}
         return {
             "ok": True,
             **s,
@@ -515,19 +563,20 @@ class Pip:
                 "on": stream_on,
                 "pt": 99,
                 "kbps": kbps if stream_on else 0,
-                "fps": (10.0 if live["level"] == 1 else 25.0) if stream_on and live["level"] else 0.0,
-                "kbpsReal": float(kbps) if stream_on and live["level"] else 0.0,
+                "fps": float(fps) if stream_on and not paused else 0.0,
+                "kbpsReal": float(kbps) if stream_on and not paused else 0.0,
                 "errors": 0,
                 "error": "",
-                "w": 720 if stream_on else 0,
-                "h": 576 if stream_on else 0,
-                "fpsSet": 10 if live["level"] == 1 else 25,
-                "paused": stream_on and live["level"] == 0,
+                "w": usb["width"] if stream_on else 0,
+                "h": usb["height"] if stream_on else 0,
+                "fpsSet": fps,
+                "paused": stream_on and paused,
                 "pdelta": live["pdelta"],
             },
             "preset": s["preset"],
             "dev": s["dev"],
             "level": live["level"],
+            "hold": live["hold"],
             "devices": [
                 {
                     "id": usb["id"],
@@ -543,6 +592,7 @@ class Pip:
             ]
             if usb
             else [],
+            **extra,
         }
 
 

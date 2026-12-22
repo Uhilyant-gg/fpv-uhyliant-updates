@@ -5,7 +5,7 @@
 На ПК власника — через tools/virtual_camera/start.ps1 (WSL). Команди в консолі (і через POST /vcam/cmd на 8099):
     стан | вимкнути | увімкнути | перезавантажити | скинути [повністю] | прошити наша|офіційна
     відео втрати 5 затримка 50 тремтіння 10 | керування втрати 5 затримка 50 тремтіння 10
-    температура 85 | ніч | usb yuyv|mjpg|вимк | сценарій [<назва> [вимк]] | команда <shell> | журнал | вихід
+    температура 85 | ніч | usb yuyv|mjpg|h264|вимк | сценарій [<назва> [вимк]] | команда <shell> | журнал | вихід
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import firmware
+from . import firmware, waybeam
 
 ADMIN_PORT = 8099
 WORDS = {
@@ -42,7 +42,8 @@ HELP = """Команди:
   керування втрати 5 затримка 50 тремтіння 10  погіршити канал керування (агент)
   температура 85               температура чипа, яку бачить станція
   ніч                          перемкнути нічний режим
-  usb yuyv | mjpg | вимк       USB-камера в роз’ємі камери (наша прошивка: картинка в картинці); mjpg — непідходяща
+  usb yuyv | h264 | вимк       USB-камера в роз’ємі камери (камера 2); h264 — непідходяща
+  usb mjpg [важко|зайнято|жар] камера 2 лише з MJPG: кадрів менше, пауза через процесор, пауза через нагрів
   зона відмова <код> | вимк    вікно зони відмовляє з цією причиною (usb-priority, overlay…)
   сенсор 30 | вимк             найбільше кадрів, які дає сенсор (Waybeam урізає video0.fps до цього; як SSC30KQ)
   сенсор повільно 5 | вимк     сенсор дає стільки кадрів, хоч задано більше (SSC30KQ 2026-12-10: 5 замість 30)
@@ -117,8 +118,9 @@ def command(camera, line: str) -> str:
         return "Зона на камері: " + (f"відмовляє ({code})" if code else "працює")
     if head == "usb":
         kind = words[1] if len(words) > 1 else ""
-        camera.usb_camera = kind if kind in ("yuyv", "mjpg") else ""
-        return "USB-камера: " + (camera.usb_camera or "немає")
+        camera.usb_camera = kind if kind in waybeam.PIP_USB else ""
+        camera.usb_load = {"важко": "busy", "зайнято": "full", "жар": "hot"}.get(words[2] if len(words) > 2 else "", "")
+        return "USB-камера: " + " ".join(filter(None, (camera.usb_camera or "немає", camera.usb_load)))
     if head in ("кадр", "keys") and len(words) > 1:
         camera.keys_on_request = words[-1] not in ("вимк", "off")
         if camera.streamer:
