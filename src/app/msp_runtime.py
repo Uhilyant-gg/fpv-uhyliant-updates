@@ -202,6 +202,9 @@ class MspRuntime(QObject):
         # The controller's own settings (battery limits): they do not go stale, they are its configuration.
         self._config = {}
         self._baro = False  # the controller has a barometer (MSP_STATUS sensors)
+        # The height over the take-off point (never the one over the sea, bench 2.1.46: the two took turns on the OSD).
+        self._own_height = False  # the controller gives it itself (MSP_ALTITUDE)
+        self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
         self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
@@ -230,6 +233,8 @@ class MspRuntime(QObject):
             self._poll_index = self._first_asked = 0
             if not same_controller:
                 self._mode_ranges, self._no_ranges = None, False
+                self._baro = self._own_height = False
+                self._sea = self._sea_start = None
                 self._config = {}
                 self._fc_variant = self._fc_version = self._api_version = ''
 
@@ -383,9 +388,10 @@ class MspRuntime(QObject):
             # sensors: ACC, BARO, MAG, GPS (bit 3), … — the same order in Betaflight and INAV.
             sensors = struct.unpack_from('<H', payload, 4)[0]
             self._baro = bool(sensors & 0x02)
-            self._set(
-                {'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)}
-            )
+            armed = bool(flags & 1)
+            if self._values.get('armed') is False:
+                self._sea_start = self._sea  # on the ground: where the flight starts
+            self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})
@@ -394,10 +400,13 @@ class MspRuntime(QObject):
             self._set({'roll': roll / 10, 'pitch': pitch / 10, 'yaw': float(yaw)})
         elif command == MSP_ALTITUDE and len(payload) >= 4:
             height = struct.unpack_from('<i', payload)[0] / 100
-            # The controller's own estimate, over the take-off point (MSP_RAW_GPS's is over the sea). 0 for ever without
-            # a barometer or GPS: that is no height (bench 2.1.45, bug 3).
-            known = self._values.get('gpsPresent') or self._baro
-            self._set({'altitude': height} | ({'relativeAltitude': height} if known else {}))
+            # The controller's own estimate, over the take-off point. 0 for ever without a barometer or GPS: that is no
+            # height (bench 2.1.45, bug 3); nor with GPS alone on an older Betaflight, which needs the barometer for it.
+            self._own_height = self._own_height or self._baro or bool(self._values.get('gpsPresent') and height)
+            if self._own_height:
+                self._set({'altitude': height, 'relativeAltitude': height})
+            elif not self._values.get('gpsPresent'):
+                self._set({'altitude': height})
         elif command == MSP_ANALOG and len(payload) >= 7:
             voltage, mah, rssi, current = struct.unpack_from('<BHHH', payload)
             # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real
@@ -437,8 +446,11 @@ class MspRuntime(QObject):
                     'latitude': lat / 1e7 if fix and (lat or lon) else None,
                     'longitude': lon / 1e7 if fix and (lat or lon) else None,
                     'satellites': sats,
-                    'altitude': float(alt),
                     'groundSpeed': speed / 100,
                     'heading': course / 10,
                 }
             )
+            self._sea = float(alt) if fix >= 3 else self._sea
+            if fix >= 3 and not self._own_height and self._sea_start is not None:
+                over = self._sea - self._sea_start  # the controller has none of its own
+                self._set({'altitude': over, 'relativeAltitude': over})

@@ -21,6 +21,7 @@ from fc_switches import (  # noqa: E402
 DEFAULT_ENDPOINT = "udpin:127.0.0.1:14550"
 OLD_DEFAULTS = ("udpin:0.0.0.0:14550",)  # a setting saved by an older build is moved to this PC only
 HEARTBEAT_TIMEOUT = 3.0
+HEIGHT_WAIT_S = 5.0  # GLOBAL_POSITION_INT gets this long from the start before VFR_HUD’s height is taken
 PRESETS = {"UDP Listen": DEFAULT_ENDPOINT, "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
 STALE_AFTER = {
     "heartbeat": 3.0,
@@ -361,11 +362,14 @@ class MavlinkWorker(QThread):
                 homeBearing=_bearing_deg(self._position, self._home),
             )
         elif kind == "VFR_HUD":
+            # Its height is over the sea on ArduPilot and PX4: only for a controller that never tells the one over the
+            # take-off point (GLOBAL_POSITION_INT); the two never take turns in one field (bench 2.1.46).
+            if self._data.get("relativeAltitude") is None and time.monotonic() - self._started > HEIGHT_WAIT_S:
+                self._emit("position", altitude=float(msg.alt))
             self._emit(
                 "position",
                 groundSpeed=float(msg.groundspeed),
                 heading=float(msg.heading),
-                altitude=float(msg.alt),
                 climb=_num(getattr(msg, "climb", None)),
                 homeDistance=_distance_m(self._home, self._position),
                 homeBearing=_bearing_deg(self._position, self._home),
