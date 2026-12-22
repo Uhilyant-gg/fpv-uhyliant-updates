@@ -411,7 +411,7 @@ class CamShell(Shell):
         if "start-stop-daemon" in command:
             conf = self.files[ca.CONF][0].decode()
             self.world.agent = FakeAgent(conf, self.world.clock)
-            self.world.session_file = self.files[ca.SESSION][0].decode()
+            self.world.session_file = self.files[ca.SESSION_NEXT][0].decode()
             return (0, "")
         return (0, "")
 
