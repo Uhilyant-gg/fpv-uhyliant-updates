@@ -129,3 +129,30 @@ def test_mavlink_param_values_tell_the_rudder_stick():
     msg.pack(mav)
     worker._handle(msg)
     assert out[-1]["rudderArm"] is None
+
+
+def test_a_part_of_ardupilots_switches_says_so():
+    """The answers come one by one: until every RCn_OPTION was read an ARM switch may still come (bench 2.1.46, bug 1)."""
+    import types
+
+    import mavlink_runtime as mr
+
+    def value(name, number):
+        return types.SimpleNamespace(
+            param_id=name,
+            param_value=float(number),
+            get_type=lambda: "PARAM_VALUE",
+            get_srcSystem=lambda: 1,
+            get_srcComponent=lambda: 1,
+            get_seq=lambda: 0,
+        )
+
+    worker = mr.MavlinkWorker("udpin:127.0.0.1:0", 57600)
+    worker._handle(value("FLTMODE_CH", 5))
+    assert worker._data["fcSwitches"] and worker._data["fcSwitchesKnown"] is False
+    for n in range(1, 17):
+        worker._handle(value(f"RC{n}_OPTION", 153 if n == 7 else 0))
+    assert worker._data["fcSwitchesKnown"] is True
+    assert [s["channel"] for s in worker._data["fcSwitches"] if s["kind"] == "arm"] == [6]
+    worker.forget_controller()
+    assert "fcSwitches" not in worker._data and worker._switch_params == {}

@@ -3,6 +3,7 @@ told so at once: what is wrong and what to do. Nothing here weakens the protecti
 down. Any drone: the controller's ARM switch may be on any channel (or unknown), the radio may be a joystick or absent."""
 
 import time
+from pathlib import Path
 
 import camera_agent as ca
 from control_notice import ControlNotice
@@ -100,6 +101,85 @@ def test_a_controller_that_never_names_its_switches_gets_the_controls_after_the_
     assert agent.enabled, "as before: not known = not held for ever"
 
 
+def test_a_part_of_the_switches_is_not_the_whole_list(tmp_path):
+    """ArduPilot tells its switches one by one (bench 2.1.46, bug 1): the mode channel first is no «there is no ARM switch»."""
+    modes = [{"channel": 5, "name": "режими польоту", "kind": "mode", "block": True}]
+    agent, _, telemetry, actions = flight(tmp_path, switches=modes, protocol="MAVLink")
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    telemetry.telemetry["fcSwitchesKnown"] = False
+    agent._ask_status()
+    assert not agent.enabled and "тумблери" in agent.blockReason
+    assert (
+        agent.controlOff["level"] == "unknown"
+    ), "«Обладнання» is still checking: no «усе працює» over controls that are off"
+    telemetry.telemetry["fcSwitches"] = modes + AUX1  # its ARM switch comes: up, so it is said at once
+    agent._ask_status()
+    assert not agent.enabled and agent.controlOff["key"] == "arm"
+    actions.channels[4] = 1000
+    agent._ask_status()
+    assert not agent.enabled, "the list still goes on: another ARM switch may come"
+    telemetry.telemetry["fcSwitchesKnown"] = True
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff == {}
+
+
+def test_a_controller_that_says_it_has_no_such_list_gets_the_controls_at_once(tmp_path):
+    agent, _, telemetry, _ = flight(tmp_path, switches=None)
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    telemetry.telemetry["fcSwitchesKnown"] = True
+    agent._ask_status()
+    assert agent.enabled
+
+
+def test_the_switches_of_the_last_camera_are_not_taken_for_this_ones(tmp_path):
+    """Another drone flown after the first one in the same station run: its ARM switch may be on another channel."""
+    agent, _, telemetry, _ = flight(tmp_path, switches=AUX8_LOW, channels=[1500] * 4 + [UP] + [1500] * 7)
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    agent._arm_map = ("", None)
+    agent._fc_link.stream_device = "the last one"
+    agent._ask_status()
+    assert not agent.enabled and "тумблери" in agent.blockReason
+    agent._fc_link.stream_device = "cam"
+    telemetry.telemetry["fcSwitches"] = AUX1
+    agent._ask_status()
+    assert not agent.enabled and agent.controlOff["key"] == "arm"
+
+
+def test_the_first_flight_after_a_station_start_asks_for_the_arm_switch_first(tmp_path):
+    """Bench 2.1.46, bug 1, with the real questions: Betaflight answers one every 250 ms; the ARM switch is up all along.
+    The controls never come on and the red line is there within a second and a half."""
+    import struct
+
+    import msp_runtime as mr
+    from test_msp_runtime import response_v1
+
+    now = [50.0]
+    msp = mr.MspRuntime(clock=lambda: now[0])
+    msp.start_polling()
+    agent, _, telemetry, actions = flight(tmp_path, switches=None)
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    answers = {
+        mr.MSP_STATUS: struct.pack("<HHHIB", 125, 0, 0x09, 0, 0),
+        mr.MSP_MODE_RANGES: struct.pack("<BBBB", 0, 0, 32, 48),  # ARM on AUX1, 1700…2100
+        mr.MSP_FC_VARIANT: b"BTFL",
+    }
+    told = None
+    for tick in range(1, 40):
+        now[0] += 0.25
+        command = msp.next_question()
+        if command in answers:
+            msp.feed(response_v1(command, answers[command]))
+        telemetry.telemetry = msp.telemetry
+        agent._ask_status()
+        assert not agent.enabled, f"{tick * 0.25} s"
+        if agent.controlOff.get("key") == "arm" and told is None:
+            told = tick * 0.25
+    assert told is not None and told <= 1.5
+    actions.channels[4] = 1000
+    agent._ask_status()
+    assert agent.enabled
+
+
 def reentered(tmp_path, armed):
     """The controls stayed «on» at home (the controller's data were gone at «Вийти»), the flight screen opens again."""
     agent, sock, telemetry, actions = flight(tmp_path)
@@ -145,6 +225,26 @@ def test_a_drone_in_the_air_is_never_left_without_the_controls(tmp_path):
     agent._arm_look = time.monotonic() - 0.01
     agent._send_frame()
     assert len(frames(sock)) == 1, "not known: as before"
+
+
+def test_leaving_says_what_happens_to_a_drone_this_radio_steers(tmp_path):
+    """Bench 2.1.46: closing with the drone armed said «на сам дрон це не впливає», and the drone went to its failsafe."""
+    agent, _, telemetry, actions = flight(tmp_path)
+    assert agent.leaveWarning == "", "the controls are off: another radio steers, or nobody"
+    actions.channels[4] = 1000
+    agent._ask_status()
+    telemetry.telemetry = {"armed": True, "fcSwitches": AUX1}
+    assert agent.enabled and "спрацює failsafe польотника" in agent.leaveWarning
+    agent._running_fs = "hold"
+    agent.setHoldSeconds(2.5)
+    assert "дрон ще 2,5 с триматиме останні команди" in agent.leaveWarning
+    telemetry.telemetry = {"armed": None}
+    assert agent.leaveWarning, "not known: it may fly"
+    agent._devices.activeId = ""
+    assert agent.leaveWarning == "", "at home nothing goes to the drone any more"
+    for name in ("Main.qml", "QuitConfirm.qml"):
+        text = (Path(__file__).parent / name).read_text(encoding="utf-8")
+        assert "cameraAgent.leaveWarning" in text and "на сам дрон це не впливає" not in text.lower(), name
 
 
 def test_the_message_line_says_it_with_an_event_and_a_black_box_note(tmp_path):

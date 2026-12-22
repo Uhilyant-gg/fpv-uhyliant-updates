@@ -156,6 +156,37 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.health, "attention")
         self.runtime.stopIdleObservation()
 
+    def test_the_radio_is_not_lost_between_two_slow_looks_at_home(self):
+        # Bench 2.1.46: at home the radio's thread sleeps between the slow looks, each found only what was 5 s old, and
+        # after «▶» «пульт не підключено» stood for 2–5 s with the radio connected.
+        from controller_discovery import ThreadedSource
+
+        now = [100.0]
+        source = ThreadedSource(self.runtime.onboarding.source, clock=lambda: now[0])
+        source._thread = object()  # the thread's looks are made by hand below
+        self.runtime.onboarding.source = source
+        rt = self.runtime
+        rt.startIdleObservation()
+        self.addCleanup(rt.stopIdleObservation)
+        source._look()
+        rt._second_look()
+        self.assertEqual(rt.health, "attention")
+        for _ in range(3):
+            now[0] += 5.0
+            rt._idle_observe()
+            self.assertFalse(rt.absent)
+            self.assertEqual(rt.health, "attention", "the first look only wakes the radio's thread")
+            self.assertTrue(rt._second.isActive())
+            source._look()
+            rt._second_look()
+            self.assertEqual(rt.health, "attention")
+        self.radio.present = False  # unplugged at home: known at the second look
+        now[0] += 5.0
+        rt._idle_observe()
+        source._look()
+        rt._second_look()
+        self.assertTrue(rt.absent)
+
     def test_every_message_is_human(self):
         self.assertEqual(human_summary("something-new"), "Стан пульта невідомий.")
         self.assertNotIn("controller-", human_step_error("controller-unexpected"))

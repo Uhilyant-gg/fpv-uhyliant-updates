@@ -18,7 +18,7 @@ import gui_offload
 import cloud_groups
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
-from group_sync import GroupSync
+from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
 from qml_safe import plain
 from settings_sync import GROUP, PERSONAL, FileSet
 
@@ -713,7 +713,12 @@ class GroupRuntime(QObject):
             connections.apply_links,
             # The camera in flight is never changed or archived by another pilot's record until the landing.
             hold=lambda did: bool(self._account.inFlight and did == devices.activeId),
+            removed=RemovedCameras((data_folder or app_paths.ACCOUNT_DATA) / 'removed-cameras.json'),
+            flown=lambda did: bool(self.flown_by(did)),
         )
+        forgotten = getattr(devices, 'deviceForgotten', None)
+        if forgotten is not None:
+            forgotten.connect(self.camera_deleted)
         folder = data_folder or app_paths.ACCOUNT_DATA
         personal = data_folder or app_paths.PERSONAL_DATA
         state = folder / 'settings-sync.json'
@@ -723,6 +728,30 @@ class GroupRuntime(QObject):
         ]
         if not self._sync_timer.isActive():
             self._sync_timer.start()
+
+    @Slot(str)
+    def camera_deleted(self, camera_id):
+        """«Видалити» on this station: the group's server is asked now, and again at every sync until it answers."""
+        if self._sync is None or not self._in_group() or self._sync.removed.get(camera_id):
+            return  # (a camera another station removed is known already: GroupSync.drop)
+        self._sync.removed.set(camera_id, ASK)
+        QTimer.singleShot(0, self.syncNow)
+
+    def flown_by(self, camera_id) -> str:
+        """Who of the group flies this camera now ('' nobody known): it is never deleted under them."""
+        if self._account.mode == 'owner' and self._state.ready:
+            return self._state.flown_by(camera_id, but=self._state.node_id)
+        return str(self._flights.get(camera_id) or '') if self._in_group() else ''
+
+    @Slot(str, result=str)
+    def deleteScope(self, camera_id):
+        """What «Видалити» does in this group: 'all' (for everyone), 'mine' (another pilot's camera: only here), ''."""
+        if not self._in_group() or camera_id not in self._adders:
+            return ''
+        if self._account.mode == 'owner':
+            return 'all'
+        node, callsign = self._adders[camera_id]
+        return 'all' if (node and node == self._my_node) or callsign == self._account.callsign else 'mine'
 
     def _in_group(self):
         if self._sync is None:
@@ -788,11 +817,12 @@ class GroupRuntime(QObject):
         release = self._flying if self._flying and self._flying != active else ''
         self._flying = active
         changes = self._sync.changes()
+        deleted = self._sync.removed.ids(ASK)
         # Disk and key store reads (flash key, settings files, SSH key) happen in the sync thread, not here:
         # on the screen's thread they froze the start for 2.7 s (bench run 2.1.38).
         if self._account.mode == 'owner':
             self._sync_busy = True
-            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, release, active)))
+            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, release, active, deleted)))
             return
         self._sync_busy = True
         hub = self.wireguard_hub
@@ -821,6 +851,9 @@ class GroupRuntime(QObject):
                     code, _ = http_json('POST', self._server_url('/v1/me/station'), {'stationName': name})
                     if code == 200:
                         result['nameSent'] = name
+                for camera_id in deleted:
+                    code, body = http_json('POST', self._server_url('/v1/cameras/remove'), {'camera': camera_id})
+                    self._note_removal(result, camera_id, code, body)
                 for record in changes:
                     code, body = http_json('POST', self._server_url('/v1/cameras'), {'camera': record})
                     if code == 200:
@@ -853,6 +886,7 @@ class GroupRuntime(QObject):
                 code, body = http_json('GET', self._server_url('/v1/cameras'))
                 if code == 200:
                     result['cameras'] = body.get('cameras') or []
+                    result['removed'] = body.get('removed') or []
                     result['server'] = {
                         'name': str(body.get('serverName') or '')[:40],
                         'owner': str(body.get('serverOwner') or '')[:40],
@@ -862,6 +896,14 @@ class GroupRuntime(QObject):
             self._synced.emit(result)
 
         self._sync_run(work)
+
+    @staticmethod
+    def _note_removal(result, camera_id, code, body):
+        """The server's answer to a deletion; no clear answer (busy: it is flown; an older server) = asked again."""
+        if code == 200:
+            result.setdefault('deleted', {})[camera_id] = GONE
+        elif code == 403 and (body or {}).get('error') == 'camera-owner':
+            result.setdefault('deleted', {})[camera_id] = MINE
 
     def _gather_outgoing(self):
         """What this station sends at a sync: its flash key and new marks, and the settings files that changed.
@@ -885,11 +927,11 @@ class GroupRuntime(QObject):
         else:
             fn()
 
-    def _owner_sync(self, changes, release, active):
+    def _owner_sync(self, changes, release, active, deleted=()):
         """The group PC talks to its own group server's state directly (no HTTP); in the sync thread."""
         try:
             flash_out, outgoing = self._gather_outgoing()
-            return self._owner_sync_steps(changes, flash_out, outgoing, release, active)
+            return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
         except (OSError, ValueError, KeyError):
             return {
                 'sent': [],
@@ -901,7 +943,7 @@ class GroupRuntime(QObject):
                 'settingsPending': [],
             }
 
-    def _owner_sync_steps(self, changes, flash_out, outgoing, release, active):
+    def _owner_sync_steps(self, changes, flash_out, outgoing, release, active, deleted=()):
         node = self._state.node_id
         result = {
             'sent': [],
@@ -911,6 +953,8 @@ class GroupRuntime(QObject):
             'settings': {},
             'settingsPending': [scope for scope, blob in outgoing if blob],
         }
+        for camera_id in deleted:
+            self._note_removal(result, camera_id, *self._state.remove_camera(node, camera_id))
         for record in changes:
             code, body = self._state.put_camera(node, record)
             if code == 200:
@@ -936,6 +980,7 @@ class GroupRuntime(QObject):
             code, body = self._state.flight(node, active, True)
             result['refused'] = body.get('flyingBy', '') if code == 409 else ''
         result['cameras'] = self._state.cameras()
+        result['removed'] = self._state.removed_cameras()
         return result
 
     def _on_synced(self, result):
@@ -952,6 +997,11 @@ class GroupRuntime(QObject):
             passwords.set_group(self._main_network(), result['cameraPassword'])
         if isinstance(result.get('sshKeys'), list):
             self._ssh_keys = (self._main_network(), [str(k) for k in result['sshKeys']])
+        for camera_id, state in (result.get('deleted') or {}).items():
+            if self._sync.removed.get(camera_id) == ASK:
+                self._sync.removed.set(camera_id, state)
+            if state == GONE and self.cloud_cameras is not None:
+                self.cloud_cameras.removed_for_all(camera_id)
         for record in result.get('sent') or []:
             self._sync.sent(record)
         files = dict(self._files)
@@ -971,9 +1021,10 @@ class GroupRuntime(QObject):
             self._adders = {
                 c['id']: (str(c.get('addedNode') or ''), str(c.get('addedBy') or '')) for c in cameras if c.get('id')
             }
-            self._sync.apply(cameras, me=self._my_node)
             me = self._my_node
             self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
+            self._sync.apply(cameras, me=me)
+            self._sync.drop(result.get('removed') or [], me=me)
         if result.get('refused'):
             self._message = 'Камеру вже взяв для польоту ' + result['refused'] + '.'
         # Servers joined before the owner's name was sent learn it here.

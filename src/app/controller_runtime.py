@@ -22,6 +22,10 @@ IDLE_OBSERVE_INTERVAL_MS = 5000
 # «пульт не підключено» all that time (bench 2.1.45).
 FIRST_LOOK_S = 3.0
 FIRST_LOOK_EVERY_MS = 500
+# The radio's own thread sleeps while nobody reads (controller_discovery.WANTED_S), so at home each slow look got what
+# the previous one had woken it for, 5 s old = no radio; at «▶» the station said «пульт не підключено» until the next
+# slow look (bench 2.1.46). A look that finds nothing wakes the thread; the second one, a moment later, decides.
+SECOND_LOOK_MS = 700
 
 _SUMMARIES = {
     "controller-observed-inputs-and-restored": "Пульт підключено, налаштування відновлено.",
@@ -87,6 +91,10 @@ class ControllerRuntime(QObject):
         self._first = QTimer(self)
         self._first.setInterval(FIRST_LOOK_EVERY_MS)
         self._first.timeout.connect(self._first_look)
+        self._second = QTimer(self)
+        self._second.setSingleShot(True)
+        self._second.setInterval(SECOND_LOOK_MS)
+        self._second.timeout.connect(self._second_look)
 
     # -- polling --------------------------------------------------------------
     def _tick(self):
@@ -132,6 +140,7 @@ class ControllerRuntime(QObject):
     def stopIdleObservation(self):
         self._idle.stop()
         self._first.stop()
+        self._second.stop()
 
     def _searching(self) -> bool:
         """The first look for the radio is not over: neither found nor missing."""
@@ -140,9 +149,18 @@ class ControllerRuntime(QObject):
     def _first_look(self):
         if not self._searching():
             self._first.stop()
-        self._idle_observe()
+        self._second_look()
 
     def _idle_observe(self):
+        if self._timer.isActive() or self._wizard is not None:
+            return
+        state = self.onboarding.refresh()
+        if state.get("reasonCode", "") == "controller-not-observed":
+            self._second.start()
+        else:
+            self._apply(state)
+
+    def _second_look(self):
         if not self._timer.isActive():
             self.observe()
 

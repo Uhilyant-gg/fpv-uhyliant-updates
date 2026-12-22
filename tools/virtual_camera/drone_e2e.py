@@ -54,6 +54,7 @@ def run(host, drone, log=print) -> bool:
 
 def run_drone(t, host, drone, profile):
     import camera_agent
+    import camera_inspect
     import camera_pip
     import camera_setup
     import fc_link
@@ -152,6 +153,12 @@ def run_drone(t, host, drone, profile):
     bridge = e2e.AgentBridge(agent)
     pip = bridge.encoder_json(host, camera_pip.PATH) or {}
     devices_seen = pip.get("devices") or []
+    facts = camera_inspect.inspect_camera(host, passwords.logins(host), shell).get("usbVideo") or {}
+    t.check(
+        "станція бачить з головного екрана те саме, що й сама камера («Камеру 2 не видно»)",
+        "usb" in facts and bool(facts["usb"]) == bool(profile["usb"]),
+        facts,
+    )
     if profile["usb"]:
         t.check("камера бачить USB-камеру 2 і називає її", bool(devices_seen) and devices_seen[0].get("kind"), pip)
         on = bridge.encoder_json(host, camera_pip.PATH + "?stream=1") or {}

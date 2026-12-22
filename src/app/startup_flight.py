@@ -128,6 +128,7 @@ def build(rt):
         dish = starlink_dish.status if starlink_dish.available else {}
         sample = {
             'fps': link_monitor.fps,
+            'link': kind,  # the type of connection the video came by (flight_verdict: the dish matters only on its own)
             'lost': link_monitor.lost,
             'frameSize': link_monitor.frameSize,
             'latencyMs': status.get('latencyMs'),
@@ -471,6 +472,9 @@ def build(rt):
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
     if getattr(rt, 'camera_pip', None) is not None:
         camera_black_box.cameraEvent.connect(rt.camera_pip.cameraEvent)  # back: camera 2 asked for again at once
+        rt.second_camera.noted.connect(
+            lambda text, found: diag.events.record('camera2', 'info', text, detail=dict(found))
+        )
     if not x.first_run_acceptance_smoke:
         camera_black_box.start()
     # Where the drone's coordinates come from; a drone without GPS gets no «GPS: немає фіксу» (owner 2026-12-10).

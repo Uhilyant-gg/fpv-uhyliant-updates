@@ -125,6 +125,41 @@ class MspRuntimeTests(unittest.TestCase):
             runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 1234)))
             self.assertEqual(runtime.telemetry.get('relativeAltitude'), height, sensors)
 
+    def test_the_height_never_takes_turns_with_the_gps_height_over_the_sea(self):
+        """Bench 2.1.46: a drone with GPS on the table showed 0 m and its height over the sea in turn."""
+
+        def status(sensors, armed):
+            return response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, sensors, int(armed), 0))
+
+        def gps(sea):
+            return response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, sea, 0, 0))
+
+        def heights(runtime):
+            return runtime.telemetry.get('altitude'), runtime.telemetry.get('relativeAltitude')
+
+        for sensors in (0x0B, 0x09):  # BARO + GPS; GPS only
+            runtime, seen = MspRuntime(), set()
+            runtime.feed(gps(180))
+            for armed, over in ((False, 0), (True, 0), (True, 15), (True, 30)):
+                runtime.feed(status(sensors, armed))
+                for frame in (gps(180 + over), response_v1(MSP_ALTITUDE, struct.pack('<i', over * 100))):
+                    runtime.feed(frame)
+                    seen.add(heights(runtime)[0])
+                self.assertEqual(heights(runtime), (over, over))
+            self.assertLessEqual(seen - {None}, {0, 15, 30}, sensors)
+        # An older Betaflight with GPS and no barometer answers MSP_ALTITUDE with 0 for ever: from its GPS, over the place
+        # it was armed at; connected in the air, that place is not known: no height, never the one over the sea.
+        for start, height in ((False, 40), (True, None)):
+            runtime = MspRuntime()
+            for armed, sea in ((start, 180), (True, 180), (True, 220)):
+                runtime.feed(gps(sea))
+                runtime.feed(status(0x09, armed))
+                runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 0)))
+                runtime.feed(gps(sea))
+            self.assertEqual(heights(runtime), (height, height))
+        runtime.start_polling(same_controller=False)
+        self.assertFalse(runtime._own_height, 'another drone: asked anew')
+
     def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
         # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
         # once in 2.5 s and went unknown at 3 s after one late answer; now every other question.
@@ -164,6 +199,43 @@ class MspRuntimeTests(unittest.TestCase):
         for command in POLL_LIVE:  # each live value at most 3.5 s apart (FIELD_STALE_SECONDS 8 s)
             at = [i for i, c in enumerate(asked) if c == command]
             self.assertLessEqual(max(b - a for a, b in zip(at, at[1:])) * 0.25, 3.5)
+
+    def test_the_arm_switch_is_asked_first_at_every_start_and_only_a_few_times(self):
+        from msp_runtime import MSP_FC_VARIANT, MSP_MODE_RANGES, POLL_FIRST_TRIES, poll_command
+
+        runtime = MspRuntime()
+        runtime.start_polling()
+        self.assertEqual([runtime.next_question() for _ in range(2)], [MSP_STATUS, MSP_MODE_RANGES])
+        runtime.feed(response_v1(MSP_MODE_RANGES, bytes((0, 0, 32, 48))))
+        self.assertEqual([runtime.next_question() for _ in range(2)], [MSP_STATUS, MSP_FC_VARIANT])
+        runtime.feed(response_v1(MSP_FC_VARIANT, b'BTFL'))
+        self.assertEqual([runtime.next_question() for _ in range(9)], [poll_command(i) for i in range(9)])
+        # A controller that never answers them: the usual round goes on after a few questions.
+        silent = MspRuntime()
+        silent.start_polling()
+        asked = [silent.next_question() for _ in range(POLL_FIRST_TRIES + 5)]
+        self.assertEqual(asked[POLL_FIRST_TRIES:], [poll_command(i) for i in range(5)])
+        self.assertEqual(asked[0:POLL_FIRST_TRIES:2], [MSP_STATUS] * (POLL_FIRST_TRIES // 2))
+        self.assertIs(silent.telemetry['fcSwitchesKnown'], False)
+
+    def test_a_controller_without_the_question_says_so_and_another_drone_starts_afresh(self):
+        from msp_runtime import MSP_MODE_RANGES
+
+        runtime = MspRuntime()
+        frame = bytearray(response_v1(MSP_MODE_RANGES, b''))
+        frame[2] = ord('!')
+        runtime.feed(bytes(frame))
+        self.assertIs(runtime.telemetry['fcSwitchesKnown'], True)
+        self.assertNotIn('fcSwitches', runtime.telemetry)
+        runtime.feed(response_v1(MSP_MODE_RANGES, bytes((0, 7, 32, 48))))
+        self.assertEqual(runtime.telemetry['fcSwitches'][0]['channel'], 11)
+        runtime.start_polling()
+        self.assertEqual(
+            runtime.telemetry['fcSwitches'][0]['channel'], 11, 'the same drone: kept while it is asked again'
+        )
+        runtime.start_polling(same_controller=False)
+        self.assertNotIn('fcSwitches', runtime.telemetry)
+        self.assertIs(runtime.telemetry['fcSwitchesKnown'], False)
 
     def test_msp_fix_numbers_become_fix_types(self):
         # Betaflight: STATE(GPS_FIX) = 2 with its fix; INAV: 0 none, 1 = 2D, 2 = 3D. A real outdoor fix is green (3).

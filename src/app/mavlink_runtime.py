@@ -9,13 +9,19 @@ from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer,
 from pymavlink import mavutil
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
-from fc_switches import ardupilot_rudder, ardupilot_switches, is_switch_param  # noqa: E402
+from fc_switches import (  # noqa: E402
+    ardupilot_rudder,
+    ardupilot_switches,
+    ardupilot_switches_known,
+    is_switch_param,
+)
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
 # listening on every interface let anyone on the LAN / Starlink side feed the OSD fake telemetry.
 DEFAULT_ENDPOINT = "udpin:127.0.0.1:14550"
 OLD_DEFAULTS = ("udpin:0.0.0.0:14550",)  # a setting saved by an older build is moved to this PC only
 HEARTBEAT_TIMEOUT = 3.0
+HEIGHT_WAIT_S = 5.0  # GLOBAL_POSITION_INT gets this long from the start before VFR_HUD’s height is taken
 PRESETS = {"UDP Listen": DEFAULT_ENDPOINT, "UDP Out": "udpout:127.0.0.1:14550", "TCP": "tcp:127.0.0.1:5760"}
 STALE_AFTER = {
     "heartbeat": 3.0,
@@ -128,6 +134,13 @@ class MavlinkWorker(QThread):
         self._last_packet = 0.0
         self._vehicle = None
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
+
+    def forget_controller(self):
+        """Another drone's data come from now on: who the last controller was and its settings go."""
+        self._vehicle = None
+        self._switch_params = {}
+        for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
+            self._data.pop(field, None)
 
     def stop(self):
         self._stop.set()
@@ -284,7 +297,10 @@ class MavlinkWorker(QThread):
             if is_switch_param(name) and value is not None and math.isfinite(value):
                 # Which switch is ARM / the mode switch: the «Пульт» never puts a station action on it.
                 self._switch_params[name] = int(value)
-                self._emit(fcSwitches=ardupilot_switches(self._switch_params))
+                self._emit(
+                    fcSwitches=ardupilot_switches(self._switch_params),
+                    fcSwitchesKnown=ardupilot_switches_known(self._switch_params),
+                )
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
@@ -346,11 +362,14 @@ class MavlinkWorker(QThread):
                 homeBearing=_bearing_deg(self._position, self._home),
             )
         elif kind == "VFR_HUD":
+            # Its height is over the sea on ArduPilot and PX4: only for a controller that never tells the one over the
+            # take-off point (GLOBAL_POSITION_INT); the two never take turns in one field (bench 2.1.46).
+            if self._data.get("relativeAltitude") is None and time.monotonic() - self._started > HEIGHT_WAIT_S:
+                self._emit("position", altitude=float(msg.alt))
             self._emit(
                 "position",
                 groundSpeed=float(msg.groundspeed),
                 heading=float(msg.heading),
-                altitude=float(msg.alt),
                 climb=_num(getattr(msg, "climb", None)),
                 homeDistance=_distance_m(self._home, self._position),
                 homeBearing=_bearing_deg(self._position, self._home),
@@ -538,6 +557,16 @@ class MavlinkRuntime(QObject):
         worker.finished.connect(lambda g=generation, w=worker: self._on_finished(g, w))
         worker.start()
         self.changed.emit()
+
+    def start_polling(self, same_controller=True):
+        """A stream starts through the camera (fc_link)."""
+        if self._worker is not None and not same_controller:
+            self._worker.forget_controller()
+
+    @property
+    def switches_known(self) -> bool:
+        """The controller named all its switches (fc_link asks once more for the ones that got lost)."""
+        return self._telemetry.get("fcSwitchesKnown") is True
 
     @Slot()
     def stop(self):

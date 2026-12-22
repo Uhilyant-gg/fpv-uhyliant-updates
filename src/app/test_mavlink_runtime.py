@@ -64,6 +64,26 @@ class Tests(unittest.TestCase):
         self.assertEqual((snapshot['latitude'], snapshot['longitude']), (49.99, 30.0))
         self.assertEqual((snapshot['homeLatitude'], snapshot['homeLongitude']), (50.0, 30.0))
 
+    def test_one_height_over_the_take_off_point_not_the_one_over_the_sea(self):
+        hud = SimpleNamespace(get_type=lambda: 'VFR_HUD', groundspeed=3.0, heading=90, alt=195.0, climb=0.0)
+        position = SimpleNamespace(
+            get_type=lambda: 'GLOBAL_POSITION_INT', lat=499900000, lon=300000000, relative_alt=15000, hdg=9000
+        )
+
+        def heights(*messages):
+            seen = []
+            with patch('mavlink_runtime.time.monotonic', return_value=10):
+                worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+            with patch.object(worker, '_account', return_value=True):
+                for at, message in messages:
+                    with patch('mavlink_runtime.time.monotonic', return_value=at):
+                        worker._handle(message)
+                        seen.append(worker._snapshot()['altitude'])
+            return seen
+
+        self.assertEqual(heights((10, hud), (11, position), (12, hud), (12.1, position)), [None, 15.0, 15.0, 15.0])
+        self.assertEqual(heights((10, hud), (17, hud)), [None, 195.0], 'a controller that tells only this one')
+
     def test_ardupilot_wind_estimate_for_the_compass(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         wind = SimpleNamespace(get_type=lambda: 'WIND', direction=-90.0, speed=6.4, speed_z=0.0)

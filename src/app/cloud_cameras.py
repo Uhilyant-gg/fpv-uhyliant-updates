@@ -112,6 +112,7 @@ class CloudCameras(QObject):
         self._leave = [x for x in leave if isinstance(x, dict)] if isinstance(leave, list) else []
         self._refused = {k: str(v) for k, v in refused.items()} if isinstance(refused, dict) else {}
         self._asked = {}  # device id -> when it was refused (this run)
+        self._keys = {}  # device id -> its keys, as last seen here (a deleted camera's record is gone already)
         self._busy, self._dirty, self._wait_until = False, False, 0.0
         self._call.connect(self._run_call)
         self._soon = QTimer(self)
@@ -148,6 +149,18 @@ class CloudCameras(QObject):
             self._save()
             self.soon()
 
+    def removed_for_all(self, device_id):
+        """The group's server took the camera out of the group: out of the cloud's list too, also one of another pilot
+        (its own station does that only when it is on again)."""
+        group = self._group.group
+        keys = self._keys.get(device_id) or []
+        cloud = next((str(c.get('id')) for c in group.get('cameras') or [] if str(c.get('id')) in keys), '')
+        if not cloud or group.get('role') not in ('owner', 'admin') or any(x.get('id') == cloud for x in self._leave):
+            return
+        self._leave.append({'gid': self._group.gid, 'id': cloud})
+        self._save()
+        self.soon()
+
     def stock_written(self, device_id):
         """The stock firmware is on the camera (any thread): it is not registered again until it is prepared anew."""
 
@@ -166,6 +179,7 @@ class CloudCameras(QObject):
     def look(self):
         """Do the one thing that is missing in the cloud's group, then look again."""
         group, gid = self._group.group, self._group.gid
+        self._keys.update({x['id']: camera_hashes(x)[:8] for x in self._devices.items})
         if self._busy or not gid or not group.get('me') or self._group.offline or self._clock() < self._wait_until:
             return
         if not self._idle():

@@ -87,7 +87,7 @@ class ControlNotice(QObject):
         recorded once, on the line until it is over (bench 2.1.45, bug 2)."""
         find = getattr(self._agent, "control_off", None)
         off = find() if callable(find) else {}
-        key = off.get("key", "")
+        key = off.get("key", "") if off.get("level") in EVENT_LEVEL else ""  # «unknown»: seconds, nothing to do
         if key == self._off:
             return
         self._off = key

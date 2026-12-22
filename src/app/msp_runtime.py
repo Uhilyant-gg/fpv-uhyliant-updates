@@ -46,6 +46,14 @@ POLL_LIVE = (MSP_RC, MSP_RAW_GPS, MSP_ATTITUDE, MSP_ALTITUDE, MSP_ANALOG, MSP_BA
 POLL_SLOW = (MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BATTERY_CONFIG, MSP_MODE_RANGES)
 
 
+# Asked first at every start of a stream, in turn with MSP_STATUS, until the controller answers (or says it does not know
+# the question), at most POLL_FIRST_TRIES questions: which switch is ARM, and whose mode numbers those are. In the usual
+# round MODE_RANGES came only after 14 s, so at the first «▶» after a station start the controls came on by themselves
+# with the ARM switch up (bench 2.1.46, bug 1).
+POLL_FIRST = (MSP_MODE_RANGES, MSP_FC_VARIANT)
+POLL_FIRST_TRIES = 12
+
+
 def poll_command(index: int) -> int:
     """The question number ``index`` of the polling schedule (index 0 = MSP_API_VERSION)."""
     if index % 2:
@@ -194,7 +202,13 @@ class MspRuntime(QObject):
         # The controller's own settings (battery limits): they do not go stale, they are its configuration.
         self._config = {}
         self._baro = False  # the controller has a barometer (MSP_STATUS sensors)
+        # The height over the take-off point (never the one over the sea, bench 2.1.46: the two took turns on the OSD).
+        self._own_height = False  # the controller gives it itself (MSP_ALTITUDE)
+        self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
+        self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
+        self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
+        self._poll_index = self._first_asked = 0
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -210,6 +224,29 @@ class MspRuntime(QObject):
         self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(100)
         self._emit_timer.timeout.connect(self._emit_changed)
+
+    def start_polling(self, same_controller=True):
+        """A stream starts: its first questions are asked again. Another drone's controller: what the last one said about
+        itself (its switches, limits, name) goes, or its ARM switch would be looked for on the wrong channel."""
+        with self._lock:
+            self._answered = set()
+            self._poll_index = self._first_asked = 0
+            if not same_controller:
+                self._mode_ranges, self._no_ranges = None, False
+                self._baro = self._own_height = False
+                self._sea = self._sea_start = None
+                self._config = {}
+                self._fc_variant = self._fc_version = self._api_version = ''
+
+    def next_question(self) -> int:
+        """The MSP question to ask now (every 250 ms): the first ones of a stream, then the usual round."""
+        with self._lock:
+            missing = [c for c in POLL_FIRST if c not in self._answered]
+            if missing and self._first_asked < POLL_FIRST_TRIES:
+                turn, self._first_asked = self._first_asked, self._first_asked + 1
+                return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
+            index, self._poll_index = self._poll_index, self._poll_index + 1
+        return poll_command(index)
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
@@ -229,6 +266,7 @@ class MspRuntime(QObject):
         data.update(self._config)
         if self._mode_ranges is not None:
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
+        data['fcSwitchesKnown'] = self._mode_ranges is not None or self._no_ranges
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -266,8 +304,12 @@ class MspRuntime(QObject):
                     changed = True
                 if frame.direction == '!':
                     self._error = f'MSP: відповідь із помилкою для команди {frame.command}'
+                    self._answered.add(frame.command)
+                    if frame.command == MSP_MODE_RANGES and self._mode_ranges is None:
+                        self._no_ranges = True
                 else:
                     self._decode(frame.command, frame.payload)
+                    self._answered.add(frame.command)
                     self._error = ''
         if not changed:
             return
@@ -346,9 +388,10 @@ class MspRuntime(QObject):
             # sensors: ACC, BARO, MAG, GPS (bit 3), … — the same order in Betaflight and INAV.
             sensors = struct.unpack_from('<H', payload, 4)[0]
             self._baro = bool(sensors & 0x02)
-            self._set(
-                {'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)}
-            )
+            armed = bool(flags & 1)
+            if not armed or self._values.get('armed') is False:
+                self._sea_start = self._sea  # on the ground: where the flight starts
+            self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})
@@ -357,10 +400,13 @@ class MspRuntime(QObject):
             self._set({'roll': roll / 10, 'pitch': pitch / 10, 'yaw': float(yaw)})
         elif command == MSP_ALTITUDE and len(payload) >= 4:
             height = struct.unpack_from('<i', payload)[0] / 100
-            # The controller's own estimate, over the take-off point (MSP_RAW_GPS's is over the sea). 0 for ever without
-            # a barometer or GPS: that is no height (bench 2.1.45, bug 3).
-            known = self._values.get('gpsPresent') or self._baro
-            self._set({'altitude': height} | ({'relativeAltitude': height} if known else {}))
+            # The controller's own estimate, over the take-off point. 0 for ever without a barometer or GPS: that is no
+            # height (bench 2.1.45, bug 3); nor with GPS alone on an older Betaflight, which needs the barometer for it.
+            self._own_height = self._own_height or self._baro or bool(self._values.get('gpsPresent') and height)
+            if self._own_height:
+                self._set({'altitude': height, 'relativeAltitude': height})
+            elif not self._values.get('gpsPresent'):
+                self._set({'altitude': height})
         elif command == MSP_ANALOG and len(payload) >= 7:
             voltage, mah, rssi, current = struct.unpack_from('<BHHH', payload)
             # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real
@@ -400,8 +446,11 @@ class MspRuntime(QObject):
                     'latitude': lat / 1e7 if fix and (lat or lon) else None,
                     'longitude': lon / 1e7 if fix and (lat or lon) else None,
                     'satellites': sats,
-                    'altitude': float(alt),
                     'groundSpeed': speed / 100,
                     'heading': course / 10,
                 }
             )
+            self._sea = float(alt) if fix >= 3 else self._sea
+            if fix >= 3 and not self._own_height and self._sea_start is not None:
+                over = self._sea - self._sea_start  # the controller has none of its own
+                self._set({'altitude': over, 'relativeAltitude': over})

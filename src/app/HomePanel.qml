@@ -40,7 +40,9 @@ Item {
  // restarts it and it is due back: calm, never «Не в мережі») or "offline" (ConnectionsRuntime.presence).
  function cameraPresence(id) { return (connectionsRuntime.presence || {})[id] || "offline" }
  // Not heard yet = not folded away: «Не в мережі» only for those that stayed silent.
- readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) !== "offline" })
+ // Those that answer stand before those still being checked.
+ readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return ["offline", "checking"].indexOf(root.cameraPresence(x.id)) < 0 })
+  .concat(devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "checking" }))
  readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "offline" })
  // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
  readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion
@@ -607,6 +609,26 @@ Item {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
       Text { text: "Нові паролі камер ще не в копії даних."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
       Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
+     }
+    }
+    // A drone that had a camera 2 and does not see it any more (second_camera): one calm line, one click ends it.
+    Rectangle {
+     id: secondGone
+     objectName: "homeSecondCameraGone"
+     readonly property var lines: typeof secondCamera !== "undefined" && secondCamera !== null ? secondCamera.missing : ({})
+     // Only a camera that answers now: of the others nothing is known.
+     readonly property var first: root.onlineCameras.filter(function (c) { return !!lines[c.id] && root.cameraPresence(c.id) === "online" })[0] || null
+     visible: first !== null
+     Layout.fillWidth: true
+     implicitHeight: 52
+     radius: 10
+     color: theme.surface2
+     border.color: theme.line
+     RowLayout {
+      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
+      Text { objectName: "homeSecondCameraText"; text: secondGone.first ? "«" + secondGone.first.displayName + "». " + secondGone.lines[secondGone.first.id] : ""; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      Button { objectName: "homeSecondCameraForget"; text: "Камери 2 більше немає"; flat: true; onClicked: secondCamera.forget(secondGone.first.id)
+       HoverHint { text: "Станція більше не нагадуватиме. Підключите камеру 2 знову — вона з’явиться сама." } }
      }
     }
     // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced

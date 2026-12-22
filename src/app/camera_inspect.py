@@ -36,6 +36,9 @@ READ_ONLY_COMMANDS = {
     "clock": "date -u +%s",
     # The camera's own WireGuard (Uhiles): when its tunnel last shook hands with the hub («handshake=<s ago>», -1 never).
     "wg": "/usr/bin/uhwg status 2>/dev/null",
+    # The USB video devices (any UVC camera or grabber; found as the camera's own uh_pip does), and how long it is up.
+    "usb": 'for n in /sys/class/video4linux/video*; do [ -f "$n/device/../idVendor" ] && cat "$n/name"; done; '
+    'echo "up=$(cut -d. -f1 /proc/uptime)"',
 }
 CLOCK_SYNC_S = 2.0  # `date` counts whole seconds: a smaller difference is its rounding
 
@@ -74,6 +77,14 @@ def parse_wg(text: str, wall: float) -> dict:
                 return {}
             return {"wgHandshakeAt": round(wall - age, 1) if age >= 0 else -1}
     return {}
+
+
+def parse_usb(text: str) -> dict:
+    """{usb: [the USB video devices' names], uptimeS}; {} = not known (no answer): that is not «none»."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if not lines or not lines[-1].startswith("up=") or not lines[-1][3:].isdigit():
+        return {}
+    return {"usb": list(dict.fromkeys(lines[:-1])), "uptimeS": int(lines[-1][3:])}
 
 
 def parse_ircut(text: str) -> list:
@@ -146,6 +157,9 @@ def read_facts(session, wall=time.time) -> dict:
     # "" = the camera sends to nobody (no «outgoing:» section: it forgot at power-off).
     facts["push"] = camera_outgoing.parse(run("outgoing"))["target"]
     facts.update(parse_wg(run("wg"), wall()))
+    usb = parse_usb(run("usb"))
+    if usb:
+        facts["usbVideo"] = usb
     before = wall()
     clock = run("clock")
     after = wall()

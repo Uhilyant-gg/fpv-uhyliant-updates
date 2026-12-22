@@ -207,7 +207,9 @@ Item {
   [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
   {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],
   // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
-  usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : [])
+  usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : [])
+ // «Камеру 2 не видно…» (second_camera): said, never a colour: the main video flies the drone.
+ readonly property string secondGone: typeof secondCamera !== "undefined" && secondCamera !== null ? (secondCamera.missing[deviceId] || "") : ""
  readonly property bool usbShown: typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.cameraId === deviceId
 
  readonly property string fcWord: {

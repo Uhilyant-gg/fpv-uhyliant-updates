@@ -332,6 +332,18 @@ def test_starlink_outages_the_dishes_reported_are_causes_at_their_own_time():
     ]
 
 
+def test_the_dish_does_not_matter_to_a_flight_over_the_local_network():
+    """Bench 2.1.46, 18:27:51: «Були збої» only because of 5.9 s of Starlink loss; the video came over the LAN."""
+    data = {"sideText": "Starlink", "text": "великі втрати на прийомі", "agoS": 6, "seconds": 5.9, "kind": "loss"}
+    events = [{"t": 130, "time": "", "kind": "starlink", "data": data}]
+    lan = [dict(s, link="local") for s in flight()]
+    verdict = fv.build(lan, events, STARTED, 480)
+    assert verdict["level"] == "ok"
+    assert "воно йшло локальною мережею (тривало 5,9 с)" in verdict["causes"][0]["text"], "still told, in grey"
+    for other in (flight(), [dict(s, link="cloud") for s in flight()], lost(lan, 126, 3)):
+        assert fv.build(other, events, STARTED, 480)["level"] != "ok"
+
+
 def test_a_video_outage_blamed_on_the_dish_next_to_the_pc():
     samples = lost(flight(), 100, 3, verdictCode="camera-unreachable")
     events = [
@@ -506,6 +518,55 @@ def test_the_battery_unplugged_after_the_landing_is_told_with_its_time_and_is_no
         summary = {"durationS": 480, "lostS": 146, "outages": 0, "endLostS": 146, "fpsAvg": 30, "fpsMin": 30}
         tile = fv.tiles(summary)[1]
         assert tile["value"] == "2 хв 26 с" and tile["hint"] == "наприкінці польоту"
+
+
+def powered_off(start=334, total=480, armed=False, silent_from=None):
+    """The seconds as the recorder writes them: 3 s after the power went nobody knows the arm state any more."""
+    samples = lost(flight(armed=armed), start, total - start, verdictCode="camera-unreachable")
+    for i in range(start + 3 if silent_from is None else silent_from, total):
+        samples[i] = dict(samples[i], armed=None, fcOk=False)
+    return samples
+
+
+def test_the_battery_unplugged_long_enough_for_the_station_to_miss_the_camera_is_no_failure_either():
+    """Bench 2.1.46, row 4 (18:29:38): «Камера не відповідає» comes ~11 s after the cut and made it «Серйозні збої»."""
+    events = [
+        alert(337, "telemetry-lost", "Телеметрію втрачено"),
+        {"t": 345, "kind": "camera-lost", "data": {"host": "h"}},
+    ]
+    for camera2 in (False, True):
+        samples = powered_off()
+        if camera2:
+            with_camera2(samples, gone_from=332)
+        verdict = fv.build(samples, events, STARTED, 480)
+        assert (verdict["level"], verdict["noVideoS"], verdict["endLostS"]) == ("ok", 146, 146), verdict["causes"]
+        assert len(verdict["causes"]) == 1 and "вимкнули живлення (без відео 2 хв 26 с)" in verdict["causes"][0]["text"]
+        assert fv.breaks(samples, events) == [] and verdict["recovery"]["text"] == ""
+
+
+def test_a_camera_that_dies_armed_or_with_the_arm_state_unknown_stays_red():
+    events = [{"t": 345, "kind": "camera-lost", "data": {"host": "h"}}]
+    for samples in (powered_off(armed=True), powered_off(silent_from=300)):
+        verdict = fv.build(samples, events, STARTED, 480)
+        assert verdict["level"] == "bad" and "камера перестала відповідати" in verdict["causes"][0]["text"]
+        assert len(fv.breaks(samples, events)) == 1
+
+
+def test_the_battery_changed_on_the_ground_is_no_failure():
+    samples = powered_off(200, 260) + flight(armed=False)[260:]
+    back = {"host": "h", "restarted": True, "reason": "power-on", "uptimeS": 20, "expected": False}
+    events = [
+        {"t": 211, "kind": "camera-lost", "data": {"host": "h"}},
+        alert(203, "telemetry-lost", "Телеметрію втрачено"),
+        {"t": 262, "kind": "camera-back", "data": back},
+    ]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert (verdict["level"], verdict["noVideoS"]) == ("ok", 60), verdict["causes"]
+    assert [c["text"] for c in verdict["causes"]] == ["21:03 — " + fv.POWERED_OFF_ON_GROUND + " (без відео 1 хв)"]
+    hung = [dict(e, data=dict(e["data"], reason="watchdog")) if e["kind"] == "camera-back" else e for e in events]
+    assert fv.build(samples, hung, STARTED, 480)["level"] == "bad", "a camera that hung is a failure on the ground too"
+    flying = powered_off(200, 260, armed=True) + flight()[260:]
+    assert fv.build(flying, events, STARTED, 480)["level"] == "bad"
 
 
 def test_a_camera_2_that_died_alone_or_long_before_is_still_told():

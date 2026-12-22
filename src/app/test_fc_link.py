@@ -355,7 +355,8 @@ def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
     assert msp.telemetry["link"]["fcVariant"] == "INAV" and rt.streaming
     assert rt.text.endswith("через агента камери")
     rt._ask_msp()
-    assert agent.asked == [1], "the station's MSP questions go to the agent"
+    rt._ask_msp()
+    assert agent.asked == [101, 34], "the station's MSP questions go to the agent: armed, then which switch is ARM"
     assert rt.write(b"$M<\x00\xc8\xc8") is False, "the agent writes nothing but read questions"
     # A configurator on the PC must write anything: the SSH reader takes over.
     rt.setExternal(True)
@@ -891,6 +892,90 @@ def test_no_data_from_a_scanned_flight_controller_says_restart_the_camera(tmp_pa
     assert "Перезапустіть камеру, щоб вона його знайшла" in rt.lineFor("cam")["text"]
 
 
+SCAN_S2 = SCAN_BETAFLIGHT.replace("ttyS2", "ttyS1").replace("ttyS3", "ttyS2")  # the port FakeAgent reads
+
+
+def test_the_data_come_back_after_the_camera_restarted_soon_after_the_start(tmp_path):
+    """Bench 2.1.46, bug 2 (18:07:42): the camera restarted less than a minute after the flight's first look for the
+    flight controller. Its scan was older than the restart, a new search was not due yet, and nothing tried again: no
+    controller data until landing. A known port gives its data at once; the new scan is read beside it."""
+    import time
+
+    agent = ReportingAgent(busy=10, uptime=900)
+    agent.ready = True
+    clock = [1000.0]
+    rt, camera = scanning_station(tmp_path, SCAN_S2, clock, agent=agent)
+    rt.surveyOnce()
+    rt._devices.activeId = "cam"
+    rt._searched_at["cam"] = clock[0]  # the look at «▶»
+    rt.setActive(True)
+    assert rt.route == "agent" and agent.started == 1
+    # The camera restarts in flight: its agent is silent, then its own one answers with the port of its config.
+    clock[0] += 50
+    agent.ready = agent.flowing = False
+    agent.report = {}
+    rt._check_route()
+    clock[0] += fl.AGENT_GRACE_S + 1
+    rt._check_route()
+    assert rt.route == ""
+    rt._store["cam"]["scan"]["at"] = time.time() - 120
+    agent.report = {"uptimeS": 12, "cpuBusy": 60}
+    agent.ready = agent.flowing = True
+    clock[0] += 1
+    rt._after_wait()
+    assert rt.route == "agent" and agent.started == 2, "the data are back at once"
+    assert touched(camera) == []
+    rt.setActive(False)
+
+
+def test_a_scan_that_missed_the_controller_does_not_stop_data_that_come(tmp_path):
+    agent = ReportingAgent(busy=10, uptime=900)
+    agent.ready = True
+    rt, camera = scanning_station(tmp_path, SCAN_S2, [1000.0], agent=agent)
+    rt.surveyOnce()
+    rt._devices.activeId = "cam"
+    rt.setActive(True)
+    agent.sink(msp_variant_reply(b"BTFL"))
+    APP.processEvents()
+    assert rt.streaming
+    rt._apply_scan_read("cam", {"found": None, "streams": [], "scan": {"status": "none", "at": 1.0, "found": []}})
+    assert rt.streaming and rt.route == "agent" and rt.hasFcFor("cam")
+    rt.setActive(False)
+
+
+def test_a_look_that_failed_is_repeated_but_never_listens_on_the_ports_again(tmp_path):
+    """No answer at «▶» (the camera busy, a lost packet): looked at again a minute later, only by reading the camera's own
+    result; a camera without a scanner is not searched in flight, a drone without a controller not asked for ever."""
+    clock = [1000.0]
+    rt, camera = scanning_station(tmp_path, SCAN_BETAFLIGHT, clock)
+    good, looks = rt._shell_for, []
+
+    def fails(host):
+        looks.append(host)
+        raise OSError("no answer")
+
+    rt._shell_for = fails
+    rt._devices.activeId = "cam"
+    rt.setActive(True)
+    assert len(looks) == 1 and rt._retry.isActive()
+    rt._start()
+    assert len(looks) == 1 and rt._retry.isActive(), "not more than once a minute, and never a dead end"
+    clock[0] += fl.SEARCH_EVERY_S + 1
+    camera.scan = None  # an image without the scanner: its ports are not listened to now
+    rt._shell_for = good
+    rt._start()
+    assert touched(camera) == [] and not rt.hasFcFor("cam")
+    clock[0] += fl.SEARCH_EVERY_S + 1
+    before = len(camera.commands)
+    rt._start()
+    assert len(camera.commands) == before, "answered: nothing new can come without a restart of the camera"
+    rt.setActive(False)
+    camera.scan = SCAN_BETAFLIGHT
+    rt.setActive(True)
+    assert rt.hasFcFor("cam"), "a new flight looks again"
+    rt.setActive(False)
+
+
 def test_the_scan_is_read_again_after_the_camera_restarted(tmp_path):
     import time
 
@@ -1066,9 +1151,23 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     for _ in range(5):
         rt._ask_params()
     asked = [i for batch in agent.params for i in batch]
-    assert asked == list(range(len(MAV_PARAM_NAMES))) and all(len(b) <= 8 for b in agent.params)
+    assert sorted(asked) == list(range(len(MAV_PARAM_NAMES))) and all(len(b) <= 8 for b in agent.params)
+    assert all(MAV_PARAM_NAMES[i].endswith("_OPTION") for i in asked[:16]), "which switch is ARM comes first"
     rt._ask_params()
     assert len(agent.params) == 5, "the whole list read: a pause"
     rt.setExternal(True)
     assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
     rt.setActive(False)
+
+
+def test_right_after_the_flight_screen_opens_the_data_are_expected_not_missing(tmp_path):
+    """Bench 2.1.46: amber «польотник не видно» for 2–5 s at every «▶» with everything fine."""
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False)
+    assert not rt.expecting
+    rt.setActive(True)
+    assert rt.expecting and rt._first_data.interval() <= 10_000
+    rt._first_data.stop()
+    assert not rt.expecting, "silence longer than that is said"
+    rt.setActive(True)
+    rt.setActive(False)
+    assert not rt.expecting

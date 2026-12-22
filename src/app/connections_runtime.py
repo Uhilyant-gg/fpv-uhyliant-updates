@@ -60,6 +60,7 @@ PROBE_INTERVAL_MS = 5000
 # At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
 # (one at once, one 5 s later), within the 10 s search (owner D6).
 PRESENCE_WINDOW_S = 8.0
+UNSEEN_LONG_S = 24 * 3600  # not seen for a day longer than another camera: not «checking» at the start, «Не в мережі»
 PROBE_TIMEOUT_S = 1.5
 PUNCH_PORT = 9  # discard: the packet only opens the way, nothing answers it
 
@@ -107,6 +108,7 @@ class ConnectionsRuntime(QObject):
     _bound = Signal(str, object)
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
+    usbVideoRead = Signal(str, "QVariantMap")  # camera id, {usb: [names], uptimeS}: second_camera
     _ipv6Checked = Signal(str, object)
     _publicRead = Signal(object)
     _pcV6Read = Signal()
@@ -204,6 +206,7 @@ class ConnectionsRuntime(QObject):
         self._statuses: dict[str, dict[str, dict]] = {}
         # device -> clock() until which it may still be «checking»; -inf once it was heard (its silence = offline).
         self._unheard_until: dict[str, float] = {}
+        self._probed_at: dict[tuple, float] = {}  # (device, kind) -> clock() of its last probe's result
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
         self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
@@ -249,8 +252,10 @@ class ConnectionsRuntime(QObject):
     def presence(self):
         """{device id: "online" (it answers now) / "checking" (just started, not heard yet) / "restarting" (the station
         itself restarts or updates it and it is due back) / "offline"}. Only a real
-        answer counts: its SSH or agent, or its video — never a router port proven open from outside."""
+        answer counts: its SSH or agent, or its video — never a router port proven open from outside. A camera not
+        heard yet and long unseen is «offline» from the start: it never stands among the live ones."""
         out = {}
+        unseen = self._long_unseen()
         for device_id in self._statuses:
             if self._answers(device_id):
                 self._heard(device_id)
@@ -258,12 +263,28 @@ class ConnectionsRuntime(QObject):
             elif camera_journal.restart_pending(device_id):
                 out[device_id] = "restarting"
             else:
-                waiting = self._clock() < self._unheard_until.get(device_id, -1e18)
+                waiting = self._clock() < self._unheard_until.get(device_id, -1e18) and device_id not in unseen
                 out[device_id] = "checking" if waiting else "offline"
         if "restarting" in out.values() and not self._restart_timer.isActive():
             self._restart_told = dict(out)
             self._restart_timer.start()
         return out
+
+    def answerAge(self, device_id, kind) -> float:
+        """Seconds since the last probe of this connection ended (it answered or not); inf when never probed. The
+        status itself says nothing about its age: the types not in use are probed only now and then."""
+        return self._clock() - self._probed_at.get((device_id, kind), float("-inf"))
+
+    def _long_unseen(self) -> set:
+        """The cameras last seen much earlier than the one seen last (or never, while others were): the retired camera
+        stood first in the list for 8 s after every station start, before the live one (bench 2.1.46)."""
+        seen = {}
+        for item in self._devices.homeItems:
+            stamp = getattr(self._devices, "seenAt", None)
+            device_id = item.get("id", "")
+            seen[device_id] = stamp(device_id) if callable(stamp) else int(item.get("lastObservedAt") or 0)
+        newest = max(seen.values(), default=0)
+        return {d for d, at in seen.items() if newest - at > UNSEEN_LONG_S}
 
     def _look_at_restarts(self):
         now = self.presence
@@ -1736,6 +1757,8 @@ class ConnectionsRuntime(QObject):
         if result.get("state") != "read" or device_id not in self._statuses:
             return
         self._inspect_at[device_id] = (self._clock(), True)
+        if result.get("usbVideo"):
+            self.usbVideoRead.emit(device_id, result["usbVideo"])
         addresses = self._addresses.setdefault(device_id, {})
         old_pins = (addresses.get("facts") or {}).get("ircutPins") or []
         addresses["facts"] = {k: result[k] for k in cp.FACT_KEYS if k in result}
@@ -1849,6 +1872,7 @@ class ConnectionsRuntime(QObject):
         if device_id not in self._statuses or self._host(device_id, kind) != host:
             return  # the camera or its address changed while probing
         state = "available" if latency is not None else "unavailable"
+        self._probed_at[(device_id, kind)] = self._clock()
         self._statuses[device_id][kind] = cp.status_entry(state, latency, None)
         if state == "available":
             self._heard(device_id)

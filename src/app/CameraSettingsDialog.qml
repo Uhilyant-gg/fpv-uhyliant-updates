@@ -199,8 +199,9 @@ Popup {
 
  function forget() {
   confirmDelete = false
+  var pilot = typeof groupServer !== "undefined" && groupServer !== null ? (groupServer.flights[deviceId] || "") : ""
   if (devicesModel.forgetDevice(deviceId)) close()
-  else error = "Не вдалося видалити камеру."
+  else error = pilot !== "" ? "Камеру зараз веде " + pilot + ". Видалити можна після польоту." : "Не вдалося видалити камеру."
  }
 
  // The name is kept when the window closes (owner 2026-12-10: no «Зберегти»); the station keeps every address itself.
@@ -426,7 +427,11 @@ Popup {
    objectName: "cameraDeleteRow"
    visible: !root.online && !root.restarting && root.confirmDelete
    level: "warn"
-   title: "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"
+   // In a group: for everyone (the station that added it, the owner), or another pilot's camera only from this list.
+   readonly property string scope: visible && typeof groupServer !== "undefined" && groupServer !== null ? groupServer.deleteScope(root.deviceId) : ""
+   title: scope === "all" ? "Камеру буде видалено для всієї групи: назву, пароль, пресети, адреси. Видалити?"
+    : scope === "mine" ? "Камеру додав інший пілот: вона зникне лише з вашого списку. Видалити?"
+    : "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"
    RowLayout {
     spacing: 6
     WindowButton { objectName: "cameraDeleteYes"; text: "Так, видалити"; primary: true; onClicked: root.forget() }

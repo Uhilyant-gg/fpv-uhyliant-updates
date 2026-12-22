@@ -62,6 +62,8 @@
  *   held=/tmp/uh-uart-boot   (the ports the boot scan holds open: their line settings are never touched)
  *   heard=/tmp/uhagent.heard (the last signed status request, «at=<uptime s>», at most every HEARD_EVERY_MS: Uhiles'
  *                             uhguard counts the station as there while it comes; empty = not written)
+ *   take=1                    (the agent the image starts at boot, S97uhagent: status only, but the station whose key it
+ *                              has may give it the controls, type 11: see «the controls after a restart in flight»)
  *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   heat=870,1000             (the chip's temperatures, 0.1 °C, from which the video is eased: see «heat» below)
@@ -233,6 +235,14 @@ static int control = 0;
  * agent and the flight controller's port stay as they are (real camera 2026-12-08: every restart to switch control
  * touched the UART while Betaflight streamed and the SSC30KQ hung). Starts off: nothing is written until it is on. */
 static int control_cap = 0;
+/* take=1: this start's own number (hex), told in every status answer («uh_take»); "" = the controls cannot be taken. */
+#define TAKE_NONCE 16
+static int take_ok = 0;
+static char take_nonce[2 * TAKE_NONCE + 1] = "";
+static uint8_t take_tag[MAC_LEN];  /* the one request looked at in this start: its copy is answered again */
+static int take_seen = 0;
+static char session_path[128] = "/tmp/uhagent.session";
+static char *conf_arg = NULL;  /* argv[1], as the station reads it in the command line */
 static char metrics_host[64] = "127.0.0.1";
 static int metrics_port = 80;
 static char temp_cmd[128] = "ipcinfo --temp";
@@ -437,6 +447,8 @@ static void load_config(const char *path) {
         }
         else if (!strcmp(line, "protocol")) { mavlink = !strcmp(v, "mavlink"); crsf = !strcmp(v, "crsf"); }
         else if (!strcmp(line, "udp")) udp_port = atoi(v);
+        else if (!strcmp(line, "take")) take_ok = atoi(v) == 1;
+        else if (!strcmp(line, "session")) snprintf(session_path, sizeof session_path, "%s", v);
         else if (!strcmp(line, "timeout_ms")) timeout_ms = atoi(v);
         else if (!strcmp(line, "hold_ms")) hold_ms = atoi(v);
         else if (!strcmp(line, "failsafe")) failsafe = !strcmp(v, "hold") ? FS_HOLD : !strcmp(v, "values") ? FS_VALUES : FS_STOP;
@@ -489,16 +501,18 @@ static speed_t speed_of(int b) {
  * open of one is never the first (no driver start-up) and the agent NEVER changes its line settings: on the SSC30KQ
  * any tcsetattr reprograms the UART's divisor and LCR, and under a flight controller's stream that is the race that
  * hung the camera (ms_uart DLAB/IRQ). A held port that is not raw is left as it is and not used (marked bad). */
-static int port_held(const char *path) {
+static int held_speed(const char *path) {
     FILE *f = fopen(held_path, "r");
-    if (!f) return 0;
+    if (!f) return -1;
     char p[128];
-    int s, held = 0;
+    int s, held = -1;
     while (fscanf(f, "%127s %d", p, &s) == 2)
-        if (!strcmp(p, path)) { held = 1; break; }
+        if (!strcmp(p, path)) { held = s; break; }
     fclose(f);
     return held;
 }
+
+static int port_held(const char *path) { return held_speed(path) >= 0; }
 
 /* Raw enough for the agent: no byte changed or swallowed either way (no XON/XOFF, no CR/LF, no echo, no line editing),
  * 8 bits, no parity, receiving, no modem lines. Exactly what cfmakeraw + CLOCAL | CREAD gives; nothing else counts. */
@@ -3111,7 +3125,7 @@ static void trk_pass(int sock) {
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
  * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
  * offer taken back), 8 = a reader takes the drone (only after TAKEOVER_MS of the pilot's silence), 10 = a reader
- * accepts the drone offered to it). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
+ * accepts the drone offered to it, 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
  * the settings in its status requests are taken.
  * seq(u32 LE) count(u8) count*u16 LE, then HMAC-SHA256(key, everything before) cut to 16 bytes. A status request
  * carries the spares for the video in % (0 = none) and (v5) bit 0 of a second value: send the flight controller's
@@ -3209,21 +3223,223 @@ static size_t slot_text(char *out, size_t cap, int64_t now) {
     }
     n = snprintf(out + used, cap - used, "uh_changes %u\n", pilot_changes);
     if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    if (take_nonce[0]) {
+        n = snprintf(out + used, cap - used, "uh_take %s\n", take_nonce);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
     return used;
+}
+
+/* The status answer to the station `sl`, tagged with its own key; seq: its request's number. */
+static void status_answer(int sock, struct slot *sl, const uint8_t *seq, struct sockaddr_storage *from,
+                          socklen_t fromlen, int64_t now) {
+    /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
+     * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read, bit 1: the video
+     * is watched, bit 2: spares go from the video's own port, bit 3: the encoder bridge is there, bit 4: control=2, the
+     * controls are switched by the status request, bit 6: the hold time is taken from the status request, bit 7:
+     * the channels' port cannot be written: at another speed than the scan's, or it does not open)
+     * fec_pct(u8) flows(u8)
+     * fec_data(u32) fec_spares(u32) copies(u32), (v5) fc(u8: bit 0 a port in the config, bit 1 the data go out
+     * now, bit 2 the port is at another speed, bit 3 the port does not open, bit 4 MSP, bit 5 MAVLink, bit 6 CRSF,
+     * bit 7 the channels go as CRSF RC_CHANNELS_PACKED)
+     * fc_bytes(u32) fc_packets(u32) fc_asks(u32) fc_refused(u32), mlen(u16) then mlen bytes of /metrics lines,
+     * then the tag. */
+    uint8_t r[63 + METRICS_MAX + SLOT_TEXT_MAX + VP_BLOCK + MAC_LEN], tag[32];
+    int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
+    r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
+    memcpy(r + 4, seq, 4);
+    r[8] = (uint8_t)state_at(now);
+    memcpy(r + 9, &frames, 4); memcpy(r + 13, &rejected, 4);
+    uint16_t a = age > 0xFFFF ? 0xFFFF : (uint16_t)age;
+    r[17] = a & 0xff; r[18] = a >> 8; r[19] = (uint8_t)failsafe; r[20] = (uint8_t)control;
+    pthread_mutex_lock(&health_lock);
+    uint16_t t = (uint16_t)temp_dc, mlen = (uint16_t)strlen(metrics_text);
+    r[21] = t & 0xff; r[22] = t >> 8; r[23] = load_c & 0xff; r[24] = load_c >> 8;
+    memcpy(r + 25, &uptime_s, 4);
+    r[29] = (uint8_t)((metrics_ok ? 1 : 0) | (fec_sock >= 0 ? 2 : 0) | (fec_raw_ok ? 4 : 0) | (enc_host[0] ? 8 : 0) |
+                      (control_cap ? 16 : 0) | (enc_host[0] ? 32 : 0) | 64 |
+                      (rc_path[0] && (rc_speed_bad || rc_open_failed) ? 128 : 0));
+    r[30] = (uint8_t)fec_pct; r[31] = (uint8_t)fec_flows_live(now);
+    memcpy(r + 32, &fec_data, 4); memcpy(r + 36, &fec_spares, 4); memcpy(r + 40, &copies, 4);
+    r[44] = (uint8_t)((port[0] ? 1 : 0) | (fc_reading(now) && fc_fd >= 0 && !fc_speed_bad ? 2 : 0) |
+                      (fc_speed_bad ? 4 : 0) | (fc_open_failed ? 8 : 0) |
+                      (port[0] ? (mavlink ? 32 : crsf ? 64 : 16) : 0) |
+                      (rc_path[0] && rc_proto == RC_CRSF ? 128 : 0));
+    memcpy(r + 45, &fc_bytes, 4); memcpy(r + 49, &fc_packets, 4);
+    memcpy(r + 53, &fc_asks, 4); memcpy(r + 57, &fc_refused, 4);
+    memcpy(r + 63, metrics_text, mlen);
+    pthread_mutex_unlock(&health_lock);
+    mlen = (uint16_t)(mlen + slot_text((char *)r + 63 + mlen, SLOT_TEXT_MAX, now));
+    r[61] = mlen & 0xff; r[62] = mlen >> 8;
+    size_t len = 63 + mlen;
+    if (enc_host[0]) { vp_block(r + len); len += VP_BLOCK; }  /* (bit 5) the video presets on the camera */
+    hmac_sha256k(sl->key, r, len, tag);  /* to the station that asked, with its own key */
+    memcpy(r + len, tag, MAC_LEN);
+    sendto(sock, r, len + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
+}
+
+/* ---- The controls after a camera restart in flight (type 11, owner 2026-12-22, bench 2.1.46) ---------------------
+ * The image starts this agent at boot STATUS ONLY (S97uhagent, a key kept for this camera). A drone flown over IP whose
+ * camera restarted in the air had to wait 1-2 s more, until the station logged in and put an agent with the controls in
+ * its place. Now that station asks this very agent:
+ *   - only with take=1 in the config, only the station whose key the config holds (slot 0, the pilot);
+ *   - the request (text lines) names the number this start made for itself (uh_take): a request recorded in an earlier
+ *     boot, whose key is the same, gives nothing;
+ *   - ONE such request is looked at in a start, whatever its outcome (its copies, sent because the answer may be lost,
+ *     only get the answer again): nothing recorded can be tried later, when the ports are ready;
+ *   - from the request on that station talks with a NEW key, HMAC(boot key, number + the station's salt): nothing
+ *     recorded with the boot key, channels included, is ever taken again;
+ *   - the ports only as the boot scan holds them, at that very speed: nothing is opened first, no speed is changed.
+ * The controls are then as in an agent started with control=2: off until the station's status request switches them on.
+ * Anything not in order: nothing changes, the answer goes with the old key, the station starts its own agent as before. */
+static void take_start(void) {
+    uint8_t seed[32 + 16 + 40] = {0}, mixed[32];
+    if (!take_ok || control || control_cap) return;
+    FILE *f = fopen("/dev/urandom", "r");
+    size_t got = f ? fread(seed, 1, 32, f) : 0;
+    if (f) fclose(f);
+    if (got != 32) return;
+    /* A pool still poor this early in the boot: the clocks and the kernel's own name of this boot beside it. */
+    int64_t us = now_us();
+    struct timespec wall;
+    clock_gettime(CLOCK_REALTIME, &wall);
+    memcpy(seed + 32, &us, sizeof us);
+    int64_t ns = (int64_t)wall.tv_sec * 1000000000LL + wall.tv_nsec;
+    memcpy(seed + 40, &ns, sizeof ns);
+    f = fopen("/proc/sys/kernel/random/boot_id", "r");
+    if (f) { got = fread(seed + 48, 1, 36, f); fclose(f); }
+    hmac_sha256k(slots[0].key, seed, sizeof seed, mixed);
+    for (int i = 0; i < TAKE_NONCE; i++) snprintf(take_nonce + 2 * i, 3, "%02x", mixed[i]);
+}
+
+/* The session file the stations read (whose agent runs here, with which key): this one steers now. */
+static void take_session(const char *wkey) {
+    char tmp[140], line[512];
+    snprintf(tmp, sizeof tmp, "%s.new", session_path);
+    FILE *in = fopen(session_path, "r");
+    if (!in) return;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    FILE *out = fd >= 0 ? fdopen(fd, "w") : NULL;
+    if (!out) { if (fd >= 0) close(fd); fclose(in); return; }
+    while (fgets(line, sizeof line, in)) {
+        static const char *const own[] = {"control=", "wkey=", "port=", "baud=", "protocol=", "rc_port=", "rc_baud=",
+                                          "rc_protocol=", "failsafe=", "take="};
+        int drop = 0;
+        for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) drop |= !strncmp(line, own[i], strlen(own[i]));
+        if (!drop) fputs(line, out);
+    }
+    fclose(in);
+    static const char *const names[] = {"msp", "mavlink", "crsf"};
+    if (port[0]) fprintf(out, "port=%s\nbaud=%d\nprotocol=%s\n", port, baud, names[mavlink ? 1 : crsf ? 2 : 0]);
+    if (strcmp(rc_path, port)) fprintf(out, "rc_port=%s\nrc_baud=%d\nrc_protocol=%s\n", rc_path, rc_baud, names[rc_proto]);
+    fprintf(out, "failsafe=%s\ncontrol=2\nwkey=%s\n", failsafe == FS_HOLD ? "hold" : "stop", wkey);
+    if (fclose(out) != 0 || rename(tmp, session_path) != 0) unlink(tmp);
+}
+
+static int take_port_ok(const char *path, int speed) {
+    return !strncmp(path, "/dev/", 5) && speed > 0 && held_speed(path) == speed;
+}
+
+static int take_proto(const char *v) {
+    return !strcmp(v, "msp") ? RC_MSP : !strcmp(v, "mavlink") ? RC_MAVLINK : !strcmp(v, "crsf") ? RC_CRSF : -1;
+}
+
+/* 1 = the controls are this station's now (off until its next status request), 0 = nothing changed. */
+static int take_controls(char *text, int64_t now) {
+    char fc[128] = "", rc[128] = "", wkey[200] = "", nonce[2 * TAKE_NONCE + 1];
+    uint8_t salt[KEY_LEN], msg[7 + 2 * TAKE_NONCE + KEY_LEN], key[32];
+    int fc_speed = 0, fc_proto = -1, rc_speed = 0, proto = -1, fs = -1, wait = 500, hold = hold_ms, salted = 0;
+    memcpy(nonce, take_nonce, sizeof nonce);
+    take_nonce[0] = 0;
+    if (pilot != 0 || control || control_cap) return 0;
+    char *save = NULL;
+    for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *v = strchr(line, '=');
+        if (!v) continue;
+        *v++ = 0;
+        if (!strcmp(line, "salt")) salted = parse_key(v, salt);
+        else if (!strcmp(line, "port")) snprintf(fc, sizeof fc, "%s", v);
+        else if (!strcmp(line, "baud")) fc_speed = atoi(v);
+        else if (!strcmp(line, "protocol")) fc_proto = take_proto(v);
+        else if (!strcmp(line, "rc_port")) snprintf(rc, sizeof rc, "%s", v);
+        else if (!strcmp(line, "rc_baud")) rc_speed = atoi(v);
+        else if (!strcmp(line, "rc_protocol")) proto = take_proto(v);
+        else if (!strcmp(line, "failsafe")) fs = !strcmp(v, "stop") ? FS_STOP : !strcmp(v, "hold") ? FS_HOLD : -1;
+        else if (!strcmp(line, "timeout_ms")) wait = atoi(v);
+        else if (!strcmp(line, "hold_ms")) hold = atoi(v);
+        else if (!strcmp(line, "wkey")) snprintf(wkey, sizeof wkey, "%s", v);
+    }
+    if (!salted || fs < 0 || wait < 100 || wait > 2000 || hold < 0 || hold > HOLD_MAX_MS) return 0;
+    for (const char *c = wkey; *c; c++)
+        if (hexval(*c) < 0) return 0;
+    /* The flight controller's port: the one this agent has already, or (it has none) the one the scan holds. */
+    if (!fc[0] || fc_proto < 0 || !take_port_ok(fc, fc_speed)) return 0;
+    if (port[0] && (strcmp(port, fc) || baud != fc_speed || fc_proto != (mavlink ? RC_MAVLINK : crsf ? RC_CRSF : RC_MSP)))
+        return 0;
+    if (!rc[0]) { snprintf(rc, sizeof rc, "%s", fc); rc_speed = fc_speed; proto = fc_proto; }
+    else if (proto < 0 || !take_port_ok(rc, rc_speed)) return 0;
+    /* All in order: nothing above changed anything, everything below is done at once. */
+    if (!port[0]) {
+        snprintf(port, sizeof port, "%s", fc);
+        baud = fc_speed; mavlink = fc_proto == RC_MAVLINK; crsf = fc_proto == RC_CRSF;
+    }
+    snprintf(rc_path, sizeof rc_path, "%s", rc);
+    rc_baud = rc_speed; rc_proto = proto; rc_proto_set = 1; rc_checked_ms = 0;
+    failsafe = fs; timeout_ms = wait; hold_ms = hold;
+    last_frame_ms = -1; ch_count = 0;
+    control_cap = 1;
+    memcpy(msg, "uh-take", 7);
+    memcpy(msg + 7, nonce, 2 * TAKE_NONCE);
+    memcpy(msg + 7 + 2 * TAKE_NONCE, salt, KEY_LEN);
+    hmac_sha256k(slots[0].key, msg, sizeof msg, key);
+    memcpy(slots[0].key, key, KEY_LEN);
+    slots[0].last_seq = slots[0].ch_seq = zone_seq = 0;
+    memset(slots[0].last_tag, 0, MAC_LEN);
+    memset(slots[0].ch_tag, 0, MAC_LEN);
+    slots[0].heard_ms = now;
+    /* The stations tell an agent that may steer (never stopped in the air) from the status-only one the image started
+     * by the config's name in the command line («uhagent.boot.conf»): this one is not status only any more. */
+    char *mark = conf_arg ? strstr(conf_arg, ".boot.conf") : NULL;
+    if (mark) memcpy(mark, ".conf\0\0\0\0\0", 10);
+    take_session(wkey);
+    fprintf(stderr, "uhagent: the controls taken by the station\n");
+    return 1;
+}
+
+/* A type 11 packet; mine: tagged with slot 0's key as it is now. Its first line is «nonce=<uh_take>». Not numbered like
+ * the others (the number of this start is what makes it new): a later packet of the station's never spoils its copy. */
+static void take_request(int sock, const uint8_t *b, int n, int mine, struct sockaddr_storage *from, socklen_t fromlen) {
+    int64_t now = now_ms();
+    char text[2 * 255 + 1], want[8 + 2 * TAKE_NONCE + 1];
+    size_t len = (size_t)b[8] * 2;
+    int copy = take_seen && !memcmp(b + n - MAC_LEN, take_tag, MAC_LEN);
+    if (!copy) {
+        memcpy(text, b + 9, len);
+        text[len] = 0;
+        size_t head = (size_t)snprintf(want, sizeof want, "nonce=%s\n", take_nonce);
+        if (!mine || !take_nonce[0] || strncmp(text, want, head)) { rejected++; return; }
+        memcpy(take_tag, b + n - MAC_LEN, MAC_LEN);
+        take_seen = 1;
+        slots[0].heard_ms = now;
+        take_controls(text + head, now);
+    }
+    status_answer(sock, &slots[0], b + 4, from, fromlen, now);  /* with the new key: taken; with the old one: refused */
 }
 
 static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *from, socklen_t fromlen) {
     if (n < 9 + MAC_LEN || b[0] != 'U' || b[1] != 'H' || b[2] != VERSION) { rejected++; return; }
     int count = b[8];
-    if ((count > 32 && b[3] != 5) || n != 9 + 2 * count + MAC_LEN) { rejected++; return; }
+    if ((count > 32 && b[3] != 5 && b[3] != 11) || n != 9 + 2 * count + MAC_LEN) { rejected++; return; }
     /* Whose packet: the pilot's key first (the 50 Hz channels), then the readers'. */
     int me = pilot;
     if (!tag_ok(slots[me].key, b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) {
         me = -1;
         for (int i = 0; i < SLOT_MAX && me < 0; i++)
             if (slots[i].used && i != pilot && tag_ok(slots[i].key, b, (size_t)(n - MAC_LEN), b + n - MAC_LEN)) me = i;
+        if (me < 0 && b[3] == 11) { take_request(sock, b, n, 0, from, fromlen); return; }  /* maybe its copy */
         if (me < 0) { rejected++; return; }
     }
+    if (b[3] == 11) { take_request(sock, b, n, me == 0, from, fromlen); return; }
     struct slot *sl = &slots[me];
     int is_pilot = me == pilot;
     uint32_t seq = b[4] | b[5] << 8 | b[6] << 16 | (uint32_t)b[7] << 24;
@@ -3321,7 +3537,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             /* A reader: only its wish for the flight controller's data (it sees the flight too, owner 2026-12-11);
              * nothing else of its request is taken. */
             fc_keep(sock, now);
-            goto answer;
+            status_answer(sock, sl, b + 4, from, fromlen, now);
+            return;
         }
         if (count >= 1) fec_set(b[9] | b[10] << 8);
         pthread_mutex_lock(&vp_lock);
@@ -3343,51 +3560,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
         if (count >= 13) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
         fc_keep(sock, now);
-    answer:;
-        /* Status (little endian): "UH" version 0x82 seq state frames(u32) rejected(u32) age_ms(u16) failsafe
-         * control temp(i16, 0.1 °C) load(u16, ×100) uptime(u32 s) flags(bit 0: /metrics read, bit 1: the video
-         * is watched, bit 2: spares go from the video's own port, bit 3: the encoder bridge is there, bit 4: control=2, the
-         * controls are switched by the status request, bit 6: the hold time is taken from the status request, bit 7:
-         * the channels' port cannot be written: at another speed than the scan's, or it does not open)
-         * fec_pct(u8) flows(u8)
-         * fec_data(u32) fec_spares(u32) copies(u32), (v5) fc(u8: bit 0 a port in the config, bit 1 the data go out
-         * now, bit 2 the port is at another speed, bit 3 the port does not open, bit 4 MSP, bit 5 MAVLink, bit 6 CRSF,
-         * bit 7 the channels go as CRSF RC_CHANNELS_PACKED)
-         * fc_bytes(u32) fc_packets(u32) fc_asks(u32) fc_refused(u32), mlen(u16) then mlen bytes of /metrics lines,
-         * then the tag. */
-        uint8_t r[63 + METRICS_MAX + SLOT_TEXT_MAX + VP_BLOCK + MAC_LEN], tag[32];
-        int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
-        r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
-        memcpy(r + 4, b + 4, 4);
-        r[8] = (uint8_t)state_at(now);
-        memcpy(r + 9, &frames, 4); memcpy(r + 13, &rejected, 4);
-        uint16_t a = age > 0xFFFF ? 0xFFFF : (uint16_t)age;
-        r[17] = a & 0xff; r[18] = a >> 8; r[19] = (uint8_t)failsafe; r[20] = (uint8_t)control;
-        pthread_mutex_lock(&health_lock);
-        uint16_t t = (uint16_t)temp_dc, mlen = (uint16_t)strlen(metrics_text);
-        r[21] = t & 0xff; r[22] = t >> 8; r[23] = load_c & 0xff; r[24] = load_c >> 8;
-        memcpy(r + 25, &uptime_s, 4);
-        r[29] = (uint8_t)((metrics_ok ? 1 : 0) | (fec_sock >= 0 ? 2 : 0) | (fec_raw_ok ? 4 : 0) | (enc_host[0] ? 8 : 0) |
-                          (control_cap ? 16 : 0) | (enc_host[0] ? 32 : 0) | 64 |
-                          (rc_path[0] && (rc_speed_bad || rc_open_failed) ? 128 : 0));
-        r[30] = (uint8_t)fec_pct; r[31] = (uint8_t)fec_flows_live(now);
-        memcpy(r + 32, &fec_data, 4); memcpy(r + 36, &fec_spares, 4); memcpy(r + 40, &copies, 4);
-        r[44] = (uint8_t)((port[0] ? 1 : 0) | (fc_reading(now) && fc_fd >= 0 && !fc_speed_bad ? 2 : 0) |
-                          (fc_speed_bad ? 4 : 0) | (fc_open_failed ? 8 : 0) |
-                          (port[0] ? (mavlink ? 32 : crsf ? 64 : 16) : 0) |
-                          (rc_path[0] && rc_proto == RC_CRSF ? 128 : 0));
-        memcpy(r + 45, &fc_bytes, 4); memcpy(r + 49, &fc_packets, 4);
-        memcpy(r + 53, &fc_asks, 4); memcpy(r + 57, &fc_refused, 4);
-        memcpy(r + 63, metrics_text, mlen);
-        pthread_mutex_unlock(&health_lock);
-        mlen = (uint16_t)(mlen + slot_text((char *)r + 63 + mlen, SLOT_TEXT_MAX, now));
-        r[61] = mlen & 0xff; r[62] = mlen >> 8;
-        size_t len = 63 + mlen;
-        if (enc_host[0]) { vp_block(r + len); len += VP_BLOCK; }  /* (bit 5) the video presets on the camera */
-        hmac_sha256k(sl->key, r, len, tag);  /* to the station that asked, with its own key */
-        memcpy(r + len, tag, MAC_LEN);
-        sendto(sock, r, len + MAC_LEN, 0, (struct sockaddr *)from, fromlen);
-        (void)sent;
+        status_answer(sock, sl, b + 4, from, fromlen, now);
     }
 }
 
@@ -3984,6 +4157,8 @@ static int sc_main(int argc, char **argv) {
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--scan-fc")) return sc_main(argc - 1, argv + 1);
     load_config(argc > 1 ? argv[1] : "/etc/uhagent.conf");
+    if (argc > 1) conf_arg = argv[1];
+    take_start();
     signal(SIGPIPE, SIG_IGN);
     pthread_t health;
     pthread_create(&health, NULL, health_loop, NULL);

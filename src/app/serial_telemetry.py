@@ -6,7 +6,7 @@ import threading
 import app_paths
 from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
-from msp_runtime import build_request, poll_command
+from msp_runtime import build_request
 
 
 class BackgroundFeed:
@@ -118,6 +118,7 @@ class SerialTelemetryTransport(QObject):
             return False
         self._error = ""
         if self._poll_commands:
+            self._stream_starts()
             self._poll.start()
         self.changed.emit()
         return True
@@ -139,18 +140,24 @@ class SerialTelemetryTransport(QObject):
             self._error = f"{self.protocol}: {self._serial.errorString()}"
             self.changed.emit()
 
+    def _stream_starts(self):
+        pass
+
     def _poll_once(self):
         if not self._serial.isOpen() or not self._poll_commands:
             return
         schedule = self._poll_commands
-        command = schedule(self._poll_index) if callable(schedule) else schedule[self._poll_index % len(schedule)]
+        command = schedule() if callable(schedule) else schedule[self._poll_index % len(schedule)]
         self._poll_index += 1
         self._serial.write(build_request(command))
 
 
 class MspSerialTransport(SerialTelemetryTransport):
     def __init__(self, runtime):
-        super().__init__(runtime, "msp", "MSP", 115200, poll_command)
+        super().__init__(runtime, "msp", "MSP", 115200, lambda: runtime.next_question())
+
+    def _stream_starts(self):
+        self.runtime.start_polling(same_controller=False)  # whatever is on this port now
 
 
 class CrsfSerialTransport(SerialTelemetryTransport):

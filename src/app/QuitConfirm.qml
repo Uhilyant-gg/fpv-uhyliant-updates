@@ -17,6 +17,8 @@ Popup {
         border.color: theme.lineStrong
     }
     readonly property bool armed: t.armed === true && t.connected === true
+    // This station's radio steers a drone that is not known to be on the ground: leaving ends that (camera_agent).
+    readonly property string warning: w.mayBeArmed() && typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
     ColumnLayout {
         width: parent.width
         spacing: 12
@@ -27,8 +29,10 @@ Popup {
             font.bold: true
         }
         Text {
-            text: quitConfirm.armed ? "Дрон заармлено. Після виходу на станції зникнуть відео й телеметрія; на сам дрон це не впливає." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
-            color: quitConfirm.armed ? theme.bad : sub
+            objectName: "quitConfirmText"
+            text: quitConfirm.warning !== "" ? (quitConfirm.armed ? "Дрон заармлено. " : "Дрон може бути заармлено. ") + quitConfirm.warning
+                : quitConfirm.armed ? "Дрон заармлено. На станції зникнуть відео й телеметрія; керує ним не ця станція, тож на сам дрон це не вплине." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
+            color: quitConfirm.armed || quitConfirm.warning !== "" ? theme.bad : sub
             wrapMode: Text.Wrap
             Layout.fillWidth: true
             font.pixelSize: 14
