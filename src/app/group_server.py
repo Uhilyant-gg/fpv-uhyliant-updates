@@ -37,6 +37,7 @@ FIRST_WAIT = 30
 MAX_WAIT = 900
 PARALLEL_CHECKS = 2
 FLIGHT_HOLD = 45
+REMOVED_KEPT = 200  # the cameras deleted from the group the server remembers, so that no old copy brings one back
 KEY_JOURNAL = 200  # the hub-key changes the server remembers (audit B1)
 CAMERA_KEYS = (
     'id',
@@ -51,6 +52,16 @@ CAMERA_KEYS = (
     'archived',
     'updatedAt',
 )  # addedBy / addedNode / changedBy are the server's own
+
+
+def prepared_at(record) -> int:
+    """When a station prepared this camera (its record's own mark); 0 = never."""
+    identity = record.get('identity') if isinstance(record.get('identity'), dict) else {}
+    prepared = identity.get('prepared') if isinstance(identity.get('prepared'), dict) else {}
+    try:
+        return int(prepared.get('at') or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 # The station's WireGuard hub (wireguard_hub.WireGuardHub.remove), set by main: a member's «Втрачено» takes the
@@ -682,7 +693,13 @@ class GroupServerState:
         if own:
             record = self.keys.get('cameraPassword') or {}
             cams = cp.clean_cameras(record.get('cams'))
+        removed = self.data.setdefault('removed', {})
         for device_id in list(cams):
+            if device_id in removed:
+                # Nobody puts a new password on a camera that left the group: its own must stay known, however many
+                # times the others change. It gets a new one when it is added again.
+                removed[device_id]['rotate'] = True
+                continue
             cams[device_id] = (cams[device_id] + [cp.new_gen(self.clock, cams[device_id])])[-cp.KEEP :]
         if own and cams:
             self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
@@ -742,6 +759,15 @@ class GroupServerState:
             cid = clean(record.get('id'), 64)
             if not cid or not clean(record.get('name')):
                 return 400, {'error': 'camera'}
+            note = self.data.setdefault('removed', {}).get(cid)
+            if note is not None:
+                # Deleted from the group: an old copy never brings it back, only a camera added or prepared anew (a
+                # station before 2.1.47 cannot say «anew»: its new preparation does).
+                if not record.get('anew') and prepared_at(record) <= int(note.get('prepared') or 0):
+                    return 410, {'error': 'removed'}
+                del self.data['removed'][cid]
+                if note.get('rotate'):
+                    self._rotate_one(cid)
             cameras = self.data.setdefault('cameras', {})
             old = cameras.get(cid)
             stored = {k: record[k] for k in CAMERA_KEYS if k in record}
@@ -773,6 +799,64 @@ class GroupServerState:
             cameras[cid] = stored
             self.save()
             return 200, {'camera': stored}
+
+    def remove_camera(self, node, camera_id):
+        """«Видалити»: the camera leaves the group for everyone. The station that added it (or another PC of the same
+        pilot) or the group's owner; never while anybody flies it. Its passwords stay here (camera_password): they may be
+        the only copy of what is on a camera that still works."""
+        with self.lock:
+            member = self.member(node)
+            if member is None:
+                return 403, {'error': 'member'}
+            cid = clean(camera_id, 64)
+            if not cid:
+                return 400, {'error': 'camera'}
+            old = self.data.setdefault('cameras', {}).get(cid)
+            if old is None:
+                return 200, {'ok': True}
+            adder = self._adder(old)
+            pilot = (self.member(adder) or {}).get('email', '')
+            if node != adder and member.get('role') != 'owner' and not (pilot and pilot == member.get('email')):
+                return 403, {'error': 'camera-owner'}
+            flying = self.flown_by(cid)
+            if flying:
+                return 409, {'error': 'busy', 'flyingBy': flying}
+            del self.data['cameras'][cid]
+            removed = self.data.setdefault('removed', {})
+            removed.pop(cid, None)
+            removed[cid] = {
+                'at': int(self.clock()),
+                'by': member.get('callsign', ''),
+                'addedNode': adder,
+                'prepared': prepared_at(old),
+            }
+            while len(removed) > REMOVED_KEPT:
+                removed.pop(next(iter(removed)))
+            self.save()
+            return 200, {'ok': True}
+
+    def removed_cameras(self):
+        """The cameras deleted from the group, for the stations that still have them."""
+        with self.lock:
+            return [
+                {'id': k, 'addedNode': v.get('addedNode', ''), 'by': v.get('by', '')}
+                for k, v in self.data.setdefault('removed', {}).items()
+            ]
+
+    def flown_by(self, camera_id, but=''):
+        """Who holds the camera for a flight now (a call sign), '' nobody; ``but``: a station not counted."""
+        return self._flown_by_other(but, camera_id)
+
+    def _rotate_one(self, camera_id):
+        """A camera back in the group whose password waited for its turn (_rotate_cameras). Under the lock."""
+        import camera_passwords as cp
+
+        record = self.keys.get('cameraPassword') or {}
+        cams = cp.clean_cameras(record.get('cams'))
+        if camera_id in cams:
+            cams[camera_id] = (cams[camera_id] + [cp.new_gen(self.clock, cams[camera_id])])[-cp.KEEP :]
+            self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
+            self.sealed.save(self.keys)
 
     def flight(self, node, camera_id, active):
         """Take (or keep) a camera for a flight, or give it back. The lock lasts FLIGHT_HOLD s."""
@@ -1025,6 +1109,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(400, {'error': 'body'})
             if self.path == '/v1/cameras':
                 return self._answer(*state.put_camera(member, body.get('camera')))
+            if self.path == '/v1/cameras/remove':
+                return self._answer(*state.remove_camera(member, body.get('camera')))
             if self.path == '/v1/flash':
                 return self._answer(*state.put_flash(member, body))
             if self.path == '/v1/flight':
@@ -1067,6 +1153,7 @@ def make_handler(state, node_of, member_of=None):
                     200,
                     {
                         'cameras': state.cameras(),
+                        'removed': state.removed_cameras(),
                         'serverName': state.data.get('name', ''),
                         'serverOwner': state.owner_callsign(),
                     },

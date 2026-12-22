@@ -332,6 +332,18 @@ def test_starlink_outages_the_dishes_reported_are_causes_at_their_own_time():
     ]
 
 
+def test_the_dish_does_not_matter_to_a_flight_over_the_local_network():
+    """Bench 2.1.46, 18:27:51: «Були збої» only because of 5.9 s of Starlink loss; the video came over the LAN."""
+    data = {"sideText": "Starlink", "text": "великі втрати на прийомі", "agoS": 6, "seconds": 5.9, "kind": "loss"}
+    events = [{"t": 130, "time": "", "kind": "starlink", "data": data}]
+    lan = [dict(s, link="local") for s in flight()]
+    verdict = fv.build(lan, events, STARTED, 480)
+    assert verdict["level"] == "ok"
+    assert "воно йшло локальною мережею (тривало 5,9 с)" in verdict["causes"][0]["text"], "still told, in grey"
+    for other in (flight(), [dict(s, link="cloud") for s in flight()], lost(lan, 126, 3)):
+        assert fv.build(other, events, STARTED, 480)["level"] != "ok"
+
+
 def test_a_video_outage_blamed_on_the_dish_next_to_the_pc():
     samples = lost(flight(), 100, 3, verdictCode="camera-unreachable")
     events = [

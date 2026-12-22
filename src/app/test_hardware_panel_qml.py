@@ -239,6 +239,16 @@ hw.setProperty('telemetry', {'connected': False}); app.processEvents()
 assert find('hardwareTopText').property('text') == 'Перевіряю обладнання…', find('hardwareTopText').property('text')
 emit('linkMonitor', cameraRestarting=False)
 assert 'польотник: немає даних' in find('hardwareTopText').property('text'), 'they did not come back: the real alarm'
+# «▶» just pressed: the controller's data are due in a few seconds, no amber «польотник не видно» yet (bench 2.1.46).
+put('flightAlerts', Seen(telemetrySeen=False))
+Expecting = make('Expecting', {'expecting': bool, 'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str}, {})
+put('fcLink', Expecting(expecting=True, text='чекаю дані', streaming=False, manual={}, bauds=[], ports=[], auditBusy=False, uartAuditText=''))
+hw.setProperty('telemetry', {}); hw.setProperty('telemetry', {'connected': False}); app.processEvents()
+assert find('hardwareTopText').property('text') == 'Перевіряю обладнання…', find('hardwareTopText').property('text')
+emit('fcLink', expecting=False)
+assert 'польотник не видно' in find('hardwareTopText').property('text'), find('hardwareTopText').property('text')
+emit('fcLink', streaming=True, text='дані надходять')
+put('flightAlerts', Seen(telemetrySeen=True))
 hw.setProperty('telemetry', tele); app.processEvents()
 # All is well again.
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)

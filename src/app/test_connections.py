@@ -127,6 +127,26 @@ def test_at_start_a_camera_is_neither_online_nor_offline_until_it_is_heard(push_
     rt.stop()
 
 
+def test_a_camera_long_unseen_never_stands_among_the_live_ones_at_the_start(push_runtime):
+    """Bench 2.1.46: for the first seconds after a start the retired camera stood before the live one."""
+    rt = push_runtime
+    rt._devices.items = [
+        {"id": "old", "host": "192.168.1.9", "onboardingState": "ready", "lastObservedAt": 1_000_000},
+        {"id": "never", "host": "192.168.1.8", "onboardingState": "ready"},
+        {"id": "c1", "host": "192.168.1.10", "onboardingState": "ready", "lastObservedAt": 1_900_000},
+        {"id": "c2", "host": "192.168.1.11", "onboardingState": "ready", "lastObservedAt": 1_890_000},
+    ]
+    rt._rebuild()
+    assert rt.presence == {"old": "offline", "never": "offline", "c1": "checking", "c2": "checking"}
+    rt._prober.reachable["192.168.1.9"] = 5
+    rt._knocks._keep_s = 0
+    rt.refresh()
+    assert rt.presence["old"] == "online", "it answers: at once among the live ones"
+    rt._devices.items = [{"id": "c9", "host": "192.168.1.9", "onboardingState": "ready"}]
+    rt._rebuild()
+    assert rt.presence == {"c9": "checking"}, "the only camera, never seen yet: being checked"
+
+
 def test_a_real_answer_makes_a_camera_online_at_once_and_its_silence_offline(push_runtime):
     rt = push_runtime
     rt._knocks._keep_s = 0

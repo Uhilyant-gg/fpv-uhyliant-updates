@@ -129,6 +129,8 @@ def build(rt):
     wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
 
     group.attach(d, connections)
+    # Nothing deletes a camera that is flown now, by this station or by another pilot of the group.
+    d.flown = lambda did: 'ви' if rt.account.inFlight and did == d.activeId else group.flown_by(did)
     from camera_passwords import CameraPasswords
 
     def camera_in_group(_device_id=''):

@@ -40,7 +40,9 @@ Item {
  // restarts it and it is due back: calm, never «Не в мережі») or "offline" (ConnectionsRuntime.presence).
  function cameraPresence(id) { return (connectionsRuntime.presence || {})[id] || "offline" }
  // Not heard yet = not folded away: «Не в мережі» only for those that stayed silent.
- readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) !== "offline" })
+ // Those that answer stand before those still being checked.
+ readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return ["offline", "checking"].indexOf(root.cameraPresence(x.id)) < 0 })
+  .concat(devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "checking" }))
  readonly property var offlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) === "offline" })
  // «нове» on «Що нового»: a version whose notes the pilot has not opened from this screen (remembered on this PC).
  readonly property string newestVersion: ["available", "download", "ready"].indexOf(updater.updateState) >= 0 && updater.availableVersion

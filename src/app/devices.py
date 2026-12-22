@@ -113,6 +113,7 @@ class Devices(QObject):
     # «Архів пристроїв» → «Видалити»: the station forgets the camera completely (owner, 2026-12-05, option «Б»):
     # every store keyed by its id drops it (main.py wires them).
     deviceForgotten = Signal(str)
+    flown = staticmethod(lambda _did: '')  # who flies this camera now (startup: this station's flight, the group's)
     deviceListRestored = Signal()
 
     def __init__(self):
@@ -547,8 +548,14 @@ class Devices(QObject):
             return False
         return self._forget([did]) == 1
 
+    def drop_from_group(self, did):
+        """Another station removed the camera from the group (group_sync.drop): forgotten here as by «Видалити»."""
+        return self._forget([did]) == 1
+
     def _forget(self, ids):
-        """Forgets these cameras completely: one write and one reload for any number of them."""
+        """Forgets these cameras completely: one write and one reload for any number of them. Never one that is flown
+        now, here or by another pilot of the group: with its record go its key on the group's hub and its passwords."""
+        ids = [did for did in ids if not self.flown(did)]
         if not ids:
             return 0
         with self._connect() as d:
@@ -864,6 +871,11 @@ class Devices(QObject):
             return address
         item = next((x for x in self._items if x.get('id') == did), {})
         return str(item.get('lastSeenAddress') or '')
+
+    def seenAt(self, did) -> int:
+        """When the camera answered last (time.time(), this run or stored); 0 = never."""
+        item = next((x for x in self._items if x.get('id') == did), {})
+        return max(int(item.get('lastObservedAt') or 0), self._seen.get(did, (0, ''))[0])
 
     @Slot(str, result=str)
     def lastSeenText(self, did):

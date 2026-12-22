@@ -379,6 +379,32 @@ def test_the_doctor_gives_the_delay_in_parts_and_advice():
     assert doctor.advice == [] and doctor.delaySplit == {}
 
 
+def test_an_answer_from_before_the_loss_is_no_advice():
+    """Bench 2.1.46, 18:30:17: 4 s after the drone's power was cut the pilot read «камера на зв’язку: виберіть «Через
+    WireGuard» у ⚙ камери»: that connection had answered before the cut."""
+    doctor, monitor, connections, clock, _ = make("local")
+    connections.statuses["c1"]["cloud"] = {"state": "available"}
+    answered = {"local": clock.now, "cloud": clock.now}
+    connections.answerAge = lambda device_id, kind: clock.now - answered[kind]
+    doctor.setActive(True)
+    clock.now += 3
+    monitor.lost = True
+    doctor.evaluate()
+    assert "на зв’язку" not in doctor.text, "nor «Камера на зв’язку, але не надсилає відео»"
+    clock.now += 4
+    answered["local"] = clock.now
+    connections.statuses["c1"]["local"]["state"] = "unavailable"
+    doctor.evaluate()
+    assert doctor.text == "Камера не відповідає в локальній мережі"
+    clock.now += 2
+    answered["cloud"] = clock.now  # it does answer there, after the loss: now it is worth choosing
+    doctor.evaluate()
+    assert "виберіть «" in doctor.text
+    answered["local"], connections.statuses["c1"]["local"]["state"] = clock.now, "available"
+    doctor.evaluate()
+    assert doctor.code == "camera-silent"
+
+
 def test_local_chosen_but_the_camera_is_elsewhere_says_what_to_choose():
     """Owner 2026-12-11: Starlink BYPASS on — the router's LAN is gone, the camera answers over WireGuard. The station
     never switches the type (owner 2026-12-08); it says clearly what to choose."""

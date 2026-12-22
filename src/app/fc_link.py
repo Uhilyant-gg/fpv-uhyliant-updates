@@ -89,6 +89,9 @@ STOP_OLD = f"[ -f {PID_FILE} ] && kill $(cat {PID_FILE}) 2>/dev/null; rm -f {PID
 READER_BUSY = f"[ -f {PID_FILE} ] && kill -0 $(head -n1 {PID_FILE}) 2>/dev/null && echo busy"
 SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked at again after 10 minutes
 SURVEY_TICK_MS = 30000
+FIRST_DATA_MS = (
+    8000  # after «▶» the controller's data are due within this (bench 2.1.46: 2–6 s); silence is said after it
+)
 SEARCH_EVERY_S = 60  # the flown camera's flight controller is not looked for more often
 ROUTE_TICK_MS = 1000  # how often the station looks whether the data should come through the agent or SSH
 READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAIT_CODE): tried again after this
@@ -799,6 +802,10 @@ class FcLinkRuntime(QObject):
         self._scan_timer = QTimer(self)
         self._scan_timer.setInterval(SCAN_TICK_MS)
         self._scan_timer.timeout.connect(self.refreshScan)
+        self._first_data = QTimer(self)
+        self._first_data.setSingleShot(True)
+        self._first_data.setInterval(FIRST_DATA_MS)
+        self._first_data.timeout.connect(self.changed)
 
     def use_agent(self, agent):
         """The camera agent (protocol v5) brings the flight controller's data when it can; SSH otherwise."""
@@ -972,12 +979,19 @@ class FcLinkRuntime(QObject):
             self._may_listen = True
             self._looked.clear()
             self._scan_timer.start()
+            self._first_data.start()
             self._start()
         else:
             self._scan_timer.stop()
+            self._first_data.stop()
             self._stop()
             self._state = "idle" if not self._use_link() else self._state
             self.changed.emit()
+
+    @Property(bool, notify=changed)
+    def expecting(self):
+        """The flight screen has just opened and the controller's data are due: not «польотник не видно» yet."""
+        return self._active and self._first_data.isActive()
 
     @Slot()
     def search(self):

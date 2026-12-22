@@ -418,3 +418,30 @@ def test_a_broken_file_starts_anew(world):
     one.items = [camera('c1', mac(1), 'Ніс')]
     one.look()
     assert one.shown() == {'Ніс': 'Сокіл'}
+
+
+def test_a_deleted_camera_leaves_the_cloud_once_and_is_not_registered_again(world):
+    one, two = world.side('owner'), world.side('pilot')
+    one.items = [camera('c1', mac(1), 'Ніс'), camera('c2', mac(2), 'Два')]
+    one.look()
+    one.take_sent()
+    one.items = [x for x in one.items if x['id'] != 'c1']
+    one.cameras.forgotten('c1')
+    for _ in range(4):
+        one.look()
+    assert one.take_sent() == ['uncamera'] and one.shown() == {'Два': 'Сокіл'}
+    # The group's owner removed a pilot's camera: out of the cloud's list too, while that pilot's station is off.
+    two.items = [camera('p1', mac(3), 'Чужа')]
+    two.look()
+    one.items.append(camera('p1', mac(3), 'Чужа', identity={'groupAddedBy': 'Грім'}))
+    one.look()
+    one.items = [x for x in one.items if x['id'] != 'p1']
+    one.cameras.forgotten('p1')
+    one.look()
+    assert one.shown() == {'Два': 'Сокіл', 'Чужа': 'Грім'}, 'only from this list so far'
+    one.cameras.removed_for_all('p1')
+    for _ in range(3):
+        one.look()
+    assert one.shown() == {'Два': 'Сокіл'} and one.take_sent() == ['uncamera']
+    two.look()
+    assert two.shown() == {'Два': 'Сокіл'} and two.take_sent() == ['camera'], 'nor does its own station put it back'

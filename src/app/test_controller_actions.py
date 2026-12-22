@@ -556,13 +556,19 @@ def test_age_history_failsafes_and_arm(tmp_path):
     for _ in range(12):
         actions.noteLink({"on": True, "ageMs": 20, "state": "active"})
     for _ in range(3):
-        actions.noteLink({"on": False})
+        actions.noteLink({"on": True, "ageMs": None})
     actions.noteLink({"on": True, "ageMs": 30, "state": "failsafe"})
     actions.noteLink({"on": True, "ageMs": 30, "state": "failsafe"})
     hist = actions.ageHistory
     assert hist["step"] == 5 and hist["span"] == 900
     assert hist["values"][0] == 20 and hist["lost"][-1] is False
     assert any(hist["lost"]), "seconds without a link are marked lost"
+    home = ControllerActions(Source(), tmp_path / "home.json")
+    for _ in range(20):
+        home.noteLink({"on": False})
+    assert home.ageHistory["lost"] and not any(
+        home.ageHistory["lost"]
+    ), "controls off on purpose: no red (bench 2.1.46)"
     assert actions.failsafeCount == 1, "one entry into the failsafe, not one per second"
     assert actions.armState == ""
     actions.noteFcTelemetry({"armed": True})

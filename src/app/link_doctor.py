@@ -57,6 +57,8 @@ def internet_reachable(hosts=INTERNET_HOSTS, timeout=1.5, connect=socket.create_
     return False
 
 
+ANSWER_AFTER_S = 0.5  # an answer counts for a lost video when it came at least this long after the loss was noticed
+
 # The station itself restarts the camera (link_monitor.cameraRestarting): no cause to look for and nothing to choose
 # (bench 2.1.45, bug 1: «виберіть «Через WireGuard» у ⚙ камери» for the restart the pilot had just ordered).
 RESTART_CODE = "camera-restart"
@@ -180,6 +182,7 @@ class LinkDoctor(QObject):
         self._run_async = run_async
         self._clock = clock
         self._active = False
+        self._gone_at = None  # clock() when the video was found lost
         self._internet = None
         self._internet_at = None
         self._internet_busy = False
@@ -294,6 +297,7 @@ class LinkDoctor(QObject):
         if active == self._active:
             return
         self._active = active
+        self._gone_at = None
         self._outages, self._outage_start, self._refine_until = [], None, None
         self._internet = None
         self._internet_at = None
@@ -316,7 +320,11 @@ class LinkDoctor(QObject):
         chooses (owner 2026-12-08)."""
         statuses = self._connections.statuses.get(device_id, {})
         for other in ("cloud", "starlink", "local"):
-            if other != kind and (statuses.get(other) or {}).get("state") == "available":
+            if (
+                other != kind
+                and (statuses.get(other) or {}).get("state") == "available"
+                and self._asked_since_lost(device_id, other)
+            ):
                 label = getattr(self._connections, "labelFor", None)
                 return label(device_id, other) if callable(label) else other
         return ""
@@ -326,7 +334,17 @@ class LinkDoctor(QObject):
             return None  # with a static IP the camera sends, nobody pings it: packets are the only sign
         entry = self._connections.statuses.get(device_id, {}).get(kind, {})
         state = entry.get("state")
+        if state == "available" and self._monitor.lost and not self._asked_since_lost(device_id, kind):
+            return None  # it answered before the video went: says nothing about now
         return True if state == "available" else (False if state == "unavailable" else None)
+
+    def _asked_since_lost(self, device_id, kind) -> bool:
+        """This connection answered after the video was lost. An older answer says nothing: for 4 s after the drone's power
+        was cut the pilot read «камера на зв’язку: виберіть «Через WireGuard»» (bench 2.1.46)."""
+        age = getattr(self._connections, "answerAge", None)
+        if not callable(age):
+            return True
+        return self._gone_at is not None and age(device_id, kind) < self._clock() - self._gone_at - ANSWER_AFTER_S
 
     @Slot()
     def evaluate(self):
@@ -341,6 +359,7 @@ class LinkDoctor(QObject):
         if kind != "local" and (self._internet_at is None or now - self._internet_at >= INTERNET_EVERY_S):
             self._check_internet(now)
         lost = bool(self._monitor.lost)
+        self._gone_at = (self._gone_at if self._gone_at is not None else now) if lost else None
         if lost and kind in ("local", "starlink", "cloud"):
             if self._probe_at is None or now - self._probe_at >= PROBE_WHEN_LOST_EVERY_S:
                 self._probe_at = now

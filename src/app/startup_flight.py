@@ -128,6 +128,7 @@ def build(rt):
         dish = starlink_dish.status if starlink_dish.available else {}
         sample = {
             'fps': link_monitor.fps,
+            'link': kind,  # the type of connection the video came by (flight_verdict: the dish matters only on its own)
             'lost': link_monitor.lost,
             'frameSize': link_monitor.frameSize,
             'latencyMs': status.get('latencyMs'),

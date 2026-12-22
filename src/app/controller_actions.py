@@ -599,8 +599,11 @@ class ControllerActions(QObject):
         calls this from a 1 s timer. Cheap: a few numbers, the bucketing is lazy."""
         link = dict(link or {})
         age = link.get("ageMs")
-        up = bool(link.get("on")) and isinstance(age, (int, float))
-        self._age.append((float(age) if up else None, not up))
+        on = bool(link.get("on"))
+        up = on and isinstance(age, (int, float))
+        # Controls off on purpose (the home screen, the drone's own radio): nothing is lost, an empty stretch of the
+        # chart, not a red one (bench 2.1.46).
+        self._age.append((float(age) if up else None, on and not up))
         self._age_total += 1
         state = str(link.get("state") or "")
         if state == "failsafe" and self._age_state != "failsafe":

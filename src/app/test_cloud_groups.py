@@ -120,6 +120,13 @@ def test_the_hub_follows_the_cloud_group_on_the_ground_only(tmp_path, monkeypatc
     hub_call = next(c for c in client.calls if c[0] == 'hub')[1]
     assert hub_call['key'] == hub.hub_key() and hub_call['addresses'] == {one['node']: on_hub[one['node']]['wgAddress']}
     assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.manager
+    client.group = a_group(one, hub_node=state.node_id)
+    client.group['hub']['account'] = 'o' * 32
+    group.refresh()
+    assert [p['stations'] for p in group.pilots()] == [
+        1,
+        1,
+    ], 'the server station counts too (bench 2.1.46: «станцій: 0»)'
 
     # The pilot is removed in the cloud while his station flies: it keeps its place until it lands.
     state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот0', 'until': 10**12}

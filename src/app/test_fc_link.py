@@ -1158,3 +1158,16 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     rt.setExternal(True)
     assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
     rt.setActive(False)
+
+
+def test_right_after_the_flight_screen_opens_the_data_are_expected_not_missing(tmp_path):
+    """Bench 2.1.46: amber «польотник не видно» for 2–5 s at every «▶» with everything fine."""
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: None, tmp_path / "fc.json", run_async=False)
+    assert not rt.expecting
+    rt.setActive(True)
+    assert rt.expecting and rt._first_data.interval() <= 10_000
+    rt._first_data.stop()
+    assert not rt.expecting, "silence longer than that is said"
+    rt.setActive(True)
+    rt.setActive(False)
+    assert not rt.expecting

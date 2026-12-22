@@ -561,12 +561,16 @@ class CloudGroup(QObject):
     def pilots(self):
         group = self.group
         me, role = group.get('me', ''), group.get('role', '')
+        hub = group.get('hub') or {}
         rows = []
         for m in sorted(
             group.get('members') or [],
             key=lambda m: (('owner', 'admin', 'pilot').index(m.get('role', 'pilot')), m.get('callsign', '')),
         ):
             mine = m.get('id') == me
+            nodes = {s.get('node', '') for s in m.get('stations') or []}
+            if hub.get('node') and hub.get('account') == m.get('id'):
+                nodes.add(hub['node'])  # the server station is in the group too («станцій: 0», bench 2.1.46)
             rows.append(
                 {
                     'id': m.get('id', ''),
@@ -576,7 +580,7 @@ class CloudGroup(QObject):
                     'roleText': ROLE_TEXT.get(m.get('role', ''), ''),
                     'owner': m.get('role') == 'owner',
                     'me': mine,
-                    'stations': len(m.get('stations') or []),
+                    'stations': len(nodes),
                     'removable': not mine
                     and m.get('role') != 'owner'
                     and (role == 'owner' or (role == 'admin' and m.get('role') == 'pilot')),

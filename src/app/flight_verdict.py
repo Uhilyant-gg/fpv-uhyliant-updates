@@ -46,6 +46,7 @@ CAMERA2_TOGETHER_S = 5  # gone at most this long before the main video at the en
 ENDED_ON_GROUND = "відео зникло до кінця польоту: дрон стояв роззброєний, схоже, вимкнули живлення"
 POWERED_OFF_ON_GROUND = "дрон вимикали на землі (роззброєний), відео повернулось після ввімкнення"
 ARMED_NEAR_S = 5  # the arm state of the moment the video went: heard at most this long before or after it
+DISH_NOT_USED = " — на відео не вплинуло: воно йшло локальною мережею"
 CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
 # The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
@@ -342,6 +343,12 @@ def ground_power_offs(samples: list[dict], events: list[dict]) -> list[tuple[flo
 def _run_has(run: dict, event: dict) -> bool:
     t = _number(event.get("t")) or 0.0
     return run["start"] - CAMERA_BEFORE_S <= t <= run["end"] + CAMERA_AFTER_S
+
+
+def _over_the_lan(samples: list[dict], start: float, end: float) -> bool:
+    """All that time the video came over the local network and was not lost: the dish did not matter to it."""
+    near = [s for s in samples if start - 1 <= (_number(s.get("t")) or 0.0) <= end + 1]
+    return bool(near) and all(s.get("link") == "local" and not s.get("lost") for s in near)
 
 
 def _seconds_text(seconds: float) -> str:
@@ -660,7 +667,10 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
             t = (_number(event.get("t")) or 0.0) - float(data.get("agoS") or 0)
             text = f"{data.get('sideText') or 'Starlink'}: {data.get('text', '')}".strip(": ")
             seconds = float(data.get("seconds") or 0) or None
-            add(text, max(0.0, t), _clock_at(started, max(0.0, t)), LEVEL_WARN, seconds, key="starlink:" + text)
+            level = LEVEL_WARN
+            if _over_the_lan(video_samples, t, t + (seconds or 0)):
+                level, text = LEVEL_OK, text + DISH_NOT_USED
+            add(text, max(0.0, t), _clock_at(started, max(0.0, t)), level, seconds, key="starlink:" + text)
             groups["starlink:" + text]["word"] = "тривало"
         elif kind == "preflight":
             text = f"перед польотом: {data.get('label', '')} — {lower_first(str(data.get('text', '')))}".strip(" —:")

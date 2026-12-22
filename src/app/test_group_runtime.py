@@ -3,6 +3,7 @@ import invite_code
 import test_wireguard_hub as twh
 from account import AccountRuntime
 from group_runtime import GroupRuntime
+from group_sync import RemovedCameras
 
 CODE = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
 
@@ -334,7 +335,15 @@ def test_a_member_station_sends_its_new_name_to_the_group(tmp_path, monkeypatch)
     account.update_server(status='approved')
     group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
     group._sync = type(
-        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c: None, 'sent': lambda self, r: None}
+        'Sync',
+        (),
+        {
+            'changes': lambda self: [],
+            'apply': lambda self, c: None,
+            'sent': lambda self, r: None,
+            'drop': lambda self, *a, **k: None,
+            'removed': RemovedCameras(),
+        },
     )()
     group._in_group = lambda: True
     group.syncNow()
@@ -368,7 +377,15 @@ def test_a_member_station_publishes_its_ssh_key_and_takes_the_groups_list(tmp_pa
     group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
     group.ssh_key = type('Key', (), {'public_line': lambda self: own})()
     group._sync = type(
-        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c: None, 'sent': lambda self, r: None}
+        'Sync',
+        (),
+        {
+            'changes': lambda self: [],
+            'apply': lambda self, c: None,
+            'sent': lambda self, r: None,
+            'drop': lambda self, *a, **k: None,
+            'removed': RemovedCameras(),
+        },
     )()
     group._in_group = lambda: True
     group._main_network = lambda: 'net-1'
@@ -404,7 +421,15 @@ def test_sync_now_reads_no_disk_or_key_on_the_calling_thread(tmp_path, monkeypat
     group.ssh_key = type('Key', (), {'public_line': lambda self: spy('ssh')() or ''})()
     group._files = [('me', type('FS', (), {'outgoing': lambda self: spy('files')()})())]
     group._sync = type(
-        'Sync', (), {'changes': lambda self: [], 'apply': lambda self, c, me='': None, 'sent': lambda self, r: None}
+        'Sync',
+        (),
+        {
+            'changes': lambda self: [],
+            'apply': lambda self, c, me='': None,
+            'sent': lambda self, r: None,
+            'drop': lambda self, *a, **k: None,
+            'removed': RemovedCameras(),
+        },
     )()
     group._in_group = lambda: True
     group.syncNow()
