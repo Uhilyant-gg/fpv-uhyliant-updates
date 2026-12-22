@@ -172,6 +172,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Not done yet: the station does not register its cameras in the cloud group (Worker route `camera` is ready), no UI
   for deleting the account (route ready), legacy lobby members of an existing hub are dropped at the first follow (dev
   only). Step 5 (direct tunnels, removing group_server/lobby/WireGuardJoin/GroupReach) not started.
+- «ПОВЕРНУТИ СТАНДАРТНУ ПРОШИВКУ» FREES THE CAMERA IN THE CLOUD (2026-12-22; CI only, NOT on a real camera/Cloudflare):
+  Worker `POST /v1/group/release {cameras}` — only the camera's own account: out of its group (version+log as
+  `uncamera`), its `c:`/`a:` records gone; anyone else 403 «owned»; a repeat is harmless (`test_release_worker.mjs`).
+  ONE CAMERA ID: a camera is known by several keys (chip serial first, then MACs, `licences.camera_hashes`, #852); the
+  `camera` action takes `{camera, aliases}` and the cloud ties every key to the id it was FIRST seen by, so a camera seen
+  by its MAC (older station) and later by its chip is the same camera on every PC. Station `camera_release.py`: called
+  by `camera_reflash` only after the stock image is written; offline/signed out → `DATA/camera-release.json`, sent at
+  the next sign-in/start; Uhiles back from the same account (network or adapter flash) drops it. A non-owner is told in
+  the result and, when the cloud group shows the camera as another account's, already in the confirmation. Licence
+  binding unchanged. Known limit: a camera already on stock that its owner never released can be freed only by putting
+  Uhiles back from the owner's account and restoring again (no workaround by design).
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes
