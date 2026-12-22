@@ -44,7 +44,9 @@ def test_the_camera_s_cloud_keys_are_its_chip_first_then_its_mac():
     """One camera, one id (#852): the chip serial when known, the MAC too; the cloud ties them (group.js)."""
     keys = camera_hashes({"openipcIdentity": {"mac": MAC}}, chip=CHIP)
     assert keys == [device_hash(chip_key(CHIP)), device_hash(device_key(MAC))]
-    assert camera_hashes({"openipcIdentity": {"mac": MAC}}) == [device_hash(device_key(MAC))], "first seen by its MAC only"
+    assert camera_hashes({"openipcIdentity": {"mac": MAC}}) == [
+        device_hash(device_key(MAC))
+    ], "first seen by its MAC only"
 
 
 def test_after_the_stock_firmware_the_owner_s_station_frees_the_camera(tmp_path):
