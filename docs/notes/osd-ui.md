@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- BENCH 2.1.45, WINDOWS (2026-12-22, for 2.1.46; NOT checked by hand): the zoom window lies over the main video's buttons
+- BENCH 2.1.45, WINDOWS (2026-12-22, released in 2.1.46; NOT checked by hand): the zoom window lies over the main video's buttons
   (z 29.2: Qt gives the hover only to the topmost item), its hint lies under its own buttons. `StillTimer.qml` instead of
   `Timer.restart()` for «shown while the mouse moves»: restart() toggles `running`, the buttons were hidden and shown at every
   move and lost their hover. `HoverHint` wraps at 380 px. `UnifiedChart`: «—» for «зараз» when the newest point has no value

@@ -2,6 +2,27 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.46 (2026-12-22): RELEASED 2.1.46 (run 51042346629, channel test, release PR #878, station commit 63eabc46; published
+  release.json = 2.1.46). Uhiles v2.1.46 = fw a3ead605 retagged (same as v2.1.45; the C agent did not change), firmware run
+  51023454626, agent md5 50253184. The camera must still be updated: an older number does not fly (#864). Cloud: cloud-token and
+  deploy-cloud passed, uh-meet version c46ea768-7317-4b76-bfa8-f1e274743b54; no migration added or changed (v1-v4).
+  Content: #874 (bench 2.1.45, bugs 1-10: ARM switch up before «▶» is said at once, calm ordered camera restart in flight, the
+  boot agent replaced at home, honest flight summary, zoom window buttons, WireGuard icon: `control-fc.md`, `osd-ui.md`);
+  #871 (the station registers its cameras in the cloud group by itself, «Камери групи (N)», «Видалити акаунт назавжди», so the
+  stock restore of #866 now really frees the camera in the cloud); #872 («Вийти з сервера» never deletes the group for
+  everyone, a separate «Видалити групу для всіх…»; Worker `group.js`); #873 («Забули пароль?» in «Акаунт»):
+  `groups-accounts.md`.
+  INTERNAL, not in «Що нового»: #875 the camera request queue (`camera_agent._enc_resend`): after a «busy» answer a newer
+  request of the same kind went ahead of the ones asked before it (asked x=1, off, x=2 → applied x=2, off); now it keeps its
+  place. By reading every caller, no screen can trigger it today (each waits for its answer).
+  CI/tests only: #876 (test_cloud_leave left its stations running and stood test_encoder_queue still for 18 s on Windows: main
+  runs 51015956503 and 51025303734 red), #877 (a 60-ms sleep against the 15.6-ms Windows clock: main run 51030666872 red;
+  test_flight_log destroyed a Qt object from its reader thread, a deadlock on Linux: PR run 51032836109 red): `testing.md`.
+  Nothing was rerun: each fix is a new commit; the release commit's parent has a green full verify (run 51039445284).
+  LIMITS: after a camera restart IN FLIGHT the agent swap still costs 1-2 s of telemetry and controls (needs firmware); the
+  owner's second PC on 2.1.45 can still delete the group for everyone → update it; a member still reaches the group's cameras
+  only through the hub PC (step 5); the fps dips every 3 s are only measured («gui-small-stalls»), NOT fixed.
+  NOT verified: a real camera and the drone, Windows by hand, two PCs, real Cloudflare accounts and Brevo letters.
 - 2.1.45 (2026-12-22): RELEASED 2.1.45 (run 50947255549, channel test, release PR #869, station commit 5ac3b0d0; published
   release.json = 2.1.45). Uhiles v2.1.45 = a NEW build, fw a3ead605 (firmware run 50943779234): fw#77 (`uhwg`: several
   stations, the camera's cloud pass), fw#78 (camera 2: the black edges are cut again after «яскравість → Авто»), fw#79 (agent
@@ -16,7 +37,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   read only); #867 (flash copy on Uhiles, old Starlink outages, calm ordered camera restart, start pause); #852 (camera known by
   the chip serial); #850 (stock firmware from our mirror); #866 (stock restore frees the camera in the cloud).
   CI/docs only: #853, #854, #859, #860, #862, #868 (one test line: the Windows clock step made «the next second» fail).
-  LIMITS: the station does NOT register its cameras in the cloud group yet (only the Worker route exists), so #866 has nothing
+  LIMITS (of 2.1.45; the cameras are registered since 2.1.46, #871): the station does NOT register its cameras in the cloud
+  group yet (only the Worker route exists), so #866 has nothing
   to free in practice and is not in «Що нового», although the ⚙ confirmation already says that the camera is freed in the
   cloud; `setRemoved` has no caller and the station list is not sent to the camera (step 5); the fps dips every 3 s are only
   measured («gui-small-stalls» in the black box), NOT fixed.

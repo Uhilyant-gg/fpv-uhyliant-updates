@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- BENCH 2.1.45 FIXES (2026-12-22, for 2.1.46; NOT verified on hardware; tests `test_control_off.py`,
+- BENCH 2.1.45 FIXES (2026-12-22, released in 2.1.46; NOT verified on hardware; tests `test_control_off.py`,
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
     drone does not listen to it and the pilot can change that. ARM switch up before «▶» = red in the message line,
