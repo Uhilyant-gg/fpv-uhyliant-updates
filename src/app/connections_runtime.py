@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 
+import shiboken6
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
@@ -349,7 +350,7 @@ class ConnectionsRuntime(QObject):
                 result = self._ipv6_check(camera)
             except Exception:  # noqa: BLE001
                 result = {"state": "unknown", "text": "не вдалося перевірити"}
-            self._ipv6Checked.emit(device_id, result)
+            self._tell("_ipv6Checked", device_id, result)
 
         if self._run_async:
             threading.Thread(target=work, name="ipv6-check", daemon=True).start()
@@ -400,6 +401,15 @@ class ConnectionsRuntime(QObject):
         self.refresh()
         self._timer.start()
         self._auto_timer.start()
+
+    def _tell(self, signal: str, *args):
+        """From a worker thread: its result to the screen's thread. The station closed meanwhile: there is nobody to tell,
+        and it is no error (bench 2.1.47: a crash report at the closing that met a camera being read)."""
+        try:
+            getattr(self, signal).emit(*args)
+        except RuntimeError:
+            if shiboken6.isValid(self):
+                raise
 
     @Slot()
     def stop(self):
@@ -568,7 +578,7 @@ class ConnectionsRuntime(QObject):
                 result = binder(port)
             except Exception:
                 result = {"state": "no-internet", "message": "Не вдалося перевірити мережу."}
-            self._bound.emit(device_id, result)
+            self._tell("_bound", device_id, result)
 
         if self._run_async:
             threading.Thread(target=work, daemon=True).start()
@@ -1489,7 +1499,7 @@ class ConnectionsRuntime(QObject):
                 ip = public_fn() or ""
             except Exception:
                 ip = ""
-            self._publicRead.emit(ip)
+            self._tell("_publicRead", ip)
 
         if self._run_async:
             threading.Thread(target=work, name="public-ip", daemon=True).start()
@@ -1585,7 +1595,7 @@ class ConnectionsRuntime(QObject):
                 result = self._camera_setup(host, address, port)
             except Exception:
                 result = {"state": "failed", "message": ""}
-            self._setupDone.emit(device_id, dict(result, target=target))
+            self._tell("_setupDone", device_id, dict(result, target=target))
 
         if self._run_async:
             threading.Thread(target=work, daemon=True).start()
@@ -1743,7 +1753,7 @@ class ConnectionsRuntime(QObject):
                 result = self._camera_inspect(host)
             except Exception:
                 result = {"state": "failed"}
-            self._inspected.emit(device_id, channel, result)
+            self._tell("_inspected", device_id, channel, result)
 
         if self._run_async:
             threading.Thread(target=work, daemon=True).start()
@@ -1860,7 +1870,7 @@ class ConnectionsRuntime(QObject):
             except Exception:
                 latency = None
             self._knocks.done(host, latency is not None)
-            self._probed.emit(device_id, kind, host, latency)
+            self._tell("_probed", device_id, kind, host, latency)
 
         if self._run_async:
             threading.Thread(target=work, daemon=True).start()

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
 from fc_switches import msp_switches, parse_mode_ranges
+from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 
 MSP_API_VERSION = 1
@@ -204,6 +205,7 @@ class MspRuntime(QObject):
         self._baro = False  # the controller has a barometer (MSP_STATUS sensors)
         # The height over the take-off point (never the one over the sea, bench 2.1.46: the two took turns on the OSD).
         self._own_height = False  # the controller gives it itself (MSP_ALTITUDE)
+        self._ground = GroundHeight()
         self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
@@ -234,6 +236,7 @@ class MspRuntime(QObject):
             if not same_controller:
                 self._mode_ranges, self._no_ranges = None, False
                 self._baro = self._own_height = False
+                self._ground = GroundHeight()
                 self._sea = self._sea_start = None
                 self._config = {}
                 self._fc_variant = self._fc_version = self._api_version = ''
@@ -391,6 +394,7 @@ class MspRuntime(QObject):
             armed = bool(flags & 1)
             if not armed or self._values.get('armed') is False:
                 self._sea_start = self._sea  # on the ground: where the flight starts
+            self._ground.note_armed(armed)
             self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
@@ -404,6 +408,8 @@ class MspRuntime(QObject):
             # height (bench 2.1.45, bug 3); nor with GPS alone on an older Betaflight, which needs the barometer for it.
             self._own_height = self._own_height or self._baro or bool(self._values.get('gpsPresent') and height)
             if self._own_height:
+                fresh = self._clock() - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
+                height = self._ground.over_take_off(height, self._values.get('armed') if fresh else None)
                 self._set({'altitude': height, 'relativeAltitude': height})
             elif not self._values.get('gpsPresent'):
                 self._set({'altitude': height})

@@ -2,6 +2,21 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.47, SMALL ONES (2026-12-22, for 2.1.48; NOT checked by hand or on a drone; a failing test was written first for each):
+  * HEIGHT (bug 5): `ground_height.GroundHeight` for MSP (Betaflight, INAV) and MAVLink (ArduPilot, PX4): a drone that has not
+    armed yet is at 0 (the barometer drifts 1–2 m; a Betaflight with GPS gives its height over the sea until it arms); after a
+    landing 0 when within 3 m of the take-off height, else the real one (a roof, a disarm in the air). Armed, or the arm state
+    not known / older than 3 s → never touched. So a drone lifted by hand before the first arming shows 0 too. CRSF telemetry has
+    only the GPS height over the sea: unchanged.
+  * «ОЧІКУВАНО» OVER A HANG (bug 4): one order of the station explains ONE restart, the first after it. A boot (or a loss) after
+    the camera had answered again is judged by itself (`camera_blackbox._ordered`, `camera_journal.back_after_restart`), in both
+    reports and in the flight's event, so the summary does not call the hang planned either.
+  * YELLOW FOR 0,1 s (bug 7; it was 55 ms, 4 frames): one pause counts from 200 ms (`flight_verdict.DISTURBED_SEEN_MS`, was 50);
+    short ones in a row still count from 0,5 s together.
+  * GREEN DOT AT «ПОЛЬОТНИК: НЕМАЄ ДАНИХ» (bug 8): while the camera restarts and until the data come the row is grey («чекаю дані
+    польотника»), also for a controller not seen before.
+  * «ВІК КОМАНД ПУЛЬТА НА ДРОНІ» (bug 9): «— мс зараз» when nothing is sent (`UnifiedChart.live`); the line of the last flight stays.
+  * CLOSING THE STATION (bug 10): a camera read that ends after the closing is no crash report (`ConnectionsRuntime._tell`).
 - BENCH 2.1.46, SCREENS AND SUMMARY (2026-12-22, released in 2.1.47; NOT checked by hand): HEIGHT on the OSD is only the one over the
   take-off point (MSP_ALTITUDE, or GPS height minus the height at arming; MAVLink GLOBAL_POSITION_INT, VFR_HUD only when a
   controller never sends it): the height over the sea never takes turns with it. SUMMARY: a battery taken off with the
