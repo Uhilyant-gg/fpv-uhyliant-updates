@@ -473,6 +473,7 @@ def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True, auto=
     )
     # The controls come on by themselves (owner 2026-12-10); the older tests here drive them by hand.
     agent._held_off = not auto
+    agent._map_wait_s = 0  # the wait for the controller's switches has its own tests (test_control_off)
     return agent, shell, sock, telemetry, actions
 
 
@@ -4180,7 +4181,10 @@ def test_the_controls_never_switch_on_with_the_arm_switch_up(tmp_path):
     assert agent.auto_reason() == ""
     agent.setEnabled(True)
     assert agent.enabled
-    telemetry.telemetry = {"armed": False}  # the controller's switches not known: nothing to compare, as before
+    telemetry.telemetry = {"armed": False}  # a poll without them: the ones it named before stand (bench 2.1.45, bug 2)
+    actions.channels = [1500, 1500, 1000, 1500, 2000]
+    assert "тумблер ARM" in agent.auto_reason()
+    agent._arm_map = ("", None)  # the controller's switches never known: nothing to compare, as before
     actions.channels = [1500, 1500, 1000, 1500, 2000]
     assert "ARM" not in agent.auto_reason()
 

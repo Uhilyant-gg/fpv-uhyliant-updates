@@ -1,7 +1,7 @@
 """The message line's words when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»). A mock agent:
 nothing is ever sent to a drone."""
 
-from control_notice import NOTE_S, ControlNotice
+from control_notice import NOTE_S, RESTART_GRACE_S, ControlNotice
 
 
 class Agent:
@@ -72,11 +72,14 @@ def test_the_agent_tells_off_waiting_ok_and_lost():
 
     from camera_agent import CameraAgent
 
-    def health(via="script", enabled=True, hold=False, state="active", age=0.0):
+    def health(via="script", enabled=True, hold=False, state="active", age=0.0, boot=False, home=False):
         agent = SimpleNamespace(
             _enabled=enabled,
             _hold_frames=hold,
             _adopting_until=0.0,
+            _arm_look=0.0,
+            _boot_agent=boot,
+            _idle_at_home=lambda: home,
             _actions=SimpleNamespace(via=via),
             _status={"state": state},
             _status_at=time.monotonic() - age,
@@ -88,3 +91,59 @@ def test_the_agent_tells_off_waiting_ok_and_lost():
     assert health(state="idle") == "waiting"
     assert health(state="hold") == "lost" and health(state="failsafe") == "lost"
     assert health(via="") == "lost" and health(age=10.0) == "lost"
+    assert health(home=True) == "off", "the home screen sends nothing: neither steering nor lost"
+    assert health(boot=True) == "lost", "the camera's own agent after a restart never steers: not «відновлено» yet"
+
+
+def test_a_restart_the_station_ordered_is_told_calmly_and_one_that_never_ends_is_red():
+    """Bench 2.1.45, bug 1: «Керування з пульта втрачено» in red for the restart the pilot himself ordered in flight."""
+    agent, now, restart, events = Agent(), [0.0], [False], []
+    notice = ControlNotice(
+        agent,
+        lambda: "",
+        record=lambda level, text: events.append((level, text)),
+        clock=lambda: now[0],
+        timer=False,
+        restarting=lambda: restart[0],
+    )
+
+    def until(t):
+        while now[0] < t:
+            now[0] += 0.5
+            notice.tick()
+
+    agent.health = ("ok", "")
+    until(1)
+    restart[0] = True
+    agent.health = ("lost", "камера не відповідає")
+    until(40)
+    assert notice.message["level"] == "info" and "перезавантажується" in notice.message["text"]
+    restart[0] = False  # the camera is back (and the station's restart is over), its agent is still being put
+    agent.health = ("lost", "камера перезапустилась")
+    until(48)
+    assert notice.message["level"] == "info", "still on its way"
+    agent.health = ("ok", "")
+    until(49)
+    assert notice.message == {"level": "info", "text": "Керування з пульта відновлено"}
+    assert not [e for e in events if e[0] != "info"], events
+    # the camera does not come back: the calm time of the restart runs out, the real alarm is said
+    restart[0] = True
+    agent.health = ("lost", "камера не відповідає")
+    until(169)
+    assert notice.message["level"] == "info"
+    restart[0] = False  # camera_journal.RESTART_CALM_S is over
+    until(169 + RESTART_GRACE_S + 1)
+    assert notice.message == {"level": "bad", "text": "Керування з пульта втрачено: камера не відповідає"}
+
+
+def test_a_restart_ordered_when_the_controls_were_already_lost_turns_calm_too():
+    agent, now, restart = Agent(), [0.0], [False]
+    notice = ControlNotice(agent, lambda: "", clock=lambda: now[0], timer=False, restarting=lambda: restart[0])
+    agent.health = ("ok", "")
+    notice.tick()
+    agent.health = ("lost", "камера не відповідає")
+    notice.tick()
+    assert notice.message["level"] == "bad"
+    restart[0] = True
+    notice.tick()
+    assert notice.message["level"] == "info"

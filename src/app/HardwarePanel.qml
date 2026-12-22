@@ -97,6 +97,9 @@ Item {
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
                  : "Керування йде не через станцію: вона не може заборонити арм — не армте.")}
   }
+  // The controls are off until the pilot lowers the ARM switch: that is what keeps him on the ground, and what to do.
+  if (check.level === "problem" && check.controlOff.level === "bad")
+   return {level: "problem", text: "Летіти не можна · " + check.controlOff.brief, hint: check.controlOff.todo || ""}
   if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
   if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
   if (root.trendWarning) return {level: "attention", text: "Летіти можна · " + root.trendWarning.split(":")[0], hint: root.trendWarning}
@@ -230,6 +233,7 @@ Item {
   if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
   if (controllerRuntime.absent === true) return "не підключено"
   if (controllerRuntime.health !== "ready") return controllerRuntime.summary || "немає даних"
+  if (check.controlOff.level === "bad") return "керування вимкнено · " + check.controlOff.brief
   var n = typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.channels ? controllerActions.channels.length : 0
   return n > 0 ? "готовий · " + n + " каналів" : "готовий"
  }

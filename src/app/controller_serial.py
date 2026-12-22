@@ -431,7 +431,7 @@ STEP_TITLES = {"usb": "USB-кабель", "data": "Пульт надсилає �
 
 def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[str, str]]:
     """The «Пульт» card's three checks, live (owner 2.1.31: «не дружнє»): [{key, title, state, value, text}], state
-    "ok" | "bad" | "warn" | "wait" (an earlier step is not done) | "off" (not used: no camera). ``agent``: {present,
+    "ok" | "bad" | "warn" | "wait" (an earlier step is not done) | "off" (not used: no camera, the home screen). ``agent``: {present,
     state: {text, level}, link: {on, ageMs}} as cameraAgent gives them."""
     diag, agent = diag or {}, agent or {}
     stage, port = diag.get("stage", ""), diag.get("port") or ""
@@ -478,6 +478,9 @@ def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[st
         level = state.get("level") or ""
         if link.get("on") and isinstance(age, (int, float)) and level not in ("warn", "bad"):
             steps.append({"key": "drone", "state": "ok", "value": f"{round(age)} мс", "text": ""})
+        elif level == "off":
+            # Not used here on purpose (the home screen, the drone's own receiver): nothing to fix (bench 2.1.45, bug 6).
+            steps.append({"key": "drone", "state": "off", "value": "", "text": str(state.get("text") or "")})
         else:
             steps.append(
                 {

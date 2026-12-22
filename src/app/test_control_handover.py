@@ -440,6 +440,7 @@ def station(tmp_path, world, name, secret, fill):
         random=lambda n: bytes([fill]) * n,
         vault=vault,
     )
+    agent._map_wait_s = 0  # the wait for the switches has its own tests (test_control_off)
     agent._station_name = name
     agent.pilot_name = lambda: "Пілот " + name[-1]
     agent.reports = Reports()
@@ -450,6 +451,8 @@ def pilot_and_reader(tmp_path):
     world = World()
     a, shell_a, link_a = station(tmp_path, world, "ПК А", b"a" * 32, 0x11)
     a._ensure()  # nothing on the camera: A starts its agent and is its pilot
+    a._ask_status()
+    a._read_answers()  # its first answer: only then the controls (not a second start at once, bench 2.1.45, bug 5)
     a._ask_status()
     a._read_answers()
     assert a.controlRole == "pilot" and a.enabled, "the controls on by themselves on the known ground"

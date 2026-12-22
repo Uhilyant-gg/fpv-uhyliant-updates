@@ -19,7 +19,8 @@ Left = make('Left', {'state': 'QVariantMap'})
 Bc = make('Bc', {'streaming': bool, 'active': bool, 'elapsedText': str, 'bitrateText': str, 'destinationSet': bool,
                  'destinationMasked': str, 'protocol': str, 'options': 'QVariantMap'},
            {'stop': ((), None, lambda self: stops.append(1))})
-Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str},
+Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str,
+                       'controlOff': 'QVariantMap'},
              {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
 Arm = make('Arm', {'reason': str, 'zone': str, 'checklist': 'QVariantList'})
 stops = []
@@ -34,7 +35,7 @@ put('hardwareTrends', Trends(history=HIST, tempArrow='↑', cellArrow='↓', tem
 put('flightTimeLeft', Left(state={'available': True, 'seconds': 540.0, 'text': '9:00', 'level': 'warn', 'hint': ''}))
 put('broadcastRuntime', Bc(streaming=True, active=True, elapsedText='18:04', bitrateText='2,5 Мбіт/с', destinationSet=True,
                            destinationMasked='youtube.com/live2/…', protocol='rtmp', options={'size': '720'}))
-put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText=''))
+put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText='', controlOff={}))
 put('armBlock', Arm(reason='', zone='', checklist=[]))
 Guard = make('Guard', {'rebooting': bool}, {'rebootConfirmed': ((), None, lambda self: reboots.append(1))})
 put('cameraGuard', Guard(rebooting=False))
@@ -216,6 +217,16 @@ for cell in (3.47, 3.2):
 hw.setProperty('telemetry', dict(tele, armed=True, cellVoltage=3.2)); app.processEvents()
 assert find('hardwareTopText').property('text').startswith('Є несправність · батарея')
 hw.setProperty('telemetry', tele); app.processEvents()
+# The ARM switch was up before «▶» (bench 2.1.45, bug 2): the drone does not listen to a radio that is itself fine.
+from camera_agent_wire import CONTROL_ARM_UP
+emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
+emit('cameraAgent', controlOff=dict(CONTROL_ARM_UP))
+assert find('hardwareTopText').property('text') == 'Летіти не можна · опустіть тумблер ARM', find('hardwareTopText').property('text')
+assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find('hardwareSummary').property('text')
+assert hw.property('radioValue') == 'керування вимкнено · опустіть тумблер ARM', hw.property('radioValue')
+if os.environ.get('UH_SHOT_ARM'):
+    win.grabWindow().save(os.environ['UH_SHOT_ARM'])
+emit('cameraAgent', controlOff={})
 # All is well again.
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
 assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює', find('hardwareTopText').property('text')

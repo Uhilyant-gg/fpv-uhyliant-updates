@@ -56,8 +56,28 @@ LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
 # auto_reason() texts that only mean «not used» (grey in «Обладнання» / «Пульт», never amber): no radio on this PC,
 # the drone's own receiver in charge, another station is the pilot.
-NOT_USED = ("пульт не підключено", "вмикається лише в польотному екрані")
+HOME_OFF = "вмикається лише в польотному екрані"
+NOT_USED = ("пульт не підключено", HOME_OFF)
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
+# The flight screen is open, the radio is ready, but the drone does not listen to it (camera_agent.control_off): red or
+# amber in the message line, on «Обладнання» and in its «Пульт» row; ``brief`` ≤ 26 characters (HardwareCheck.shortMax).
+ARM_UP_REASON = "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
+CONTROL_ARM_UP = {
+    "key": "arm",
+    "level": "bad",
+    "text": "Керування вимкнено: опустіть тумблер ARM на пульті",
+    "brief": "опустіть тумблер ARM",
+    "todo": "Поки тумблер ARM угорі, дрон не слухає пульт. Опустіть його — керування ввімкнеться саме.",
+}
+CONTROL_NOT_TAKEN = {
+    "key": "takes",
+    "level": "warn",
+    "text": "Польотник не бере канали пульта",
+    "brief": "польотник не бере канали",
+}
+ARM_MAP_WAIT_S = 3.0  # the controls wait this long at most for the controller to name its ARM switch
+SWITCH_MAP_PROTOCOLS = ("MSP", "MAVLINK")  # the controller can name its switches there (fc_switches)
+ARM_LOOK_S = 3.0  # controls already on when the flight screen opens: this long at most to learn whether the drone flies
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first
 # picture after the station's start took ~4 s, the flight controller 11 s): taken back with the stored key at the next

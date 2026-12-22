@@ -42,10 +42,13 @@ Rectangle {
         }
         ColumnLayout {
             id: more
-            visible: children.length > 0
+            visible: children.length > 1  // the empty item below is always one of them
             spacing: 4
             Layout.fillWidth: true
             Layout.topMargin: 2
+            // A layout whose last visible child hides keeps its old height: the green «Пульт» card stood half empty after
+            // its three steps went (bench 2.1.45, bug 10). With one item always there it is counted again.
+            Item { implicitHeight: 0 }
         }
     }
 }

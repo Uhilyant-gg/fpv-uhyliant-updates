@@ -57,6 +57,15 @@ def internet_reachable(hosts=INTERNET_HOSTS, timeout=1.5, connect=socket.create_
     return False
 
 
+# The station itself restarts the camera (link_monitor.cameraRestarting): no cause to look for and nothing to choose
+# (bench 2.1.45, bug 1: «виберіть «Через WireGuard» у ⚙ камери» for the restart the pilot had just ordered).
+RESTART_CODE = "camera-restart"
+RESTART_VERDICT = {
+    "code": RESTART_CODE,
+    "level": "lost",
+    "text": "Камера перезавантажується за командою станції · відео повернеться саме",
+}
+
 # Where an outage happened (owner, 2026-12-03: «де обірвався зв’язок»), from the verdict while it lasted.
 SIDE_BY_CODE = {
     "pc-offline": "станція",
@@ -66,6 +75,7 @@ SIDE_BY_CODE = {
     "camera-silent": "дрон",
     "camera-service": "дрон",
     "video-only": "дрон",
+    RESTART_CODE: "станція",
 }
 SIDE_BY_STARLINK = {
     "перешкода в небі (дерева, будівлі, корпус дрона)": "тарілка",
@@ -255,7 +265,8 @@ class LinkDoctor(QObject):
             self._outages.append(entry)
             del self._outages[:-50]
             self._outage_start = None
-            self._refine_until = now + 20 if self._starlink is not None and kind == "starlink" else None
+            refine = self._starlink is not None and kind == "starlink" and entry["code"] != RESTART_CODE
+            self._refine_until = now + 20 if refine else None
             if self._refine_until is None:
                 self.outageRecorded.emit(self._line(entry))
             return
@@ -271,6 +282,8 @@ class LinkDoctor(QObject):
 
     @staticmethod
     def _line(entry):
+        if entry["code"] == RESTART_CODE:
+            return f"Камера перезавантажувалась за командою станції: без відео {entry['seconds']} с"
         return f"Обрив зв’язку {entry['seconds']} с · бік: {entry['side']}" + (
             f" · {entry['cause']}" if entry["cause"] else ""
         )
@@ -356,6 +369,8 @@ class LinkDoctor(QObject):
                 "level": "lost",
                 "text": "Зв’язок з камерою є (дані польотника надходять), але відео немає · чекаю відео",
             }
+        if lost and getattr(self._monitor, "cameraRestarting", False):
+            self._verdict = dict(RESTART_VERDICT)
         if lost and device_id and self._verdict["code"] in ("camera-unreachable", "checking", "no-packets"):
             self._verdict = with_other_way(self._verdict, kind, self._other_way(device_id, kind))
         if self._camera is not None:

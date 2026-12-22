@@ -137,10 +137,16 @@ QtObject {
   if (!fcLive || fix === undefined || fix === null) return line("off")
   return Number(fix) >= 3 ? line("ok") : line("warn", Number(fix) === 2 ? "GPS: лише 2D" : "GPS: немає фіксу", "", "Дочекайтеся 3D-фіксу під відкритим небом.")
  }
+ readonly property var controlOff: !setup && typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.controlOff || ({})) : ({})
  readonly property var controller: {
   var h = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.health : ""
   var why = typeof controllerRuntime !== "undefined" && controllerRuntime !== null ? controllerRuntime.summary : ""
-  if (h === "ready") return line("ok")
+  if (h === "ready") {
+   // The radio is fine, but the drone does not listen to it and the pilot can change that (the ARM switch up before
+   // «▶», bench 2.1.45): never a green «усе працює» over controls that are off (camera_agent.control_off).
+   if (controlOff.level) return line(controlOff.level, controlOff.text, controlOff.brief, controlOff.todo)
+   return line("ok")
+  }
   if (h === "problem") return line("bad", "пульт: " + (why || "не працює"), fit(why ? "пульт: " + why : "", "пульт: не працює"))
   if (h === "attention") return line("warn", "пульт: " + (why || "потребує уваги"), fit(why ? "пульт: " + why : "", "пульт: потребує уваги"), "Перевірте кабель USB пульта й стіки в «Налаштувати».")
   return line("off")  // no radio on this PC: the drone flies from its own radio

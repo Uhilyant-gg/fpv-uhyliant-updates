@@ -113,6 +113,34 @@ def make(kind, internet=True):
     return doctor, monitor, connections, clock, checks
 
 
+def test_a_restart_the_station_ordered_gets_no_cause_and_no_advice():
+    """Bench 2.1.45, bug 1: the pilot restarted the camera himself in flight and read «виберіть «Через WireGuard» у ⚙
+    камери» and «Обрив зв’язку · бік: …» in the events."""
+    doctor, monitor, connections, clock, _ = make("local")
+    connections.statuses["c1"]["cloud"] = {"state": "available"}
+    lines = []
+    doctor.outageRecorded.connect(lines.append)
+    doctor.setActive(True)
+    monitor.lost = monitor.cameraRestarting = True
+    connections.statuses["c1"]["local"]["state"] = "unavailable"
+    for _ in range(30):
+        clock.now += 1
+        doctor.evaluate()
+    assert doctor.code == "camera-restart" and doctor.level == "lost", "the summary still knows there was no video"
+    assert "WireGuard" not in doctor.text and "перезавантажується" in doctor.text
+    monitor.lost = False
+    clock.now += 1
+    doctor.evaluate()
+    assert lines == ["Камера перезавантажувалась за командою станції: без відео 30 с"], lines
+    # a camera that does not come back: the calm time is over, the usual cause and the advice are said again
+    monitor.lost = True
+    doctor.evaluate()
+    monitor.cameraRestarting = False
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.code == "camera-unreachable" and "виберіть" in doctor.text
+
+
 def test_doctor_names_the_cause_when_the_link_is_lost():
     doctor, monitor, connections, clock, checks = make("starlink")
     doctor.evaluate()

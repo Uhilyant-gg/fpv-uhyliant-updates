@@ -527,6 +527,7 @@ def build(rt):
         record=lambda level, text: diag.events.record('control', level, text),
         black_box=black_box.noteControl,
         timer=not x.first_run_acceptance_smoke,
+        restarting=lambda: link_monitor.cameraRestarting,
     )
     # «Обладнання» (owner 2026-12-10): trends with an early warning, and the station's own safe fixes.
     from hardware_autofix import HardwareAutoFix

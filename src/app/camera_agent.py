@@ -103,6 +103,13 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     AUTO_RETRY_S,
     NOT_USED,
     NOT_USED_PREFIXES,
+    HOME_OFF,
+    ARM_UP_REASON,
+    CONTROL_ARM_UP,
+    CONTROL_NOT_TAKEN,
+    ARM_MAP_WAIT_S,
+    SWITCH_MAP_PROTOCOLS,
+    ARM_LOOK_S,
     ADOPT_S,
     PARK_ADOPT_S,
     VAULT_KEY,
@@ -498,6 +505,10 @@ class CameraAgent(QObject):
         self._ctl_lock = threading.Lock()
         self._armed_seen = None  # the flight controller's last «armed» the control thread could read
         self._switches_seen = None  # … and its ARM / mode switches (fc_switches)
+        self._arm_map = ("", None)  # (camera, its controller's switches as last named): kept while a poll leaves them out
+        self._map_wait_s = ARM_MAP_WAIT_S
+        self._ground_at = ("", 0.0)  # (camera, since when its controller says «disarmed» without naming its switches)
+        self._arm_look = 0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
         self._rudder_seen = None  # … and the stick that arms it (rudderArm; {} = rudder arming off)
         self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
@@ -568,6 +579,8 @@ class CameraAgent(QObject):
             self._home = device
             if self._session and device == self._device and not self._reader and self._sock is not None:
                 self._ask_status()  # the video's pause ends now, not at the next status request (≤ 0.5 s)
+        if device and device == self._device and self._enabled and not self._hold_frames:
+            self._arm_look = time.monotonic() + ARM_LOOK_S
         if device and self._hold_frames:
             if device == self._device:
                 self._release_frames()
@@ -673,6 +686,21 @@ class CameraAgent(QObject):
     def holding(self) -> bool:
         """The controls are on but no frames go: reopened, the flight screen of that camera not shown yet."""
         return self._hold_frames and self._enabled
+
+    def _arm_waits(self, armed, switches) -> bool:
+        """The controls stayed on at the home screen (the controller's data were gone at «Вийти») and the flight screen
+        opened again: with the ARM switch up the first frame would arm a drone on the ground. Nothing goes until the
+        switch is seen down; a drone known armed gets its frames at once, one whose state is not known after ARM_LOOK_S
+        at most (it may fly). Control thread and the screen's."""
+        if not self._arm_look:
+            return False
+        if switches is None:
+            switches = self._arm_map[1] if self._arm_map[0] == self._device else None
+        up = arm_block.arm_on(self._channels_now() or [], switches)
+        if armed is True or up is False or (time.monotonic() >= self._arm_look and not (armed is False and up)):
+            self._arm_look = 0.0
+            return False
+        return True
 
     def _release_frames(self):
         """That camera's flight screen is shown: the frames go again (the failsafe ends here)."""
@@ -842,8 +870,14 @@ class CameraAgent(QObject):
             st = self._status
             if self._adopting_until:
                 return {"text": "станція повернулась: продовжую керування…", "level": "warn"}
+            if self._idle_at_home():
+                return {"text": HOME_OFF, "level": "off"}
+            if self.control_off().get("key") == "arm":
+                return {"text": ARM_UP_REASON, "level": "bad"}
             if not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
                 return {"text": "камера не відповідає — працює failsafe", "level": "bad"}
+            if self._boot_agent:
+                return {"text": "камера перезапустилась: повертаю керування…", "level": "warn"}
             state = st.get("state")
             if state in ("hold", "failsafe"):
                 return {
@@ -877,6 +911,7 @@ class CameraAgent(QObject):
         if reason in NOT_USED or reason.startswith(NOT_USED_PREFIXES):
             return {"text": reason, "level": "off"}
         bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
+        bad = bad or (reason == ARM_UP_REASON and self._flown())
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
     @Property(str, notify=changed)
@@ -1088,7 +1123,8 @@ class CameraAgent(QObject):
         if not self._enabled:
             return {"on": False}
         st = self._status
-        answering = bool(st) and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+        # The camera's own agent after a restart answers but steers nothing: not the control link yet.
+        answering = bool(st) and time.monotonic() - self._status_at <= ANSWER_MAX_AGE and not self._boot_agent
         return {
             "on": True,
             "answering": answering,
@@ -1141,15 +1177,40 @@ class CameraAgent(QObject):
         """Is this station's radio steering the drone now (control_notice): ("off" | "waiting" | "ok" | "lost", why)."""
         if not self._enabled or self._hold_frames or self._adopting_until:
             return "off", ""
+        if self._idle_at_home() or (self._arm_look and self.control_off().get("key") == "arm"):
+            return "off", ""  # nothing goes to the drone: the home screen, or until the ARM switch is down
         if getattr(self._actions, "via", "") != "script":
             return "lost", "пульт не відповідає"
         st = self._status
         if not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
             return "lost", "камера не відповідає"
+        if self._boot_agent:
+            # the camera's own agent after a restart takes the frames and gives them to nobody (bench 2.1.45, bug 5:
+            # «відновлено» was said 8 s too early)
+            return "lost", "камера перезапустилась"
         state = st.get("state")
         if state in ("hold", "failsafe"):
             return "lost", "зв’язок зник, " + ("дрон тримає останні команди" if state == "hold" else "failsafe")
         return ("ok" if state == "active" else "waiting"), ""
+
+    def control_off(self) -> dict:
+        """The flight screen is open and the radio of this PC is ready, but the drone does not listen to it and only the
+        pilot can change that (bench 2.1.45, bug 2: the ARM switch up before «▶», everything green, 65 s without a word):
+        {key, level, text, brief, todo}; {} = the radio steers, or it is not the one that steers here (none connected, a
+        joystick, the drone's own receiver, another station), or the station itself is still busy (its own lines say
+        that)."""
+        if self._reader or not self._flown() or getattr(self._actions, "via", "") != "script":
+            return {}
+        telemetry = getattr(self._telemetry, "telemetry", None) or {}
+        if self._enabled and not self._arm_look:
+            return dict(CONTROL_NOT_TAKEN, todo=self.fixHint) if self.takes is False else {}
+        if telemetry.get("armed") is False and not own_receiver(telemetry) and self._arm_switch_on():
+            return dict(CONTROL_ARM_UP)
+        return {}
+
+    @Property("QVariantMap", notify=changed)
+    def controlOff(self):
+        return self.control_off()
 
     def _refuse(self, text):
         self._message = text
@@ -1187,18 +1248,22 @@ class CameraAgent(QObject):
         if receiver:
             return f"на польотнику свій приймач на зв’язку ({receiver}): керує він, станція не вмикається"
         armed = telemetry.get("armed")
+        if armed is not False:
+            self._ground_at = ("", 0.0)
         if armed is None:
             return "чекаю даних польотника: вмикаю, лише коли дрон точно на землі"
         if armed:
             return "чекаю, поки дрон на землі (роззброєний)"
         if self._arm_switch_on():
-            return "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
+            return ARM_UP_REASON
+        if self._map_waits(telemetry):
+            return "чекаю, які тумблери налаштовано в польотнику"
         if not self._session:
             return "запускаю агента камери…"
         if not self._flown():
             # Owner 2026-12-17 («дрон армиться, коли користувач в головному меню»): the agent stays on the home screen
             # since 2.1.33 (#732), and the controls came on there by themselves; the radio's ARM then armed the drone.
-            return "вмикається лише в польотному екрані"
+            return HOME_OFF
         return ""
 
     def _control_camera(self) -> str:
@@ -1234,12 +1299,36 @@ class CameraAgent(QObject):
         active = getattr(self._devices, "activeId", "") or ""
         return bool(active) and active == self._device
 
+    def _idle_at_home(self) -> bool:
+        """The controls are «on» but nothing goes to the drone: the home screen (or a camera's ⚙), and it is not known
+        armed (_frames_allowed). «Чекаю канали пульта» there can never come true (bench 2.1.45, bug 6)."""
+        armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        return self._enabled and not self._flown() and armed is not True
+
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
         (audit 2.1.26 A6: Betaflight / ArduPilot usually refuse to arm then, other firmwares may not). Not known = False."""
         channels = self._channels_now()
+        return bool(channels) and arm_block.arm_on(channels, self._switch_map()) is True
+
+    def _switch_map(self):
+        """The controller's switches (fc_switches); while its data come without them, the ones it named last."""
         switches = (getattr(self._telemetry, "telemetry", None) or {}).get("fcSwitches")
-        return bool(channels) and arm_block.arm_on(channels, switches) is True
+        if switches is not None:
+            self._arm_map = (self._device, switches)
+        return self._arm_map[1] if self._arm_map[0] == self._device else None
+
+    def _map_waits(self, telemetry) -> bool:
+        """The controller said «disarmed» but not yet which switch arms it (a slower question): the controls wait for that
+        a moment, or they would come on with the ARM switch up. A controller that never says gets them after
+        ARM_MAP_WAIT_S, as before."""
+        if self._switch_map() is not None:
+            return False
+        if str((self._fc_link_now() or {}).get("protocol") or "").upper() not in SWITCH_MAP_PROTOCOLS:
+            return False  # CRSF telemetry never names them: nothing to wait for
+        if self._ground_at[0] != self._device:
+            self._ground_at = (self._device, time.monotonic())
+        return time.monotonic() - self._ground_at[1] < self._map_wait_s
 
     def _auto(self):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""
@@ -1249,6 +1338,8 @@ class CameraAgent(QObject):
             return  # the home screen: never (auto_reason says why)
         if self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
             return
+        if not self._status and time.monotonic() - self._started_at < ANSWER_MAX_AGE:
+            return  # just started: its first answer says whether a bit is enough, or it would be started once more
         self._auto_next = time.monotonic() + AUTO_RETRY_S  # a failed start is not tried again twice a second
         self.setEnabled(True)
 
@@ -1317,6 +1408,8 @@ class CameraAgent(QObject):
 
     def _control_on(self, live=False):
         self._note_steering(True)
+        if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is False and self._arm_switch_on():
+            self._arm_look = time.monotonic() + ARM_LOOK_S  # raised while the agent was starting: not the first frame
         self._enabled = True
         self._live = live
         with self._ctl_lock:
@@ -1584,7 +1677,17 @@ class CameraAgent(QObject):
                 unknown_idle = armed is None and not self._steering
                 # The boot agent has only the data port: compared without the channels' own one.
                 want = data_part(link) if self._boot_agent else link
-                if link and want != self._fc_conf and (not self._armed() or unknown_idle) and self._fc_may_retry():
+                # That agent can never take the controls. With a radio here it is replaced on the home screen already:
+                # replaced after «▶» it cut telemetry and the controls off for 1–2 s (bench 2.1.45, bug 5).
+                before_flight = (
+                    self._boot_agent and not self._flown() and getattr(self._actions, "via", "") == "script"
+                )
+                if (
+                    link
+                    and (want != self._fc_conf or before_flight)
+                    and (not self._armed() or unknown_idle)
+                    and self._fc_may_retry()
+                ):
                     # The flight controller was found (or set by hand) after the agent started: its port goes into a
                     # fresh config, so its data come through the agent. On the known ground, or with the arm state
                     # unknown when this agent never had the controls (status only: it steers nothing). CI chaos
@@ -1938,7 +2041,7 @@ class CameraAgent(QObject):
         drone from the home screen. Any flight controller, any ARM channel: nothing at all is sent, not one channel
         lowered. Control thread: reads what the screen set (the last arm state it could read)."""
         if self._flown():
-            return True
+            return not self._arm_look or not self._arm_waits(*self._armed_for_hold())
         armed, _ = self._armed_for_hold()
         return armed is True
 
