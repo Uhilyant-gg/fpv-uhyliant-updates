@@ -28,6 +28,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { provider } from "./payments.js";
+import { restore, snapshot } from "./backup.js";
 
 const HISTORY = 300; // entries kept per account (the newest)
 const SHOWN = 50; // entries the station shows
@@ -56,6 +57,15 @@ function label(value) {
 }
 
 export class Licences extends DurableObject {
+  // The cloud's copy (backup.js).
+  async snapshot() {
+    return snapshot(this.ctx, "licences");
+  }
+
+  async restore(data) {
+    return restore(this.ctx, "licences", data);
+  }
+
   async now() {
     return Math.floor(Date.now() / 1000);
   }

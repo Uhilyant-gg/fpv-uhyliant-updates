@@ -246,6 +246,20 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   the result and, when the cloud group shows the camera as another account's, already in the confirmation. Licence
   binding unchanged. Known limit: a camera already on stock that its owner never released can be freed only by putting
   Uhiles back from the owner's account and restoring again (no workaround by design).
+- CLOUD COPY EVERY DAY + RESTORE (2026-12-23, owner approved; OFF until the owner's steps, NOT run on real Cloudflare or
+  GitHub). Owner steps and restore: `tools/meet_worker/README_UA.md` «Резервна копія хмари» (one command
+  `node backup_setup.mjs`). A PRIVATE repo (`fpv-uhyliant-cloud-copies`) pulls at 02:17 UTC (`backup_repo/`): lists
+  object ids by Cloudflare's REST API (read-only token), the Worker (`backup.js`, DO `Backup`, migration `v5`) answers
+  only ciphertext (RSA+AES-GCM, signed seal; private key only in the owner's file), kept as releases (14 daily + 8
+  weekly); red run = GitHub's letter; the Worker writes to `DEVELOPER_EMAILS` when off (Mondays) or 3 days without a
+  copy. Restore `backup_tool.mjs restore` into an EMPTY database only (route off without the temporary secret
+  `RESTORE_TOKEN`), `try` = the same into memory on the PC. RULES FOR LATER WORK: a new Durable Object class or a new
+  kind of stored key must be added to `backup.js` (`KINDS`, `durable`) or it is not copied (`test_backup_worker.mjs`
+  checks the classes); names of accounts/groups/cameras/codes are worked out from the data, a `Where` object records its
+  own (`keepName`). Limits: a camera pass not used since this deploy has no name yet (restorable only into the same
+  Cloudflare account); after a restore stations take the copy's older data for what they had not changed (a station fix
+  would be «cloud version went back → keep mine»); sessions are not restored; if stations re-created accounts before the
+  restore, the full restore refuses.
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes
