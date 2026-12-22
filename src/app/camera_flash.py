@@ -210,6 +210,7 @@ class CameraFlash(QObject):
         self._ssh_key = ssh_key
         # licences.Licences.use(device_id, macs, ours) -> "" or why not: asked right before a camera is written.
         self.licence = None
+        self.cloud_release = None  # camera_release.CameraRelease (or None)
         # flash_mark.FlashRegistry: a camera flashed here is noted (its MAC from the boot settings), so it gets
         # this station's mark when it comes back (owner, 2026-12-05: only cameras flashed by us are trusted).
         self._marks = marks
@@ -636,6 +637,13 @@ class CameraFlash(QObject):
         refused = self.licence("", [mac] if mac else [], False)
         if refused:
             raise FlashError(refused)
+        # Uhiles goes back on the camera: a cloud release still waiting for it is dropped (camera_release).
+        hook = getattr(self.cloud_release, "uhiles_written", None)
+        if callable(hook):
+            try:
+                hook("", [mac] if mac else [], "")
+            except Exception:  # noqa: BLE001 - only the cloud's note
+                pass
 
     def _note_flashed(self, env):
         """The camera was flashed from scratch here: its MAC (U-Boot's ethaddr; none = only a camera found within

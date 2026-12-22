@@ -355,6 +355,21 @@ def build(rt):
     cloud.on_invite = file_invite
     camera_reflash.licence = licences.use
     rt.camera_flash.licence = licences.use
+    # «Повернути стандартну прошивку» frees the camera in the cloud too (owner 2026-12-22): sent once the stock image is
+    # really on it; no internet or no sign-in = kept here and sent at the next sign-in or start.
+    from camera_release import CameraRelease
+
+    camera_release = CameraRelease(
+        '' if x.first_run_acceptance_smoke else meet.base_url(),
+        cloud.current_session,
+        d,
+        DATA / 'camera-release.json',
+        group=lambda: group.cloud.group,
+    )
+    camera_reflash.cloud_release = camera_release
+    rt.camera_flash.cloud_release = camera_release
+    cloud.changed.connect(camera_release.flush_later)
+    camera_release.flush_later()
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):

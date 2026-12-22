@@ -471,6 +471,18 @@ def test_back_to_the_stock_firmware_wipes_uhiles_and_says_the_login(tmp_path, mo
     )
     reflash._acq.fetch_own_bytes = lambda platform: pytest.fail("Uhiles must not be fetched")
     reflash._acq.fetch_stock_bytes = lambda platform: fetched.append(platform) or Path(reflash._acq.path).read_bytes()
+
+    class Cloud:  # camera_release: told only once the stock image is really on the camera
+        calls = []
+
+        def stock_written(self, device_id, macs, chip):
+            self.calls.append((device_id, list(macs)))
+            return "Звільнити її може лише власник."
+
+        def uhiles_written(self, *args):
+            pytest.fail("not Uhiles")
+
+    reflash.cloud_release = Cloud()
     reflash.restoreStock("c1")
     assert reflash.stateFor("c1")["text"].startswith("Дрон може бути в польоті") and not camera.ran
     state.update(armed=False, flying=True)
@@ -485,6 +497,8 @@ def test_back_to_the_stock_firmware_wipes_uhiles_and_says_the_login(tmp_path, mo
     assert not any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "no station key for the official firmware"
     assert not marks.pending_for("c1", [tfm.MAC]), "never prepared: it waits in «Пристрої» for «Додати»"
     assert wiped == ["c1"]
+    assert [c[0] for c in Cloud.calls] == ["c1"] and tfm.MAC in Cloud.calls[0][1], "after the flash, never on a refusal"
+    assert done["text"].endswith("Звільнити її може лише власник.")
 
 
 def test_the_stock_pin_is_our_mirror_then_openipc_s_own_release():

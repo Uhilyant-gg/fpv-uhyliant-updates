@@ -237,6 +237,9 @@ class CameraReflash(QObject):
         self._old_bootargs = ""  # U-Boot's bootargs before spell_out_layout, put back when sysupgrade refuses
         # licences.Licences.use(device_id, macs, ours) -> "" or why not: asked right before a camera is written.
         self.licence = None
+        # camera_release.CameraRelease (or None): the cloud lets a camera on the stock firmware go (owner 2026-12-22).
+        self.cloud_release = None
+        self._seen_ids = {}
         self._done.connect(self._finish)
         self._say.connect(self._progress)
         self._live.connect(self._on_live)
@@ -308,6 +311,15 @@ class CameraReflash(QObject):
             ).start()
         else:
             self._work(device_id, host, sensor, True, bool(keep), bool(no_backup))
+
+    @Slot(str, result=str)
+    def cloudNote(self, device_id):
+        """«Повернути стандартну прошивку?»: a line when the cloud keeps this camera another account's."""
+        note = getattr(self.cloud_release, "note_for", None)
+        try:
+            return str(note(device_id) or "") if callable(note) else ""
+        except Exception:  # noqa: BLE001 - only a hint
+            return ""
 
     @Slot(str)
     def restoreStock(self, device_id):
@@ -426,7 +438,11 @@ class CameraReflash(QObject):
                     flashed(device_id)
                 version = (firmware_pin.stock(PLATFORM) or {}).get("version", "")
                 result = {"state": "done", "text": TEXT["stock-done"].format(version=version), "stock": True}
+                said = self._cloud("stock_written", device_id)
+                if said:
+                    result["text"] += " " + said
             elif state == "rebooting":
+                self._cloud("uhiles_written", device_id)
                 result = {"state": "done", "text": TEXT["reboot"]}
                 if answer.get("backupFolder"):
                     result["backupFolder"] = answer["backupFolder"]
@@ -461,6 +477,7 @@ class CameraReflash(QObject):
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
+        self._seen_ids[device_id] = (list(macs), seen.get("chip", ""))
         # Our image already on the camera and ours again (#388), or «Оновити» of either family: an update that keeps the
         # overlay (no wipe). Its token is still noted, so a camera back at another address is found by it.
         _, release = session.run(firmware_pin.RELEASE_COMMAND)
@@ -529,6 +546,17 @@ class CameraReflash(QObject):
         if answer["state"] == "refused":
             return self._refused(session, device_id, answer["log"])
         return dict(answer, backupFolder=saved) if saved else answer
+
+    def _cloud(self, what, device_id) -> str:
+        """Only after the camera was really written: the cloud's camera record follows (camera_release)."""
+        macs, chip = self._seen_ids.pop(device_id, ((), ""))
+        hook = getattr(self.cloud_release, what, None)
+        if not callable(hook):
+            return ""
+        try:
+            return str(hook(device_id, macs, chip) or "")
+        except Exception:  # noqa: BLE001 - the camera is flashed; the cloud is only told
+            return ""
 
     def _save_flash(self, session, device_id, root) -> str:
         """The whole flash to the PC (camera_flash_backup), «Зберігаю копію флешки камери на ПК · N з M МБ» meanwhile;

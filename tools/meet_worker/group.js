@@ -29,6 +29,7 @@
 //   hub      {node, key, endpoints, addresses: {node: wgAddress}}   the hub's account (or the owner)
 //   camera   {camera, name}            any member: puts ITS OWN camera into the group
 //   uncamera {camera}                  the camera's owner, owner, admin
+// POST /v1/group/release {cameras: [key…]}  the camera's own account: out of its group, free for anyone (stock firmware)
 //   service  {url}                     owner: the group's own service address (reserved for «свій сервер»; unused yet)
 // POST /v1/account/delete {authKey}            → {ok}  the account goes; its groups are handed over or deleted
 //
@@ -445,6 +446,10 @@ export class Groups extends DurableObject {
     return (await this.ctx.storage.get("cameras")) || [];
   }
 
+  async disown(keys) {
+    await this.ctx.storage.put("cameras", (await this.owned()).filter((c) => !keys.includes(c)));
+  }
+
   async own(camera) {
     const cameras = await this.owned();
     if (!cameras.includes(camera)) await this.ctx.storage.put("cameras", [...cameras, camera].slice(-1000));
@@ -455,18 +460,16 @@ export class Groups extends DurableObject {
     return (await this.ctx.storage.get("c")) || null;
   }
 
-  // The camera is this account's (the first account to put it into a group owns it) and goes into `group`.
-  async claim(account, group) {
-    const c = await this.camera();
-    if (c && c.account !== account) return "owned";
-    if (c && c.group && c.group !== group) return "in group";
-    await this.ctx.storage.put("c", { account, group });
-    return "";
+  // One record per key of a camera: {account, group, id, keys}. id = the camera's one id in groups (the key it was
+  // first seen by), keys = every key it is known by (its chip serial, its MACs), so a camera first seen by its MAC and
+  // later by its chip stays the same camera on every PC.
+  async write(record) {
+    await this.ctx.storage.put("c", record);
   }
 
   async unclaim(group) {
     const c = await this.camera();
-    if (c && (!group || c.group === group)) await this.ctx.storage.put("c", { account: c.account, group: "" });
+    if (c && (!group || c.group === group)) await this.ctx.storage.put("c", { ...c, group: "" });
   }
 
   async forget() {
@@ -507,9 +510,40 @@ async function caller(request, env) {
   return email ? { account: match[1], email } : null;
 }
 
+// The cameras' records of these keys (and of every key they know): {records: [[key, record]], keys}.
+async function cameraRecords(env, hashes) {
+  const keys = [...hashes];
+  const records = [];
+  for (let i = 0; i < keys.length && i < 32; i += 1) {
+    const record = await object(env, "c:" + keys[i]).camera();
+    if (!record) continue;
+    records.push([keys[i], { ...record, id: record.id || keys[i], keys: record.keys || [keys[i]] }]);
+    for (const k of records.at(-1)[1].keys) if (!keys.includes(k)) keys.push(k);
+  }
+  return { records, keys };
+}
+
+// The camera (by all its keys) is this account's and goes into `group`: "" or the refusal; its one id in `out.id`.
+async function claimCamera(env, me, group, hashes, out) {
+  const { records, keys } = await cameraRecords(env, hashes);
+  if (records.some(([, r]) => r.account !== me)) return "owned";
+  if (records.some(([, r]) => r.group && r.group !== group)) return "in group";
+  const id = records.length ? records[0][1].id : hashes[0];
+  for (const key of keys) await object(env, "c:" + key).write({ account: me, group, id, keys });
+  for (const key of keys) await object(env, "a:" + me).own(key);
+  out.id = id;
+  return "";
+}
+
+// A camera left a group: every key of it says so.
+async function unclaimCamera(env, group, camera) {
+  const { keys } = await cameraRecords(env, [camera]);
+  for (const key of keys) await object(env, "c:" + key).unclaim(group);
+}
+
 // After a change: the accounts' lists and the cameras' registry follow the group.
 async function follow(env, id, result) {
-  for (const camera of result.freed || []) await object(env, "c:" + camera).unclaim(id);
+  for (const camera of result.freed || []) await unclaimCamera(env, id, camera);
   if (result.joined) await object(env, "a:" + result.joined).add(id);
   if (result.left) await object(env, "a:" + result.left).take(id);
 }
@@ -536,6 +570,8 @@ export async function groupRequest(request, env, url, ip) {
     }
     return json({ groups });
   }
+
+  if (path === "release" && request.method === "POST") return releaseCamera(env, me, body);
 
   if (path === "create" && request.method === "POST") {
     if (await limited(env, ip, "group-create", 20)) return json({ error: "too many" }, 429);
@@ -574,13 +610,16 @@ export async function groupRequest(request, env, url, ip) {
   if (request.method !== "POST") return json({ error: "method" }, 405);
 
   if (action === "camera") {
+    // {camera, aliases?}: the camera's keys (the chip serial first, then its MACs; licences.camera_hashes).
     const camera = String(body.camera || "");
     if (!CAMERA.test(camera)) return json({ error: "bad request" }, 400);
+    const aliases = (Array.isArray(body.aliases) ? body.aliases : []).map(String).filter((k) => CAMERA.test(k));
     const read = await group.read(me, -1);
     if (read.status !== 200) return json(read.body, read.status);
-    const refused = await object(env, "c:" + camera).claim(me, id);
+    const claimed = {};
+    const refused = await claimCamera(env, me, id, [...new Set([camera, ...aliases])].slice(0, 8), claimed);
     if (refused) return json({ error: refused }, 409);
-    await object(env, "a:" + me).own(camera);
+    body.camera = claimed.id;
   }
   if (action === "uncamera") {
     const camera = String(body.camera || "");
@@ -601,7 +640,7 @@ export async function groupRequest(request, env, url, ip) {
   if (action === "delete") {
     await (await codeObject(env, result.body.code)).point("");
     for (const member of result.body.members) await object(env, "a:" + member).take(id);
-    for (const camera of result.body.freed) await object(env, "c:" + camera).unclaim(id);
+    for (const camera of result.body.freed) await unclaimCamera(env, id, camera);
     return json({ ok: true });
   }
   return out(result);
@@ -613,6 +652,26 @@ export async function inviteLetsIn(env, code, spend = false) {
   if (!plain || !env.GROUPS) return false;
   const id = await (await codeObject(env, plain)).target();
   return GROUP_ID.test(id) ? object(env, "g:" + id).codeLetsIn(plain, spend) : false;
+}
+
+// POST /v1/group/release {cameras: [key, …]} (owner 2026-12-22, «Повернути стандартну прошивку»): the camera's own
+// account lets it go — out of its group and no longer its. Nobody else can (a group's owner, admin or pilot who does not
+// own it gets 403 «owned» and nothing changes); a camera the cloud does not know is simply done (a repeat is harmless).
+async function releaseCamera(env, me, body) {
+  const hashes = (Array.isArray(body.cameras) ? body.cameras : []).map(String).filter((k) => CAMERA.test(k)).slice(0, 8);
+  if (!hashes.length) return json({ error: "bad request" }, 400);
+  const { records, keys } = await cameraRecords(env, hashes);
+  if (records.some(([, r]) => r.account !== me)) return json({ error: "owned" }, 403);
+  const done = new Set();
+  for (const [, r] of records) {
+    if (!r.group || done.has(r.group + r.id)) continue;
+    done.add(r.group + r.id);
+    const result = await object(env, "g:" + r.group).act(me, "uncamera", { camera: r.id });
+    if (result.status === 200) await follow(env, r.group, result.body);
+  }
+  for (const key of keys) await object(env, "c:" + key).forget();
+  await object(env, "a:" + me).disown(keys);
+  return json({ ok: true, released: records.length > 0 });
 }
 
 // POST /v1/account/delete {authKey}: the password once more, then the account leaves every group (an owner's group
@@ -631,7 +690,7 @@ export async function deleteAccount(request, env) {
   for (const id of await object(env, "a:" + me).list()) {
     const result = await object(env, "g:" + id).drop(me);
     for (const camera of result.mine) await object(env, "c:" + camera).forget();
-    for (const camera of result.freed) await object(env, "c:" + camera).unclaim(id);
+    for (const camera of result.freed) await unclaimCamera(env, id, camera);
     if (result.code) await (await codeObject(env, result.code)).point("");
   }
   for (const camera of await object(env, "a:" + me).owned()) {
