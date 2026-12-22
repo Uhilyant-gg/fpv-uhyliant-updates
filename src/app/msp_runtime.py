@@ -389,7 +389,7 @@ class MspRuntime(QObject):
             sensors = struct.unpack_from('<H', payload, 4)[0]
             self._baro = bool(sensors & 0x02)
             armed = bool(flags & 1)
-            if self._values.get('armed') is False:
+            if not armed or self._values.get('armed') is False:
                 self._sea_start = self._sea  # on the ground: where the flight starts
             self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
         elif command == MSP_RC and len(payload) >= 2:
