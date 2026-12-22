@@ -240,7 +240,12 @@ def build(rt):
         is_virtual=lambda host: virtual_camera_link.enabled() and virtual_camera_link.fetch_state(host) is not None,
         wireguard=wireguard_hub,
         rotation=key_rotation,
+        # «▶» waits for a camera that has just come online until its firmware is checked; a running flight never does.
+        presence=lambda device_id: connections.presence.get(device_id, 'offline'),
+        flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
     )
+    connections.changed.connect(camera_prepare.look)
+    rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
     import camera_refind
     from camera_add import CameraAdd

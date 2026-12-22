@@ -502,7 +502,7 @@ def build(rt):
 
     arm_block = ArmBlock(
         problems=lambda: preflight_check.problems,
-        prepare_block=lambda: camera_prepare.blockFor(d.activeId) if d.activeId else {},
+        prepare_block=lambda: camera_prepare.armBlockFor(d.activeId) if d.activeId else {},
         video_lost=lambda: bool(link_monitor.watching and link_monitor.lost),
         telemetry=lambda: telemetry.telemetry or {},
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),

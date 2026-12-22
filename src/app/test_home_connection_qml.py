@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 SCRIPT = r"""
-import json, sqlite3, sys, time
+import json, os, sqlite3, sys, time
 from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication
@@ -97,6 +97,21 @@ def single_shot(delay, callback):
         for word in ('Готова', 'Не в мережі', 'Перевіряю', 'c1', ' · '):
             assert word not in card_text, (word, card_text)
         assert runtime.selected == {'c1': 'local'}, 'the connection that answers is chosen by itself'
+        # 2.1.45 (owner: «▶» was green on an outdated camera): it answers, but its firmware is not checked yet — grey, and
+        # the card says why; free as soon as the check is done.
+        prep = QQmlEngine.contextForObject(fly).contextProperty('cameraPrepare')
+        assert not fly.property('enabled') and not fly.property('live'), 'no flight before the check'
+        line = one(window, 'cameraPrepareState')
+        assert line.property('visible') and line.property('text') == 'Перевіряю прошивку…', line.property('text')
+        shot = os.environ.get('UH_SCREENSHOT_CHECKING')
+        if shot:
+            window.resize(780, 420)
+            for _ in range(20):
+                app.processEvents(); time.sleep(0.05)
+            window.grabWindow().save(shot)
+        prep._settle('c1'); prep.changed.emit()
+        app.processEvents()
+        assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
         assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
@@ -155,6 +170,9 @@ def single_shot(delay, callback):
         assert runtime.presence == {'c1': 'offline'} and one(window, 'homeOfflineToggle').property('visible')
         reachable['192.168.1.10'] = 7  # back on the network: the card is live again
         runtime.refresh()
+        app.processEvents()
+        assert not one(window, 'cameraFly').property('enabled'), 'off and on again: checked first'
+        prep._settle('c1'); prep.changed.emit()
         app.processEvents()
 
         # Uhiles' ⚙: nothing typed but the name (owner «Б», 2026-12-08).
@@ -329,7 +347,7 @@ import os; os._exit(0)
 
 def test_fly_needs_a_reachable_connection_choice():
     with tempfile.TemporaryDirectory() as temp:
-        env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LOCALAPPDATA=temp)
+        env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get("QT_QPA_PLATFORM", "offscreen"), LOCALAPPDATA=temp)
         result = subprocess.run(
             [sys.executable, "-c", SCRIPT, temp],
             cwd=str(Path(__file__).parent),

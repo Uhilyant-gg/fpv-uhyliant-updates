@@ -255,6 +255,7 @@ def single_shot(delay, callback):
         # The update went through: the same button is «▶ Політ» again, and it starts the flight at once.
         add._phase = ''; add._updating = False; add._action = ''; add.changed.emit()
         prep._updates.pop('c1', None); prep._states.pop('c1', None); prep._flash.pop('c1', None)
+        prep._settle('c1')
         prep.changed.emit()
         app.processEvents()
         fly = one(window, 'cameraFly')
