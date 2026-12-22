@@ -237,6 +237,12 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
     return _finish(found) if seen else None
 
 
+def ardupilot_switches_known(params: dict) -> bool:
+    """Every RCn_OPTION was read: an ARM switch not among them does not exist. Before that the list is only a part (the
+    mode channel comes in one answer, the ARM switch in another)."""
+    return all(f"RC{n}_OPTION" in params for n in range(1, 17))
+
+
 def is_switch_param(name: str) -> bool:
     """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
     return name in ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW") or (

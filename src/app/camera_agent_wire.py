@@ -75,7 +75,17 @@ CONTROL_NOT_TAKEN = {
     "text": "Польотник не бере канали пульта",
     "brief": "польотник не бере канали",
 }
-ARM_MAP_WAIT_S = 3.0  # the controls wait this long at most for the controller to name its ARM switch
+# The controls wait this long at most for the controller to name its ARM switch. It is asked for that first (msp_runtime
+# POLL_FIRST, fc_link PARAM_ORDER: under a second as a rule); 3 s ended before the answer came (bench 2.1.46, bug 1).
+ARM_MAP_WAIT_S = 6.0
+# Meanwhile the drone does not listen to the radio: «Обладнання» says it is still checking, never «усе працює».
+CONTROL_MAP_WAIT = {
+    "key": "map",
+    "level": "unknown",
+    "text": "Керування ще не ввімкнено: станція дізнається, який тумблер вмикає ARM",
+    "brief": "перевіряю тумблер ARM",
+    "todo": "Нічого робити не треба: це кілька секунд.",
+}
 SWITCH_MAP_PROTOCOLS = ("MSP", "MAVLINK")  # the controller can name its switches there (fc_switches)
 ARM_LOOK_S = 3.0  # controls already on when the flight screen opens: this long at most to learn whether the drone flies
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key

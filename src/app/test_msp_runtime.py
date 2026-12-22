@@ -165,6 +165,43 @@ class MspRuntimeTests(unittest.TestCase):
             at = [i for i, c in enumerate(asked) if c == command]
             self.assertLessEqual(max(b - a for a, b in zip(at, at[1:])) * 0.25, 3.5)
 
+    def test_the_arm_switch_is_asked_first_at_every_start_and_only_a_few_times(self):
+        from msp_runtime import MSP_FC_VARIANT, MSP_MODE_RANGES, POLL_FIRST_TRIES, poll_command
+
+        runtime = MspRuntime()
+        runtime.start_polling()
+        self.assertEqual([runtime.next_question() for _ in range(2)], [MSP_STATUS, MSP_MODE_RANGES])
+        runtime.feed(response_v1(MSP_MODE_RANGES, bytes((0, 0, 32, 48))))
+        self.assertEqual([runtime.next_question() for _ in range(2)], [MSP_STATUS, MSP_FC_VARIANT])
+        runtime.feed(response_v1(MSP_FC_VARIANT, b'BTFL'))
+        self.assertEqual([runtime.next_question() for _ in range(9)], [poll_command(i) for i in range(9)])
+        # A controller that never answers them: the usual round goes on after a few questions.
+        silent = MspRuntime()
+        silent.start_polling()
+        asked = [silent.next_question() for _ in range(POLL_FIRST_TRIES + 5)]
+        self.assertEqual(asked[POLL_FIRST_TRIES:], [poll_command(i) for i in range(5)])
+        self.assertEqual(asked[0:POLL_FIRST_TRIES:2], [MSP_STATUS] * (POLL_FIRST_TRIES // 2))
+        self.assertIs(silent.telemetry['fcSwitchesKnown'], False)
+
+    def test_a_controller_without_the_question_says_so_and_another_drone_starts_afresh(self):
+        from msp_runtime import MSP_MODE_RANGES
+
+        runtime = MspRuntime()
+        frame = bytearray(response_v1(MSP_MODE_RANGES, b''))
+        frame[2] = ord('!')
+        runtime.feed(bytes(frame))
+        self.assertIs(runtime.telemetry['fcSwitchesKnown'], True)
+        self.assertNotIn('fcSwitches', runtime.telemetry)
+        runtime.feed(response_v1(MSP_MODE_RANGES, bytes((0, 7, 32, 48))))
+        self.assertEqual(runtime.telemetry['fcSwitches'][0]['channel'], 11)
+        runtime.start_polling()
+        self.assertEqual(
+            runtime.telemetry['fcSwitches'][0]['channel'], 11, 'the same drone: kept while it is asked again'
+        )
+        runtime.start_polling(same_controller=False)
+        self.assertNotIn('fcSwitches', runtime.telemetry)
+        self.assertIs(runtime.telemetry['fcSwitchesKnown'], False)
+
     def test_msp_fix_numbers_become_fix_types(self):
         # Betaflight: STATE(GPS_FIX) = 2 with its fix; INAV: 0 none, 1 = 2D, 2 = 3D. A real outdoor fix is green (3).
         from msp_runtime import msp_fix_type

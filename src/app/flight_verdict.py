@@ -13,9 +13,11 @@ paused («⏸ втрати»). Loss the spares repaired is no problem for the pi
 
 The video lost at the end of a flight with the drone known disarmed (the battery was unplugged after landing) is told
 with its time and is no failure, camera 2 gone together with it too (bench 2.1.45, bug 4: «Без відео 0 с» for 2 min 26 s,
-yellow for camera 2 alone); with no flight controller it is told as «наприкінці» (amber), never red. A camera that
-vanished (camera_blackbox «Камера зникла») is always told, red, at the end too (2026-12-09: a camera hung 6 minutes
-before the exit and the summary said nothing). A camera that came back restarted with no «Камера зникла» in this
+yellow for camera 2 alone); with no flight controller it is told as «наприкінці» (amber), never red. The same when the
+station had time to note «Камера зникла» (~11 s after the cut; bench 2.1.46, row 4: red for an unplugged battery), and
+when the battery was changed on the ground (ground_power_offs). Any other camera that vanished (armed, the arm state not
+known, or the controller still talking) is always told, red, at the end too (2026-12-09: a camera hung 6 minutes before
+the exit and the summary said nothing). A camera that came back restarted with no «Камера зникла» in this
 flight (it vanished before «Почати політ», or no agent answered, so only its uptime told the restart) is a cause too
 (2026-12-09 22:53: the watchdog restart at 22:54 was missing). A flight that never had video counts its whole length
 without video («Без відео 0 с» said the opposite).
@@ -42,6 +44,8 @@ CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long
 CAMERA2_MIN_S = 3  # camera 2 (USB) asked for and shown in its window, yet no picture this many seconds = a cause
 CAMERA2_TOGETHER_S = 5  # gone at most this long before the main video at the end = it went with it
 ENDED_ON_GROUND = "відео зникло до кінця польоту: дрон стояв роззброєний, схоже, вимкнули живлення"
+POWERED_OFF_ON_GROUND = "дрон вимикали на землі (роззброєний), відео повернулось після ввімкнення"
+ARMED_NEAR_S = 5  # the arm state of the moment the video went: heard at most this long before or after it
 CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
 # The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
@@ -305,6 +309,41 @@ def _camera_cause(lost: dict, events: list[dict]) -> str:
     return CAMERA_SILENT
 
 
+def armed_when(samples: list[dict], run: dict):
+    """Was the drone armed when this outage began: True / False, None = the controller did not say so just then."""
+    near = [
+        s["armed"]
+        for s in samples
+        if isinstance(s.get("armed"), bool) and abs((_number(s.get("t")) or 0.0) - run["start"]) <= ARMED_NEAR_S
+    ]
+    return True if True in near else (False if near else None)
+
+
+def ground_power_offs(samples: list[dict], events: list[dict]) -> list[tuple[float, float]]:
+    """The (start, end) seconds the drone had no power while it stood KNOWN disarmed: the battery taken off after the
+    landing (end = never), or changed (the camera itself says it was a power-on). No failure of any camera. The drone's
+    controller goes silent with the camera: one that still talks has power, so that camera died by itself."""
+    runs, trailing, seen = outage_runs([s for s in samples if not s.get("reader")])
+    found = []
+    for run in runs if seen else []:
+        if armed_when(samples, run) is not False:
+            continue
+        for event in _camera_events(events):
+            if _run_has(run, event) and _camera_cause(event, events) == CAMERA_REASON["power-on"]:
+                found.append((run["start"] - CAMERA2_TOGETHER_S, run["end"] + STATION_RESTART_AFTER_S))
+                break
+    if trailing is not None and seen and armed_when(samples, trailing) is False:
+        later = trailing["start"] + 2 * ARMED_NEAR_S
+        if not any(isinstance(s.get("armed"), bool) for s in samples if (_number(s.get("t")) or 0.0) > later):
+            found.append((trailing["start"] - CAMERA2_TOGETHER_S, math.inf))
+    return found
+
+
+def _run_has(run: dict, event: dict) -> bool:
+    t = _number(event.get("t")) or 0.0
+    return run["start"] - CAMERA_BEFORE_S <= t <= run["end"] + CAMERA_AFTER_S
+
+
 def _seconds_text(seconds: float) -> str:
     return f"{round(seconds, 1):g} с".replace(".", ",")
 
@@ -440,10 +479,12 @@ def breaks(samples: list[dict], events: list[dict] = ()) -> list[dict]:
     own = [s for s in samples if not s.get("reader")]
     found = link_outages(own)
     armed = [s["armed"] for s in own if isinstance(s.get("armed"), bool)]
-    if found and armed and armed[-1] is False and not _camera_events(list(events)):
+    off = ground_power_offs(own, list(events))
+    unplugged = any(end == math.inf for _start, end in off)
+    if found and armed and armed[-1] is False and (unplugged or not _camera_events(list(events))):
         if all(value is None for value in found[-1]["back"].values()):
             found = found[:-1]
-    planned = station_restarts(list(events))
+    planned = station_restarts(list(events)) + off
     return [o for o in found if not _within(o["start"], o["start"] + o["seconds"], planned)]
 
 
@@ -497,6 +538,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     runs, trailing, seen = outage_runs(video_samples)
     armed = [s["armed"] for s in samples if isinstance(s.get("armed"), bool)]
     last_armed = armed[-1] if armed else None
+    powered_off = ground_power_offs(samples, events)
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
     camera_lost = _camera_events(events)
     planned = station_restarts(events)
@@ -521,8 +563,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
 
     def camera_for(run):
         for i, event in enumerate(camera_lost):
-            t = _number(event.get("t")) or 0.0
-            if i not in used and run["start"] - CAMERA_BEFORE_S <= t <= run["end"] + CAMERA_AFTER_S:
+            if i not in used and _run_has(run, event):
                 used.add(i)
                 return event
         return None
@@ -532,6 +573,10 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         clock = _clock_at(started, run["start"])
         if lost is None and _within(run["start"], run["end"], planned):
             add(STATION_RESTART, run["start"], clock, LEVEL_OK, run["seconds"])
+            expected_s += run["seconds"]
+            return
+        if lost is not None and _within(run["start"], run["end"], powered_off):
+            add(POWERED_OFF_ON_GROUND, run["start"], clock, LEVEL_OK, run["seconds"])
             expected_s += run["seconds"]
             return
         if lost is not None:
@@ -551,6 +596,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         counted.append(run["seconds"])
     if trailing is not None and seen:  # never any video: told as a whole below
         lost = camera_for(trailing)
+        if _within(trailing["start"], trailing["end"], powered_off):
+            lost = None  # its battery was taken off: the camera did not vanish by itself
         if last_armed is True or lost is not None:
             # In the air, or the camera itself vanished (a hang is a failure whether the drone flew or stood).
             add_run(trailing, lost)
@@ -567,6 +614,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     for i, event in enumerate(camera_lost):  # the camera went silent while the video still came (another camera)
         if i not in used:
             add(_camera_cause(event, events), _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_BAD)
+    planned = planned + powered_off  # what else went with the drone's power is no trouble of its own
     never = not seen and bool(video_samples) and (len(video_samples) if read_only else duration) >= RED_NO_VIDEO_S
     if never:
         add("відео так і не з’явилось", 0.0, _clock_at(started, 0), LEVEL_BAD)

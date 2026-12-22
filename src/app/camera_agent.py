@@ -106,6 +106,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     HOME_OFF,
     ARM_UP_REASON,
     CONTROL_ARM_UP,
+    CONTROL_MAP_WAIT,
     CONTROL_NOT_TAKEN,
     ARM_MAP_WAIT_S,
     SWITCH_MAP_PROTOCOLS,
@@ -510,6 +511,7 @@ class CameraAgent(QObject):
             None,
         )  # (camera, its controller's switches as last named): kept while a poll leaves them out
         self._map_wait_s = ARM_MAP_WAIT_S
+        self._arm_map_part = False  # … only some of them so far (ArduPilot tells them one by one)
         self._ground_at = ("", 0.0)  # (camera, since when its controller says «disarmed» without naming its switches)
         self._arm_look = (
             0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
@@ -1213,8 +1215,11 @@ class CameraAgent(QObject):
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         if self._enabled and not self._arm_look:
             return dict(CONTROL_NOT_TAKEN, todo=self.fixHint) if self.takes is False else {}
-        if telemetry.get("armed") is False and not own_receiver(telemetry) and self._arm_switch_on():
-            return dict(CONTROL_ARM_UP)
+        if telemetry.get("armed") is False and not own_receiver(telemetry):
+            if self._arm_switch_on():
+                return dict(CONTROL_ARM_UP)
+            if not self._enabled and self._session and rc_of(self._fc_link_now()) and self._map_waits(telemetry):
+                return dict(CONTROL_MAP_WAIT)
         return {}
 
     @Property("QVariantMap", notify=changed)
@@ -1322,16 +1327,26 @@ class CameraAgent(QObject):
 
     def _switch_map(self):
         """The controller's switches (fc_switches); while its data come without them, the ones it named last."""
-        switches = (getattr(self._telemetry, "telemetry", None) or {}).get("fcSwitches")
-        if switches is not None:
+        telemetry = getattr(self._telemetry, "telemetry", None) or {}
+        switches, whole = telemetry.get("fcSwitches"), telemetry.get("fcSwitchesKnown") is not False
+        source = getattr(self._fc_link, "stream_device", None)
+        if source is not None and source != self._device:
+            switches = None  # the last camera's controller: its data are still the ones read
+        if switches is not None and (whole or not self._map_whole()):
             self._arm_map = (self._device, switches)
+            self._arm_map_part = not whole
         return self._arm_map[1] if self._arm_map[0] == self._device else None
+
+    def _map_whole(self) -> bool:
+        """This camera's controller named all its switches (a part of them says nothing about an ARM switch not seen)."""
+        return self._arm_map[0] == self._device and self._arm_map[1] is not None and not self._arm_map_part
 
     def _map_waits(self, telemetry) -> bool:
         """The controller said «disarmed» but not yet which switch arms it (a slower question): the controls wait for that
         a moment, or they would come on with the ARM switch up. A controller that never says gets them after
-        ARM_MAP_WAIT_S, as before."""
-        if self._switch_map() is not None:
+        ARM_MAP_WAIT_S; one that says it has no such list, at once."""
+        self._switch_map()
+        if self._map_whole() or telemetry.get("fcSwitchesKnown") is True:
             return False
         if str((self._fc_link_now() or {}).get("protocol") or "").upper() not in SWITCH_MAP_PROTOCOLS:
             return False  # CRSF telemetry never names them: nothing to wait for

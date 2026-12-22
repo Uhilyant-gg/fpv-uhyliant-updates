@@ -64,7 +64,19 @@ NEVER_PORTS = ("/dev/ttyS0",)  # the camera's console, whatever the kernel comma
 WRITES_MAX = 64  # SSH writes waiting for a stuck channel before new ones are dropped
 PROTOCOLS = ("MAVLink", "MSP", "CRSF")
 PARAM_TICK_MS = 1000
+PARAM_FIRST_TICK_MS = 250  # the first list of a stream: its ARM switch is known in half a second (bench 2.1.46, bug 1)
 PARAM_SWEEP_S = 60
+PARAM_FIRST_SWEEPS = 3  # … and asked for again at once while some of its switches have not come
+PARAM_BATCH = 8
+# The switches (RCn_OPTION) first, then the mode channel, the rudder and the battery, the reversed channels last.
+PARAM_ORDER = tuple(
+    sorted(
+        range(len(MAV_PARAM_NAMES)),
+        key=lambda i: (
+            0 if MAV_PARAM_NAMES[i].endswith("_OPTION") else 2 if MAV_PARAM_NAMES[i].endswith("_REVERSED") else 1
+        ),
+    )
+)
 PORT_RE = re.compile(r"^/dev/tty(?:AMA|S)\d{1,2}$")
 LIST_COMMAND = "ls /dev/ttyAMA* /dev/ttyS* 2>/dev/null; echo ---; cat /proc/cmdline"
 # "Which flight controller are you?" in MSP v1, written as octal for busybox printf.
@@ -77,6 +89,7 @@ STOP_OLD = f"[ -f {PID_FILE} ] && kill $(cat {PID_FILE}) 2>/dev/null; rm -f {PID
 READER_BUSY = f"[ -f {PID_FILE} ] && kill -0 $(head -n1 {PID_FILE}) 2>/dev/null && echo busy"
 SURVEY_EVERY_S = 600  # a camera whose flight controller was not found is looked at again after 10 minutes
 SURVEY_TICK_MS = 30000
+SEARCH_EVERY_S = 60  # the flown camera's flight controller is not looked for more often
 ROUTE_TICK_MS = 1000  # how often the station looks whether the data should come through the agent or SSH
 READER_WAIT_MS = 30000  # the SSH reader could not set the port's speed yet (WAIT_CODE): tried again after this
 # … unless the camera's agent answers: then the SSH reader never logs in at all; the data wait for the agent, which the
@@ -735,6 +748,11 @@ class FcLinkRuntime(QObject):
         self._channel = None
         self._shell = None
         self._searched_at = {}
+        # The first look of a flight may listen on the ports; a later one only reads what the camera itself found.
+        self._may_listen = False
+        self._listening = False
+        self._looked = {}  # device → time.time(): the last look of this flight that got an answer
+        self.stream_device = ""  # the camera whose flight controller the readers hear (camera_agent: whose switches)
         self._wait_until = {}  # device → clock(): its camera is young or busy, no search on it before then
         self._reader_wait = False  # the SSH reader ended because a speed change has to wait (WAIT_CODE)
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -756,6 +774,7 @@ class FcLinkRuntime(QObject):
         self._params.timeout.connect(self._ask_params)
         self._param_index = 0
         self._param_rest = 0
+        self._param_sweeps = 0
         self._data_at = -1e9
         self._told_streaming = -1
         self._external = False
@@ -950,6 +969,8 @@ class FcLinkRuntime(QObject):
     def setActive(self, active):
         self._active = bool(active)
         if self._active:
+            self._may_listen = True
+            self._looked.clear()
             self._scan_timer.start()
             self._start()
         else:
@@ -965,6 +986,8 @@ class FcLinkRuntime(QObject):
         entry.pop("found", None)
         self._store[self._device()] = entry
         self._searched_at.pop(self._device(), None)
+        self._may_listen = True
+        self._looked.pop(self._device(), None)
         self._save()
         self._restart()
 
@@ -1054,8 +1077,8 @@ class FcLinkRuntime(QObject):
             entry["scan"] = {k: v for k, v in result["scan"].items() if k != "unknown"}
             if result["found"]:
                 entry["found"] = result["found"]
-            else:
-                entry.pop("found", None)
+            elif not (self._state == "streaming" and device == self._device()):
+                entry.pop("found", None)  # (a scan that found nothing on a port whose data come right now missed it)
             entry["streams"] = list(result.get("streams") or [])
         self._store[device] = entry
         self._save()
@@ -1130,7 +1153,7 @@ class FcLinkRuntime(QObject):
             work()
 
     def _start(self):
-        if not self._active or self._channel is not None or self._state == "searching":
+        if not self._active or self._channel is not None or self._via_agent or self._state == "searching":
             return
         if self._surveying:
             self._retry.start()  # the ground search is listening on a camera's ports: wait for it
@@ -1145,26 +1168,43 @@ class FcLinkRuntime(QObject):
             # (owner 2026-12-11: the reader sees the flight too). Never a search, a scan read or an SSH reader here.
             if reader:
                 self._open_stream(host, reader)
+            else:
+                self._retry.start()  # its port is not known yet
             return
         link = self._link()
-        stale = self._scan_stale(self._device())
-        if self._peeking():
-            stale = False  # only the saved port when peeking: never a search
-            if not link:
-                return
-        if stale or not link:
-            device = self._device()
-            # Searching listens on every port: never while armed, and not more than once a minute.
-            settled = self._clock() >= self._wait_until.get(device, -1e9)
-            if settled and self._may_probe() and self._clock() - self._searched_at.get(device, -1e9) > 60:
-                self._search(device, host)
+        if link:
+            # The port known before gives its data at once, also after the camera restarted: whatever its new scan says
+            # is read beside it (refreshScan) and moves the data if the port changed. Before, a scan older than the
+            # restart went the way of a search, the search was not due (once a minute), and nothing tried again: no
+            # flight controller data until landing (bench 2.1.46, bug 2: the camera restarted 58 s after «▶»).
+            self._open_stream(host, link)
+            self.refreshScan()
             return
-        self._open_stream(host, link)
-        self.refreshScan()
+        if self._peeking():
+            return  # only the saved port when peeking: never a search
+        device = self._device()
+        if self._search_due(device):
+            self._search(device, host)
+        else:
+            self._retry.start()  # looked at again: never a dead end for the rest of the flight
+
+    def _search_due(self, device) -> bool:
+        """The flown camera with no flight controller known is looked at now. Listening on its ports only at the first look
+        of a flight (_may_listen), never while armed, not more than once a minute. Later looks only read the camera's own
+        scan (_detect), and only when it can say something new: the last one got no answer, or the camera restarted."""
+        if self._clock() < self._wait_until.get(device, -1e9):
+            return False
+        if not self._may_probe() or self._clock() - self._searched_at.get(device, -1e9) <= SEARCH_EVERY_S:
+            self._may_listen = False
+            return False
+        looked = self._looked.get(device)
+        return self._may_listen or looked is None or (self._camera_scans(device) and self._booted_since(looked))
 
     def _search(self, device, host):
         self._state = "searching"
         self._searched_at[device] = self._clock()
+        self._listening, self._may_listen = self._may_listen, False
+        listen = self._listening
         self.changed.emit()
 
         def work():
@@ -1173,7 +1213,7 @@ class FcLinkRuntime(QObject):
                 with self._shell_for(host) as session:
                     _code, text = session.run(LIST_COMMAND)
                     ports = parse_ports(text)
-                    result = self._detect(session, device, ports)
+                    result = self._detect(session, device, ports, listen=listen)
             except Exception as error:
                 fc_log.warn("fc-detect", "flight controller search failed", error)
                 result = None
@@ -1181,9 +1221,10 @@ class FcLinkRuntime(QObject):
 
         self._run(work)
 
-    def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol=""):
+    def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol="", listen=True):
         """detect() with the speed changes this camera hung on before left out; what was heard is kept. A camera that
-        scans by itself (Uhiles 0.2.14+) is only read: nothing is opened, listened to or changed."""
+        scans by itself (Uhiles 0.2.14+) is only read: nothing is opened, listened to or changed. listen=False: another
+        camera is left alone too."""
         _code, text = session.run(SCAN_COMMAND)
         scan = parse_scan(text)
         if scan is not None:
@@ -1191,6 +1232,8 @@ class FcLinkRuntime(QObject):
                 return {"ports": ports, "found": None, "streams": [], "wait": SCAN_WAIT_S, "scan": scan}
             scan["at"] = time.time()
             return {"ports": ports, "found": scan_link(scan), "streams": scan["unknown"], "wait": 0, "scan": scan}
+        if not listen:
+            return {"ports": ports, "found": None, "streams": [], "wait": 0}
         report = {}
         avoid = [tuple(pair) for pair in self._entry(device).get("avoid") or []]
         found = detect(session, ports if try_ports is None else try_ports, bauds, protocol, avoid=avoid, report=report)
@@ -1213,12 +1256,14 @@ class FcLinkRuntime(QObject):
             self._wait_until[device] = self._clock() + wait
             if device == self._device():
                 self._state = "waiting"
+                self._may_listen = self._may_listen or self._listening
             self.changed.emit()
             if self._active and device == self._device():
                 QTimer.singleShot(int(wait * 1000), self._start)
             return
         entry = dict(self._store.get(device, {}))
         if result is not None:
+            self._looked[device] = time.time()
             entry["ports"] = result["ports"]
             if result.get("scan") is not None:
                 # The camera's own scan is the truth: another flight controller, or none, replaces the old find.
@@ -1305,6 +1350,7 @@ class FcLinkRuntime(QObject):
             self._router.select(link["protocol"])
         if link["protocol"] == "MAVLink":
             self._ensure_mavlink_listens()
+        self._stream_begins()
         self.changed.emit()
         command = stream_command(link["port"], link["baud"])
         protocol = link["protocol"]
@@ -1355,15 +1401,25 @@ class FcLinkRuntime(QObject):
             self._router.select(link["protocol"])
         if link["protocol"] == "MAVLink":
             self._ensure_mavlink_listens()
+        self._stream_begins()
         self.changed.emit()
         protocol = link["protocol"]
         self._agent.fc_start(lambda data: self._take(generation, protocol, bytes(data)))
         if protocol == "MSP" and not self._external:
             self._poll.start()
         if protocol == "MAVLink" and not self._external:
-            self._param_index, self._param_rest = 0, 0
-            self._params.start()
+            self._param_index, self._param_rest, self._param_sweeps = 0, 0, 0
+            self._params.start(PARAM_FIRST_TICK_MS)
         self._route_timer.start()
+
+    def _stream_begins(self):
+        """The readers are told whose data come now: what another drone's controller said about itself is forgotten."""
+        device, before = self._device(), self.stream_device
+        self.stream_device = device
+        for reader in (self._msp, self._mavlink):
+            begin = getattr(reader, "start_polling", None)
+            if callable(begin):
+                begin(same_controller=not before or before == device)
 
     def _ensure_mavlink_listens(self):
         """The station's MAVLink reader must listen where the bridge sends (UDP 14550 on this PC)."""
@@ -1473,21 +1529,28 @@ class FcLinkRuntime(QObject):
             return
         if not self._via_agent or self._external:
             return
-        batch = list(range(self._param_index, min(self._param_index + 8, len(MAV_PARAM_NAMES))))
+        batch = list(PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH])
         try:
             self._agent.fc_ask_params(batch)
         except Exception:  # noqa: BLE001
             pass
-        self._param_index = batch[-1] + 1
-        if self._param_index >= len(MAV_PARAM_NAMES):
+        self._param_index += len(batch)
+        if self._param_index >= len(PARAM_ORDER):
             self._param_index = 0
+            self._param_sweeps += 1
+            if self._param_sweeps < PARAM_FIRST_SWEEPS and getattr(self._mavlink, "switches_known", True) is False:
+                return
+            self._params.setInterval(PARAM_TICK_MS)
             self._param_rest = PARAM_SWEEP_S * 1000 // PARAM_TICK_MS
 
     def _ask_msp(self):
-        # msp_runtime.poll_command: MSP_STATUS (ARM) every other question, live values and the controller's settings
-        # (32 BATTERY_CONFIG, 34 MODE_RANGES: which switch is ARM / a mode) in turn.
-        command = poll_command(self._poll_index)
-        self._poll_index += 1
+        # msp_runtime.next_question: first which switch is ARM (34 MODE_RANGES), then MSP_STATUS (ARM) every other question,
+        # live values and the controller's settings in turn.
+        if self._msp is not None:
+            command = self._msp.next_question()
+        else:
+            command = poll_command(self._poll_index)
+            self._poll_index += 1
         if self._via_agent:
             try:
                 self._agent.fc_ask(command)

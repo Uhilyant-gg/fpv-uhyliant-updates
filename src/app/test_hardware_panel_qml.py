@@ -226,7 +226,20 @@ assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find(
 assert hw.property('radioValue') == 'опустіть тумблер ARM', hw.property('radioValue')
 if os.environ.get('UH_SHOT_ARM'):
     win.grabWindow().save(os.environ['UH_SHOT_ARM'])
+# Which switch is ARM is not known yet (bench 2.1.46, bug 1): no green over controls that are off, and no alarm.
+from camera_agent_wire import CONTROL_MAP_WAIT
+emit('cameraAgent', controlOff=dict(CONTROL_MAP_WAIT))
+assert find('hardwareTopText').property('text') == 'Перевіряю обладнання…', find('hardwareTopText').property('text')
 emit('cameraAgent', controlOff={})
+# The camera is back after a restart in flight, the controller's data are not (bench 2.1.46, bug 2): never green.
+Seen = make('Seen', {'telemetrySeen': bool})
+put('flightAlerts', Seen(telemetrySeen=True))
+emit('linkMonitor', lost=False, lostSeconds=0, rebooting=False, cameraRestarting=True)
+hw.setProperty('telemetry', {'connected': False}); app.processEvents()
+assert find('hardwareTopText').property('text') == 'Перевіряю обладнання…', find('hardwareTopText').property('text')
+emit('linkMonitor', cameraRestarting=False)
+assert 'польотник: немає даних' in find('hardwareTopText').property('text'), 'they did not come back: the real alarm'
+hw.setProperty('telemetry', tele); app.processEvents()
 # All is well again.
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
 assert find('hardwareTopText').property('text') == 'Летіти можна · усе працює', find('hardwareTopText').property('text')

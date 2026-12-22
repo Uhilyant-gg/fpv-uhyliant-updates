@@ -46,6 +46,14 @@ POLL_LIVE = (MSP_RC, MSP_RAW_GPS, MSP_ATTITUDE, MSP_ALTITUDE, MSP_ANALOG, MSP_BA
 POLL_SLOW = (MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BATTERY_CONFIG, MSP_MODE_RANGES)
 
 
+# Asked first at every start of a stream, in turn with MSP_STATUS, until the controller answers (or says it does not know
+# the question), at most POLL_FIRST_TRIES questions: which switch is ARM, and whose mode numbers those are. In the usual
+# round MODE_RANGES came only after 14 s, so at the first «▶» after a station start the controls came on by themselves
+# with the ARM switch up (bench 2.1.46, bug 1).
+POLL_FIRST = (MSP_MODE_RANGES, MSP_FC_VARIANT)
+POLL_FIRST_TRIES = 12
+
+
 def poll_command(index: int) -> int:
     """The question number ``index`` of the polling schedule (index 0 = MSP_API_VERSION)."""
     if index % 2:
@@ -195,6 +203,9 @@ class MspRuntime(QObject):
         self._config = {}
         self._baro = False  # the controller has a barometer (MSP_STATUS sensors)
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
+        self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
+        self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
+        self._poll_index = self._first_asked = 0
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -210,6 +221,27 @@ class MspRuntime(QObject):
         self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(100)
         self._emit_timer.timeout.connect(self._emit_changed)
+
+    def start_polling(self, same_controller=True):
+        """A stream starts: its first questions are asked again. Another drone's controller: what the last one said about
+        itself (its switches, limits, name) goes, or its ARM switch would be looked for on the wrong channel."""
+        with self._lock:
+            self._answered = set()
+            self._poll_index = self._first_asked = 0
+            if not same_controller:
+                self._mode_ranges, self._no_ranges = None, False
+                self._config = {}
+                self._fc_variant = self._fc_version = self._api_version = ''
+
+    def next_question(self) -> int:
+        """The MSP question to ask now (every 250 ms): the first ones of a stream, then the usual round."""
+        with self._lock:
+            missing = [c for c in POLL_FIRST if c not in self._answered]
+            if missing and self._first_asked < POLL_FIRST_TRIES:
+                turn, self._first_asked = self._first_asked, self._first_asked + 1
+                return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
+            index, self._poll_index = self._poll_index, self._poll_index + 1
+        return poll_command(index)
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
@@ -229,6 +261,7 @@ class MspRuntime(QObject):
         data.update(self._config)
         if self._mode_ranges is not None:
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
+        data['fcSwitchesKnown'] = self._mode_ranges is not None or self._no_ranges
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -266,8 +299,12 @@ class MspRuntime(QObject):
                     changed = True
                 if frame.direction == '!':
                     self._error = f'MSP: відповідь із помилкою для команди {frame.command}'
+                    self._answered.add(frame.command)
+                    if frame.command == MSP_MODE_RANGES and self._mode_ranges is None:
+                        self._no_ranges = True
                 else:
                     self._decode(frame.command, frame.payload)
+                    self._answered.add(frame.command)
                     self._error = ''
         if not changed:
             return
