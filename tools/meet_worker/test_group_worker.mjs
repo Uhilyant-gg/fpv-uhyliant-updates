@@ -186,7 +186,6 @@ assert.equal((await post(`/v1/group/${other.id}/camera`, { camera: camera("a") }
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("a") }, owner)).status, 409);
 
 // The owner hands the group over to the admin (he becomes an admin); the old owner may then leave.
-assert.equal((await post(`/v1/group/${gid}/leave`, {}, owner)).status, 409);
 assert.equal((await post(`/v1/group/${gid}/owner`, { account: idOf(admin) }, owner)).status, 200);
 g = await group(gid, owner);
 assert.equal(g.role, "admin");
@@ -230,5 +229,67 @@ assert.equal(letters.at(-1).to[0].email, "admin@example.com");
 assert.equal((await post("/v1/account/delete", { authKey: "3".repeat(64) }, pilot)).status, 200);
 caller = "2.2.2.2";
 assert.equal((await post(`/v1/group/${other.id}/camera`, { camera: camera("a") }, owner)).status, 404);
+
+// Leaving never deletes a group with somebody else in it (2026-12-22): an owner's goes to an admin, else to its oldest
+// member; his cameras go with him and stay his, the others' stay in the group.
+caller = "3.3.3.3";
+const a = await account("a@example.com", 5);
+const b = await account("b@example.com", 6);
+const c = await account("c@example.com", 7);
+async function trio(name) {
+  const t = await post("/v1/group/create", { name, callsign: "А" }, a);
+  await post(`/v1/group/${t.id}/hub`, { node: node(1), key: key(1), endpoints: ["1.2.3.4:51847"] }, a);
+  for (const [who, callsign] of [[b, "Б"], [c, "В"]]) {
+    await post("/v1/group/join", { code: t.code, callsign }, who);
+    assert.equal((await post(`/v1/group/${t.id}/decide`, { account: idOf(who), approve: true }, a)).status, 200);
+  }
+  return t;
+}
+const roles = async (id, token) => Object.fromEntries((await group(id, token)).members.map((m) => [m.callsign, m.role]));
+const left = async (id, token) => (await get("/v1/group/" + id, token)).status === 404;
+const t1 = await trio("Перша");
+await post(`/v1/group/${t1.id}/camera`, { camera: camera("t-a"), name: "А" }, a);
+await post(`/v1/group/${t1.id}/camera`, { camera: camera("t-b"), name: "Б" }, b);
+assert.equal((await post(`/v1/group/${t1.id}/owner`, { account: idOf(b) }, a)).status, 200);
+const went = await post(`/v1/group/${t1.id}/leave`, {}, b);
+assert.equal(went.status, 200);
+assert.equal(went.freed, undefined);
+assert.deepEqual(await roles(t1.id, a), { А: "owner", В: "pilot" }); // the admin, the one who had handed it over
+g = await group(t1.id, a);
+assert.deepEqual(g.cameras.map((x) => x.name), ["А"]);
+assert.ok(g.log.some((l) => l.what === "leave" && l.who === idOf(b) && l.whom === idOf(a)));
+assert.ok(await left(t1.id, b));
+assert.deepEqual((await get("/v1/group/mine", b)).groups, []);
+assert.equal((await post("/v1/group/join", { code: t1.code }, c)).state, "member"); // the code still works
+assert.equal((await post(`/v1/group/${t1.id}/camera`, { camera: camera("t-b") }, a)).error, "owned"); // still his
+// No admin: the oldest member. The last one leaving takes the group with him: nobody else loses anything.
+assert.equal((await post(`/v1/group/${t1.id}/leave`, {}, a)).status, 200);
+assert.deepEqual(await roles(t1.id, c), { В: "owner" });
+assert.deepEqual(await post(`/v1/group/${t1.id}/leave`, {}, c), { status: 200, ok: true });
+assert.ok(await left(t1.id, c));
+assert.equal((await post("/v1/group/join", { code: t1.code }, b)).status, 403);
+assert.deepEqual((await get("/v1/group/mine", c)).groups, []);
+
+// A station before 2.1.46 sends a bare «delete» for «Вийти з сервера» once its account was given the group: it leaves.
+const t2 = await trio("Друга");
+await post(`/v1/group/${t2.id}/owner`, { account: idOf(b) }, a);
+assert.equal((await post(`/v1/group/${t2.id}/delete`, {}, a)).status, 403);
+assert.equal((await post(`/v1/group/${t2.id}/delete`, {}, b)).status, 200);
+assert.deepEqual(await roles(t2.id, a), { А: "owner", В: "pilot" });
+assert.ok(await left(t2.id, b));
+// Its «Видалити сервер групи» on the PC that is the group's server still deletes, as its question says.
+assert.equal((await post(`/v1/group/${t2.id}/delete`, {}, a)).status, 200);
+assert.ok((await left(t2.id, a)) && (await left(t2.id, c)));
+// The new owner deletes it for everyone only by saying so.
+const t3 = await trio("Третя");
+await post(`/v1/group/${t3.id}/owner`, { account: idOf(b) }, a);
+assert.equal((await post(`/v1/group/${t3.id}/delete`, { everyone: true }, a)).status, 403);
+assert.equal((await post(`/v1/group/${t3.id}/delete`, { everyone: true }, b)).status, 200);
+assert.ok((await left(t3.id, a)) && (await left(t3.id, b)) && (await left(t3.id, c)));
+// The new owner's account deleted for good: the group goes on too.
+const t4 = await trio("Четверта");
+await post(`/v1/group/${t4.id}/owner`, { account: idOf(b) }, a);
+assert.equal((await post("/v1/account/delete", { authKey: "6".repeat(64) }, b)).status, 200);
+assert.deepEqual(await roles(t4.id, a), { А: "owner", В: "pilot" });
 
 console.log("group worker: ok");

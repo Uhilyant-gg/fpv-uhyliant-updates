@@ -1175,8 +1175,26 @@ Item {
   objectName: "serverRemovePopup"
   property var target: ({})
   property string error: ""
-  function ask(server) { target = server; error = ""; serversPopup.close(); open() }
+  // What leaving it does, by whose its group is in the cloud (GroupRuntime.leaveInfo), read anew as the cloud answers.
+  property var info: ({})
+  property bool going: false
+  function ask(server) {
+   target = server; error = ""; going = false
+   groupServer.askLeave(server.id)
+   info = groupServer.leaveInfo(server.id)
+   serversPopup.close(); open()
+  }
+  function follow() {
+   if (!opened) return
+   if (!going) { info = groupServer.leaveInfo(target.id); return }
+   if (groupServer.leaving) return
+   going = false
+   if (groupServer.leaveError === "") close()
+   else { error = groupServer.leaveError; info = groupServer.leaveInfo(target.id) }
+  }
+  Connections { target: groupServer; function onChanged() { serverRemove.follow() } }
   readonly property string mode: target.mode || ""
+  readonly property bool leaves: info.action !== "delete"
   modal: true
   // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
   closePolicy: Popup.NoAutoClose
@@ -1187,28 +1205,31 @@ Item {
   contentItem: ColumnLayout {
    spacing: 12
    Text {
-    text: (serverRemove.mode === "member" ? "Вийти з групи «" : (serverRemove.mode === "owner" ? "Видалити групу «" : "Видалити сервер «")) + (serverRemove.target.name || "") + "»?"
+    text: (serverRemove.leaves ? "Вийти з групи «" : (serverRemove.mode !== "local" ? "Видалити групу «" : "Видалити сервер «")) + (serverRemove.target.name || "") + "»?"
     color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text {
-    text: serverRemove.mode === "owner"
-          ? "Група зникне для всіх її пілотів, їхні станції відключаться від групової мережі цього ПК. Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері."
-          : (serverRemove.mode === "member"
-             ? "Станція вийде з мережі групи й прибере цей сервер зі списку. Повернутися можна лише з новим кодом запрошення. Ви лишаєтесь на поточному сервері."
-             : "Пристрої й налаштування цього сервера станція прибере. Ви лишаєтесь на поточному сервері.")
+    objectName: "serverRemoveText"
+    text: (serverRemove.mode === "local" ? "Пристрої й налаштування цього сервера станція прибере." : (serverRemove.info.text || ""))
+          + (serverRemove.mode === "owner" ? " Пристрої й налаштування цього сервера станція прибере." : "")
+          + (serverRemove.info.action ? " Ви лишаєтесь на поточному сервері." : "")
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    Text { visible: serverRemove.error !== ""; text: serverRemove.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
-    Button { text: "Скасувати"; flat: true; onClicked: serverRemove.close() }
+    Button { text: "Скасувати"; flat: true; enabled: !serverRemove.going; onClicked: serverRemove.close() }
     Button {
      objectName: "serverRemoveConfirm"
-     text: serverRemove.mode === "member" ? "Вийти з групи" : "Видалити"
+     text: serverRemove.going ? "Зачекайте…" : (serverRemove.leaves ? "Вийти з групи" : "Видалити")
+     enabled: !!serverRemove.info.action && !serverRemove.going
+     opacity: enabled ? 1 : 0.5
      onClicked: {
-      if (groupServer.removeServer(serverRemove.target.id)) serverRemove.close()
-      else serverRemove.error = "Не вдалося. Під час польоту сервери не видаляються; спробуйте ще раз."
+      serverRemove.error = ""
+      serverRemove.going = true
+      if (groupServer.removeServer(serverRemove.target.id)) serverRemove.follow()
+      else { serverRemove.going = false; serverRemove.error = "Не вдалося. Під час польоту сервери не видаляються; спробуйте ще раз." }
      }
      background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.darker(theme.bad, 1.1) : theme.bad; border.color: theme.text; border.width: parent.visualFocus ? 3 : 0 }
      contentItem: Text { text: parent.text; font.bold: true; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }

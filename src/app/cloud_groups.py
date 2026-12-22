@@ -47,6 +47,15 @@ TEXT = {
 }
 
 
+# «Вийти» / «Видалити» of a cloud group did not happen: why, and that nothing changed.
+LEAVE_TEXT = {
+    'offline': 'Немає зв’язку з хмарою, тому нічого не змінено. Спробуйте, коли буде інтернет.',
+    'session': 'Нічого не змінено: спершу увійдіть у хмарний акаунт («Акаунт»), група живе в ньому.',
+    'role': 'Нічого не змінено: у групи вже інший власник. Прочитайте запитання ще раз.',
+    'flight': 'Почався політ. Після посадки натисніть ще раз.',
+}
+
+
 def norm_code(code) -> str:
     """«UH-XXXX-XXXX-XXXX» from what was typed or pasted (case, spaces and dashes do not matter); '' when it is not one."""
     plain = re.sub('[^0-9A-Z]', '', str(code or '').upper())
@@ -60,6 +69,10 @@ def is_cloud_code(code) -> bool:
 
 def text(code) -> str:
     return TEXT.get(str(code), 'Не вдалося. Спробуйте ще раз.')
+
+
+def leave_text(code) -> str:
+    return LEAVE_TEXT.get(str(code)) or 'Нічого не змінено. ' + text(code)
 
 
 class GroupClient(cloud_api.CloudClient):
@@ -143,6 +156,86 @@ def member_wg(group, node):
     if not wireguard_hub.station_address(address) or not wireguard_hub.valid_key(key) or not endpoints:
         return None
     return {'address': address, 'hubKey': key, 'endpoints': endpoints, 'endpoint': endpoints[0]}
+
+
+def heir(group) -> dict:
+    """The member who gets the group when this account, its owner, leaves it; {} when nobody else is in it. The cloud
+    decides by the same rule (group.js «heir»): an admin, else the member who is in it the longest."""
+    rest = [m for m in (group or {}).get('members') or [] if m.get('id') != group.get('me')]
+    rest.sort(key=lambda m: int(m.get('since') or 0))
+    return next((m for m in rest if m.get('role') == 'admin'), rest[0] if rest else {})
+
+
+def leave_view(mode, group=None, out='') -> dict:
+    """What leaving this server does and how the question says it: {action, title, text, everyone}.
+
+    mode: of the server on this PC ('owner': this PC is the group's server); group: the cloud's record of its group,
+    None for a server without a cloud group; out: the cloud said this account is not in the group ('removed', 'none').
+    action: 'leave' (the group goes on for the others), 'delete' (gone for everyone) or '' (not known yet whose the
+    group is: nothing is offered). Whose the group is comes only from the cloud, never from what this PC is: a group is
+    handed over, and its owner has other PCs. everyone: the text of the separate «Видалити групу для всіх», '' when
+    there is no such choice."""
+    if group is None:
+        if mode == 'owner':
+            return _view(
+                'delete',
+                'Видалити сервер групи',
+                'Група зникне: пілоти й станції групи втратять доступ до її мережі, спільні пристрої й пресети.',
+            )
+        if mode == 'member':
+            return _view(
+                'leave',
+                'Вийти з сервера',
+                'Станція вийде з мережі групи. Камери й налаштування лишаються на сервері групи — повернутися можна за '
+                'кодом запрошення.',
+            )
+        return _view(
+            'delete',
+            'Видалити локальний сервер',
+            'Камери цього сервера зникнуть зі станції (вони збережуться окремою папкою на диску). Акаунт лишається.',
+        )
+    me, role = group.get('me', ''), group.get('role', '')
+    hub_mine = mode == 'owner' or bool(me) and (group.get('hub') or {}).get('account') == me
+    network = ''
+    if hub_mine:
+        where = 'цей ПК' if mode == 'owner' else 'ваш інший ПК'
+        network = ' Мережа групи працює через %s і зупиниться: через інтернет її камери стануть недоступні.' % where
+    if out:
+        return _view('leave', 'Вийти з сервера', 'Вас уже немає в цій групі: станція лише прибере її сервер.' + network)
+    if not me or role not in ROLE_TEXT:
+        return _view(
+            '',
+            'Вийти з сервера',
+            'Хмара ще не сказала, чия це група, тому вийти поки не можна. Потрібен інтернет і вхід у хмарний акаунт.',
+        )
+    name = '«%s»' % (group.get('name') or 'без назви')
+    others = len(group.get('members') or []) - 1
+    gone = (
+        'Група %s зникне для всіх (крім вас, у ній пілотів: %d): вони втратять доступ до її мережі, спільних пристроїв '
+        'і пресетів. Кожна камера лишиться за акаунтом свого власника.' % (name, others)
+    )
+    alone = 'У групі %s лише ви: вона зникне, код запрошення перестане діяти. Ваші камери лишаться за вашим акаунтом.'
+    if role == 'owner' and hub_mine:
+        what = gone if others else alone % name
+        elsewhere = '' if mode == 'owner' else ' Її сервер на вашому іншому ПК теж прибереться.'
+        return _view('delete', 'Видалити сервер групи', what + elsewhere)
+    if not others:
+        return _view('leave', 'Вийти з сервера', alone % name)
+    if role == 'owner':
+        new = heir(group)
+        stays = 'Група %s лишиться, її власником стане %s (%s). Інші пілоти й їхні камери лишаються в ній.' % (
+            name,
+            new.get('callsign') or new.get('email') or 'інший пілот',
+            ROLE_TEXT.get(new.get('role'), ''),
+        )
+    else:
+        stays = 'Група %s лишиться, її власник — %s.' % (name, owner_callsign(group) or 'інший пілот')
+    own = ' Ваші камери вийдуть із групи й лишаться за вашим акаунтом. Повернутися можна за кодом запрошення.'
+    return _view('leave', 'Вийти з сервера', stays + own + network, gone if role == 'owner' else '')
+
+
+def _view(action, title, what, everyone='') -> dict:
+    return {'action': action, 'title': title, 'text': what, 'everyone': everyone}
 
 
 def owner_callsign(group) -> str:
@@ -246,6 +339,7 @@ class CloudGroup(QObject):
         self._message = ''
         self._offline = False
         self._busy = False
+        self._seen = {}  # groups of servers this station is not on, read for the question about leaving them
         self._done.connect(lambda finish: finish())
         self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
@@ -282,6 +376,13 @@ class CloudGroup(QObject):
     def group(self) -> dict:
         entry = (self._cache.get('groups') or {}).get(self._gid) or {}
         return dict(entry.get('group') or {})
+
+    def known(self, gid) -> tuple:
+        """(the cloud's record of a group of this station, 'removed' / 'none' when this account is not in it any more):
+        ({}, '') while the cloud has not said anything about it."""
+        entry = (self._cache.get('groups') or {}).get(gid) if gid == self._gid else self._seen.get(gid)
+        entry = entry or {}
+        return dict(entry.get('group') or {}), str(entry.get('out') or '')
 
     def _entry(self) -> dict:
         return dict((self._cache.get('groups') or {}).get(self._gid) or {})
@@ -346,6 +447,7 @@ class CloudGroup(QObject):
                 self._offline = outcome.code == 'offline'
                 state = (getattr(outcome, 'answer', None) or {}).get('state', '')
                 if outcome.code == 'not found' and state in ('removed', 'none') and gid == self._gid:
+                    self._store(gid, out=state)
                     self._message = 'Вас вилучено з групи.' if state == 'removed' else TEXT['not found']
                     if self.on_removed is not None:
                         self.on_removed(gid, state)
@@ -353,13 +455,52 @@ class CloudGroup(QObject):
                 return
             version, group, followed = outcome
             self._offline = False
-            values = {'version': version, 'group': group}
+            values = {'version': version, 'group': group, 'out': ''}
             if followed is not None:
                 values['appliedGen'] = followed
             self._store(gid, **values)
             self.changed.emit()
 
         self._background(job, finish)
+
+    def look_at(self, gid):
+        """The question about leaving a group is opened: whose it is now, also of a server this station is not on."""
+        if gid == self._gid:
+            self.refresh()
+            return
+        session = self._session()
+        self._seen.pop(gid, None)  # what it was at the last question is no answer now
+        if not gid or session is None:
+            return
+
+        def finish(outcome):
+            if not isinstance(outcome, cloud_api.CloudError):
+                self._seen[gid] = {'group': outcome[1]}
+            else:
+                state = (getattr(outcome, 'answer', None) or {}).get('state', '')
+                if outcome.code == 'not found' and state in ('removed', 'none'):
+                    self._seen[gid] = {'out': state}
+            self.changed.emit()
+
+        self._background(lambda: self._client.read(session, gid), finish)
+
+    def leave_job(self, gid, action):
+        """For a worker thread: this account leaves the group, or deletes it for everyone. '' when the cloud did it (or
+        the account is not in the group any more), else why not: then nothing may change on this PC either."""
+        session = self._session()
+
+        def job():
+            if session is None:
+                return 'session'
+            try:
+                self._client.act(session, gid, action, {'everyone': True} if action == 'delete' else None)
+            except cloud_api.CloudError as error:
+                return '' if error.code == 'not found' else error.code
+            except Exception:  # noqa: BLE001 - no clear answer: not left
+                return 'offline'
+            return ''
+
+        return job
 
     def _follow(self, session, gid, group, hub, applied_gen):
         """The hub station makes its hub the cloud group's (worker thread). → the camera password generation now

@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = r"""
 import os, sys
 from pathlib import Path
@@ -15,6 +17,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 
 app = QGuiApplication(sys.argv)
+from cloud_groups import leave_view
 from PySide6.QtQuickControls2 import QQuickStyle
 QQuickStyle.setStyle('Basic')
 
@@ -36,13 +39,16 @@ Account = make('Account', {'stationName': str, 'servers': 'QVariantList', 'hasSe
 Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName': str, 'inviteCode': str,
                        'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
                        'wireguardState': str, 'wireguardText': str, 'inCloud': bool, 'cloudRole': str,
-                       'canManage': bool, 'cloudMessage': str, 'cameras': 'QVariantList', 'cameraNotes': 'QVariantList'},
+                       'canManage': bool, 'cloudMessage': str, 'cameras': 'QVariantList', 'cameraNotes': 'QVariantList',
+                       'leaveView': 'QVariantMap', 'leaving': bool, 'leaveError': str},
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
               'setRole': ((str, str), None, lambda self, a, r: calls.append(('role', a, r))),
               'handOver': ((str,), None, lambda self, a: calls.append(('owner', a))),
               'removePilot': ((str,), None, lambda self, e: calls.append(('remove', e))),
               'removeMember': ((str,), None, lambda self, n: calls.append(('unstation', n))),
               'copyInviteCode': ((), None, lambda self: calls.append('copy')),
+              'askLeave': ((str,), None, lambda self, i: calls.append(('ask', i))),
+              'deleteGroupForAll': ((), bool, lambda self: calls.append('deleteall') or True),
               'leaveServer': ((), bool, lambda self: calls.append('leave') or True)})
 Hub = make('Hub', {'state': str, 'message': str, 'reach': 'QVariantMap', 'canInstall': bool, 'groupReach': 'QVariantMap',
                    'turnKey': str, 'turnHelpUrl': str},
@@ -58,7 +64,7 @@ group = Group(role='owner', status='ready', message='Сервер групи п�
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
               wireguardState='bad', wireguardText='…', inCloud=False, cloudRole='owner', canManage=True,
-              cloudMessage='', cameras=[], cameraNotes=[])
+              cloudMessage='', cameras=[], cameraNotes=[], leaveView=leave_view('owner'), leaving=False, leaveError='')
 hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
           turnHelpUrl='https://example.test/README_UA.md')
 
@@ -133,6 +139,46 @@ assert 'leave' not in calls and find('accountLeaveConfirm').property('visible') 
 QMetaObject.invokeMethod(panel.findChild(QObject, 'accountLeaveConfirm'), 'clicked')
 app.processEvents()
 assert calls.count('leave') == 1
+assert ('ask', '') in calls, 'the cloud is asked whose the group is now'
+# Whose the group is in the cloud decides, not this PC: a member's station whose account was given the group.
+def given(me, **more):
+    record = {'name': 'Захід', 'me': me, 'hub': {'account': 'a'}, 'members': [
+        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'admin', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': 'owner', 'since': 2},
+        {'id': 'c', 'callsign': 'Грім', 'role': 'pilot', 'since': 3}]}
+    return dict(record, role=next(m['role'] for m in record['members'] if m['id'] == me), **more)
+def text(name):
+    app.processEvents()
+    return find(name).property('text')
+account.set(mode='member')
+group.set(role='member', leaveView=leave_view('member', given('b')))
+assert text('accountLeaveStart') == 'Вийти з сервера…' and find('groupDeleteStart').property('visible') is True
+QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
+assert 'її власником стане Ухилянт (адмін)' in text('accountLeaveText'), text('accountLeaveText')
+QMetaObject.invokeMethod(find('accountLeaveConfirm'), 'clicked')
+assert calls.count('leave') == 2 and 'deleteall' not in calls
+QMetaObject.invokeMethod(find('groupDeleteStart'), 'clicked')
+assert text('accountLeaveConfirm') == 'Видалити групу для всіх' and 'зникне для всіх' in text('accountLeaveText')
+QMetaObject.invokeMethod(find('accountLeaveConfirm'), 'clicked')
+assert calls.count('leave') == 2 and calls.count('deleteall') == 1
+# The cloud's answer changes what the button does while the question is open: it is closed and asked anew.
+QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
+app.processEvents()
+assert find('accountLeaveConfirm').property('visible') is True
+group.set(leaveView=leave_view('owner', dict(given('b'), hub={'account': 'b'})))
+assert text('accountLeaveStart') == 'Видалити сервер групи…' and find('accountLeaveConfirm').property('visible') is False
+# Not known yet whose it is: nothing to press; the answer lets it be asked.
+group.set(leaveView=leave_view('member', {}))
+app.processEvents()
+QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
+assert 'вийти поки не можна' in text('accountLeaveText') and find('accountLeaveConfirm').property('enabled') is False
+group.set(leaveView=leave_view('member', given('c')))
+assert 'її власник — Орел' in text('accountLeaveText') and find('accountLeaveConfirm').property('enabled') is True
+assert find('groupDeleteStart').property('visible') is False
+QMetaObject.invokeMethod(find('accountLeaveConfirm'), 'clicked')
+group.set(leaveError='Немає зв’язку з хмарою, тому нічого не змінено.')
+assert text('accountLeaveError') and find('accountLeaveError').property('visible') is True
+account.set(mode='owner')
+group.set(role='owner', leaveView=leave_view('owner'), leaveError='')
 # Shared address (Starlink/SIM): no forwarding advice at all.
 hub.set(reach={'state': 'cgnat', 'ok': False, 'message': 'Спільна адреса.', 'cgnatHelp': 'Порт тут відкрити не можна.',
                'steps': [], 'gateway': '192.168.1.1'})
@@ -222,10 +268,103 @@ print('ok')
 """
 
 
-def test_server_panel():
+# «✕» in the list of servers (HomePanel): the popup itself, taken out of its big file.
+REMOVE = r"""
+import re, sys
+from pathlib import Path
+from PySide6.QtCore import QMetaObject, QObject, QUrl, Signal, Slot, Property
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+app = QGuiApplication(sys.argv)
+from cloud_groups import leave_view
+from PySide6.QtQuickControls2 import QQuickStyle
+QQuickStyle.setStyle('Basic')
+
+home = Path('HomePanel.qml').read_text(encoding='utf-8').split('\n')
+start = next(i for i, line in enumerate(home) if 'id: serverRemove' in line) - 1
+end = next(i for i in range(start, len(home)) if home[i] == ' }')
+popup = '\n'.join(home[start:end + 1])
+assert popup.startswith(' Popup {'), popup[:80]
+
+def record(role, hub):
+    return {'name': 'Захід', 'me': 'b', 'role': role, 'hub': {'account': hub}, 'members': [
+        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'admin', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': role, 'since': 2}]}
+
+class Group(QObject):
+    changed = Signal()
+    leaving = Property(bool, lambda self: self.busy, notify=changed)
+    leaveError = Property(str, lambda self: self.error, notify=changed)
+    busy, error, view, calls = False, '', leave_view('member', {}), []
+    @Slot(str)
+    def askLeave(self, i): self.calls.append(('ask', i))
+    @Slot(str, result='QVariantMap')
+    def leaveInfo(self, i): return self.view
+    @Slot(str, result=bool)
+    def removeServer(self, i):
+        self.calls.append(('remove', i)); self.busy = True; self.changed.emit(); return True
+
+group = Group()
+engine = QQmlEngine()
+engine.rootContext().setContextProperty('groupServer', group)
+component = QQmlComponent(engine)
+component.setData(('import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Layouts\nApplicationWindow {\n id: root; visible: true; width: 700; height: 500\n'
+    ' Theme { id: theme }\n Popup { id: serversPopup }\n function ask(m) { serverRemove.ask({id: "s1", name: "Захід", mode: m}) }\n'
+    ' property bool shown: serverRemove.opened\n property string error: serverRemove.error\n' + popup + '\n}\n').encode(),
+    QUrl.fromLocalFile(str(Path('ServerRemoveWrap.qml').resolve())))
+window = component.create()
+assert window is not None, component.errors()
+
+def walk(item, name):
+    if item.objectName() == name:
+        return item
+    for child in item.childItems():
+        found = walk(child, name)
+        if found is not None:
+            return found
+
+def item(name):
+    app.processEvents()
+    return walk(window.findChild(QObject, 'serverRemovePopup').property('contentItem'), name)
+
+def ask(mode):
+    from PySide6.QtCore import Q_ARG
+    QMetaObject.invokeMethod(window, 'ask', Q_ARG('QVariant', mode))
+    app.processEvents()
+
+def answer(**values):
+    for name, value in values.items():
+        setattr(group, name, value)
+    group.changed.emit()
+    app.processEvents()
+
+ask('member')
+assert group.calls == [('ask', 's1')] and window.property('shown') is True
+assert item('serverRemoveConfirm').property('enabled') is False, 'whose the group is, the cloud has not said yet'
+answer(view=leave_view('member', record('owner', 'a')))
+assert 'її власником стане Ухилянт' in item('serverRemoveText').property('text')
+assert item('serverRemoveConfirm').property('text') == 'Вийти з групи' and item('serverRemoveConfirm').property('enabled') is True
+QMetaObject.invokeMethod(item('serverRemoveConfirm'), 'clicked')
+assert group.calls[-1] == ('remove', 's1') and window.property('shown') is True, 'it waits for the cloud'
+assert item('serverRemoveConfirm').property('enabled') is False
+answer(busy=False, error='Немає зв’язку з хмарою, тому нічого не змінено.')
+assert window.property('shown') is True and window.property('error').startswith('Немає зв’язку')
+answer(error='')
+QMetaObject.invokeMethod(item('serverRemoveConfirm'), 'clicked')
+answer(busy=False)
+assert window.property('shown') is False, 'done: the question closes'
+group.view = leave_view('owner', record('owner', 'b'))
+ask('owner')
+assert item('serverRemoveConfirm').property('text') == 'Видалити' and 'зникне для всіх' in item('serverRemoveText').property('text')
+print('ok')
+"""
+
+
+@pytest.mark.parametrize("script", [SCRIPT, REMOVE], ids=["panel", "remove-from-the-list"])
+def test_server_panel(script):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT],
+        [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,
