@@ -271,6 +271,10 @@ class CameraBlackBox(QObject):
         self._run(work)
 
     def _tell_restart(self, host, found):
+        if found.get("boot") is not None:
+            # As of now: the login that read why it restarted took seconds (6 s on a camera just booting, bench 2.1.46),
+            # and with the older uptime a boot from before «▶» looked like one in the flight.
+            found["uptimeS"] = max(0, round(camera_pace.clock() - found["boot"]))
         boot = found.get("lastBoot") or {}
         reason = str(boot.get("reason") or "")
         text = f"камера перезапустилась (uptime {found.get('uptimeS')} с)"

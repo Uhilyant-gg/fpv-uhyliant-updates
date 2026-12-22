@@ -182,6 +182,23 @@ def test_gives_up_after_an_hour(tmp_path):
     assert "не повернулась за годину" in read_report(reports)["summary"]
 
 
+def test_a_slow_login_does_not_make_the_restart_look_newer(tmp_path, monkeypatch):
+    """Bench 2.1.46: seen 2 s before «▶», told 6 s later with the old uptime: as if the camera restarted in the flight."""
+    box, _reports, clock = make_box(tmp_path, FakeSession(lastboot="format=1\nreason=power-on\n---\n"), [])
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    told, waiting = [], []
+    box.cameraEvent.connect(lambda _kind, data: told.append(dict(data)))
+    monkeypatch.setattr(box, "_run", waiting.append)  # the login that reads why it restarted
+    camera_pace.note_uptime(HOST, 300)
+    box.tick()
+    clock.t += 100
+    camera_pace.note_uptime(HOST, 12)
+    box.tick()
+    clock.t += 6
+    waiting.pop()()
+    assert [d["uptimeS"] for d in told] == [18]
+
+
 def test_a_restart_no_agent_told_is_seen_by_the_boot_time_once_for_both_addresses(tmp_path, monkeypatch):
     # 2.1.2, 2026-12-09 22:54: the agent's start timed out, the camera hung and the watchdog restarted it; only the
     # uptime read at the next login told it, and «Підсумок польоту» said nothing.

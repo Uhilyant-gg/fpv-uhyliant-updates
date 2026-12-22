@@ -243,6 +243,53 @@ def test_a_restart_after_its_camera_gone_is_one_cause_not_two():
     ]
 
 
+def _power_on(t, host, uptime, **data):
+    data = {"host": host, "restarted": True, "reason": "power-on", "uptimeS": uptime, "expected": False, **data}
+    return {"t": t, "kind": "camera-back", "data": data}
+
+
+def test_a_power_on_before_the_flight_is_no_failure_of_it():
+    """Bench 2.1.46, 19:28:57: the battery was put in 14 s before «▶»; the summary was red with «зникало живлення (2
+    рази)», once for the tunnel's address and once for the local one."""
+    events = [
+        _power_on(1.8, "10.47.1.1", 16, gapSeconds=441.5),
+        _power_on(3.8, "192.168.1.127", 12, unseen=True),
+    ]
+    verdict = fv.build(flight(), events, STARTED, 480)
+    assert verdict["causes"] == [] and verdict["level"] == "ok"
+    # The camera was silent as the flight began and came back in it: the same.
+    assert fv.build(flight(), [_power_on(9, "10.47.1.1", 10)], STARTED, 480)["level"] == "ok"
+
+
+def test_one_restart_in_flight_is_told_once_for_both_addresses():
+    samples = lost(flight(), 60, 25, verdictCode="camera-unreachable")
+    events = [
+        {"t": 62, "kind": "camera-lost", "data": {"host": "10.47.1.1"}},
+        {"t": 63, "kind": "camera-lost", "data": {"host": "192.168.1.127"}},
+        _power_on(84, "10.47.1.1", 15),
+        _power_on(88, "192.168.1.127", 18),
+    ]
+    one = ["21:01 — у камери зникало живлення, вона перезапустилась (без відео 25 с)"]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert [c["text"] for c in verdict["causes"]] == one and verdict["level"] == "bad", "in flight it is a failure"
+    unseen = [events[0], events[2], _power_on(90, "192.168.1.127", 20, unseen=True)]
+    assert [c["text"] for c in fv.build(samples, unseen, STARTED, 480)["causes"]] == one
+    # Two restarts are two: another boot of the same camera, whatever address tells it.
+    again = events + [_power_on(200, "192.168.1.127", 15, unseen=True)]
+    texts = [c["text"] for c in fv.build(samples, again, STARTED, 480)["causes"]]
+    assert len(texts) == 1 and "(2 рази" in texts[0], texts
+
+
+def test_a_camera_gone_at_both_addresses_is_gone_once():
+    samples = lost(flight(), 440, 40, verdictCode="camera-unreachable")
+    events = [
+        {"t": 450, "kind": "camera-lost", "data": {"host": "10.47.1.1"}},
+        {"t": 452, "kind": "camera-lost", "data": {"host": "192.168.1.127"}},
+    ]
+    texts = [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]]
+    assert len(texts) == 1 and "рази" not in texts[0], texts
+
+
 def test_a_flight_without_any_video_is_its_whole_length_without_video():
     # 2026-12-09: «Без відео 0 с» while the video never came in 2 min 32 s.
     never = [{"t": i, "fps": 0, "lost": True} for i in range(152)]
