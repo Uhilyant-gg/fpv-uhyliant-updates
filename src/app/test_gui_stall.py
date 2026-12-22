@@ -30,7 +30,7 @@ def test_a_stall_names_where_the_screen_stood():
     watch.beat()
     clock.t = 0.1
     watch.check()
-    assert not seen and watch._stall is None, "a short gap is no stall"
+    assert not seen, "a short gap is no stall"
     for step in range(10):
         clock.t = 0.35 + step * 0.05
         watch.check()
@@ -39,7 +39,7 @@ def test_a_stall_names_where_the_screen_stood():
     release.set()
     assert len(seen) == 1
     info = seen[0]
-    assert info["ms"] == 900 and info["looks"] == 10 and info["seen"] == 10
+    assert info["ms"] == 900 and info["looks"] == 11 and info["seen"] == 11  # from 60 ms on (SMALL_MS)
     assert "stuck_here" in info["at"], info["at"]
     assert info["busy"] and info["busy"][0]["cpuMs"] == 400
     assert "Екран стояв 900 мс" in gui_stall.summary(info)
@@ -118,3 +118,34 @@ def test_no_station_module_arms_faulthandlers_watchdog():
         and "dump_traceback_later(" in p.read_text(encoding="utf-8")
     ]
     assert users == []
+
+
+def test_small_stalls_are_tallied_with_their_place_and_period():
+    """Bench 2.1.44 bug 5: the screen 56–150 ms late every 3 s (under STALL_MS) took frames off the main video and
+    nothing said why. Small stalls are told once every SMALL_EVERY_S: count, total, period and place."""
+    release, ready = threading.Event(), threading.Event()
+    worker = threading.Thread(target=stuck_here, args=(release, ready), daemon=True)
+    worker.start()
+    ready.wait(2)
+    seen, small = [], []
+    clock = Clock()
+    watch = gui_stall.StallWatch(
+        main_ident=worker.ident, on_stall=seen.append, on_small=small.append, clock=clock, small_every_s=30.0
+    )
+    watch.beat()
+    for k in range(11):  # a 100-ms stall every 3 s for 33 s
+        start = k * 3.0
+        clock.t = start + 0.01
+        watch.beat()
+        clock.t = start + 0.08
+        watch.check()
+        clock.t = start + 0.11
+        watch.beat()
+    release.set()
+    assert not seen, "small stalls are not «Екран стояв»"
+    assert len(small) == 1, small
+    info = small[0]
+    assert info["count"] == 10 and info["periodS"] == 3.0 and 900 <= info["totalMs"] <= 1100
+    assert "stuck_here" in info["places"][0]["at"]
+    text = gui_stall.small_summary(info)
+    assert "кожні ~3,0 с" in text and "stuck_here" in text

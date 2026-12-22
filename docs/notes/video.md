@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.44 BUGS 4–6 (2026-12-22; NOT released, NOT verified on hardware): (4) after a camera restart «Авто» took the
+  station's wait for the first picture for a bad link (0.6 → 0.4 Mbit/s on a clean LAN) and a quiet step of camera 2
+  kept the quick climb back from starting — agent: until the station has seen the video once since «Авто» started,
+  quiet seconds only wait (≤ AU_START_GRACE 15 s), any quiet step starts the quick climb back; C test
+  `test_restart_waits_for_the_first_picture`. (5) fps dips every 3 s: in the black box each dip is a 56–150 ms late
+  screen thread (guiLagMs) right as the 3-s polls of /api/v1/pip and /api/v1/zone answer (55.44, 58.42, 61.42 s…);
+  cause on the screen thread not proven — gui_stall now tallies stalls from 60 ms (event «gui-small-stalls»: count,
+  period, place) every 30 s; next flight read that event. (6) camera 2 crop lost after brightness max → «Авто»:
+  firmware PR Uhilyant-gg/fpv-uhyliant-firmware#78 (bands learnt anew after a picture setting changes).
 - AUDIT 2.1.37 THEME Є «Авто» calm (2026-12-22; NOT released, NOT verified on hardware; C unit tests + CI): (1) counter —
   the station numbers each measured second (status request video flags bit 2, number in bits 8–15,
   `camera_agent.set_video_report` / `camera_agent_wire._second_flags`); the agent judges each numbered second once, in

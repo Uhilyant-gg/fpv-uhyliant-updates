@@ -24,6 +24,12 @@ import traceback
 from collections import Counter
 
 STALL_MS = 300  # a stall from this long is named
+# Bench 2.1.44 bug 5 (owner's drone, 2026-12-22, clean LAN): the main video showed 18–24 frames instead of 30 every 3 s,
+# each time the screen's thread was 56–150 ms late — under STALL_MS, so nothing named the cause. Stalls from SMALL_MS
+# are now tallied (where the screen's thread was) and told once every SMALL_EVERY_S as one «gui-small-stalls» event:
+# how many, their total, the period between them (a timer's work shows as a steady one) and the places seen most.
+SMALL_MS = 60
+SMALL_EVERY_S = 30.0
 REPORT_MS = 1000  # … and from this long also written as a crash report
 REPORTS_MAX = 20
 BEAT_MS = 50
@@ -100,6 +106,9 @@ class StallWatch:
         frames=sys._current_frames,
         thread_cpu=_thread_cpu,
         stall_ms=STALL_MS,
+        small_ms=SMALL_MS,
+        on_small=None,
+        small_every_s=SMALL_EVERY_S,
     ):
         self.main_ident = main_ident if main_ident is not None else threading.main_thread().ident
         self._on_stall = on_stall or (lambda info: None)
@@ -107,6 +116,10 @@ class StallWatch:
         self._frames = frames
         self._thread_cpu = thread_cpu
         self._stall_s = stall_ms / 1000.0
+        self._small_s = min(small_ms, stall_ms) / 1000.0
+        self._on_small = on_small or (lambda info: None)
+        self._small_every = small_every_s
+        self._small = {"n": 0, "ms": 0.0, "at": [], "places": Counter(), "since": None}
         self._beat = None
         self._lock = threading.Lock()
         self._stall = None  # the stall being watched: samples, cpu at its start, …
@@ -121,7 +134,40 @@ class StallWatch:
             began = self._beat
             self._beat = now
         if stall is not None and began is not None:
-            self._finish(stall, (now - began) * 1000.0)
+            ms = (now - began) * 1000.0
+            if ms >= self._stall_s * 1000.0:
+                self._finish(stall, ms)
+            else:
+                self._tally_small(stall, ms, now)
+        self._tell_small(now)
+
+    def _tally_small(self, stall, ms, now):
+        small = self._small
+        stack = stall["samples"].most_common(1)[0][0] if stall["samples"] else ()
+        small["n"] += 1
+        small["ms"] += ms
+        small["at"].append(now)
+        small["places"][_line(stack) if stack else "Qt (не наш код Python)"] += 1
+
+    def _tell_small(self, now):
+        small = self._small
+        if small["since"] is None:
+            small["since"] = now
+        if now - small["since"] < self._small_every:
+            return
+        if small["n"]:
+            gaps = sorted(b - a for a, b in zip(small["at"], small["at"][1:]))
+            info = {
+                "count": small["n"],
+                "totalMs": round(small["ms"]),
+                "periodS": round(gaps[len(gaps) // 2], 2) if gaps else None,
+                "places": [{"at": at, "n": n} for at, n in small["places"].most_common(3)],
+            }
+            try:
+                self._on_small(info)
+            except Exception:  # noqa: BLE001 - the watch never takes the station down
+                pass
+        self._small = {"n": 0, "ms": 0.0, "at": [], "places": Counter(), "since": now}
 
     def check(self):
         """One look from the watching thread."""
@@ -133,7 +179,7 @@ class StallWatch:
         self._last_check = now
         with self._lock:
             began = self._beat
-            if began is None or now - began < self._stall_s:
+            if began is None or now - began < self._small_s:
                 return
             stall = self._stall
             if stall is None:
@@ -150,8 +196,8 @@ class StallWatch:
         stack = _frames(frame) if frame is not None else ()
         stall["samples"][stack] += 1
         stall["looks"] += 1
-        if stall["cpu"] is None:
-            stall["cpu"] = self._thread_cpu()
+        if stall["cpu"] is None and now - began >= self._stall_s:
+            stall["cpu"] = self._thread_cpu()  # only for a real stall (a small one is only tallied)
 
     def _finish(self, stall, ms):
         self.stalls += 1
@@ -199,6 +245,16 @@ def summary(info: dict) -> str:
     return " · ".join(parts)
 
 
+def small_summary(info: dict) -> str:
+    """One line for the recorder: the small stalls of the last SMALL_EVERY_S."""
+    text = f"Дрібні затримки екрана: {info['count']} за {round(SMALL_EVERY_S)} с, разом {info['totalMs']} мс"
+    if info.get("periodS"):
+        text += f", кожні ~{info['periodS']} с".replace(".", ",")
+    if info.get("places"):
+        text += " · " + "; ".join(f"{p['at']} ×{p['n']}" for p in info["places"])
+    return text
+
+
 def install(app, crashes=None):
     """Beats on the screen's thread, watched from a background thread; stalls go to the recorder and crash reports."""
     from PySide6.QtCore import QTimer
@@ -220,7 +276,10 @@ def install(app, crashes=None):
                 )
                 crashes.write("stall", detail, {"stall": info})
 
-    watch = StallWatch(on_stall=on_stall)
+    def on_small(info):
+        flight_recorder.event("gui-small-stalls", small_summary(info), **info)
+
+    watch = StallWatch(on_stall=on_stall, on_small=on_small)
     watch.gc.install()
     timer = QTimer(app)
     timer.timeout.connect(watch.beat)

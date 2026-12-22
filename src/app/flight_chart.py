@@ -42,6 +42,7 @@ EVENT_WORDS = {
     "camera-lost": "Камера зникла",
     "camera-back": "Камера повернулась",
     "gui-stall": "Екран станції стояв",
+    "gui-small-stalls": "Дрібні затримки екрана",
 }
 
 

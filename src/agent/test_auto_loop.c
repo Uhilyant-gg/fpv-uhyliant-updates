@@ -308,6 +308,29 @@ static void test_numbered_seconds_once_each(void) {
     rep_q_n = 0; rep_last_no = -1; rep_lost = 0;
 }
 
+/* Bench 2.1.44 bug 4: after a camera restart the station waits a few seconds for its first picture; a clean link must
+ * not be stepped down for that, and a quiet step of the second stream must not keep the quick climb from starting. */
+static void test_restart_waits_for_the_first_picture(void) {
+    fresh(640);
+    for (int i = 0; i < 6; i++) figures(0, 20, 1); /* the station: video lost (no picture yet) */
+    for (int i = 0; i < 4; i++) au_quiet_second(AR_NO_FIGURES, W, H); /* then «waiting for the first full frame» */
+    CHECK("camera just started, the station has no picture yet (10 s): nothing lowered", au_kbps == 640);
+    fresh(640);
+    for (int i = 0; i < AU_START_GRACE + 4; i++) figures(0, 20, 1);
+    CHECK("the video never reaches the station: after the grace it is stepped down as usual", au_kbps < 640 &&
+          au_reason == AR_NO_VIDEO);
+    fresh(640);
+    clean(3);
+    usb_th_on = 1;
+    th_level = TH_LEVEL_TOP;
+    for (int i = 0; i < 3; i++) au_quiet_second(AR_NO_FIGURES, W, H);
+    CHECK("figures stop in flight: the second stream gives way first", th_level == TH_LEVEL_TOP - 1 && au_kbps == 640);
+    figures(0, 20, 0);
+    CHECK("figures again: the quick climb starts though only the second stream stepped", au_fast == 1);
+    usb_th_on = 0;
+    th_level = TH_LEVEL_TOP;
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -324,6 +347,7 @@ int main(void) {
     test_jitter_alone_needs_longer();
     test_middle_band_keeps_the_count();
     test_numbered_seconds_once_each();
+    test_restart_waits_for_the_first_picture();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;
