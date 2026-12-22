@@ -1,0 +1,101 @@
+"""«Камеру 2 не видно» (owner 2026-12-22): seen on this drone, not seen any more, by the looks the station makes anyway."""
+
+import flight_recorder
+import pytest
+from second_camera import TEXT_GONE, TEXT_SEEN, SecondCamera
+
+
+class Devices:
+    activeId = ""
+    items = [{"id": "c1", "displayName": "Квадрик", "openipcIdentity": {"firmwareNow": "Uhiles 2.1.47"}}]
+
+
+class Bench:
+    def __init__(self, path):
+        self.path, self.now, self.lines = path, 0.0, []
+        self.devices = Devices()
+        self.boot()
+
+    def boot(self):
+        self.watch = SecondCamera(self.devices, self.path, clock=lambda: self.now, wall=lambda: 1000 + self.now)
+        self.watch.noted.connect(lambda text, found: self.lines.append((text, dict(found))))
+
+    def look(self, names, uptime=500, times=1):
+        for _ in range(times):
+            self.now += 5
+            self.watch.look("c1", {"usb": names, "uptimeS": uptime})
+
+
+@pytest.fixture
+def bench(tmp_path):
+    return Bench(tmp_path / "second-camera.json")
+
+
+def test_a_camera_2_that_was_there_and_is_gone_is_said_until_the_pilot_ends_it(bench):
+    bench.look([], times=5)
+    assert bench.watch.missing == {} and bench.lines == [], "a drone that never had one"
+    bench.look(["T2S Plus"], times=3)
+    bench.look([])
+    assert bench.watch.missing == {}, "one look proves nothing"
+    bench.look([], times=4)
+    assert bench.watch.missing == {"c1": TEXT_GONE}
+    assert [t for t, _ in bench.lines] == [
+        "Квадрик: камеру 2 видно",
+        "Квадрик: камеру 2 не видно: дрон не бачить її USB-плату",
+    ]
+    assert bench.lines[1][1] == {"device": "T2S Plus", "firmware": "Uhiles 2.1.47", "seenAt": 1030, "goneAt": 1045}
+    bench.boot()
+    assert bench.watch.missing == {"c1": TEXT_GONE}, "kept over a restart of the station"
+    bench.watch.forget("c1")
+    bench.look([], times=4)
+    bench.boot()
+    bench.look([], times=4)
+    assert bench.watch.missing == {}, "«Камери 2 більше немає»: never said again"
+    bench.look(["Any UVC camera"])
+    bench.look([], times=4)
+    assert bench.watch.missing == {"c1": TEXT_GONE}, "plugged in again: remembered again"
+    bench.look(["Any UVC camera"])
+    assert bench.watch.missing == {}, "back by itself"
+
+
+def test_a_camera_that_has_just_started_or_does_not_answer_says_nothing(bench):
+    bench.look(["T2S Plus"])
+    bench.look([], uptime=20, times=6)
+    for _ in range(6):
+        bench.now += 5
+        bench.watch.look("c1", {})
+        bench.watch.look_pip("c1", {"ok": True})
+        bench.watch.look_pip("c1", {"httpStatus": 404})
+    assert bench.watch.missing == {}
+
+
+def test_each_flights_black_box_says_how_camera_2_stands(bench, monkeypatch):
+    told, flight = [], {"now": None}
+    monkeypatch.setattr(flight_recorder, "current", lambda: flight["now"])
+    monkeypatch.setattr(flight_recorder, "recording", lambda: flight["now"] is not None)
+    monkeypatch.setattr(
+        flight_recorder, "event", lambda kind, text="", **data: told.append((kind, text, data["firmware"]))
+    )
+    there = {"ok": True, "usb": {"present": True, "name": "", "id": "534d:0021"}}
+    gone = {"ok": True, "usb": {"present": False}}
+    bench.watch.look_pip("c1", there)
+    assert told == []
+    bench.devices.activeId, flight["now"] = "c1", object()
+    bench.watch.look_pip("c1", there)
+    bench.watch.look_pip("c1", there)
+    assert told == [("camera2", TEXT_SEEN, "Uhiles 2.1.47")]
+    for _ in range(3):
+        bench.now += 30
+        bench.watch.look_pip("c1", gone)
+    assert [t for _, t, _ in told] == [TEXT_SEEN, TEXT_GONE], "gone in flight"
+    flight["now"] = object()
+    bench.watch.look_pip("c1", gone)
+    bench.watch.look_pip("c1", gone)
+    assert [t for _, t, _ in told] == [TEXT_SEEN, TEXT_GONE, TEXT_GONE], "the next flight says it once"
+    bench.devices.activeId = ""
+
+
+def test_an_unreadable_file_is_no_trouble(tmp_path):
+    path = tmp_path / "second-camera.json"
+    path.write_text('{"c1": {"seen": "x"}, "c2": 5, "c3": {"seen": 5, "gone": 6}}', encoding="utf-8")
+    assert SecondCamera(Devices(), path).missing == {"c3": TEXT_GONE}

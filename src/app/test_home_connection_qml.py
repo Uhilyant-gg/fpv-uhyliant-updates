@@ -89,6 +89,23 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         assert runtime.presence == {'c1': 'online'}
+        # A camera 2 that is not seen any more (owner 2026-12-22): a calm line at home, one click ends it.
+        gone = one(window, 'homeSecondCameraGone')
+        second = [r for r in app._runtime_refs if type(r).__name__ == 'SecondCamera'][0]
+        ticks = [0.0]
+        second._clock = lambda: ticks[0]
+        assert not gone.property('visible')
+        second.look('c1', {'usb': ['T2S Plus'], 'uptimeS': 100})
+        for ticks[0] in (10.0, 20.0):
+            second.look('c1', {'usb': [], 'uptimeS': 100})
+        app.processEvents()
+        assert gone.property('visible')
+        text = one(window, 'homeSecondCameraText').property('text')
+        assert text == '«Квадрик». Камеру 2 не видно: дрон не бачить її USB-плату', text
+        second.forget('c1')
+        app.processEvents()
+        assert not gone.property('visible')
+
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
         assert not find_all(window.contentItem(), 'cameraNoFc', []), 'the flight controller is not the card’s matter'

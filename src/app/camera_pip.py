@@ -167,6 +167,7 @@ def usb_text(usb: dict) -> str:
 
 class CameraPip(QObject):
     changed = Signal()
+    answered = Signal(str, object)  # camera id, what the camera said about its USB camera (second_camera)
     _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
 
     def __init__(
@@ -758,6 +759,7 @@ class CameraPip(QObject):
             self.changed.emit()
             return
         if state is not None:
+            self.answered.emit(camera, state)
             self._state = state
             self._message = ""
             self._misses = 0

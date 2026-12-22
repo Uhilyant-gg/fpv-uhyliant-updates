@@ -38,6 +38,15 @@ def full():
     }
 
 
+def test_the_usb_video_devices_and_when_nothing_is_known_of_them():
+    assert ci.parse_usb("USB Video\nUSB Video\nup=71\n") == {"usb": ["USB Video"], "uptimeS": 71}
+    assert ci.parse_usb("up=71\n") == {"usb": [], "uptimeS": 71}, "asked, and none there"
+    assert ci.parse_usb("") == ci.parse_usb("sh: not found\n") == {}, "no answer is not «none»"
+    answers = full()
+    answers[ci.READ_ONLY_COMMANDS["usb"]] = "T2S Plus\nup=9\n"
+    assert ci.read_facts(Session(answers))["usbVideo"] == {"usb": ["T2S Plus"], "uptimeS": 9}
+
+
 def test_reads_every_fact():
     session = Session(full())
     facts = ci.read_facts(session)

@@ -108,6 +108,7 @@ class ConnectionsRuntime(QObject):
     _bound = Signal(str, object)
     _setupDone = Signal(str, object)
     _inspected = Signal(str, str, object)
+    usbVideoRead = Signal(str, "QVariantMap")  # camera id, {usb: [names], uptimeS}: second_camera
     _ipv6Checked = Signal(str, object)
     _publicRead = Signal(object)
     _pcV6Read = Signal()
@@ -1756,6 +1757,8 @@ class ConnectionsRuntime(QObject):
         if result.get("state") != "read" or device_id not in self._statuses:
             return
         self._inspect_at[device_id] = (self._clock(), True)
+        if result.get("usbVideo"):
+            self.usbVideoRead.emit(device_id, result["usbVideo"])
         addresses = self._addresses.setdefault(device_id, {})
         old_pins = (addresses.get("facts") or {}).get("ircutPins") or []
         addresses["facts"] = {k: result[k] for k in cp.FACT_KEYS if k in result}

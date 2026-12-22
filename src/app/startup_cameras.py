@@ -659,6 +659,13 @@ def build(rt):
     # while its window is open in flight; its preset, device and name kept per camera and given back when heard again.
     camera_pip = CameraPip(d, connections, camera_agent, store_path=ACCOUNT_DATA / 'camera-thermal.json')
     d.deviceForgotten.connect(camera_pip.forget)
+    from second_camera import SecondCamera
+
+    # «Камеру 2 не видно» (owner 2026-12-22): a drone that had one and does not see it any more, home and in flight.
+    second_camera = SecondCamera(d, ACCOUNT_DATA / 'second-camera.json')
+    d.deviceForgotten.connect(second_camera.forget)
+    connections.usbVideoRead.connect(second_camera.look)
+    camera_pip.answered.connect(second_camera.look_pip)
     from camera_thermal import ThermalRuntime
 
     # The USB camera's own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside the
@@ -740,6 +747,7 @@ def build(rt):
     app._runtime_refs = app._runtime_refs + (
         camera_night,
         camera_pip,
+        second_camera,
         camera_thermal,
         second_presets,
         camera_zone,

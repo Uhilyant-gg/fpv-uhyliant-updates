@@ -79,6 +79,7 @@ def expose(rt):
         ('controllerActions', rt.controller_actions),
         ('cameraNight', rt.camera_night),
         ('cameraPip', rt.camera_pip),
+        ('secondCamera', rt.second_camera),
         ('secondPresets', rt.second_presets),
         ('cameraZone', rt.camera_zone),
         ('targetLook', rt.target_look),

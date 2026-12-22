@@ -147,7 +147,7 @@ class VirtualCamera:
         self.zone = None  # its zone window module (our image v0.2.14+)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.drone = "bench"  # drones.py: which drone is around the camera (console «дрон»)
-        self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
+        self.usb_kind = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`): usb_camera
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
         self.streamer = None
@@ -163,6 +163,21 @@ class VirtualCamera:
         self._before_cut = None
 
     # --- what happened (for the log and the tests) ---------------------------------------------------
+    @property
+    def usb_camera(self) -> str:
+        return self.usb_kind
+
+    @usb_camera.setter
+    def usb_camera(self, kind: str):
+        """Plugged in or out: the kernel lists it as the real camera's does (uh_pip and the station's login read it)."""
+        self.usb_kind = kind
+        node = rootfs.inside(self.root, "/sys/class/video4linux/video0")
+        shutil.rmtree(node, ignore_errors=True)
+        if kind:
+            (node / "device").mkdir(parents=True)
+            (node / "name").write_text("USB Video" + chr(10), encoding="utf-8")
+            (node / "idVendor").write_text("534d" + chr(10), encoding="utf-8")
+
     def _event(self, kind, text):
         self.events.append({"at": round(time.time(), 3), "kind": kind, "text": text})
 

@@ -144,6 +144,11 @@ def event(kind: str, text: str = "", **data):
         recorder.event(kind, text, **data)
 
 
+def current():
+    """The recording that goes on now (None = none): told apart from the flight before."""
+    return _current
+
+
 def recording() -> bool:
     return _current is not None
 
