@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import camera_flash_backup
 import camera_flash_backup as cfb
 import own_firmware
 import station_ssh_key
@@ -27,29 +28,54 @@ def flash():
 
 
 class Session:
-    """The camera's shell for the copy: /proc/mtd, `cat /dev/mtdN` (get) and `md5sum /dev/mtdN`."""
+    """The camera's shell for the copy: /proc/mtd, `cat /dev/mtdN` (get), `md5sum /dev/mtdN` and `dd` into its memory.
+    A partition in ``moving`` changes at every look, as rootfs_data of a running Uhiles camera does."""
 
-    def __init__(self, parts=None, table=MTD, lie=None, short=None, broken=None):
+    def __init__(self, parts=None, table=MTD, lie=None, short=None, broken=None, moving=(), room=40000, tmp="tmpfs"):
+        self.moving, self.room, self.tmp, self.snapshot, self.looks = moving, room, tmp, None, 0
         self.parts = parts if parts is not None else flash()
         self.table, self.lie, self.short, self.broken = table, lie, short, broken
         self.ran, self.read = [], []
 
     def run(self, command):
         self.ran.append(command)
-        if command == "cat /proc/mtd":
+        if command == cfb.LAYOUT_COMMAND:
             return 0, self.table
+        if command == cfb.ROOM_COMMAND:
+            return 0, f"{self.tmp}  60000  100  {self.room}  1% /tmp\nMemAvailable:   {self.room} kB"
+        if command.endswith("count=1 2>/dev/null | md5sum"):
+            dev = command.split("/dev/")[1].split()[0]
+            return 0, hashlib.md5(self.parts[dev][: cfb.BLOCK]).hexdigest() + "  -"
+        if command.startswith("dd if=/dev/"):
+            words = dict(w.split("=") for w in command.split()[1:5])
+            block, dev = int(words["bs"]), words["if"].split("/")[-1]
+            start = int(words["skip"]) * block
+            self.snapshot = self.data(dev)[start : start + int(command.split("count=")[1].split()[0]) * block]
+            return 0, ""
+        if command == f"md5sum {cfb.SNAPSHOT}":
+            return 0, hashlib.md5(self.snapshot).hexdigest()
+        if command == f"rm -f {cfb.SNAPSHOT}":
+            self.snapshot = None
         if command.startswith("md5sum /dev/"):
             dev = command.split("/dev/")[1]
-            data = self.parts[dev] + (b"x" if dev == self.lie else b"")
+            data = self.data(dev) + (b"x" if dev == self.lie else b"")
             return 0, f"{hashlib.md5(data).hexdigest()}  /dev/{dev}"
         return 0, ""
 
+    def data(self, dev):
+        self.looks += 1
+        data = self.parts[dev]
+        return self.looks.to_bytes(4, "big") + data[4:] if dev in self.moving else data
+
     def get(self, path, size, progress=None):
+        if path == cfb.SNAPSHOT:
+            self.read.append(f"snapshot {size}")
+            return self.snapshot
         dev = path.split("/dev/")[1]
         self.read.append(dev)
         if dev == self.broken:
             raise TimeoutError("the camera stopped")
-        data = self.parts[dev][: size - 1] if dev == self.short else self.parts[dev]
+        data = self.data(dev)[: size - 1] if dev == self.short else self.data(dev)
         if progress is not None:
             progress(len(data))
         return data
@@ -78,7 +104,7 @@ def test_every_partition_is_read_checked_by_md5_and_saved_with_the_whole_chip(tm
     )
     folder = Path(result["folder"])
     assert folder.parent == tmp_path and folder.name.startswith("Дрон 1 E3822A 20")
-    assert session.read == list(SIZES), "each partition once, in the camera's order"
+    assert session.read == ["mtd0", "mtd1", "mtd2", "mtd3", f"snapshot {0x5B0000}"], "each partition once, in order"
     parts = flash()
     whole = b"".join(parts.values())
     assert result["size"] == len(whole) == 16 * 1024 * 1024 and result["md5"] == hashlib.md5(whole).hexdigest()
@@ -97,7 +123,9 @@ def test_every_partition_is_read_checked_by_md5_and_saved_with_the_whole_chip(tm
         (Session(table=""), "розділів"),
         (Session(lie="mtd3"), "rootfs"),
         (Session(short="mtd2"), "kernel"),
-        (Session(broken="mtd4"), "перестала"),
+        (Session(broken="mtd3"), "перестала"),
+        (Session(moving=("mtd3",)), "rootfs"),  # only the settings may change under the copy
+        (Session(table=MTD.replace("00800000", "00700000")), "мікросхему"),
     ],
 )
 def test_a_copy_that_does_not_match_is_never_kept(tmp_path, session, why):
@@ -105,6 +133,93 @@ def test_a_copy_that_does_not_match_is_never_kept(tmp_path, session, why):
         cfb.read_flash(session, tmp_path, "c1")
     assert why in str(error.value)
     assert list(tmp_path.iterdir()) == [], "no half copy stays"
+
+
+# The owner's E3822A on Uhiles 2.1.43 (2026-12-22): «firmware» lies over kernel + rootfs + rootfs_data.
+UHILES = (
+    "dev:    size   erasesize  name\n"
+    'mtd0: 00040000 00010000 "boot"\n'
+    'mtd1: 00010000 00010000 "env"\n'
+    'mtd2: 00fb0000 00010000 "firmware"\n'
+    'mtd3: 00200000 00010000 "kernel"\n'
+    'mtd4: 004d0000 00010000 "rootfs"\n'
+    'mtd5: 008e0000 00010000 "rootfs_data"\n'
+)
+UHILES_AT = {"mtd0": 0, "mtd1": 0x40000, "mtd2": 0x50000, "mtd3": 0x50000, "mtd4": 0x250000, "mtd5": 0x720000}
+MOUNTS = "/dev/mtdblock5 /overlay jffs2 rw,noatime 0 0\n"
+
+
+def told(at):
+    return "".join(f"offset {dev} {start}\n" for dev, start in at.items())
+
+
+def chip_of(table, at):
+    """One 16 MB chip and what each partition shows of it."""
+    whole = b"".join(hashlib.md5(str(i).encode()).digest() * 4096 for i in range(256))
+    sizes = {dev: size for dev, size, _ in cfb.partitions(table)}
+    return whole, {dev: whole[at[dev] : at[dev] + size] for dev, size in sizes.items()}
+
+
+@pytest.mark.parametrize("room, reads", [(40000, [f"snapshot {0x8E0000}"]), (15000, None)])
+@pytest.mark.parametrize("extra", [told(UHILES_AT) + MOUNTS, ""])
+def test_a_running_uhiles_camera_gives_the_whole_chip_once(tmp_path, extra, room, reads):
+    whole, parts = chip_of(UHILES, UHILES_AT)
+    session = Session(parts=parts, table=UHILES + extra, moving=("mtd2", "mtd5"), room=room)
+    result = cfb.read_flash(session, tmp_path, "c1")
+    image = (Path(result["folder"]) / "flash-all.bin").read_bytes()
+    assert result["size"] == len(image) == 16 * 1024 * 1024
+    assert image[:0x720000] == whole[:0x720000], "every partition at its own place"
+    assert image[0x720004:0x820000] == whole[0x720004:0x820000]
+    assert "mtd2" not in session.read and session.read[:4] == ["mtd0", "mtd1", "mtd3", "mtd4"]
+    assert session.read[4:] == (reads or [f"snapshot {1024 * 1024}"] * 8 + [f"snapshot {0xE0000}"])
+    assert session.snapshot is None, "nothing left in the camera's memory"
+    note = (Path(result["folder"]) / cfb.README).read_text(encoding="utf-8")
+    assert "rootfs_data камера пише" in note
+
+
+@pytest.mark.parametrize(
+    "table, at, expected",
+    [
+        # «ALL» first or last, by sizes alone
+        ('mtd0: 01000000 00010000 "ALL"\n' + MTD.replace("mtd4", "mtd5").replace("mtd3", "mtd4"), {}, "boot"),
+        (MTD + 'mtd5: 01000000 00010000 "ALL"\n', {}, "boot"),
+        # nothing but the whole chip
+        ('mtd0: 01000000 00010000 "ALL"\n', {}, "ALL"),
+        # OpenWrt: rootfs goes to the end and rootfs_data lies inside it: only the offsets tell
+        (
+            'mtd0: 00050000 00010000 "boot"\nmtd1: 00fb0000 00010000 "rootfs"\nmtd2: 00800000 00010000 "rootfs_data"\n',
+            {"mtd0": 0, "mtd1": 0x50000, "mtd2": 0x800000},
+            "boot",
+        ),
+    ],
+)
+def test_any_layout_gives_each_byte_once(table, at, expected):
+    chip = cfb.whole_chip(cfb.partitions(table), at)
+    assert chip[0][2] == expected and sum(size for _, size, _ in chip) == 16 * 1024 * 1024
+    names = [name for _, _, name in chip]
+    assert len(chip) == 1 or "ALL" not in names
+
+
+def test_two_equal_halves_are_not_taken_for_a_cover(tmp_path):
+    """8 MB of small partitions and an 8 MB one: by sizes alone it could be «the first half once more»."""
+    table = 'mtd0: 00200000 00010000 "boot"\nmtd1: 00600000 00010000 "kernel"\nmtd2: 00800000 00010000 "user"\n'
+    whole, parts = chip_of(table, {"mtd0": 0, "mtd1": 0x200000, "mtd2": 0x800000})
+    result = cfb.read_flash(Session(parts=parts, table=table), tmp_path, "c1")
+    assert (Path(result["folder"]) / "flash-all.bin").read_bytes() == whole
+
+
+def test_a_partition_over_the_settings_is_live_too():
+    table = 'mtd0: 00050000 00010000 "boot"\nmtd1: 00fb0000 00010000 "rootfs"\nmtd2: 00800000 00010000 "rootfs_data"\n'
+    at = {"mtd0": 0, "mtd1": 0x50000, "mtd2": 0x800000}
+    assert cfb.live_parts("", cfb.partitions(table), at) == {"mtd1", "mtd2"}
+    assert cfb.live_parts("/dev/mtdblock0 /mnt jffs2 rw 0 0\n", cfb.partitions(MTD)) == {"mtd0", "mtd4"}
+    assert cfb.live_parts("/dev/mtdblock3 /rom squashfs ro 0 0\n", cfb.partitions(MTD)) == {"mtd4"}
+
+
+def test_a_camera_without_a_memory_disk_gets_nothing_written(tmp_path):
+    session = Session(tmp="overlay")
+    cfb.read_flash(session, tmp_path, "c1")
+    assert not any(c.startswith("dd ") for c in session.ran)
 
 
 def test_a_flash_too_big_is_not_read(tmp_path):
@@ -146,8 +261,10 @@ def reflash_with_copy(tmp_path, monkeypatch, root, camera_kw=None, broken=None, 
         run, put = session.run, session.put
 
         def run_more(command):
-            if command == "cat /proc/mtd":
+            if command == camera_flash_backup.LAYOUT_COMMAND:
                 return 0, MTD
+            if command == camera_flash_backup.ROOM_COMMAND:
+                return 0, ""  # no word about its memory: the settings are read straight from the flash
             if command.startswith("md5sum /dev/"):
                 dev = command.split("/dev/")[1]
                 return 0, f"{hashlib.md5(chip[dev]).hexdigest()}  /dev/{dev}"
