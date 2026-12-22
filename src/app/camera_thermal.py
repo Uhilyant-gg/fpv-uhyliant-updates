@@ -32,6 +32,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+import flight_recorder
 import frame_flush
 import push_video as pv
 
@@ -39,6 +40,7 @@ THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the vide
 PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
 THERMAL_ID = "uh-thermal"  # the window's stream id (extra_windows)
 LIVE_S = 2.0  # a packet within this long: the stream comes
+TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
 CLOCK = Fraction(1, 90000)
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
@@ -265,6 +267,7 @@ class ThermalRuntime(QObject):
         # Each picture to the window's decoder at its last packet, not one picture later (frame_flush, 2026-12-17).
         self._flush = frame_flush.FrameFlush("h265", "second")
         self._url = ""
+        self._told_at = None  # the black box's last note that the window could not open it
         self._hooked_at = None
         self._last_at = None
         self._packets = 0
@@ -381,6 +384,8 @@ class ThermalRuntime(QObject):
             if relay is not None:
                 self._open_output(device)
                 relay.on_thermal = self._see
+        elif relay is not None and not self._url and self._folder is not None:
+            self._open_output(device)  # no port or no file the last time: the window still waits for its address
         now = self._clock()
         live = self._last_at is not None and now - self._last_at < LIVE_S
         if self._counted_at is not None and now > self._counted_at:
@@ -399,9 +404,45 @@ class ThermalRuntime(QObject):
             self._live, self._kbps, self._fps, self._loss_pct, self._jitter_ms = live, kbps, fps, loss, jitter
             self.changed.emit()
 
+    def renew(self) -> bool:
+        """The window's player could not open it: when somebody else sits on its port, a new port and address (True: the
+        window opens that by itself). With the port free it is the player's to open again, as it is."""
+        if self._dest is None or self._relay is None or pv.pair_is_free(self._dest[1]):
+            return False
+        old = self._dest[1]
+        self._open_output(self._device)
+        flight_recorder.event(
+            "camera2-port",
+            f"порт вікна камери 2 ({old}) зайнятий іншою програмою: вікно перейшло на {self._dest and self._dest[1]}",
+            old=old,
+            new=self._dest[1] if self._dest else 0,
+        )
+        return bool(self._url)
+
+    def player_error(self, message: str):
+        """The window's player stopped or never opened, for the black box: every 10 s at most, and only while the camera's
+        pictures come (bench 2.1.46: two flights with 25 pictures a second and an empty window, and no word why)."""
+        now = self._clock()
+        if not self._live or (self._told_at is not None and now - self._told_at < TELL_S):
+            return
+        self._told_at = now
+        flight_recorder.event(
+            "camera2-window",
+            "камера 2 надсилає відео, а її вікно його не відкрило",
+            error=str(message or "").split(": '", 1)[0][:160],  # without the file's path: it names the PC's user
+            port=self._dest[1] if self._dest else 0,
+            sender=self._sock.getsockname()[1] if self._sock is not None else 0,
+            portFree=bool(self._dest and pv.pair_is_free(self._dest[1])),
+        )
+
     def _open_output(self, device):
         if self._sock is None:
+            # A port of its own BEFORE the window's is chosen. Left unbound, Windows gave it one at the first packet:
+            # the one next to the window's, just found free and let go. FFmpeg could not take its pair («bind failed»,
+            # told as «Invalid data found») and the window stayed empty for the whole flight (bench 2.1.46; the main
+            # video had the same on 2026-12-11, rtp_relay._sender).
             self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self._sock.bind(("127.0.0.1", 0))
         port = pv.free_loopback_port()
         if not port or self._folder is None:
             self._dest, self._url = None, ""

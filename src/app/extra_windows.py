@@ -858,7 +858,10 @@ class ExtraWindowsRuntime(QObject):
             # Nothing to reconnect on the camera: the window's player opens its loopback again (its SDP names the
             # newest port). False here left the player stopped for good after its first error (bench 2.1.33: camera 2
             # began sending a few seconds after a camera restart, the player gave up at 2 s, «немає сигналу» for the
-            # whole flight until «Вийти» → «Підключитися знову»).
+            # whole flight until «Вийти» → «Підключитися знову»). Its port taken by somebody else: a new one, and the
+            # window opens its new address by itself (bench 2.1.46: it asked for the taken one again all flight long).
+            if self._slots[index]["open"] and hasattr(self._thermal, "renew"):
+                self._thermal.renew()
             return bool(self._slots[index]["open"])
         return 0 <= index < MAX_WINDOWS and self._slots[index]["open"] and self._runtimes[index].reconnect()
 
@@ -883,8 +886,12 @@ class ExtraWindowsRuntime(QObject):
 
     @Slot(int, str)
     def playbackError(self, index, message):
-        if 0 <= index < MAX_WINDOWS and self._slots[index]["streamId"] != THERMAL_ID:
+        if not 0 <= index < MAX_WINDOWS:
+            return
+        if self._slots[index]["streamId"] != THERMAL_ID:
             self._runtimes[index].playbackError(message)
+        elif hasattr(self._thermal, "player_error"):
+            self._thermal.player_error(message)
 
     # --- the store: per camera, the last session's windows ---------------------------
     def _load(self, sure=False) -> dict:

@@ -122,22 +122,41 @@ def free_port(used: set[int]) -> int:
     return port
 
 
+def _whole_port(port: int) -> socket.socket:
+    """The UDP port held on every address of this PC; OSError when anyone has it on any of them. Windows lets a plain
+    bind of 0.0.0.0 pass while another socket sits on 127.0.0.1 at the same port, and the packets then go to that one."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        sock.bind(("0.0.0.0", port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def pair_is_free(port: int) -> bool:
+    """A player can take this port and the next one (its RTCP) now."""
+    try:
+        with _whole_port(port), _whole_port(port + 1):
+            return True
+    except (OSError, OverflowError):
+        return False
+
+
 def free_loopback_port() -> int:
-    """An even UDP port on this PC with the next one free too (the player may use it for RTCP)."""
+    """An even UDP port on this PC with the next one free too (the player may use it for RTCP).
+
+    It is let go again, so Windows may hand it to the next socket that asks for any port: whoever sends to the player
+    takes a port of its own first (rtp_relay._sender, camera_thermal)."""
     for _ in range(20):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1] & ~1
-        try:
-            with (
-                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a,
-                socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b,
-            ):
-                a.bind(("0.0.0.0", port))
-                b.bind(("0.0.0.0", port + 1))
+        if pair_is_free(port):
             return port
-        except OSError:
-            continue
     return 0
 
 

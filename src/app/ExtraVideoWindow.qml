@@ -93,7 +93,13 @@ Item {
   id: retry
   // Camera 2 comes over this PC's own loopback: opened again soon (nothing on the network is asked).
   interval: root.win.streamKind === "thermal" ? 500 : 1500
-  onTriggered: if (root.win.open && extraWindows.reconnect(root.slot)) { livePlayer.stop(); livePlayer.play() } else if (root.win.open) restart()
+  onTriggered: {
+   if (!root.win.open) return
+   var before = livePlayer.source.toString()
+   if (!extraWindows.reconnect(root.slot)) restart()
+   // A new address (camera 2's port was taken) is already playing: a second play would fight it for the port.
+   else if (livePlayer.source.toString() === before) { livePlayer.stop(); livePlayer.play() }
+  }
  }
  // Moving the picture to another display: the player is re-opened there once.
  onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play(); Qt.callLater(fitToPicture) }
