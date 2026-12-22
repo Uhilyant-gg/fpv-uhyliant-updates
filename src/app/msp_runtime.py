@@ -193,6 +193,7 @@ class MspRuntime(QObject):
         self._updated = {}
         # The controller's own settings (battery limits): they do not go stale, they are its configuration.
         self._config = {}
+        self._baro = False  # the controller has a barometer (MSP_STATUS sensors)
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._last_frame = None
         self._error = ''
@@ -344,6 +345,7 @@ class MspRuntime(QObject):
             flags = struct.unpack_from('<I', payload, 6)[0]
             # sensors: ACC, BARO, MAG, GPS (bit 3), … — the same order in Betaflight and INAV.
             sensors = struct.unpack_from('<H', payload, 4)[0]
+            self._baro = bool(sensors & 0x02)
             self._set(
                 {'armed': bool(flags & 1), 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)}
             )
@@ -354,7 +356,11 @@ class MspRuntime(QObject):
             roll, pitch, yaw = struct.unpack_from('<hhh', payload)
             self._set({'roll': roll / 10, 'pitch': pitch / 10, 'yaw': float(yaw)})
         elif command == MSP_ALTITUDE and len(payload) >= 4:
-            self._set({'altitude': struct.unpack_from('<i', payload)[0] / 100})
+            height = struct.unpack_from('<i', payload)[0] / 100
+            # The controller's own estimate, over the take-off point (MSP_RAW_GPS's is over the sea). 0 for ever without
+            # a barometer or GPS: that is no height (bench 2.1.45, bug 3).
+            known = self._values.get('gpsPresent') or self._baro
+            self._set({'altitude': height} | ({'relativeAltitude': height} if known else {}))
         elif command == MSP_ANALOG and len(payload) >= 7:
             voltage, mah, rssi, current = struct.unpack_from('<BHHH', payload)
             # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real

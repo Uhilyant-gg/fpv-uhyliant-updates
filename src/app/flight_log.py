@@ -37,7 +37,7 @@ FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = "flight.json"
-SUMMARY_VERSION = 2  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
+SUMMARY_VERSION = 3  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
 _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
 # Fields whose change is an event, and how it is told.
@@ -121,6 +121,7 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
         "outages": verdict["outages"],
         "longestOutageS": verdict["longestOutageS"],
         "lostS": verdict["noVideoS"],
+        "endLostS": verdict["endLostS"],
         "videoNever": verdict["videoNever"],
         "readOnlyS": verdict["readOnlyS"],
         "fpsAvg": round(sum(fps) / len(fps), 1) if fps else None,

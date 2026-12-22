@@ -466,3 +466,95 @@ def test_a_camera_lost_then_back_from_a_planned_restart_is_no_failure():
     ]
     verdict = fv.build(samples, events, STARTED, 480)
     assert verdict["level"] == "ok"
+
+
+def alert(t, code, text, **data):
+    return {"t": t, "time": "21:03:20", "kind": "alert", "text": text, "data": {"code": code, "text": text, **data}}
+
+
+def test_only_a_disarm_in_the_air_is_a_trouble():
+    """Bench 2.1.45, bug 3: every landing was «мотори вимкнулись у повітрі» and made the summary yellow."""
+    landed = fv.build(flight(), [alert(200, "disarmed", "Мотори вимкнено (disarm)")], STARTED, 480)
+    assert (landed["level"], landed["title"]) == ("ok", "Політ без проблем")
+    assert [c["text"] for c in landed["causes"]] == ["21:03 — мотори вимкнено (disarm)"]
+    text = "Мотори вимкнено у повітрі · висота 30 м"
+    air = fv.build(flight(), [alert(200, "disarmed-air", text)], STARTED, 480)
+    assert air["level"] == "warn" and air["causes"][0]["text"] == "21:03 — мотори вимкнено у повітрі · висота 30 м"
+
+
+def with_camera2(samples, gone_from=None, shown=25):
+    for i in range(5, len(samples)):
+        gone = gone_from is not None and i >= gone_from
+        samples[i] = dict(samples[i], thermal="lost" if gone else "live", thermalShownFps=0 if gone else shown)
+    return samples
+
+
+def test_the_battery_unplugged_after_the_landing_is_told_with_its_time_and_is_no_failure():
+    """Bench 2.1.45, bug 4: 2 min 26 s without the main video were «Без відео 0 с», and camera 2, gone with it, made the
+    summary yellow. One rule for both cameras."""
+    for camera2 in (False, True):
+        samples = lost(flight(armed=False), 334, 146, verdictCode="camera-unreachable")
+        if camera2:
+            with_camera2(samples, gone_from=332)
+        gone = [alert(337, "telemetry-lost", "Телеметрію втрачено")]  # the controller has no power either
+        verdict = fv.build(samples, gone, STARTED, 480)
+        assert (verdict["level"], verdict["title"]) == ("ok", "Політ без проблем"), verdict["causes"]
+        assert verdict["noVideoS"] == 146 and verdict["outages"] == 0
+        assert [c["text"] for c in verdict["causes"]] == [
+            "21:05 — відео зникло до кінця польоту: дрон стояв роззброєний, схоже, вимкнули живлення (без відео 2 хв 26 с)"
+        ]
+        summary = {"durationS": 480, "lostS": 146, "outages": 0, "endLostS": 146, "fpsAvg": 30, "fpsMin": 30}
+        tile = fv.tiles(summary)[1]
+        assert tile["value"] == "2 хв 26 с" and tile["hint"] == "наприкінці польоту"
+
+
+def test_a_camera_2_that_died_alone_or_long_before_is_still_told():
+    alone = with_camera2(flight(armed=False), gone_from=334)
+    verdict = fv.build(alone, [], STARTED, 480)
+    assert (
+        verdict["level"] == "warn" and "камера 2 (USB) без картинки (тривало 2 хв 26 с)" in verdict["causes"][0]["text"]
+    )
+    before = with_camera2(lost(flight(armed=False), 334, 146), gone_from=234)
+    verdict = fv.build(before, [], STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert "камера 2 (USB) без картинки (тривало 1 хв 40 с)" in verdict["causes"][0]["text"], "until all went off"
+
+
+def test_the_video_gone_at_the_end_with_the_arm_state_unknown_keeps_its_time():
+    samples = [{k: v for k, v in s.items() if k != "armed"} for s in lost(flight(), 400, 80)]
+    verdict = fv.build(samples, [], STARTED, 480)
+    assert verdict["level"] == "warn" and verdict["noVideoS"] == 80, "amber, never red, and not «0 с»"
+    in_air = with_camera2(lost(flight(), 400, 80, verdictCode="camera-silent"), gone_from=400)
+    verdict = fv.build(in_air, [], STARTED, 480)
+    assert verdict["level"] == "bad" and verdict["noVideoS"] == 80
+
+
+def test_a_pause_nobody_can_see_does_not_make_a_clean_flight_yellow():
+    """Bench 2.1.45, bug 8: 3 of the last 6 summaries: «картинка зупинялась, хоча втрат у мережі не було (пауз 0 с)»."""
+    for hidden, frozen in ((4, 18), (4, 28), (3, 40)):
+        unseen = flight(**{"47": {"lossPct": 0.0, "frozenMs": frozen, "hiddenFrames": hidden}})
+        assert fv.build(unseen, [], STARTED, 480)["causes"] == [], (hidden, frozen)
+    two = flight(
+        **{"47": {"lossPct": 0.0, "frozenMs": 7, "hiddenFrames": 2}, "50": {"frozenMs": 18, "hiddenFrames": 2}}
+    )
+    assert fv.build(two, [], STARTED, 480)["level"] == "ok"
+    seen = flight(**{"47": {"lossPct": 2.0, "frozenMs": 115, "hiddenFrames": 4}})
+    assert fv.build(seen, [], STARTED, 480)["level"] == "warn"
+
+
+def test_the_picture_settling_after_the_stations_own_restart_is_part_of_it():
+    """Bench 2.1.45, bug 1: «Були збої» next to «камеру перезавантажила станція (так задумано)»."""
+    samples = lost(flight(), 100, 30, verdictCode="camera-restart")
+    samples[131] = dict(samples[131], lossPct=4.0, frozenMs=400, hiddenFrames=9)
+    back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
+    events = [
+        {"t": 101, "kind": "camera-lost", "data": {"host": "h", "expected": True}},
+        {"t": 131, "kind": "camera-back", "data": back},
+    ]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "ok", verdict["causes"]
+    assert [c["text"] for c in verdict["causes"]] == [
+        "21:01 — камеру перезавантажила станція (так задумано) (без відео 30 с)"
+    ]
+    samples[330] = dict(samples[330], lossPct=4.0, frozenMs=400, hiddenFrames=9)
+    assert fv.build(samples, events, STARTED, 480)["level"] == "warn", "a real pause later still counts"

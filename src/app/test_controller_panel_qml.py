@@ -258,6 +258,27 @@ find("controllerFixConflict_6").clicked.emit(); app.processEvents()
 assert find("controllerConflict_6") is None or not find("controllerConflict_6").property("visible")
 assert "один тумблер" not in text("controllerStatusLine")
 
+# Bench 2.1.45, bug 6: the controls stay «on» at the home screen, where nothing goes to the drone: no «потрібна увага».
+# Bug 10: the green card is one line high, not half empty where the three steps were.
+from PySide6.QtQuick import QQuickWindow
+import time
+win = QQuickWindow(); win.resize(360, 900); panel.setProperty("parent", win.contentItem())
+panel.setProperty("width", 360); panel.setProperty("height", 900); win.show()
+def settle():
+    end = time.monotonic() + 0.4
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.005)
+settle()
+tall = find("controllerStatusCard").property("height")
+assert text("controllerStatusLine") == "Пульт: потрібна увага" and tall > 80, tall
+agent._devices.activeId, agent._device, agent._enabled, agent._session = "", "cam", True, True
+agent._status, agent._status_at = {"state": "idle"}, time.monotonic()
+agent.changed.emit(); settle()
+assert agent.state["level"] == "off", agent.state
+assert text("controllerStatusLine").startswith("Пульт підключено"), text("controllerStatusLine")
+low = find("controllerStatusCard").property("height")
+assert low < 60 < tall, (low, tall)
+
 print("ok")
 """
 

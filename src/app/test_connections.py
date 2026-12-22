@@ -636,6 +636,14 @@ def test_facts_are_read_from_the_camera_on_the_local_network(inspect_runtime):
     assert len(rt.calls) == 2, "read again on the next 5-second check"
 
 
+def test_the_firmware_read_on_the_camera_goes_into_its_record(inspect_runtime):
+    # Bench 2.1.45: the reports named the firmware of the last search (2.1.28), not the one that runs.
+    rt, noted = inspect_runtime, []
+    rt._devices.note_firmware = lambda did, name: noted.append((did, name))
+    rt.refresh()
+    assert noted == [("c1", "Uhiles 0.2.6")]
+
+
 def test_not_read_while_flying_or_when_unreachable(inspect_runtime):
     rt = inspect_runtime
     rt.prober.reachable = {}
@@ -1408,6 +1416,62 @@ def test_another_address_of_a_camera_whose_agent_answers_is_knocked_every_5_minu
     assert ("192.168.1.10", 22) not in knocks, "the LAN, where the agent answers, is never knocked"
     assert len(knocks) <= 2, knocks  # the tunnel address: at 0 and at 5 minutes
     assert rt.statuses["c1"]["cloud"]["state"] == "available", "its status stays from the rare knock"
+    camera_journal.clear()
+
+
+def test_the_tunnel_address_that_did_not_answer_is_asked_again_soon(tmp_path):
+    """Bench 2.1.45, bug 9: the camera restarted at home; its LAN agent answered first, the tunnel a few seconds later.
+    The one failed knock meanwhile kept the WireGuard icon grey for 5 minutes with the tunnel working."""
+    import camera_journal
+
+    camera_journal.clear()
+    clock, prober = Clock(), Prober()
+    prober.reachable = {"192.168.1.10": 4}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+    knocks, green_at = [], None
+    for tick in range(12 * 5):  # five minutes of the station's 5-second look; the tunnel is up after 10 s
+        if tick == 2:
+            prober.reachable["10.47.1.0"] = 40
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        prober.calls.clear()
+        rt.refresh()
+        knocks += prober.calls
+        if green_at is None and rt.statuses["c1"]["cloud"]["state"] == "available":
+            green_at = tick * 5
+        clock.now += 5
+    assert green_at is not None and green_at <= 30, green_at
+    assert len(knocks) <= 5, "answered: left alone again (OTHER_KNOCK_S)"
+    # A flight with a tunnel that is down: the camera's link is left alone (CI e2e «жодного «стуку» в порт 22»).
+    rt.pauseListening()
+    rt._knocks.done("10.47.1.0", False)
+    before = rt._knocks.sent
+    for _ in range(24):
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        rt.refresh()
+        clock.now += 5
+    assert rt._knocks.sent == before, "two minutes of flight without a knock"
+    rt.resumeListening()
+    # a tunnel that never comes up is asked a few times a minute at most, not at every look
+    prober.reachable.pop("10.47.1.0")
+    rt._knocks._ok.clear()
+    clock.now += 600
+    before = rt._knocks.sent
+    for _ in range(12):
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        rt.refresh()
+        clock.now += 5
+    assert rt._knocks.sent - before <= 5
     camera_journal.clear()
 
 

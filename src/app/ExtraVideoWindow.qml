@@ -260,7 +260,7 @@ Item {
   // 2026-12-02). A mouse resting still on the window hides them after 6 s, a move brings them back
   // (this also covers Qt keeping "hovered" on after the mouse has gone).
   HoverHandler { id: hover; onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
-  Timer { id: tools; interval: 6000 }
+  StillTimer { id: tools; interval: 6000 }
 
   property point grab
   property real startX

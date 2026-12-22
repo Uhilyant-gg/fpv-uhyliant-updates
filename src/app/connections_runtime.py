@@ -1744,6 +1744,11 @@ class ConnectionsRuntime(QObject):
         fill = getattr(self._devices, "fillIdentity", None)
         if fill is not None:
             fill(device_id, {k: result.get(k) for k in ("platform", "sensor")})
+        note_firmware = getattr(self._devices, "note_firmware", None)
+        if note_firmware is not None:
+            from camera_inspect import firmware_name
+
+            note_firmware(device_id, firmware_name(addresses["facts"]))
         addresses_changed = False
         camera_v6 = [a for a in result.get("ipv6") or [] if _ipv6_global(a)]
         if camera_v6 and addresses.get("starlinkSource") != "manual":
@@ -1820,7 +1825,7 @@ class ConnectionsRuntime(QObject):
             rtt = camera_journal.last_state(host).get("rttMs")
             self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
             return
-        if not force and not self._knocks.needed(host, device_id):
+        if not force and not self._knocks.needed(host, device_id, flying=self._listening_paused):
             # Answered a knock less than KNOCK_KEEP_S ago, or the camera's agent answers at its other address (its
             # WireGuard / IPv6 address is then knocked only every OTHER_KNOCK_S): its status stays.
             return

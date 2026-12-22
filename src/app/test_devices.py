@@ -229,3 +229,24 @@ class FillIdentityTests(unittest.TestCase):
         self.assertNotIn('evil', identity)
         self.assertFalse(d.fillIdentity(did, {'platform': 'other'}), 'nothing to fill: nothing written')
         self.assertFalse(d.fillIdentity('nope', {'platform': 'x'}))
+
+    def test_the_record_says_the_firmware_the_camera_runs_now(self):
+        """Bench 2.1.45: the restart report of a 2.1.45 camera said 2.1.28, what the last search saw months before."""
+        d = devices_module.Devices()
+        found = {'verified': True, 'firmware': 'Uhiles 2.1.28', 'version': '2.1.28'}
+        did = d.saveDiscoveredCamera('Cam', '192.168.1.10', found, [], 'ready')
+        heard = []
+        d.changed.connect(lambda: heard.append(1))
+        self.assertTrue(d.note_firmware(did, 'Uhiles 2.1.45'))
+        self.assertEqual(d.items[0]['openipcIdentity']['firmware'], 'Uhiles 2.1.45')
+        said = d.exportSnapshot()['openipcIdentities'][0]
+        self.assertEqual(said['firmware'], 'Uhiles 2.1.45')
+        self.assertNotIn('firmwareNow', said)
+        self.assertEqual(devices_module.Devices().items[0]['openipcIdentity']['firmware'], 'Uhiles 2.1.45', 'kept')
+        self.assertFalse(d.note_firmware(did, 'Uhiles 2.1.45'), 'the same: nothing written')
+        self.assertFalse(d.note_firmware(did, ''))
+        self.assertFalse(d.note_firmware('nope', 'x'))
+        self.assertEqual(len(heard), 1)
+        # A search compares with what a search saw: a camera found with a new build is still prepared again.
+        with d._connect() as db:
+            self.assertEqual(d._identity(db, did)['firmware'], 'Uhiles 2.1.28')

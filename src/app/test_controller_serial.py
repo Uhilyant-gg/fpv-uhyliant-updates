@@ -240,6 +240,9 @@ def test_the_three_steps_say_what_is_done_and_what_to_do():
     lost = radio_steps("script", {"stage": "ok", "port": "COM19"}, dict(agent, link={"on": False}))
     assert lost[2]["state"] == "warn"
     assert radio_steps("script", None, {"present": False})[2]["state"] == "off"
+    # Bench 2.1.45, bug 6: at home nothing goes to the drone on purpose, and never will there: no warning.
+    home = {"present": True, "state": {"text": "вмикається лише в польотному екрані", "level": "off"}, "link": {}}
+    assert radio_steps("script", {"stage": "ok", "port": "COM19"}, home)[2]["state"] == "off"
     assert [s["title"] for s in ok] == ["USB-кабель", "Пульт надсилає дані", "Дрон отримує команди"]
 
 

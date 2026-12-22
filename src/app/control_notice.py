@@ -9,20 +9,34 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal
 
 NOTE_S = 10.0  # «ввімкнено» / «вимкнено» / «відновлено» stay this long; «втрачено» stays while it is lost
+# After an ordered restart the camera answers first; its agent with the controls is put a little later (≈11 s, bench).
+RESTART_GRACE_S = 15.0
 EVENT_LEVEL = {"info": "info", "warn": "warning", "bad": "error"}
 
 
 class ControlNotice(QObject):
     changed = Signal()
 
-    def __init__(self, agent, port, record=None, black_box=None, clock=time.monotonic, timer=True):
+    def __init__(
+        self,
+        agent,
+        port,
+        record=None,
+        black_box=None,
+        clock=time.monotonic,
+        timer=True,
+        restarting=lambda: False,
+    ):
         super().__init__()
         self._agent, self._port = agent, port
         self._record, self._black_box, self._clock = record, black_box, clock
+        self._restarting = restarting  # the station itself restarts the flown camera (link_monitor.cameraRestarting)
+        self._calm_until = None
         self._message: dict = {}
         self._until = None
-        self._steering = False  # told as on
-        self._lost = False  # told as lost
+        self._told = ""  # "" (never steered here) / "on" / "calm" (gone with the ordered restart) / "lost"
+        self._off = ""  # why the drone does not listen to the ready radio now (camera_agent.control_off), told once
+        self._off_message: dict = {}
         self._timer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self.tick)
@@ -31,36 +45,65 @@ class ControlNotice(QObject):
 
     @Property("QVariantMap", notify=changed)
     def message(self):
+        if self._off and self._told not in ("lost", "calm"):
+            return dict(self._off_message)  # stays as long as it is true, whatever else was said meanwhile
         return dict(self._message)
 
     def tick(self):
         health, why = self._agent.control_health()
-        if not self._steering:
+        self._tell_off()
+        if self._restarting():
+            self._calm_until = self._clock() + RESTART_GRACE_S
+        calm = self._calm_until is not None and self._clock() < self._calm_until
+        if not self._told:
             if health == "ok":
-                self._steering, self._lost = True, False
+                self._told = "on"
                 port = self._port()
                 self._say("info", "Керування з пульта ввімкнено" + (f" · {port}" if port else ""))
         elif health == "off":
-            self._steering = False
-            if self._lost:
+            if self._told == "lost":
                 self._until = self._clock() + NOTE_S  # «втрачено» stays a little longer, then goes
-            else:
+            elif not self._off:
                 self._say("warn", "Керування з пульта вимкнено")
-        elif health == "lost" and not self._lost:
-            self._lost = True
-            self._say("bad", f"Керування з пульта втрачено: {why}", keep=True)
-        elif health == "ok" and self._lost:
-            self._lost = False
-            self._say("info", "Керування з пульта відновлено")
+            self._told = ""
+        elif health == "ok":
+            if self._told != "on":
+                self._told = "on"
+                self._say("info", "Керування з пульта відновлено")
+        elif health == "lost" or self._told != "on":  # «waiting» after a loss: not back yet
+            now = "calm" if calm else "lost"
+            if now != self._told:
+                self._told = now
+                if calm:  # the pilot (or an update) ordered it: said calmly, as at home (bench 2.1.45, bug 1)
+                    self._say("info", "Камера перезавантажується: керування повернеться саме", keep=True)
+                else:
+                    self._say("bad", f"Керування з пульта втрачено: {why or 'дрон його ще не бере'}", keep=True)
         if self._until is not None and self._clock() >= self._until:
             self._message, self._until = {}, None
             self.changed.emit()
 
+    def _tell_off(self):
+        """The radio is ready but the drone does not listen to it, and the pilot can change that (the ARM switch is up):
+        recorded once, on the line until it is over (bench 2.1.45, bug 2)."""
+        find = getattr(self._agent, "control_off", None)
+        off = find() if callable(find) else {}
+        key = off.get("key", "")
+        if key == self._off:
+            return
+        self._off = key
+        self._off_message = {"level": off["level"], "text": off["text"], "detail": off.get("todo", "")} if key else {}
+        if key:
+            self._note(off["level"], off["text"])
+        self.changed.emit()
+
     def _say(self, level, text, keep=False):
         self._message = {"level": level, "text": text}
         self._until = None if keep else self._clock() + NOTE_S
+        self._note(level, text)
+        self.changed.emit()
+
+    def _note(self, level, text):
         if self._record is not None:
             self._record(EVENT_LEVEL[level], text)
         if self._black_box is not None:
             self._black_box(text, level)
-        self.changed.emit()

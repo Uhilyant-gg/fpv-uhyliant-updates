@@ -243,3 +243,77 @@ def test_a_drone_without_a_flight_controller_or_camera_2_gets_a_plain_boot_confi
     assert "control=0" in lines
     assert not [x for x in lines if x.startswith(("port=", "rc_", "encoder=", "watch="))]
     assert json.loads(bytes(vault.get(ca.BOOT_VAULT)).decode())["cam"]["fc"] is None
+
+
+def _boot_agent_at_home(tmp_path, armed, via="script", rc=None):
+    """The station runs with the camera's own agent (the camera has just started), the home screen is shown."""
+    clock = [50_000.0]
+    vault = _boot_vault(clock[0] - 3600)
+    agent, shell, sock, telemetry, actions = make(
+        tmp_path, vault=vault, wall=lambda: clock[0], armed=armed, via=via, auto=True
+    )
+    agent._fc_link = Fc("MSP", rc=rc)
+    agent._devices.activeId, agent._home = "", "cam"
+    _answers(sock)
+    agent._ensure()
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=BOOT_KEY, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent._session and agent._boot_agent and shell.ran == []
+    return agent, shell, sock, telemetry, actions
+
+
+def test_the_boot_agent_is_replaced_at_home_so_the_flight_starts_without_a_break(tmp_path):
+    """Bench 2.1.45, bug 5: «агент: запуск (керування по IP, заміна)» came after «▶» and took telemetry and the controls
+    for 1–2 s. The one that can take the controls is started at home; «▶» only switches them on."""
+    crsf = {"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"}
+    for n, (armed, rc) in enumerate(((False, None), (None, None), (False, crsf))):
+        (tmp_path / str(n)).mkdir()
+        agent, shell, sock, telemetry, _ = _boot_agent_at_home(tmp_path / str(n), armed, rc=rc)
+        agent._ensure()
+        conf = shell.files[ca.CONF][0].decode()
+        assert "control=2" in conf and not agent._boot_agent and not agent.enabled, "switchable, the controls off"
+        agent._status = {"switchable": True}
+        shell.ran.clear()
+        agent._ensure()
+        assert shell.ran == [], "once"
+        telemetry.telemetry = {"armed": False}
+        agent._devices.activeId = "cam"
+        agent._ask_status()
+        assert agent.enabled and shell.ran == [], "«▶»: the status request's bit only"
+
+
+def test_the_boot_agent_stays_when_nobody_needs_another_one(tmp_path):
+    for n, (armed, via) in enumerate(((True, "script"), (False, ""), (False, "joystick"))):
+        (tmp_path / str(n)).mkdir()
+        agent, shell, *_ = _boot_agent_at_home(tmp_path / str(n), armed, via=via)
+        agent._ensure()
+        assert shell.ran == [] and agent._boot_agent, (armed, via)
+
+
+def test_the_boot_agent_after_a_restart_in_flight_is_not_a_control_link(tmp_path):
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    agent._ask_status()
+    assert agent.control_health()[0] == "lost"
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, boot)][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    assert agent._boot_agent and agent.control_health()[0] == "lost", "«відновлено» was said here, 8 s too early"
+    assert agent.link["answering"] is False and "повертаю керування" in agent.state["text"]
+
+
+def test_a_new_agent_is_not_started_twice_before_its_first_answer(tmp_path):
+    """The controls look twice a second whether they may come on: an agent that has not answered yet cannot say that a
+    bit is enough, and was started once more at once (a second break of 1–2 s)."""
+    agent, shell, *_ = make(tmp_path, auto=True)
+    agent._ensure()
+    shell.ran.clear()
+    agent._ask_status()
+    assert not agent.enabled and shell.ran == []
+    agent._status = {"switchable": True}
+    agent._ask_status()
+    assert agent.enabled and shell.ran == []

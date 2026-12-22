@@ -33,7 +33,7 @@ Item {
             out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
-            out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: "" });
+            out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: controlNotice.message.detail || "" });
         if (!root.readOnly && linkMonitor.lost && linkMonitor.rebooting === true) {
             // The station's own reboot of the camera (bench 2.1.36 row 16): no red loss, no causes from the doctor.
             out.push({ key: "link", level: "info", text: linkMonitor.text,

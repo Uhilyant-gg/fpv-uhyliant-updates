@@ -7,10 +7,9 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
-from flight_alerts import SWITCHES, evaluate_alerts
+from flight_alerts import SWITCHES, DisarmWatch, evaluate_alerts
 
 DISARM_SHOWN_S = 15  # «Мотори вимкнено» stays this long after the motors stop in the air
-DISARM_MIN_ALT_M = 2.0  # below this (or on the ground) a disarm is a landing, not a warning
 
 
 class FlightAlertsRuntime(QObject):
@@ -29,6 +28,8 @@ class FlightAlertsRuntime(QObject):
         self._lq_seen = False
         self._armed = None
         self._disarmed_at = None
+        self._disarm_watch = DisarmWatch()
+        self._disarmed_where = ("", None)
         # «Мотори вимкнено» goes away by itself: one look a second is enough.
         self._expiry = QTimer(self)
         self._expiry.setInterval(1000)
@@ -72,11 +73,14 @@ class FlightAlertsRuntime(QObject):
             self._gps_seen = True
         armed = telemetry.get("armed")
         if self._armed is True and armed is False:
-            altitude = telemetry.get("relativeAltitude", telemetry.get("altitude"))
-            if not isinstance(altitude, (int, float)) or altitude > DISARM_MIN_ALT_M:
+            self._disarmed_where = self._disarm_watch.disarmed(self._clock())
+            if self._disarmed_where[0] != "ground":  # a landing is no warning
                 self._disarmed_at = self._clock()
         if armed is True:
             self._disarmed_at = None
+            self._disarm_watch.note_armed(self._clock(), telemetry)
+        elif armed is False:
+            self._disarm_watch.reset()
         if isinstance(armed, bool):
             self._armed = armed
 
@@ -100,7 +104,13 @@ class FlightAlertsRuntime(QObject):
         elif not recent:
             self._expiry.stop()
         quiet = bool(getattr(self._gps, "quiet", False)) if self._gps is not None else False
-        session = {"gpsSeen": self._gps_seen, "gpsQuiet": quiet, "disarmedRecently": recent}
+        where, height = self._disarmed_where
+        session = {
+            "gpsSeen": self._gps_seen,
+            "gpsQuiet": quiet,
+            "disarmedRecently": (where or True) if recent else False,
+            "disarmedAtM": height,
+        }
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
         if not self._seen_connected or self._camera_restarting():
             # The station's own camera reboot: the FC's data come through the camera and are back with it (bench
@@ -118,6 +128,7 @@ class FlightAlertsRuntime(QObject):
         self._gps_seen = False
         self._armed = None
         self._disarmed_at = None
+        self._disarm_watch.reset()
         self.changed.emit()
         self.refresh()
 

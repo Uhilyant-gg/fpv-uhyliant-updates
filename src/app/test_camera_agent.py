@@ -473,6 +473,7 @@ def make(tmp_path, armed=False, via="script", protocol="MSP", binary=True, auto=
     )
     # The controls come on by themselves (owner 2026-12-10); the older tests here drive them by hand.
     agent._held_off = not auto
+    agent._map_wait_s = 0  # the wait for the controller's switches has its own tests (test_control_off)
     return agent, shell, sock, telemetry, actions
 
 
@@ -4180,7 +4181,10 @@ def test_the_controls_never_switch_on_with_the_arm_switch_up(tmp_path):
     assert agent.auto_reason() == ""
     agent.setEnabled(True)
     assert agent.enabled
-    telemetry.telemetry = {"armed": False}  # the controller's switches not known: nothing to compare, as before
+    telemetry.telemetry = {"armed": False}  # a poll without them: the ones it named before stand (bench 2.1.45, bug 2)
+    actions.channels = [1500, 1500, 1000, 1500, 2000]
+    assert "тумблер ARM" in agent.auto_reason()
+    agent._arm_map = ("", None)  # the controller's switches never known: nothing to compare, as before
     actions.channels = [1500, 1500, 1000, 1500, 2000]
     assert "ARM" not in agent.auto_reason()
 
@@ -4332,6 +4336,21 @@ def test_a_paused_video_keeps_the_home_chips_green_only_while_the_agent_says_so(
     assert agent.video_paused("cam") and not agent.video_paused("other")
     agent._status_at -= ca.ANSWER_MAX_AGE * 2 + 1
     assert not agent.video_paused("cam"), "an agent silent for a while proves nothing"
+
+
+def test_a_resting_camera_has_no_frame_rate(tmp_path, monkeypatch):
+    """Bench 2.1.44: at home the camera sends no video, its ⚙ said 5, 15 and 30 к/с in turn."""
+    agent, *_ = make(tmp_path)
+    agent._session, agent._device = True, "cam"
+    agent._status = {"videoPause": {"asked": True, "paused": True, "count": 1}, "fps": {"realFps": 5.0}}
+    agent._status_at = time.monotonic()
+    monkeypatch.setattr(agent, "_report", lambda *a: {"tempC": 60, "cpuBusy": 12, "uptimeS": 600, "sent": {"0": 900}})
+    setting = {"fps": 30, "bitrateKbps": 4000}
+    assert agent.numbersFor("cam", setting)["fps"] == 0 and agent.numbersFor("cam", setting)["tempC"] == 60
+    line = agent.healthFor("cam", True, setting)
+    assert line.endswith("відео на паузі") and "к/с" not in line and "Мбіт/с" not in line, line
+    agent._status = {"videoPause": {"asked": False, "paused": False, "count": 1}, "fps": {"realFps": 28.0}}
+    assert agent.numbersFor("cam", setting)["fps"] == 28 and "28 к/с" in agent.healthFor("cam", True, setting)
 
 
 def test_the_agent_pauses_the_video_only_while_the_station_asks(tmp_path, agent_binary):

@@ -130,7 +130,9 @@ Rectangle {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
   if (typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active) return ""
   // The station's own camera reboot: «Камера перезавантажується · ~N с» says it (FlightMessages), not a lost link.
-  if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.rebooting === true) return ""
+  // The video comes back first, the controller's data (the camera's agent) a little later: still that restart, not a
+  // new trouble (bench 2.1.45, bug 1: yellow «Немає ні відео, ні даних» after the picture was back).
+  if (root.restarting) return ""
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = root.fcLive
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
@@ -138,6 +140,9 @@ Rectangle {
   if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
   return ""
  }
+ // The station itself restarts the flown camera (from the command until it is back, camera_journal): a process, not a
+ // fault; one that does not come back in time is told in red as any other loss.
+ readonly property bool restarting: typeof linkMonitor !== "undefined" && linkMonitor !== null && (linkMonitor.rebooting === true || linkMonitor.cameraRestarting === true)
  // The delay to the drone over the chosen link (ms), -1 unknown.
  readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
@@ -327,7 +332,7 @@ Rectangle {
      readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
      // Owner (2026-12-10): only what matters — preset · frames · Mbit/s, readable; colour only when something is wrong.
      // The codec, the size, the delay and the tunnel are in the hint.
-     readonly property bool lostNow: modelData.main && root.linkLost
+     readonly property bool lostNow: modelData.main && root.linkLost && !root.restarting
      contentItem: RowLayout {
       spacing: 7
       Rectangle {

@@ -53,6 +53,40 @@ class ControllerRuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.controllerName, "EdgeTX Radio")
         self.assertIn("Налаштуйте", self.runtime.summary)
 
+    def test_a_radio_still_being_looked_for_is_not_called_missing(self):
+        # Bench 2.1.45: reopened in flight, the station said «пульт не підключено» until the USB port gave its first frame.
+        now = [100.0]
+        self.radio.present = False
+        rt = ControllerRuntime(self.runtime.onboarding, clock=lambda: now[0])
+        self.assertFalse(rt.absent, "nothing was looked at yet")
+        rt.startIdleObservation()
+        self.addCleanup(rt.stopIdleObservation)
+        self.assertFalse(rt.absent)
+        self.assertEqual(rt.summary, "Шукаю пульт…")
+        self.assertTrue(rt._first.isActive(), "looked for again soon, not in 5 s")
+        self.radio.present = True
+        rt._first_look()
+        self.assertNotEqual(rt.summary, "Шукаю пульт…")
+        rt._first_look()
+        self.assertFalse(rt._first.isActive())
+        self.radio.present = False  # unplugged later: said at once
+        rt.observe()
+        self.assertTrue(rt.absent)
+
+    def test_no_radio_at_all_is_said_after_the_first_look(self):
+        now = [100.0]
+        self.radio.present = False
+        rt = ControllerRuntime(self.runtime.onboarding, clock=lambda: now[0])
+        rt.startIdleObservation()
+        self.addCleanup(rt.stopIdleObservation)
+        heard = []
+        rt.changed.connect(lambda: heard.append(rt.absent))
+        now[0] += 3.1
+        rt._first_look()
+        self.assertTrue(rt.absent)
+        self.assertEqual(heard[-1:], [True], "the screen is told")
+        self.assertFalse(rt._first.isActive())
+
     def test_wizard_walkthrough_saves_and_restores(self):
         self.runtime.activate()
         self.runtime.startWizard()

@@ -26,7 +26,7 @@ Item {
  z: 5
 
  HoverHandler { onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
- Timer { id: tools; interval: 6000 }
+ StillTimer { id: tools; interval: 6000 }
  Shortcut { sequence: "Esc"; enabled: root.window && root.window.visibility === Window.FullScreen; onActivated: root.window.visibility = Window.Windowed }
 
  component DTool: Button {

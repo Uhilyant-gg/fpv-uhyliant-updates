@@ -11,8 +11,9 @@ The verdict (thresholds kept here, in one place):
 Packet loss is a cause only when it really disturbed the picture: the relay hid broken frames or the picture
 paused («⏸ втрати»). Loss the spares repaired is no problem for the pilot.
 
-The video lost while the flight screen closes is not counted when the drone was known disarmed (the battery was
-unplugged after landing); with no flight controller it is told as «наприкінці» (amber), never red. A camera that
+The video lost at the end of a flight with the drone known disarmed (the battery was unplugged after landing) is told
+with its time and is no failure, camera 2 gone together with it too (bench 2.1.45, bug 4: «Без відео 0 с» for 2 min 26 s,
+yellow for camera 2 alone); with no flight controller it is told as «наприкінці» (amber), never red. A camera that
 vanished (camera_blackbox «Камера зникла») is always told, red, at the end too (2026-12-09: a camera hung 6 minutes
 before the exit and the summary said nothing). A camera that came back restarted with no «Камера зникла» in this
 flight (it vanished before «Почати політ», or no agent answered, so only its uptime told the restart) is a cause too
@@ -26,15 +27,21 @@ PC's station stood 2,4 s).
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 
 RED_NO_VIDEO_S = 5  # more seconds without video than this (one outage or all together) = red
 DISTURBED_FROZEN_MS = 500  # the picture held still this long in a stretch of loss = the loss disturbed it
 DISTURBED_HIDDEN = 3  # or this many broken frames hidden
+# … and a pause of the picture the eye can see at all: a few frames hidden at 60–90 fps are 7–40 ms (bench 2.1.45, bug 8:
+# «картинка зупинялась … (пауз 0 с)» made 3 clean flights of 6 yellow).
+DISTURBED_SEEN_MS = 50
 DISTURBED_GAP_S = 5  # stretches of disturbed picture closer than this are one
 CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the camera's last answer: it matches an outage that
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it
 CAMERA2_MIN_S = 3  # camera 2 (USB) asked for and shown in its window, yet no picture this many seconds = a cause
+CAMERA2_TOGETHER_S = 5  # gone at most this long before the main video at the end = it went with it
+ENDED_ON_GROUND = "відео зникло до кінця польоту: дрон стояв роззброєний, схоже, вимкнули живлення"
 CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
 # The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
@@ -61,6 +68,7 @@ CAUSE_BY_CODE = {
     "camera-service": "камера на зв’язку, але перестала надсилати відео",
     "video-only": "камера на зв’язку, але перестала надсилати відео",
     "no-packets": "від камери не приходило відео",
+    "camera-restart": "камеру перезавантажувала станція",
 }
 CAUSE_BY_TEXT = {  # the doctor's own sentences (camera-unreachable says the channel only in its text)
     "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні": "зник зв’язок Starlink на дроні",
@@ -92,11 +100,14 @@ GUI_FROZEN_MANY = "станція на ПК підвисала (до {s}), ві�
 # Flight alerts (flight_alerts.evaluate_alerts codes): their own words, a few said shorter; red only for failsafe.
 ALERT_TEXT = {
     "failsafe": "спрацював failsafe: дрон повертався додому",
-    "disarmed": "мотори вимкнулись у повітрі",
+    "disarmed": "мотори вимкнено (disarm)",
     "telemetry-lost": "зникали дані польотника",
     "telemetry-stale": "дані польотника не оновлювались",
 }
 ALERT_RED = {"failsafe"}
+# Said, never a failure: a disarm is the usual end of a flight; «у повітрі» is its own code, with the height
+# (flight_alerts.DisarmWatch; bench 2.1.45, bug 3).
+ALERT_NEUTRAL = {"disarmed"}
 ALERT_SKIP = {"far-from-home"}  # a distance the pilot chose to fly is no failure
 
 
@@ -344,13 +355,19 @@ def _disturbed(samples: list[dict]) -> list[dict]:
         t = _number(sample.get("t")) or 0.0
         last = stretches[-1] if stretches else None
         if last is None or t - last["end"] > DISTURBED_GAP_S:
-            last = {"start": t, "end": t, "frozenMs": 0.0, "hidden": 0.0, "lossPct": 0.0}
+            last = {"start": t, "end": t, "frozenMs": 0.0, "worstMs": 0.0, "hidden": 0.0, "lossPct": 0.0}
             stretches.append(last)
         last["end"] = t
         last["frozenMs"] += frozen
+        last["worstMs"] = max(last["worstMs"], frozen)
         last["hidden"] += hidden
         last["lossPct"] = max(last["lossPct"], _number(sample.get("lossPct")) or 0.0)
-    return [s for s in stretches if s["frozenMs"] >= DISTURBED_FROZEN_MS or s["hidden"] >= DISTURBED_HIDDEN]
+    return [
+        s
+        for s in stretches
+        if s["frozenMs"] >= DISTURBED_FROZEN_MS
+        or (s["hidden"] >= DISTURBED_HIDDEN and s["worstMs"] >= DISTURBED_SEEN_MS)
+    ]
 
 
 PARTS = (("video", "відео"), ("fc", "телеметрія"), ("control", "керування"))
@@ -483,7 +500,9 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
     camera_lost = _camera_events(events)
     planned = station_restarts(events)
-    expected_s = 0  # seconds without video while the station restarted the camera: told, never red
+    expected_s = 0  # seconds without video by design (the station's own restart) or after the landing: told, never red
+    end_s = 0  # … of them those at the very end
+    unplugged_at = math.inf  # the drone's power went off after the landing: the controller's data went with the video
     outage_events = [e for e in events if e.get("kind") == "outage"]
     stalls = gui_stalls(samples)
     used: set[int] = set()
@@ -536,14 +555,15 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
             # In the air, or the camera itself vanished (a hang is a failure whether the drone flew or stood).
             add_run(trailing, lost)
             counted.append(trailing["seconds"])
-        elif last_armed is None:
-            add(
-                "відео зникло наприкінці (можливо, вимкнули живлення дрона)",
-                trailing["start"],
-                _clock_at(started, trailing["start"]),
-                LEVEL_WARN,
-            )
-        # known disarmed: the battery was unplugged after landing — nothing to tell
+        else:
+            # Known disarmed: the battery was unplugged after landing. Not known: told in amber, never red.
+            unknown = "відео зникло наприкінці (можливо, вимкнули живлення дрона)"
+            text, level = (unknown, LEVEL_WARN) if last_armed is None else (ENDED_ON_GROUND, LEVEL_OK)
+            add(text, trailing["start"], _clock_at(started, trailing["start"]), level, trailing["seconds"])
+            if last_armed is False:
+                unplugged_at = trailing["start"] - CAMERA2_TOGETHER_S
+            end_s = trailing["seconds"]
+            expected_s += end_s
     for i, event in enumerate(camera_lost):  # the camera went silent while the video still came (another camera)
         if i not in used:
             add(_camera_cause(event, events), _number(event.get("t")) or 0.0, _event_clock(event, started), LEVEL_BAD)
@@ -553,9 +573,16 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     for run in camera2_runs(video_samples):  # the second camera: told, never red (the main video flies the drone)
         if _within(run["start"], run["start"] + run["seconds"], planned):
             continue  # back in time after the station's own restart
+        if trailing is not None and seen and run["start"] + run["seconds"] >= trailing["end"] - 1:
+            # Still gone when the main video went for good: from there on it is one event, told by the main video's line.
+            run["seconds"] = min(run["seconds"], round(trailing["start"] - run["start"]))
+            if run["seconds"] <= CAMERA2_TOGETHER_S:
+                continue
         add(CAMERA2_NO_PICTURE, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
         groups[CAMERA2_NO_PICTURE]["word"] = "тривало"
     for stretch in _disturbed(video_samples):
+        if _within(stretch["start"], stretch["end"], planned):
+            continue  # the picture settling after the station's own restart
         # No packet lost on the way (owner's drone 2026-12-11: 6 frames hidden, 0,08 s, 0 % loss): the link kept up,
         # so it is not «канал не встигав»; a broken frame came from the camera or the PC.
         if stretch["lossPct"] > 0:
@@ -571,12 +598,13 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if kind == "alert" and data.get("code") not in ALERT_SKIP:
             code = str(data.get("code") or "")
             t = _number(event.get("t")) or 0.0
-            if code in STATION_RESTART_ALERTS and _within(t, t, planned):
+            if code in STATION_RESTART_ALERTS and (_within(t, t, planned) or t >= unplugged_at):
                 continue
-            text = ALERT_TEXT.get(code) or str(data.get("text") or "").split(" · ", 1)[0]
+            said = str(data.get("text") or "")  # «Мотори вимкнено у повітрі · висота 30 м»: the height is the point
+            text = ALERT_TEXT.get(code) or (said if code == "disarmed-air" else said.split(" · ", 1)[0])
             if text:
                 text = lower_first(text)
-                level = LEVEL_BAD if code in ALERT_RED else LEVEL_WARN
+                level = LEVEL_BAD if code in ALERT_RED else LEVEL_OK if code in ALERT_NEUTRAL else LEVEL_WARN
                 add(text, _number(event.get("t")) or 0.0, _event_clock(event, started), level, key="alert:" + code)
         elif kind == "starlink":
             # An outage or a stretch of lost packets the dish itself reported (owner 2026-12-11, proposal 2), at the
@@ -609,7 +637,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         if details:
             line += " (" + ", ".join(details) + ")"
         causes.append({"time": group["time"], "text": line, "level": group["level"]})
-    no_video = (len(video_samples) if read_only else round(float(duration))) if never else sum(counted)
+    no_video = (len(video_samples) if read_only else round(float(duration))) if never else sum(counted) + end_s
     back = recovery(samples, started, events)
     level = LEVEL_OK
     if any(c["level"] != LEVEL_OK for c in causes) or back["outages"]:
@@ -625,6 +653,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         "readOnlyS": read_only,
         "causes": causes,
         "noVideoS": no_video,
+        "endLostS": end_s,
         "videoNever": never,
         "outages": len(counted),
         "longestOutageS": max(counted) if counted else 0,
@@ -641,6 +670,8 @@ def tiles(summary: dict) -> list[dict]:
         hint = "відео не було весь політ"
     elif summary.get("readOnlyS") and not no_video:
         hint = "лише перегляд: відео йшло станції, що керувала"
+    elif no_video and not summary.get("outages") and summary.get("endLostS"):
+        hint = "наприкінці польоту"
     else:
         hint = "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1)
     return [

@@ -432,7 +432,30 @@ assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера п
 assert (link.property('level'), link.property('value')) == ('busy', 'камера перезавантажується'), (link.property('level'), link.property('value'))
 chip = bar.findChild(QObject, 'flightBarArmChip')
 assert chip.property('visible') and chip.property('level') != 'problem'
+# Bench 2.1.45, bug 1: «обрив» and red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
+# the video was back but not yet the controller's data.
+from PySide6.QtCore import Q_RETURN_ARG
+_red = QColor(bar.property('red'))
+def row1():
+    fps, delay = child(bar, 'flightBarStreamFps1'), child(bar, 'flightBarStreamDelay1')
+    return delay.property('text'), QColor(fps.property('color')) == _red, QColor(delay.property('color')) == _red
+def words():
+    return QMetaObject.invokeMethod(bar, 'sentence', Q_RETURN_ARG('QVariant'))
+_tele, _alerted = bar.property('telemetry'), make('SeenAlerts', {'telemetrySeen': bool})(telemetrySeen=True)
+_tele = _tele.toVariant() if hasattr(_tele, 'toVariant') else _tele
+ctx.setContextProperty('flightAlerts', _alerted)
+bar.setProperty('telemetry', {'connected': False}); app.processEvents()
+assert row1()[0] != 'обрив' and not row1()[1], row1()
+assert words() == '', words()
+bar.setProperty('linkLost', False)
+props['linkMonitor']._v.update(lost=False, rebooting=False); props['linkMonitor'].changed.emit(); app.processEvents()
+assert words() == '', words()
+props['linkMonitor']._v.update(cameraRestarting=False); props['linkMonitor'].changed.emit(); app.processEvents()
+assert 'даних польотника' in words(), 'the restart is over: what is missing is said'
 camera_restart(False, 'other', 'відео втрачено')
+assert row1() == ('обрив', True, True), row1()
+bar.setProperty('telemetry', _tele)
+ctx.setContextProperty('flightAlerts', None); app.processEvents()
 assert hw.property('level') == 'problem' and link.property('level') == 'problem', 'it did not come back: the real alarm'
 props['linkMonitor']._v.update(lost=False, lostSeconds=0)
 bar.setProperty('linkLost', False)

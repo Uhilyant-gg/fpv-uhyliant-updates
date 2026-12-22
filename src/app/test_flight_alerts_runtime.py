@@ -163,6 +163,63 @@ class SessionAlertsTests(unittest.TestCase):
         telemetry.set(connected=True, armed=False, relativeAltitude=0.5)
         self.assertFalse(runtime.active, "a landing is not a warning")
 
+    def fly(self, landing, armed_for=6.0, step=0.5):
+        """A runtime that saw a drone armed for some seconds; ``landing(t)`` gives its other data at t s before the
+        disarm (0 = the disarm itself). Returns (the alert's code, its text) or ("", "")."""
+        now = [0.0]
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()), clock=lambda: now[0])
+        left = armed_for
+        while left > 0:
+            telemetry.set(connected=True, armed=True, **landing(left))
+            now[0] += step
+            left -= step
+        telemetry.set(connected=True, armed=False, **landing(0))
+        found = [a for a in runtime.alerts if a["code"].startswith("disarmed")]
+        return (found[0]["code"], found[0]["text"]) if found else ("", "")
+
+    def test_only_a_drone_seen_up_there_was_disarmed_in_the_air(self):
+        """Bench 2.1.45, bug 3: the drone on the table, no height (the key is there, its value None): every disarm was
+        «мотори вимкнулись у повітрі»."""
+        up = self.fly(lambda t: {"relativeAltitude": 30 + t, "roll": 3 * t, "pitch": 1.0})
+        self.assertEqual(up[0], "disarmed-air")
+        self.assertIn("у повітрі", up[1])
+        self.assertIn("30 м", up[1])
+        # the height above sea level only (CRSF, some MAVLink): counted from where it was armed
+        sea = self.fly(lambda t: {"relativeAltitude": None, "altitude": 180.0 if t > 4 else 212.0, "roll": 5 * t})
+        self.assertEqual(sea[0], "disarmed-air")
+        # low but moving fast: in the air too
+        fast = self.fly(lambda t: {"relativeAltitude": 3.5, "groundSpeed": 9.0, "roll": 5 * t})
+        self.assertEqual(fast[0], "disarmed-air")
+
+    def test_a_landing_is_no_warning_on_any_drone(self):
+        self.assertEqual(self.fly(lambda t: {"relativeAltitude": 0.4 + 2 * t})[0], "", "landed where it took off")
+        self.assertEqual(self.fly(lambda t: {"relativeAltitude": -6.0})[0], "", "below the take-off point")
+        sea = self.fly(lambda t: {"altitude": 180.0 + (20 if 2 < t < 4 else 0)})
+        self.assertEqual(sea[0], "", "above sea level: back to the height it was armed at")
+
+    def test_what_is_not_known_is_not_claimed(self):
+        """No barometer or GPS, a hill, a gap in the data: «мотори вимкнено», never «у повітрі»."""
+        for name, landing in {
+            "no height at all": lambda t: {"relativeAltitude": None, "roll": 0.0},
+            "a height that is always 0 (no sensor)": lambda t: {"altitude": 0.0},
+            "stands still on a hill": lambda t: {"relativeAltitude": 12.0, "roll": 1.2, "pitch": -0.4},
+            "low, not moving": lambda t: {"relativeAltitude": 3.5, "groundSpeed": 0.2, "roll": 5 * t},
+            "stale height": lambda t: {"relativeAltitude": 40.0, "freshness": {"relativeAltitude": False}},
+        }.items():
+            code, text = self.fly(landing)
+            self.assertEqual(code, "disarmed", name)
+            self.assertNotIn("повітрі", text, name)
+
+    def test_the_data_gone_before_the_disarm_prove_nothing(self):
+        now = [0.0]
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()), clock=lambda: now[0])
+        telemetry.set(connected=True, armed=True, relativeAltitude=40, roll=9)
+        now[0] += 40  # the camera restarted meanwhile
+        telemetry.set(connected=True, armed=False, relativeAltitude=0.1, roll=0)
+        self.assertEqual([a["code"] for a in runtime.alerts], ["disarmed"])
+
     def test_gps_lost_only_after_a_fix(self):
         telemetry = Telemetry()
         runtime = FlightAlertsRuntime(telemetry, Station(Settings()))

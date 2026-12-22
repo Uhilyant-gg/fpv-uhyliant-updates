@@ -22,7 +22,7 @@ Item {
  anchors.fill: parent
 
  HoverHandler { onPointChanged: if (hovered) shown.restart(); onHoveredChanged: if (hovered) shown.restart(); else shown.stop() }
- Timer { id: shown; interval: 2000 }
+ StillTimer { id: shown; interval: 2000 }
 
  component VideoTool: Button {
   property bool lit: false

@@ -456,7 +456,7 @@ Item {
  }
  // The buttons show while the mouse is over the window and hide again after 6 s of a still mouse (as the other windows).
  HoverHandler { id: toolsHover; onPointChanged: if (hovered) tools.restart(); onHoveredChanged: if (hovered) tools.restart(); else tools.stop() }
- Timer { id: tools; interval: 6000 }
+ StillTimer { id: tools; interval: 6000 }
  Row {
   objectName: "targetZoomTools"
   visible: root.look !== null && (tools.running || resizer.pressed)
@@ -464,6 +464,7 @@ Item {
   spacing: 3
   component Tool: Button {
    width: 28; height: 24; padding: 0
+   hoverEnabled: true
    background: Rectangle { radius: 5; color: parent.hovered ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
   }
   Tool {
@@ -482,6 +483,7 @@ Item {
   }
  }
  HoverHint {
+  z: -1  // under the buttons: over them it took their hover, so they never lit up nor showed their own hints
   text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інше місце (прилипає до країв і вікон), права кнопка — відпустити ціль."
   delay: 800
  }

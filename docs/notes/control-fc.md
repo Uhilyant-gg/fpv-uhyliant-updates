@@ -2,6 +2,28 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.45 FIXES (2026-12-22, for 2.1.46; NOT verified on hardware; tests `test_control_off.py`,
+  `test_control_notice.py`, `test_flight_verdict.py`):
+  * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
+    drone does not listen to it and the pilot can change that. ARM switch up before «▶» = red in the message line,
+    «Обладнання» («Летіти не можна · опустіть тумблер ARM») and the flight bar until the switch is lowered; then the
+    controls come by themselves. The guard is stricter, not weaker: the last known switch map of the camera is kept, and the
+    first frame waits for the map (≤ `ARM_MAP_WAIT_S`, MSP/MAVLink only) or for the ARM state (≤ `ARM_LOOK_S`); a drone
+    known armed gets its controls at once.
+  * AN ORDERED CAMERA RESTART IN FLIGHT is calm (`control_notice` «calm», `link_doctor` code `camera-restart`), as at home.
+    A camera not back after `camera_journal.RESTART_CALM_S` (120 s) = the real red alarm, as before.
+  * THE BOOT AGENT (status only, control=0) is replaced by the switchable one AT HOME, with nothing flown; in flight the
+    controls are then switched on in the running agent, no 1–2 s gap. LEFT: after a restart IN FLIGHT the camera boots with
+    the boot agent, so the swap (1–2 s without telemetry) is still there; it needs firmware: the boot agent accepts the
+    controls key itself, or hands the open FC port over to the new agent.
+  * AT HOME «керування вимкнено» is the right state: level "off", no «потрібна увага», step ③ grey.
+  * SUMMARY: «мотори вимкнулись у повітрі» only with evidence (`flight_alerts.DisarmWatch`: height over the take-off point
+    from a barometer or GPS); no sensor = only «Мотори вимкнено (disarm)». The time without video at the end is always
+    said; unplugged after a landing = neutral, for both cameras alike. A stop under 50 ms is not «картинка зупинялась».
+    `flight_log.SUMMARY_VERSION` 3: old flights are recounted when opened.
+  * FOLLOW-UP, not done: on MSP drones with GPS `altitude` comes in turn from MSP_RAW_GPS (above the sea) and MSP_ALTITUDE
+    (above the take-off point), so the OSD height may jump.
+
 - AUDIT 2.1.37, topic «Керування» (2026-12-19, in main, not released): failures the control loop swallowed are logged now
   (`rate_log.RateLog`: the first of each kind at once, then one line per 10 s with a count): a failed `ControlLoop` tick,
   a control frame / its copy not sent (`camera_agent.control_log`), MAVLink bytes not forwarded, FC scan/search errors

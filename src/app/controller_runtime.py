@@ -7,6 +7,7 @@ observation; a saved profile never makes the controller "ready" on its own.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -16,6 +17,11 @@ from controller_onboarding import ControllerOnboarding
 
 POLL_INTERVAL_MS = 50
 IDLE_OBSERVE_INTERVAL_MS = 5000
+# After the start the radio is looked for this long before the station says there is none: its thread opens the USB port
+# and waits for the first frame (up to 2 s), and the next slow look was 5 s later. A station reopened in flight said
+# «пульт не підключено» all that time (bench 2.1.45).
+FIRST_LOOK_S = 3.0
+FIRST_LOOK_EVERY_MS = 500
 
 _SUMMARIES = {
     "controller-observed-inputs-and-restored": "Пульт підключено, налаштування відновлено.",
@@ -59,8 +65,11 @@ def human_step_error(reason_code: str) -> str:
 class ControllerRuntime(QObject):
     changed = Signal()
 
-    def __init__(self, onboarding: ControllerOnboarding, interval_ms: int = POLL_INTERVAL_MS):
+    def __init__(self, onboarding: ControllerOnboarding, interval_ms: int = POLL_INTERVAL_MS, clock=time.monotonic):
         super().__init__()
+        self._clock = clock
+        self._seen = False  # a radio was seen since the start: from now on a missing one is said at once
+        self._looking_since: float | None = None
         self.onboarding = onboarding
         self._state: dict[str, Any] = {"health": "unknown", "reasonCode": "controller-not-observed", "controller": None}
         self._channels: list[float] = []
@@ -75,6 +84,9 @@ class ControllerRuntime(QObject):
         self._idle = QTimer(self)
         self._idle.setInterval(IDLE_OBSERVE_INTERVAL_MS)
         self._idle.timeout.connect(self._idle_observe)
+        self._first = QTimer(self)
+        self._first.setInterval(FIRST_LOOK_EVERY_MS)
+        self._first.timeout.connect(self._first_look)
 
     # -- polling --------------------------------------------------------------
     def _tick(self):
@@ -91,6 +103,10 @@ class ControllerRuntime(QObject):
 
     def _apply(self, state: dict[str, Any]):
         self._state = state
+        if self._looking_since is None:
+            self._looking_since = self._clock()
+        if state.get("reasonCode", "") != "controller-not-observed":
+            self._seen = True
         self.changed.emit()
 
     def _abort_wizard(self, reason: str, state: dict[str, Any] | None = None):
@@ -110,9 +126,21 @@ class ControllerRuntime(QObject):
     def startIdleObservation(self):
         self._idle.start()
         self.observe()
+        if self._searching():
+            self._first.start()
 
     def stopIdleObservation(self):
         self._idle.stop()
+        self._first.stop()
+
+    def _searching(self) -> bool:
+        """The first look for the radio is not over: neither found nor missing."""
+        return not self._seen and (self._looking_since is None or self._clock() - self._looking_since < FIRST_LOOK_S)
+
+    def _first_look(self):
+        if not self._searching():
+            self._first.stop()
+        self._idle_observe()
 
     def _idle_observe(self):
         if not self._timer.isActive():
@@ -187,6 +215,8 @@ class ControllerRuntime(QObject):
             return human_summary("controller-calibration-in-progress")
         reason = self._state.get("reasonCode", "")
         if reason == "controller-not-observed":
+            if self._searching():
+                return "Шукаю пульт…"
             from controller_serial import diagnosis_text
 
             find = getattr(self.onboarding.source, "diagnosis", None)
@@ -201,7 +231,11 @@ class ControllerRuntime(QObject):
     @Property(bool, notify=changed)
     def absent(self):
         """No radio seen on this PC (owner 2026-12-12: «Обладнання» → «Пульт» amber: the station only watches)."""
-        return self._wizard is None and self._state.get("reasonCode", "") == "controller-not-observed"
+        return (
+            self._wizard is None
+            and self._state.get("reasonCode", "") == "controller-not-observed"
+            and not self._searching()
+        )
 
     @Property(str, notify=changed)
     def controllerName(self):

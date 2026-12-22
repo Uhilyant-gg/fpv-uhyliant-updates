@@ -109,6 +109,19 @@ pump()
 assert charts['streamStarlinkChart'].property('visible') and charts['streamTempChart'].property('visible')
 assert text_in(charts['streamStarlinkChart'], 'chartNow').startswith('вниз ') and text_in(charts['streamStarlinkChart'], 'chartNow2').startswith('вгору ')
 assert charts['streamTempChart'].property('threshold') == 87 and '87 °C' in text_in(panel, 'streamChartsLegend')
+# The link is gone at the newest point: no value «now», never the last one of before (bench 2.1.45, «Вік команд»).
+gone = dict(hist)
+gone['delay'] = list(hist['delay'][:-1]) + [None]
+gone['lost'] = list(hist['lost'][:-1]) + [True]
+watch.v['history'] = gone
+watch.changed.emit()
+pump()
+assert text_in(charts['streamDelayChart'], 'chartNow') == 'Кам 1 —', text_in(charts['streamDelayChart'], 'chartNow')
+assert text_in(charts['streamDelayChart'], 'chartStats').startswith('мін '), 'the past is still there'
+watch.v['history'] = dict(gone, lost=list(hist['lost'][:-1]) + [False])  # only not measured yet: the last one stays
+watch.changed.emit()
+pump()
+assert '—' not in text_in(charts['streamDelayChart'], 'chartNow')
 # No video at all: «немає даних», not empty axes.
 watch.v['history'] = {'step': 5, 'span': 900, 'lost': [], 'delay': [], 'loss': []}
 watch.changed.emit()
