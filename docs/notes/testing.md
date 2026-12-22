@@ -30,12 +30,18 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `conftest.py` writes it to the real stderr now: when it comes again, read the stack in the job's log.
 - CI SPEED AND FLAKES (owner 2026-12-16: a release in 30-40 min, not 1.5 h). verify.yml: job `changes` decides the path;
   the full path runs `linux-tests` (3 shards), `windows-full-suite` (3 shards, not on PRs), `virtual-camera-net`
-  (WireGuard/TURN/net_move/net_priority benches), `virtual-camera-e2e` (station vs the virtual camera), two
-  `virtual-camera-chaos` halves, `windows-pairing-secret-store`; a release commit (only VERSION.json, version.py,
-  changelog.json, firmware_pin.py) on a parent with a green FULL verify runs only `release-light` (ruff, the version/
-  changelog/pin tests, check_release_pin with the agent md5, project_doctor). The job `verify` at the end is the one
+  (WireGuard/TURN/net_move/net_priority benches), `virtual-camera-e2e` (station vs the virtual camera) in two parts, three
+  `virtual-camera-chaos` parts, `windows-pairing-secret-store`. SHORT PATH (2026-12-22): a change of only the release files
+  (VERSION.json, version.py, changelog.json, firmware_pin.py) and the notes (.md and pictures under docs/, CLAUDE.md) since
+  a green FULL verify runs only `release-light` (ruff, the version/changelog/pin tests, the search for private keys,
+  project_doctor; check_release_pin with the agent md5 only when a release file is among them: between releases the agent
+  is ahead of the pin). Several such commits in a row stand on the full one under them when each between is green and the
+  WHOLE diff from it is light (release_policy.light_base, ≤10 commits down). Anything else among them (a script, html or
+  json in docs/, PRODUCT_UX.md, DEVELOPMENT_GUIDE.md, DELIVERY_ROADMAP.md, a README beside code) = the full matrix; a moved
+  file counts by its old name too. Why it is safe: every job of the full matrix deletes docs/ and CLAUDE.md first, so a
+  test that begins to read them is red in its own PR. The job `verify` at the end is the one
   status (branch protection, E13). E13 (automated-ota.yml `verified-source`, tools/release_gate.py + release_policy.gate):
-  a full green verify of the release commit, OR release-only diff + full green parent + green light job. Shards:
+  a full green verify of the release commit, OR the same light_base rule + green light job. Shards:
   tools/ci/ci_pytest.py (`-p ci_pytest`, UH_SHARD=i/N; files split by tools/ci/test_durations.json; refresh it from the
   `test-durations-*` artifacts with `python tools/ci/ci_pytest.py merge linux|windows <files>`). Flaky safety net:
   pytest-rerunfailures, ONLY `@pytest.mark.flaky(reruns=1)` tests (test_dvr_recording_qt mp4, test_net_priority), each
@@ -62,12 +68,31 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   a QObject go must first join the threads that hold it. The watchdog's stack is lost: conftest writes it to the stderr pytest
   captures. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
   flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
+  E2E PARTS (2026-12-22): e2e.py is a PLAN of steps, each in exactly one part, «flight» (video, flight controller,
+  controls) or «service» (a minute without SSH logins, power off/on, network change, «Оновити», «Втрачено», passwords); only what both stand on (find,
+  flash, prepare, video address, agent) runs in both. A new step without its line in PLAN fails test_ci_workflow.py. By
+  hand e2e.py runs all in one go (`--part` for one). The log is live now, with the seconds of every step at the end.
+  MEASURED 2026-12-22 (16 full runs before; PR #889 after, runner time without queues). Before: a PR 9-9.5 min, up to 14 with
+  other sessions' runs beside it (GitHub gives 20 jobs at once; a PR takes 13, main 19); e2e 522 s, chaos 408 and 382,
+  linux 2/3 326 (max 362), windows 2/3 318 (max 381). First run after: 6 min 55 s; e2e 388 + 258, chaos 319 / 302 / 269, all
+  256 checks of the e2e there (28 of the preparation twice). Then the minute without logins moved to «service» and the
+  durations table refreshed (48 files were unknown to it: shards of 215 / 299 / 261 s of tests, by the new table about 258
+  each): 6 min 34 s, the longest linux 1/3 and 2/3 334, chaos 329, e2e 325 + 324. The next longest are all alike now: a
+  further split would only spend runners. Refresh it when one shard is a minute longer than another. Notes alone or with a release: about 2 min
+  (2.1.46's light runs: 2 min 9 s on the PR, 1 min 47 s on main) instead of 9.
+  Flake fixed with it: test_agent_take «the station with the key gets the controls» (run 51182840981): the test came first
+  in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
+  Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
+  cause, not measured. The agent's tests now wait for its port (udp_ports.wait_listening) before their pause.
+  RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
+  83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
+  6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
 - OTHER DRONES IN CI (owner plan 2026-12-17, universality): tools/virtual_camera/drones.py profiles (bench, no-fc,
   ardupilot, betaflight-old-uvc = Betaflight 4.3.2 + CRSF + USB camera 2, inav); the camera's console «дрон <профіль>»
   / `--drone`. drone_e2e.py: add → Uhiles → prepare (bring_up_ours, shared with e2e.py), then video, agent, the
   camera's own FC scan + the station's reading of it, FC data through the agent, camera 2 present/absent. verify.yml
   job `virtual-camera-drones` (matrix from `changes`): a PR runs ONE profile in turn (PR number), main/nightly/manual
-  run all; ~2 min each, in parallel, below e2e's 8.5 min, so no extra wall time.
+  run all; ~2 min each, in parallel, below the longest jobs, so no extra wall time.
 
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then

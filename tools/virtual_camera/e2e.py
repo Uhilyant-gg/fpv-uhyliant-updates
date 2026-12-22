@@ -266,23 +266,42 @@ def _dtx_silence(heard):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Станція проти віртуальної камери, від пошуку до «Втрачено»")
     parser.add_argument("--host", required=True, help="адреса віртуальної камери")
+    parser.add_argument("--part", choices=PARTS, default="", help="лише ця частина (без неї - усе підряд)")
     args = parser.parse_args(argv)
-    return 0 if run(args.host) else 1
+    return 0 if run(args.host, part=args.part) else 1
 
 
-def run(host, log=print) -> bool:
+def run(host, log=print, part="") -> bool:
+    """Every step of PLAN in its order, or only those of one ``part`` (CI runs the parts side by side, each on its own
+    camera; the steps both need run in both)."""
+    if part and part not in PARTS:
+        raise ValueError(f"no such part of the e2e: {part!r}, only {', '.join(PARTS)}")
     sys.path.insert(0, str(APP))
     from PySide6.QtCore import QCoreApplication
 
     QCoreApplication.instance() or QCoreApplication([])
     import main_thread_gc
-    import route_discovery
 
     t = Run(host, log)
     # As the station (main.py): cycles freed only on this thread. The second and third CameraAgent of 10d0 freed by a
     # worker's collection left their timers behind: a segfault in the next processEvents (CI, 2026-12-17).
     t.gc = main_thread_gc.install(QCoreApplication.instance())
+    c, took = SimpleNamespace(host=host), []
+    for key, where, step in PLAN:
+        if part and where not in (part, BOTH):
+            continue
+        since = time.monotonic()
+        step(t, c)
+        took.append(f"{key} {time.monotonic() - since:.0f}")
+    log("\nСекунди кроків: " + ", ".join(took))
+    log(f"Пройдено: {t.passed}, не пройдено: {len(t.failed)}")
+    for name in t.failed:
+        log(f"  ✗ {name}")
+    return not t.failed
 
+
+def step_factory(t, c):
+    log = t.log
     log(
         "0. Камера в заводському стані (офіційна прошивка OpenIPC 2026-12: без заводського пароля) — з неї станція ставить Uhiles"
     )
@@ -292,6 +311,11 @@ def run(host, log=print) -> bool:
     state = t.admin.state()
     t.check("без пароля (чекає першого налаштування), без ID", not state["claimed"] and not state["cameraId"], state)
 
+
+def step_search(t, c):
+    import route_discovery
+
+    host, log = c.host, t.log
     log("1. Пошук")
     import threading
 
@@ -306,12 +330,6 @@ def run(host, log=print) -> bool:
     t.check(
         "чип і сенсор з /metrics", found["identity"]["soc"] == "ssc30kq" and found["identity"]["sensor"] == "imx335"
     )
-
-    run_ours(t, host)
-    log(f"\nПройдено: {t.passed}, не пройдено: {len(t.failed)}")
-    for name in t.failed:
-        log(f"  ✗ {name}")
-    return not t.failed
 
 
 def agent_ask(agent, h, paths):
@@ -1111,58 +1129,26 @@ def bring_up_ours(t, host):
     return SimpleNamespace(**locals())
 
 
-def run_ours(t, host):
-    """10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
-    «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and
-    the camera's id into U-Boot, flashes the camera's image of ours → the camera comes back with keys only (no
-    password, no web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the
-    agent bridges Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP
-    through the agent; power off/on; «Втрачено»; factory reset."""
+# --- the steps (PLAN below), each reading what the ones before it left in ``c`` ---------------------------------------
+# 10. Uhiles, the only firmware the station works with (owner, 2026-12-08), from the official one on the camera:
+# «Додавання камери» claims the official camera, asks once «прошити Uhiles» → the station writes its SSH key and the
+# camera's id into U-Boot, flashes the camera's image of ours → the camera comes back with keys only (no password, no
+# web page, no RTSP) → prepared → the station's address lands in waybeam.json → video arrives; the agent bridges
+# Waybeam's local API; the flight controller on the camera's UART, its data and the controls over IP through the
+# agent; power off/on; «Втрачено»; factory reset.
 
-    import camera_agent
-    import camera_guard
-    import camera_lost
+
+def step_bring_up(t, c):
+    """10-10b: the official camera added as a person would, flashed with Uhiles, prepared as ours."""
+    c.__dict__.update(vars(bring_up_ours(t, c.host)))
+
+
+def step_video_address(t, c):
     import camera_outgoing
-    import camera_refresh
     import camera_setup
-    import fc_link
-    import flash_mark
 
-    ns = bring_up_ours(t, host)
+    host, passwords, shell, login = c.host, c.passwords, c.shell, c.login
     log = t.log
-    (
-        Actions,
-        Connections,
-        FcLink,
-        Telemetry,
-        Vault,
-        add,
-        devices,
-        known,
-        login,
-        marks,
-        passwords,
-        prep,
-        pump,
-        reflash,
-        shell,
-    ) = (
-        ns.Actions,
-        ns.Connections,
-        ns.FcLink,
-        ns.Telemetry,
-        ns.Vault,
-        ns.add,
-        ns.devices,
-        ns.known,
-        ns.login,
-        ns.marks,
-        ns.passwords,
-        ns.prep,
-        ns.pump,
-        ns.reflash,
-        ns.shell,
-    )
     log("10c. Відео на «Адресу станції» (waybeam.json)")
     # Every Waybeam start from here on is counted: the station must never restart it (2026-12-09: a restart while
     # Waybeam was starting wedged the real SSC30KQ's MI pipeline and the watchdog reset it, four times in 20 min).
@@ -1202,7 +1188,12 @@ def run_ours(t, host):
         t.admin.state().get("waybeamStarts") == starts,
         (starts, t.admin.state().get("waybeamStarts")),
     )
+    c.starts, c.own_ip, c.receiver, c.side, c.port = starts, own_ip, receiver, side, port
 
+
+def step_sound(t, c):
+    receiver = c.receiver
+    log = t.log
     log("10c+. Звук з мікрофона в потоці відео (Opus, тип 98), тиша — майже нічого (DTX)")
     import camera_audio
     import rtp_relay
@@ -1251,6 +1242,22 @@ def run_ours(t, host):
         dtx,
     )
 
+
+def step_agent(t, c):
+    import camera_agent
+
+    host, devices, shell, login, Vault, Connections, FcLink, Actions, Telemetry = (
+        c.host,
+        c.devices,
+        c.shell,
+        c.login,
+        c.Vault,
+        c.Connections,
+        c.FcLink,
+        c.Actions,
+        c.Telemetry,
+    )
+    log = t.log
     log("10d. Агент: міст до Waybeam")
     connections = Connections(host)
     fc = FcLink()
@@ -1271,9 +1278,6 @@ def run_ours(t, host):
         return agent.runs_ours_at(host)
 
     t.check("агент відповідає й має міст до енкодера", t.wait(bridged, 10, 0.3))
-    run_ours_restart_resume(
-        t, host, devices, connections, agent, fc, actions, telemetry, lambda h: shell(h, *login), station_vault, Vault
-    )
 
     def ask_status():
         agent._ask_status()
@@ -1284,6 +1288,39 @@ def run_ours(t, host):
     def encoder(path):
         return agent_ask(agent, host, [path])[0]["status"]
 
+    c.connections, c.fc, c.actions, c.telemetry, c.station_vault, c.agent, c.ask_status, c.encoder = (
+        connections,
+        fc,
+        actions,
+        telemetry,
+        station_vault,
+        agent,
+        ask_status,
+        encoder,
+    )
+
+
+def step_resume(t, c):
+    host, devices, shell, login, connections, fc, actions, telemetry, station_vault, agent, Vault = (
+        c.host,
+        c.devices,
+        c.shell,
+        c.login,
+        c.connections,
+        c.fc,
+        c.actions,
+        c.telemetry,
+        c.station_vault,
+        c.agent,
+        c.Vault,
+    )
+    run_ours_restart_resume(
+        t, host, devices, connections, agent, fc, actions, telemetry, lambda h: shell(h, *login), station_vault, Vault
+    )
+
+
+def step_encoder(t, c):
+    host, receiver, side, agent, encoder = c.host, c.receiver, c.side, c.agent, c.encoder
     t.check("бітрейт через агента: Waybeam прийняв", encoder("/api/v1/set?video0.bitrate=3000") == 200)
     t.check(
         "Waybeam працює з новим бітрейтом",
@@ -1294,6 +1331,20 @@ def run_ours(t, host):
     receiver.close()
     side.close()
 
+
+def step_picture(t, c):
+    import camera_refresh
+
+    host, starts, devices, shell, login, connections, agent = (
+        c.host,
+        c.starts,
+        c.devices,
+        c.shell,
+        c.login,
+        c.connections,
+        c.agent,
+    )
+    log = t.log
     log("10d+. Intra refresh замість повних кадрів щосекунди (власник, 2026-12-07)")
     video0 = (t.admin.state().get("encoder") or {}).get("video0", {})
     t.check(
@@ -1316,6 +1367,12 @@ def run_ours(t, host):
         (starts, t.admin.state().get("waybeamStarts")),
     )
 
+
+def step_fc_search(t, c):
+    import fc_link
+
+    host, fc, shell, login = c.host, c.fc, c.shell, c.login
+    log = t.log
     log("11. Польотник на UART камери")
     with shell(host, *login) as session:
         _, text = session.run(fc_link.SCAN_COMMAND)
@@ -1361,6 +1418,13 @@ def run_ours(t, host):
     t.admin.cmd("польотник швидкість 115200")
     fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
 
+
+def step_scenarios(t, c):
+    import fc_link
+
+    host, shell, login = c.host, c.shell, c.login
+    log = t.log
+
     def telemetry_now():
         """What the flight controller sends now, read through the camera's UART as the station reads it."""
         from pymavlink.dialects.v20 import ardupilotmega as mavlink
@@ -1393,6 +1457,10 @@ def run_ours(t, host):
     t.check("«Failsafe»: польотник у режимі RTL (станція покаже FAILSAFE)", t.wait(rtl, 5, 0.3))
     t.admin.cmd("сценарій усі вимк")
 
+
+def step_fc_data(t, c):
+    host, shell, login, fc, agent, ask_status = c.host, c.shell, c.login, c.fc, c.agent, c.ask_status
+    log = t.log
     log("11в. Дані польотника через агента (без SSH `cat` на камері)")
     agent._ensure()  # the flight controller is known now: its port goes into the agent's config (on the ground)
     t.check(
@@ -1448,8 +1516,19 @@ def run_ours(t, host):
     fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
     agent._ensure()
     t.wait(lambda: ask_status() and agent.fc_ready(fc.link), 10, 0.3)
-    run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login)
 
+
+def step_no_logins(t, c):
+    # In its own part without the steps before it: the agent reads the MAVLink flight controller, as «fc-data» leaves it.
+    c.fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+    c.agent._ensure()
+    t.wait(lambda: c.ask_status() and c.agent.fc_ready(c.fc.link), 10, 0.3)
+    run_ours_no_logins(t, c.devices, c.connections, c.agent, c.ask_status, c.shell, c.login)
+
+
+def step_controls(t, c):
+    actions, agent = c.actions, c.agent
+    log = t.log
     log("12. Керування по IP")
     agent.setEnabled(True)
     t.check("керування ввімкнено", agent.enabled, agent.message)
@@ -1483,11 +1562,35 @@ def run_ours(t, host):
     loss = agent.link.get("lossPct")
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")
-    run_ours_usb_swap(t, host, own_ip, port, agent, fly)
+    c.fly = fly
 
-    run_ours_handover(t, host, devices, connections, agent, fc, telemetry, lambda h: shell(h, *login), fly)
-    run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly)
 
+def step_usb_swap(t, c):
+    run_ours_usb_swap(t, c.host, c.own_ip, c.port, c.agent, c.fly)
+
+
+def step_handover(t, c):
+    run_ours_handover(
+        t, c.host, c.devices, c.connections, c.agent, c.fc, c.telemetry, lambda h: c.shell(h, *c.login), c.fly
+    )
+
+
+def step_crsf(t, c):
+    run_ours_crsf(t, c.host, c.shell, c.login, c.agent, c.fc, c.actions, c.ask_status, c.fly)
+
+
+def step_power_on(t, c):
+    import camera_guard
+
+    receiver, side, fc = c.receiver, c.side, c.fc
+    host, shell, login, telemetry, agent = c.host, c.shell, c.login, c.telemetry, c.agent
+    ask_status, encoder = c.ask_status, c.encoder
+    log = t.log
+    # Where the flight's steps leave off, so that this one starts the same without them: nobody listens on the video's
+    # port, the flight controller the station knows is the MAVLink one.
+    receiver.close()
+    side.close()
+    fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
     log("12а. Вимкнути й увімкнути: камера забула адресу станції і знайшла польотники на нових швидкостях")
     # Owner 2026-12-10: «підключаєш будь-який польотник, камера сканує і зберігає»: Betaflight now at 115200, the
     # MAVLink one at 57600; the camera finds both by itself at the next power-on, the station only reads it.
@@ -1514,10 +1617,36 @@ def run_ours(t, host):
         guard[0] == 0 and str(guard[1]).strip() != "" and str(forget[1]).strip() == "yes",
         (guard, forget),
     )
-    run_ours_ircut(t, host, shell, login)
-    run_ours_meet(t, host, shell, login)
+
+
+def step_ircut(t, c):
+    run_ours_ircut(t, c.host, c.shell, c.login)
+
+
+def step_meet(t, c):
+    run_ours_meet(t, c.host, c.shell, c.login)
+
+
+def step_wireguard(t, c):
     run_wireguard_video(t)
-    run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump)
+
+
+def step_update(t, c):
+    run_ours_update(t, c.host, c.devices, c.prep, c.add, c.marks, c.shell, c.login, c.pump)
+
+
+def step_lost(t, c):
+    import camera_lost
+
+    host, devices, connections, telemetry, agent, ask_status = (
+        c.host,
+        c.devices,
+        c.connections,
+        c.telemetry,
+        c.agent,
+        c.ask_status,
+    )
+    log = t.log
     log("13. «Втрачено»")
     agent._ensure()  # after the update the agent runs again
     t.wait(lambda: ask_status() and agent.runs_ours_at(host), 10, 0.3)
@@ -1532,6 +1661,10 @@ def run_ours(t, host):
     time.sleep(1.0)
     t.check("польотнику більше нічого не йде (failsafe)", t.admin.state()["fc"]["frames"] == before)
 
+
+def step_stock(t, c):
+    devices, reflash = c.devices, c.reflash
+    log = t.log
     log("13а. «Повернути стандартну прошивку»: захист Uhiles знято, камера знову на офіційній")
     devices.items[0]["archived"] = False  # taken back from the archive first
     boots = t.admin.state()["boots"]
@@ -1550,6 +1683,12 @@ def run_ours(t, host):
     )
     t.check("ключа станції на камері більше немає", (back or {}).get("authorizedKeys") in (0, None), back)
 
+
+def step_reset(t, c):
+    import flash_mark
+
+    marks = c.marks
+    log = t.log
     log("14. Скидання до заводських")
     t.admin.cmd("скинути")
     after = t.admin.state()
@@ -1559,8 +1698,14 @@ def run_ours(t, host):
         not after["flashMark"] and marks.trust(flash_mark.parse(after["flashMark"]), [after["mac"]]) == "none",
         after["flashMark"],
     )
-    # (`forget` above was reused for the guard's answer: the known-hosts entry is dropped directly here.)
-    run_hidden_passwords(t, host, passwords, shell, lambda h: camera_setup.forget_host(known, h), Vault, devices)
+
+
+def step_hidden_passwords(t, c):
+    import camera_setup
+
+    run_hidden_passwords(
+        t, c.host, c.passwords, c.shell, lambda h: camera_setup.forget_host(c.known, h), c.Vault, c.devices
+    )
 
 
 def run_hidden_passwords(t, host, passwords, shell, forget, Vault, devices):
@@ -2896,7 +3041,7 @@ def rootfs_hub_at():
     return rootfs.HUB_AT
 
 
-def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pump):
+def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
     """10f. «Оновити» (owner, 2026-12-07 «Б»): our firmware on an OLDER version of ours stays on the home screen
     («Є нова прошивка · Оновити», flight waits); one press → one question → the network flash with our pinned image
     (here: the virtual camera's own), the camera's settings KEPT (no -n) → it comes back at ANOTHER address (the record
@@ -3050,6 +3195,42 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, forget, pu
     devices.activeId = DEVICE_ID
     agent._ensure()
     t.check("агент камери знову працює", bool(agent._session) and t.admin.state()["agentRunning"], agent.message)
+
+
+# The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of
+# a pull request is half as long: «flight» = the video, the flight controller and the controls of one flight; «service» =
+# a minute without SSH logins, power off/on, the change of network, «Оновити», «Втрачено», the passwords. A step belongs to exactly one part; only what
+# both stand on (the camera found, flashed, prepared, its video and agent) runs in both. By hand: all of them in this order.
+PARTS = ("flight", "service")
+BOTH = "both"
+PLAN = (
+    ("factory", BOTH, step_factory),
+    ("search", BOTH, step_search),
+    ("bring-up", BOTH, step_bring_up),
+    ("video-address", BOTH, step_video_address),
+    ("sound", "flight", step_sound),
+    ("agent", BOTH, step_agent),
+    ("resume", "flight", step_resume),
+    ("encoder", "flight", step_encoder),
+    ("picture", "flight", step_picture),
+    ("fc-search", "flight", step_fc_search),
+    ("scenarios", "flight", step_scenarios),
+    ("fc-data", "flight", step_fc_data),
+    ("no-logins", "service", step_no_logins),
+    ("controls", "flight", step_controls),
+    ("usb-swap", "flight", step_usb_swap),
+    ("handover", "flight", step_handover),
+    ("crsf", "flight", step_crsf),
+    ("power-on", "service", step_power_on),
+    ("ircut", "service", step_ircut),
+    ("meet", "service", step_meet),
+    ("wireguard", "service", step_wireguard),
+    ("update", "service", step_update),
+    ("lost", "service", step_lost),
+    ("stock", "service", step_stock),
+    ("reset", "service", step_reset),
+    ("hidden-passwords", "service", step_hidden_passwords),
+)
 
 
 if __name__ == "__main__":

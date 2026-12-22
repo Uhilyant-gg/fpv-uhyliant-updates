@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
-from udp_ports import free_udp_port
+from udp_ports import free_udp_port, wait_listening
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "agent" / "uhagent.c"
 BOOT_KEY = bytes(range(16))
@@ -68,6 +68,7 @@ class Camera:
         own = [f"held={self.folder / 'held'}", f"session={self.session}", f"keys={self.folder / 'keys'}"]
         conf.write_text("\n".join(lines + own) + "\ntemp_cmd=echo 40\nheard=\n")
         self.proc = subprocess.Popen([str(self.binary), str(conf)], stderr=subprocess.PIPE)
+        wait_listening(self.udp, self.proc)
         time.sleep(0.3)
         assert self.proc.poll() is None
 

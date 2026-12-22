@@ -19,9 +19,10 @@ jobs:
   verified-source:
     # Release gate E13: the release needs the verification of THIS commit (verify.yml on the push to main), one of
     #  - a green full verify.yml of the commit itself, or
-    #  - the commit changes only VERSION.json, version.py, changelog.json, firmware_pin.py AND its parent has a green full
-    #    verify.yml AND the light job («release-light»: ruff, the version/changelog/pin tests, check_release_pin with the
-    #    agent's md5, project_doctor) is green on the commit (tools/release_policy.py gate, tools/test_release_gate.py).
+    #  - the commit changes only VERSION.json, version.py, changelog.json, firmware_pin.py and the notes (docs/ text and
+    #    pictures, CLAUDE.md) since a commit with a green full verify.yml AND the light job («release-light»: ruff, the
+    #    version/changelog/pin tests, check_release_pin with the agent's md5, project_doctor) is green on the commit and
+    #    on every one between (tools/release_policy.py gate, tools/test_release_gate.py).
     # It waits for a running one; a missing or failed one stops the release before the long Windows build.
     permissions: {contents: read, actions: read}
     runs-on: ubuntu-latest
@@ -29,7 +30,7 @@ jobs:
     env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "${{ github.sha }}", fetch-depth: 2}
+        with: {ref: "${{ github.sha }}", fetch-depth: 11}  # release_gate.MAX_UNDER commits under this one
       - name: verify.yml for this commit is green (E13)
         shell: bash
         run: python3 tools/release_gate.py gate --sha "$SOURCE_SHA" --wait-minutes 55

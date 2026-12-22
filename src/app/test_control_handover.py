@@ -15,7 +15,7 @@ import pytest
 
 import camera_agent as ca
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes
-from udp_ports import free_udp_port
+from udp_ports import free_udp_port, wait_listening
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
@@ -97,6 +97,7 @@ class Real:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.settimeout(1)
         self.seq = {PILOT_KEY: 0, READER_KEY: 0, STRANGER_KEY: 0}
+        wait_listening(port, self.proc)
         time.sleep(0.3)
 
     def next(self, key):
@@ -255,6 +256,7 @@ def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
             encoding="utf-8",
         )
         agent.proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        wait_listening(agent.addr[1], agent.proc)
         time.sleep(0.3)
         agent.add_reader()
         reader = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

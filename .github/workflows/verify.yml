@@ -18,36 +18,39 @@ concurrency:
   group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Owner 2026-12-16: a release in 30-40 min instead of 1.5 h. The long suites run in parallel shards (tools/ci/ci_pytest.py:
-# every test file in exactly one shard, by its recorded seconds), and a release commit (only VERSION.json, version.py,
-# changelog.json, firmware_pin.py, on a parent with a green full verify) runs the light job instead of the matrix
-# (tools/release_policy.py; the release gate E13 in automated-ota.yml accepts exactly that). The job «verify» at the
-# end is the one status branch protection and E13 read: green only when everything this commit needed is green.
+# every test file in exactly one shard, by its recorded seconds), and a change of only the release files (VERSION.json,
+# version.py, changelog.json, firmware_pin.py) and the notes (text and pictures under docs/, CLAUDE.md) since a green full
+# verify runs the light job instead of the matrix (tools/release_policy.py; the release gate E13 in automated-ota.yml
+# accepts exactly that). The jobs of the matrix delete the notes first, so nothing tested can come to need them unseen.
+# The job «verify» at the end is the one status branch protection and E13 read: green only when everything this commit
+# needed is green.
 jobs:
   changes:
-    # light=true only for a release commit on a fully verified base; anything else (and any doubt) = the full matrix.
+    # light=true only for release files and notes on a fully verified base; anything else (and any doubt) = the full matrix.
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions: {contents: read, actions: read}
     outputs:
       light: ${{ steps.classify.outputs.light }}
+      pin: ${{ steps.classify.outputs.pin }}
       drones: ${{ steps.drones.outputs.drones }}
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 2}
+        with: {fetch-depth: 11}  # release_gate.MAX_UNDER commits under this one
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Release commit on a fully verified base?
+      - name: Only release files and notes on a fully verified base?
         id: classify
         env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", EVENT: "${{ github.event_name }}"}
         shell: bash
         run: |
           set -euo pipefail
-          # A PR's run checks its merge with main (first parent = main's tip); a push to main, the commit on its parent.
+          # A PR's run checks its merge with main (first parent = main's tip); a push to main, the commit on its parents.
           if [ "$EVENT" != pull_request ] && [ "$EVENT" != push ]; then
             echo "light=false" >> "$GITHUB_OUTPUT"; echo "full: $EVENT runs everything"; exit 0
           fi
-          python tools/release_gate.py classify --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)" --wait-minutes 30
+          python tools/release_gate.py classify --head "$(git rev-parse HEAD)" --wait-minutes 30
       - name: Which other drones the virtual camera plays (a PR one in turn, main all)
         id: drones
         env: {PR: "${{ github.event.pull_request.number }}"}
@@ -65,6 +68,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Reject committed private keys and obvious secret artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find . -type f \( -iname '*private*key*' -o -iname '*private*.pem' -o -iname '*.pfx' -o -iname '*.p12' \) | grep -q .; then
+            echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -91,6 +101,8 @@ jobs:
           root_version = json.loads(Path('VERSION.json').read_text(encoding='utf-8'))['version']
           if version != root_version: raise SystemExit(f'version mismatch: {version} != {root_version}')
       - name: Camera firmware pin - Uhiles of this version carrying this agent (its md5)
+        # Not for notes alone: between two releases the station's agent is rightly ahead of the pinned firmware.
+        if: ${{ needs.changes.outputs.pin == 'true' }}
         run: |
           python tools/build_agent.py
           python tools/check_release_pin.py
@@ -132,6 +144,17 @@ jobs:
       UH_DURATIONS_OUT: ${{ github.workspace }}/ci-durations.json
     steps:
       - uses: actions/checkout@v4
+      - name: Reject committed private keys and obvious secret artifacts
+        if: ${{ matrix.shard == 1 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if find . -type f \( -iname '*private*key*' -o -iname '*private*.pem' -o -iname '*.pfx' -o -iname '*.p12' \) | grep -q .; then
+            echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
+          fi
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -206,14 +229,6 @@ jobs:
         shell: bash
         run: |
           if [ -f test/release.json ]; then python tools/verify_repository.py --channel test; else echo "No signed test release yet"; fi
-      - name: Reject committed private keys and obvious secret artifacts
-        if: ${{ matrix.shard == 1 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if find . -type f \( -iname '*private*key*' -o -iname '*private*.pem' -o -iname '*.pfx' -o -iname '*.p12' \) | grep -q .; then
-            echo 'Private key/certificate artifact detected in repository.' >&2; exit 1
-          fi
       - name: Flaky tests rerun (job summary)
         if: always()
         shell: bash
@@ -235,6 +250,9 @@ jobs:
       UH_RERUN_LOG: ${{ github.workspace }}/.ci-reruns.txt
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -287,12 +305,21 @@ jobs:
     # The station's own modules against the virtual SSC30KQ (tools/virtual_camera): search, the official firmware's
     # first setup → Uhiles over the network (the station's key, its signed mark), «Підготовка камери», the agent,
     # the flight controller, controls over IP, power off/on, «Оновити», «Втрачено», factory reset.
+    # Two parts side by side, each on its own camera (e2e.PLAN: every step in exactly one; test_ci_workflow.py checks it).
+    name: virtual-camera-e2e (${{ matrix.part }})
     needs: changes
     if: ${{ needs.changes.outputs.light != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [flight, service]
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -318,13 +345,15 @@ jobs:
           for i in $(seq 1 90); do curl -sf "http://$host:8099/vcam/state" >/dev/null && break; sleep 1; done
           cat "$RUNNER_TEMP/vcam.log"
       - name: Virtual camera's own tests (MAVLink flight controller, scenarios)
+        if: ${{ matrix.part == 'flight' }}
         working-directory: tools
         run: python -m pytest -v -p no:cacheprovider virtual_camera/test_virtual_camera.py
       - name: Station against the virtual camera
         working-directory: tools
-        env: {PYTHONPATH: "${{ github.workspace }}/tools/ci"}
+        env: {PYTHONPATH: "${{ github.workspace }}/tools/ci", VCAM_PART: "${{ matrix.part }}"}
         run: python -m pytest -v -s -p no:cacheprovider -p no_skip virtual_camera/test_e2e.py
       - name: Test-day kit against the virtual camera (evidence without secrets)
+        if: ${{ matrix.part == 'service' }}
         working-directory: tools
         # The camera has no factory password (official OpenIPC since 2026-12): set up here as a person would.
         run: |
@@ -353,6 +382,9 @@ jobs:
         drone: ${{ fromJSON(needs.changes.outputs.drones) }}
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -391,8 +423,9 @@ jobs:
     # connections, agent and flight-controller modules) flies the virtual camera of ours; the station is killed and
     # opened again, the link cut 10 / 120 s, the PC's address changed, the internet and the WireGuard path dropped, the
     # camera restarted, loss bursts. Each measures how fast video, telemetry and control come back, with a limit
-    # (tools/virtual_camera/chaos.py; known failures in its EXPECTED list, reported, never skipped). Two halves side by
-    # side, each on its own virtual camera; together every scenario of chaos.PLAN (tools/test_ci_workflow.py checks it).
+    # (tools/virtual_camera/chaos.py; known failures in its EXPECTED list, reported, never skipped). Three parts side by
+    # side, each on its own virtual camera, about equally long (a2 alone waits 200 s, b2 120 s); together every scenario
+    # of chaos.PLAN (tools/test_ci_workflow.py checks it).
     name: virtual-camera-chaos (${{ matrix.part }})
     needs: changes
     if: ${{ needs.changes.outputs.light != 'true' }}
@@ -402,12 +435,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: station restarts
-            only: a1 a2 a3
+          - part: long station restart
+            only: a2
+          - part: short restarts, long link cut
+            only: a1 a3 b2
           - part: link, network, camera
-            only: b0a b0b b1 b2 c d1 d2 e f1 f2
+            only: b0a b0b b1 c d1 d2 e f1 f2
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -447,6 +485,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -483,6 +524,9 @@ jobs:
       UH_DURATIONS_OUT: ${{ github.workspace }}\ci-durations.json
     steps:
       - uses: actions/checkout@v4
+      - name: The matrix runs without the notes (release_policy.is_note - the short path stands on this)
+        shell: bash
+        run: rm -rf docs CLAUDE.md
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -512,7 +556,7 @@ jobs:
           retention-days: 14
   verify:
     # The one status of this workflow (branch protection requires «verify»; the release gate reads the run): green only
-    # when the light job (a release commit) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
+    # when the light job (release files and notes) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
     needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-drones, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -538,6 +582,6 @@ jobs:
           bad = {name: needs[name] for name, want in required.items() if needs[name] != want}
           for name, result in sorted(needs.items()):
               print(f"{name}: {result}")
-          print('path:', 'light (release commit)' if light else 'full')
+          print('path:', 'light (release files and notes)' if light else 'full')
           if bad:
               raise SystemExit(f'not green: {bad}')
