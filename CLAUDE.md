@@ -54,12 +54,12 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-22): RELEASED 2.1.47 (run 51144266582, channel test; station commit fe95e49a; Uhiles v2.1.47 = fw
-  5e50e583, a new build, agent md5 e7278add). What it contains, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.47»
-  (new items and the unchecked ones of «Тести 2.1.46»). NOT verified on Windows by hand, a real camera, the drone, two PCs or
-  real Brevo: CI only; its short check on the drone is under way.
+- CURRENT STATE (2026-12-23): RELEASED 2.1.48 (run 51182996311, channel test; station commit 989f7c40; Uhiles v2.1.48 = fw
+  074af3e2, a new build, agent md5 e7278add as in 2.1.47). What it contains, limits, PRs: `docs/notes/releases.md`. Owner page
+  «Тести 2.1.48» (new items and the unchecked ones of «Тести 2.1.47»). NOT verified on Windows by hand, a real camera, the drone,
+  two PCs or real Brevo: CI only; its check on the drone waits for the owner to power it.
   Cloud: one account, registration by a live group code (#865), group in the cloud with roles (#851, #855); licences foundation
-  OFF until Worker secret LICENCES=on (#846). The release deploys the uh-meet Worker itself (2.1.47 deployed version 29cb5e46).
+  OFF until Worker secret LICENCES=on (#846). The release deploys the uh-meet Worker itself (2.1.48 deployed version b705ee73).
   Since 2.1.46 the station registers its cameras in the cloud group by itself, «Видалити акаунт назавжди», «Вийти» never deletes
   a group for everyone, «Забули пароль?» in «Акаунт» (`groups-accounts.md`, «STEP 3, CAMERAS» and the entries around it).
   Not done in the cloud: step 5 (direct tunnels: station list to the camera, `setRemoved`). Design:
@@ -67,14 +67,18 @@
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started; Є is
   released in 2.1.45 (#856, #857), not checked on a drone.
-  Bench 2.1.45 bugs 1–10: 2.1.46 checked on the drone, 7 of 10 held; the rest and the new bugs are fixed in 2.1.47, not checked
-  on the drone yet (`control-fc.md`, `osd-ui.md`, `video.md`).
+  Bench 2.1.47 on the drone (2026-12-22): it never armed or took the controls by itself; three bugs (the camera hung in flight, ARM
+  raised during a camera restart went out unguarded, the controls back late: 43 s and 80 s) are fixed in 2.1.48, not checked on
+  the drone yet (`control-fc.md`, `camera-firmware.md`; checks in `testing.md`).
   Bench 2.1.44 bug 5 (fps dips every 3 s) is open: read the black box event «gui-small-stalls» of the next flight.
   CI flakes and other drones in CI (no-fc, ArduPilot, old Betaflight + USB camera 2, INAV): done 2026-12-22,
   `docs/notes/testing.md` («CI SPEED AND FLAKES», «OTHER DRONES IN CI»).
-  NEXT: short check of 2.1.47 on E3822A, then step 5 (direct tunnels); beside it, each in its own session: USB cameras that give
-  only MJPG, the audit of the station's messages (the owner answers its page first). Then (order in `DELIVERY_ROADMAP.md`) own
-  server (VPS), cloud security check, Starlink test day, first promote-to-stable (release-channel.yml, never run) -> theme Ж.
+  IN WORK (2026-12-23, each in its own session, none merged without the coordinator): the plan of the direct tunnels (docs only);
+  the camera update with two copies of the firmware (draft PRs, not merged before the check of 2.1.48 and its own day on the
+  drone); the daily private copy of the cloud with a tested restore.
+  NEXT: check of 2.1.48 on E3822A; the audit of the station's messages (the owner answers its page first) -> 2.1.49; then the code
+  of step 5 (direct tunnels) by its plan. Then (order in `DELIVERY_ROADMAP.md`) own server (VPS), cloud security check, Starlink
+  test day, first promote-to-stable (release-channel.yml, never run) -> theme Ж.
   The TURN key is only a fallback, step 5 does not wait for it.
 
 ### Still-open owner decisions / TODOs (details in the notes files)

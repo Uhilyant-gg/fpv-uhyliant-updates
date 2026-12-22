@@ -2,7 +2,9 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.48 (2026-12-22): PREPARED, not released (release PR #888). Station: #885, #886, #887, #884. Uhiles v2.1.48 = a NEW build, fw
+- 2.1.48 (2026-12-22): RELEASED 2.1.48 (run 51182996311, channel test, about 9 min; station commit 989f7c40, PRs #884, #885, #886,
+  #887 and the release PR #888; published test/release.json = 2.1.48, package sha256 3b85d48e…, 161367567 bytes; stable still has
+  no release). Cloud: the release deployed uh-meet version b705ee73-1b17-4253-99dc-f541011d3fab. Uhiles v2.1.48 = a NEW build, fw
   074af3e2 (fw#82, fw#81; firmware run 51174195052), package 7116088 bytes, sha256 db1b7c81…; the agent is the same as in v2.1.47
   (md5 e7278add, station commit f421e17b). Both images unpacked and compared: of 221 files only /usr/bin/waybeam and os-release
   differ from v2.1.47, the kernel only by its build date.
