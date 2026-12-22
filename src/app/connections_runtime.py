@@ -208,6 +208,10 @@ class ConnectionsRuntime(QObject):
         self._window_timer.setSingleShot(True)
         self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
         self._window_timer.timeout.connect(self.changed.emit)
+        self._restart_told: dict[str, str] = {}
+        self._restart_timer = QTimer(self)  # while a camera is «restarting»: its end is told at once
+        self._restart_timer.setInterval(1000)
+        self._restart_timer.timeout.connect(self._look_at_restarts)
         self._agent_path: dict[str, tuple[str, float]] = {}  # device -> (host the agent answered on, time.monotonic())
         self._knocks = camera_journal.Knocks(clock=clock)  # our camera's SSH port knocked only when its agent is silent
         self.video_paused = (
@@ -243,17 +247,31 @@ class ConnectionsRuntime(QObject):
 
     @Property("QVariantMap", notify=changed)
     def presence(self):
-        """{device id: "online" (it answers now) / "checking" (just started, not heard yet) / "offline"}. Only a real
+        """{device id: "online" (it answers now) / "checking" (just started, not heard yet) / "restarting" (the station
+        itself restarts or updates it and it is due back) / "offline"}. Only a real
         answer counts: its SSH or agent, or its video — never a router port proven open from outside."""
         out = {}
         for device_id in self._statuses:
             if self._answers(device_id):
                 self._heard(device_id)
                 out[device_id] = "online"
+            elif camera_journal.restart_pending(device_id):
+                out[device_id] = "restarting"
             else:
                 waiting = self._clock() < self._unheard_until.get(device_id, -1e18)
                 out[device_id] = "checking" if waiting else "offline"
+        if "restarting" in out.values() and not self._restart_timer.isActive():
+            self._restart_told = dict(out)
+            self._restart_timer.start()
         return out
+
+    def _look_at_restarts(self):
+        now = self.presence
+        if "restarting" not in now.values():
+            self._restart_timer.stop()
+        if now != self._restart_told:
+            self._restart_told = now
+            self.changed.emit()
 
     def _answers(self, device_id) -> bool:
         statuses = self._statuses.get(device_id, {})
@@ -366,6 +384,7 @@ class ConnectionsRuntime(QObject):
     def stop(self):
         self._timer.stop()
         self._auto_timer.stop()
+        self._restart_timer.stop()
         self._close_listeners()
         self._stop_relays()
 

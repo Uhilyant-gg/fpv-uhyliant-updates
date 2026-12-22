@@ -516,3 +516,37 @@ def test_a_reboot_that_never_reached_the_camera_covers_nothing(tmp_path):
     cj.restart_ends("E3822A", sent=False, clock=clock)
     run(box, clock, cj.SILENT_S + 2)
     assert len(lost_reports(reports)) == 1
+
+
+def test_an_ordered_restart_is_calm_only_until_the_camera_is_back_or_its_time_runs_out():
+    # Bench 2.1.44, bug 3: an ordered restart looked like a failure; it must be calm, but never hide a real loss.
+    clock = Clock()
+    assert not cj.restart_pending("cam", clock=clock)
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += 3
+    cj.heard(HOST, agent=True, clock=clock)  # still up: it has not gone down yet
+    assert cj.restart_pending("cam", clock=clock)
+    clock.t += 20
+    assert cj.restart_pending("cam", clock=clock)  # gone
+    assert not cj.restart_pending("other", clock=clock), "another camera's silence is a real one"
+    clock.t += 40
+    cj.heard(HOST, agent=True, clock=clock)
+    assert not cj.restart_pending("cam", clock=clock), "back"
+
+    cj.clear()
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.RESTART_CALM_S - 1
+    assert cj.restart_pending("cam", clock=clock) and cj.station_restart(clock=clock, device="cam") is not None
+    clock.t += 2
+    assert not cj.restart_pending("cam", clock=clock), "it did not come back: the real alarm"
+    assert cj.station_restart(clock=clock, device="cam") is None
+
+
+def test_another_cameras_restart_never_calms_the_flown_ones_loss():
+    clock = Clock()
+    cj.restart_begins("other", ("192.168.0.77",), clock=clock)
+    clock.t += 10
+    assert cj.station_restart(clock=clock, device="cam") is None
+    assert cj.station_restart(clock=clock, device="other") == 10 and cj.station_restart(clock=clock) == 10

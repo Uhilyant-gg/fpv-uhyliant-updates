@@ -308,3 +308,12 @@ def test_the_stations_own_camera_reboot_is_said_instead_of_a_lost_link():
     assert not monitor.rebooting and monitor.text.startswith("Зв’язок із камерою втрачено")
     sink.videoFrameChanged.emit(object())
     assert not monitor.rebooting, "the video is back: nothing to say"
+
+
+def test_a_restart_is_known_from_the_command_until_the_picture_is_back():
+    monitor, sink, clock = make()
+    restart = [5.0]
+    monitor.station_restart = lambda: restart[0]
+    assert monitor.cameraRestarting and not monitor.rebooting, "the video still plays"
+    restart[0] = None
+    assert not monitor.cameraRestarting

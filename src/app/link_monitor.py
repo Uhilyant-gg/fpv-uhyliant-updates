@@ -120,6 +120,12 @@ class LinkMonitor(QObject):
         return self.lost and self._restart_s() is not None
 
     @Property(bool, notify=changed)
+    def cameraRestarting(self):
+        """The station itself restarts the flown camera now (from the command until a moment after it is back): what
+        comes through the camera — its agent, the flight controller's data — is silent on purpose."""
+        return self._restart_s() is not None
+
+    @Property(bool, notify=changed)
     def justRestored(self):
         return self._restored_at is not None and self._clock() - self._restored_at < RESTORED_SHOWN_S
 

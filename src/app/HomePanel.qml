@@ -36,7 +36,8 @@ Item {
  // «Втрачено» on the flight screen shows what was done on the archive card.
  function openArchive() { archiveDialog.open() }
  // A camera is "in the network" while any of its connections answers or is being checked.
- // "online" (it answers), "checking" (just started, not heard yet) or "offline" (ConnectionsRuntime.presence).
+ // "online" (it answers), "checking" (just started, not heard yet), "restarting" (the station itself
+ // restarts it and it is due back: calm, never «Не в мережі») or "offline" (ConnectionsRuntime.presence).
  function cameraPresence(id) { return (connectionsRuntime.presence || {})[id] || "offline" }
  // Not heard yet = not folded away: «Не в мережі» only for those that stayed silent.
  readonly property var onlineCameras: devicesModel.homeItems.filter(function(x) { return root.cameraPresence(x.id) !== "offline" })
@@ -101,6 +102,7 @@ Item {
   var presence = cameraPresence(deviceId)
   if (presence === "offline") return "Не в мережі"
   if (presence === "checking") return "Перевіряю…"
+  if (presence === "restarting" && !updatingNow(deviceId)) return "Перезавантажується…"
   if (updatingNow(deviceId)) return "Оновлюю камеру"
   if (firmwareUpdate(deviceId)) return "Оновіть камеру ⚙"
   if (prepareBlock(deviceId).state) return prepareBlock(deviceId).state === "waiting" ? "Перевіряю прошивку…" : ""
@@ -113,6 +115,7 @@ Item {
   if (updater.updateRequired) return "Ця версія станції надто стара: спершу оновіть її до " + updater.requiredVersion + "."
   if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи пристрій увімкнений…"
   if (cameraPresence(deviceId) === "offline") return "Пристрій не в мережі."
+  if (cameraPresence(deviceId) === "restarting") return "Камера повернеться сама приблизно за хвилину."
   if (prepareBlock(deviceId).text) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відео."
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Спершу виберіть мережу в ⚙ камери."
@@ -764,7 +767,8 @@ Item {
        width: cameraScroll.cellWidth
        // A compact card of one fixed height (owner 2026-12-16 «картки займають багато місця») and an 8 px gap.
        height: 54 + 8
-       opacity: online || checking ? 1 : 0.7
+       readonly property bool restarting: presence === "restarting"
+       opacity: online || checking || restarting ? 1 : 0.7
        // Compact card in one line: dot, name, connection icons, settings and fly.
        Rectangle {
         objectName: "cameraCard"
@@ -784,13 +788,13 @@ Item {
           color: !cameraCell.online ? theme.unknown : theme.stateColor(cameraCell.modelData.health || "unknown")
           objectName: "cameraDot"
           SequentialAnimation on opacity {
-           running: cameraCell.checking
+           running: cameraCell.checking || cameraCell.restarting
            loops: Animation.Infinite
            alwaysRunToEnd: true
            NumberAnimation { to: 0.25; duration: 600 }
            NumberAnimation { to: 1; duration: 600 }
           }
-          HoverHint { text: cameraCell.checking ? "Перевіряю, чи пристрій увімкнений…" : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
+          HoverHint { text: cameraCell.checking ? "Перевіряю, чи пристрій увімкнений…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
          }
          ColumnLayout {
           spacing: 0
@@ -813,14 +817,15 @@ Item {
            // A camera that does not answer says nothing about preparing (owner, 2.1.31).
            readonly property bool prepare: !flying && ((root.updatingNow(cameraCell.cameraId) && cameraAdd.phase === "failed")
                                            || (cameraCell.online && !!block.text && block.state !== "update" && !root.updatingNow(cameraCell.cameraId)))
-           readonly property bool udp: !flying && !prepare && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
+           readonly property bool restarting: !flying && !prepare && cameraCell.restarting && !root.updatingNow(cameraCell.cameraId)
+           readonly property bool udp: !flying && !prepare && !restarting && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
            Text {
             objectName: "cameraCodeLine"
             readonly property string firmware: (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}).firmware || ""
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
-            visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp)
+            visible: !(statusSlot.flying || statusSlot.prepare || statusSlot.udp || statusSlot.restarting)
             // Kept while the version is not read yet: the line's place is always there.
             text: firmware
             color: theme.textDim
@@ -856,6 +861,17 @@ Item {
              contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? theme.bad : theme.textDim; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
              HoverHint { text: "Windows блокує відео від камери (UDP). " + (parent.parent.known && videoFirewall.text ? videoFirewall.text + " " : "") + "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
             }
+           }
+           // The restart the station itself ordered (bench 2.1.44): calm, until the camera is back.
+           Text {
+            objectName: "cameraRestarting"
+            anchors.fill: parent
+            verticalAlignment: Text.AlignVCenter
+            visible: statusSlot.restarting
+            text: "Перезавантажується…"
+            color: theme.textDim
+            font.pixelSize: 13
+            elide: Text.ElideRight
            }
            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
            Text {

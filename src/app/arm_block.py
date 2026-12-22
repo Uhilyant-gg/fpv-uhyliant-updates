@@ -23,6 +23,7 @@ from preflight_check import problems as _preflight_problems
 
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
+RESTARTING = "камера перезавантажується"
 # ArduPilot's rudder arming (ARMING_RUDDER ≥ 1) needs the yaw stick over 4000 of 4500 (≈1945 µs on 1000…2000 with its
 # dead zone) for 2 s. While «Заборона арму» holds a drone KNOWN disarmed, the yaw goes out no further than this: 60 % of
 # its travel, far from the gesture whatever the radio's end points; a disarmed drone does nothing with its yaw.
@@ -69,11 +70,14 @@ def hold_value(ranges) -> int | None:
     return None
 
 
-def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None) -> list[dict]:
+def checklist(
+    problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None, restarting=False
+) -> list[dict]:
     """«Готовність до зльоту» (owner 2026-12-10, point 5): video, control, the flight controller, the battery, GPS and
     the camera's temperature, each {key, label, level, text}; level "ok" / "warn" / "bad" / "unknown". The SAME facts as
     ``critical`` (one truth): an item is "bad" exactly when ``critical`` names a reason (test_hardware_overview), so the
-    ticks never disagree with «ARM заборонено». The rest is only amber or grey, never blocking."""
+    ticks never disagree with «ARM заборонено»; the one exception is the camera the station itself restarts (grey: it is
+    back by itself). The rest is only amber or grey, never blocking."""
     problems = [dict(p or {}) for p in problems or []]
     block = dict(prepare_block or {})
     t = dict(telemetry or {})
@@ -84,6 +88,8 @@ def checklist(problems, prepare_block=None, video_lost=False, telemetry=None, ca
     items = []
     if block.get("state"):
         items.append(("video", "Відео", "bad", "камера: " + str(block.get("text") or "ще не готова")))
+    elif video_lost and restarting:
+        items.append(("video", "Відео", "unknown", RESTARTING))
     elif video_lost:
         items.append(("video", "Відео", "bad", "відео втрачено"))
     else:
@@ -161,10 +167,11 @@ def with_starlink(problems, starlink) -> list[dict]:
     return out + _preflight_problems({}, {}, dict(starlink or {}))
 
 
-def critical_zone(problems, prepare_block=None, video_lost=False) -> tuple[str, str]:
+def critical_zone(problems, prepare_block=None, video_lost=False, restarting=False) -> tuple[str, str]:
     """(the first critical reason, its zone): zone "starlink" when ONLY the dish's update ban blocks (the flight bar then
-    leaves «Зв’язок» and «Обладнання» as they are: the ban is told in the message line and the «Starlink» window), else
-    "other"; ("", "") when nothing blocks. The dish's reason comes last, any other one is named first."""
+    leaves «Зв’язок» and «Обладнання» as they are: the ban is told in the message line and the «Starlink» window),
+    "restart" when the video is gone because the station itself restarts the camera (``restarting``: held as before, but
+    told calmly, bench 2.1.44), else "other"; ("", "") when nothing blocks. The dish's reason comes last, any other one is named first."""
     dish = ""
     for p in problems or []:
         if (p or {}).get("level") == "problem":
@@ -177,7 +184,7 @@ def critical_zone(problems, prepare_block=None, video_lost=False) -> tuple[str, 
     if block.get("state"):
         return "камера: " + str(block.get("text") or "ще не готова"), "other"
     if video_lost:
-        return "відео втрачено", "other"
+        return (RESTARTING, "restart") if restarting else ("відео втрачено", "other")
     return (dish, "starlink") if dish else ("", "")
 
 
@@ -198,12 +205,14 @@ class ArmBlock(QObject):
         camera_temp=lambda: None,
         gps=lambda: (False, "", ""),
         starlink=None,
+        restarting=lambda: False,
     ):
         super().__init__()
         self._starlink = starlink  # the drone dish's update ban (starlink_runtime.safety); None: only the preflight's
         self._problems, self._prepare_block, self._video_lost = problems, prepare_block, video_lost
         self._telemetry, self._camera_temp = telemetry, camera_temp
         self._gps = gps
+        self._restarting = restarting  # the station itself restarts the flown camera (camera_journal)
         self._active = False
         self._reason = ""
         self._zone = ""
@@ -218,7 +227,8 @@ class ArmBlock(QObject):
 
     @Property(str, notify=changed)
     def zone(self):
-        """ "starlink": only the dish's update ban blocks; "other": anything else; "" when nothing blocks."""
+        """ "starlink": only the dish's update ban blocks; "restart": the camera the station restarts; "other":
+        anything else; "" when nothing blocks."""
         return self._zone
 
     @Slot(bool)
@@ -247,8 +257,9 @@ class ArmBlock(QObject):
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 if self._starlink is not None:
                     problems = with_starlink(problems, self._starlink())
-                reason, zone = critical_zone(problems, block, lost)
-                items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps())
+                restart = lost and bool(self._restarting())
+                reason, zone = critical_zone(problems, block, lost, restart)
+                items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps(), restart)
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
                 reason, zone, items = "", "", []
         if reason != self._reason or zone != self._zone or items != self._checklist:

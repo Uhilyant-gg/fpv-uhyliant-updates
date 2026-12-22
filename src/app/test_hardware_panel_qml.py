@@ -21,7 +21,7 @@ Bc = make('Bc', {'streaming': bool, 'active': bool, 'elapsedText': str, 'bitrate
            {'stop': ((), None, lambda self: stops.append(1))})
 Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str},
              {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
-Arm = make('Arm', {'reason': str, 'checklist': 'QVariantList'})
+Arm = make('Arm', {'reason': str, 'zone': str, 'checklist': 'QVariantList'})
 stops = []
 reboots = []
 kept = []
@@ -35,7 +35,7 @@ put('flightTimeLeft', Left(state={'available': True, 'seconds': 540.0, 'text': '
 put('broadcastRuntime', Bc(streaming=True, active=True, elapsedText='18:04', bitrateText='2,5 Мбіт/с', destinationSet=True,
                            destinationMasked='youtube.com/live2/…', protocol='rtmp', options={'size': '720'}))
 put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText=''))
-put('armBlock', Arm(reason='', checklist=[]))
+put('armBlock', Arm(reason='', zone='', checklist=[]))
 Guard = make('Guard', {'rebooting': bool}, {'rebootConfirmed': ((), None, lambda self: reboots.append(1))})
 put('cameraGuard', Guard(rebooting=False))
 props['extraWindows']._v.update(windows=[], sources=[]); props['extraWindows'].changed.emit()
@@ -176,7 +176,28 @@ assert hw.property('fitHeight') > 300
 emit('armBlock', reason='камера: готую камеру', checklist=[{'key': 'video', 'label': 'Відео', 'level': 'bad', 'text': 'камера: готую камеру'}])
 assert find('hardwareTopText').property('text') == 'Летіти не можна · камера: готую камеру'
 assert find('hardwareSummary').property('text').startswith('Станція готує камеру сама.')
+assert 'напряму' not in find('hardwareSummary').property('text'), 'nothing says how the radio is wired'
 emit('armBlock', reason='', checklist=[])
+
+# The restart the station ordered (bench 2.1.44, bug 3): no «Летіти не можна», no advice to power-cycle the drone.
+def texts():
+    return ' | '.join(str(i.property('text')) for i in items(hw) if i.property('visible') and i.property('text'))
+emit('linkMonitor', lost=True, lostSeconds=20, rebooting=True, cameraRestarting=True)
+emit('cameraAgent', agentText='не відповідає')
+emit('armBlock', reason='камера перезавантажується', zone='restart')
+hw.setProperty('telemetry', {'connected': False}); app.processEvents()
+assert find('hardwareTopText').property('text') == 'Камера перезавантажується', find('hardwareTopText').property('text')
+assert 'саме' in find('hardwareSummary').property('text') or 'самі' in find('hardwareSummary').property('text')
+said = texts()
+assert 'имкніть і ввімкніть дрон' not in said and 'Летіти не можна' not in said and 'немає кадрів' not in said, said
+# It did not come back: the real alarm, with what to do.
+emit('linkMonitor', rebooting=False, cameraRestarting=False)
+emit('armBlock', reason='відео втрачено', zone='other')
+assert find('hardwareTopText').property('text') == 'Летіти не можна · відео втрачено'
+emit('linkMonitor', lost=False, lostSeconds=0)
+emit('cameraAgent', agentText='працює · відповідь 12 мс')
+emit('armBlock', reason='', zone='')
+hw.setProperty('telemetry', tele); app.processEvents()
 
 emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 61, 'cpuBusy': 30}, 'usb': {}})
 # No radio on this PC: amber, in plain words, with a way to set it up.

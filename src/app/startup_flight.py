@@ -358,6 +358,7 @@ def build(rt):
 
         camera_logs.pull(folder, hosts, dish_shell)
 
+    import camera_journal
     import camera_photo
 
     # One login kept between the photos (asked every 10 s while the video is lost), not a new one each time.
@@ -375,6 +376,12 @@ def build(rt):
         return photo_login.fetch(host)
 
     link_monitor.photo = camera_photo_now
+
+    def flown_camera_restart():
+        """Only the flown camera's own restart explains its silence, never another camera's update."""
+        return camera_journal.station_restart(device=d.activeId or '')
+
+    link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
     black_box = BlackBoxRuntime(
         flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
@@ -508,6 +515,7 @@ def build(rt):
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
         gps=lambda: gps_source.state,
         starlink=lambda: starlink_dish.safety,
+        restarting=lambda: link_monitor.rebooting,
     )
     camera_agent.arm_hold = ArmHold(arm_block.current)
     # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).

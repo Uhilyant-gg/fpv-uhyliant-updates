@@ -27,8 +27,10 @@ Popup {
  // «Повернути стандартну прошивку» (owner 2026-12-21): what the network flash says for this camera.
  readonly property var stockState: reflashKnown && deviceId !== "" ? (cameraReflash.states, cameraReflash.stateFor(deviceId)) : ({})
  // Online = the home screen's rule: it answers, or the station has only just started and not heard it yet.
- readonly property bool online: ((connectionsRuntime.presence || {})[deviceId] || "offline") !== "offline"
- readonly property string seenText: !online && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
+ readonly property bool online: ((connectionsRuntime.presence || {})[deviceId] || "offline") !== "offline" && !restarting
+ // The station itself restarts or updates it: due back, so neither «Не в мережі» nor the buttons to remove it (bench 2.1.44).
+ readonly property bool restarting: (connectionsRuntime.presence || {})[deviceId] === "restarting"
+ readonly property string seenText: !online && !restarting && deviceId !== "" ? (connectionsRuntime.statuses, devicesModel.lastSeenText(deviceId)) : ""
  // Someone in the group flies this camera now: nothing is done to it from here.
  readonly property string flyingBy: typeof groupServer !== "undefined" && groupServer ? (groupServer.flights[deviceId] || "") : ""
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
@@ -235,8 +237,9 @@ Popup {
   // Not online: when and where it was seen last.
   VerdictCard {
    visible: !root.online
-   level: "warn"
-   title: root.seenText
+   level: root.restarting ? "busy" : "warn"
+   title: !root.restarting ? root.seenText : (root.stockState.state === "working" ? root.stockState.text : (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId ? "Оновлюю камеру" : "Камера перезавантажується"))
+   text: root.restarting ? "Повернеться сама приблизно за " + (root.stockState.state === "working" || (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId) ? "5 хв." : "хвилину.") : ""
    titleName: "cameraOfflineState"
   }
 
@@ -385,7 +388,7 @@ Popup {
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
   RowLayout {
    objectName: "cameraOfflineActions"
-   visible: !root.online && !root.confirmDelete && !root.confirmArchive
+   visible: !root.online && !root.restarting && !root.confirmDelete && !root.confirmArchive
    Layout.fillWidth: true
    spacing: 6
    WindowButton {
@@ -419,7 +422,7 @@ Popup {
   }
   VerdictCard {
    objectName: "cameraDeleteRow"
-   visible: !root.online && root.confirmDelete
+   visible: !root.online && !root.restarting && root.confirmDelete
    level: "warn"
    title: "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"
    RowLayout {

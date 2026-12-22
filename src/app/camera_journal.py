@@ -50,6 +50,9 @@ _device_hosts: dict[str, set[str]] = {}  # camera id -> every address its agent 
 _restarts: dict[str, dict] = {}
 RESTART_MAX_S = 900.0  # an operation that never said it ended
 RESTART_BACK_S = 240.0  # after it ended: this long for the camera to come back, then silence is a loss again
+# An ordered restart is told calmly this long after the command («Камера перезавантажується»; 65 s measured on the bench
+# 2.1.44); then the camera did not come back and the real alarm is said (the black box still waits RESTART_BACK_S).
+RESTART_CALM_S = 120.0
 GONE_S = 5.0  # silent this long = the camera went down (the agent answers 2×/s)
 # The station's own restarts that just came back: camera id -> {"hosts", "started", "back"} (bench 2.1.36 row 16: the
 # camera answered, the window above closed, and the black box read the boot after it — «unexpected», red summary).
@@ -155,6 +158,30 @@ def restart_ends(device: str, sent: bool = True, clock=time.monotonic):
             _restarts[str(device)]["ended"] = clock()
 
 
+def _is_back(device: str, r: dict, now: float) -> bool:
+    """Under _lock: this restarted camera went silent and, the operation over, answers again."""
+    hosts = r["hosts"] | _device_hosts.get(device, set())
+    heard_at = max((_heard.get(h, 0.0) for h in hosts), default=0.0)
+    silent = now - max(heard_at, r["started"]) >= GONE_S
+    if silent:
+        r["gone"] = True
+    return r["ended"] is not None and r["gone"] and not silent and heard_at > r["ended"]
+
+
+def _within(r: dict, now: float, back_s: float) -> bool:
+    """The operation still runs (RESTART_MAX_S at most), or it ended less than ``back_s`` ago."""
+    return now - r["started"] < RESTART_MAX_S if r["ended"] is None else now - r["ended"] < back_s
+
+
+def restart_pending(device: str, clock=time.monotonic) -> bool:
+    """The station is restarting (updating) this camera and it is not back yet, within the time a restart takes: its
+    silence is expected. False once it answers again, or when it should have been back long ago."""
+    now = clock()
+    with _lock:
+        r = _restarts.get(str(device or ""))
+        return r is not None and not _is_back(str(device), r, now) and _within(r, now, RESTART_CALM_S)
+
+
 def restarting(clock=time.monotonic) -> tuple[set[str], set[str]]:
     """(the addresses of the cameras the station is restarting now, the addresses of those just back or given up).
     A camera is back when it went silent and, the operation over, answers again."""
@@ -164,13 +191,8 @@ def restarting(clock=time.monotonic) -> tuple[set[str], set[str]]:
     with _lock:
         for device, r in list(_restarts.items()):
             hosts = r["hosts"] | _device_hosts.get(device, set())
-            heard_at = max((_heard.get(h, 0.0) for h in hosts), default=0.0)
-            silent = now - max(heard_at, r["started"]) >= GONE_S
-            ended = r["ended"]
-            if silent:
-                r["gone"] = True
-            late = now - r["started"] >= RESTART_MAX_S if ended is None else now - ended >= RESTART_BACK_S
-            back = ended is not None and r["gone"] and not silent and heard_at > ended
+            back = _is_back(device, r, now)
+            late = not _within(r, now, RESTART_BACK_S)
             if back or late:
                 del _restarts[device]
                 over |= hosts
@@ -193,18 +215,23 @@ def restarted_by_station(host: str, within: float = BACK_KEPT_S, clock=time.mono
         return any(host in b["hosts"] and now - b["back"] < within for b in _backs.values())
 
 
-def station_restart(clock=time.monotonic) -> float | None:
+def station_restart(clock=time.monotonic, device: str = "") -> float | None:
     """Seconds since the station began restarting a camera (an update, «Перезавантажити камеру»), while it has not come
-    back yet or came back less than SHOWN_AFTER_BACK_S ago; None when there is none. The flight screen says «Камера
+    back yet (RESTART_CALM_S at most) or came back less than SHOWN_AFTER_BACK_S ago; None when there is none. device:
+    only this camera's (another one's restart never explains the flown camera's silence). The flight screen says «Камера
     перезавантажується» then, not a lost link with its causes (bench 2.1.36 row 16)."""
     now = clock()
     with _lock:
         started = [
             r["started"]
-            for r in _restarts.values()
-            if (now - r["started"] < RESTART_MAX_S if r["ended"] is None else now - r["ended"] < RESTART_BACK_S)
+            for d, r in _restarts.items()
+            if (not device or d == device) and _within(r, now, RESTART_CALM_S)
         ]
-        started += [b["started"] for b in _backs.values() if now - b["back"] < SHOWN_AFTER_BACK_S]
+        started += [
+            b["started"]
+            for d, b in _backs.items()
+            if (not device or d == device) and now - b["back"] < SHOWN_AFTER_BACK_S
+        ]
     return now - min(started) if started else None
 
 

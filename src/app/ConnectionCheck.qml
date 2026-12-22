@@ -19,6 +19,8 @@ QtObject {
  readonly property string code: doctorKnown ? (linkDoctor.code || "") : ""
  property bool lost: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost === true
  property int lostSeconds: typeof linkMonitor !== "undefined" && linkMonitor !== null ? linkMonitor.lostSeconds : 0
+ // The station itself restarts the flown camera: its silence is expected (bench 2.1.44, bug 3).
+ readonly property bool rebooting: lost && typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.cameraRestarting === true
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
  readonly property bool dish: dishKnown && starlinkDish.available === true
  readonly property var dishStatus: dish ? (starlinkDish.status || ({})) : ({})
@@ -103,12 +105,13 @@ QtObject {
 
  // --- the links -----------------------------------------------------------------------------------------------
  readonly property var drone: {
-  if (none) return line("off")
+  if (none || (rebooting && !fcLive)) return line("off")
   if (fcLive) return line("ok")
   return fcSeen ? line("bad", "польотник: немає даних") : line("off")
  }
  readonly property var camera: {
   if (none) return line("off")
+  if (rebooting) return line("unknown", "камера перезавантажується")
   if (lost) {
    if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео", "камера не шле відео")
    if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його", "відеосервіс камери впав")
@@ -121,6 +124,7 @@ QtObject {
  }
  readonly property var channel: {
   if (none) return line("off")
+  if (rebooting) return line("unknown")
   if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem, fit(wgProblem, hubKnown && wireguardHub.state === "ready" ? "WireGuard: ПК недосяжний" : "WireGuard: не готовий"))
   if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP", "брандмауер блокує UDP")
   if (kind === "static" && reach.blocked === true && !pushing) return line(lost || !playing ? "bad" : "warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції не працює")))
@@ -164,7 +168,7 @@ QtObject {
  }
  readonly property var pcLink: {
   if (none) return line("off")
-  if (lost && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру", "чекаю повного кадру")
+  if (lost && !rebooting && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру", "чекаю повного кадру")
   if (pc.state === "problem") return line("bad", "Мережа ПК: " + (pc.text || "немає"), fit("Мережа ПК: " + (pc.text || "немає"), fit(pc.text, "Мережа ПК пропала")))
   if (delayMs > 300) return line("bad", "затримка відео " + delayMs + " мс")
   if (delayMs > 150) return line("warn", "затримка відео " + delayMs + " мс")
@@ -285,10 +289,11 @@ QtObject {
  readonly property bool watchKnown: typeof linkWatch !== "undefined" && linkWatch !== null
  readonly property bool worsening: watchKnown && linkWatch.worsening === true && !lost && !none
  readonly property string trendText: worsening ? (linkWatch.trendText || "") : ""
- readonly property string level: count("bad") ? "problem" : (count("warn") || worsening ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
+ readonly property string level: count("bad") ? "problem" : rebooting ? "busy" : (count("warn") || worsening ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
  readonly property string reason: {
   if (level === "ready") return ""
   if (setup) return "дрона немає"
+  if (level === "busy") return camera.reason
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
   if (!f) return "зв’язок погіршується"  // amber from the trend alone
@@ -343,6 +348,7 @@ QtObject {
   if (none) return {level: "off", text: setup ? "Дрона немає — налаштування екрана" : "Камеру не вибрано"}
   var f = first("bad") || first("warn")
   if (!f && worsening) return {level: "warn", text: "Зв’язок погіршується: " + trendText + " → тримайте дрон ближче, станція стежить"}
+  if (!f && rebooting) return {level: "busy", text: "Камера перезавантажується → відео повернеться саме, приблизно за хвилину"}
   if (!f) {
    if (!playing) return {level: "unknown", text: "Чекаю відео від камери…"}
    return {level: "ok", text: "Усе гаразд · " + shortChannel + (headMs > 0 ? " · " + headMs + " мс" : "")}

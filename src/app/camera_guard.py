@@ -35,7 +35,8 @@ WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not 
 RESTART_NET_S = 180
 REBOOT_S = 900
 REBOOT_GONE_S = 10.0  # a camera told to reboot cannot have come back sooner
-REBOOT_WAIT_S = 180.0  # not heard this long: the row stops saying «перезавантажується…» and shows what it sees
+REBOOT_WAIT_S = camera_journal.RESTART_CALM_S  # not back by then: no more «перезавантажується…», what it sees is shown
+REBOOT_NOTE = "Камера перезавантажується — відео повернеться приблизно за хвилину"
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
 FORGET = "/etc/init.d/S01uhforget"
@@ -189,8 +190,16 @@ class CameraGuard(QObject):
     def armedChanged(self):
         """The station calls this (or the watch timer does) when the arm state may have changed: a new
         state goes to the camera at once instead of at the next 20 s note."""
+        self._restart_over()
         if self._armed_now() != self._noted and time.monotonic() >= self._quiet_until:
             self.tick()
+
+    def _restart_over(self):
+        """The restarted camera answers again, or did not come back in time: the note about it goes away (bench
+        2.1.44: it stayed in the ⚙ after the camera was back)."""
+        if self._message == REBOOT_NOTE and not camera_journal.restart_pending(self._restarting):
+            self._message, self._reboot_at = "", None
+            self.changed.emit()
 
     @Slot()
     def tick(self):
@@ -312,9 +321,5 @@ class CameraGuard(QObject):
             camera_journal.restart_ends(self._restarting, sent=bool(result))
             if not result:
                 self._reboot_at = None
-            self._message = (
-                "Камера перезавантажується — відео повернеться приблизно за хвилину"
-                if result
-                else "Камера не відповіла"
-            )
+            self._message = REBOOT_NOTE if result else "Камера не відповіла"
         self.changed.emit()

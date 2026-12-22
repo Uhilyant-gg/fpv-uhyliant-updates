@@ -269,3 +269,39 @@ def test_a_forgotten_camera_is_not_noted_after_a_restart(tmp_path):
     guard = g.CameraGuard(devices, NoHost(), lambda host: shell, armed=lambda: None, run_async=False, memory=memory)
     guard.tick()
     assert shell.ran == []
+
+
+def test_the_restart_note_goes_away_once_the_camera_is_back_or_its_time_is_over(monkeypatch):
+    # Bench 2.1.44, bug 3: «Камера перезавантажується…» stayed in the camera's ⚙ after it was back.
+    import camera_journal
+
+    now = [1000.0]
+    clock = lambda: now[0]  # noqa: E731
+    pending = camera_journal.restart_pending
+    monkeypatch.setattr(camera_journal, "restart_pending", lambda device: pending(device, clock=clock))
+    for name in ("restart_begins", "restart_ends"):
+        real = getattr(camera_journal, name)
+        monkeypatch.setattr(camera_journal, name, lambda *a, _real=real, **k: _real(*a, clock=clock, **k))
+    camera_journal.clear()
+    guard = g.CameraGuard(
+        Devices(), Connections(), lambda host: Shell(), armed=lambda: None, run_async=False, on_ground=lambda: True
+    )
+    for back in (True, False):
+        guard.rebootFor("cam")
+        assert guard.message.startswith("Камера перезавантажується")
+        now[0] += 20
+        guard.armedChanged()
+        assert guard.message.startswith("Камера перезавантажується"), "still away"
+        if back:
+            now[0] += 40
+            camera_journal.heard("192.168.1.10", agent=True, clock=clock)
+        else:
+            now[0] += camera_journal.RESTART_CALM_S
+        guard.armedChanged()
+        assert guard.message == "" and not guard.rebooting
+    guard.rebootFor("cam")
+    guard._message = "Камера не підключена"  # another answer since: not touched
+    now[0] += 500
+    guard.armedChanged()
+    assert guard.message == "Камера не підключена"
+    camera_journal.clear()
