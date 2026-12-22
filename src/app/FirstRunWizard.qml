@@ -53,6 +53,7 @@ Popup {
   error = ""
   callsignField.text = addMode ? "" : account.callsign
   emailField.text = ""
+  inviteField.text = ""
   clearPasswords()
   open()
  }
@@ -97,6 +98,8 @@ Popup {
  function createPerson() {
   if (emailField.text.trim() === "") { error = "Вкажіть пошту: за нею ви ввійдете на будь-якому ПК."; return }
   if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
+  // The group invitation code (optional): it lets the cloud take the new account and then files the join request.
+  if (!addMode && cloudKnown) { error = cloudAccount.setInvite(inviteField.text); if (error !== "") return }
   error = account.createPerson(callsignField.text, emailField.text, passwordField.text)
   if (error !== "") return
   // Kept only until the station moves to the new account, then forgotten.
@@ -187,6 +190,9 @@ Popup {
     }
     Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
     TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
+    // Optional (owner 2026-12-22): a pilot invited to a group types the code once — the account and the join request.
+    Text { visible: !root.addMode && root.cloudKnown; text: "Код групи"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: inviteField; objectName: "wizardInvite"; visible: !root.addMode && root.cloudKnown; placeholderText: "Якщо вас запросили: UH-XXXX-XXXX-XXXX (необов’язково)"; maximumLength: 40; font.family: "monospace"; Layout.fillWidth: true }
    }
    Text { text: "Пошта й пароль — ваш вхід на будь-якому ПК. Забудете пароль — задасте новий через пошту, дані лишаться."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
@@ -265,7 +271,7 @@ Popup {
     Text { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
     TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
     Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
-    TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "Вставте код запрошення (W…)"; maximumLength: 400; font.family: "monospace"; Layout.fillWidth: true }
+    TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "Вставте код запрошення (UH-XXXX-XXXX-XXXX)"; maximumLength: 400; font.family: "monospace"; Layout.fillWidth: true }
    }
    GroupReach { objectName: "wizardGroupReach"; visible: root.page === "details" && root.choice === "owner"; Layout.fillWidth: true }
   }

@@ -6,7 +6,8 @@
 // itself never comes here.
 //
 // POST /v1/account/salt      {email}                          → {salt}  (an unknown e-mail: a stable made-up one)
-// POST /v1/account/signup    {email}                          → {ok}  a letter with a code | 409 exists | 403 closed
+// POST /v1/account/signup    {email, invite?}                 → {ok}  a letter with a code | 409 exists | 403 closed
+//   (invite: a group's invitation code «UH-…»: while ACCOUNT_EMAILS is set it lets a new person in, see allowed())
 // POST /v1/account/register  {email, code, salt, authKey}     → {session, version: 0} | 403 code | 409 exists
 //   (plan step 1, 2026-12-21: an account exists only with a confirmed address, so no session without one)
 // POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
@@ -24,12 +25,15 @@
 // current one and the one before are served; an older one gets 426 {error: "update"} («оновіть станцію»).
 //
 // Secrets of the worker (npx wrangler secret put …, README_UA.md): BREVO_API_KEY and MAIL_FROM (the letters),
-// ACCOUNT_EMAILS (optional: only these e-mails may register, comma-separated).
+// ACCOUNT_EMAILS (optional: only these e-mails may register, comma-separated; DEVELOPER_EMAILS and a live group
+// invitation code always may).
 //
 // One Durable Object per e-mail (its id: sha256 of the e-mail, so requests to one account run one at a time), one per
 // caller address and one for all letters, for the limits.
 
 import { DurableObject } from "cloudflare:workers";
+import { inviteLetsIn } from "./group.js";
+import { isDeveloper } from "./licence.js";
 
 export const API = 2;
 const HOUR = 3600;
@@ -345,12 +349,20 @@ export async function keepMailKey(env) {
   if (!response.ok) console.error("Brevo key check: " + response.status); // never the key itself
 }
 
-function allowed(env, email) {
+// Who may make an account (owner 2026-12-22): anyone while ACCOUNT_EMAILS is empty; else the listed e-mails, the
+// developer's (DEVELOPER_EMAILS) and a person with a live group invitation code («invite»: fresh, not used up). Every
+// refusal is the same «closed» as before, whatever was wrong. The letter's code is needed all the same, and the group's
+// owner or an admin still approves the join.
+async function allowed(env, email, invite, ip) {
   const list = String(env.ACCOUNT_EMAILS || "")
     .toLowerCase()
     .split(/[\s,;]+/)
     .filter(Boolean);
-  return list.length === 0 || list.includes(email);
+  if (list.length === 0 || list.includes(email) || isDeveloper(env, email)) return "yes";
+  if (!invite) return "";
+  // Guessing codes: at most 20 tries an hour per address (a code is 60 random bits anyway).
+  if (await limited(env, ip, "invite", 20)) return "";
+  return (await inviteLetsIn(env, invite)) ? "invite" : "";
 }
 
 // Limits per caller address (requests an hour), so one address cannot walk through e-mails or send letters.
@@ -403,7 +415,11 @@ export async function accountRequest(request, env, url, ip) {
   const id = (await sha256hex("uh-account\n" + email)).slice(0, 32);
   const account = object(env, id);
   body.email = email;
-  if ((action === "signup" || action === "register") && !allowed(env, email)) return json({ error: "closed" }, 403);
+  let why = "";
+  if (action === "signup" || action === "register") {
+    why = await allowed(env, email, typeof body.invite === "string" ? body.invite : "", ip);
+    if (!why) return json({ error: "closed" }, 403);
+  }
 
   if (action === "forgot" || action === "signup") {
     if (!env.BREVO_API_KEY || !env.MAIL_FROM) return json({ error: "no mail" }, 501);
@@ -419,6 +435,7 @@ export async function accountRequest(request, env, url, ip) {
 
   const method = { salt: "salt", register: "register", login: "login", reset: "reset" };
   const result = await account[method[action]](body, ip);
+  if (why === "invite" && result.status === 200) await inviteLetsIn(env, body.invite, true); // one registration used
   // The token names its account, so the next request finds it without the e-mail.
   if (result.body.session) result.body.session = id + "." + result.body.session;
   return json(result.body, result.status);

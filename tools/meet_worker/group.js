@@ -53,6 +53,10 @@ const ENDPOINT = /^[0-9A-Za-z.:[\]-]{3,80}$/;
 const WG_ADDRESS = /^10\.47\.0\.\d{1,3}$/;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const MAX_BODY = 16 * 1024;
+// An invitation code lets a new person make a cloud account (account.js «allowed»; owner 2026-12-22) only while it is
+// fresh and not used up; joining the group with it is not limited by this (the owner or an admin approves anyway).
+const CODE_LIFE_S = 14 * 24 * 3600;
+const CODE_REGISTRATIONS = 20;
 const WRITES_PER_HOUR = 600;
 
 const json = (value, status = 200) =>
@@ -161,6 +165,8 @@ export class Groups extends DurableObject {
       members: { [me]: { email, callsign: clean(callsign), role: "owner", since: now(), stations: {} } },
       requests: {},
       code,
+      codeAt: now(),
+      codeUses: 0,
       cameras: {},
       hub: null,
       service: "",
@@ -290,6 +296,8 @@ export class Groups extends DurableObject {
         if (!manager) return fail("role", 403);
         const old = group.code;
         group.code = newCode();
+        group.codeAt = now();
+        group.codeUses = 0;
         return done({ code: group.code, old });
       }
       case "me": {
@@ -400,6 +408,19 @@ export class Groups extends DurableObject {
     if (wasOwner) (rest.find(([, m]) => m.role === "admin") || rest[0])[1].role = "owner";
     await this.save(group, me, "account-deleted", me);
     return { mine, freed: [], code: "" };
+  }
+
+  // May this invitation code let a new person register (fresh, not used up)? spend: count one registration.
+  async codeLetsIn(code, spend) {
+    const group = await this.group();
+    if (!group || group.code !== code) return false;
+    const uses = group.codeUses || 0;
+    if (now() - (group.codeAt || group.created) > CODE_LIFE_S || uses >= CODE_REGISTRATIONS) return false;
+    if (spend) {
+      group.codeUses = uses + 1;
+      await this.ctx.storage.put("g", group);
+    }
+    return true;
   }
 
   // --- an account's groups ("a:<account id>") ------------------------------------------------------------
@@ -584,6 +605,14 @@ export async function groupRequest(request, env, url, ip) {
     return json({ ok: true });
   }
   return out(result);
+}
+
+// A new account by a group's invitation code (account.js): true when the code is live; spend: count one registration.
+export async function inviteLetsIn(env, code, spend = false) {
+  const plain = normCode(code);
+  if (!plain || !env.GROUPS) return false;
+  const id = await (await codeObject(env, plain)).target();
+  return GROUP_ID.test(id) ? object(env, "g:" + id).codeLetsIn(plain, spend) : false;
 }
 
 // POST /v1/account/delete {authKey}: the password once more, then the account leaves every group (an owner's group

@@ -38,7 +38,7 @@ def said(name):
 
 Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str, 'note': str,
                        'busy': bool, 'codeSent': bool, 'confirming': bool},
-             {'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')),
+             {'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')), 'setInvite': ((str,), str, lambda self, c: ''),
               'joinLater': ((str, str), None, said('joinLater')), 'sendAgain': ((), None, said('sendAgain')),
               'logoutOthers': ((str, str), str, lambda self, a, b: (calls.append(('logoutOthers', a, b)), '')[1]),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),

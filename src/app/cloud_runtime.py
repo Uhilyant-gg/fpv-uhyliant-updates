@@ -46,6 +46,8 @@ TEXT = {
     "станцію.",
     "exists": "У хмарі вже є акаунт з цією поштою, але з іншим паролем. Введіть той пароль.",
     "closed": "Ця пошта не дозволена в хмарі (список ACCOUNT_EMAILS).",
+    "invite": "Код запрошення неправильний або вже не діє (код живе 14 днів). Попросіть у власника групи новий. "
+    "Станція працює й без хмари.",
     "code": "Код із листа неправильний або вже не діє.",
     "no mail": "Листи ще не налаштовані (ключ Brevo).",
     "mail": "Лист не відправився. Спробуйте ще раз.",
@@ -77,6 +79,8 @@ class CloudAccount(QObject):
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
         self.on_logout_others = None  # main: the station's keys and the cameras' password change (key_rotation)
+        self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
+        self._invite = ""
         data.pc_id = self._pc_id(pc_id_path)
         self._timer = QTimer(self)
         self._timer.setInterval(EVERY_MS)
@@ -171,6 +175,11 @@ class CloudAccount(QObject):
 
     def _put_pending(self, value, person=None) -> None:
         person = person or self._account.personId
+        value = dict(value)
+        if "i" not in value:  # the group invitation code stays with the waiting account until it is in the cloud
+            invite = self._pending(person).get("i") if person else ""
+            if invite:
+                value["i"] = invite
         try:
             self._vault.put("cloud/pending-" + person, json.dumps(value).encode("utf-8"))
         except Exception:  # noqa: BLE001 - not kept: the password is asked in «Акаунт» later
@@ -285,6 +294,8 @@ class CloudAccount(QObject):
                     self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
                 if error == "offline" and quiet:
                     pass
+                elif error == "closed" and self._invite_code():
+                    self._message = TEXT["invite"]
                 elif error:
                     self._message = TEXT.get(error, "Хмара відповіла помилкою. Спробуйте пізніше.")
                 else:
@@ -309,8 +320,28 @@ class CloudAccount(QObject):
         if not self.available or not self._account.personId or not self._account.email:
             return
         self._stuck = False
-        self._put_pending({"p": str(password)})
+        self._put_pending({"p": str(password), **({"i": self._invite} if self._invite else {})})
         self._enable(password)
+
+    @Slot(str, result=str)
+    def setInvite(self, code):
+        """The group invitation code typed in the first-run wizard (optional): it goes with the registration (it lets
+        a new person in while the cloud keeps a list of e-mails) and, once the account is in the cloud, files the join
+        request by itself. '' or a plain reason."""
+        import cloud_groups
+
+        code = str(code or "").strip()
+        if not code:
+            self._invite = ""
+            return ""
+        plain = cloud_groups.norm_code(code)
+        if not plain:
+            return "Код запрошення неправильний: він має вигляд UH-XXXX-XXXX-XXXX. Перевірте його або залиште поле порожнім."
+        self._invite = plain
+        return ""
+
+    def _invite_code(self) -> str:
+        return self._invite or str(self._pending().get("i") or "")
 
     @Slot(str, str)
     def joinLater(self, person_id, password):
@@ -354,6 +385,7 @@ class CloudAccount(QObject):
         # again, when the cloud lost it: then this PC's copy goes up by itself.
         may_register = self._account.password_ok(password) or (not self._link() and not self._account.hasPassword)
         client = self._client
+        invite = self._invite_code()
 
         def job():
             try:
@@ -364,7 +396,7 @@ class CloudAccount(QObject):
                 if not may_register:
                     raise cloud_api.CloudError("not station") from error
             # No such account (or another password: then «exists»): first a letter confirms the address.
-            client.signup(email)
+            client.signup(email, invite)
             return None
 
         def finish(session):
@@ -380,12 +412,17 @@ class CloudAccount(QObject):
 
     def _signed_up(self, password, session):
         self._confirm = None
+        invite = self._invite_code()
         if self._account.password_ok(password):
             self._account.rememberPassword(password)
         else:
             self._account.adopt_password(password)
         self._new_link(session)
         self._soon.start()
+        self._invite = ""
+        # The same invitation code files the join request by itself: the pilot never types it twice.
+        if invite and self.on_invite is not None:
+            self.on_invite(invite)
 
     @Slot(str)
     def confirm(self, code):
@@ -398,7 +435,10 @@ class CloudAccount(QObject):
             return self._say("Пошта акаунта змінилась: введіть пароль акаунта ще раз.")
         client = self._client
         self._confirm = (email, password)
-        self._run(lambda: client.register(email, str(code).strip(), password), lambda s: self._signed_up(password, s))
+        invite = self._invite_code()
+        self._run(
+            lambda: client.register(email, str(code).strip(), password, invite), lambda s: self._signed_up(password, s)
+        )
 
     @Slot()
     def sendAgain(self):
@@ -414,7 +454,8 @@ class CloudAccount(QObject):
                 self._put_pending({"p": password, "sent": int(time.time())})
             self._message = "Новий лист із кодом відправлено на " + email + "."
 
-        self._run(lambda: client.signup(email), finish)
+        invite = self._invite_code()
+        self._run(lambda: client.signup(email, invite), finish)
 
     # --- signing in on a station without an account ------------------------------------------------------
     def _arrive(self, session, password, document):

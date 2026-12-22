@@ -6,7 +6,12 @@ import { loadWorker, namespace } from "./load_worker.mjs";
 
 const mod = await loadWorker();
 const flags = process.argv.slice(2);
-const env = { WHERE: namespace(mod.Where), ACCOUNT: namespace(mod.Account), LICENCES_DB: namespace(mod.Licences) };
+const env = {
+  WHERE: namespace(mod.Where),
+  ACCOUNT: namespace(mod.Account),
+  LICENCES_DB: namespace(mod.Licences),
+  GROUPS: namespace(mod.Groups),
+};
 if (!flags.includes("--no-mail")) Object.assign(env, { BREVO_API_KEY: "test", MAIL_FROM: "station@example.com" });
 const emails = flags.find((f) => f.startsWith("--emails="));
 if (emails) env.ACCOUNT_EMAILS = emails.slice("--emails=".length);
