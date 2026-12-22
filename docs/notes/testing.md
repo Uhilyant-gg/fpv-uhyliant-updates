@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- A CRASH OF THE TEST PROCESS (2026-12-22, CI run 51129532815, linux-tests 3/3, exit code 139): seen once, right after the last
+  test of `test_cloud_runtime.py`; the same commit passed the job in the PR and in the next full run, five repeats on Windows
+  too. Cause NOT found: pytest keeps fd 2 in a file while a test runs, so the stack was lost with the process.
+  `conftest.py` writes it to the real stderr now: when it comes again, read the stack in the job's log.
 - CI SPEED AND FLAKES (owner 2026-12-16: a release in 30-40 min, not 1.5 h). verify.yml: job `changes` decides the path;
   the full path runs `linux-tests` (3 shards), `windows-full-suite` (3 shards, not on PRs), `virtual-camera-net`
   (WireGuard/TURN/net_move/net_priority benches), `virtual-camera-e2e` (station vs the virtual camera), two

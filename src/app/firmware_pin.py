@@ -17,6 +17,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.47 (2026-12-22): a new build, fw 5e50e583: only the agent is new (station #880: after a camera restart in flight
+    # the agent the image started takes the controls itself), md5 e7278add (fw#80). Boot scripts and kernel as in v2.1.46.
     # v2.1.46 (2026-12-22): same fw a3ead605 as v2.1.45, retagged so the camera number equals the station's; the same agent,
     # md5 50253184.
     # v2.1.45 (2026-12-22): a new build, fw a3ead605: fw#77 (uhwg: several stations, the camera's cloud pass),
@@ -115,13 +117,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.46",
-        "version": "2.1.46",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.46/"
+        "build": "v2.1.47",
+        "version": "2.1.47",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.47/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "7d004d97fd8e37c9add721b7bae1824811f49fe37e6b426c9b166fe4b2031cf0",
-        "size": 7102764,
-        "agent_md5": "5025318488f65d515416d88c1e06e086",
+        "sha256": "55a578d4bf8a62fa2b5643289ace57e87e188c9c3d08659a15d176e698db26ac",
+        "size": 7105063,
+        "agent_md5": "e7278add38da7df2f90b5fb58cb65817",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
