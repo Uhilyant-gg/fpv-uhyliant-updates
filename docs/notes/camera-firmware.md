@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE CAMERA HUNG IN FLIGHT: A KERNEL BUG IN `mi_sys` (bench 2.1.47, 2026-12-22; fix fpv-uhyliant-firmware#82, its own PR, NOT
+  released, NOT repeated or checked on the camera). Cause, read from the machine code of the driver in the flashed image (the
+  same file as the SDK's): for each open VPE output port the video thread looks at the user depth (0 = skip the port), does
+  other work, then looks at the port's buffer count, and 0 there is a kernel BUG. Our `port_close` (uh_zone.c) called
+  `MI_SYS_SetChnOutputPortDepth(port, 0, 0)` and only then disabled the port: a close between the two looks = the camera hangs
+  until the watchdog restarts it. The registers of the crash say the same: port 1, 640x360, count 0.
+  When it closes: about 3 s after the station's last `arm=1` (camera_zone `_arm`: «Захват цілі» on and no video of the station's
+  own, so right after the video returns from a camera restart or a lost link; the times of the crash fit), and when the zone
+  window is switched off or changes its size. Fix: the count is never 0 (`uh_zone_port_off`: depth 0, count 4, then disable);
+  a host test tries every order of the two threads and fails with the old call. MJPG for camera 2 (#81) opens no VPE port and
+  closes none, it only adds load. The same (0, 0) close is in Waybeam's own QR reader and yolo code, which the station does
+  not use: not changed.
 - ONE VERSION NUMBER (owner 2026-12-15: «версії прошивки камери і прошивки станції мають збігатися»): from 2.1.25 the
   station X.Y.Z ships Uhiles X.Y.Z. Release flow (coordinator): merge the station PRs → in fpv-uhyliant-firmware run
   `python tools/sync_agent.py` (the station's main) and merge → tag that firmware commit `vX.Y.Z` (the image's

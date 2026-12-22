@@ -41,11 +41,11 @@ PROFILES: dict[str, dict] = {
         "usb": "yuyv",
     },
     "inav": {
-        "text": "INAV 7.1 (MSP) без приймача на камері, без камери 2",
+        "text": "INAV 7.1 (MSP) без приймача на камері, камера 2 лише з MJPG (тепловізор)",
         "mavlink": False,
         "betaflight": {"variant": "INAV", "version": (7, 1, 0), "api": (2, 5), "board": "SPRF"},
         "crsf": False,
-        "usb": "",
+        "usb": "mjpg",
     },
 }
 # What CI runs besides the bench drone's full e2e: every push to main all of them, a pull request one (drone_e2e.py).

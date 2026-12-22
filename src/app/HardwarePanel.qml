@@ -270,9 +270,12 @@ Item {
    var s = list[i]
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   var usb = (s.kind === "thermal" || s.id === "thermal" || w.streamId === "thermal") && featuresKnown ? (cameraFeatures.usbText || "") : ""
-   out.push({name: s.name || w.name || ("Кам " + (s.number || w.number || i + 2)), kind: s.kind || w.kind, number: s.number || w.number || i + 2,
-             slot: s.slot === undefined ? (wins.length > i ? i : -1) : s.slot, fps: w.fps || 0, usb: usb})
+   // The USB device that is there now (camera_pip); what was read of the camera once would name the one before a swap.
+   var usb = !(s.kind === "thermal" || s.id === "thermal" || w.streamId === "thermal") ? "" : (usbShown ? cameraPip.deviceName : (featuresKnown ? (cameraFeatures.usbText || "") : ""))
+   // «· тепловізор» after a stream's plain number only: camera 2's own name says what is plugged in (a card is no thermal)
+   var word = (s.kind || w.kind) === "thermal" && s.id !== "uh-thermal" ? " · тепловізор" : ""
+   out.push({name: (s.name || w.name || ("Кам " + (s.number || w.number || i + 2))) + word, kind: s.kind || w.kind, number: s.number || w.number || i + 2,
+             slot: s.slot === undefined ? (wins.length > i ? i : -1) : s.slot, fps: w.fps || 0, usb: usb, why: w.why || "", rest: w.rest || ""})
   }
   return out
  }
@@ -332,7 +335,7 @@ Item {
   var streams = otherStreams()
   for (var i = 0; i < streams.length; i++) {
    var s = streams[i]
-   out.push({k: s.name + (s.kind === "thermal" ? " · тепловізор" : ""), v: (s.slot < 0 ? "на паузі" : (s.fps > 0 ? s.fps + " к/с" : "підключення…")) + (s.usb ? " · " + s.usb : ""), obj: "hardwareStream" + s.number,
+   out.push({k: s.name, v: (s.slot < 0 ? "на паузі" : (s.fps > 0 ? s.fps + " к/с" : (s.why || s.rest || "підключення…"))) + (s.usb ? " · " + s.usb : ""), obj: "hardwareStream" + s.number,
              level: check.streams[i] && check.streams[i].level === "warn" ? "warn" : ""})
   }
   if (root.trends !== null && root.trends.cellWarning) out.push({k: "Батарея", v: root.trends.cellWarning, obj: "hardwareCellTrend", level: "warn"})
@@ -484,8 +487,8 @@ Item {
       required property int index
       objectName: "hardwareStreamRow" + modelData.number
       icon: "camera"
-      name: modelData.name + (modelData.kind === "thermal" ? " · тепловізор" : "")
-      value: modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : "підключення…")
+      name: modelData.name
+      value: modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : (modelData.why !== "" ? "не надсилає" : (modelData.rest !== "" ? "пауза" : "підключення…")))
       dots: [check.streams[index] ? check.streams[index].level : "off"]
       topLine: true
       showChevron: root.expanded

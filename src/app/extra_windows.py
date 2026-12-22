@@ -331,7 +331,9 @@ class ExtraWindowsRuntime(QObject):
                     "kbps": self._kbps(slot),
                     "transport": self._transport.get(index, "") if slot["open"] else "",
                     # camera 2 cannot send at all: the window says why instead of staying black
-                    "why": self._cannot_why(slot) if slot["open"] else "",
+                    "why": self._pip_says(slot, "cannotWhy"),
+                    # the camera paused it (the link, its processor, its heat): «Обладнання» tells it
+                    "rest": self._pip_says(slot, "pauseWhy"),
                 }
             )
         return out
@@ -406,9 +408,9 @@ class ExtraWindowsRuntime(QObject):
             return ""
         return str(getattr(pip, "notSendingWhy", "") or "")
 
-    def _cannot_why(self, slot) -> str:
-        pip = self._pip() if slot["streamId"] == THERMAL_ID and not self._demo else None
-        return str(getattr(pip, "cannotWhy", "") or "")
+    def _pip_says(self, slot, name: str) -> str:
+        pip = self._pip() if slot["open"] and slot["streamId"] == THERMAL_ID and not self._demo else None
+        return str(getattr(pip, name, "") or "")
 
     @Property(str, notify=changed)
     def mainId(self):
@@ -430,13 +432,22 @@ class ExtraWindowsRuntime(QObject):
         return self._cam(1) if self._streams() else ""
 
     # --- how each stream is shown in its window -----------------------------------
+    def _pc_key(self, stream_id) -> str:
+        """Where this PC's picture levels of a stream are kept: camera 2's belong to its USB device, not to the window
+        (a card swapped for a USB camera must not leave it the card's brightness). "" = no device, no levels."""
+        if stream_id != THERMAL_ID:
+            return stream_id
+        dev = str(getattr(self._pip(), "deviceId", "") or "")
+        return f"{THERMAL_ID}@{dev}" if dev else ""
+
     @Slot(str, result="QVariantMap")
     def display(self, stream_id):
-        saved = (self._camera_data().get("display") or {}).get(stream_id) or {}
+        kept = self._camera_data().get("display") or {}
+        saved, levels = kept.get(stream_id) or {}, kept.get(self._pc_key(stream_id)) or {}
         out = dict(DISPLAY_DEFAULT)
         out.update({k: bool(saved[k]) for k in DISPLAY_DEFAULT if k in saved})
         for key in PC_PICTURE_KEYS:
-            value = _pc_level(saved.get(key))
+            value = _pc_level(levels.get(key))
             if value:
                 out[key] = value
         return out
@@ -458,11 +469,13 @@ class ExtraWindowsRuntime(QObject):
                 for old in RETIRED_PICTURE_KEYS:
                     saved.pop(old, None)
         if key in PC_PICTURE_KEYS:
-            level = _pc_level(value)
+            level, where = _pc_level(value), self._pc_key(stream_id)
+            if not where:
+                return  # unplugged this very moment
             if level:
-                display.setdefault(stream_id, {})[key] = level
+                display.setdefault(where, {})[key] = level
             else:
-                (display.get(stream_id) or {}).pop(key, None)
+                (display.get(where) or {}).pop(key, None)
         else:
             display.setdefault(stream_id, {})[key] = bool(value)
         entry["display"] = display

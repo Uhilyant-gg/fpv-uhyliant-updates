@@ -147,7 +147,10 @@ class VirtualCamera:
         self.zone = None  # its zone window module (our image v0.2.14+)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
         self.drone = "bench"  # drones.py: which drone is around the camera (console «дрон»)
-        self.usb_kind = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`): usb_camera
+        self.usb_kind = (
+            ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg", "h264" (console `usb`): usb_camera
+        )
+        self.usb_load = ""  # how much of the CPU is left for an MJPG camera 2: a key of waybeam.MJPG_LOAD
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
         self.streamer = None
@@ -179,8 +182,9 @@ class VirtualCamera:
         shutil.rmtree(node, ignore_errors=True)
         if self.usb_kind:
             (node / "device").mkdir(parents=True)
-            (node / "name").write_text("USB Video" + chr(10), encoding="utf-8")
-            (node / "idVendor").write_text("534d" + chr(10), encoding="utf-8")
+            usb = waybeam.PIP_USB.get(self.usb_kind) or waybeam.PIP_USB["yuyv"]
+            (node / "name").write_text(usb["name"] + chr(10), encoding="utf-8")
+            (node / "idVendor").write_text(usb["id"][:4] + chr(10), encoding="utf-8")
 
     def _event(self, kind, text):
         self.events.append({"at": round(time.time(), 3), "kind": kind, "text": text})
@@ -481,7 +485,9 @@ class VirtualCamera:
             else None
         )
         self.pip = (
-            waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera) if self.ours else None
+            waybeam.Pip(rootfs.inside(self.root, waybeam.PIP_CONFIG), lambda: self.usb_camera, lambda: self.usb_load)
+            if self.ours
+            else None
         )
         self.zone = waybeam.Zone(rootfs.inside(self.root, waybeam.ZONE_CONFIG), self.pip) if self.ours else None
         self.picture = (
