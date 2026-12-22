@@ -370,6 +370,24 @@ def build(rt):
     rt.camera_flash.cloud_release = camera_release
     cloud.changed.connect(camera_release.flush_later)
     camera_release.flush_later()
+    # This account's cameras are in its cloud group by themselves (owner 2026-12-22): looked at after every read of the
+    # group and every change of the cameras, only while the station is idle on the ground.
+    from cloud_cameras import CloudCameras
+
+    group.cloud_cameras = camera_release.cameras = CloudCameras(
+        group.cloud,
+        d,
+        ACCOUNT_DATA / 'cloud-cameras.json',
+        idle=station_idle,
+        adders=group.camera_adders,
+        releasing=camera_release.waiting,
+    )
+    group.cloud_cameras.changed.connect(group.changed)
+    group.cloud.changed.connect(group.cloud_cameras.look)
+    d.changed.connect(group.cloud_cameras.soon)
+    d.deviceForgotten.connect(group.cloud_cameras.forgotten)
+    # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
+    cloud.on_delete = group.leave_all_job
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):

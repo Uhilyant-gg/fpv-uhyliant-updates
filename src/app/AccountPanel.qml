@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The current account: call sign, the e-mail (needed for groups and password recovery), the
-// password («Пароль задано ✓», fields only when changing it) and deleting the account from this
-// station. Leaving a server is done in that server's settings. Accounts are switched in the 👤 list
+// password («Пароль задано ✓», fields only when changing it) and, at the very bottom, taking the account off this
+// PC or deleting it for good (from the cloud too). Leaving a server is done in that server's settings. Accounts are switched in the 👤 list
 // on the home screen; servers in "Сервери".
 Item {
  id: root
@@ -25,7 +25,7 @@ Item {
   return !root.edited
  }
  // «Видалити акаунт?» waits: only its buttons.
- readonly property bool closeBlocked: danger.asking
+ readonly property bool closeBlocked: danger.asking || forever.asking
  readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
  // The cloud account is known by its e-mail: it is not changed while the cloud is on.
@@ -293,11 +293,13 @@ Item {
    }
   }
 
-  // Deleting the account: set apart at the very bottom, always asked first (with its password).
+  // Set apart at the very bottom, always asked first (with the password): the account off this PC, or, an account in the
+  // cloud, deleted for good. Outside the cloud there is only this PC's copy, so one button.
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 18 }
   ColumnLayout {
    id: danger
    objectName: "accountDanger"
+   visible: !forever.asking
    Layout.fillWidth: true
    spacing: 8
    property bool asking: false
@@ -307,7 +309,7 @@ Item {
     spacing: 10
     Button {
      objectName: "accountRemove"
-     text: "Видалити акаунт…"
+     text: root.inCloud ? "Прибрати з цього ПК…" : "Видалити акаунт…"
      flat: true
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
@@ -316,10 +318,11 @@ Item {
     }
     Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
-   Text { visible: danger.asking; text: "Видалити акаунт «" + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
+   Text { visible: danger.asking; text: (root.inCloud ? "Прибрати з цього ПК акаунт «" : "Видалити акаунт «") + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
    Text {
     visible: danger.asking
     text: "Акаунт, його сервери й налаштування зникнуть з цієї станції (дані відкладуться окремою папкою на диску). Станція перезапуститься."
+      + (root.inCloud ? " У хмарі акаунт лишається: увійти в нього можна знову на будь-якому ПК." : "")
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
    RowLayout {
@@ -335,9 +338,75 @@ Item {
     Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = false; removePassword.text = ""; dangerError.text = "" } }
     Button {
      objectName: "accountDangerConfirm"
-     text: "Видалити акаунт"
+     text: root.inCloud ? "Прибрати з цього ПК" : "Видалити акаунт"
      onClicked: { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
      contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
+   }
+  }
+  // «Видалити акаунт назавжди» (cloud_runtime.deleteAccount): nothing changes here unless the cloud deleted it.
+  ColumnLayout {
+   id: forever
+   objectName: "accountForever"
+   visible: root.inCloud && !danger.asking
+   Layout.fillWidth: true
+   spacing: 8
+   property bool asking: false
+   property bool started: false
+   property string error: ""
+   function close() { asking = false; started = false; error = ""; foreverPassword.text = "" }
+   RowLayout {
+    visible: !forever.asking
+    Layout.fillWidth: true
+    spacing: 10
+    Button {
+     objectName: "accountForeverStart"
+     text: "Видалити акаунт назавжди…"
+     flat: true
+     enabled: !account.inFlight
+     Layout.preferredHeight: theme.target
+     onClicked: forever.asking = true
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    }
+    Text { text: account.inFlight ? "Під час польоту недоступно." : "І з хмари, без повернення."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
+   }
+   Text { visible: forever.asking; text: "Видалити акаунт «" + account.displayName + "» назавжди?"; color: theme.bad; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   Text {
+    objectName: "accountForeverWhat"
+    visible: forever.asking
+    text: "З хмари зникнуть без повернення:\n"
+      + "•  акаунт " + account.email + ", його сервери, пресети й налаштування;\n"
+      + "•  паролі камер: самі камери вийдуть із груп і звільняться для нового власника;\n"
+      + "•  ваші групи: кожна перейде адміну або найдавнішому учаснику, а якщо в ній лише ви — зникне. Мережа групи, що працює через цей ПК, зупиниться.\n"
+      + "З цього ПК акаунт теж зникне (дані відкладуться окремою папкою на диску), станція перезапуститься. На інших ваших ПК лишиться копія — приберіть акаунт і там."
+    color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   RowLayout {
+    visible: forever.asking
+    Layout.fillWidth: true
+    Text { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
+    TextField { id: foreverPassword; objectName: "accountForeverPassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
+   }
+   RowLayout {
+    visible: forever.asking
+    Layout.fillWidth: true
+    Text {
+     objectName: "accountForeverError"
+     text: forever.error !== "" ? forever.error : (!forever.started || !root.cloudKnown ? "" : (cloudAccount.busy ? "Видаляю…" : cloudAccount.message))
+     color: forever.error === "" && forever.started && root.cloudKnown && cloudAccount.busy ? theme.textDim : theme.bad
+     font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    Button { text: "Скасувати"; flat: true; enabled: !forever.started || !root.cloudKnown || !cloudAccount.busy; onClicked: forever.close() }
+    Button {
+     objectName: "accountForeverConfirm"
+     text: "Видалити назавжди"
+     enabled: root.cloudKnown && !cloudAccount.busy && foreverPassword.text !== ""
+     onClicked: {
+      forever.error = cloudAccount.deleteAccount(foreverPassword.text)
+      forever.started = forever.error === ""
+      foreverPassword.text = ""
+     }
+     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
   }

@@ -10,6 +10,7 @@ Item {
  signal closeRequested()
  property string message: ""
  property string nameMessage: ""
+ readonly property var cameras: groupServer.cameras || []
  // The window is only as tall as what it shows (owner, 2026-12-10: no empty space).
  readonly property real wantedHeight: header.implicitHeight + 12 + body.implicitHeight
  // Closed by a click outside or Esc (CenterPopup.saveEdits): a typed station name is saved first, like «Зберегти».
@@ -339,6 +340,22 @@ Item {
      Button { visible: groupServer.inCloud ? (modelData.role !== "owner" && !!modelData.removable) : modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
+   }
+   // The group's cameras in the cloud and whose each is: every member sees them. The station adds and takes them out by
+   // itself (cloud_cameras); a camera the cloud refused is said in one line.
+   Text { visible: root.cameras.length > 0; text: "Камери групи (" + root.cameras.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   Repeater {
+    model: root.cameras
+    delegate: Text {
+     required property var modelData
+     objectName: "groupCamera"
+     text: modelData.name + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.me ? " (ви)" : "")
+     color: theme.textDim; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true
+    }
+   }
+   Repeater {
+    model: groupServer.cameraNotes || []
+    delegate: Text { required property var modelData; objectName: "groupCameraNote"; text: modelData; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
   // Leaving the current server (a member), deleting the own group (the owner) or removing the local

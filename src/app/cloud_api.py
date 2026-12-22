@@ -133,6 +133,15 @@ class CloudClient:
         answer = self._account("password", self._new_password(password, session.email), session.token)
         return Session(session.email, answer["session"])
 
+    def delete_account(self, session: Session, password: str) -> None:
+        """The account and everything it keeps in the cloud go for good; the password once more."""
+        salt = self._account("salt", {"email": session.email})["salt"]
+        try:
+            body = {"authKey": auth_key(password, bytes.fromhex(salt))}
+        except (ValueError, TypeError) as error:
+            raise CloudError("server") from error
+        self._account("delete", body, session.token)
+
     def forgot(self, email: str) -> None:
         self._account("forgot", {"email": email})
 

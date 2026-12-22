@@ -23,7 +23,7 @@ Popup {
  property bool confirmDelete: false
  property bool confirmArchive: false
  property bool confirmStock: false
- // The cloud keeps the camera another account's (camera_release.note_for): said before «Так, повернути».
+ // What the cloud does with this camera then (camera_release.note_for): freed, kept its owner's, or nothing to say.
  property string stockCloudNote: confirmStock && cameraReflash && typeof cameraReflash.cloudNote === "function" ? cameraReflash.cloudNote(deviceId) : ""
  readonly property bool reflashKnown: typeof cameraReflash !== "undefined" && cameraReflash !== null
  // «Повернути стандартну прошивку» (owner 2026-12-21): what the network flash says for this camera.
@@ -705,7 +705,7 @@ Popup {
    title: "Повернути стандартну прошивку OpenIPC?"
    textName: "cameraRestoreStockWhat"
    text: "Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
-    + (root.stockCloudNote !== "" ? " " + root.stockCloudNote : " У хмарі камера вийде з групи й звільниться для нового власника.")
+    + (root.stockCloudNote !== "" ? " " + root.stockCloudNote : "")
    RowLayout {
     spacing: 6
     WindowButton { objectName: "cameraRestoreStockYes"; text: "Так, повернути"; danger: true; enabled: root.flyingBy === ""; onClicked: { root.confirmStock = false; cameraReflash.restoreStock(root.deviceId) } }

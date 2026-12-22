@@ -40,6 +40,7 @@ Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message'
                        'busy': bool, 'codeSent': bool, 'confirming': bool},
              {'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')), 'setInvite': ((str,), str, lambda self, c: ''),
               'joinLater': ((str, str), None, said('joinLater')), 'sendAgain': ((), None, said('sendAgain')),
+              'deleteAccount': ((str,), str, lambda self, p: (calls.append(('delete', p)), self._v.get('refuse', ''))[1]),
               'logoutOthers': ((str, str), str, lambda self, a, b: (calls.append(('logoutOthers', a, b)), '')[1]),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
               'resetPassword': ((str, str, str), None, said('reset')),
@@ -57,13 +58,14 @@ Group = make('Group', {'status': str, 'message': str})
 Rotation = make('Rotation', {'state': 'QVariantMap'})
 cloud = Cloud(available=True, state='off', status='Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК.',
               message='', note='Хмара: введіть пароль акаунта в «Акаунті».', busy=False, codeSent=False, confirming=False)
+Passwords = make('Passwords', {'coverage': 'QVariantMap'})
 rotation = Rotation(state={'at': 0, 'left': []})
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
                   inFlight=False, personId='p1', stationName='', lastCreatedId='', activeId='a')
 engine = QQmlEngine()
 ctx = engine.rootContext()
 keep = {'account': account, 'cloudAccount': cloud, 'devicesModel': Devices(items=[]),
-        'groupServer': Group(status='', message=''), 'keyRotation': rotation}
+        'groupServer': Group(status='', message=''), 'keyRotation': rotation, 'cameraPasswords': Passwords(coverage={'total': 2, 'on': 2})}
 for name, obj in keep.items():
     ctx.setContextProperty(name, obj)
 
@@ -141,6 +143,44 @@ assert 'Ніс, Хвіст' in find(panel, 'accountRotationState').property('tex
 cloud.set(message='✓ Інші ПК вийшли з акаунта. Ключі станції й пароль камер змінено; камери отримають їх самі, щойно будуть на зв’язку на землі.')
 app.processEvents()
 
+# «Видалити акаунт назавжди»: apart from «Прибрати з цього ПК», asked first with what is erased and the password again.
+assert find(panel, 'accountRemove').property('text') == 'Прибрати з цього ПК…'
+account.set(inFlight=True)
+app.processEvents()
+assert not find(panel, 'accountForeverStart').property('enabled'), 'never in flight'
+account.set(inFlight=False)
+app.processEvents()
+click(panel, 'accountForeverStart')
+assert not any(c[0] == 'delete' for c in calls) and panel.property('closeBlocked')
+assert not find(panel, 'accountRemove').property('visible'), 'one question at a time'
+what = find(panel, 'accountForeverWhat').property('text')
+for part in ('без повернення', 'pilot@example.com', 'паролі камер', 'звільняться для нового власника', 'перейде адміну',
+             'Мережа групи', 'На інших ваших ПК лишиться копія'):
+    assert part in what, part
+assert not find(panel, 'accountForeverConfirm').property('enabled'), 'only with the password'
+cloud._v['refuse'] = 'Пароль неправильний.'
+find(panel, 'accountForeverPassword').setProperty('text', 'wrong one')
+app.processEvents()
+click(panel, 'accountForeverConfirm')
+assert find(panel, 'accountForeverError').property('text') == 'Пароль неправильний.'
+assert find(panel, 'accountForeverPassword').property('text') == '', 'the password does not stay in the field'
+cloud._v['refuse'] = ''
+find(panel, 'accountForeverPassword').setProperty('text', 'another long one')
+click(panel, 'accountForeverConfirm')
+assert calls[-1] == ('delete', 'another long one')
+cloud.set(busy=True)
+app.processEvents()
+assert find(panel, 'accountForeverError').property('text') == 'Видаляю…'
+cloud.set(busy=False, message='Немає зв’язку з хмарою: працюємо з копією на цьому ПК.')
+app.processEvents()
+assert find(panel, 'accountForeverError').property('text').startswith('Немає зв’язку з хмарою')
+cloud.set(state='off', message='')
+app.processEvents()
+assert not find(panel, 'accountForever').property('visible'), 'not in the cloud: nothing to delete there'
+assert find(panel, 'accountRemove').property('text') == 'Видалити акаунт…'
+cloud.set(state='on')
+app.processEvents()
+
 shot = os.environ.get('UH_SHOT')
 if shot:
     SHOT = b'''import QtQuick
@@ -160,6 +200,7 @@ ApplicationWindow {
     shot_component.setData(SHOT, QUrl.fromLocalFile(str(Path('AccountPanelShot.qml').resolve())))
     window = shot_component.create()
     assert window is not None, shot_component.errors()
+    click(window, 'accountForeverStart')
     for _ in range(60): app.processEvents()
     window.grabWindow().save(shot)
 

@@ -1,0 +1,304 @@
+"""The station registers its account's cameras in the cloud group by itself (plan «акаунти і групи», step 3;
+tools/meet_worker/group.js actions ``camera`` / ``uncamera``).
+
+No button and no list of tasks: at every look the station compares its cameras with the group's cameras in the cloud and
+does the one thing that is missing, then looks again. So a camera just prepared, a group just made or joined, cameras
+that were there before and everything that could not be sent (no internet, signed out, the station restarted) are the
+same case. Only what the comparison cannot tell is kept (cloud-cameras.json next to the server's cameras): which cameras
+were in the group, and those forgotten here that still have to leave it.
+
+Whose camera: the account whose station added it (the group server's ``addedNode``); another pilot's camera, seen here
+because the group shares it, is never claimed. Which camera: every key it has, the chip first (licences.camera_hashes).
+
+A camera leaves the group when it is taken away here («Прибрати пристрій», «Втрачено», «Видалити»); it stays its
+account's, so nobody else can take it. The stock firmware frees it altogether (camera_release). A camera taken out from
+elsewhere (another PC, the group's owner) is not put back by itself until it is prepared anew or restored from the
+archive.
+
+Flight: nothing waits for this and nothing here touches a camera or a drone; it runs only while the station is idle on
+the ground, one call at a time, so a flight that starts stops it.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
+
+from json_store import read_json_dict, write_json_atomic
+from licences import camera_hashes
+
+SOON_MS = 2_000
+REFUSED_EVERY_S = 30 * 60  # a refused camera is asked for again (its owner may have freed it), at a start too
+BUSY_S = 10 * 60
+CAMERAS = '01'  # device_center: network cameras (a USB camera or a controller is nobody's in the cloud)
+GONE = ('', 'unknown', 'not found')  # «uncamera»: it is not in the group (any more)
+REFUSED = ('owned', 'in group', 'full', 'bad request', 'role')
+REFUSED_TEXT = {
+    'owned': '«{name}» у хмарі належить іншому акаунту, тому в групу її не додано. Літати можна як завжди; звільнити '
+    'її може лише той акаунт.',
+    'in group': '«{name}» уже в іншій вашій групі. Приберіть її там («Прибрати пристрій») — і вона сама додасться '
+    'сюди. Літати можна як завжди.',
+    'full': '«{name}» не вмістилась: у групі вже 100 камер. Приберіть зайву — і ця додасться сама. Літати можна як '
+    'завжди.',
+}
+
+
+def name_of(item) -> str:
+    """The camera's name as the cloud keeps it (group.js clean)."""
+    return re.sub('[\x00-\x1f\x7f]', '', str(item.get('displayName') or item.get('name') or '')).strip()[:40]
+
+
+def prepared_at(item) -> int:
+    prepared = (item.get('openipcIdentity') or {}).get('prepared') or {}
+    try:
+        return int(prepared.get('at') or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def trusted(item) -> bool:
+    """On the home screen, prepared, with a flash mark of this station or its group: only such a camera is registered."""
+    prepared = (item.get('openipcIdentity') or {}).get('prepared') or {}
+    return not item.get('archived') and item.get('onboardingState', 'ready') == 'ready' and bool(prepared.get('flash'))
+
+
+def node_account(group, node) -> str:
+    """The account of a station of the group ('' unknown); a station taken off the group is still known."""
+    hub = group.get('hub') or {}
+    if not node:
+        return ''
+    if node == hub.get('node'):
+        return str(hub.get('account') or '')
+    for member in group.get('members') or []:
+        if any(s.get('node') == node for s in member.get('stations') or []):
+            return str(member.get('id') or '')
+    return next((str(r.get('account') or '') for r in group.get('removed') or [] if r.get('node') == node), '')
+
+
+def is_mine(item, group, adders, own_node='') -> bool:
+    """This account added the camera. adders: {camera id: (the station that added it, its pilot's call sign)} as the
+    group server says; a camera it has not named yet is ours only when it never came from the server."""
+    if item['id'] not in adders:
+        return 'groupAddedBy' not in (item.get('openipcIdentity') or {})
+    node, callsign = adders[item['id']]
+    account = node_account(group, node)
+    if account:
+        return account == group.get('me')
+    if node and node == own_node:
+        return True
+    same = [m.get('id') for m in group.get('members') or [] if callsign and m.get('callsign') == callsign]
+    return same == [group.get('me')]
+
+
+class CloudCameras(QObject):
+    changed = Signal()
+    _call = Signal(object)
+
+    def __init__(
+        self, group, devices, path, idle=lambda: True, adders=lambda: ({}, ''), releasing=lambda: (), clock=time.time
+    ):
+        """group: cloud_groups.CloudGroup; adders(): (who added which camera, this station's node); releasing(): the
+        keys of cameras on the stock firmware that still wait to be freed (camera_release)."""
+        super().__init__()
+        self._group, self._devices, self._path = group, devices, path
+        self._idle, self._adders, self._releasing, self._clock = idle, adders, releasing, clock
+        data = read_json_dict(path)
+        cams, leave, refused = data.get('cameras'), data.get('leave'), data.get('refused')
+        # {device id: {id, gid, name, version, left, at}}: the cameras this station knows in the group. left: '' in it;
+        # 'archived', 'stock' or 'gone' (taken out elsewhere); at: when it was prepared then.
+        self._cams = {k: v for k, v in cams.items() if isinstance(v, dict)} if isinstance(cams, dict) else {}
+        self._leave = [x for x in leave if isinstance(x, dict)] if isinstance(leave, list) else []
+        self._refused = {k: str(v) for k, v in refused.items()} if isinstance(refused, dict) else {}
+        self._asked = {}  # device id -> when it was refused (this run)
+        self._busy, self._dirty, self._wait_until = False, False, 0.0
+        self._call.connect(self._run_call)
+        self._soon = QTimer(self)
+        self._soon.setSingleShot(True)
+        self._soon.setInterval(SOON_MS)
+        self._soon.timeout.connect(self.look)
+
+    @Slot(object)
+    def _run_call(self, fn):
+        fn()
+
+    def _save(self):
+        try:
+            write_json_atomic(self._path, {'cameras': self._cams, 'leave': self._leave, 'refused': self._refused})
+        except OSError:
+            pass  # compared again at the next start
+
+    # --- what happens on this station -------------------------------------------------------------------------
+    @Slot()
+    def soon(self):
+        """The cameras changed here: a look in a moment."""
+        if self._group.gid:
+            self._soon.start()
+
+    @Slot(str)
+    def forgotten(self, device_id):
+        """«Видалити»: the camera leaves the group even if that can be sent only later."""
+        entry = self._cams.pop(device_id, None)
+        self._refused.pop(device_id, None)
+        self._asked.pop(device_id, None)
+        if entry and not entry.get('left'):
+            self._leave.append({'gid': entry.get('gid', ''), 'id': entry.get('id', '')})
+        if entry:
+            self._save()
+            self.soon()
+
+    def stock_written(self, device_id):
+        """The stock firmware is on the camera (any thread): it is not registered again until it is prepared anew."""
+
+        def note():
+            item = next((x for x in self._devices.items if x.get('id') == device_id), None)
+            entry = self._cams.setdefault(device_id, {})
+            entry.update(left='stock', at=prepared_at(item or {}))
+            self._refused.pop(device_id, None)
+            self._save()
+            self.changed.emit()
+
+        self._call.emit(note)
+
+    # --- the look ---------------------------------------------------------------------------------------------
+    @Slot()
+    def look(self):
+        """Do the one thing that is missing in the cloud's group, then look again."""
+        group, gid = self._group.group, self._group.gid
+        if self._busy or not gid or not group.get('me') or self._group.offline or self._clock() < self._wait_until:
+            return
+        if not self._idle():
+            return
+        before = repr((self._cams, self._leave, self._refused))
+        step = self._next(gid, group)
+        if repr((self._cams, self._leave, self._refused)) != before:
+            self._save()
+            self.changed.emit()
+        if step is None:
+            if self._dirty:
+                self._dirty = False
+                self._group.refresh()
+            return
+        self._busy = True
+        self._group.camera_call(step['gid'], step['action'], step['body'], lambda e, a: self._finish(step, e, a))
+
+    def _next(self, gid, group):
+        # The keys of the cameras in use here: an older record of the same camera (archived, deleted) never takes it out.
+        live = {k for x in self._devices.items if trusted(x) for k in camera_hashes(x)[:8]}
+        self._leave = [x for x in self._leave if x.get('id') not in live]
+        for leave in self._leave:
+            return {'gid': leave.get('gid', ''), 'action': 'uncamera', 'body': {'camera': leave.get('id', '')}}
+        version, me = int(group.get('version') or 0), group['me']
+        manager = group.get('role') in ('owner', 'admin')
+        shown = {str(c.get('id')): c for c in group.get('cameras') or []}
+        (adders, own_node), releasing = self._adders(), set(self._releasing())
+        for item in self._devices.items:
+            did, keys = item['id'], camera_hashes(item)[:8]
+            if item.get('deviceGroup') != CAMERAS or not keys:
+                continue
+            entry = self._cams.get(did) or {}
+            here = entry.get('gid') == gid
+            if here and version < int(entry.get('version') or 0):
+                continue  # the copy of the group is older than this station's own change
+            cloud = next((shown[k] for k in ([entry.get('id')] if here else []) + keys if k in shown), None)
+            tried = self._clock() - self._asked.get(did, float('-inf')) < REFUSED_EVERY_S
+            if item.get('archived'):
+                if live & set(keys):
+                    continue
+                if cloud is None:
+                    if entry and entry.get('left') != 'stock':
+                        entry['left'] = 'archived'
+                elif (cloud.get('owner') == me or manager) and not tried:
+                    return self._step(did, gid, version, 'uncamera', {'camera': cloud['id']})
+                continue
+            if not trusted(item) or releasing & set(keys):
+                continue
+            left, same = entry.get('left', ''), entry.get('at') == prepared_at(item)
+            if left == 'stock' and same:
+                continue
+            if cloud is not None:
+                self._refused.pop(did, None)
+                if cloud.get('owner') != me:
+                    self._cams.pop(did, None)
+                    continue
+                if not here or left:
+                    entry = {'id': cloud['id'], 'gid': gid, 'name': str(cloud.get('name') or ''), 'version': version}
+                entry.update(id=cloud['id'], at=prepared_at(item))
+                self._cams[did] = entry
+                name = name_of(item)
+                if name != entry.get('name'):  # renamed here (a name changed on another PC comes here by itself)
+                    if name != cloud.get('name') and not tried:
+                        return self._step(did, gid, version, 'camera', self._body(keys, name))
+                    if name == cloud.get('name'):
+                        entry['name'] = name
+                continue
+            if here and entry and not left:
+                entry.update(left='gone', at=prepared_at(item))  # taken out on another PC or by the group's owner
+                continue
+            if left == 'gone' and here and same:
+                continue
+            if tried or not is_mine(item, group, adders, own_node):
+                continue
+            return self._step(did, gid, version, 'camera', self._body(keys, name_of(item)))
+        return None
+
+    @staticmethod
+    def _body(keys, name):
+        return {'camera': keys[0], 'aliases': keys[1:], 'name': name}
+
+    @staticmethod
+    def _step(did, gid, version, action, body):
+        return {'did': did, 'gid': gid, 'version': version, 'action': action, 'body': body}
+
+    def _finish(self, step, error, answer):
+        self._busy = False
+        did, action = step.get('did', ''), step['action']
+        if action == 'uncamera' and error in GONE and not did:
+            self._leave = [
+                x for x in self._leave if x.get('id') != step['body']['camera'] or x.get('gid') != step['gid']
+            ]
+        elif not did and error in REFUSED:
+            self._leave = self._leave[1:]  # not this account's to take out: its owner's station does
+        elif (action == 'uncamera' and error in GONE) or not error:
+            entry = self._cams.setdefault(did, {})
+            entry.update(gid=step['gid'], version=int(answer.get('version') or step['version'] + 1))
+            entry['id'] = str(answer.get('id') or step['body']['camera'])
+            if action == 'uncamera':
+                entry['left'] = 'archived'
+            else:
+                item = next((x for x in self._devices.items if x.get('id') == did), {})
+                entry.update(name=step['body']['name'], at=prepared_at(item), left='')
+            self._refused.pop(did, None)
+        elif error in REFUSED:
+            self._asked[did] = self._clock()
+            if action == 'camera':
+                self._refused[did] = error
+        else:
+            if error == 'too many':
+                self._wait_until = self._clock() + BUSY_S
+            return  # no internet, signed out, the cloud busy: the next look (every read of the group) tries again
+        self._dirty = True
+        self._save()
+        self.changed.emit()
+        self.look()
+
+    # --- what is said ------------------------------------------------------------------------------------------
+    def state_of(self, device_id) -> str:
+        """'in' the group as this account's, 'out' (this account's, in no group now), why it was refused, or ''."""
+        device_id = str(device_id or '')
+        if device_id in self._refused:
+            return self._refused[device_id]
+        entry = self._cams.get(device_id)
+        if not entry or not entry.get('id'):
+            return ''
+        return 'out' if entry.get('left') else 'in'
+
+    def notes(self) -> list:
+        """A plain line per camera the cloud did not take into the group."""
+        names = {
+            x['id']: x.get('displayName') or x.get('name') or '' for x in self._devices.items if not x.get('archived')
+        }
+        return [
+            REFUSED_TEXT[c].format(name=names[d]) for d, c in self._refused.items() if d in names and c in REFUSED_TEXT
+        ]

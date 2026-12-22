@@ -229,3 +229,58 @@ def test_a_cloud_code_makes_a_member_server(tmp_path):
     account = AccountRuntime(tmp_path / 'accounts.json')
     assert account.createAccount('member', 'Орел', 'o@x.com', '', 'uh-abcd-efgh-jklm') == ''
     assert account.server_info()['code'] == CODE and account.mode == 'member'
+
+
+def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeypatch):
+    """Else this account's cameras would stay «in another group» with no way to it."""
+    from account import AccountRuntime
+    from test_group_runtime import wg_runtime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    runtime, _ = wg_runtime(tmp_path, monkeypatch, account)
+    client = FakeClient(a_group())
+    runtime.cloud = cloud(tmp_path, client)
+    assert account.createLocal('Сокіл', 's@x.com', '') == ''
+    assert account.setPassword('', 'sokil-pass') == ''
+    for mode, extra in (('member', CODE), ('owner', 'Бета')):
+        assert account.createServer(mode, extra) == ''
+        account.update_server_for(account.lastCreatedId, cloudGroup=mode[0] * 32)
+        client.calls.clear()
+        refusals = ['role'] if mode == 'owner' else []  # the owner has handed the group over: he leaves it
+
+        def act(session, gid, action, body=None, refusals=refusals):
+            client.calls.append((action, gid))
+            if refusals:
+                raise cloud_api.CloudError(refusals.pop())
+            return {'version': 8}
+
+        client.act = act
+        assert runtime.removeServer(account.lastCreatedId)
+        expected = [('leave', 'm' * 32)] if mode == 'member' else [('delete', 'o' * 32), ('leave', 'o' * 32)]
+        assert client.calls == expected
+        assert [s['mode'] for s in account.servers] == ['local']
+
+
+def test_the_group_window_lists_the_cameras_and_the_adders_come_from_the_server(tmp_path, monkeypatch):
+    from account import AccountRuntime
+    from test_group_runtime import wg_runtime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    runtime, _ = wg_runtime(tmp_path, monkeypatch, account)
+    group = a_group(station(1))
+    group['cameras'] = [
+        {'id': 'c' * 64, 'owner': '0' * 32, 'name': 'Хвіст'},
+        {'id': 'd' * 64, 'owner': 'o' * 32, 'name': 'Ніс'},
+    ]
+    runtime.cloud = cloud(tmp_path, FakeClient(group))
+    runtime.start()
+    assert runtime.cameras == [] and runtime.cameraNotes == []
+    assert account.createAccount('owner', 'Сокіл', 's@x.com', '', 'Альфа') == ''
+    runtime.setUp(account.lastCreatedId, 'sokil-pass')
+    assert [(c['name'], c['callsign'], c['me']) for c in runtime.cameras] == [
+        ('Ніс', 'Сокіл', True),
+        ('Хвіст', 'Пілот0', False),
+    ]
+    runtime._sync = type('Sync', (), {'apply': lambda self, cameras, me='': []})()
+    runtime._on_synced({'me': 'n1', 'cameras': [{'id': 'c1', 'addedNode': 'n2', 'addedBy': 'Пілот0'}]})
+    assert runtime.camera_adders() == ({'c1': ('n2', 'Пілот0')}, 'n1')

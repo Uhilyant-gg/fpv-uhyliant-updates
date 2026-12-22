@@ -113,7 +113,7 @@ def test_the_dialog_says_beforehand_when_the_cloud_keeps_the_camera_another_acco
     mine = camera_hashes({"openipcIdentity": {"mac": MAC}})[0]
     view = {"cameras": [{"id": mine, "owner": "a" * 32}]}
     release, box = make(tmp_path, OWNER, group=lambda: view)
-    assert release.note_for("c1") == ""
+    assert release.note_for("c1") == TEXT["leaves"]
     box["s"] = OTHER
-    assert release.note_for("c1") == TEXT["before"]
-    assert release.note_for("nope") == ""
+    assert release.note_for("c1") == TEXT["before"].format(who="")
+    assert release.note_for("nope") == "", "the cloud does not know it: nothing is promised"
