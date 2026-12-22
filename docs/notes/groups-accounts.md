@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- A DELETED CAMERA CAME BACK (bench 2.1.46, for 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
+- A DELETED CAMERA CAME BACK (bench 2.1.46, released in 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
   the next sync. Now the server remembers what was deleted (`group_server`, last 200) and refuses old copies; only a camera
   added or prepared anew returns. The station that added it or the group's owner deletes it for everyone, another pilot only
   from their own list; a deletion made offline is finished at the next sync; a camera that is flown is never deleted.

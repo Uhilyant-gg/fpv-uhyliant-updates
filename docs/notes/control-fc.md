@@ -2,7 +2,7 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- BENCH 2.1.46 FIXES (2026-12-22, for 2.1.47; NOT verified on hardware; tests `test_control_off.py`, `test_msp_runtime.py`,
+- BENCH 2.1.46 FIXES (2026-12-22, released in 2.1.47; NOT verified on hardware; tests `test_control_off.py`, `test_msp_runtime.py`,
   `test_fc_link.py`, `test_fc_switches.py`, `test_agent_take.py`, `test_camera_agent_boot.py`):
   * ARM SWITCH UP AT THE FIRST «▶»: the station asked which switch is ARM only 14 s into the usual round, so the controls came
     on with the switch up. `msp_runtime.POLL_FIRST` (MODE_RANGES, FC_VARIANT) is asked first at every start of a stream;
