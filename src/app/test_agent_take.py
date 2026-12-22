@@ -341,3 +341,63 @@ def test_arm_raised_while_the_camera_restarts_never_reaches_the_flight_controlle
     assert until(lambda: rc_frames(cam.heard(0.02)) > 0, 1), "lowered: the sticks at once"
     assert agent.controlOff == {}
     agent._stop_sending()
+
+
+def test_the_answers_of_the_take_over_are_lost_and_the_controls_still_come_back(tmp_path, camera, monkeypatch):
+    """The camera's agent took the controls, but the link swallowed its answers and the login after them: the station
+    finds its own agent running, reads the key it has now from the camera and flies on; the agent is not restarted."""
+    cam = camera()
+    agent, shell, telemetry, _, until = _station(tmp_path, cam, monkeypatch)
+    telemetry.telemetry = {"armed": True, "rcChannels": STICKS[:4]}
+    cam.off()
+    until(lambda: False, 1.5)
+    cam.heard(0.05)
+    cam.boot()
+    booted = time.monotonic()
+
+    class Deaf:
+        """The socket, with everything that comes after the take-over request lost."""
+
+        def __init__(self, sock):
+            self._sock, self.lost = sock, 0
+
+        def recvfrom(self, size):
+            data = self._sock.recvfrom(size)
+            if agent._take is None and not self.lost:
+                return data
+            self.lost += 1
+            raise BlockingIOError
+
+        def __getattr__(self, name):
+            return getattr(self._sock, name)
+
+    shell_for, logins = agent._shell_for, []
+
+    def login(host):
+        logins.append(host)
+        if len(logins) == 1:
+            raise OSError("link down")
+        return shell_for(host)
+
+    def run(command):
+        shell.ran.append(command)
+        if command == ca.STEERING_PIDS:
+            return 0, f"{cam.proc.pid}\n"
+        if command == ca.READ_SESSION:
+            return 0, cam.session.read_text() + f"now={1 + int(time.monotonic() - booted)}\n"
+        return 0, ""
+
+    agent._shell_for, shell.run = login, run
+    agent._sock = Deaf(agent._sock)
+    pid = cam.proc.pid
+
+    def back():
+        agent._ensure()
+        return rc_frames(cam.heard(0.01)) > 0
+
+    assert until(back, 15), (agent._status, shell.ran, logins)
+    assert shell.ran == [ca.STEERING_PIDS, ca.READ_SESSION] and shell.files == {}, "only looked at"
+    assert cam.proc.pid == pid and cam.proc.poll() is None and agent.enabled and not agent._boot_agent
+    assert until(lambda: agent._status.get("control") and time.monotonic() - agent._status_at < 0.5, 3)
+    print(f"the sticks were back {time.monotonic() - booted:.1f} s after the agent started")
+    agent._stop_sending()

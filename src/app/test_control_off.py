@@ -194,6 +194,12 @@ def reentered(tmp_path, armed):
     sock.sent.clear()
     agent._send_frame()
     assert frames(sock) == [], "the home screen sends nothing"
+    if armed is None:
+        for _ in range(
+            ca.ARM_WORD_ASKS + 1
+        ):  # the camera answers, its controller has long said nothing: really not known
+            agent._status_at = time.monotonic()
+            agent._ask_status()
     actions.channels[4] = UP
     telemetry.telemetry = {"armed": armed}
     agent._devices.activeId = "cam"

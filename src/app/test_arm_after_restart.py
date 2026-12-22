@@ -472,3 +472,73 @@ def test_no_frame_slips_out_between_the_new_key_and_the_look_at_the_switch(tmp_p
     agent._store_session, agent._control_on = meanwhile(store), meanwhile(control_on)
     fly.camera_comes(way)
     assert slipped and set(slipped) == {None}
+
+
+# --- found by the review of #885 -----------------------------------------------------------------------------------
+
+
+def _leaves_and_opens_again(fly, meanwhile=lambda: None):
+    """The picture died: the pilot presses «Вийти» and, a moment later, «▶» of the same camera."""
+    devices = fly.agent._devices
+    devices.activeId = ""
+    fly.agent._home = "cam"
+    fly.agent._active_changed()
+    fly.agent._ask_status()
+    meanwhile()
+    devices.activeId = "cam"
+    fly.agent._active_changed()
+
+
+def test_leaving_the_flight_screen_in_the_restart_does_not_hold_a_drone_known_armed(tmp_path):
+    fly = Flight(tmp_path, armed=True)
+    fly.camera_goes()
+    _leaves_and_opens_again(fly)
+    fly.camera_comes("signed request")
+    assert fly.frame() is True, "armed before: at once, with ARM"
+
+
+def test_leaving_the_flight_screen_in_the_restart_does_not_let_arm_through_on_the_ground(tmp_path):
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    # Back at home with the switch down (nothing goes from there), raised before «▶»; the controller still says nothing.
+    _leaves_and_opens_again(fly, lambda: (fly.camera_comes("signed request"), fly.switch(True)))
+    fly.hears()
+    for _ in range(3):
+        assert fly.frame() is None
+        fly.long()
+        fly.hears()
+    assert fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_a_hold_begun_by_the_control_thread_is_not_lost_to_the_screens_look(tmp_path):
+    """The screen's thread has read the switch down; it goes up and the control thread holds; then the first one ends."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    real, raised = fly.agent._switch_map, []
+
+    def between():
+        out = real()
+        if not raised:
+            raised.append(1)
+            fly.actions.channels = list(fly.actions.channels)  # the radio's next frame, not the one read above
+            fly.switch(True)
+            assert fly.frame() is None
+        return out
+
+    fly.agent._switch_map = between
+    fly.agent._arm_guard()
+    fly.long()
+    assert raised and fly.frame() is None, "still held"
+
+
+def test_the_pilot_is_told_of_the_hold_although_the_controller_names_a_receiver(tmp_path):
+    """A controller fed by the station itself shows an RSSI / LQ too: a hold must never be silent."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("signed request")
+    fly.telemetry.telemetry = {"armed": False, "fcSwitches": fly.switches, "rssi": 80, "linkQuality": 100}
+    assert fly.frame() is None
+    assert fly.agent.controlOff.get("key") == "arm" and fly.agent.control_health()[0] == "off"
