@@ -12,6 +12,10 @@ QtObject {
  // Setting up the flight screen there is no drone on purpose: its lines say so, nothing is red.
  readonly property bool setup: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active === true
  readonly property bool lost: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost === true
+ // The station itself restarts the flown camera (an update, «Перезавантажити камеру»): all that comes through the camera
+ // is silent on purpose and back with it — no red, no advice to switch the drone off (bench 2.1.44, bug 3).
+ readonly property bool rebooting: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.cameraRestarting === true
+ readonly property bool restartShown: !setup && rebooting && camera.level !== "ok"
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale" && telemetry.provider !== "setup"
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
@@ -33,6 +37,7 @@ QtObject {
 
  readonly property var camera: {
   if (setup) return line("off")
+  if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезавантажується")
   if (!video.streamId) return line("bad", "камера: немає відео")
   if (lost) return line("bad", "камера: немає кадрів")
   if (video.state === "error") return line("bad", "камера: помилка відео")
@@ -43,6 +48,7 @@ QtObject {
   return line("ok")
  }
  readonly property var cameraHealth: {
+  if (rebooting) return line("off")  // silent on purpose, back with the camera
   if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
   if ((t === undefined || t === null) && health.cpuOverloaded) return line("warn", "камера перевантажена · можливі посмикування відео", "камера перевантажена", "Знизьте пресет відео або дайте камері охолонути.")
@@ -58,7 +64,7 @@ QtObject {
   // `streams` judges the frames (closed by the pilot = off); amber only when the device is there and camera 2 is not
   // offered at all while the main video plays.
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
-  if (setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
+  if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
   var list = extraWindows.sources || []
   for (var i = 0; i < list.length; i++) {
    if (list[i].kind !== "thermal") continue
@@ -70,7 +76,7 @@ QtObject {
  // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
  readonly property var audio: {
   var a = typeof cameraAudio !== "undefined" && cameraAudio !== null ? cameraAudio : null
-  if (a === null || setup) return line("off")
+  if (a === null || setup || rebooting) return line("off")
   if (a.state === "playing") return line("ok")
   if (a.state === "no-output") return line("warn", "на цьому ПК немає виходу звуку", "звук: немає виходу на ПК", "Підключіть навушники чи колонки до ПК; на політ це не впливає.")
   if (a.state === "waiting" && a.available) return line("warn", "звук з камери пропав", "", "Нічого робити не треба: станція відновить звук сама; на політ це не впливає.")
@@ -85,14 +91,14 @@ QtObject {
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
-  if (s === "") return line("off")
+  if (s === "" || rebooting) return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
   if (s === "не відповідає") return line("warn", "агент камери не відповідає", "", "Перезавантажте камеру (вимкніть і ввімкніть дрон); без агента Авто-режим і керування по IP не працюють.")
   return line("unknown", "агент камери: " + s, fit("агент камери: " + s, "агент камери: невідомо"))
  }
  readonly property var prepare: {
   var id = typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
-  if (typeof cameraPrepare === "undefined" || cameraPrepare === null || id === "") return line("off")
+  if (typeof cameraPrepare === "undefined" || cameraPrepare === null || id === "" || rebooting) return line("off")
   var busy = (cameraPrepare.states, cameraPrepare.stateText(id))
   if (busy !== "") return line("warn", "камеру ще готую", "", "Зачекайте: станція готує камеру й сама скаже, коли готово.")
   return (cameraPrepare.states, cameraPrepare.preparedFor(id)).v ? line("ok") : line(setup ? "off" : "unknown", "камеру ще не підготовлено", "камера: не підготовлена")
@@ -100,12 +106,13 @@ QtObject {
  readonly property var fcLinkState: {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
-  if (setup) return line("off")
+  if (setup || rebooting) return line("off")
   return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
  readonly property var fc: {
   if (setup) return line("off")
   if (fcLive) return line("ok")
+  if (rebooting) return line("off")  // silent on purpose, back with the camera
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
   if (stuck) return line("bad", "польотник: немає даних — " + stuck, "агент камери: перезапустіть камеру")
   return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
@@ -125,7 +132,7 @@ QtObject {
   // ONE decision (gps_source.verdict): a drone without GPS, «Не вважати за проблему», the position from Starlink, and
   // the last GPS answer held through a late poll (owner 2026-12-10: the GPS flickered amber ↔ green indoors).
   var src = typeof gpsSource !== "undefined" && gpsSource !== null ? gpsSource : null
-  if (src !== null) return setup ? line("off") : line(src.level, src.brief)
+  if (src !== null) return setup || (rebooting && !fcLive) ? line("off") : line(src.level, src.brief)
   var fix = telemetry.gpsFix
   if (!fcLive || fix === undefined || fix === null) return line("off")
   return Number(fix) >= 3 ? line("ok") : line("warn", Number(fix) === 2 ? "GPS: лише 2D" : "GPS: немає фіксу", "", "Дочекайтеся 3D-фіксу під відкритим небом.")
@@ -164,7 +171,7 @@ QtObject {
    // The map has no frames of its own.
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push(s.slot < 0 || setup ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів", fit((s.name || "потік") + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")))
+   out.push(s.slot < 0 || setup || (rebooting && !((w.fps || 0) > 0)) ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів", fit((s.name || "потік") + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")))
   }
   return out
  }
@@ -173,9 +180,10 @@ QtObject {
  readonly property var all: [camera].concat(streams, [cameraHealth, usb, audio, software, agent, prepare, fcLinkState, fc, power, gps, radio, recording, pc])
  function first(level) { for (var i = 0; i < all.length; i++) if (all[i].level === level) return all[i]; return null }
  function count(level) { var n = 0; for (var i = 0; i < all.length; i++) if (all[i].level === level) n++; return n }
- // For the flight bar: "problem" / "attention" / "unknown" / "ready" and a short reason.
- readonly property string level: count("bad") ? "problem" : (count("warn") ? "attention" : (count("unknown") || setup ? "unknown" : "ready"))
+ // For the flight bar: "problem" / "busy" (the station restarts the camera) / "attention" / "unknown" / "ready" and a short reason.
+ readonly property string level: count("bad") ? "problem" : restartShown ? "busy" : (count("warn") ? "attention" : (count("unknown") || setup ? "unknown" : "ready"))
  readonly property string reason: {
+  if (level === "busy") return camera.reason
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : (level === "unknown" ? "unknown" : ""))
   if (lv === "") return "усе працює"
   if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
@@ -203,7 +211,7 @@ QtObject {
    else if (rank(l.level) === rank(worst.level)) n++
   }
   if (worst === null) return {level: setup ? "off" : "ok", brief: setup ? "дрона немає" : "усе працює", problem: false}
-  if (worst.level === "unknown") return {level: "unknown", brief: "ще перевіряю", problem: false}
+  if (worst.level === "unknown") return {level: "unknown", brief: restartShown && lines.indexOf(camera) >= 0 ? camera.reason : "ще перевіряю", problem: false}
   return {level: worst.level, brief: worst.brief + (n > 1 ? " (+" + (n - 1) + ")" : ""), problem: true}
  }
  // What the pilot should do about «ARM заборонено» (arm_block.critical's reasons), in a few words.
@@ -212,6 +220,7 @@ QtObject {
   if (r.indexOf("Зв’язок") === 0) return "подробиці — у «Зв’язок»"
   if (r.indexOf("Starlink") === 0) return "дочекайтеся, поки антена оновиться"
   if (r.indexOf("відео") === 0) return "станція відновлює відео сама"
+  if (r.indexOf("камера перезавантажується") === 0) return "відео повернеться саме"
   if (r.indexOf("камера:") === 0) return r.indexOf("Оновити") >= 0 ? "оновіть прошивку камери на головному екрані" : "станція готує камеру сама"
   return ""
  }

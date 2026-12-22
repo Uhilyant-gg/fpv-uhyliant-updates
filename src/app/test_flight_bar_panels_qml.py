@@ -40,7 +40,8 @@ Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVari
                    {'addressFor': ((str, str), str, lambda self, d, k: '2001:db8::10'),
                     'checkIpv6': ((str,), None, lambda self, d: ipv6_asked.append(d)),
                     'refresh': ((), None, lambda self: refreshed.append(1))})
-Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str})
+Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str,
+                     'rebooting': bool, 'cameraRestarting': bool})
 Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str, 'absent': bool})
@@ -112,7 +113,8 @@ props = dict(
                                    ipv6={'c1': {'state': 'attention', 'text': 'є на ПК і на камері · прямий шлях закритий (роутер або оператор)',
                                                  'pc': '2a0d:3341:aa::1', 'internet': True, 'camera': '2a0d:3341:bb::ee0d',
                                                  'cameraKnown': True, 'direct': False}}),
-    linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720'),
+    linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720',
+                     rebooting=False, cameraRestarting=False),
     dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
@@ -417,6 +419,25 @@ props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('level') == 'problem' and hw.property('value') == 'Відео втрачено', hw.property('value')
 props['armBlock']._v['reason'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
+assert hw.property('level') == before[0]
+# The restart the station itself ordered (bench 2.1.44, bug 3): calm everywhere, ARM still held; then the real alarm.
+def camera_restart(on, zone, reason):
+    props['linkMonitor']._v.update(lost=True, lostSeconds=12, rebooting=on, cameraRestarting=on)
+    props['armBlock']._v.update(reason=reason, zone=zone)
+    bar.setProperty('linkLost', True)
+    props['linkMonitor'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
+camera_restart(True, 'restart', 'камера перезавантажується')
+link = bar.findChild(QObject, 'flightBarLink')
+assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезавантажується'), (hw.property('level'), hw.property('value'))
+assert (link.property('level'), link.property('value')) == ('busy', 'камера перезавантажується'), (link.property('level'), link.property('value'))
+chip = bar.findChild(QObject, 'flightBarArmChip')
+assert chip.property('visible') and chip.property('level') != 'problem'
+camera_restart(False, 'other', 'відео втрачено')
+assert hw.property('level') == 'problem' and link.property('level') == 'problem', 'it did not come back: the real alarm'
+props['linkMonitor']._v.update(lost=False, lostSeconds=0)
+bar.setProperty('linkLost', False)
+props['armBlock']._v.update(reason='', zone='')
+props['linkMonitor'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('level') == before[0]
 for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarStarlink', 'flightBarVehicle'):
     assert bar.findChild(QObject, gone) is None, gone + ' moved to the menu'

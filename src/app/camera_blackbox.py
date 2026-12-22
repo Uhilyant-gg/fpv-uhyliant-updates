@@ -113,6 +113,7 @@ class CameraBlackBox(QObject):
         self._knock = knock
         self._run_async = run_async
         self._clock = clock
+        self._opened = camera_pace.clock()  # this run of the station began: an older boot was while it was closed
         self._watch: dict[str, dict] = {}  # host -> {"agent": last agent answer seen, "busy": bool, lost...}
         self._boots: dict[str, float] = {}  # host -> its boot time (camera_pace clock) last looked at
         self._restarting: set[str] = set()  # addresses the station itself is updating or rebooting now
@@ -258,6 +259,7 @@ class CameraBlackBox(QObject):
 
         def work():
             found = {"uptimeS": uptime, "expected": expected, "unwatched": unwatched, "boot": boot}
+            found["closed"] = unwatched and boot < self._opened
             try:
                 with self._shell_for(host) as shell:
                     _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")
@@ -300,7 +302,7 @@ class CameraBlackBox(QObject):
         if isinstance(uptime, (int, float)):
             when = " о " + time.strftime("%H:%M:%S", time.localtime(self._wall() - uptime))
         summary = f"{host}: камера перезапустилась{when}"
-        if found.get("unwatched"):
+        if found.get("closed"):
             summary += ", поки станцію було закрито"
         if reason in REASONS:
             summary += f" — {REASONS[reason]}"

@@ -195,6 +195,9 @@ def default_cache_dir():
     return Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "map-overlays"
 
 
+ZOOM_IN = "Наблизьте мапу, щоб побачити перешкоди"
+
+
 class MapOverlaysRuntime(QObject):
     changed = Signal()
     _loaded = Signal()
@@ -379,16 +382,18 @@ class MapOverlaysRuntime(QObject):
             return
         if zoom < MIN_ZOOM or not (-85 < south <= north < 85):
             self._wanted = []
-            self._set_text("Наблизьте мапу, щоб побачити перешкоди")
+            self._set_text(ZOOM_IN)
             self._set_items([])
             return
         cells = cells_in_view(north, west, south, east)
         if len(cells) > MAX_CELLS:
             self._wanted = []
-            self._set_text("Наблизьте мапу, щоб побачити перешкоди")
+            self._set_text(ZOOM_IN)
             self._set_items([])
             return
         self._wanted = cells
+        if self._text == ZOOM_IN:
+            self._set_text("")  # near enough now, whether the cells are kept or still on their way
         self._refresh()
         missing = [c for c in cells if c not in self._cells]
         if missing:

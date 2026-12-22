@@ -12,6 +12,7 @@ it into any shape. The lock is kept per stream and camera, with the place and si
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
@@ -152,6 +153,7 @@ class ExtraWindowsRuntime(QObject):
         self._devices = devices
         self._workspace = workspace
         self._path = Path(store_path)
+        self._kept: tuple = (None, {})  # (the file's mark, what it holds): see _load
         factory = runtime_factory or (lambda: VideoRuntime(devices))
         self._runtimes = [factory() for _ in range(MAX_WINDOWS)]
         for runtime in self._runtimes:
@@ -877,7 +879,24 @@ class ExtraWindowsRuntime(QObject):
 
     # --- the store: per camera, the last session's windows ---------------------------
     def _load(self) -> dict:
-        return read_json_dict(self._path)
+        """The file's data, a copy of its own. Read again only when the file itself changed (the account's sync, a
+        restore): the windows ask for it many times a second on the GUI thread, and one slow read there stood the
+        screen for 397 ms at the flight's start (bench 2.1.44)."""
+        mark = self._file_mark()
+        if mark is None or mark != self._kept[0]:
+            self._kept = (mark, read_json_dict(self._path))
+        return copy.deepcopy(self._kept[1])
+
+    def _file_mark(self):
+        try:
+            stat = self._path.stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns, stat.st_size
+
+    def _save(self, data: dict):
+        write_json_atomic(self._path, data, ensure_ascii=False)
+        self._kept = (self._file_mark(), copy.deepcopy(data))
 
     def _camera_data(self, data=None) -> dict:
         data = self._load() if data is None else data
@@ -888,12 +907,12 @@ class ExtraWindowsRuntime(QObject):
         """A camera deleted from the archive: its window arrangement goes."""
         data = self._load()
         if device_id and data.pop(device_id, None) is not None:
-            write_json_atomic(self._path, data, ensure_ascii=False)
+            self._save(data)
 
     def _write_camera(self, entry: dict):
         data = self._load()
         data[self._camera_key()] = entry
-        write_json_atomic(self._path, data, ensure_ascii=False)
+        self._save(data)
 
     def _current(self):
         return [

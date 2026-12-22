@@ -58,6 +58,7 @@ Item {
  readonly property string armReason: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.reason || "") : ""
  // Only the dish's update ban blocks: told in the «Starlink» window and the message line, not here.
  readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
+ readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
  readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
@@ -86,11 +87,15 @@ Item {
  // ONE plain sentence and one short line under it. Red = ARM is blocked (arm_block), yellow = a warning only.
  readonly property var verdict: {
   if (check.setup) return {level: "unknown", text: "Налаштування екрана · дрона немає", hint: "Камера й польотник не перевіряються."}
+  // The restart the station itself ordered: said calmly until the camera is back or its time runs out (arm_block).
+  if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
+   return {level: "busy", text: "Камера перезавантажується",
+           hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не армте.")}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
-                 : "Пульт підключено до польотника напряму: станція не може заборонити — не армте.")}
+                 : "Керування йде не через станцію: вона не може заборонити арм — не армте.")}
   }
   if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
   if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
@@ -140,13 +145,14 @@ Item {
  // --- rows ----------------------------------------------------------------------------------------------------------
  function fpsWord() {
   if (check.setup) return ""
-  if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів"
+  if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return check.restartShown ? "" : "немає кадрів"
   return typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps ? linkMonitor.fps + " к/с" : ""
  }
  readonly property bool hasTarget: typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.hasTarget === true
  readonly property string fpsNote: presetsKnown && videoPresets.fpsNote ? videoPresets.fpsNote : ""
  readonly property string cameraValue: {
   if (check.setup) return "дрона немає · налаштування екрана"
+  if (check.restartShown) return "перезавантажується…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
   var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
@@ -210,7 +216,7 @@ Item {
  }
  // What «Польотник» unfolds to: the flight controller itself (the radio has its own row, owner 2026-12-16).
  readonly property var fcRows: attentionRows([check.fcLinkState, check.fc, check.power, check.gps], "hardwareFcAttention").concat([
-  {k: "Дані", v: fcLive ? "надходять" : (fcSeen ? "застаріли" : "немає"), obj: "hardwareFcData", level: fcLive ? "" : "warn"},
+  {k: "Дані", v: fcLive ? "надходять" : (check.restartShown ? "чекаю камеру" : (fcSeen ? "застаріли" : "немає")), obj: "hardwareFcData", level: fcLive || check.restartShown ? "" : "warn"},
   {k: "Протокол", v: fcLive && telemetry.provider && telemetry.provider !== "setup" ? telemetry.provider : "—", obj: "hardwareFcProtocol"},
   {k: "Режим", v: fcLive ? (telemetry.flightMode || "—") : "—", obj: "hardwareFcMode"},
   {k: "ARM", v: !fcLive || telemetry.armed === undefined || telemetry.armed === null ? "—" : (telemetry.armed === true ? "увімкнено" : "вимкнено"), obj: "hardwareFcArm"},

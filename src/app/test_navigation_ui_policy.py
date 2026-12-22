@@ -25,6 +25,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
                 "cameraCodeLine",  # «ID · Uhiles 2.1.27»
                 "cameraFlyingBy",  # group lock: not a problem; the ⚙ is locked by it too
                 "cameraPrepareState",  # this camera's preparation / update
+                "cameraRestarting",  # the restart ordered here or in the ⚙, which says it too (cameraOfflineState)
                 "cameraUdpBlocked",  # this camera's video path (firewall)
                 "cameraUdpAllow",
             },

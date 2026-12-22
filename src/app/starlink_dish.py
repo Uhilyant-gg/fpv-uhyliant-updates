@@ -896,11 +896,23 @@ EVENT_TEXT = {
 OUTAGE_REASON = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 8, 8: 9, 11: 10, 13: 19, 14: 50}
 
 
+# An event dated later than «now» is one the dish wrote before it knew the time (its own start: «немає супутника в розкладі»,
+# «антена шукає небо»). Its real time is lost; «just now» would put it into every flight (owner's dish, 2026-12-20…22: the same
+# seven outages in every summary). The dish's list against the PC's clock: a PC some seconds behind is no reason.
+FUTURE_S = 2.0
+FUTURE_PC_CLOCK_S = 60.0
+
+
+def _ago(seconds: float, slack: float) -> float | None:
+    """How long ago, or None for an event from the future: its time is not known."""
+    return None if seconds < -slack else round(max(0.0, seconds), 1)
+
+
 def events(message: dict, now: float | None = None) -> list[dict]:
     """The dish's outages and troubles, oldest first: [{key, kind, text, agoS, seconds, ongoing, didSwitch}].
 
     ``agoS``: how long before the dish's own «now» it began (the dish's clock is never compared with the PC's when
-    it says its «now»: the event log does; the outage list alone is GPS time, put against ``now``)."""
+    it says its «now»: the event log does; the outage list alone is GPS time, put against ``now``); None = not known."""
     import time
 
     out = []
@@ -919,7 +931,7 @@ def events(message: dict, now: float | None = None) -> list[dict]:
                     "key": f"e{start}",
                     "kind": kind,
                     "text": text,
-                    "agoS": round(max(0.0, (current - start) / 1e9), 1) if current else None,
+                    "agoS": _ago((current - start) / 1e9, FUTURE_S) if current else None,
                     "seconds": round(max(0, length) / 1e9, 1),
                     "ongoing": bool(current) and length <= 0,
                     "didSwitch": False,
@@ -937,7 +949,7 @@ def events(message: dict, now: float | None = None) -> list[dict]:
                 "key": f"e{int(unix * 1e9)}",
                 "kind": "outage",
                 "text": text,
-                "agoS": round(max(0.0, now - unix), 1),
+                "agoS": _ago(now - unix, FUTURE_PC_CLOCK_S),
                 "seconds": round(max(0, length) / 1e9, 1),
                 "ongoing": False,
                 "didSwitch": bool(_int(outage, 4, 0)),

@@ -168,6 +168,28 @@ def single_shot(delay, callback):
         flies = find_all(window.contentItem(), 'cameraFly', [])
         assert not flies or not flies[0].property('enabled'), 'unreachable selection disables Fly'
         assert runtime.presence == {'c1': 'offline'} and one(window, 'homeOfflineToggle').property('visible')
+        # The restart the station itself ordered (bench 2.1.44, bug 3): calm, no «Не в мережі», no remove buttons.
+        import camera_journal
+        camera_journal.restart_begins('c1', ('192.168.1.10',)); camera_journal.restart_ends('c1')
+        runtime.changed.emit()
+        app.processEvents()
+        assert runtime.presence == {'c1': 'restarting'} and not one(window, 'homeOfflineToggle').property('visible')
+        assert one(window, 'cameraRestarting').property('visible')
+        assert not one(window, 'cameraFly').property('enabled')
+        one(window, 'cameraSettings').clicked.emit()
+        app.processEvents()
+        dialog = window.findChild(QObject, 'cameraSettingsDialog')
+        state = dialog.findChild(QObject, 'cameraOfflineState')
+        assert state.property('visible') and state.property('text') == 'Камера перезавантажується', state.property('text')
+        assert not dialog.findChild(QObject, 'cameraOfflineActions').property('visible')
+        assert not dialog.findChild(QObject, 'cameraOnlineSettings').property('visible')
+        camera_journal._restarts['c1']['ended'] -= camera_journal.RESTART_CALM_S + 1
+        runtime._restart_timer.timeout.emit()
+        app.processEvents()
+        assert one(window, 'homeOfflineToggle').property('visible'), 'it did not come back: «Не в мережі»'
+        assert dialog.findChild(QObject, 'cameraOfflineActions').property('visible')
+        dialog.close()
+        app.processEvents()
         reachable['192.168.1.10'] = 7  # back on the network: the card is live again
         runtime.refresh()
         app.processEvents()

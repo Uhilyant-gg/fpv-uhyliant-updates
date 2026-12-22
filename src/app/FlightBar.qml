@@ -107,8 +107,10 @@ Rectangle {
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
  // is told once in the message line and in the «Starlink» window (audit 2026-12-19: one event, one place).
  readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
+ // The camera the station itself restarts (zone «restart»): ARM is held, but it is a process, not a fault (blue).
+ readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
- function hardwareLevel() { return armShownOnHardware ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ function hardwareLevel() { return armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
   if (armShownOnHardware) return armShort()
@@ -635,14 +637,14 @@ Rectangle {
    id: armChip
    objectName: "flightBarArmChip"
    visible: root.armBlocked !== ""
-   readonly property string level: root.armByDishOnly ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
+   readonly property string level: root.armByDishOnly || root.armByRestart ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
    Layout.preferredWidth: armChipText.implicitWidth + 28
    Layout.preferredHeight: 26
    Layout.alignment: Qt.AlignVCenter
    Rectangle { anchors.fill: parent; radius: 13; color: theme.stateTint(armChip.level); border.color: theme.stateColor(armChip.level) }
    Text { id: armChipText; anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + " ARM заборонено"; color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
    MouseArea { anchors.fill: parent; onClicked: root.armByDishOnly ? root.openStarlink() : root.openHardware() }
-   HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — станція не може заборонити (пульт підключено до польотника напряму): не армте.") }
+   HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") }
   }
   // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
   Info {
@@ -652,7 +654,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — пульт підключено до польотника напряму: станція не може заборонити, не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
   }
   Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

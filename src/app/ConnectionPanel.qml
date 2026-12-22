@@ -79,7 +79,7 @@ Item {
  readonly property string pathName: check.lan ? "LAN" : (check.kind === "cloud" ? "WireGuard" : (check.dish ? "Starlink дрона" : (check.kind === "static" ? "Адреса станції" : (check.kind === "starlink" ? "IPv6" : check.channelName))))
  readonly property string verdictText: {
   var t = root.headParts[0]
-  if (headLevel === "off" || headLevel === "unknown") return t
+  if (headLevel === "off" || headLevel === "unknown" || headLevel === "busy") return t
   if (headLevel === "ok") return "Летіти можна"
   if (headLevel === "warn") return "Летіти можна · " + root.lowerFirst(t)
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)

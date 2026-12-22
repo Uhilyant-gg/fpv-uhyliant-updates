@@ -1409,3 +1409,27 @@ def test_another_address_of_a_camera_whose_agent_answers_is_knocked_every_5_minu
     assert len(knocks) <= 2, knocks  # the tunnel address: at 0 and at 5 minutes
     assert rt.statuses["c1"]["cloud"]["state"] == "available", "its status stays from the rare knock"
     camera_journal.clear()
+
+
+def test_a_camera_the_station_restarts_is_not_offline_until_its_time_runs_out(push_runtime):
+    # Bench 2.1.44, bug 3: at home «Не в мережі» with remove buttons for the restart the owner asked for.
+    import camera_journal
+
+    rt = push_runtime
+    rt._knocks._keep_s = 0
+    camera_journal.clear()
+    rt.start()
+    assert rt.presence == {"c1": "online"}
+    camera_journal.restart_begins("c1", ("192.168.1.10",))
+    camera_journal.restart_ends("c1")
+    assert rt.presence == {"c1": "online"}, "it still answers"
+    rt._prober.reachable = {}
+    rt.refresh()
+    assert rt.presence == {"c1": "restarting"}
+    told = []
+    rt.changed.connect(lambda: told.append(rt.presence["c1"]))
+    camera_journal._restarts["c1"]["ended"] -= camera_journal.RESTART_CALM_S + 1
+    rt._restart_timer.timeout.emit()
+    assert told[-1] == "offline", "it did not come back: said at once, not at the next look"
+    rt.stop()
+    camera_journal.clear()

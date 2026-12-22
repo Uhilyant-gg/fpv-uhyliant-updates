@@ -516,3 +516,63 @@ def test_a_reboot_that_never_reached_the_camera_covers_nothing(tmp_path):
     cj.restart_ends("E3822A", sent=False, clock=clock)
     run(box, clock, cj.SILENT_S + 2)
     assert len(lost_reports(reports)) == 1
+
+
+def test_an_ordered_restart_is_calm_only_until_the_camera_is_back_or_its_time_runs_out():
+    # Bench 2.1.44, bug 3: an ordered restart looked like a failure; it must be calm, but never hide a real loss.
+    clock = Clock()
+    assert not cj.restart_pending("cam", clock=clock)
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += 3
+    cj.heard(HOST, agent=True, clock=clock)  # still up: it has not gone down yet
+    assert cj.restart_pending("cam", clock=clock)
+    clock.t += 20
+    assert cj.restart_pending("cam", clock=clock)  # gone
+    assert not cj.restart_pending("other", clock=clock), "another camera's silence is a real one"
+    clock.t += 40
+    cj.heard(HOST, agent=True, clock=clock)
+    assert not cj.restart_pending("cam", clock=clock), "back"
+
+    cj.clear()
+    cj.restart_begins("cam", (HOST,), clock=clock)
+    cj.restart_ends("cam", clock=clock)
+    clock.t += cj.RESTART_CALM_S - 1
+    assert cj.restart_pending("cam", clock=clock) and cj.station_restart(clock=clock, device="cam") is not None
+    clock.t += 2
+    assert not cj.restart_pending("cam", clock=clock), "it did not come back: the real alarm"
+    assert cj.station_restart(clock=clock, device="cam") is None
+
+
+def test_another_cameras_restart_never_calms_the_flown_ones_loss():
+    clock = Clock()
+    cj.restart_begins("other", ("192.168.0.77",), clock=clock)
+    clock.t += 10
+    assert cj.station_restart(clock=clock, device="cam") is None
+    assert cj.station_restart(clock=clock, device="other") == 10 and cj.station_restart(clock=clock) == 10
+
+
+def test_a_camera_switched_on_while_the_station_is_open_is_not_told_as_a_closed_station(tmp_path, monkeypatch):
+    # Bench 2.1.44, bug 8: the station was open, the camera got its power, the report said «поки станцію було закрито».
+    clock, wall = Clock(), Clock()
+    wall.t = 1_700_000_000.0
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    reports = StationReports(tmp_path / "reports", tmp_path / "crash", wall=wall)
+    boots = tmp_path / "camera-boots.json"
+    boots.write_text(json.dumps({HOST: wall.t - 90_000}), encoding="utf-8")  # an earlier run saw an older boot
+    box = CameraBlackBox(
+        reports,
+        lambda host: FakeSession(lastboot="format=1\nreason=power-on\ncrash=0\nram=0\nflash=1\n---\n"),
+        knock=lambda h: True,
+        run_async=False,
+        clock=clock,
+        boots_file=boots,
+        wall=wall,
+    )
+    clock.t += 60
+    wall.t += 60
+    camera_pace.note_uptime(HOST, 11)
+    box.tick()
+    report = read_report(reports)
+    assert "закрито" not in report["summary"] and report["reason"] == "power-on"
+    assert report["unwatched"] is True and report["problem"] is False, "still nothing to worry about"
