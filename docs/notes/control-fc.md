@@ -2,6 +2,31 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.47 FIXES, CONTROLS (2026-12-22, for 2.1.48; station only; NOT verified on a real drone; tests
+  `test_arm_after_restart.py`, `test_camera_agent_boot.py` (end), `test_agent_take.py` (real agent + serial line)):
+  * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come
+    back (signed request, the station's own agent, SSH repair, after a hang, the new pilot after a handover, a station opened
+    again). The station remembers the controller's last word on ARM (`_arm_word`) and since when frames with ARM up went out:
+    (a) known disarmed before, ARM up now → no frame goes, red «опустіть тумблер ARM» at once (also while the camera is still
+        away, before any controller data), the switch down → the controls go on by themselves. No time limit;
+    (b) known armed → the first frame goes at once with ARM;
+    (c) not known (controller data gone > 5 s before the restart, station just started, ARM raised in the last seconds before
+        the camera went silent) → at once with ARM, nothing said. Why: a held frame leaves a flying drone in its failsafe
+        and «опустіть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
+        himself and the controller's own protection is still there.
+    The controller says «armed» → any hold ends at that moment. ARM raised while the camera is silent ≥ `ARM_QUIET_S` (1 s) is
+    held from the first frame on, also when only the link was gone. The journal says which case it was («агент: керування
+    повертається, тумблер ARM угорі: …»).
+    LIMITS: ARM raised in the first second of the silence counts as (c) (the frame may have been taken); a controller that
+    does not name its ARM switch (PX4, CRSF telemetry only) cannot be held.
+    That evening ARM was most probably held low by «Заборона арму» (`ArmHold`: the picture was gone before the arm state
+    was), not only by Betaflight; it does not help when the picture is back before the controls (43 s way) — there ARM went out.
+  * THE FAST WAY WAS SKIPPED (bug 3; cause proven by the recorder and a test): the station's own repair over SSH starts after
+    `SILENT_S` (20 s), the camera's agent answered 2 s later, `_controls_back` did nothing while `_busy`. Now the repair is given
+    up while it has not changed anything on the camera (`Repair.begin/drop`), and the camera's agent is asked.
+  * FOUND ON THE WAY: a repair that failed while the camera's own agent answered was never tried again for a drone known armed or
+    not known (that agent is not silent) — the controls did not come back until landing. Now `_ensure` / `_ask_status` look again.
+  * «Польотник не бере канали» is not said while only the camera's own status agent runs (it gives the channels to nobody).
 - BENCH 2.1.46 FIXES (2026-12-22, released in 2.1.47; NOT verified on hardware; tests `test_control_off.py`, `test_msp_runtime.py`,
   `test_fc_link.py`, `test_fc_switches.py`, `test_agent_take.py`, `test_camera_agent_boot.py`):
   * ARM SWITCH UP AT THE FIRST «▶»: the station asked which switch is ARM only 14 s into the usual round, so the controls came

@@ -45,8 +45,10 @@ class ControlNotice(QObject):
 
     @Property("QVariantMap", notify=changed)
     def message(self):
-        if self._off and self._told not in ("lost", "calm"):
-            return dict(self._off_message)  # stays as long as it is true, whatever else was said meanwhile
+        if self._off and self._told != "lost" and (self._told != "calm" or self._off == "arm"):
+            # Stays as long as it is true, whatever else was said meanwhile (never over a real loss). The ARM switch also
+            # over an ordered restart: «керування повернеться саме» is not true with it up (bench 2.1.47, bug 2).
+            return dict(self._off_message)
         return dict(self._message)
 
     def tick(self):
