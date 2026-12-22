@@ -124,7 +124,8 @@ def free_port(used: set[int]) -> int:
 
 def _whole_port(port: int) -> socket.socket:
     """The UDP port held on every address of this PC; OSError when anyone has it on any of them. Windows lets a plain
-    bind of 0.0.0.0 pass while another socket sits on 127.0.0.1 at the same port, and the packets then go to that one."""
+    bind of 0.0.0.0 pass while another socket sits on 127.0.0.1 at the same port, and the packets then go to that one.
+    127.0.0.1 alone is not enough: it is given while another socket has the port on 0.0.0.0. Nothing is read here."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)

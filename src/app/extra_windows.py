@@ -330,6 +330,8 @@ class ExtraWindowsRuntime(QObject):
                     "fps": self._fps.get(index, 0) if slot["open"] else 0,
                     "kbps": self._kbps(slot),
                     "transport": self._transport.get(index, "") if slot["open"] else "",
+                    # camera 2 cannot send at all: the window says why instead of staying black
+                    "why": self._cannot_why(slot) if slot["open"] else "",
                 }
             )
         return out
@@ -403,6 +405,10 @@ class ExtraWindowsRuntime(QObject):
         if stream_id != THERMAL_ID or pip is None:
             return ""
         return str(getattr(pip, "notSendingWhy", "") or "")
+
+    def _cannot_why(self, slot) -> str:
+        pip = self._pip() if slot["streamId"] == THERMAL_ID and not self._demo else None
+        return str(getattr(pip, "cannotWhy", "") or "")
 
     @Property(str, notify=changed)
     def mainId(self):

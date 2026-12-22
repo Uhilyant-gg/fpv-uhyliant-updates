@@ -189,25 +189,34 @@ Item {
   layer.enabled: visible && (root.picture.antifog === true || root.pcPicture)
   layer.effect: PictureEffect { settings: root.picture }
  }
- Text {
-  visible: !root.isMap && !root.playing && !root.detached
+ // No picture: the player waits for it, or camera 2 cannot send it at all and says why (the player counts as playing
+ // then, the window was only black).
+ readonly property string why: root.win.why || ""
+ component WhyText: Text {
+  color: root.fg; font.bold: true
+  horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+ }
+ WhyText {
+  objectName: "extraNoPicture" + root.slot
+  readonly property bool big: root.fullscreen || root.shownAsMain
+  width: Math.min(implicitWidth, Math.max(80, Math.min(520, (big ? root.width : frame.width) - 24)))
+  visible: !root.isMap && !root.detached && (root.why !== "" || !root.playing)
   x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
   y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
   z: root.fullscreen ? 61 : root.baseZ + 2
-  text: "немає сигналу · відновлюю"
-  color: root.fg; font.bold: true
+  text: root.why !== "" ? root.why : "немає сигналу · відновлюю"
  }
 
  // The probable landing ring over this stream (never over the map).
  LandingAreaMarker {
   objectName: "extraLandingMarker" + root.slot
-  visible: !root.isMap && !root.detached && root.win.open === true
+  visible: !root.isMap && !root.detached && root.win.open === true && available  // no prediction: no mark in the middle
   x: root.fullscreen || root.shownAsMain ? 0 : frame.x
   y: root.fullscreen || root.shownAsMain ? 0 : frame.y
   width: root.fullscreen || root.shownAsMain ? root.width : frame.width
   height: root.fullscreen || root.shownAsMain ? root.height : frame.height
   z: root.fullscreen ? 61.6 : root.baseZ + 2.6
-  active: !root.isMap && root.win.open === true && root.playing
+  active: !root.isMap && root.win.open === true && root.playing && root.why === ""
   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
   scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
@@ -427,10 +436,15 @@ Item {
     id: detachedZoom; visible: !root.isMap
    }
   }
+  WhyText {
+   objectName: "extraDetachedWhy" + root.slot
+   anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24); z: 2
+   visible: root.why !== ""; text: root.why
+  }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
-   active: !root.isMap && root.win.open === true
+   active: !root.isMap && root.win.open === true && root.why === ""
    prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
    scaleFactor: 1.2

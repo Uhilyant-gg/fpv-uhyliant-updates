@@ -23,9 +23,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickItem  # noqa: F401 - the window as a QQuickWindow
 
 sys.path.append(sys.argv[1])
-steal = sys.argv[2] == "steal"
+steal, cannot = sys.argv[2] == "steal", sys.argv[2] == "cannot"
 app = QGuiApplication(sys.argv[:1])
 import camera_thermal
 import low_latency_player  # noqa: F401
@@ -50,6 +51,7 @@ class Workspace(QObject):
 class Pip(QObject):
     changed = Signal()
     available = streamOn = True
+    cannotWhy = "не надсилає: ця USB-камера дає лише MJPG: потрібна камера або карта захоплення з форматом YUYV чи NV12"
     def set_shown(self, on):
         pass
 
@@ -61,6 +63,8 @@ tmp = Path(tempfile.mkdtemp())
 wins = ExtraWindowsRuntime(Devices(), Workspace(), tmp / "w.json")
 thermal = camera_thermal.ThermalRuntime(Devices(), Connections(), tmp / "push", look_ms=0)
 thermal.pip = Pip()
+if not cannot:
+    Pip.cannotWhy = ""
 wins.attach_thermal(thermal)
 thief = None
 if steal:  # another program (or another part of the station) takes the window's port before its player does
@@ -82,7 +86,7 @@ def camera():
     for n in range(100000):
         frame = clip.frames[n % len(clip.frames)]
         pieces = [p for nal in frame for p in video.payload_pieces(nal, clip.codec)]
-        for step, kind in ((0, 97), (1, 99)):
+        for step, kind in ((0, 97), (1, 99))[: 1 if cannot else 2]:
             for i, piece in enumerate(pieces):
                 packet = video.rtp_packet(piece, seq[kind], n * 3000, i == len(pieces) - 1, kind, kind)
                 out.sendto(packet, ("127.0.0.1", port + step))
@@ -91,7 +95,7 @@ def camera():
 
 thermal._look()
 threading.Thread(target=camera, daemon=True).start()
-while thermal._packets < 3:  # its pictures come already, as after a reconnect
+while not cannot and thermal._packets < 3:  # its pictures come already, as after a reconnect
     time.sleep(0.01)
 
 engine = QQmlApplicationEngine()
@@ -116,21 +120,31 @@ Window {
 ''', QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "the window loads"
 wins.restoreSession()  # the flight screen opens: camera 2's window comes by itself
-shown, end = 0, time.monotonic() + 15
+shown, end = 0, time.monotonic() + (3 if cannot else 15)
 while time.monotonic() < end and shown < 10:
     app.processEvents()
     time.sleep(0.005)
     slot = wins._thermal_index()
     shown = wins._fps.get(slot, 0) if slot >= 0 else 0
-print(json.dumps({"window": wins._thermal_index(), "shown": shown, "packets": thermal._packets, "port": thermal._dest[1],
+def items(item):
+    yield item
+    for child in item.childItems():
+        yield from items(child)
+root = engine.rootObjects()[0]
+seen = [i for i in items(root.contentItem()) if i.objectName().startswith("extraNoPicture") and i.isVisible()]
+window = next(i for i in items(root.contentItem()) if i.objectName() == f"extraWindowFrame{slot}")
+said = [[i.property("text"), window.x() <= i.x() and i.x() + i.width() <= window.x() + window.width()] for i in seen]
+if os.environ.get("UH_SHOT"):
+    root.grabWindow().save(os.environ["UH_SHOT"])
+marks = [i.objectName() for i in items(root.contentItem()) if i.objectName() == "landingMarkerCross" and i.isVisible()]
+print(json.dumps({"said": said, "marks": marks, "window": wins._thermal_index(), "shown": shown, "packets": thermal._packets, "port": thermal._dest[1],
     "sender": thermal._sock.getsockname()[1], "thief": thief.getsockname()[1] if thief else 0}))
 sys.stdout.flush()
 os._exit(0)
 """
 
 
-@pytest.mark.parametrize("case", ["plain", "steal"])
-def test_the_window_shows_camera_2s_frames(case):
+def run_window(case):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONPATH=str(HERE), PYTHONIOENCODING="utf-8")
     out = subprocess.run(
         [sys.executable, "-c", SCRIPT, str(TOOLS), case], cwd=HERE, env=env, capture_output=True, timeout=60
@@ -138,8 +152,24 @@ def test_the_window_shows_camera_2s_frames(case):
     text = out.stdout.decode("utf-8", "replace").strip().splitlines()
     assert text, out.stderr.decode("utf-8", "replace")[-2000:]
     got = json.loads(text[-1])
-    assert got["window"] >= 0 and got["packets"] > 0
-    assert got["shown"] >= 10, got
+    assert got["window"] >= 0, got
+    assert got["marks"] == [], "no landing prediction: no «+» in the middle of the window"
+    return got
+
+
+def test_the_window_says_why_camera_2_cannot_send():
+    """Bench 2.1.46: a thermal camera with MJPG only; its window was black, the reason stood only in the ⚙."""
+    got = run_window("cannot")
+    assert got["packets"] == 0 and got["shown"] == 0
+    [(said, inside)] = got["said"]
+    assert said.startswith("не надсилає: ця USB-камера дає лише MJPG") and inside, "once, and it fits the window"
+
+
+@pytest.mark.parametrize("case", ["plain", "steal"])
+def test_the_window_shows_camera_2s_frames(case):
+    got = run_window(case)
+    assert got["packets"] > 0 and got["shown"] >= 10, got
+    assert got["said"] == [], "nothing is written over a picture that comes"
     if case == "steal":
         assert got["thief"] not in (got["port"], got["port"] + 1), "the window moved to a port of its own"
 

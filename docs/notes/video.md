@@ -13,6 +13,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   new one by itself (`ThermalRuntime.renew`, event «camera2-port»); a window that cannot open its stream while pictures come
   is written down («camera2-window»: error, port, whether it is free). `test_camera2_window_frames.py` counts the frames in the
   real window (Windows shows the bug; Linux only the «steal» case). The main video had (1) on 2026-12-11 (`rtp_relay._sender`).
+  A USB CAMERA WE CANNOT TAKE (owner's thermal camera 32c9:2004, MJPG only): the window was black (the player counts as playing
+  as soon as it opens the address), the reason stood twice in the ⚙. Now `camera_pip.cannotWhy` (unsupported device, a fault, an
+  old firmware) is written in the window and once in the ⚙. The landing mark's «+» no longer stands in the middle of an extra
+  window without a prediction. MJPG cameras themselves are NOT supported (not part of 2.1.47).
 - BENCH 2.1.44 BUGS 4–6 (2026-12-22; NOT released, NOT verified on hardware): (4) after a camera restart «Авто» took the
   station's wait for the first picture for a bad link (0.6 → 0.4 Mbit/s on a clean LAN) and a quiet step of camera 2
   kept the quick climb back from starting — agent: until the station has seen the video once since «Авто» started,

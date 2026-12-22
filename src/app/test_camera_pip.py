@@ -212,6 +212,22 @@ def test_the_stream_cannot_start_says_why_and_composes_nothing():
     assert not any("stream=0" in c or "enabled=" in c for c in agent.calls)
 
 
+def test_a_usb_camera_we_cannot_take_says_why_once_and_in_its_window():
+    """Bench 2.1.46: «32c9:2004 ircam-composite», MJPG only: the ⚙ said the reason twice, the window was black."""
+    pip, agent = make()
+    pip.set_shown(True)
+    agent.st = state(usb={"supported": False, "format": "MJPG", "kind": "thermal"}, error="format")
+    pip.refresh()
+    assert pip.cannotWhy == pip.notSendingWhy and "дає лише MJPG" in pip.cannotWhy
+    assert pip.message == "", "the status line has said it"
+    agent.st = state()
+    pip.refresh()
+    pip.refresh()
+    assert pip.sending and pip.cannotWhy == "" and pip.message == ""
+    pip.set_shown(False)
+    assert pip.notSendingWhy and pip.cannotWhy == "", "a closed window's rest is no trouble"
+
+
 def test_an_older_firmware_opening_its_stream_is_never_switched_off():
     """Bench 2.1.31 (E3822A): Uhiles 2.1.31 says ``active`` for the seconds its own stream is still opening;
     ``enabled=0`` there switched the USB camera off altogether («немає сигналу»). Only a stream that cannot start

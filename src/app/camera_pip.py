@@ -372,8 +372,9 @@ class CameraPip(QObject):
         return bool(self.streamOn and not self.held and not stream.get("paused"))
 
     @Property(str, notify=changed)
-    def notSendingWhy(self):
-        """Why the camera does not send it now (the tile's hint), "" while it sends."""
+    def cannotWhy(self):
+        """Why no picture will come (an unsupported device, a fault, an old firmware): camera 2's open window says it too,
+        it was only black (bench 2.1.46, a USB camera with MJPG only). "" when it sends, waits, rests or starts."""
         if not self.available or self.sending:
             return ""
         if not self.supported:
@@ -383,6 +384,15 @@ class CameraPip(QObject):
             return "не надсилає: " + problem
         if self._stream() is None:
             return "не надсилає: прошивка камери не вміє друге відео окремим потоком — оновіть її"
+        return ""
+
+    @Property(str, notify=changed)
+    def notSendingWhy(self):
+        """Why the camera does not send it now (the tile's hint), "" while it sends."""
+        if not self.available or self.sending:
+            return ""
+        if self.cannotWhy:
+            return self.cannotWhy
         if (self._stream() or {}).get("paused"):
             return "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
         if self.held or not self._shown:
@@ -458,7 +468,8 @@ class CameraPip(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message or (problem_text(self._state) if self._state else "")
+        """What the last command came to; the camera's own trouble only when the status line does not say it already."""
+        return self._message or ("" if self.cannotWhy or not self._state else problem_text(self._state))
 
     # --- actions ------------------------------------------------------------------------------
     def set_shown(self, on: bool):
