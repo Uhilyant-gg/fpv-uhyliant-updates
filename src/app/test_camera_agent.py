@@ -1845,7 +1845,7 @@ def test_the_table_goes_when_the_camera_holds_another_and_the_number_with_every_
     agent._ask_status()
     same = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
     assert same >> 8 == first >> 8, "figures twice within a second: still that second (e2e 10d+++)"
-    agent._video_report_no_at -= ca.REPORT_SECOND_S
+    agent._video_report_no_at -= ca.REPORT_SECOND_S + 0.1  # a margin: now - (now - 0.9) may round to under 0.9
     agent.set_video_report({"lossPct": 0, "jitterMs": 3, "latencyMs": 40})
     agent._ask_status()
     later = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
