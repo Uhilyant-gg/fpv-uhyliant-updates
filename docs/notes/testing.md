@@ -9,6 +9,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Then the new build, three times as many cycles: no restart, no such line, the zone window and «Захват цілі» work as before.
   No hang on 2.1.47 in 10 min = the check says nothing about the fix, the proof stays the code and its test. By hand: «Захват
   цілі» on, flight mode, restart the camera several times and wait 10 s after each return of the video.
+- CAMERA 2 SWAPPED: DRONE CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#81; no props, disarmed; the capture card
+  534d:0021 and the thermal camera 32c9:2004). Each time: the picture of the new one by itself within ~5 s, its name and kind in the
+  window, ⚙ and «Обладнання», nothing of the old one, no camera restart, the main video and the controls without a gap. (1) Flight
+  mode, camera 2 open: card → out → USB camera → out → card. (2) The same without waiting between out and in. (3) Camera 2's
+  window closed: swap, then open it. (4) Power on with the USB camera in, then with the card in. (5) The card's brightness set in ⚙:
+  after USB camera → card it is back, the USB camera has its own. (6) The card without a signal: named, not «не підтримується».
+  Watch the camera's log for `[uh_pip]` lines and «gives …»; whether the socket takes a plug under power at all is seen only here.
 - MJPG CAMERA 2: DRONE CHECK (2026-12-22, NOT done; needs the firmware of fpv-uhyliant-firmware#81 and the thermal camera
   32c9:2004; no props). (1) `/api/v1/pip`: `offers` (all sizes and rates; a raw format among them?), `usb.supported` true, kind
   thermal. (2) Picture right: colours, blacks and whites not cut, no shift, the window names the thermal camera. (3) `mjpg.ms` and

@@ -38,7 +38,7 @@ import json_store
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
-NO_USB_S = 30.0  # no USB camera plugged in: asked again only this often (plugging one in shows within it)
+NO_USB_S = 5.0  # no USB camera plugged in: asked again only this often (a camera that had one: at every look)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
 # Right after the camera (or its agent) starts, its bridge may answer 404 before it is up (bench 2.1.36 row 16: camera 2
 # came back 5 min after an in-flight reboot): a 404 this soon is «not ready yet», asked again every PIP_RETRY_S.
@@ -97,7 +97,8 @@ SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не
 # The camera's reason codes (uh_pip.c) → what the operator reads after «не надсилає: ».
 PROBLEMS = {
     "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG",
-    "usb-stream": "USB-камера не дає відео, перепідключіть її",
+    # just plugged in it may still be starting: the camera tries it again by itself (owner 2026-12-22: a swap needs nothing)
+    "usb-stream": "USB-пристрій ще не дає картинки: камера пробує знову сама; якщо довго — перепідключіть його",
     "encoder": "камера не змогла запустити кодування другого відео (пробує знову кожні 30 с)",
     "venc": "камера не змогла запустити кодування другого відео",
     "stream": "камера не змогла запустити друге відео",
@@ -231,6 +232,7 @@ class CameraPip(QObject):
         # second_presets: (the station key kept for the camera, its kept preset) → the preset by the station's set now
         # (owner 2026-12-17: the station is the one source — a step edited while the camera was away goes on return)
         self.station_preset = None
+        self._had_usb: set[str] = set()  # cameras seen with a USB device: another one may be plugged in any moment
         self._shown = False  # its window is open on the flight screen (extra_windows)
         self._flown = ""  # the camera flown at the last look (its flight's end holds its USB stream)
         self._composed_off: set[str] = set()  # older firmware told once to stop composing (enabled=0)
@@ -249,6 +251,11 @@ class CameraPip(QObject):
     def available(self):
         """Our firmware answers and a USB video device is plugged into the camera: «Камера 2 · USB» is listed."""
         return bool(self._state and self._usb().get("present"))
+
+    @Property(bool, notify=changed)
+    def noDevice(self):
+        """The camera itself says that no USB video device is plugged in (False also while it is not known)."""
+        return bool(self._state) and self._usb().get("present") is False
 
     @Property(bool, notify=changed)
     def supported(self):
@@ -607,8 +614,13 @@ class CameraPip(QObject):
         camera, host = target
         if self._clock() - self._absent.get(camera, -1e9) < NO_PIP_S:
             return
-        if self._state is not None and not self._usb().get("present") and self._clock() - self._asked_at < NO_USB_S:
-            return  # real camera 2026-12-08: a request every 3 s answered 404 by a build without it
+        if (
+            self._state is not None
+            and not self._usb().get("present")
+            and camera not in self._had_usb
+            and self._clock() - self._asked_at < NO_USB_S
+        ):
+            return
         self._polling = True
         self._asked_at = self._clock()
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), "")
@@ -814,11 +826,18 @@ class CameraPip(QObject):
             return
         if state is not None:
             self.answered.emit(camera, state)
+            was_there = self.available
             self._state = state
             self._message = ""
             self._misses = 0
+            if self.available:
+                self._had_usb.add(camera)
             if camera not in self._synced and camera in self._saved:
                 self._give_back(camera)
+            if self.available != was_there and not self._busy:
+                # a device plugged in or out: its window opens or closes first, or the camera is asked to hold a stream
+                # whose window opens a moment later (hold=1, hold=0: a second without a picture)
+                self.changed.emit()
             for step in (
                 self._stop_composing,
                 self._follow_hold,  # the stream held / let go before it is asked for

@@ -586,3 +586,104 @@ def test_camera_two_heard_again_gets_the_stations_set_as_it_is_now(tmp_path):
     pip3.station_preset = pip.station_preset
     pip3.refresh()
     assert not any("preset=" in c for c in agent3.calls), "the camera has it: nothing sent"
+
+
+# --- the device swapped (owner 2026-12-22: «і з uvc і з картою захоплення, оприділяти автоматично») -------------------
+CARD = {
+    "id": "534d:0021",
+    "name": "USB Video",
+    "kind": "grabber",
+    "format": "YUYV",
+    "width": 720,
+    "height": 576,
+    "fps": 25,
+}
+CORE = {
+    "id": "32c9:2004",
+    "name": "ircam-composite",
+    "kind": "thermal",
+    "format": "MJPG",
+    "width": 640,
+    "height": 512,
+    "fps": 50,
+}
+
+
+def plugged(agent, usb, **over):
+    """The camera with this device (None = nothing plugged in); its own settings (hold, preset, stream) stay."""
+    for key in ("offers", "mjpg"):
+        agent.st.pop(key, None)
+    present = {"present": True, "supported": True, **usb} if usb else {"present": False, "supported": False}
+    devices = [{"ok": True, **usb}] if usb else []
+    agent.st.update({"usb": present, "devices": devices, "error": "" if usb else "no-usb", **over})
+
+
+def test_a_swapped_device_brings_its_own_name_kind_and_reason_and_nothing_of_the_old_one_stays():
+    now = [0.0]
+    pip, agent = make(clock=lambda: now[0])
+    # an older firmware: the thermal camera with MJPG only is refused, and why is said
+    plugged(agent, {**CORE, "supported": False}, error="format")
+    pip.refresh()
+    pip.set_shown(True)
+    assert pip.label == "Тепловізор · USB" and "лише MJPG" in pip.cannotWhy and "лише MJPG" in pip.summary
+    pip.setName("Нічна")
+    plugged(agent, None)
+    now[0] += 3
+    pip.refresh()
+    assert not pip.available and pip.cannotWhy == pip.label == pip.deviceName == pip.deviceId == pip.message == ""
+    plugged(agent, CARD)
+    now[0] += 3  # a camera that had a USB device is asked as often as with it: the next one shows at once
+    pip.refresh()
+    assert pip.available and pip.deviceId == "534d:0021" and pip.label == "Камера 2 · USB"
+    assert pip.usbInfo == "720×576 · 25 к/с · YUYV" and pip.cannotWhy == "" and pip.sending
+    assert "MJPG" not in pip.summary + pip.notSendingWhy + pip.message + pip.deviceName
+    plugged(agent, CORE, offers={"32c9:2004": "MJPG 640x512@50"}, mjpg={"fps": 25, "ms": 9.0, "bad": 0, "why": ""})
+    now[0] += 3  # so fast that the station never saw it out
+    pip.refresh()
+    assert pip.label == "Нічна · USB" and pip.sending, "its own name back with it"
+
+
+def test_no_usb_device_yet_is_asked_every_few_seconds():
+    now = [100.0]
+    pip, agent = make(clock=lambda: now[0])
+    plugged(agent, None)
+    pip.refresh()
+    now[0] += 3
+    pip.refresh()
+    assert len(agent.calls) == 1, "a drone without a camera 2 is not asked at every look"
+    plugged(agent, CARD)
+    now[0] += 3
+    pip.refresh()
+    assert pip.available
+
+
+def test_the_window_that_opens_for_a_device_back_again_does_not_hold_and_release_it():
+    """The window closes with the device and opens with it: told before the camera is asked to hold a closed window."""
+    pip, agent = make()
+    pip.changed.connect(lambda: pip.set_shown(pip.available))
+    for usb in (CARD, None, CORE, None, CARD):
+        plugged(agent, usb)
+        pip.refresh()
+        assert pip.sending is bool(usb)
+    assert not [c for c in agent.calls if "hold" in c], agent.calls
+
+
+def test_a_choice_kept_for_a_device_that_is_not_there_leaves_the_one_that_is(tmp_path):
+    pip, agent = make(store=tmp_path / "pip.json")
+    pip.set_shown(True)
+    plugged(agent, CARD, devices=[{**CARD, "ok": True}, {**CORE, "ok": True}])
+    pip.refresh()
+    pip.setDevice("534d:0021")
+    plugged(agent, CORE)
+    before = len(agent.calls)
+    pip.refresh()
+    pip.refresh()
+    assert pip.sending and pip.deviceId == "32c9:2004" and agent.calls[before:] == [cp.PATH] * 2, "nothing is asked for"
+    assert pip.saved("cam")["dev"] == "534d:0021", "the choice waits for its device"
+
+
+def test_a_device_that_gives_no_picture_yet_is_not_sent_away():
+    pip, agent = make()
+    plugged(agent, CORE, error="usb-stream", stream={**agent.st["stream"], "wanted": True, "on": False})
+    pip.refresh()
+    assert "пробує знову" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy

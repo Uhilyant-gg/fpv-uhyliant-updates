@@ -137,3 +137,26 @@ def test_an_unreadable_file_is_no_trouble(tmp_path):
     path = tmp_path / "second-camera.json"
     path.write_text('{"c1": {"seen": "x"}, "c2": 5, "c3": {"seen": 5, "gone": 6}}', encoding="utf-8")
     assert SecondCamera(Devices(), path).missing == {"c3": TEXT_GONE}
+
+
+def test_another_device_in_its_place_is_the_one_remembered(bench):
+    """A capture card, then a USB camera, then the card (owner 2026-12-22): the line is about the last one."""
+
+    def pip(name, dev):
+        bench.now += 3
+        bench.watch.look_pip("c1", {"usb": {"present": bool(dev), "name": name, "id": dev}})
+
+    bench.look(["USB Video: USB Video"])  # the home screen's look knows no id
+    pip("USB Video", "534d:0021")
+    pip("USB Video", "534d:0021")
+    assert [t for t, _ in bench.lines] == ["Квадрик: камеру 2 видно"]
+    pip("ircam-composite", "32c9:2004")
+    pip("ircam-composite", "32c9:2004")
+    assert bench.lines[-1] == (
+        "Квадрик: камера 2 тепер інший USB-пристрій",
+        {"device": "ircam-composite", "firmware": "Uhiles 2.1.47", "seenAt": 1014, "goneAt": 0},
+    )
+    assert len(bench.lines) == 2
+    for _ in range(5):
+        pip("", "")
+    assert bench.lines[-1][1]["device"] == "ircam-composite"

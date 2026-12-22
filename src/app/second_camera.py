@@ -21,6 +21,7 @@ import json_store
 
 TEXT_GONE = "Камеру 2 не видно: дрон не бачить її USB-плату"
 TEXT_SEEN = "Камеру 2 видно"
+TEXT_OTHER = "Камера 2 тепер інший USB-пристрій"
 SURE_S = 8.0  # not seen for this long, in two looks at least: one odd answer is no loss
 BOOT_S = 40.0  # a camera that started a moment ago may not have its USB devices up yet
 MJPG_EVERY_S = 30.0  # an MJPG-only camera 2: its figures into the flight's black box this often, and at every change
@@ -35,7 +36,8 @@ class SecondCamera(QObject):
         self._devices = devices
         self._path = Path(store_path) if store_path else None
         self._clock, self._wall = clock, wall
-        # camera id -> {"name": the USB device's, "seen": when last, "gone": since when (0 = it is there), "firmware"}
+        # camera id -> {"name": the USB device's, "id": its "vvvv:pppp" once known, "seen": since when, "gone": since when
+        # (0 = it is there), "firmware"}
         self._known = {
             k: v
             for k, v in (json_store.read_json_dict(self._path) if self._path else {}).items()
@@ -50,15 +52,22 @@ class SecondCamera(QObject):
     @Slot(str, "QVariantMap")
     def look(self, camera, found):
         """found: {"usb": [names of the USB video devices], "uptimeS": …}, from either look; no "usb" = not known."""
-        names = found.get("usb")
+        names, dev = found.get("usb"), str(found.get("id") or "")
         if not camera or names is None:
             return
         known = self._known.get(camera)
         if names:
             self._absent.pop(camera, None)
             if known is None or known["gone"]:
-                self._write(camera, name=str(names[0])[:60], seen=int(self._wall()), gone=0)
+                self._write(camera, name=str(names[0])[:60], id=dev, seen=int(self._wall()), gone=0)
                 self._tell(camera, TEXT_SEEN)
+            elif dev and dev != known.get("id"):
+                # a capture card swapped for a USB camera or back: the line is about the one that is there now
+                other = bool(known.get("id"))
+                seen = int(self._wall()) if other else known["seen"]
+                self._write(camera, name=str(names[0])[:60], id=dev, seen=seen)
+                if other:
+                    self._tell(camera, TEXT_OTHER)
         elif known is not None and not known["gone"]:
             uptime = found.get("uptimeS")
             if uptime is not None and uptime < BOOT_S:
@@ -74,7 +83,8 @@ class SecondCamera(QObject):
         """camera_pip: what the camera answered about its USB camera."""
         usb = (state or {}).get("usb")
         if isinstance(usb, dict) and "present" in usb:
-            self.look(camera, {"usb": [str(usb.get("name") or usb.get("id") or "USB")] if usb["present"] else []})
+            names = [str(usb.get("name") or usb.get("id") or "USB")] if usb["present"] else []
+            self.look(camera, {"usb": names, "id": usb.get("id") or ""})
         self._tell_mjpg(camera, state or {})
 
     def _tell_mjpg(self, camera, state):

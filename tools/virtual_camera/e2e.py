@@ -415,6 +415,131 @@ def run_ours_second_stream(t, host, agent, receiver, side):
     t.admin.cmd("usb")
 
 
+USB_SEEN = {"card": ("534d:0021", "Камера 2 · USB"), "mjpg": ("32c9:2004", "Тепловізор · USB"), "": ("", "")}
+
+
+class CameraTwo:
+    """The station's own camera 2 (camera_pip) over the real bridge, its window opening and closing with the device as
+    extra_windows does. It decides by itself what to ask of the camera: nothing here asks for the stream."""
+
+    def __init__(self, agent, host):
+        from camera_pip import CameraPip
+
+        self.now, self.window = 0.0, True
+        self.pip = CameraPip(
+            SimpleNamespace(activeId=DEVICE_ID),
+            SimpleNamespace(control_host=lambda camera: host),
+            AgentBridge(agent),
+            run_async=False,
+            poll_ms=0,
+            clock=lambda: self.now,
+        )
+        self.pip.thermal = SimpleNamespace(
+            can_receive=lambda camera: True, port_step=lambda camera: 1, live=True, fps=25.0, kbps=400, breaks=0
+        )
+        self.pip.changed.connect(self._windows)
+
+    def _windows(self):
+        self.pip.set_shown(self.window and self.pip.available)
+
+    def look(self, times=2):
+        """The station's looks, 3 s apart in the flight."""
+        for _ in range(times):
+            self.now += 3
+            self.pip.refresh()
+
+    def is_the(self, kind) -> bool:
+        """Everything the pilot reads of camera 2 is of this device, nothing of another one."""
+        pip, (dev, label) = self.pip, USB_SEEN[kind]
+        texts = " ".join((pip.deviceName, pip.usbInfo, pip.summary, pip.message, pip.cannotWhy))
+        return (pip.deviceId, pip.label, pip.cannotWhy) == (dev, label, "") and ("MJPG" in texts) is (kind == "mjpg")
+
+    def said(self) -> dict:
+        pip = self.pip
+        return {k: getattr(pip, k) for k in ("deviceId", "label", "usbInfo", "summary", "message", "sending", "held")}
+
+
+def run_ours_usb_swap(t, host, own_ip, port, agent, fly):
+    """12+. Camera 2 swapped in flight (owner 2026-12-22: «камера має працювати і з uvc і з картою захоплення,
+    оприділяти автоматично»): a capture card, a USB camera with MJPG only, the card again, with a gap and without one,
+    with camera 2's window open and closed. Nothing is touched at the station; the controls and the video go on."""
+    t.log("12+. Камера 2 міняється в польоті: карта захоплення, USB-камера лише з MJPG, знову карта")
+    video, second = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+    try:
+        video.bind((own_ip, port))
+        second.bind((own_ip, port + 1))
+        for sock in (video, second):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
+        two = CameraTwo(agent, host)
+
+        def flown() -> dict:
+            """A second of flight: what came of camera 2, of the main video, what the flight controller got."""
+            _count_type(second, 99, 0.3)  # what was on its way
+            _count_type(video, 99, 0.05)
+            before = t.admin.state()["fc"]["frames"]
+            fly(1.0)
+            frames = t.admin.state()["fc"]["frames"] - before
+            return {
+                "камера 2": _count_type(second, 99, 0.3)[0],
+                "відео": _count_type(video, 99, 0.3)[1],
+                "пульт": frames,
+            }
+
+        def calm(got) -> bool:
+            return got["відео"] > 0 and got["пульт"] > 20
+
+        for kind, text in (
+            ("card", "карту захоплення ввімкнено"),
+            ("", "карту вийнято"),
+            ("mjpg", "замість неї USB-камера лише з MJPG"),
+            ("", "USB-камеру вийнято"),
+            ("card", "знову карта"),
+            ("mjpg", "одразу USB-камера, станція не бачила перерви"),
+            ("card", "одразу карта"),
+        ):
+            t.admin.cmd(f"usb {kind}")
+            two.look()
+            got = flown()
+            t.check(
+                f"{text}: станція сама показує лише її, основне відео й керування йдуть",
+                two.is_the(kind) and (got["камера 2"] >= 5) is bool(kind) and calm(got),
+                (two.said(), got),
+            )
+        two.window = False
+        two.pip.set_shown(False)
+        t.admin.cmd("usb mjpg")
+        two.look()
+        got = flown()
+        t.check(
+            "вікно камери 2 закрите: пристрій замінено, а камера його не шле",
+            two.pip.deviceId == USB_SEEN["mjpg"][0] and two.pip.held and got["камера 2"] == 0 and calm(got),
+            (two.said(), got),
+        )
+        two.window = True
+        two.pip.set_shown(True)
+        two.look(1)
+        got = flown()
+        t.check(
+            "вікно відкрито: одразу картинка нового пристрою",
+            two.is_the("mjpg") and got["камера 2"] >= 5 and calm(got),
+            (two.said(), got),
+        )
+    finally:
+        video.close()
+        second.close()
+
+
+def run_ours_usb_after_power_on(t, host, agent, kind, text):
+    """Whichever device the camera was powered on with: the station's first looks find it and have it sent."""
+    two = CameraTwo(agent, host)
+    two.look()
+    t.check(
+        f"камеру ввімкнено, а в неї вставлено {text}: камера 2 йде сама",
+        two.is_the(kind) and two.pip.sending,
+        two.said(),
+    )
+
+
 class AgentBridge:
     """camera_agent.encoder_json, but read on this thread (the e2e drives the agent by hand)."""
 
@@ -1358,6 +1483,7 @@ def run_ours(t, host):
     loss = agent.link.get("lossPct")
     t.check("втрати на каналі керування видно (≈20 %)", loss is not None and 8 <= loss <= 35, agent.link)
     t.admin.cmd("керування втрати 0")
+    run_ours_usb_swap(t, host, own_ip, port, agent, fly)
 
     run_ours_handover(t, host, devices, connections, agent, fc, telemetry, lambda h: shell(h, *login), fly)
     run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly)
@@ -1373,9 +1499,13 @@ def run_ours(t, host):
     ask_status()  # the agent holds no preset now (number 0): the two values below stay as they are
     encoder("/api/v1/set?video0.fps=5")
     encoder("/api/v1/set?video0.bitrate=6144")
+    t.admin.cmd("usb mjpg")
     t.admin.cmd("перезавантажити")
     run_ours_fc_scan(t, host, shell, login)
     run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
+    t.wait(bridged, 10, 0.3)
+    run_ours_usb_after_power_on(t, host, agent, "mjpg", "USB-камеру лише з MJPG")
+    t.admin.cmd("usb card")  # the update below starts the camera again: with the card then
     with shell(host, *login) as session:
         code, _ = session.run("pidof uhagent")
         guard = session.run("pidof uhguard")
@@ -1393,6 +1523,7 @@ def run_ours(t, host):
     log("13. «Втрачено»")
     agent._ensure()  # after the update the agent runs again
     t.wait(lambda: ask_status() and agent.runs_ours_at(host), 10, 0.3)
+    run_ours_usb_after_power_on(t, host, agent, "card", "карту захоплення")
     agent.setEnabled(True)
     lost = camera_lost.CameraLost(devices, connections, None, agent, None, telemetry, run_async=False)
     t.check("камера в архіві як втрачена", lost.markLost(DEVICE_ID) and devices.items[0].get("archived"))

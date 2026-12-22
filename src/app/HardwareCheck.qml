@@ -65,6 +65,8 @@ QtObject {
   // offered at all while the main video plays.
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
   if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
+  // …nor one the camera had when it was read once: it says itself that nothing is plugged in (a device being swapped)
+  if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.noDevice === true) return line("off")
   var list = extraWindows.sources || []
   for (var i = 0; i < list.length; i++) {
    if (list[i].kind !== "thermal") continue

@@ -1028,6 +1028,24 @@ def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tm
     assert pip.stream_step() == 0 and pip.status()["devices"][0]["why"] == "h264"
 
 
+def test_pip_stand_in_swaps_its_usb_device_and_is_held_as_the_camera(tmp_path):
+    """A capture card, a USB camera, the card again (owner 2026-12-22): the stream the station asked for goes on with
+    whatever is plugged in; held, nothing is sent."""
+    from virtual_camera import waybeam
+
+    usb = {"kind": "card"}
+    pip = waybeam.Pip(tmp_path / "uhpip.conf", lambda: usb["kind"])
+    pip.apply("stream=1&pdelta=1")
+    for usb["kind"], dev in (("card", "534d:0021"), ("", ""), ("mjpg", "32c9:2004"), ("card", "534d:0021")):
+        st = pip.status()
+        assert (st["usb"]["id"] or "") == dev and st["stream"]["on"] is bool(dev) and pip.stream_step() == bool(dev)
+        assert ("mjpg" in st) is (usb["kind"] == "mjpg") and st["error"] == ("" if dev else "no-usb")
+    st = pip.apply("hold=1")[1]
+    assert st["hold"] is True and st["stream"]["on"] is False and st["active"] is False and pip.stream_step() == 0
+    assert pip.apply("hold=0")[1]["stream"]["on"] is True and pip.stream_step() == 1
+    assert "hold" not in pip.settings, "never kept on the camera"
+
+
 def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
     """Owner 2026-12-22: a USB camera with MJPG only; the main video comes first, so fewer pictures, then a pause."""
     from virtual_camera import waybeam

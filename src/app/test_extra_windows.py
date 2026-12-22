@@ -201,7 +201,7 @@ def test_each_stream_has_its_own_way_of_showing(tmp_path):
 def test_camera_2_pc_levels_only_when_set(tmp_path):
     """Owner 2026-12-17: brightness/contrast/saturation of camera 2 on this PC only when its USB device cannot; −100…100,
     0 = as sent (then not in the display at all)."""
-    rt, _ = make(tmp_path)
+    rt, pip, _, _ = thermal_rt(tmp_path)
     rt.setDisplay("uh-thermal", "pcBrightness", 30)
     rt.setDisplay("uh-thermal", "pcContrast", -500)
     rt.setDisplay("uh-thermal", "pcSaturation", "x")
@@ -212,6 +212,16 @@ def test_camera_2_pc_levels_only_when_set(tmp_path):
         "pcBrightness": 30,
         "pcContrast": -100,
     }
+    rt.setDisplay("uh-thermal", "antifog", True)
+    # another device in its place: the levels were the first one's, «Антитуман» is the window's
+    pip.deviceId = "32c9:2004"
+    assert rt.display("uh-thermal") == {"fill": False, "osd": False, "antifog": True}
+    rt.setDisplay("uh-thermal", "pcBrightness", -20)
+    pip.deviceId = ""
+    rt.setDisplay("uh-thermal", "pcBrightness", 70)
+    assert "pcBrightness" not in rt.display("uh-thermal"), "no device: nobody's levels"
+    pip.deviceId = "534d:0021"
+    assert rt.display("uh-thermal")["pcBrightness"] == 30
     rt.setDisplay("uh-thermal", "pcBrightness", 0)
     assert "pcBrightness" not in rt.display("uh-thermal")
 
@@ -476,6 +486,7 @@ class Pip(QObject):
         super().__init__()
         self.available = True
         self.label = "Камера 2 · USB"
+        self.deviceId = "534d:0021"
         self.shown = []
         self.notSendingWhy = ""
 
@@ -727,3 +738,23 @@ def test_the_screens_thread_never_looks_at_the_disk_for_the_window_places(tmp_pa
     now[0] += 5
     rt._load()
     assert rt._load()["another-camera"] == {"usbOff": False}
+
+
+def test_camera_2s_window_follows_a_swapped_device(tmp_path):
+    """Card out, a USB camera in: the same window at the same place, with the new one's name and reason."""
+    rt, pip, _, tid = thermal_rt(tmp_path)
+    rt.place(rt._thermal_index(), 0.1, 0.5, 0.3)
+    was = rt.windows[rt._thermal_index()]
+    pip.available = False
+    pip.changed.emit()
+    assert rt._thermal_index() < 0
+    pip.available, pip.label, pip.deviceId = True, "Тепловізор · USB", "32c9:2004"
+    pip.cannotWhy = "не надсилає: дає лише MJPG"
+    pip.changed.emit()
+    win = rt.windows[rt._thermal_index()]
+    assert (win["x"], win["y"], win["w"]) == (was["x"], was["y"], was["w"])
+    assert win["name"] == "Тепловізор · USB" and "MJPG" in win["why"]
+    pip.label, pip.deviceId, pip.cannotWhy = "Камера 2 · USB", "534d:0021", ""  # swapped between two looks
+    pip.changed.emit()
+    win = rt.windows[rt._thermal_index()]
+    assert win["name"] == "Камера 2 · USB" and win["why"] == ""

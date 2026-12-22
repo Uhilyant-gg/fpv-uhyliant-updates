@@ -387,6 +387,18 @@ PIP_USB = {
         "id": "534d:2109",
         "why": "",
     },
+    # The owner's own capture card: it calls itself only «USB Video» (its name and sizes tell nobody that it is a card).
+    "card": {
+        "name": "USB Video",
+        "format": "YUYV",
+        "width": 720,
+        "height": 576,
+        "fps": 25,
+        "ok": True,
+        "kind": "grabber",
+        "id": "534d:0021",
+        "why": "",
+    },
     # The owner's thermal camera (2026-12-22): MJPG 640x512 at 50 fps and nothing else, decoded on the camera's CPU.
     "mjpg": {
         "name": "ircam-composite",
@@ -429,12 +441,13 @@ class Pip:
 
     def __init__(self, path: Path, usb=lambda: "", load=lambda: ""):
         self.path = Path(path)
-        self.usb = usb  # → "", "yuyv", "mjpg" or "h264": what is plugged into the camera's USB now
+        self.usb = usb  # → "" or a key of PIP_USB: what is plugged into the camera's USB now
         self.load = load  # → a key of MJPG_LOAD: how busy the camera is now
         self._lock = threading.Lock()
         self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr", "preset": "auto", "dev": ""}
-        # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port.
-        self.live = {"stream": False, "level": 3, "pdelta": 1}
+        # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port;
+        # held while the station's window of camera 2 is closed.
+        self.live = {"stream": False, "level": 3, "pdelta": 1, "hold": False}
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
@@ -466,6 +479,9 @@ class Pip:
             for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
                 if key == "stream" and value in ("0", "1"):
                     live["stream"] = value == "1"
+                    continue
+                if key == "hold" and value in ("0", "1"):
+                    live["hold"] = value == "1"
                     continue
                 if key == "level" and value.isdigit() and 0 <= int(value) <= 3:
                     live["level"] = int(value)
@@ -508,7 +524,7 @@ class Pip:
         with self._lock:
             s, live = dict(self.settings), dict(self.live)
         sending = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and live["level"] > 0)
-        sending = sending and self._mjpg().get("fps") != 0
+        sending = sending and not live["hold"] and self._mjpg().get("fps") != 0
         return live["pdelta"] if sending else 0
 
     def status(self) -> dict:
@@ -518,8 +534,8 @@ class Pip:
             s = dict(self.settings)
         with self._lock:
             live = dict(self.live)
-        stream_on = bool(usb and usb["ok"] and s["enabled"] and live["stream"])
-        active = bool(usb and usb["ok"] and s["enabled"]) and not stream_on
+        stream_on = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and not live["hold"])
+        active = bool(usb and usb["ok"] and s["enabled"]) and not live["stream"]
         error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
         kbps = PIP_PRESET_KBPS[s["preset"]] // (2 if live["level"] == 2 else 1)
         mjpg = self._mjpg()
@@ -560,6 +576,7 @@ class Pip:
             "preset": s["preset"],
             "dev": s["dev"],
             "level": live["level"],
+            "hold": live["hold"],
             "devices": [
                 {
                     "id": usb["id"],
