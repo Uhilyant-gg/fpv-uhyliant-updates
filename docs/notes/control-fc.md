@@ -27,6 +27,31 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * FOUND ON THE WAY: a repair that failed while the camera's own agent answered was never tried again for a drone known armed or
     not known (that agent is not silent) — the controls did not come back until landing. Now `_ensure` / `_ask_status` look again.
   * «Польотник не бере канали» is not said while only the camera's own status agent runs (it gives the channels to nobody).
+  * FOUND BY THE REVIEW OF #885 (same tests; all reproduced first):
+    - THE CONTROLS NEVER CAME BACK when the camera's agent took them, or the station's own one started, and the answer was lost
+      with the link: it ran with a key the station did not know, «running» = left alone for ever. Now a start with kill=False
+      that finds an agent there reads its session file (`READ_SESSION`): this station's own with another key → the controls go
+      on through it (`_take_found`), nothing is stopped; another station's, the same key, no file → left alone as before. A
+      start that broke off with the controls on is tried again in 5 s, not 60. Real agent on a pseudo-terminal: 6 s. The
+      new agent's session file goes to `SESSION_NEXT` and gets its name only in START, after the kill: a link that breaks in
+      between leaves the running agent findable.
+    - AN AGENT WITHOUT THE CONTROLLER'S PORT IN THE AIR (the port had to wait, «young»): the controls waited for the landing. Now
+      it is started again with the port as soon as it may be, armed or not known too, only when the station's record AND the
+      agent's own status say it has no port (`_steers_nothing`: nobody steers, so nothing is interrupted). An agent with a
+      port is never restarted in the air; not more often than `PORT_RETRY_S` (15 s). ARM raised while that agent runs is held
+      as during the restart itself (`_no_port` in `_unheard`): nothing it is sent reaches the controller. LEFT: «once» (that port's speed was already changed in this boot) still waits for
+      the next camera start.
+    - «Вийти» then «▶» during the restart uses the same word on ARM: known armed = at once (was up to 3 s late), known
+      disarmed with ARM raised at home = held and said (it went out after 3 s).
+    - THE CAMERA GOES AWAY AGAIN before the controls are fully back (the hang a few seconds after the video, 2.1.47): (a), (b),
+      (c) hold at every point (agent answered, asked, taken, first frame, own start under way; 60 cases, 6 with the real agent).
+      One hole closed: the controls back, the controller's data silent > 5 s → «disarmed» was forgotten and an ARM raised in
+      the second restart went out. Now the word stays while the camera takes this station's frames and none since could have
+      armed the drone (`_arm_clean`: switch down, and for ArduPilot ARMING_RUDDER read and the yaw stick not at its arming
+      end). No such frames going (home, no radio) → not known after 5 s, as before.
+    - A hold is always said, also when the controller shows an RSSI / LQ (`own_receiver`).
+    - The new pilot's note on the camera («owner») no longer ends another work's `_busy`; every new key comes with its own first
+      number in one step (`_new_key`).
 - BENCH 2.1.46 FIXES (2026-12-22, released in 2.1.47; NOT verified on hardware; tests `test_control_off.py`, `test_msp_runtime.py`,
   `test_fc_link.py`, `test_fc_switches.py`, `test_agent_take.py`, `test_camera_agent_boot.py`):
   * ARM SWITCH UP AT THE FIRST «▶»: the station asked which switch is ARM only 14 s into the usual round, so the controls came
@@ -43,8 +68,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     date). Works from the second start on: the 2.1.47 station must have written the boot config once. Measured with the real
     agent on a pseudo-terminal: the sticks are back 0.12 s after the agent started. After a handover the new pilot's station
     recovers the old way (its key is not the camera's boot key).
-  * LEFT: controls on, the agent without an FC port and the arm state unknown → the agent is not started again with the port
-    (on purpose: it may be flying).
+  * (Was LEFT, changed for 2.1.48: controls on, the agent without an FC port, the arm state unknown → `_steers_nothing` above.)
 - BENCH 2.1.45 FIXES (2026-12-22, released in 2.1.46; NOT verified on hardware; tests `test_control_off.py`,
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
