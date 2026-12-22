@@ -331,7 +331,9 @@ class ExtraWindowsRuntime(QObject):
                     "kbps": self._kbps(slot),
                     "transport": self._transport.get(index, "") if slot["open"] else "",
                     # camera 2 cannot send at all: the window says why instead of staying black
-                    "why": self._cannot_why(slot) if slot["open"] else "",
+                    "why": self._pip_says(slot, "cannotWhy"),
+                    # the camera paused it (the link, its processor, its heat): «Обладнання» tells it
+                    "rest": self._pip_says(slot, "pauseWhy"),
                 }
             )
         return out
@@ -406,9 +408,9 @@ class ExtraWindowsRuntime(QObject):
             return ""
         return str(getattr(pip, "notSendingWhy", "") or "")
 
-    def _cannot_why(self, slot) -> str:
-        pip = self._pip() if slot["streamId"] == THERMAL_ID and not self._demo else None
-        return str(getattr(pip, "cannotWhy", "") or "")
+    def _pip_says(self, slot, name: str) -> str:
+        pip = self._pip() if slot["open"] and slot["streamId"] == THERMAL_ID and not self._demo else None
+        return str(getattr(pip, name, "") or "")
 
     @Property(str, notify=changed)
     def mainId(self):

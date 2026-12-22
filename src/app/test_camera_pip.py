@@ -273,6 +273,7 @@ def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_proce
     assert pip.sending and "гаряча" in pip.streamInfo
     look(why="cpu", fps=0, paused=True)
     assert not pip.sending and "процесор" in pip.notSendingWhy and "канал" not in pip.notSendingWhy
+    assert pip.pauseWhy == pip.notSendingWhy and pip.cannotWhy == ""
     look(why="heat", fps=0, paused=True)
     assert "гаряча" in pip.notSendingWhy and "повернеться" in pip.streamInfo
     look(why="cpu", fps=0, paused=True, level=0)
@@ -281,6 +282,8 @@ def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_proce
     assert pip.notSendingWhy == cp.PAUSE_LINK
     look(error="mjpeg-bad")
     assert "кабель" in problem_text(agent.st)
+    look()
+    assert pip.pauseWhy == ""
 
 
 def test_an_older_firmware_opening_its_stream_is_never_switched_off():

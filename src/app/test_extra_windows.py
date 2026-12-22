@@ -588,6 +588,18 @@ def test_the_thermal_window_tells_the_flight_bar_its_bitrate(tmp_path):
     assert all(w["kbps"] == 0 for w in rt.windows if not w["open"])
 
 
+def test_camera_2s_window_carries_why_nothing_comes(tmp_path):
+    """Bench 2.1.47: «Обладнання» said «підключення…» though the camera had told why (HardwareCheck reads these)."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    index = rt._thermal_index()
+    assert rt.windows[index]["why"] == rt.windows[index]["rest"] == ""
+    pip.cannotWhy, pip.pauseWhy = "не надсилає: формат", ""
+    assert rt.windows[index]["why"] == "не надсилає: формат" and rt.windows[index]["rest"] == ""
+    pip.cannotWhy, pip.pauseWhy = "", "пауза — камера гаряча"
+    assert rt.windows[index]["why"] == "" and rt.windows[index]["rest"] == "пауза — камера гаряча"
+    assert all(not w["why"] and not w["rest"] for w in rt.windows if not w["open"])
+
+
 def _geometry(rt, tid):
     win = next(w for w in rt.windows if w["open"] and w["streamId"] == tid)
     return {k: win[k] for k in ("x", "y", "w", "h", "free", "locked", "detached", "fullscreen", "zoom")}

@@ -171,6 +171,15 @@ QtObject {
   var lv = pcPower.level
   return lv === "warn" ? line("warn", "ПК: " + pcPower.text, pcPower.brief, "Поставте ПК на живлення й вимкніть сон у налаштуваннях електроживлення Windows.") : line(lv === "ok" ? "ok" : "off")
  }
+ // A window with no frames. Camera 2 knows why (extra_windows: «why» = it cannot send, «rest» = the camera paused it):
+ // that is told, as its own window does, never «відновлює потік сама» (bench 2.1.47).
+ function silent(name, w) {
+  // The window's top says the short words and, under them, the reason itself.
+  function told(text, head) { text = text.indexOf(head) === 0 ? text.slice(head.length) : text; return text.charAt(0).toUpperCase() + text.slice(1) }
+  if (w.why) return line("warn", name + ": " + w.why, fit(name + ": не надсилає", "потік: не надсилає"), told(w.why, "не надсилає: ") + ". Для польоту камера 2 не потрібна.")
+  if (w.rest) return line("warn", name + ": " + w.rest, fit(name + ": пауза", "потік: пауза"), told(w.rest, "пауза — ") + ".")
+  return line("warn", name + ": немає кадрів", fit(name + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")
+ }
  // The camera's other streams (their windows): a window with no frames is amber.
  readonly property var streams: {
   var out = []
@@ -181,7 +190,7 @@ QtObject {
    // The map has no frames of its own.
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push(s.slot < 0 || setup || (rebooting && !((w.fps || 0) > 0)) ? line("off") : ((w.fps || 0) > 0 ? line("ok") : line("warn", (s.name || "потік") + ": немає кадрів", fit((s.name || "потік") + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")))
+   out.push(s.slot < 0 || setup || (rebooting && !((w.fps || 0) > 0)) ? line("off") : ((w.fps || 0) > 0 ? line("ok") : silent(s.name || "потік", w)))
   }
   return out
  }

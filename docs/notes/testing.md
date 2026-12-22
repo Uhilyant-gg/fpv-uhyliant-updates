@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA HANG (`mi_sys`): BENCH CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#82; props off, disarmed, a fan on the
+  camera). The port must close many times while the main video plays. On the camera, in a loop: `/api/v1/zone?enabled=1`, then
+  `/api/v1/zone?x=5120&y=4300`, 1 s, `/api/v1/zone?enabled=0`, 1 s (put `enabled` back as it was at the end). First 2.1.47, at
+  most 10 min: a hang shows as a restart by the watchdog and `u32OutputPortBufCntQuota` in the kernel log; count the cycles.
+  Then the new build, three times as many cycles: no restart, no such line, the zone window and «Захват цілі» work as before.
+  No hang on 2.1.47 in 10 min = the check says nothing about the fix, the proof stays the code and its test. By hand: «Захват
+  цілі» on, flight mode, restart the camera several times and wait 10 s after each return of the video.
 - MJPG CAMERA 2: DRONE CHECK (2026-12-22, NOT done; needs the firmware of fpv-uhyliant-firmware#81 and the thermal camera
   32c9:2004; no props). (1) `/api/v1/pip`: `offers` (all sizes and rates; a raw format among them?), `usb.supported` true, kind
   thermal. (2) Picture right: colours, blacks and whites not cut, no shift, the window names the thermal camera. (3) `mjpg.ms` and

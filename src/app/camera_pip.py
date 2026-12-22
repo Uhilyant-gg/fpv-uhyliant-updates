@@ -421,6 +421,12 @@ class CameraPip(QObject):
         return ""
 
     @Property(str, notify=changed)
+    def pauseWhy(self):
+        """Why the camera itself holds camera 2 now (a weak link, its processor, its heat); it comes back by itself."""
+        paused = self.available and self.streamOn and not self.held and (self._stream() or {}).get("paused")
+        return pause_text(self._state or {}) if paused and not self.cannotWhy else ""
+
+    @Property(str, notify=changed)
     def notSendingWhy(self):
         """Why the camera does not send it now (the tile's hint), "" while it sends."""
         if not self.available or self.sending:
