@@ -40,6 +40,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
       the next camera start.
     - «Вийти» then «▶» during the restart uses the same word on ARM: known armed = at once (was up to 3 s late), known
       disarmed with ARM raised at home = held and said (it went out after 3 s).
+    - THE CAMERA GOES AWAY AGAIN before the controls are fully back (the hang a few seconds after the video, 2.1.47): (a), (b),
+      (c) hold at every point (agent answered, asked, taken, first frame, own start under way; 60 cases, 6 with the real agent).
+      One hole closed: the controls back, the controller's data silent > 5 s → «disarmed» was forgotten and an ARM raised in
+      the second restart went out. Now the word stays while the camera takes this station's frames and none since could have
+      armed the drone (`_arm_clean`: switch down, and for ArduPilot ARMING_RUDDER read and the yaw stick not at its arming
+      end). No such frames going (home, no radio) → not known after 5 s, as before.
     - A hold is always said, also when the controller shows an RSSI / LQ (`own_receiver`).
     - The new pilot's note on the camera («owner») no longer ends another work's `_busy`; every new key comes with its own first
       number in one step (`_new_key`).

@@ -564,10 +564,13 @@ class CameraAgent(QObject):
         # switch down or the controller's «armed»).
         self._arm_word = ("", None, 0.0)
         self._arm_word_gaps = 0
+        self._arm_clean = False  # «disarmed» was its last word and no frame since could have armed it
+        self._arm_low_at = 0.0  # when the camera last took a frame with the switch down
         self._arm_out_at = 0.0
         self._arm_ground = False
         self._switches_part = False  # the switches read last (_switches_seen) are only a part of the controller's
         self._rudder_seen = None  # … and the stick that arms it (rudderArm; {} = rudder arming off)
+        self._rudder_known = False  # ArduPilot's ARMING_RUDDER was read
         self._send_timer = ControlLoop(self._send_frame, self._send_copy, threaded=run_async)
         self._copy = None
         self._copy_timer = QTimer(self)
@@ -778,14 +781,19 @@ class CameraAgent(QObject):
             return  # nothing said, or it is still the last camera's controller
         self._arm_word = (self._device, armed, time.monotonic())
         self._arm_word_gaps = 0
+        self._arm_clean = armed is False
 
     def _word_look(self):
         """Twice a second: the word is kept, and it is old once the camera answers but its controller says nothing any
-        more: from then on the arm state is not known (somebody else may arm the drone)."""
+        more: from then on the arm state is not known (somebody else may arm the drone). «Disarmed» stays while the camera
+        takes this station's frames and none since could have armed it: after a restart the controls may be back long
+        before the controller's data, and the camera may go away again."""
         self._switch_map()  # a map that came after the controls went on: a restart needs it
         armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
         if armed is not None:
             self._note_word(armed)
+        elif self._arm_word[1] is False and self._arm_clean and time.monotonic() - self._arm_low_at < ARM_QUIET_S:
+            self._arm_word_gaps = 0
         elif self._arm_word[1] is not None and not self._arm_look and not self._unheard():
             self._arm_word_gaps += 1
             if self._arm_word_gaps > ARM_WORD_ASKS:
@@ -864,12 +872,17 @@ class CameraAgent(QObject):
     def _note_arm_out(self, sent, switches):
         """Control thread: since when the frames that go out have the ARM switch up (the switch not known: any of them may)."""
         up = arm_block.arm_on(sent, switches)
+        # ArduPilot arms by the yaw stick too, with the switch down (its setting not read yet: any frame may have).
+        unread = not self._rudder_known and (self._fc_conf or {}).get("protocol") == "MAVLink"
+        if up is not False or unread or arm_block.rudder_arms(sent, self._rudder_seen):
+            self._arm_clean = False
         if up is None:
             self._arm_out_at = time.monotonic()
         elif up:
             self._arm_out_at = self._arm_out_at or time.monotonic()
         elif not self._unheard():
             self._arm_out_at = 0.0
+            self._arm_low_at = time.monotonic()
 
     def _release_frames(self):
         """That camera's flight screen is shown: the frames go again (the failsafe ends here)."""
@@ -2225,6 +2238,7 @@ class CameraAgent(QObject):
         self._send_timer.stop()
         self._arm_forget()
         self._arm_word = ("", None, 0.0)
+        self._rudder_known = False  # the next camera's controller is asked afresh
         self._copy_timer.stop()
         self._copy = None
         self._status_timer.stop()
@@ -2289,7 +2303,8 @@ class CameraAgent(QObject):
             self._switches_seen = telemetry.get("fcSwitches")
             self._switches_part = telemetry.get("fcSwitchesKnown") is False
             if "rudderArm" in telemetry:
-                self._rudder_seen = telemetry.get("rudderArm") or {}  # {} = known off
+                self._rudder_seen = telemetry.get("rudderArm") or {}  # {} = off, or not read yet
+            self._rudder_known = self._rudder_known or "armingRudder" in telemetry
         except Exception:  # noqa: BLE001 - read while the screen changed it: the last values stand
             pass
         return self._armed_seen, self._switches_seen

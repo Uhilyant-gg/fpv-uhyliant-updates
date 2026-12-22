@@ -542,3 +542,167 @@ def test_the_pilot_is_told_of_the_hold_although_the_controller_names_a_receiver(
     fly.telemetry.telemetry = {"armed": False, "fcSwitches": fly.switches, "rssi": 80, "linkQuality": 100}
     assert fly.frame() is None
     assert fly.agent.controlOff.get("key") == "arm" and fly.agent.control_health()[0] == "off"
+
+
+# --- the camera goes away again before the controls are fully back ---------------------------------------------------
+# A real case (2.1.47: the camera hung a few seconds after its video came back): each point where it may break off.
+BROKEN_OFF = ("its agent answered", "asked to take them", "taken, no frame yet", "a frame gone", "own start on its way")
+CASES = {"disarmed": False, "armed": True, "not known": None}
+
+
+def _boot_agent_heard(fly):
+    """The camera is back and its own agent answers the station's question."""
+    agent, sock = fly.agent, fly.sock
+    sock.sent.clear()
+    agent._ask_status()
+    asked = [d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, fly.boot)][-1]
+    seq = int.from_bytes(asked[4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=fly.boot, fc=(1, 0, 0, 0, 0), metrics=TAKE))
+    agent._read_answers()
+    assert agent._boot_agent
+
+
+def _comes_only_so_far(fly, point):
+    agent, works = fly.agent, []
+    if point == "own start on its way":  # the camera's agent is an old one: the station's login is under way
+        run, agent._run = agent._run, works.append
+        agent._status_at = agent._started_at = time.monotonic() - ca.SILENT_S - 1
+        agent._next_try = 0.0
+        agent._ensure()
+        assert agent._busy and works
+        agent._run = run
+        return works[0]
+    _boot_agent_heard(fly)
+    if point == "its agent answered":
+        return None
+    agent._controls_back()
+    seq, asked = _asked(fly.sock, fly.boot)
+    if point == "asked to take them":
+        return None
+    key = ca.take_key(fly.boot, NONCE, bytes.fromhex(asked["salt"]))
+    fly.sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    fly.hears()
+    if point == "a frame gone":
+        fly.frame()
+    return None
+
+
+@pytest.mark.parametrize("raised", ("in the first restart", "in the second one"))
+@pytest.mark.parametrize("point", BROKEN_OFF)
+@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("name", ("Betaflight, channels over CRSF", "ArduPilot, reversed on channel 12"))
+def test_the_camera_goes_away_again_before_the_controls_are_back(tmp_path, name, case, point, raised):
+    fly = Flight(tmp_path, name, armed=CASES[case])
+    agent = fly.agent
+    fly.camera_goes()
+    if case == "disarmed" and raised == "in the first restart":
+        fly.switch(True)
+    fly.frame()
+    login = _comes_only_so_far(fly, point)
+    fly.frame()
+    fly.camera_goes()
+    fly.switch(True)
+    fly.frame()
+    if login is not None:  # the camera went under the login: it fails
+        shell_for = agent._shell_for
+
+        def gone(_host):
+            raise OSError("no route")
+
+        agent._shell_for = gone
+        login()
+        agent._shell_for = shell_for
+    if agent._take:  # the request that nobody answers any more; the station's own start waits for the camera
+        run, works = agent._run, []
+        agent._take["until"] = 0.0
+        agent._run = works.append
+        agent._take_tick()
+        agent._run = run
+    # Back again: another start of the camera's agent, so another number.
+    other = NONCE[::-1]
+    fly.sock.sent.clear()
+    agent._ask_status()
+    asked = [d for d, _ in fly.sock.sent if d[3] == 2 and _signed_by(d, fly.boot)][-1]
+    seq = int.from_bytes(asked[4:8], "little")
+    line = TAKE.replace(NONCE.encode(), other.encode())
+    fly.sock.answers.append(status_bytes(seq, control=0, key=fly.boot, fc=(1, 0, 0, 0, 0), metrics=line))
+    agent._read_answers()
+    agent._controls_back()
+    seq, asked = _asked(fly.sock, fly.boot)
+    key = ca.take_key(fly.boot, other, bytes.fromhex(asked["salt"]))
+    fly.sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    fly.hears()
+    assert agent.enabled and agent._key == key and not agent._boot_agent and not agent._busy
+    if case != "disarmed":
+        assert fly.frame() is True and agent.controlOff == {}, "it may be flying: at once, with ARM"
+        return
+    for _ in range(3):
+        assert fly.frame() is None, "the ARM switch must not reach the flight controller"
+        fly.long()
+    assert agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False and agent.controlOff == {}
+
+
+@every_controller
+def test_back_without_the_controllers_data_then_away_again(tmp_path, name):
+    """The controls are back, the controller's data not yet, for longer than its last word is kept; the camera takes the
+    frames with the switch down all that time, so the drone cannot have been armed by them. Then the camera hangs."""
+    fly = Flight(tmp_path, name)
+    fly.telemetry.telemetry |= {"armingRudder": 0, "rudderArm": None}  # ArduPilot's rudder arming is off
+    fly.frame()
+    fly.camera_goes()
+    fly.camera_comes("signed request")
+    for _ in range(3 * ca.ARM_WORD_ASKS):
+        fly.hears()
+        assert fly.frame() is False
+        fly.agent._ask_status()
+    fly.camera_goes()
+    fly.switch(True)
+    assert fly.frame() is None, "raised while the camera is away"
+    fly.agent._take_asked = ""
+    fly.camera_comes("own new agent")
+    fly.long()
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_the_word_is_old_when_no_frame_with_the_switch_down_goes(tmp_path):
+    """Nothing keeps the drone disarmed then (no radio, the home screen): somebody else may have armed it."""
+    fly = Flight(tmp_path)
+    fly.says(None)
+    fly.actions.age = 5.0  # the radio is gone
+    fly.agent._arm_low_at = time.monotonic() - 5  # … for a while
+    for _ in range(3 * ca.ARM_WORD_ASKS):
+        fly.hears()
+        fly.frame()
+        fly.agent._ask_status()
+    fly.actions.age = 0.02
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is True and fly.agent.controlOff == {}
+
+
+@pytest.mark.parametrize("rudder", ({"armingRudder": 2, "rudderArm": {"channel": 3, "reversed": False}}, {}))
+def test_a_drone_that_the_yaw_stick_may_have_armed_is_not_known_to_be_on_the_ground(tmp_path, rudder):
+    """ArduPilot arms by the yaw stick too, with the ARM switch down all the time ({}: its setting not read yet)."""
+    fly = Flight(tmp_path, "ArduPilot, reversed on channel 12")
+    fly.telemetry.telemetry |= rudder
+    fly.frame()
+    fly.says(None)
+    fly.actions.channels[3] = 2000 if rudder else 1500
+    fly.hears()
+    fly.frame()
+    fly.actions.channels[3] = 1500
+    for _ in range(3 * ca.ARM_WORD_ASKS):
+        fly.hears()
+        assert fly.frame() is False
+        fly.agent._ask_status()
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is True and fly.agent.controlOff == {}, "it may be flying"

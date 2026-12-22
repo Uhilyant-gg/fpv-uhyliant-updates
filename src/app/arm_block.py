@@ -324,6 +324,12 @@ def _rudder_channel(rudder, count) -> tuple[int, bool] | None:
     return (ch, bool(rudder.get("reversed"))) if 0 <= ch < count else None
 
 
+def rudder_arms(channels, rudder) -> bool:
+    """These channels hold the yaw stick where an ArduPilot with ``rudder`` (telemetry's rudderArm) may arm."""
+    yaw = _rudder_channel(rudder, len(channels))
+    return yaw is not None and _rudder_out(channels[yaw[0]], yaw[1])
+
+
 def _rudder_out(value, reversed_) -> bool:
     """The yaw stick past what a hold lets out, on the arming side."""
     return value < RUDDER_CENTRE - RUDDER_HOLD_US if reversed_ else value > RUDDER_CENTRE + RUDDER_HOLD_US
