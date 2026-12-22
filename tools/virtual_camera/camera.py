@@ -146,6 +146,7 @@ class VirtualCamera:
         self.pip = None  # its picture-in-picture module (our image)
         self.zone = None  # its zone window module (our image v0.2.14+)
         self.picture = None  # its picture settings + anti-flicker modules (our image)
+        self.drone = "bench"  # drones.py: which drone is around the camera (console «дрон»)
         self.usb_camera = ""  # what is plugged into the camera's USB: "", "yuyv", "mjpg" (console `usb`)
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
@@ -311,6 +312,7 @@ class VirtualCamera:
         target = self._outgoing()
         return {
             "virtual": True,  # the station shows its «Сценарії» panel for this camera
+            "drone": self.drone,  # drones.py
             "testFirmware": firmware.info(),  # flashed by the station onto this camera only (firmware.py)
             "testFirmwareOwn": firmware.info(firmware.OURS),  # its image of our own firmware
             "firmware": self.firmware,

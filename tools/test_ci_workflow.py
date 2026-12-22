@@ -106,3 +106,12 @@ def test_launcher_and_updater_tests_run_on_linux_and_windows():
 def test_the_release_runs_only_from_main():
     assert "on_main(sha)" in (ROOT / "tools/release_gate.py").read_text(encoding="utf-8")
     assert "release_gate.py gate" in jobs(OTA)["verified-source"]
+
+
+def test_other_drones_run_on_every_change_and_all_of_them_on_main():
+    """Owner plan 2026-12-17 (universality): every change passes at least one other drone than the bench one."""
+    found = jobs(VERIFY)
+    drones_job = found["virtual-camera-drones"]
+    assert "fromJSON(needs.changes.outputs.drones)" in drones_job and "--drone" in drones_job
+    assert "fail-fast: false" in drones_job and "test_drone_e2e.py" in drones_job and "-p no_skip" in drones_job
+    assert "drones.pick_for_pr(pr)" in found["changes"] and "drones.OTHER" in found["changes"]

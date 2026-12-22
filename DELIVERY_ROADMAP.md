@@ -38,9 +38,9 @@ Stage 2 — groups and network
 6. Step 6: Starlink test day.
 
 Stage 3 — reliability
-1. Flaky tests.
-2. CI on other drone configurations (virtual camera plays: no camera 2, UVC camera 2, no FC, older firmware, ArduPilot);
-   every change passes at least one.
+1. DONE 2026-12-22 (#854): flaky tests (map loader, packaged first run, e2e sound silence).
+2. DONE 2026-12-22 (#860): CI on other drone configurations (virtual camera plays: no FC, ArduPilot only, older
+   Betaflight + UVC camera 2, INAV; an older Uhiles is the bench e2e's 10f); every PR passes one, main all.
 3. Dry run of `promote-to-stable` (`release-channel.yml`, never run yet).
 4. Plain-password check in CI.
 5. Audit leftovers Є, Ж, D; uh-meet record encryption and hub key rotation.

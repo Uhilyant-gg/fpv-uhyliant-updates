@@ -58,6 +58,8 @@ HELP = """Команди:
   betaflight карта TAER1234    карта каналів Betaflight (map): порядок, у якому він бере канали приймача
   команда <shell>              виконати команду на камері (як по SSH)
   ipv6 <адреса> | вимк         публічна IPv6-адреса камери (SSH і агент відповідають і там)
+  дрон <профіль>               інший дрон навколо камери (drones.py: bench, no-fc, ardupilot, betaflight-old-uvc, inav)
+  польотник вимк | увімк       від’єднати / під’єднати польотник MAVLink на ttyS2
   журнал                       останні дії станції на камері
   вихід                        вимкнути камеру й вийти"""
 
@@ -142,6 +144,13 @@ def command(camera, line: str) -> str:
     if head in ("команда", "run", "cmd"):
         code, out = camera.run(line.strip().split(None, 1)[1] if len(words) > 1 else "true")
         return f"{out.rstrip()}\n(код {code})"
+    if head in ("дрон", "drone"):
+        from . import drones
+
+        return drones.apply(camera, words[1] if len(words) > 1 else "")
+    if head in ("польотник", "fc") and len(words) == 2 and words[1] in ("вимк", "off", "увімк", "on"):
+        camera.fc.plugged = words[1] in ("увімк", "on")
+        return "Польотник MAVLink на ttyS2 " + ("під’єднано." if camera.fc.plugged else "від’єднано: порт мовчить.")
     if head in ("польотник", "fc") and len(words) > 2 and words[1] in ("швидкість", "baud") and words[2].isdigit():
         from . import fakefc
 
@@ -254,6 +263,7 @@ def main(argv=None) -> int:
     parser.add_argument("--boot-seconds", type=float, default=2.0)
     parser.add_argument("--fresh", action="store_true", help="почати з заводського стану")
     parser.add_argument("--no-console", action="store_true", help="без консолі (керування через порт 8099)")
+    parser.add_argument("--drone", default="bench", help="який дрон навколо камери (drones.py)")
     args = parser.parse_args(argv)
 
     if not sys.platform.startswith("linux"):
@@ -294,6 +304,10 @@ def main(argv=None) -> int:
     import signal
 
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+    if args.drone != "bench":
+        from . import drones
+
+        print(drones.apply(camera, args.drone))
     camera.build(fresh=args.fresh)
     camera.power_on()
     admin(camera)
