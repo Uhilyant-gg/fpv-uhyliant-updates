@@ -153,7 +153,7 @@ def run_drone(t, host, drone, profile):
     bridge = e2e.AgentBridge(agent)
     pip = bridge.encoder_json(host, camera_pip.PATH) or {}
     devices_seen = pip.get("devices") or []
-    facts = camera_inspect.inspect_camera(host, passwords.logins, shell).get("usbVideo") or {}
+    facts = camera_inspect.inspect_camera(host, passwords.logins(host), shell).get("usbVideo") or {}
     t.check(
         "станція бачить з головного екрана те саме, що й сама камера («Камеру 2 не видно»)",
         "usb" in facts and bool(facts["usb"]) == bool(profile["usb"]),
