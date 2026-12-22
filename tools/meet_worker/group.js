@@ -20,8 +20,11 @@
 //   remove   {account}                 owner: anyone but himself; admin: pilots only
 //   role     {account, role}           owner: admin | pilot
 //   owner    {account}                 owner: hands the group over, becomes an admin
-//   leave    {}                        anyone but the owner
-//   delete   {}                        owner
+//   leave    {}                        any member; the group goes on: an owner's goes to an admin, else to the member who
+//                                      is in it the longest («heir»); with nobody else in it, it is gone
+//   delete   {everyone: true}          owner: the group is gone for everyone. Without «everyone» (stations before
+//                                      2.1.46) from an owner whose PC is not the group's server it is only «leave»:
+//                                      there it was sent by «Вийти з сервера» after a hand-over
 //   code     {}                        owner, admin → {code}  (the old one stops working)
 //   me       {callsign}                any member
 //   station  {node, wgKey, name}       any member: this account's station (its WireGuard key)
@@ -232,6 +235,13 @@ export class Groups extends DurableObject {
     group.passwordGen += 1;
   }
 
+  // Who gets the group when its owner goes: an admin, else the member who is in it the longest; undefined: nobody is left.
+  // The station says his name in its question by the same rule (cloud_groups.heir).
+  heir(group, owner) {
+    const rest = Object.entries(group.members).filter(([id]) => id !== owner).sort((a, b) => a[1].since - b[1].since);
+    return rest.find(([, m]) => m.role === "admin") || rest[0];
+  }
+
   async act(me, action, body) {
     const group = await this.group();
     if (!group || !group.members[me]) return fail("not found", 404);
@@ -282,17 +292,20 @@ export class Groups extends DurableObject {
         group.members[me].role = "admin";
         return done();
       }
-      case "leave": {
-        if (role === "owner") return fail("owner", 409); // hand the group over or delete it first
-        this.dropMember(group, me, freed);
-        return done({ left: me });
-      }
+      case "leave":
       case "delete": {
-        if (role !== "owner") return fail("role", 403);
-        const members = Object.keys(group.members);
-        const cameras = Object.keys(group.cameras);
-        await this.ctx.storage.deleteAll();
-        return answer({ ok: true, members, freed: cameras, code: group.code });
+        if (action === "delete" && role !== "owner") return fail("role", 403);
+        const everyone = action === "delete" && (body.everyone === true || !group.hub || group.hub.account === me);
+        const heir = this.heir(group, me);
+        if (everyone || !heir) {
+          const members = Object.keys(group.members);
+          const cameras = Object.keys(group.cameras);
+          await this.ctx.storage.deleteAll();
+          return answer({ ok: true, gone: true, members, freed: cameras, code: group.code });
+        }
+        this.dropMember(group, me, freed);
+        if (role === "owner") heir[1].role = "owner";
+        return answer({ version: await this.save(group, me, "leave", role === "owner" ? heir[0] : ""), freed, left: me });
       }
       case "code": {
         if (!manager) return fail("role", 403);
@@ -399,15 +412,15 @@ export class Groups extends DurableObject {
     }
     const mine = [];
     const wasOwner = group.members[me].role === "owner";
+    const heir = this.heir(group, me);
     this.dropMember(group, me, mine);
-    const rest = Object.entries(group.members).sort((a, b) => a[1].since - b[1].since);
-    if (rest.length === 0) {
+    if (!heir) {
       const code = group.code;
       const freed = Object.keys(group.cameras);
       await this.ctx.storage.deleteAll();
       return { mine, freed, code };
     }
-    if (wasOwner) (rest.find(([, m]) => m.role === "admin") || rest[0])[1].role = "owner";
+    if (wasOwner) heir[1].role = "owner";
     await this.save(group, me, "account-deleted", me);
     return { mine, freed: [], code: "" };
   }
@@ -647,10 +660,9 @@ export async function groupRequest(request, env, url, ip) {
     await (await codeObject(env, result.body.code)).point(id);
     await (await codeObject(env, result.body.old)).point("");
   }
-  if (action === "delete") {
+  if (result.body.gone) {
     await (await codeObject(env, result.body.code)).point("");
     for (const member of result.body.members) await object(env, "a:" + member).take(id);
-    for (const camera of result.body.freed) await unclaimCamera(env, id, camera);
     return json({ ok: true });
   }
   return out(result);
