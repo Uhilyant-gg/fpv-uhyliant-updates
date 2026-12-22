@@ -35,6 +35,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 import flight_recorder
 import frame_flush
 import push_video as pv
+from camera_pip import PAUSE_LINK, pause_text
 
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
 PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
@@ -334,13 +335,14 @@ class ThermalRuntime(QObject):
         return self._breaks
 
     def state(self) -> str:
-        """For the black box: '' (not used), 'live', 'paused' (the camera holds it for the link), 'lost'."""
+        """For the black box: '' (not used), 'live', 'paused' (the camera holds it for the link), 'paused-camera' (for
+        its own processor or heat: an MJPG-only USB camera), 'lost'."""
         if not self.available:
             return ""
         pip = self.pip
         stream = pip._stream() if pip is not None and hasattr(pip, "_stream") else None
         if stream and stream.get("paused"):
-            return "paused"
+            return "paused" if pause_text(getattr(pip, "_state", None) or {}) == PAUSE_LINK else "paused-camera"
         return "live" if self._live else "lost"
 
     def can_receive(self, camera) -> bool:

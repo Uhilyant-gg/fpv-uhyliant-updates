@@ -390,6 +390,27 @@ def run_ours_second_stream(t, host, agent, receiver, side):
     bridge.encoder_json(host, "/api/v1/pip?level=3")
     back, _ = _count_type(side, 99, 1.5)
     t.check("канал добрий: другий потік повертається сам", back >= 5, back)
+    # A USB camera with MJPG only (owner 2026-12-22): decoded on the camera, its CPU and heat first.
+    t.admin.cmd("usb mjpg важко")
+    st = bridge.encoder_json(host, "/api/v1/pip") or {}
+    usb, stream = st.get("usb") or {}, st.get("stream") or {}
+    t.check(
+        "камера 2 лише з MJPG: тепловізор іде потоком, видно, що він дає",
+        usb.get("format") == "MJPG" and stream.get("on") is True and (st.get("offers") or {}).get("32c9:2004"),
+        st,
+    )
+    got, _ = _count_type(side, 99, 1.5)
+    t.check("його картинка приходить на порт відео + 1", got >= 5, got)
+    t.admin.cmd("usb mjpg зайнято")
+    st = bridge.encoder_json(host, "/api/v1/pip") or {}
+    _count_type(side, 99, 0.3)
+    paused, _ = _count_type(side, 99, 1.0)
+    _, video = _count_type(receiver, 99, 1.0)
+    t.check(
+        "процесор камери зайнятий: на паузі лише камера 2, основне відео йде",
+        paused == 0 and video > 0 and (st.get("mjpg") or {}).get("why") == "cpu",
+        (paused, video, st.get("mjpg")),
+    )
     bridge.encoder_json(host, "/api/v1/pip?stream=0")
     t.admin.cmd("usb")
 

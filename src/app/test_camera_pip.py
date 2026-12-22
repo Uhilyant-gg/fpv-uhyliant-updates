@@ -213,12 +213,12 @@ def test_the_stream_cannot_start_says_why_and_composes_nothing():
 
 
 def test_a_usb_camera_we_cannot_take_says_why_once_and_in_its_window():
-    """Bench 2.1.46: «32c9:2004 ircam-composite», MJPG only: the ⚙ said the reason twice, the window was black."""
+    """Bench 2.1.46: a USB camera the drone's camera cannot take: the ⚙ said the reason twice, the window was black."""
     pip, agent = make()
     pip.set_shown(True)
-    agent.st = state(usb={"supported": False, "format": "MJPG", "kind": "thermal"}, error="format")
+    agent.st = state(usb={"supported": False, "format": "H264"}, error="format")
     pip.refresh()
-    assert pip.cannotWhy == pip.notSendingWhy and "дає лише MJPG" in pip.cannotWhy
+    assert pip.cannotWhy == pip.notSendingWhy and "дає лише H264" in pip.cannotWhy
     assert pip.message == "", "the status line has said it"
     agent.st = state()
     pip.refresh()
@@ -226,6 +226,61 @@ def test_a_usb_camera_we_cannot_take_says_why_once_and_in_its_window():
     assert pip.sending and pip.cannotWhy == "" and pip.message == ""
     pip.set_shown(False)
     assert pip.notSendingWhy and pip.cannotWhy == "", "a closed window's rest is no trouble"
+
+
+MJPG_USB = {"format": "MJPG", "kind": "thermal", "id": "32c9:2004", "width": 640, "height": 512, "fps": 50}
+
+
+def test_an_mjpg_camera_an_older_firmware_refuses_needs_a_newer_firmware_not_another_camera():
+    pip, agent = make()
+    dev = {"id": "32c9:2004", "name": "ircam-composite", "kind": "thermal", "ok": False, "why": "mjpeg", "fmt": "MJPG"}
+    agent.st = state(usb={**MJPG_USB, "supported": False}, error="format", devices=[dev])
+    pip.refresh()
+    assert "оновіть" in pip.cannotWhy and "потрібна камера" not in pip.cannotWhy
+    assert "оновіть" in pip.devices[0]["why"]
+    # the newer one refuses only sizes it cannot decode
+    agent.st = state(
+        usb={**MJPG_USB, "supported": False},
+        error="format",
+        devices=[dev],
+        offers={"32c9:2004": "MJPG 3840x2160@30"},
+    )
+    pip.refresh()
+    assert "завеликого розміру" in pip.cannotWhy and "оновіть" not in pip.cannotWhy + pip.devices[0]["why"]
+
+
+def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_processor():
+    """Owner 2026-12-22: decoded on the camera's processor, the main video first: fewer frames, then a pause."""
+    pip, agent = make()
+    pip.set_shown(True)
+    stream = {"wanted": True, "on": True, "fps": 12.6, "kbpsReal": 402, "w": 640, "h": 512, "pdelta": 1}
+
+    def look(why="", fps=25, level=3, paused=False, **over):
+        agent.st = state(
+            usb=MJPG_USB,
+            level=level,
+            stream={**stream, "paused": paused},
+            mjpg={"half": False, "fps": fps, "ms": 9.1, "bad": 0, "why": why},
+            **over,
+        )
+        pip.refresh()
+
+    look()
+    assert pip.sending and pip.cannotWhy == "" and pip.streamInfo == "13 к/с · 402 кбіт/с · 640×512"
+    look(why="cpu", fps=13)
+    assert pip.sending and "процесор" in pip.streamInfo
+    look(why="heat", fps=8)
+    assert pip.sending and "гаряча" in pip.streamInfo
+    look(why="cpu", fps=0, paused=True)
+    assert not pip.sending and "процесор" in pip.notSendingWhy and "канал" not in pip.notSendingWhy
+    look(why="heat", fps=0, paused=True)
+    assert "гаряча" in pip.notSendingWhy and "повернеться" in pip.streamInfo
+    look(why="cpu", fps=0, paused=True, level=0)
+    assert pip.notSendingWhy == cp.PAUSE_LINK, "the link is told first: it holds every kind of camera 2"
+    look(paused=True, level=0)
+    assert pip.notSendingWhy == cp.PAUSE_LINK
+    look(error="mjpeg-bad")
+    assert "кабель" in problem_text(agent.st)
 
 
 def test_an_older_firmware_opening_its_stream_is_never_switched_off():

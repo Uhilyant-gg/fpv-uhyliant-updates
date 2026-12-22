@@ -663,7 +663,7 @@ def test_pip_stand_in_keeps_settings_and_reports_the_usb_camera(tmp_path):
     status = pip.status()
     assert status["active"] is True and status["fps"] == 10.0 and status["usb"]["supported"] is True
 
-    usb["kind"] = "mjpg"
+    usb["kind"] = "h264"
     status = pip.status()
     assert status["usb"]["present"] is True and status["usb"]["supported"] is False
     assert status["error"] == "format" and status["active"] is False
@@ -1024,5 +1024,24 @@ def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tm
     assert st["devices"][0]["kind"] == "grabber" and st["usb"]["id"] == "534d:2109"
     assert "preset=min" in (tmp_path / "uhpip.conf").read_text(encoding="utf-8")
     assert "stream" not in (tmp_path / "uhpip.conf").read_text(encoding="utf-8"), "never kept on the camera"
-    usb["kind"] = "mjpg"
-    assert pip.stream_step() == 0 and pip.status()["devices"][0]["why"] == "mjpeg"
+    usb["kind"] = "h264"
+    assert pip.stream_step() == 0 and pip.status()["devices"][0]["why"] == "h264"
+
+
+def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
+    """Owner 2026-12-22: a USB camera with MJPG only; the main video comes first, so fewer pictures, then a pause."""
+    from virtual_camera import waybeam
+
+    load = {"now": ""}
+    pip = waybeam.Pip(tmp_path / "uhpip.conf", lambda: "mjpg", lambda: load["now"])
+    st = pip.apply("stream=1&pdelta=1")[1]
+    assert st["usb"]["supported"] and st["devices"][0]["kind"] == "thermal" and pip.stream_step() == 1
+    assert st["offers"] == {"32c9:2004": "MJPG 640x512@50"} and st["stream"]["fps"] == 25.0
+    assert (st["stream"]["w"], st["stream"]["h"], st["mjpg"]["why"]) == (640, 512, "")
+    load["now"] = "busy"
+    assert pip.status()["stream"]["fps"] == 13.0 and pip.stream_step() == 1
+    for load["now"], why in (("full", "cpu"), ("hot", "heat")):
+        st = pip.status()
+        assert st["stream"]["paused"] and st["mjpg"] == {"half": False, "fps": 0, "ms": 9.1, "bad": 0, "why": why}
+        assert pip.stream_step() == 0 and st["level"] == 3, "not the link"
+    assert "mjpg" not in waybeam.Pip(tmp_path / "uhpip.conf", lambda: "yuyv").status()

@@ -51,7 +51,9 @@ class Workspace(QObject):
 class Pip(QObject):
     changed = Signal()
     available = streamOn = True
-    cannotWhy = "не надсилає: ця USB-камера дає лише MJPG: потрібна камера або карта захоплення з форматом YUYV чи NV12"
+    cannotWhy = (
+        "не надсилає: ця USB-камера дає лише H264: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG"
+    )
     def set_shown(self, on):
         pass
 
@@ -158,11 +160,11 @@ def run_window(case):
 
 
 def test_the_window_says_why_camera_2_cannot_send():
-    """Bench 2.1.46: a thermal camera with MJPG only; its window was black, the reason stood only in the ⚙."""
+    """Bench 2.1.46: a USB camera we cannot take; its window was black, the reason stood only in the ⚙."""
     got = run_window("cannot")
     assert got["packets"] == 0 and got["shown"] == 0
     [(said, inside)] = got["said"]
-    assert said.startswith("не надсилає: ця USB-камера дає лише MJPG") and inside, "once, and it fits the window"
+    assert said.startswith("не надсилає: ця USB-камера дає лише H264") and inside, "once, and it fits the window"
 
 
 @pytest.mark.parametrize("case", ["plain", "steal"])

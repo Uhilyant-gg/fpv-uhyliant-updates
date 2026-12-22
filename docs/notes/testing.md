@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- MJPG CAMERA 2: DRONE CHECK (2026-12-22, NOT done; needs the firmware of fpv-uhyliant-firmware#81 and the thermal camera
+  32c9:2004; no props). (1) `/api/v1/pip`: `offers` (all sizes and rates; a raw format among them?), `usb.supported` true, kind
+  thermal. (2) Picture right: colours, blacks and whites not cut, no shift, the window names the thermal camera. (3) `mjpg.ms` and
+  the JPEG's size against the expected 9–12 ms; `mjpg.fps`, `why`, `bad`. (4) CPU %, temperature, main video fps / bitrate / delay and the
+  controls' delay: camera 2 closed, then open for ≥ 10 min; none of the main ones may get worse. (5) Load it (zone window, target
+  lock, «Максимум»): camera 2 loses frames first, then pauses with «процесор камери…», returns by itself. (6) Pull the USB plug and
+  put it back in; restart the camera with it plugged in. (7) The YUYV capture card and, if there is one, a raw thermal core: as before
+  (fps, black bands, CPU). (8) A plain webcam with MJPG only (1280x720): half size.
 - A CRASH OF THE TEST PROCESS (2026-12-22, CI run 51129532815, linux-tests 3/3, exit code 139): seen once, right after the last
   test of `test_cloud_runtime.py`; the same commit passed the job in the PR and in the next full run, five repeats on Windows
   too. Cause NOT found: pytest keeps fd 2 in a file while a test runs, so the stack was lost with the process.

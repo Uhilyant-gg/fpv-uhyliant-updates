@@ -23,6 +23,7 @@ TEXT_GONE = "Камеру 2 не видно: дрон не бачить її USB
 TEXT_SEEN = "Камеру 2 видно"
 SURE_S = 8.0  # not seen for this long, in two looks at least: one odd answer is no loss
 BOOT_S = 40.0  # a camera that started a moment ago may not have its USB devices up yet
+MJPG_EVERY_S = 30.0  # an MJPG-only camera 2: its figures into the flight's black box this often, and at every change
 
 
 class SecondCamera(QObject):
@@ -42,6 +43,8 @@ class SecondCamera(QObject):
         }
         self._absent: dict[str, float] = {}  # camera id -> the first look in a row that did not see it
         self._flight = None  # the recording that was told how things stand
+        self._mjpg_told = None  # (the recording, what holds the frames, paused) and when: _tell_mjpg
+        self._mjpg_at = 0.0
 
     # --- the looks ----------------------------------------------------------------------------
     @Slot(str, "QVariantMap")
@@ -72,6 +75,21 @@ class SecondCamera(QObject):
         usb = (state or {}).get("usb")
         if isinstance(usb, dict) and "present" in usb:
             self.look(camera, {"usb": [str(usb.get("name") or usb.get("id") or "USB")] if usb["present"] else []})
+        self._tell_mjpg(camera, state or {})
+
+    def _tell_mjpg(self, camera, state):
+        """A USB camera with no raw picture: what it offers, and how many of its pictures the camera's processor carries
+        (owner 2026-12-22) — read from the flight's black box instead of from the drone."""
+        flight = flight_recorder.current()
+        offers, mjpg = state.get("offers"), state.get("mjpg")
+        if flight is None or not (offers or mjpg) or camera != getattr(self._devices, "activeId", ""):
+            return
+        mjpg = mjpg if isinstance(mjpg, dict) else {}
+        told = (flight, mjpg.get("why"), mjpg.get("fps") == 0)
+        if told == self._mjpg_told and self._clock() - self._mjpg_at < MJPG_EVERY_S:
+            return
+        self._mjpg_told, self._mjpg_at = told, self._clock()
+        flight_recorder.event("camera2-mjpg", "Камера 2 дає лише MJPG", offers=offers or {}, mjpg=mjpg)
 
     def _write(self, camera, **values):
         row = dict(self._known.get(camera) or {}, **values)

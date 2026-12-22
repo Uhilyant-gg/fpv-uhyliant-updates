@@ -86,7 +86,7 @@ def older_preset(preset: str) -> str:
 
 KIND_TEXT = {"grabber": "Аналогова камера (граббер)", "thermal": "Тепловізор USB", "camera": "USB-камера"}
 WHY_TEXT = {
-    "mjpeg": "дає лише MJPEG — камера не розпаковує його, не перевантажуючи процесор",
+    "mjpeg": "дає лише MJPG завеликого розміру",
     "h264": "дає лише H.264 — передати його як є камера не вміє",
     "format": "невідомий формат картинки",
 }
@@ -96,13 +96,28 @@ SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не
 
 # The camera's reason codes (uh_pip.c) → what the operator reads after «не надсилає: ».
 PROBLEMS = {
-    "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV чи NV12",
+    "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG",
     "usb-stream": "USB-камера не дає відео, перепідключіть її",
     "encoder": "камера не змогла запустити кодування другого відео (пробує знову кожні 30 с)",
     "venc": "камера не змогла запустити кодування другого відео",
     "stream": "камера не змогла запустити друге відео",
     "memory": "камері не вистачило пам’яті для другого відео",
     "thread": "камера не змогла запустити друге відео",
+    "mjpeg-bad": "USB-камера шле пошкоджені кадри, перевірте її кабель",
+}
+# A USB camera that gives only MJPG (owner 2026-12-22): the drone's camera decodes it itself since the firmware that
+# tells what a device «offers»; an older one refuses it.
+MJPG_OLD_FIRMWARE = "ця USB-камера дає лише MJPG: його вміє новіша прошивка камери, оновіть її"
+MJPG_TOO_BIG = "ця USB-камера дає лише MJPG завеликого розміру"
+PAUSE_LINK = "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
+# Decoding takes the camera's processor: the main video, the controls and the chip's heat come first (uh_mjpeg_gov).
+PAUSE_CAMERA = {
+    "cpu": "пауза — процесор камери зайнятий основним відео; повернеться саме",
+    "heat": "пауза — камера гаряча, основне відео має перевагу; повернеться саме",
+}
+FEWER_FRAMES = {
+    "cpu": "кадрів менше: процесор камери береже основне відео",
+    "heat": "кадрів менше: камера гаряча",
 }
 
 
@@ -151,7 +166,23 @@ def problem_text(state: dict) -> str:
     if not code or code == "no-usb":
         return ""
     usb = state.get("usb") or {}
+    if code == "format" and usb.get("format") == "MJPG":
+        return MJPG_TOO_BIG if "offers" in state else MJPG_OLD_FIRMWARE
     return PROBLEMS.get(code, "друге відео не працює ({code})").format(format=usb.get("format") or "?", code=code)
+
+
+def mjpg_state(state: dict | None) -> dict:
+    """What the camera says about decoding an MJPG-only USB camera: {half, fps, ms, bad, why}; {} = not such a one."""
+    found = (state or {}).get("mjpg")
+    return found if isinstance(found, dict) else {}
+
+
+def pause_text(state: dict) -> str:
+    """Why the camera holds camera 2's stream: the link (its level 0), or its own processor and heat (MJPG only)."""
+    held = mjpg_state(state)
+    if state.get("level") != 0 and held and not held.get("fps"):
+        return PAUSE_CAMERA.get(str(held.get("why") or ""), PAUSE_CAMERA["cpu"])
+    return PAUSE_LINK
 
 
 def usb_text(usb: dict) -> str:
@@ -267,15 +298,18 @@ class CameraPip(QObject):
                     "name": device_name(dev, names),
                     "kind": str(dev.get("kind") or ""),
                     "ok": bool(dev.get("ok")),
-                    "why": ""
-                    if dev.get("ok")
-                    else "Не підтримується: " + WHY_TEXT.get(str(dev.get("why") or ""), "невідомий формат"),
+                    "why": "" if dev.get("ok") else "Не підтримується: " + self._why_not(str(dev.get("why") or "")),
                     "info": info,
                     "active": bool(active) and dev.get("id") == active,
                     "renamable": dev.get("kind") == "grabber",
                 }
             )
         return out
+
+    def _why_not(self, code: str) -> str:
+        if code == "mjpeg" and "offers" not in (self._state or {}):
+            return "дає лише MJPG — його вміє новіша прошивка камери, оновіть її"
+        return WHY_TEXT.get(code, "невідомий формат")
 
     @Property(bool, notify=changed)
     def hasDevices(self):
@@ -394,7 +428,7 @@ class CameraPip(QObject):
         if self.cannotWhy:
             return self.cannotWhy
         if (self._stream() or {}).get("paused"):
-            return "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
+            return pause_text(self._state or {})
         if self.held or not self._shown:
             return "не надсилає: вікно закрите, трафік зберігається"
         return "не надсилає: камера ще запускає друге відео"
@@ -406,7 +440,7 @@ class CameraPip(QObject):
         if not stream.get("on"):
             return ""
         if stream.get("paused"):
-            return "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
+            return pause_text(self._state or {})
         parts = []
         if stream.get("fps"):
             parts.append(f"{round(float(stream['fps']))} к/с")
@@ -415,6 +449,9 @@ class CameraPip(QObject):
             parts.append(f"{round(float(kbps))} кбіт/с")
         if stream.get("w") and stream.get("h"):
             parts.append(f"{stream['w']}×{stream['h']}")
+        fewer = FEWER_FRAMES.get(str(mjpg_state(self._state).get("why") or ""))
+        if fewer:
+            parts.append(fewer)
         return " · ".join(parts)
 
     @Property(str, notify=changed)

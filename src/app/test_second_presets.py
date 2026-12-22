@@ -97,6 +97,16 @@ def test_each_camera_its_own_preset_from_its_own_row():
     assert [(r["key"], r["chosen"]) for r in rt.autoRows] == [("1", False), ("2", True)]
 
 
+def test_an_mjpg_camera_too_big_for_the_cameras_processor_is_shown_at_half_its_size():
+    pip = Pip()
+    pip._state.update(usb={"width": 1280, "height": 720, "fps": 30}, mjpg={"half": True, "fps": 25})
+    rows = sp.SecondPresets(pip, Main()).presets
+    assert {r["size"] for r in rows} == {"640x360"}, "as the camera sends it: never halved again"
+    pip._state.update(usb={"width": 640, "height": 512, "fps": 50}, mjpg={"half": False, "fps": 25})
+    rows = sp.SecondPresets(pip, Main()).presets
+    assert (rows[0]["size"], rows[-1]["size"], rows[-1]["fps"]) == ("320x256", "640x512", 25)
+
+
 def test_the_row_menu_says_the_share():
     pip, main = Pip(), Main()
     rt = sp.SecondPresets(pip, main)
