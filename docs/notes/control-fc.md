@@ -2,6 +2,24 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.46 FIXES (2026-12-22, for 2.1.47; NOT verified on hardware; tests `test_control_off.py`, `test_msp_runtime.py`,
+  `test_fc_link.py`, `test_fc_switches.py`, `test_agent_take.py`, `test_camera_agent_boot.py`):
+  * ARM SWITCH UP AT THE FIRST «▶»: the station asked which switch is ARM only 14 s into the usual round, so the controls came
+    on with the switch up. `msp_runtime.POLL_FIRST` (MODE_RANGES, FC_VARIANT) is asked first at every start of a stream;
+    ArduPilot's RCn_OPTION are asked first too (`fc_link.PARAM_ORDER`), a partial list is never taken for the whole.
+  * FC DATA AFTER A CAMERA RESTART IN FLIGHT come back at the port known before; a new scan is read beside it. «Обладнання» says
+    «чекаю дані польотника» until they are there, never «усе працює».
+  * NO 1–2 s GAP AFTER A CAMERA RESTART IN FLIGHT (the owner's addition; needs Uhiles 2.1.47): the agent the image starts at
+    boot takes the controls itself. Packet type 11 (`camera_agent_wire.build_take`, `uhagent.c take_request`): only with
+    `take=1` in /etc/uhagent.boot, signed with that camera's own boot key, naming the random number of this very start
+    (status line `uh_take`), ONE request looked at per start; the port only as the boot scan holds it at that speed; a fresh key
+    is derived, the controls stay off until the usual status bit. No answer in 1 s, an older image, a refusal → the station
+    starts its own agent over SSH, as before. `S97uhagent` is NOT changed (its comment «never has the controls» is out of
+    date). Works from the second start on: the 2.1.47 station must have written the boot config once. Measured with the real
+    agent on a pseudo-terminal: the sticks are back 0.12 s after the agent started. After a handover the new pilot's station
+    recovers the old way (its key is not the camera's boot key).
+  * LEFT: controls on, the agent without an FC port and the arm state unknown → the agent is not started again with the port
+    (on purpose: it may be flying).
 - BENCH 2.1.45 FIXES (2026-12-22, released in 2.1.46; NOT verified on hardware; tests `test_control_off.py`,
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the

@@ -51,6 +51,7 @@ CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
 # The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
 # told as this line, never a failure; one that lasts past it is told as usual.
+SAME_CAMERA_S = 10.0  # two addresses that boot, or fall silent, within this are one camera (camera_blackbox's slack)
 STATION_RESTART = "камеру перезавантажила станція (так задумано)"
 STATION_RESTART_BEFORE_S = 25  # the camera goes down this long before its new boot (shutdown + reset, bench: 13 s)
 STATION_RESTART_AFTER_S = 90  # the main video and camera 2 are back within this after the boot
@@ -241,7 +242,8 @@ def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
 def _camera_events(events: list[dict]) -> list[dict]:
     """«Камера зникла» events that count, each with the camera's restart that came back without one (a camera lost
     before the flight began, or a restart seen only by its uptime): ordered by time. Expected ones (the station's own
-    «Перезавантажити», an update) are no failure."""
+    «Перезавантажити», an update) are no failure; nor is a boot from before «▶», told only when the flight ran already.
+    One camera answers at two addresses (local and tunnel): one restart, or one loss, is one event."""
     pending: dict[str, bool] = {}  # host -> a «Камера зникла» waits for its «back»
     found = []
     for event in sorted(events, key=lambda e: _number(e.get("t")) or 0.0):
@@ -256,8 +258,52 @@ def _camera_events(events: list[dict]) -> list[dict]:
             if pending.pop(host, False):
                 continue
             if data.get("restarted") and not data.get("expected"):
-                found.append(event)
-    return found
+                boot = _boot_at(event)
+                if boot is None or boot > 0:
+                    found.append(event)
+    return _once_per_camera(found, events)
+
+
+def _boot_at(back: dict | None) -> float | None:
+    """The flight's second the camera of this «back» event started at (before the flight: negative), None = not known."""
+    data = (back or {}).get("data") or {}
+    uptime = _number(data.get("uptimeS")) if data.get("restarted") else None
+    return None if uptime is None else (_number(back.get("t")) or 0.0) - uptime
+
+
+def _back_of(lost: dict, events: list[dict]) -> dict | None:
+    """The «back» event of this loss (the event itself when it is one), None = it never answered again."""
+    host = (lost.get("data") or {}).get("host")
+    t = _number(lost.get("t")) or 0.0
+    return next(
+        (
+            e
+            for e in events
+            if e.get("kind") == "camera-back"
+            and (e.get("data") or {}).get("host") == host
+            and (_number(e.get("t")) or 0) >= t
+        ),
+        None,
+    )
+
+
+def _once_per_camera(found: list[dict], events: list[dict]) -> list[dict]:
+    kept: list[tuple[dict, float | None, bool]] = []
+    for event in found:
+        back = _back_of(event, events)
+        boot, gone = _boot_at(back), back is None
+        host, t = (event.get("data") or {}).get("host"), _number(event.get("t")) or 0.0
+        same = any(
+            (other.get("data") or {}).get("host") != host
+            and (
+                (boot is not None and known is not None and abs(boot - known) < SAME_CAMERA_S)
+                or (gone and lost_too and abs(t - (_number(other.get("t")) or 0.0)) < SAME_CAMERA_S)
+            )
+            for other, known, lost_too in kept
+        )
+        if not same:
+            kept.append((event, boot, gone))
+    return [event for event, _boot, _gone in kept]
 
 
 def _planned_back(lost: dict, events: list[dict]) -> bool:
@@ -290,16 +336,7 @@ def _within(start: float, end: float, windows: list[tuple[float, float]]) -> boo
 
 
 def _camera_cause(lost: dict, events: list[dict]) -> str:
-    back = next(
-        (
-            e
-            for e in events
-            if e.get("kind") == "camera-back"
-            and (e.get("data") or {}).get("host") == (lost.get("data") or {}).get("host")
-            and (_number(e.get("t")) or 0) >= (_number(lost.get("t")) or 0)
-        ),
-        None,
-    )
+    back = _back_of(lost, events)
     if back is None:
         return CAMERA_GONE
     data = back.get("data") or {}

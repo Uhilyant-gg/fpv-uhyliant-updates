@@ -54,6 +54,9 @@
 
 ## Open items (keep current)
 
+- 2.1.47 (2026-12-22) PREPARED, not released: bench 2.1.46 fixes (ARM switch at the first «▶», FC data and controls after a camera
+  restart in flight, deleted camera, height, «Камеру 2 не видно», camera 2's empty window, one restart told once) and a NEW
+  Uhiles v2.1.47 (new agent). Nothing of it is checked on the drone: `docs/notes/releases.md`, `control-fc.md`, `video.md`.
 - CURRENT STATE (2026-12-22): RELEASED 2.1.46 (run 51042346629, channel test; Uhiles v2.1.46 = fw a3ead605 as v2.1.45, agent
   md5 50253184). What it contains, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.46» is made by the
   coordinator (new items and the unchecked ones of «Тести 2.1.45»). NOT verified on Windows by

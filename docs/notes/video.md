@@ -2,6 +2,21 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA 2: PICTURES COME, THE WINDOW IS EMPTY (bench 2.1.46, 19:28 and 19:30; for 2.1.47; NOT checked on the drone). NOT the new
+  capture card, NOT the tunnel, NOT new in 2.1.46: 2.1.45 does the same on this PC. The window's loopback port was taken by the
+  station itself: (1) `camera_thermal._sock` was never bound, Windows gave it, at the first packet, the port next to the one just
+  found free (the player's RTCP port); (2) `push_video.free_loopback_port` checked 0.0.0.0, and Windows lets that pass while
+  a socket sits on 127.0.0.1, so camera 2 could get the main relay's sender's own port (main 65488 → camera 2 65490).
+  FFmpeg: «bind failed: -10048», told as «Invalid data found when processing input»; the retry asked for the same port all
+  flight. Whether it happens depends on which other UDP socket opens in between, so earlier flights were lucky.
+  Fixed: the check holds the port exclusively (SO_EXCLUSIVEADDRUSE), the sender is bound first, a taken port → the window gets a
+  new one by itself (`ThermalRuntime.renew`, event «camera2-port»); a window that cannot open its stream while pictures come
+  is written down («camera2-window»: error, port, whether it is free). `test_camera2_window_frames.py` counts the frames in the
+  real window (Windows shows the bug; Linux only the «steal» case). The main video had (1) on 2026-12-11 (`rtp_relay._sender`).
+  A USB CAMERA WE CANNOT TAKE (owner's thermal camera 32c9:2004, MJPG only): the window was black (the player counts as playing
+  as soon as it opens the address), the reason stood twice in the ⚙. Now `camera_pip.cannotWhy` (unsupported device, a fault, an
+  old firmware) is written in the window and once in the ⚙. The landing mark's «+» no longer stands in the middle of an extra
+  window without a prediction. MJPG cameras themselves are NOT supported (not part of 2.1.47).
 - BENCH 2.1.44 BUGS 4–6 (2026-12-22; NOT released, NOT verified on hardware): (4) after a camera restart «Авто» took the
   station's wait for the first picture for a bad link (0.6 → 0.4 Mbit/s on a clean LAN) and a quiet step of camera 2
   kept the quick climb back from starting — agent: until the station has seen the video once since «Авто» started,
