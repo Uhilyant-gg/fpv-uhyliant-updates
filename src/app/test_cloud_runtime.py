@@ -671,3 +671,141 @@ def test_deleting_the_account_for_good_asks_the_password_and_clears_the_cloud_an
     two.cloud.syncNow()
     assert two.cloud.state == "password" and "більше не має цього акаунта" in two.cloud.status
     assert two.names() == ["Ніс"]
+
+
+# --- «Забули пароль?» in «Акаунт» (2026-12-22): a letter's code and a new password in one step ------------------------
+NEW = "brand new words"
+
+
+def letter_kinds(pcs):
+    with urllib.request.urlopen(pcs.cloud.url + "/__mail", timeout=10) as response:
+        return [x["text"].split(" ")[2] for x in json.load(response)]  # «Код для нового…» / «Код для вашого…»
+
+
+def test_a_forgotten_password_in_the_account_window_of_an_account_in_the_cloud(pcs):
+    one = first_pc(pcs)
+    two = joined(pcs)
+    one.use()
+    one.cloud.forgotPassword()
+    assert one.cloud.forgotten and letter_kinds(pcs)[-1] == "нового" and EMAIL in one.cloud.status
+    old = pcs.cloud.mail_code()
+    one.cloud.newPassword(old, "short")
+    assert "8 символів" in one.cloud.message
+    one.cloud.newPassword("AAAAAAAA", NEW)
+    assert "Код із листа" in one.cloud.message and one.cloud.forgotten
+    one.cloud.forgotPassword()  # «Надіслати ще раз»: the old letter's code is no longer any good
+    assert "не більше трьох на годину" in one.cloud.message
+    one.cloud.newPassword(old, NEW)
+    assert "Код із листа" in one.cloud.message
+    assert one.account.password_ok(PASSWORD) and one.cloud.state == "on", "nothing changes before the cloud says yes"
+    said = []
+    one.cloud.passwordSet.connect(lambda: said.append(1))
+    one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
+    assert not one.cloud.forgotten and said == [1] and "Новий пароль" in one.cloud.message
+    assert one.account.password_ok(NEW) and not one.account.password_ok(PASSWORD)
+    one.sync()
+    assert one.cloud.state == "on" and one.names() == ["Ніс"] and one.restarts == 0
+    two.use()
+    two.cloud.syncNow()
+    assert two.cloud.state == "password", "the other PC asks for the new password"
+    two.cloud.enable(NEW)
+    assert two.cloud.state == "on" and two.account.password_ok(NEW)
+
+
+def test_a_forgotten_password_of_an_account_only_on_this_pc_puts_it_in_the_cloud(pcs):
+    one = pcs.make("one")
+    one.camera("Ніс")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    one.boot()
+    one.cloud.enable("not the station's password")
+    assert one.cloud.message.startswith("Це не пароль акаунта на цьому ПК") and letter_kinds(pcs) == []
+    one.cloud.forgotPassword()
+    assert one.cloud.forgotten and not one.cloud.confirming and letter_kinds(pcs) == ["вашого"]
+    one.cloud.newPassword("AAAAAAAA", NEW)
+    assert "Код із листа" in one.cloud.message and one.cloud.state == "off" and one.account.password_ok(PASSWORD)
+    one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
+    assert one.cloud.state == "on" and one.account.password_ok(NEW) and not one.cloud.forgotten
+    one.sync()
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, NEW)
+    two.boot()
+    two.sync()
+    assert two.names() == ["Ніс"]
+
+
+def test_forgotten_while_the_first_letter_is_awaited_one_code_stays_good(pcs):
+    one = pcs.make("one")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    one.cloud.join(PASSWORD)
+    assert one.cloud.confirming and "пароль лишається той" in one.cloud.status, "what the code is for is said"
+    one.cloud.forgotPassword()
+    assert one.cloud.forgotten and not one.cloud.confirming
+    one.cloud.syncNow()  # the waiting account's own try sends no letter of its own meanwhile
+    assert len(letter_kinds(pcs)) == 2
+    one.cloud.cancelForgotten()
+    assert one.cloud.confirming and not one.cloud.forgotten
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on" and one.account.password_ok(PASSWORD), "remembered after all"
+
+
+def test_forgotten_on_a_pc_whose_account_is_in_the_cloud_from_another_one(pcs):
+    first_pc(pcs)
+    two = pcs.make("two")
+    assert two.account.createPerson("Сокіл", EMAIL, "this one's own words") == ""
+    two.boot()
+    two.cloud.forgotPassword()
+    assert two.cloud.forgotten and letter_kinds(pcs)[-1] == "нового"
+    two.cloud.newPassword(pcs.cloud.mail_code(), NEW)
+    two.sync()
+    assert two.cloud.state == "on" and two.account.password_ok(NEW) and two.names() == ["Ніс"]
+
+
+def test_forgotten_with_no_internet_or_in_flight_changes_nothing(pcs):
+    one = first_pc(pcs)
+    one.account.setInFlight(True)
+    one.cloud.forgotPassword()
+    assert not one.cloud.forgotten and "польоту" in one.cloud.message
+    one.account.setInFlight(False)
+    one.cloud.forgotPassword()
+    code, client = pcs.cloud.mail_code(), one.cloud._client.url
+    one.account.setInFlight(True)
+    one.cloud.newPassword(code, NEW)
+    assert "польоту" in one.cloud.message and one.account.password_ok(PASSWORD)
+    one.account.setInFlight(False)
+    one.cloud._client.url = "http://127.0.0.1:1"
+    one.cloud.newPassword(code, NEW)
+    assert one.cloud.message.startswith("Немає зв’язку з хмарою, тому пароль не змінено")
+    assert one.cloud.forgotten and one.account.password_ok(PASSWORD)
+    one.cloud._client.url = client
+    one.cloud.newPassword(code, NEW)
+    assert one.account.password_ok(NEW), "the same code, once the internet is back"
+    one.cloud._client.url = "http://127.0.0.1:1"
+    one.cloud.forgotPassword()
+    assert not one.cloud.forgotten and "пароль не змінено" in one.cloud.message, "no letter: no form"
+
+
+def test_an_e_mail_changed_after_the_password_opens_no_way_in(pcs):
+    """The e-mail of an account outside the cloud is changed freely in «Акаунт»: a letter to it proves nothing."""
+    one = pcs.make("one")
+    assert one.account.createPerson("Сокіл", EMAIL, PASSWORD) == ""
+    assert one.account.save("Сокіл", "stranger@example.com", "")
+    one.cloud.forgotPassword()
+    assert not one.cloud.forgotten and letter_kinds(pcs) == [] and "Пошту змінено" in one.cloud.message
+    assert one.account.save("Сокіл", EMAIL, "")
+    one.cloud.forgotPassword()
+    assert one.cloud.forgotten
+    assert one.account.save("Сокіл", "stranger@example.com", "")
+    one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
+    assert one.account.password_ok(PASSWORD) and one.cloud.state == "off", "changed while the letter was awaited"
+
+
+def test_forgotten_after_the_cloud_lost_the_account_makes_it_again(pcs):
+    one = first_pc(pcs)
+    client = one.cloud._client
+    client.delete_account(client.login(EMAIL, PASSWORD), PASSWORD)
+    one.cloud.forgotPassword()
+    assert letter_kinds(pcs)[-1] == "вашого"
+    one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
+    one.sync()
+    assert one.cloud.state == "on" and one.account.password_ok(NEW) and one.names() == ["Ніс"]

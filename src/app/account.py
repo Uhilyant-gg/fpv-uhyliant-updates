@@ -349,6 +349,12 @@ class AccountRuntime(QObject):
                 key = ''
         return key
 
+    def email_changed_since_password(self):
+        """The e-mail was changed after the password was set: a letter to it does not prove whose the account is."""
+        person = self._person() or {}
+        made_for = person.get('keyEmail')
+        return made_for is not None and made_for != person.get('email', '').strip().casefold()
+
     @Slot(str, result=bool)
     def rememberPassword(self, password):
         """The current account's password typed once on this PC: its keys are kept (Windows vault)."""

@@ -30,6 +30,21 @@ Item {
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
  // The cloud account is known by its e-mail: it is not changed while the cloud is on.
  readonly property bool inCloud: cloudKnown && cloudAccount.state !== "off"
+ // «Забули пароль?»: while the letter's code and a new password are asked (CloudBlock), nothing else of the password is.
+ readonly property bool forgotten: cloudKnown && cloudAccount.forgotten
+ component ForgotButton: Button {
+  text: "Забули пароль?"; flat: true
+  visible: root.cloudKnown && account.hasPassword && account.email !== "" && !cloudBlock.asksPassword
+  enabled: root.cloudKnown && !cloudAccount.busy && !account.inFlight
+  onClicked: { root.passwordMessage = ""; cloudAccount.forgotPassword() }
+ }
+ function closePasswordFields() {
+  oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false; root.passwordMessage = ""; root.changingPassword = false
+ }
+ Connections {
+  target: root.cloudKnown ? cloudAccount : null
+  function onPasswordSet() { root.closePasswordFields(); root.copyAgain() }
+ }
  property string copyMessage: ""
  // No «Зберегти» (owner, 2026-12-10): a change is written by itself once typing stops or the field is left; «✓
  // Збережено» only when the station really wrote it, a red reason otherwise.
@@ -80,7 +95,7 @@ Item {
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
-   TextField { id: emailField; objectName: "accountEmail"; text: account.email; readOnly: root.inCloud; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
+   TextField { id: emailField; objectName: "accountEmail"; text: account.email; readOnly: root.inCloud || root.forgotten; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Item { width: 1; height: 1 }
@@ -93,23 +108,24 @@ Item {
    }
   }
   // The account is in the cloud by itself: its state, and what it needs from the pilot (one account, no switch).
-  CloudBlock { visible: root.cloudKnown; Layout.fillWidth: true }
+  CloudBlock { id: cloudBlock; visible: root.cloudKnown; Layout.fillWidth: true }
   // Firmware licences (owner 2026-12-21): «Ліцензії: N»; «Панель розробника» for the developer account only.
   LicenceLine { Layout.fillWidth: true }
 
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
+  Rectangle { visible: !root.forgotten; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line }
   // The password: one line while it is set; the fields only when changing it.
   RowLayout {
-   visible: !root.changingPassword
+   visible: !root.changingPassword && !root.forgotten
    Layout.fillWidth: true
    Text { objectName: "accountPasswordSet"; text: "Пароль задано ✓"; color: theme.text; font.pixelSize: 14; Layout.fillWidth: true }
    Text { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: theme.ok; font.pixelSize: 13 }
+   ForgotButton { objectName: "accountForgotPassword" }
    Button { objectName: "accountPasswordChange"; text: "Змінити пароль"; Layout.preferredHeight: theme.target; onClicked: { root.passwordMessage = ""; root.changingPassword = true } }
   }
-  Text { visible: root.changingPassword; text: account.hasPassword ? "Новий пароль" : "Задайте пароль"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
+  Text { visible: root.changingPassword && !root.forgotten; text: account.hasPassword ? "Новий пароль" : "Задайте пароль"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
   GridLayout {
    objectName: "accountPassword"
-   visible: root.changingPassword
+   visible: root.changingPassword && !root.forgotten
    columns: 2; columnSpacing: 12; rowSpacing: 8
    Layout.fillWidth: true
    Text { visible: account.hasPassword; text: "Поточний"; color: theme.text; font.pixelSize: 14 }
@@ -131,13 +147,14 @@ Item {
    TextField { id: repeatField; objectName: "accountRepeatPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
   }
   RowLayout {
-   visible: root.changingPassword
+   visible: root.changingPassword && !root.forgotten
    Layout.fillWidth: true
    Text { text: root.passwordMessage; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   ForgotButton { objectName: "accountForgotCurrent" }
    Button {
     visible: account.hasPassword
     text: "Скасувати"; flat: true
-    onClicked: { oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false; root.passwordMessage = ""; root.changingPassword = false }
+    onClicked: root.closePasswordFields()
    }
    Button {
     objectName: "accountPasswordSave"
@@ -148,9 +165,8 @@ Item {
      // In the cloud the new password goes there first (the other PCs ask for it).
      var e = root.inCloud ? cloudAccount.changePassword(oldField.text, newField.text) : account.setPassword(oldField.text, newField.text)
      if (e !== "") { root.passwordMessage = e; return }
-     oldField.text = ""; newField.text = ""; repeatField.text = ""; root.showPassword = false
+     root.closePasswordFields()
      root.passwordMessage = "✓ Збережено"
-     root.changingPassword = false
      root.copyAgain()
     }
    }
