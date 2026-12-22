@@ -1,0 +1,474 @@
+"""The ARM switch raised while the camera restarts (bench 2.1.47, bug 2): the controls come back and the first frame would
+carry it. A drone known disarmed before gets nothing until the switch is seen down, and the pilot is told; one that was
+armed, or whose state was not known, gets its controls at once, whichever way they come back. Any flight controller: the
+ARM switch on any channel, reversed too, MSP or MAVLink, the channels over CRSF."""
+
+import json
+import time
+
+import pytest
+
+import arm_block
+import camera_agent as ca
+from test_camera_agent import Fc, Vault, make, status_bytes
+from test_camera_agent_boot import NONCE, TAKE, _answers, _asked, _counting_random, _image, _signed_by
+
+CRSF = {"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"}
+
+
+def _switch(channel, low, high):
+    return [{"channel": channel, "name": "ARM", "kind": "arm", "block": True, "armUs": [(low, high)]}]
+
+
+# name: (protocol, the channels' own port, the ARM switch, its position up and down)
+CONTROLLERS = {
+    "Betaflight, MSP": ("MSP", None, _switch(4, 1700, 2100), 1900, 1000),
+    "Betaflight, channels over CRSF": ("MSP", CRSF, _switch(4, 1700, 2100), 1900, 1000),
+    "INAV, ARM on channel 9": ("MSP", None, _switch(8, 1300, 2100), 1500, 1000),
+    "ArduPilot, reversed on channel 12": ("MAVLink", None, _switch(11, 900, 1300), 1000, 2000),
+}
+WAYS = ("signed request", "own new agent", "SSH repair")
+every_controller = pytest.mark.parametrize("name", CONTROLLERS)
+every_way = pytest.mark.parametrize("way", WAYS)
+
+
+class Flight:
+    """The station flies: the controls are on, the controller says ``armed``, then the camera goes and comes back."""
+
+    def __init__(self, tmp_path, name="Betaflight, MSP", armed=False):
+        protocol, rc, self.switches, self.up, self.down = CONTROLLERS[name]
+        self.wall = [10_000.0]
+        agent, self.shell, self.sock, self.telemetry, self.actions = make(
+            tmp_path, vault=Vault(), wall=lambda: self.wall[0], protocol=protocol
+        )
+        self.agent = agent
+        agent._random = _counting_random()
+        agent._fc_link = Fc(protocol, rc=rc)
+        self.actions.channels = [1500, 1500, 1000, 1500] + [1500] * 12
+        self.switch(False)
+        _image(self.shell, ["0" * 32])
+        _answers(self.sock)
+        self.says(False)
+        agent._ensure()
+        self.boot = bytes.fromhex(json.loads(bytes(agent._vault.get(ca.BOOT_VAULT)).decode())["cam"]["key"])
+        self.hears()
+        agent.setEnabled(True)
+        assert agent.enabled
+        self.frame()
+        if armed is not False:
+            self.switch(True)
+            self.frame()
+            self.says(armed)
+            for _ in range(30):  # 15 s of flight: known armed, or the controller's data long gone
+                self.hears()
+                agent._ask_status()
+        self.frame()
+
+    def switch(self, up):
+        self.actions.channels[self.switches[0]["channel"]] = self.up if up else self.down
+
+    def says(self, armed):
+        """The controller's data at the station (None: gone, its switches with them)."""
+        self.telemetry.telemetry = {"armed": armed} | ({} if armed is None else {"fcSwitches": self.switches})
+
+    def hears(self):
+        self.agent._status = {"switchable": True, "state": "active"}
+        self.agent._status_at = time.monotonic()
+
+    def frame(self):
+        """What the drone's camera got from one look of the control thread: the ARM switch in it (None: no frame)."""
+        self.sock.sent.clear()
+        self.agent._send_frame()
+        got = [d for d, _ in self.sock.sent if d[3] == 1]
+        if not got:
+            return None
+        channel = self.switches[0]["channel"]
+        value = int.from_bytes(got[0][9 + 2 * channel : 11 + 2 * channel], "little")
+        return arm_block.arm_on([0] * channel + [value], self.switches)
+
+    def camera_goes(self, quiet=2.0):
+        self.says(None)
+        agent = self.agent
+        agent._status_at = agent._started_at = agent._fc_heard_at = time.monotonic() - quiet
+        self.wall[0] += 30
+
+    def camera_comes(self, way):
+        agent, sock = self.agent, self.sock
+        self.shell.ran.clear()
+        if way == "SSH repair":  # nothing of ours starts at boot there: the station looks after SILENT_S and logs in
+            agent._status_at = agent._started_at = time.monotonic() - ca.SILENT_S - 1
+            agent._ensure()
+        else:
+            sock.sent.clear()
+            agent._ask_status()
+            asked = [d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, self.boot)][-1]
+            seq = int.from_bytes(asked[4:8], "little")
+            metrics = TAKE if way == "signed request" else b""
+            sock.answers.append(status_bytes(seq, control=0, key=self.boot, fc=(1, 0, 0, 0, 0), metrics=metrics))
+            agent._read_answers()
+            agent._controls_back()
+            if way == "signed request":
+                seq, asked = _asked(sock, self.boot)
+                key = ca.take_key(self.boot, NONCE, bytes.fromhex(asked["salt"]))
+                sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+                agent._read_answers()
+        assert agent.enabled and not agent._boot_agent
+        assert bool(self.shell.ran) is (way != "signed request")
+        self.hears()
+
+    def long(self):
+        """However long the pilot takes."""
+        if self.agent._arm_look:
+            self.agent._arm_look = time.monotonic() - 1
+
+
+@every_way
+@every_controller
+def test_disarmed_before_and_the_switch_raised_meanwhile_nothing_goes_until_it_is_lowered(tmp_path, name, way):
+    fly = Flight(tmp_path, name)
+    assert fly.frame() is False
+    fly.camera_goes()
+    fly.switch(True)
+    fly.frame()
+    fly.camera_comes(way)
+    for _ in range(3):
+        assert fly.frame() is None, "the ARM switch must not reach the flight controller"
+        fly.long()
+    off = fly.agent.controlOff
+    assert off.get("key") == "arm" and off["level"] == "bad", "and the pilot is told at once, before any data are back"
+    assert fly.agent.state["level"] == "bad" and "ARM" in fly.agent.state["text"]
+    assert fly.agent.control_health()[0] == "off"
+    fly.says(False)
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm", "the controller says the same"
+    fly.says(None)
+    fly.long()
+    assert fly.frame() is None, "its data gone again: nothing has gone to it since"
+    fly.switch(False)
+    assert fly.frame() is False and fly.agent.controlOff == {}, "lowered: the controls go on by themselves"
+    fly.switch(True)
+    assert fly.frame() is True, "and the switch works as always"
+
+
+@every_way
+@every_controller
+def test_armed_before_the_controls_come_back_at_once_with_arm(tmp_path, name, way):
+    fly = Flight(tmp_path, name, armed=True)
+    fly.camera_goes()
+    fly.frame()
+    fly.camera_comes(way)
+    assert fly.frame() is True, "it may be flying: the very first frame, with ARM"
+    assert fly.agent.controlOff == {}, "«опустіть ARM» is never said to a drone that may fly"
+
+
+@every_way
+@every_controller
+def test_not_known_before_the_controls_come_back_at_once_with_arm(tmp_path, name, way):
+    """The controller's data were gone long before the restart: it may be flying, so nothing is held and nothing is said."""
+    fly = Flight(tmp_path, name, armed=None)
+    fly.camera_goes()
+    fly.camera_comes(way)
+    assert fly.frame() is True
+    assert fly.agent.controlOff == {}
+
+
+@every_way
+def test_armed_just_before_the_restart_is_a_drone_that_may_fly(tmp_path, way):
+    """The controller's last word is «disarmed», but the ARM switch went up right after it and the camera still answered:
+    the frame was taken, the word is older than the arming."""
+    fly = Flight(tmp_path)
+    fly.switch(True)
+    assert fly.frame() is True
+    fly.camera_goes()
+    fly.frame()
+    fly.camera_comes(way)
+    assert fly.frame() is True
+    assert fly.agent.controlOff == {}
+
+
+@every_way
+def test_a_switch_up_all_along_that_the_controller_refuses_is_held_too(tmp_path, way):
+    """ARM up for long and still «disarmed»: the controller refuses it. After the restart it would be new to it."""
+    fly = Flight(tmp_path)
+    fly.switch(True)
+    assert fly.frame() is True, "as always: its own refusal"
+    fly.agent._arm_out_at -= 60
+    fly.frame()
+    fly.camera_goes()
+    fly.camera_comes(way)
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_raised_while_the_camera_is_away_no_frame_goes_even_without_a_restart(tmp_path):
+    """The link was gone for a moment only: the same agent takes the next frame, no «controls are back» step at all."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    assert fly.frame() is None
+    fly.hears()
+    fly.says(False)
+    fly.long()
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_a_late_answer_is_not_a_camera_that_is_away(tmp_path):
+    fly = Flight(tmp_path)
+    fly.agent._status_at = fly.agent._started_at = time.monotonic() - 0.6
+    fly.switch(True)
+    assert fly.frame() is True, "the usual arming"
+
+
+def test_an_armed_drone_keeps_its_controls_through_a_silence(tmp_path):
+    fly = Flight(tmp_path, armed=True)
+    fly.camera_goes()
+    assert fly.frame() is True
+    fly.switch(False)
+    fly.frame()
+    fly.switch(True)
+    assert fly.frame() is True, "the pilot's own hand: nothing of it is held"
+
+
+def test_the_camera_hangs_again_while_the_switch_is_still_up(tmp_path):
+    """Bench 2.1.47, 21:43: back for 1.4 s, then a hang. The hold and the warning outlive the second restart."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("signed request")
+    fly.says(False)
+    assert fly.frame() is None
+    fly.camera_goes()
+    fly.long()
+    assert fly.frame() is None
+    fly.agent._take_asked = ""  # another start names another number
+    fly.camera_comes("own new agent")
+    fly.long()
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_a_radio_that_goes_away_meanwhile_does_not_end_the_hold(tmp_path):
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    fly.actions.age = 5.0
+    fly.long()
+    assert fly.frame() is None
+    fly.actions.age = 0.02
+    assert fly.frame() is None, "plugged in again with the switch still up"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+def test_the_controller_says_armed_the_hold_ends_at_once(tmp_path):
+    """Whatever the station thought: the controller's own word is the truth."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is None
+    fly.says(True)
+    assert fly.frame() is True and fly.agent.controlOff == {}
+
+
+def test_a_controller_whose_arm_switch_is_not_known_gets_its_controls(tmp_path):
+    fly = Flight(tmp_path)
+    fly.agent._arm_map = ("", None)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is True, "nothing to look at: as before («Готовність до зльоту» says so)"
+
+
+@pytest.mark.parametrize("armed", (False, True))
+def test_with_the_arm_ban_of_a_lost_picture_the_same(tmp_path, armed):
+    """The station's «Заборона арму» holds ARM low while the picture is gone. It is over once the picture is back, which may
+    be long before the controls are (43 s on the bench): then only this guard is left."""
+    fly = Flight(tmp_path, armed=armed)
+    reason = [""]
+    fly.agent.arm_hold = arm_block.ArmHold(lambda: reason[0])
+    fly.frame()
+    reason[0] = "камера перезавантажується"
+    fly.frame()
+    fly.camera_goes()
+    fly.frame()
+    reason[0] = ""  # the picture is back
+    fly.frame()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is (True if armed else None)
+    assert (fly.agent.controlOff.get("key") == "arm") is not armed
+
+
+# --- a handover, then the restart -----------------------------------------------------------------------------------
+def _taken_over(tmp_path, armed, up):
+    """This station read the camera as a second one and took the drone over from its pilot."""
+    fly = Flight(tmp_path)
+    agent = fly.agent
+    fly.says(armed)
+    agent._stop_claim()
+    agent._reader = True
+    fly.telemetry.telemetry["rcChannels"] = [1500, 1500, 1000, 1500, fly.up if up else fly.down]
+    fly.switch(up)
+    for _ in range(3):
+        agent._ask_status()
+    assert agent._claim_now(ca.ACCEPT_KIND), agent.message
+    agent._claim, agent._reader = None, False
+    fly.hears()
+    return fly
+
+
+@every_way
+def test_the_new_pilots_station_holds_a_drone_it_knew_disarmed(tmp_path, way):
+    fly = _taken_over(tmp_path, armed=False, up=False)
+    assert fly.frame() is False
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes(way)
+    fly.long()
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+@every_way
+def test_the_new_pilots_station_gives_a_flying_drone_its_controls_at_once(tmp_path, way):
+    fly = _taken_over(tmp_path, armed=True, up=True)
+    assert fly.frame() is True
+    fly.camera_goes()
+    fly.camera_comes(way)
+    assert fly.frame() is True and fly.agent.controlOff == {}
+
+
+def test_a_hold_does_not_outlive_the_controls_it_was_for(tmp_path):
+    """Held, then another station flew the drone; taken back in the air with its data gone: nothing old may hold it."""
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    assert fly.frame() is None
+    fly.agent._stop_claim()
+    fly.says(True)
+    fly.agent._ask_status()
+    fly.says(None)
+    fly.agent._control_on(live=True)
+    assert fly.frame() is True
+
+
+def test_a_station_opened_again_in_flight_goes_on_at_once(tmp_path):
+    """It does not know what was before: the drone may fly (its agent was left steering)."""
+    fly = Flight(tmp_path, armed=True)
+    agent = fly.agent
+    agent._arm_word = ("", None, 0.0)
+    agent._hold_frames, agent._resume = True, "cam"
+    fly.says(None)
+    agent._control_on(live=True)
+    assert fly.frame() is None, "the failsafe goes on until the flight screen is shown"
+    agent._release_frames()
+    assert fly.frame() is True
+
+
+def test_a_station_opened_again_with_the_drone_on_the_ground_looks_at_the_switch(tmp_path):
+    fly = Flight(tmp_path)
+    agent = fly.agent
+    agent._hold_frames, agent._resume = True, "cam"
+    fly.switch(True)
+    fly.says(False)
+    agent._release_frames()
+    fly.long()
+    assert fly.frame() is None and agent.controlOff.get("key") == "arm"
+
+
+# --- what the pilot is told -------------------------------------------------------------------------------------------
+def test_the_message_line_says_it_during_an_ordered_restart_and_the_restart_is_not_forgotten(tmp_path):
+    from control_notice import ControlNotice
+
+    fly = Flight(tmp_path)
+    now, restarting, events = [100.0], [False], []
+    notice = ControlNotice(
+        fly.agent,
+        lambda: "",
+        record=lambda level, text: events.append((level, text)),
+        clock=lambda: now[0],
+        timer=False,
+        restarting=lambda: restarting[0],
+    )
+
+    def tick():
+        now[0] += 0.5
+        fly.frame()
+        notice.tick()
+        return notice.message.get("text", "")
+
+    fly.agent._status = {"switchable": True, "state": "active"}
+    assert "ввімкнено" in tick()
+    restarting[0] = True
+    fly.camera_goes()
+    assert "перезавантажується" in tick()
+    fly.switch(True)
+    assert "опустіть тумблер ARM" in tick() and notice.message["level"] == "bad"
+    fly.switch(False)
+    assert "перезавантажується" in tick(), "lowered while it is still away: the restart goes on"
+    fly.switch(True)
+    tick()
+    fly.camera_comes("signed request")
+    restarting[0] = False
+    assert "опустіть тумблер ARM" in tick()
+    fly.switch(False)
+    assert "Керування з пульта" in tick() and notice.message["level"] == "info"
+    assert [e for e in events if "ARM" in e[1]] and not [e for e in events if "втрачено" in e[1]]
+
+
+def test_a_part_of_the_switches_after_a_restart_does_not_end_the_hold(tmp_path):
+    """ArduPilot names its switches one by one again: the mode switch first says nothing about ARM."""
+    fly = Flight(tmp_path, "ArduPilot, reversed on channel 12")
+    fly.camera_goes()
+    fly.switch(True)
+    fly.camera_comes("own new agent")
+    modes = [{"channel": 5, "name": "режими польоту", "kind": "mode", "block": True}]
+    fly.telemetry.telemetry = {"armed": False, "fcSwitches": modes, "fcSwitchesKnown": False}
+    fly.agent._ask_status()
+    fly.long()
+    assert fly.frame() is None and fly.agent.controlOff.get("key") == "arm"
+
+
+@every_way
+def test_the_radio_silent_at_the_very_moment_the_controls_return(tmp_path, way):
+    fly = Flight(tmp_path)
+    fly.camera_goes()
+    fly.actions.age = 5.0
+    fly.camera_comes(way)
+    fly.actions.age = 0.02
+    fly.switch(True)
+    assert fly.frame() is None
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+@every_way
+def test_no_frame_slips_out_between_the_new_key_and_the_look_at_the_switch(tmp_path, way):
+    """The control thread runs on while the screen's thread puts the new key in: its frames would be taken at once."""
+    fly = Flight(tmp_path)
+    agent = fly.agent
+    fly.switch(True)
+    fly.frame()
+    agent._arm_out_at -= 60  # refused by the controller for a minute: its frames went on until the restart
+    fly.frame()
+    fly.camera_goes()
+    slipped, store, control_on = [], agent._store_session, agent._control_on
+
+    def meanwhile(plain):
+        def call(*args, **kw):
+            if not agent._boot_agent:
+                slipped.append(fly.frame())
+            return plain(*args, **kw)
+
+        return call
+
+    agent._store_session, agent._control_on = meanwhile(store), meanwhile(control_on)
+    fly.camera_comes(way)
+    assert slipped and set(slipped) == {None}

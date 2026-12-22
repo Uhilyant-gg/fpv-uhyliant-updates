@@ -256,9 +256,8 @@ def test_the_flight_controllers_port_missing_at_boot_comes_with_the_request(came
     assert rc_frames(cam.heard()) >= 5
 
 
-def test_a_camera_restart_in_flight_end_to_end(tmp_path, camera, monkeypatch):
-    """The station's own code flies, the camera restarts, its boot agent takes the controls: the flight controller gets
-    the sticks again with no login at all, well under a second after the agent answers."""
+def _station(tmp_path, cam, monkeypatch):
+    """The station's own code with the controls on over the real agent: (agent, shell, telemetry, actions, until)."""
     import json
 
     from PySide6.QtCore import QCoreApplication
@@ -266,13 +265,12 @@ def test_a_camera_restart_in_flight_end_to_end(tmp_path, camera, monkeypatch):
     from test_camera_agent import Fc, Vault, make
 
     app = QCoreApplication.instance() or QCoreApplication([])
-    cam = camera()
     monkeypatch.setattr(ca, "UDP_PORT", cam.udp)
     vault = Vault()
     made = time.time() - 3600
     record = {"cam": {"key": BOOT_KEY.hex(), "made": made, "fc": dict(cam.link)}}
     vault.put(ca.BOOT_VAULT, json.dumps(record).encode())
-    agent, shell, _, telemetry, _ = make(tmp_path, vault=vault, armed=False, auto=True)
+    agent, shell, _, telemetry, actions = make(tmp_path, vault=vault, armed=False, auto=True)
     agent._fc_link = Fc("MSP")
     agent._fc_link._link = lambda *_: dict(cam.link)
     agent._connections.control_host = lambda device: "127.0.0.1"
@@ -298,7 +296,14 @@ def test_a_camera_restart_in_flight_end_to_end(tmp_path, camera, monkeypatch):
     agent._ensure()
     assert until(lambda: agent.enabled and agent._live and agent._status.get("control"), 5), "«▶» with a boot agent"
     assert until(lambda: rc_frames(cam.heard(0.02)) > 0, 2) and shell.ran == []
+    return agent, shell, telemetry, actions, until
 
+
+def test_a_camera_restart_in_flight_end_to_end(tmp_path, camera, monkeypatch):
+    """The station's own code flies, the camera restarts, its boot agent takes the controls: the flight controller gets
+    the sticks again with no login at all, well under a second after the agent answers."""
+    cam = camera()
+    agent, shell, telemetry, _, until = _station(tmp_path, cam, monkeypatch)
     telemetry.telemetry = {"armed": True, "rcChannels": STICKS[:4]}
     cam.off()
     until(lambda: False, 1.5)  # the camera is away
@@ -310,4 +315,29 @@ def test_a_camera_restart_in_flight_end_to_end(tmp_path, camera, monkeypatch):
     assert shell.ran == [], "no login: the camera's own agent has the controls"
     assert agent.enabled and not agent._boot_agent and took < 1.5, took
     print(f"the sticks were back {took:.2f} s after the agent started")
+    agent._stop_sending()
+
+
+def test_arm_raised_while_the_camera_restarts_never_reaches_the_flight_controller(tmp_path, camera, monkeypatch):
+    """Bench 2.1.47, bug 2, with the real agent and its serial line: disarmed before, the ARM switch raised meanwhile."""
+    cam = camera()
+    agent, shell, telemetry, actions, until = _station(tmp_path, cam, monkeypatch)
+    switches = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1700, 2100)]}]
+    telemetry.telemetry = {"armed": False, "rcChannels": STICKS[:4], "fcSwitches": switches}
+    assert until(lambda: agent._arm_map[1] == switches, 2)
+    telemetry.telemetry = {"armed": None}
+    cam.off()
+    until(lambda: False, 1.3)
+    actions.channels[4] = 1900
+    until(lambda: False, 0.3)
+    cam.heard(0.05)
+    cam.boot()
+    assert until(lambda: agent._live and not agent._boot_agent and agent._status.get("control"), 3), agent._status
+    got = []
+    until(lambda: got.append(cam.heard(0.01)), 1.0)
+    assert b"".join(got).count(b"$M<") == 0, "not one frame while the switch is up"
+    assert agent.controlOff["key"] == "arm" and agent.enabled and shell.ran == []
+    actions.channels[4] = 1000
+    assert until(lambda: rc_frames(cam.heard(0.02)) > 0, 1), "lowered: the sticks at once"
+    assert agent.controlOff == {}
     agent._stop_sending()

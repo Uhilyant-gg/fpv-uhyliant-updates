@@ -442,3 +442,165 @@ def test_a_request_that_waits_ends_with_the_session(tmp_path):
     assert agent._busy and agent._take
     agent._stop_sending()
     assert not agent._busy and agent._take is None and not agent._take_timer.isActive()
+
+
+# --- the camera comes back while the station is already repairing its agent over SSH (bench 2.1.47, bug 3) ------------
+class _Later:
+    """The station's SSH work in its own thread, as in life: it goes on step by step while the screen's thread runs."""
+
+    def __init__(self, agent, shell):
+        self.agent, self.shell, self.works = agent, shell, []
+        agent._run = self.works.append
+
+    def login(self, host="10.1.1.2"):
+        """The login of the oldest work ends now: the rest of it runs."""
+        self.works.pop(0)()
+
+
+def _repairing(tmp_path, metrics=TAKE, armed=True):
+    """Controls on, the camera silent for SILENT_S: the station's own repair waits for its SSH login; now the camera's
+    own agent answers."""
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    agent._telemetry.telemetry = {"armed": armed, "rcChannels": [1500, 1600, 1000, 1400]}
+    later = _Later(agent, shell)
+    agent._status_at = agent._started_at = time.monotonic() - ca.SILENT_S - 1
+    shell.ran.clear()
+    shell.files.clear()
+    agent._ensure()
+    assert agent._busy and len(later.works) == 1, "the station's own repair is on its way"
+    agent._ask_status()
+    return agent, shell, sock, boot, later
+
+
+def _boot_agent_answers(agent, sock, boot, metrics=TAKE):
+    seq = int.from_bytes([d for d, _ in sock.sent if d[3] == 2 and _signed_by(d, boot)][-1][4:8], "little")
+    sock.answers.append(status_bytes(seq, control=0, key=boot, fc=(1, 0, 0, 0, 0), metrics=metrics))
+    agent._read_answers()
+    assert agent._boot_agent
+    agent._controls_back()  # the single shot
+
+
+def _it_takes_them(agent, sock, boot):
+    seq, asked = _asked(sock, boot)
+    key = ca.take_key(boot, NONCE, bytes.fromhex(asked["salt"]))
+    sock.answers.append(status_bytes(seq, control=0, key=key, fec=(0, 16, 0, 0, 0, 0), fc=(1, 0, 0, 0, 0)))
+    agent._read_answers()
+    return key
+
+
+def test_the_cameras_agent_is_asked_although_the_stations_repair_already_runs(tmp_path):
+    """21:43 on the bench: the repair began 2 s before the camera's agent answered; it was not asked and the controls came
+    15 s later, over SSH."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    _boot_agent_answers(agent, sock, boot)
+    key = _it_takes_them(agent, sock, boot)
+    assert agent.enabled and agent._live and agent._key == key and not agent._boot_agent
+    assert not agent._busy and shell.ran == [], "no login was needed"
+    later.login()  # the old repair gets its login only now
+    assert not [c for c in shell.ran if c != ca.STEERING_PIDS and c != ca.AGENT_LOOK], shell.ran
+    assert shell.files == {}, "nothing is written over the agent that steers"
+    assert agent._key == key and agent.enabled and not agent._busy
+    agent._send_frame()
+    assert _signed_by([d for d, _ in sock.sent if d[3] == 1][-1], key)
+
+
+def test_a_repair_that_already_changes_the_camera_is_left_to_finish(tmp_path):
+    """It stops the camera's own agent in a moment: asked now, that one would take the controls and be stopped with them."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    put, seen = shell.put, []
+
+    def while_it_writes(path, data, mode):
+        if not seen:
+            seen.append(path)
+            _boot_agent_answers(agent, sock, boot)
+        return put(path, data, mode)
+
+    shell.put = while_it_writes
+    later.login()
+    assert seen and not [d for d, _ in sock.sent if d[3] == ca.CONTROLS_KIND], "not asked"
+    assert agent.enabled and not agent._boot_agent and agent._key != boot and not agent._busy
+    assert "control=1" in shell.files[ca.CONF][0].decode()
+
+
+def test_an_older_camera_agent_does_not_stop_the_repair(tmp_path):
+    """Uhiles 2.1.46 and older cannot take the controls: the repair on its way goes on, not a second one from the start."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    _boot_agent_answers(agent, sock, boot, metrics=b"")
+    assert agent._busy and len(later.works) == 1
+    later.login()
+    assert agent.enabled and not agent._boot_agent and agent._key != boot
+
+
+def test_the_cameras_agent_refuses_after_the_repair_was_given_up_a_new_repair_comes(tmp_path):
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    _boot_agent_answers(agent, sock, boot)
+    assert agent._take
+    agent._take["until"] = time.monotonic() - 0.1
+    agent._take_tick()
+    assert len(later.works) == 2 and agent._busy, "started again"
+    later.login()
+    assert agent._boot_agent and agent._busy and shell.files == {}, "the first one does nothing any more"
+    later.login()
+    assert agent.enabled and not agent._boot_agent and not agent._busy and ca.CONF in shell.files
+
+
+def test_a_repair_that_fails_never_leaves_a_flying_drone_with_the_cameras_status_agent(tmp_path):
+    """The camera's agent answers, so nothing looked silent any more, and a failed login was never tried again."""
+    for n, how in enumerate(("no login", "the start failed")):
+        (tmp_path / str(n)).mkdir()
+        agent, shell, sock, boot, later = _repairing(tmp_path / str(n))
+        _boot_agent_answers(agent, sock, boot, metrics=b"")
+        shell_for, run = agent._shell_for, shell.run
+        if how == "no login":
+
+            def refused(host):
+                raise OSError("not yet")
+
+            agent._shell_for = refused
+        else:
+            shell.run = lambda command: (1, "") if "uhagent.conf" in command else run(command)
+        later.login()
+        assert agent._boot_agent and agent.enabled, how
+        assert agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S + 0.1, how
+        agent._shell_for, shell.run = shell_for, run
+        agent._next_try = 0.0
+        agent._status_at = time.monotonic()  # it answers all along
+        agent._ensure()
+        assert len(later.works) == 1, how
+        later.login()
+        assert not agent._boot_agent and agent.enabled and agent._key != boot, how
+
+
+def test_other_work_on_the_camera_ends_and_the_controls_come_back(tmp_path):
+    """Whatever kept the station busy at that moment, it looks again when it is over."""
+    clock = [10_000.0]
+    agent, shell, sock, boot = _running_with_boot_key(tmp_path, clock)
+    agent._status = {"switchable": True}
+    agent.setEnabled(True)
+    agent._telemetry.telemetry = {"armed": True}
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    agent._ask_status()
+    agent._busy = True  # its own short work over SSH
+    _boot_agent_answers(agent, sock, boot)
+    assert not agent._take
+    agent._finish("owner", None)
+    agent._ensure()
+    assert agent._take, "asked"
+    _it_takes_them(agent, sock, boot)
+    assert agent.enabled and not agent._boot_agent
+
+
+def test_the_cameras_status_agent_is_no_flight_controller_that_ignores_the_channels(tmp_path):
+    """Bench 2.1.47: «Польотник не бере канали пульта» 8 s after the restart: the camera's own agent gives them to nobody."""
+    agent, shell, sock, boot, later = _repairing(tmp_path)
+    agent._judge._miss_since = time.monotonic() - 60  # the silent camera's last frames, matched by nobody
+    _boot_agent_answers(agent, sock, boot, metrics=b"")
+    agent._telemetry.telemetry = {"armed": False, "rcChannels": [1000, 1000, 1000, 1000]}
+    for _ in range(2):
+        agent._send_frame()
+        agent._judge_read()
+        agent._judge._miss_since = time.monotonic() - 60
+    assert agent.takes is None and agent.controlOff == {}
