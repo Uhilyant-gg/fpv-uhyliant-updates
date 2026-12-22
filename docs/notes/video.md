@@ -12,7 +12,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   there but still starting, or silent, is `usb-stream` and tried again (2 s; a silent one started again after 5, 10, 20, 40 s),
   before it was «not supported» until replugged, or waited for ever; the encoder opens only once the device streams.
   Found on the way: a card pulled out exactly while its buffers were asked for left the old addresses, unmapped a second time (in
-  the main video's process); fixed. `tests/test_uh_pip_swap.c` runs uh_pip.c itself with played V4L2 devices and clock (16 cases).
+  the main video's process); fixed. `tests/test_uh_pip_swap.c` runs uh_pip.c itself with played V4L2 devices and clock (17 cases).
   Station: a camera that had a USB device is asked every 3 s also without one (others 5 s, was 30); the window opens before the
   camera is told hold (it was hold=1, hold=0 at each return). Per device, not per window: the sliders of «Картинка» are shown and
   sent only for the device that is there, this PC's levels are kept as `uh-thermal@vvvv:pppp`; «Обладнання» names the device
