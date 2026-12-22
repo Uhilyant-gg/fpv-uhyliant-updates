@@ -1519,6 +1519,10 @@ def step_fc_data(t, c):
 
 
 def step_no_logins(t, c):
+    # In its own part without the steps before it: the agent reads the MAVLink flight controller, as «fc-data» leaves it.
+    c.fc.link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink"}
+    c.agent._ensure()
+    t.wait(lambda: c.ask_status() and c.agent.fc_ready(c.fc.link), 10, 0.3)
     run_ours_no_logins(t, c.devices, c.connections, c.agent, c.ask_status, c.shell, c.login)
 
 
@@ -3195,7 +3199,7 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
 
 # The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of
 # a pull request is half as long: «flight» = the video, the flight controller and the controls of one flight; «service» =
-# power off/on, the change of network, «Оновити», «Втрачено», the passwords. A step belongs to exactly one part; only what
+# a minute without SSH logins, power off/on, the change of network, «Оновити», «Втрачено», the passwords. A step belongs to exactly one part; only what
 # both stand on (the camera found, flashed, prepared, its video and agent) runs in both. By hand: all of them in this order.
 PARTS = ("flight", "service")
 BOTH = "both"
@@ -3212,7 +3216,7 @@ PLAN = (
     ("fc-search", "flight", step_fc_search),
     ("scenarios", "flight", step_scenarios),
     ("fc-data", "flight", step_fc_data),
-    ("no-logins", "flight", step_no_logins),
+    ("no-logins", "service", step_no_logins),
     ("controls", "flight", step_controls),
     ("usb-swap", "flight", step_usb_swap),
     ("handover", "flight", step_handover),
