@@ -330,6 +330,16 @@ def build(rt):
         '' if x.first_run_acceptance_smoke else meet.base_url(), cloud.current_session, d, DATA / 'licences.json'
     )
     cloud.changed.connect(licences.follow)
+    # The group in the cloud (plan step 3): membership, roles and the code; this PC's hub follows it on the ground.
+    from cloud_groups import CloudGroup
+
+    group.cloud = CloudGroup(
+        '' if x.first_run_acceptance_smoke else meet.base_url(),
+        cloud.current_session,
+        ACCOUNT_DATA / 'cloud-group.json',
+        idle=station_idle,
+    )
+    cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
     camera_reflash.licence = licences.use
     rt.camera_flash.licence = licences.use
     from starlink_runtime import StarlinkRuntime

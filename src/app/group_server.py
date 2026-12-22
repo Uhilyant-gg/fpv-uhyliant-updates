@@ -915,6 +915,38 @@ class GroupServerState:
         except (OSError, ValueError):
             return ''
 
+    # --- the group in the cloud (cloud_groups, plan step 3): this hub follows the cloud's membership --------------
+    def admit_station(self, node, pilot, station_name, wg_key):
+        """A station the cloud's group has approved: its place on the hub. Its address, or '' (a bad key, no hub)."""
+        with self.lock:
+            if not self.ready or self.data['members'].get(node, {}).get('role') == 'owner':
+                return ''
+            old = self.data['members'].get(node)
+            if old and old.get('wgKey') == wg_key and old.get('wgAddress'):
+                if pilot.get('callsign') and old.get('callsign') != pilot.get('callsign'):
+                    old['callsign'] = pilot['callsign']
+                    self.save()
+                return old['wgAddress']
+            if not self._admit(node, pilot, station_name, wg_key):
+                return ''
+            return self.data['members'][node].get('wgAddress', '')
+
+    def station_nodes(self):
+        """The member stations on this hub (not the hub's own)."""
+        with self.lock:
+            return {n: dict(m) for n, m in self.data['members'].items() if m.get('role') != 'owner'}
+
+    def flying_nodes(self):
+        """The stations that hold a camera for a flight now: nothing of theirs is changed until they land."""
+        with self.lock:
+            now = self.clock()
+            return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
+
+    def rotate_cameras(self):
+        with self.lock:
+            self._rotate_cameras()
+            self.save()
+
     def pending(self):
         return [dict(r, requestId=k) for k, r in self.data['requests'].items() if r['status'] == 'pending']
 

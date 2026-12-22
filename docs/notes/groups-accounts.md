@@ -160,6 +160,18 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   looked at every 30 min), pins it in the cloud, retries every 5 min while offline. The peer LIST is not sent yet (step
   5 gives it: `camera_pass.peers_command`). E2E: `run_ours_stations` (virtual camera, real uhwg). Firmware needs the
   tag of the next station release (camera tag = station version).
+- STEP 3 «ГРУПИ В ХМАРІ» BUILT (2026-12-22, option «А» step 1; NOT verified on Windows, a real hub or two PCs — CI only):
+  Worker `tools/meet_worker/group.js` (+`test_group_worker.mjs`): group/account-list/camera/code objects, roles owner/
+  admin/pilot, code `UH-XXXX-XXXX-XXXX` + approval, a new PC of a member joins without approval, remove/leave → stations
+  into `removed` + `passwordGen`+1, hand over (owner → admin), delete group, reserved `service` address, camera = one
+  account + one group, `POST /v1/account/delete` (group → admin / oldest member / deleted). Station `cloud_groups.py`:
+  the hub station makes its cloud group by itself and FOLLOWS it every 20 s (admit approved stations, publish hub key/
+  addresses, remove gone stations, rotate camera passwords) only while idle and never a station holding a flight lock
+  (it waits until landing); a member joins with the UH code (`CloudJoin`, no lobby); «Налаштування сервера» shows roles,
+  «Зробити адміном», «Передати групу» (asked twice), removal asked first; a removed member is told, leaves by hand.
+  Not done yet: the station does not register its cameras in the cloud group (Worker route `camera` is ready), no UI
+  for deleting the account (route ready), legacy lobby members of an existing hub are dropped at the first follow (dev
+  only). Step 5 (direct tunnels, removing group_server/lobby/WireGuardJoin/GroupReach) not started.
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

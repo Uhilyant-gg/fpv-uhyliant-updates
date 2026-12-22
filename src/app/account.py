@@ -562,7 +562,15 @@ class AccountRuntime(QObject):
         if mode == 'owner':
             server = {'name': _clean(extra) or 'Моя група', 'network': 'wireguard'}
         elif mode == 'member':
-            # The group's code is long and pasted, kept without spaces.
+            import cloud_groups
+
+            # A group in the cloud (plan step 3): a short code «UH-XXXX-XXXX-XXXX», checked by the cloud.
+            cloud_code = cloud_groups.norm_code(extra)
+            if cloud_code:
+                server = {'code': cloud_code, 'status': 'pending', 'network': 'wireguard'}
+                entry = {'id': uuid.uuid4().hex[:12], 'mode': mode, 'created': int(time.time()), 'server': server}
+                return entry, ''
+            # An older group of a PC hub: the long code, pasted, kept without spaces.
             try:
                 hub_key = invite_code.parse_wireguard(extra)['hubKey']
             except ValueError:
