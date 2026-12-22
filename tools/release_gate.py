@@ -1,8 +1,9 @@
 """Which verify a commit needs, and release gate E13 (the rules: tools/release_policy.py).
 
-    python tools/release_gate.py classify --base SHA --head SHA [--wait-minutes 30]
-        verify.yml's first job: light=true when HEAD changes only the release files against BASE and BASE (a main
-        commit) has a green full verify.yml (waits for one still running); else light=false = the full matrix.
+    python tools/release_gate.py classify --head SHA [--wait-minutes 30]
+        verify.yml's first job: light=true when HEAD changes only the release files and the notes since a main commit
+        with a green full verify.yml (release_policy.light_base; waits for one still running); else light=false = the
+        full matrix. pin=true when a release file is among them (the light job checks the camera firmware pin then).
     python tools/release_gate.py gate --sha SHA [--wait-minutes 60]
         the release pipeline's first job: exit 0 when E13 holds for SHA (release_policy.gate), 1 when it cannot.
 
@@ -19,6 +20,8 @@ import sys
 import time
 
 import release_policy as rp
+
+MAX_UNDER = 10  # how far down the full verify is looked for (the workflows fetch that many commits: fetch-depth)
 
 
 def _gh(*args):
@@ -51,8 +54,11 @@ def compare_status(sha: str) -> str:
 
 
 def changed(base: str, head: str) -> list[str]:
-    out = subprocess.run(["git", "diff", "--name-only", base, head], check=True, capture_output=True, text=True)
-    return out.stdout.splitlines()
+    """Every path that differs. A moved file counts by its old name too: code moved into docs/ is a change of code."""
+    out = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", base, head], check=True, capture_output=True
+    )
+    return [p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
 
 
 def full_sha(ref: str) -> str:
@@ -62,8 +68,24 @@ def full_sha(ref: str) -> str:
     ).stdout.strip()
 
 
-def parent_of(sha: str) -> str:
-    return full_sha(f"{sha}^")
+def commits_under(sha: str) -> list[str]:
+    """The commits under ``sha``, nearest first, by first parents: main's own ones (of a pull request's merge too). Only
+    what was fetched: a shallow clone ends the list, and with it the search for a full verify."""
+    out = subprocess.run(
+        ["git", "rev-list", "--first-parent", f"--max-count={MAX_UNDER + 1}", sha],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return out.stdout.split()[1:]
+
+
+def _look(commits, head, runs, diff):
+    """(the diff from it to HEAD, its runs) of each commit, asked for one by one as release_policy.light_base goes down;
+    the runs only under a light diff."""
+    for sha in commits:
+        paths = diff(sha, head)
+        yield paths, runs(sha) if rp.light_only(paths) else []
 
 
 def _output(**values):
@@ -75,23 +97,35 @@ def _output(**values):
     print("\n".join(lines))
 
 
-def classify(base: str, head: str, wait_minutes: float, runs=None, diff=None, sleep=None) -> bool:
+def classify(head: str, wait_minutes: float, runs=None, diff=None, under=None, sleep=None) -> bool:
     runs, diff, sleep = runs or runs_of, diff or changed, sleep or time.sleep
-    paths = diff(base, head)
-    if not rp.release_only(paths):
-        _output(light="false", reason="full: the change touches more than the release files")
-        return False
+    commits = (under or commits_under)(head)
     deadline = time.monotonic() + wait_minutes * 60
     while True:
-        state = rp.base_state(runs(base))
+        looked = []  # the diff from each commit asked about; the last one is from the commit that decided
+
+        def steps(looked=looked):
+            for paths, its_runs in _look(commits, head, runs, diff):
+                looked.append(paths)
+                yield paths, its_runs
+
+        state = rp.light_base(steps())
         if state == "yes":
-            _output(light="true", reason=f"light: only {', '.join(sorted(paths))}; full verify green on {base[:8]}")
+            # The whole diff since the full verify decides about the pin: a release under these notes keeps it checked.
+            print(ascii(sorted(looked[-1])))  # never into the outputs: a file's name is anyone's text
+            _output(
+                light="true",
+                pin="true" if rp.touches_release(looked[-1]) else "false",
+                reason=f"light: release files and notes only; full verify green on {commits[len(looked) - 1][:8]}",
+            )
             return True
-        if state == "no" or time.monotonic() >= deadline:
-            _output(light="false", reason=f"full: no green full verify.yml on the base {base[:8]}")
-            return False
-        print(f"the base {base[:8]}: its verify.yml is still running, waiting", flush=True)
-        sleep(30)
+        if state == "wait" and time.monotonic() < deadline:
+            print("a commit under this one: its verify.yml is still running, waiting", flush=True)
+            sleep(30)
+            continue
+        why = {"code": "the change touches more than the release files and the notes"}
+        _output(light="false", reason=f"full: {why.get(state, 'no green full verify.yml under this commit')}")
+        return False
 
 
 def on_main(sha: str, status=None) -> bool:
@@ -110,16 +144,13 @@ def on_main(sha: str, status=None) -> bool:
     return False
 
 
-def gate(sha: str, wait_minutes: float, runs=None, diff=None, parent=None, sleep=None) -> bool:
-    runs, diff, parent, sleep = runs or runs_of, diff or changed, parent or parent_of, sleep or time.sleep
-    try:
-        up = parent(sha)
-        paths = diff(up, sha)
-    except subprocess.CalledProcessError:
-        up, paths = "", []  # no parent here (a root commit, a shallow clone): only a full verify of the commit counts
+def gate(sha: str, wait_minutes: float, runs=None, diff=None, under=None, sleep=None) -> bool:
+    runs, diff, sleep = runs or runs_of, diff or changed, sleep or time.sleep
+    # Nothing under it here (a root commit, a shallow clone): only a full verify of the commit itself counts.
+    commits = (under or commits_under)(sha)
     deadline = time.monotonic() + wait_minutes * 60
     while True:
-        verdict, why = rp.gate(runs(sha), runs(up) if up and rp.release_only(paths) else [], paths)
+        verdict, why = rp.gate(runs(sha), _look(commits, sha, runs, diff))
         if verdict == "ok":
             print(f"E13 ok for {sha}: {why}")
             return True
@@ -134,7 +165,6 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("classify")
-    c.add_argument("--base", required=True)
     c.add_argument("--head", required=True)
     c.add_argument("--wait-minutes", type=float, default=30)
     g = sub.add_parser("gate")
@@ -143,7 +173,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "classify":
         try:
-            classify(full_sha(a.base), full_sha(a.head), a.wait_minutes)
+            classify(full_sha(a.head), a.wait_minutes)
         except (subprocess.CalledProcessError, OSError, ValueError) as error:  # unsure = the full matrix, never less
             _output(light="false", reason=f"full: could not tell ({type(error).__name__})")
         return 0

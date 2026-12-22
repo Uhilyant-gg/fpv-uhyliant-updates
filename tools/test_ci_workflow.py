@@ -1,11 +1,14 @@
-"""verify.yml keeps its promises: one «verify» status over every job, the light job only on the release path, the chaos
-halves together run every scenario once, the shards cover everything (tools/ci/ci_pytest.py)."""
+"""verify.yml keeps its promises: one «verify» status over every job, the light job only on the short path (release files
+and notes), the parts of chaos and of the station's e2e together run everything once, the shards cover everything
+(tools/ci/ci_pytest.py)."""
 
 import re
 from pathlib import Path
 
+import pytest
+import release_gate
 import release_policy as rp
-from virtual_camera import chaos
+from virtual_camera import chaos, e2e
 
 ROOT = Path(__file__).resolve().parents[1]
 VERIFY = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
@@ -27,7 +30,7 @@ def test_the_one_status_is_verify_and_it_waits_for_every_job():
     assert "if: ${{ always() }}" in found["verify"], "a failed job must make «verify» red, not skipped"
 
 
-def test_the_light_job_runs_only_on_the_release_path_and_the_rest_only_off_it():
+def test_the_light_job_runs_only_on_the_short_path_and_the_rest_only_off_it():
     found = jobs(VERIFY)
     assert f"name: {rp.LIGHT_JOB}" in found["release-light"]
     assert "needs.changes.outputs.light == 'true'" in found["release-light"]
@@ -42,11 +45,84 @@ def test_the_light_job_runs_only_on_the_release_path_and_the_rest_only_off_it():
         assert test in light, test
 
 
-def test_the_chaos_halves_run_every_scenario_exactly_once():
-    halves = re.findall(r"^\s+only: (.+)$", jobs(VERIFY)["virtual-camera-chaos"], flags=re.M)
-    keys = [key for half in halves for key in half.split()]
-    assert len(halves) == 2
-    assert sorted(keys) == sorted(key for key, _title, _run in chaos.PLAN), "a new scenario needs a half"
+def steps(block):
+    """The steps of a job, each as its text."""
+    return re.split(r"^      - ", block.split("    steps:\n", 1)[1], flags=re.M)[1:]
+
+
+def test_the_short_path_checks_everything_the_notes_and_the_release_files_could_break():
+    light = steps(jobs(VERIFY)["release-light"])
+    pin = next(s for s in light if "check_release_pin.py" in s and "build_agent.py" in s)
+    assert "if: ${{ needs.changes.outputs.pin == 'true' }}" in pin, "between releases the agent is ahead of the pin"
+    assert sum("if:" in s for s in light) == 1, "every other check runs for notes alone too"
+    # What the full matrix says of any file at all, notes included.
+    assert any("'*private*key*'" in s for s in light), "a key among the notes must stop here too"
+    assert "pin: ${{ steps.classify.outputs.pin }}" in jobs(VERIFY)["changes"]
+
+
+def test_the_full_matrix_runs_without_the_notes():
+    """The short path stands on it: nothing that is tested reads the notes. Every job deletes them first, so a test
+    that begins to need one fails in the full run of its own pull request, not unseen in a later short one."""
+    for name, block in jobs(VERIFY).items():
+        if name in ("changes", "release-light", "verify"):
+            continue
+        first = steps(block)
+        assert "actions/checkout" in first[0], name
+        gone = next(i for i, s in enumerate(first) if f"rm -rf {rp.NOTES_FOLDER.rstrip('/')} {rp.NOTES_FILE}" in s)
+        assert "shell: bash" in first[gone] and "if:" not in first[gone], name
+        # Only the search for private keys comes before: it must see the notes.
+        between = first[1:gone]
+        assert all("'*private*key*'" in s for s in between), (name, between)
+
+
+def test_the_package_is_built_without_the_notes():
+    block = jobs(OTA)["windows"]
+    assert "docs/" not in block and "docs\\" not in block and rp.NOTES_FILE not in block
+
+
+def test_the_workflows_fetch_as_many_commits_as_the_gate_looks_at():
+    for block in (jobs(VERIFY)["changes"], jobs(OTA)["verified-source"]):
+        assert int(re.search(r"fetch-depth: (\d+)", block).group(1)) == release_gate.MAX_UNDER + 1
+
+
+def test_the_chaos_parts_run_every_scenario_exactly_once():
+    parts = re.findall(r"^\s+only: (.+)$", jobs(VERIFY)["virtual-camera-chaos"], flags=re.M)
+    keys = [key for part in parts for key in part.split()]
+    assert len(parts) == 3
+    assert sorted(keys) == sorted(key for key, _title, _run in chaos.PLAN), "a new scenario needs a part"
+
+
+def test_every_step_of_the_e2e_belongs_to_one_part():
+    """A step in no part would never run in CI. What runs in both is only what both stand on."""
+    written = [name for name in vars(e2e) if name.startswith("step_")]
+    planned = [step.__name__ for _key, _part, step in e2e.PLAN]
+    assert sorted(planned) == sorted(written), "a new step needs its line in e2e.PLAN, once"
+    keys = [key for key, _part, _step in e2e.PLAN]
+    assert len(set(keys)) == len(keys)
+    assert {part for _key, part, _step in e2e.PLAN} == {*e2e.PARTS, e2e.BOTH}
+    both = [key for key, part, _step in e2e.PLAN if part == e2e.BOTH]
+    assert both == ["factory", "search", "bring-up", "video-address", "agent"], "a step twice is time lost"
+    # And every check a step hands over to is called by somebody.
+    source = (ROOT / "tools/virtual_camera/e2e.py").read_text(encoding="utf-8")
+    for name in (n for n in vars(e2e) if n.startswith("run_")):
+        assert len(re.findall(rf"\b{name}\(", source)) > 1, f"{name} is never called"
+
+
+def test_a_part_that_does_not_exist_is_an_error_not_an_empty_run():
+    with pytest.raises(ValueError):
+        e2e.run("192.0.2.1", part="flihgt")
+
+
+def test_the_e2e_parts_run_every_step_exactly_once():
+    block = jobs(VERIFY)["virtual-camera-e2e"]
+    parts = re.search(r"part: \[([^\]]+)\]", block).group(1).split(", ")
+    assert sorted(parts) == sorted(e2e.PARTS), "a part without its job would never run"
+    assert 'VCAM_PART: "${{ matrix.part }}"' in block and "fail-fast: false" in block
+    # The job's other checks: each in one part, none in a part that does not exist.
+    only = [re.search(r"if: \$\{\{ matrix\.part == '([^']+)' \}\}", s) for s in steps(block)]
+    assert [m.group(1) in parts for m in only if m] == [True, True]
+    for check in ("test_virtual_camera.py", "test_day/collect.py"):
+        assert sum(check in s for s in steps(block)) == 1, check
 
 
 def test_the_long_suites_are_sharded_and_say_their_reruns():

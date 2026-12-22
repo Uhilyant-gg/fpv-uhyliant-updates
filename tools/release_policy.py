@@ -46,12 +46,18 @@ def verify_sha256(path, expected):
 
 
 # --- E13: the release needs a green verify.yml of its own commit (tools/release_gate.py) -------------------------------
-# A release commit changes only these files (the version, «Що нового», the camera firmware pin). Its verify runs only the
-# light job (ruff, the version/changelog/pin tests, tools/check_release_pin.py with the agent's md5, project_doctor)
-# when its parent - everything else in it, byte for byte - already passed the full verify.
+# Two kinds of change need only the light job of verify.yml (ruff, the version/changelog/pin tests, project_doctor and,
+# with a release file, tools/check_release_pin.py with the agent's md5), when the code under them - everything else in
+# the commit, byte for byte - already passed the full verify:
+#  - the release files: the version, «Що нового», the camera firmware pin;
+#  - the notes: text and pictures under docs/ and CLAUDE.md. Nothing that is tested or shipped reads them: every job of
+#    the full matrix deletes them before it starts (verify.yml), so a test that began to need one would fail there.
 RELEASE_ONLY_FILES = frozenset(
     {'VERSION.json', 'src/app/version.py', 'src/app/changelog.json', 'src/app/firmware_pin.py'}
 )
+NOTES_FOLDER = 'docs/'
+NOTES_FILE = 'CLAUDE.md'
+NOTES_TYPES = ('.md', '.png', '.jpg', '.jpeg', '.webp')  # never a script, a page or data: those are code
 LIGHT_JOB = 'release-light'
 GATE_EVENTS = frozenset({'push', 'workflow_dispatch', 'schedule'})  # main's own runs; a PR's run checks another commit
 
@@ -62,10 +68,26 @@ def on_main(compare_status):
     return compare_status in ('identical', 'behind')
 
 
-def release_only(paths):
-    """True when the diff touches nothing but the release files (an empty diff is not a release)."""
-    paths = [p.strip().replace('\\', '/') for p in paths if p and p.strip()]
-    return bool(paths) and all(p in RELEASE_ONLY_FILES for p in paths)
+def _clean(paths):
+    return [p.strip().replace('\\', '/') for p in paths if p and p.strip()]
+
+
+def is_note(path):
+    """The project's notes: CLAUDE.md, and the text and pictures under docs/."""
+    if path == NOTES_FILE:
+        return True
+    return path.startswith(NOTES_FOLDER) and path.lower().endswith(NOTES_TYPES) and '..' not in path.split('/')
+
+
+def light_only(paths):
+    """True when the diff touches nothing but the release files and the notes (an empty diff proves nothing)."""
+    paths = _clean(paths)
+    return bool(paths) and all(p in RELEASE_ONLY_FILES or is_note(p) for p in paths)
+
+
+def touches_release(paths):
+    """The camera firmware pin is checked then. Not for notes alone: between releases the agent is rightly ahead of it."""
+    return any(p in RELEASE_ONLY_FILES for p in _clean(paths))
 
 
 def verify_kind(conclusion, jobs):
@@ -82,32 +104,49 @@ def _pending(runs):
 
 
 def base_state(runs):
-    """Has this main commit a green FULL verify? 'yes', 'wait' (one is still running) or 'no'."""
+    """This main commit's verify: 'yes' (a green FULL one), 'light' (a green light one), 'wait' (still running), 'no'."""
     runs = [r for r in runs if r.get('event') in GATE_EVENTS]
-    if any(r.get('kind') == 'full' for r in runs):
+    kinds = {r.get('kind') for r in runs}
+    if 'full' in kinds:
         return 'yes'
-    return 'wait' if _pending(runs) else 'no'
+    if _pending(runs):
+        return 'wait'
+    return 'light' if 'light' in kinds else 'no'
 
 
-def gate(sha_runs, parent_runs, diff_paths):
+def light_base(under):
+    """Is the code of a commit already fully verified? ``under`` = the commits under it, nearest first, each as (the diff
+    from it to the commit, its runs). 'yes': down to one with a green full verify there are only green light ones, and
+    the WHOLE diff from it is light. 'wait': a run on that way is not finished. 'code': something else changed on that
+    way. 'no': no such commit."""
+    for paths, runs in under:
+        if not light_only(paths):
+            return 'code'
+        state = base_state(runs)
+        if state != 'light':
+            return state
+    return 'no'
+
+
+def gate(sha_runs, under):
     """E13 for the release commit: ('ok' | 'wait' | 'fail', reason in English for the log).
 
     ok   = a green full verify on the commit itself, or
-           the commit changes only the release files AND its parent has a green full verify AND the light job is green
-           on the commit.
+           the light job is green on it AND its code is already fully verified (``light_base``: the same rule by which
+           verify.yml chose the light job).
     wait = a run that could still make it ok has not finished.
-    Each run: {'event', 'status', 'kind'} (kind from verify_kind)."""
+    Each run: {'event', 'status', 'kind'} (kind from verify_kind); ``under`` as in ``light_base``."""
     sha = [r for r in sha_runs if r.get('event') in GATE_EVENTS]
-    parent = [r for r in parent_runs if r.get('event') in GATE_EVENTS]
     if any(r.get('kind') == 'full' for r in sha):
         return 'ok', 'full verify.yml is green on the release commit'
-    light_path = release_only(diff_paths)
-    if light_path and any(r.get('kind') == 'light' for r in sha) and any(r.get('kind') == 'full' for r in parent):
-        return 'ok', 'release-only commit: light job green on it, full verify.yml green on its parent'
-    if _pending(sha) or (light_path and _pending(parent)):
+    light = any(r.get('kind') == 'light' for r in sha)
+    base = light_base(under)
+    if light and base == 'yes':
+        return 'ok', 'release files and notes only: light job green on it, full verify.yml green on its base'
+    if _pending(sha) or base == 'wait':
         return 'wait', 'verify.yml still running'
-    if not light_path and any(r.get('kind') == 'light' for r in sha):
-        return 'fail', 'only the light job ran, but the commit changes more than the release files'
-    if light_path and any(r.get('kind') == 'light' for r in sha):
-        return 'fail', "the parent commit has no green full verify.yml"
+    if light and base == 'code':
+        return 'fail', 'only the light job ran, but the commit changes more than the release files and the notes'
+    if light:
+        return 'fail', 'the base commit has no green full verify.yml'
     return 'fail', 'no green verify.yml run for the release commit'
