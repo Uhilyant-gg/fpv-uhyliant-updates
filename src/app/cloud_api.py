@@ -109,13 +109,16 @@ class CloudClient:
         salt = new_salt()
         return {"email": email, "salt": salt.hex(), "authKey": auth_key(password, salt)}
 
-    def signup(self, email: str) -> None:
-        """A letter with the code that confirms a new account's address (nothing is made yet)."""
-        self._account("signup", {"email": email})
+    def signup(self, email: str, invite: str = "") -> None:
+        """A letter with the code that confirms a new account's address (nothing is made yet). invite: a group's
+        invitation code «UH-…», which lets a new person register while the cloud keeps a list of allowed e-mails."""
+        self._account("signup", {"email": email, **({"invite": invite} if invite else {})})
 
-    def register(self, email: str, code: str, password: str) -> Session:
+    def register(self, email: str, code: str, password: str, invite: str = "") -> Session:
         body = self._new_password(password, email)
         body["code"] = code
+        if invite:
+            body["invite"] = invite
         return Session(email, self._account("register", body)["session"])
 
     def login(self, email: str, password: str) -> Session:

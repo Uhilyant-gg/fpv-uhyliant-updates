@@ -340,6 +340,14 @@ def build(rt):
         idle=station_idle,
     )
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
+
+    def file_invite(code):
+        # The invitation code typed at the first start: once the account is in the cloud, the join request goes out by
+        # itself (the owner or an admin approves; the group then appears in «Сервери»).
+        if not account.createServer('member', code):
+            group.setUp(account.lastCreatedId, '')
+
+    cloud.on_invite = file_invite
     camera_reflash.licence = licences.use
     rt.camera_flash.licence = licences.use
     from starlink_runtime import StarlinkRuntime

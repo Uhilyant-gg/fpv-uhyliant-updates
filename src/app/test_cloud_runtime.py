@@ -589,3 +589,40 @@ def test_logout_on_all_other_pcs(pcs):
     two.sync()
     assert two.vault.get("station/ssh-key") == one.vault.get("station/ssh-key")
     assert camera_password(two) == camera_password(one) != before_password, "a new one, on both PCs"
+
+
+def test_a_pilot_with_a_group_code_registers_and_the_code_files_the_join(tmp_path, monkeypatch):
+    """Owner 2026-12-22: the cloud keeps a list of e-mails (ACCOUNT_EMAILS), yet a pilot with a live group code makes
+    an account (the letter's code still needed) and the same code then files the join request by itself."""
+    import cloud_api
+    from cloud_groups import GroupClient
+    from conftest import start_local_cloud
+
+    monkeypatch.setattr(cloud_api, "SCRYPT_N", 2**4)
+    with start_local_cloud("--emails=owner@example.com") as cloud:
+        owner = GroupClient(cloud.url)
+        owner.signup("owner@example.com")
+        session = owner.register("owner@example.com", cloud.mail_code(), PASSWORD)
+        code = owner.create(session, "Альфа", "Сокіл")["code"]
+
+        pilot = Pc(tmp_path / "pilot", cloud.url, monkeypatch)
+        filed = []
+        pilot.cloud.on_invite = filed.append
+        assert pilot.account.createPerson("Грім", EMAIL, PASSWORD) == ""
+        assert pilot.cloud.setInvite("UH-1") != "", "a code of a wrong shape is said at once"
+        assert pilot.cloud.setInvite(code.lower()) == ""
+        pilot.cloud.join(PASSWORD)
+        assert pilot.cloud.confirming and "Лист із кодом" in pilot.cloud.message, "the list did not refuse him"
+        pilot.boot()  # restarted before the letter's code: the invitation waits with the account
+        pilot.cloud.on_invite = filed.append
+        pilot.cloud.syncNow()
+        pilot.cloud.confirm(cloud.mail_code())
+        assert pilot.cloud.state == "on" and pilot.cloud.message == ""
+        assert filed == [code], "the same code files the join request, once"
+
+        stranger = Pc(tmp_path / "stranger", cloud.url, monkeypatch)
+        assert stranger.account.createPerson("Чужий", "stranger@example.com", PASSWORD) == ""
+        assert stranger.cloud.setInvite("UH-2222-3333-4444") == ""
+        stranger.cloud.join(PASSWORD)
+        assert "Код запрошення неправильний або вже не діє" in stranger.cloud.message
+        assert stranger.cloud.state == "off"
