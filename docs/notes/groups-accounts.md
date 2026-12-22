@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- A DELETED CAMERA CAME BACK (bench 2.1.46, for 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
+  the next sync. Now the server remembers what was deleted (`group_server`, last 200) and refuses old copies; only a camera
+  added or prepared anew returns. The station that added it or the group's owner deletes it for everyone, another pilot only
+  from their own list; a deletion made offline is finished at the next sync; a camera that is flown is never deleted.
+  Stations before 2.1.47 cannot delete for everyone and cannot say «anew»; their old copy is refused.
+  PASSWORD: «Видалити» forgets this PC's copy; the group server's and the cloud's copies stay and are not rotated away. Uhiles
+  is entered with the station's SSH key anyway. LEFT (as before): a stock-OpenIPC camera with a password of its own on a PC with
+  no group and no cloud loses its only copy when it is deleted. Tests `test_camera_removed.py`.
 - AUDIT 2.1.37, NETWORK (2026-12-18): the hub's uh-meet id is secret now, a camera listens only to the hub PC and
   the stations, hub key rotation not built (options) — see `starlink-network.md` («NETWORK SECURITY, AUDIT 2.1.37»).
 - ONE PILOT IN A GROUP (owner 2026-12-11, «А»; goes with 2.1.16; NOT verified on hardware): the agent keeps one key

@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.47 (2026-12-22): PREPARED, not released (the coordinator starts the release). Uhiles v2.1.47 = a NEW build, fw @FW@ (agent
+  of station @ST@, md5 @MD5@; was 50253184), firmware run @RUN@. Kernel, network start and boot scripts are the same.
+  Content: #880 (bench 2.1.46: ARM switch up at the first «▶», FC data after a camera restart in flight, deleted camera, height,
+  «Камеру 2 не видно», controls without the 1–2 s gap) and @PR2@ (camera 2's empty window, one restart told once):
+  `control-fc.md`, `video.md`, `osd-ui.md`, `groups-accounts.md`.
+  NOT verified: a real camera and the drone, the new image's boot, two PCs in a group, Windows by hand.
 - 2.1.46 (2026-12-22): RELEASED 2.1.46 (run 51042346629, channel test, release PR #878, station commit 63eabc46; published
   release.json = 2.1.46). Uhiles v2.1.46 = fw a3ead605 retagged (same as v2.1.45; the C agent did not change), firmware run
   51023454626, agent md5 50253184. The camera must still be updated: an older number does not fly (#864). Cloud: cloud-token and

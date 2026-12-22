@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.46, SCREENS AND SUMMARY (2026-12-22, for 2.1.47; NOT checked by hand): HEIGHT on the OSD is only the one over the
+  take-off point (MSP_ALTITUDE, or GPS height minus the height at arming; MAVLink GLOBAL_POSITION_INT, VFR_HUD only when a
+  controller never sends it): the height over the sea never takes turns with it. SUMMARY: a battery taken off with the
+  drone known disarmed is no failure (`flight_verdict.ground_power_offs`); a camera boot from before «▶» neither; one camera
+  that answers at two addresses = one restart (`_once_per_camera`, by the boot time); a dish outage is not blamed for a LAN
+  flight. `flight_log.SUMMARY_VERSION` 4: old flights are recounted when opened. HOME: «Пульт» asks for no attention when nothing
+  is wrong, live cameras stand first. CLOSING the station with the motors on says what will happen to the drone.
+  «КАМЕРУ 2 НЕ ВИДНО» (owner's addition, `second_camera.py`): remembered per drone (any USB video device), one calm line on the
+  home screen and in «Обладнання», «Прибрати» ends it, black box + journal, never red, never closes «▶».
 - BENCH 2.1.45, WINDOWS (2026-12-22, released in 2.1.46; NOT checked by hand): the zoom window lies over the main video's buttons
   (z 29.2: Qt gives the hover only to the topmost item), its hint lies under its own buttons. `StillTimer.qml` instead of
   `Timer.restart()` for «shown while the mouse moves»: restart() toggles `running`, the buttons were hidden and shown at every
