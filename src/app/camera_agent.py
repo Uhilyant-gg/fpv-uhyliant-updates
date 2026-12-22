@@ -918,6 +918,11 @@ class CameraAgent(QObject):
         if reason in NOT_USED or reason.startswith(NOT_USED_PREFIXES):
             return {"text": reason, "level": "off"}
         bad = reason.startswith("у цій збірці") or (reason != "" and reason == self.stuckText)
+        if not bad and not getattr(self._devices, "activeId", "") and not reason.startswith("пульт як джойстик"):
+            # The home screen: the controls are off there, and that is right. What they wait for (the controller's data, a
+            # camera picked, its port) is no trouble of the radio: «Пульт: потрібна увага» stood there after every fresh
+            # start and every «Вийти» (bench 2.1.46, row 6; 2.1.45, bug 6 was the same with the controls still «on»).
+            return {"text": HOME_OFF, "level": "off"}
         bad = bad or (reason == ARM_UP_REASON and self._flown())
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
@@ -1225,6 +1230,20 @@ class CameraAgent(QObject):
     @Property("QVariantMap", notify=changed)
     def controlOff(self):
         return self.control_off()
+
+    @Property(str, notify=changed)
+    def leaveWarning(self):
+        """What «Вийти» or closing the station does to a drone that this station's radio steers ("" = it does not steer it).
+        Both end the commands (the flight screen's also: at home the arm state is soon not known, so no frame goes);
+        the questions said «на сам дрон це не впливає» (bench 2.1.46)."""
+        if not self._enabled or self._reader or self._idle_at_home():
+            return ""
+        if self._running_fs == "hold":
+            held = f"{self.holdSeconds:g}".replace(".", ",")
+            then = f"дрон ще {held} с триматиме останні команди, а потім спрацює failsafe польотника"
+        else:
+            then = "за кілька секунд спрацює failsafe польотника"
+        return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться: {then}. Спершу посадіть дрон."
 
     def _refuse(self, text):
         self._message = text

@@ -4490,6 +4490,27 @@ def test_the_controls_never_come_on_by_themselves_on_the_home_screen(tmp_path):
     assert agent.enabled and actions.feeding is True, "the flight screen: on by itself, as before"
 
 
+def test_on_the_home_screen_the_radio_asks_for_no_attention(tmp_path):
+    """Bench 2.1.46, row 6: «Пульт: потрібна увага» after a fresh start and after «Вийти» with everything fine: the arm
+    state is not known there. Any drone, several cameras, none yet; what is wrong with the radio itself is still said."""
+    from controller_actions import status_line
+
+    agent, _, _, telemetry, actions = _home_screen_agent(tmp_path)
+    for data in ({"armed": None}, {"armed": False}, {"armed": True}, {}):
+        telemetry.telemetry = data
+        assert agent.state_line() == {"text": ca.HOME_OFF, "level": "off"}, data
+        assert status_line("script", 16, True, {"present": True, "state": agent.state_line()})["level"] == "ok"
+    for ids, found in ((["cam", "other"], ("cam",)), ([], ()), (["cam"], ())):
+        fresh, _ = home_screen(tmp_path, ids, found=found)
+        assert fresh.state_line()["level"] == "off", ids
+    actions.via = "joystick"
+    assert agent.state_line()["level"] == "warn", "the radio as a joystick cannot steer: said at home too"
+    actions.via = "script"
+    agent._devices.activeId = "cam"  # «▶ Політ»: what the controls wait for is said
+    telemetry.telemetry = {"armed": None}
+    assert agent.state_line()["level"] == "warn"
+
+
 def test_vyity_on_the_ground_switches_the_controls_off_with_the_agent_kept(tmp_path):
     """«Вийти» with the controls on: the camera is still the wanted one (the home screen's agent), so before the fix
     nothing switched them off and the radio steered — and armed — the drone from the home screen."""

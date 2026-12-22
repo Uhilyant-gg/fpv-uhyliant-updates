@@ -3,6 +3,7 @@ told so at once: what is wrong and what to do. Nothing here weakens the protecti
 down. Any drone: the controller's ARM switch may be on any channel (or unknown), the radio may be a joystick or absent."""
 
 import time
+from pathlib import Path
 
 import camera_agent as ca
 from control_notice import ControlNotice
@@ -224,6 +225,26 @@ def test_a_drone_in_the_air_is_never_left_without_the_controls(tmp_path):
     agent._arm_look = time.monotonic() - 0.01
     agent._send_frame()
     assert len(frames(sock)) == 1, "not known: as before"
+
+
+def test_leaving_says_what_happens_to_a_drone_this_radio_steers(tmp_path):
+    """Bench 2.1.46: closing with the drone armed said «на сам дрон це не впливає», and the drone went to its failsafe."""
+    agent, _, telemetry, actions = flight(tmp_path)
+    assert agent.leaveWarning == "", "the controls are off: another radio steers, or nobody"
+    actions.channels[4] = 1000
+    agent._ask_status()
+    telemetry.telemetry = {"armed": True, "fcSwitches": AUX1}
+    assert agent.enabled and "спрацює failsafe польотника" in agent.leaveWarning
+    agent._running_fs = "hold"
+    agent.setHoldSeconds(2.5)
+    assert "дрон ще 2,5 с триматиме останні команди" in agent.leaveWarning
+    telemetry.telemetry = {"armed": None}
+    assert agent.leaveWarning, "not known: it may fly"
+    agent._devices.activeId = ""
+    assert agent.leaveWarning == "", "at home nothing goes to the drone any more"
+    for name in ("Main.qml", "QuitConfirm.qml"):
+        text = (Path(__file__).parent / name).read_text(encoding="utf-8")
+        assert "cameraAgent.leaveWarning" in text and "на сам дрон це не впливає" not in text.lower(), name
 
 
 def test_the_message_line_says_it_with_an_event_and_a_black_box_note(tmp_path):

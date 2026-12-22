@@ -2045,8 +2045,11 @@ ApplicationWindow {
         title: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
         standardButtons: Dialog.Yes | Dialog.No
         onAccepted: disconnectDevice()
+        readonly property string warning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
         Text {
-            text: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ") + "Відео і телеметрія на станції зупиняться. На сам дрон це не впливає."
+            objectName: "leaveFlightText"
+            text: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
+                + (leaveFlightConfirm.warning !== "" ? leaveFlightConfirm.warning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
             color: fg
             wrapMode: Text.Wrap
             width: 360
