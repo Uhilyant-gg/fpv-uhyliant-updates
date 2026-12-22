@@ -121,8 +121,10 @@ Prepare = make('Prepare', {'states': 'QVariantMap'},
 Add = make('Add', {'updating': bool, 'deviceId': str}, {'update': ((str,), None, lambda self, d: prepared.append(d))})
 stock_calls = []
 REFLASH = {}
+CLOUD_NOTE = {'text': ''}
 Reflash = make('Reflash', {'states': 'QVariantMap'},
                {'stateFor': ((str,), 'QVariantMap', lambda self, d: dict(REFLASH)),
+                'cloudNote': ((str,), str, lambda self, d: CLOUD_NOTE['text']),
                 'restoreStock': ((str,), None, lambda self, d: stock_calls.append(d))})
 
 statuses = {'c1': {'local': {'state': 'available', 'label': '4 мс'}}}
@@ -263,6 +265,7 @@ for _ in range(5): app.processEvents()
 assert visible('cameraRestoreStockAsk') and not visible('cameraRestoreStock') and stock_calls == []
 what = item('cameraRestoreStockWhat').property('text')
 assert 'Захист Uhiles буде знято' in what and 'Ліцензія лишається' in what and 'безкоштовно' in what, what
+assert 'хмарі' not in what, 'the cloud does not know this camera: nothing is promised'
 stock_shot = os.environ.get('UH_STOCK_SHOT')
 if stock_shot:
     flick = item('cameraSettingsScroll')
@@ -274,8 +277,10 @@ if stock_shot:
 item('cameraRestoreStockNo').clicked.emit()
 for _ in range(5): app.processEvents()
 assert not visible('cameraRestoreStockAsk') and stock_calls == []
+CLOUD_NOTE['text'] = 'У хмарі камера вийде з групи.'
 item('cameraRestoreStock').clicked.emit()
 for _ in range(5): app.processEvents()
+assert item('cameraRestoreStockWhat').property('text').endswith(' У хмарі камера вийде з групи.')
 item('cameraRestoreStockYes').clicked.emit()
 for _ in range(5): app.processEvents()
 assert stock_calls == ['c1'] and not visible('cameraRestoreStockAsk')

@@ -169,9 +169,39 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   addresses, remove gone stations, rotate camera passwords) only while idle and never a station holding a flight lock
   (it waits until landing); a member joins with the UH code (`CloudJoin`, no lobby); «Налаштування сервера» shows roles,
   «Зробити адміном», «Передати групу» (asked twice), removal asked first; a removed member is told, leaves by hand.
-  Not done yet: the station does not register its cameras in the cloud group (Worker route `camera` is ready), no UI
-  for deleting the account (route ready), legacy lobby members of an existing hub are dropped at the first follow (dev
-  only). Step 5 (direct tunnels, removing group_server/lobby/WireGuardJoin/GroupReach) not started.
+  Cameras in the group and deleting the account: done, next entry. Legacy lobby members of an existing hub are dropped
+  at the first follow (dev only). Step 5 (direct tunnels, removing group_server/lobby/WireGuardJoin/GroupReach) not started.
+- STEP 3, CAMERAS IN THE CLOUD GROUP + «ВИДАЛИТИ АКАУНТ НАЗАВЖДИ» (2026-12-22; built, NOT released, NOT verified on
+  Windows by hand, real Cloudflare, two PCs or a camera: tests against the real Worker run locally).
+  `cloud_cameras.py`, no button: after every read of the group (20 s) and every change of the cameras the station
+  compares its cameras with the group's list in the cloud and does the ONE thing missing, then looks again. So a camera
+  just prepared, a group just made/joined, cameras from before, no internet, signed out and a restart are one case.
+  Kept per account in `cloud-cameras.json` ({cameras, leave, refused}). Only while `station_idle` (never armed, recording,
+  flashing, adding); it never touches a camera, and flying never waits for it.
+  Which cameras: network, `ready`, prepared with a flash mark (`prepared.flash`), not archived. WHOSE: the action CLAIMS
+  the camera for the caller, so only one's own is sent: the group server's `addedNode` → the account of that station in
+  the cloud group (`node_account`, `is_mine`); before the server names it only a camera with no `groupAddedBy`.
+  Leaving: «Прибрати пристрій»/«Втрачено»/«Видалити» → `uncamera` (it stays bound to its account = anti-theft, a restore
+  from the archive puts it back); stock firmware → `release` (free for anyone). Taken out on another PC or by the group's
+  owner → not put back until prepared anew. An older record of the same camera (shared keys) never takes the live one out.
+  Refusals, in «Налаштування сервера» under «Камери групи (N)», in words, always with «Літати можна як завжди»: `owned`,
+  `in group` (NOT moved by itself: two PCs would fight over it), `full` (100); asked again every 30 min.
+  Every member sees «Камери групи (N)»: name · whose. The ⚙ confirmation of the stock restore had one hard-coded promise;
+  now `camera_release.note_for` says what is true for this camera (own in a group / own in none / another's, with the
+  call sign / unknown to the cloud = nothing said).
+  Worker: a refused `camera` (`full`, `too many`) left the camera's record saying «in this group», so no group could take
+  it → unclaimed now; the answer has `id` (its one id). The station works with the old Worker too; live with the release.
+  «Прибрати» a server from the list also leaves its cloud group (`removeServer`), else its cameras stayed «in another».
+  ACCOUNT: in the cloud there are two items at the bottom of «Акаунт»: «Прибрати з цього ПК…» (the old one; the cloud
+  account stays) and «Видалити акаунт назавжди…» (what is erased, the password again → `cloud_runtime.deleteAccount` →
+  `POST /v1/account/delete`; this PC lets the account go only after the cloud did). Licences are by e-mail, not touched.
+  STILL MISSING UNTIL STEP 5: a member reaches the group's cameras only through the hub PC (its records, addresses,
+  passwords, «Летить»); hub off = the member sees the cloud list and cannot fly over the internet. After the hub's owner
+  hands the group over or deletes the account, the network does not move to another PC.
+  OPEN: a member station whose account was given the ownership and presses «Вийти з сервера» deletes the whole cloud group
+  (`_cloud_leave_job`), and the question there does not say so.
+  Tests: `test_cloud_cameras.py`, `test_cloud_groups.py`, `test_cloud_runtime.py`, `test_cloud_ui_qml.py`,
+  `test_camera_release.py`, `test_release_worker.mjs`.
 - «ПОВЕРНУТИ СТАНДАРТНУ ПРОШИВКУ» FREES THE CAMERA IN THE CLOUD (2026-12-22; CI only, NOT on a real camera/Cloudflare):
   Worker `POST /v1/group/release {cameras}` — only the camera's own account: out of its group (version+log as
   `uncamera`), its `c:`/`a:` records gone; anyone else 403 «owned»; a repeat is harmless (`test_release_worker.mjs`).

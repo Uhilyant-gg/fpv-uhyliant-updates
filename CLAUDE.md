@@ -60,8 +60,9 @@
   hand, a real camera, the drone, two PCs or real Brevo: CI only.
   Cloud: one account, registration by a live group code (#865), group in the cloud with roles (#851, #855); licences foundation
   OFF until Worker secret LICENCES=on (#846). The release deploys the uh-meet Worker itself (2.1.45 deployed version fc406a8d).
-  Not done in the cloud: the station does not register its cameras in the group (route ready, so #866 frees nothing yet), the
-  account delete button, step 5 (direct tunnels: station list to the camera, `setRemoved`). Design:
+  In main after 2.1.45, not released: the station registers its cameras in the cloud group by itself, «Видалити акаунт
+  назавжди» (`groups-accounts.md`, «STEP 3, CAMERAS»; the release also deploys the Worker fix).
+  Not done in the cloud: step 5 (direct tunnels: station list to the camera, `setRemoved`). Design:
   `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`. uh-meet moved to the project's
   Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started; Є is
@@ -69,7 +70,7 @@
   Bench 2.1.44 bug 5 (fps dips every 3 s) is open: read the black box event «gui-small-stalls» of the next flight.
   CI flakes and other drones in CI (no-fc, ArduPilot, old Betaflight + USB camera 2, INAV): done 2026-12-22,
   `docs/notes/testing.md` («CI SPEED AND FLAKES», «OTHER DRONES IN CI»).
-  NEXT: bench check of 2.1.45 on the drone; plan «акаунти і групи» continues (cameras in the group, step 5); then (order in
+  NEXT: bench check of 2.1.45 on the drone; plan «акаунти і групи» continues (step 5); then (order in
   `DELIVERY_ROADMAP.md`) camera E3822A back on the network -> Cloudflare TURN key -> test day ->
   first promote-to-stable (release-channel.yml, never run) -> themes Є/Ж.
 

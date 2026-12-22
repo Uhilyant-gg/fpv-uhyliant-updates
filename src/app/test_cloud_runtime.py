@@ -626,3 +626,48 @@ def test_a_pilot_with_a_group_code_registers_and_the_code_files_the_join(tmp_pat
         stranger.cloud.join(PASSWORD)
         assert "Код запрошення неправильний або вже не діє" in stranger.cloud.message
         assert stranger.cloud.state == "off"
+
+
+def test_deleting_the_account_for_good_asks_the_password_and_clears_the_cloud_and_this_pc(pcs):
+    import cloud_api
+
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    client, left = cloud_api.CloudClient(pcs.cloud.url), []
+    one.use()
+    one.cloud.on_delete = lambda: lambda: left.append("groups")
+    person = one.account.personId
+
+    # Refused: nothing changes anywhere.
+    assert one.cloud.deleteAccount("not the password") == "Пароль неправильний."
+    one.account.setInFlight(True)
+    assert one.cloud.deleteAccount(PASSWORD) == "Під час польоту недоступно."
+    one.account.setInFlight(False)
+    one.idle = False
+    assert "завершіть" in one.cloud.deleteAccount(PASSWORD)
+    one.idle = True
+    one.cloud._client.url, url = "http://127.0.0.1:1", one.cloud._client.url
+    assert one.cloud.deleteAccount(PASSWORD) == "" and "Немає зв’язку з хмарою" in one.cloud.message
+    one.cloud._client.url = url
+    assert one.account.personId == person and left == [] and client.login(EMAIL, PASSWORD)
+
+    restarts = one.restarts
+    asked = []
+    one.account.restartRequested.connect(lambda: asked.append(1))
+    assert one.cloud.deleteAccount(PASSWORD) == ""
+    assert one.cloud.message == "✓ Акаунт видалено." and left == ["groups"] and asked == [1]
+    assert one.vault.get("cloud/token-" + person) is None and one.restarts == restarts
+    with pytest.raises(cloud_api.CloudError) as gone:
+        client.login(EMAIL, PASSWORD)
+    assert gone.value.code == "auth"
+    one.boot()
+    assert one.account.personId == "", "this PC has no account: the wizard"
+    # The other PC keeps its copy and is told.
+    two.use()
+    two.cloud.syncNow()
+    assert two.cloud.state == "password" and "більше не має цього акаунта" in two.cloud.status
+    assert two.names() == ["Ніс"]

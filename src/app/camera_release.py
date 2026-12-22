@@ -19,8 +19,11 @@ from licences import camera_hashes
 TEXT = {
     "not-owner": "У хмарі камера лишається за її власником (акаунт, що додав її в групу): звільнити її для іншого "
     "може лише він, зі своєї станції.",
-    "before": "Камеру в хмарі додав інший акаунт: після повернення прошивки вона лишиться за ним, звільнити її для "
-    "іншого може лише власник.",
+    "before": "Камеру в хмарі додав інший акаунт{who}: після повернення прошивки вона лишиться за ним, звільнити її для "
+    "іншого може лише він.",
+    # The owner's own camera: true with no internet too (the release waits and is sent by itself).
+    "leaves": "У хмарі камера вийде з групи й звільниться для нового власника (без інтернету — щойно він з’явиться).",
+    "frees": "У хмарі камера звільниться для нового власника (без інтернету — щойно він з’явиться).",
 }
 MAX_PENDING = 100
 
@@ -41,6 +44,7 @@ class CameraRelease:
         """session(): the signed-in cloud_api.Session or None; group(): the cloud group's last view (cloud_groups)."""
         self._client = client or (ReleaseClient(url) if url else None)
         self._session_of, self._devices, self._path, self._group = session, devices, path, group
+        self.cameras = None  # cloud_cameras.CloudCameras: which cameras this station has in the group (set by main)
         self._lock = threading.Lock()
         self._pending = [p for p in (read_json_dict(path).get("pending") or []) if isinstance(p, dict)]
 
@@ -77,10 +81,16 @@ class CameraRelease:
         with self._lock:
             return [dict(p) for p in self._pending]
 
+    def waiting(self) -> set:
+        """The keys of the cameras still to be freed: they are not put back into a group meanwhile."""
+        return {h for p in self.pending() for h in p.get("hashes") or []}
+
     # --- the flash thread -------------------------------------------------------------------------------------
     def stock_written(self, device_id="", macs=(), chip="") -> str:
         """The stock firmware is on the camera (a flash thread; blocks for one call at most). "" or a line for the
         result: the camera stays its owner's in the cloud."""
+        if self.cameras is not None:
+            self.cameras.stock_written(device_id)
         hashes = self._hashes(device_id, macs, chip)
         if not hashes or self._client is None:
             return ""
@@ -140,14 +150,27 @@ class CameraRelease:
 
     # --- the confirmation dialog -------------------------------------------------------------------------------
     def note_for(self, device_id) -> str:
-        """A line for «Повернути стандартну прошивку?» when the cloud group shows the camera as another account's."""
-        hashes = set(self._hashes(str(device_id or "")))
-        mine = account_of(self._session())
+        """What the cloud does with this camera after «Повернути стандартну прошивку?»: a line for the confirmation, ''
+        when the cloud does not know the camera (nothing is promised then)."""
+        device_id = str(device_id or "")
+        hashes = set(self._hashes(device_id))
         try:
-            cameras = (self._group() or {}).get("cameras") or []
-        except Exception:  # noqa: BLE001 - no group view: nothing to say
-            return ""
-        for camera in cameras:
-            if camera.get("id") in hashes and camera.get("owner") and camera.get("owner") != mine:
-                return TEXT["before"]
-        return ""
+            group = self._group() or {}
+        except Exception:  # noqa: BLE001 - no group view
+            group = {}
+        # The group's own word on who «me» is: right also while this PC is signed out.
+        mine = group.get("me") or account_of(self._session())
+        for camera in group.get("cameras") or []:
+            if camera.get("id") in hashes and camera.get("owner"):
+                if camera["owner"] == mine:
+                    return TEXT["leaves"]
+                who = next(
+                    (m.get("callsign") for m in group.get("members") or [] if m.get("id") == camera["owner"]), ""
+                )
+                return TEXT["before"].format(who=" (" + str(who) + ")" if who else "")
+        state = self.cameras.state_of(device_id) if self.cameras is not None else ""
+        if state == "owned":
+            return TEXT["before"].format(who="")
+        if state in ("in", "in group"):
+            return TEXT["leaves"]
+        return TEXT["frees"] if state in ("out", "full") else ""

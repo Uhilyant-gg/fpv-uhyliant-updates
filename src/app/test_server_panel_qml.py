@@ -36,7 +36,7 @@ Account = make('Account', {'stationName': str, 'servers': 'QVariantList', 'hasSe
 Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName': str, 'inviteCode': str,
                        'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
                        'wireguardState': str, 'wireguardText': str, 'inCloud': bool, 'cloudRole': str,
-                       'canManage': bool, 'cloudMessage': str},
+                       'canManage': bool, 'cloudMessage': str, 'cameras': 'QVariantList', 'cameraNotes': 'QVariantList'},
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
               'setRole': ((str, str), None, lambda self, a, r: calls.append(('role', a, r))),
               'handOver': ((str,), None, lambda self, a: calls.append(('owner', a))),
@@ -58,7 +58,7 @@ group = Group(role='owner', status='ready', message='Сервер групи п�
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
               wireguardState='bad', wireguardText='…', inCloud=False, cloudRole='owner', canManage=True,
-              cloudMessage='')
+              cloudMessage='', cameras=[], cameraNotes=[])
 hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
           turnHelpUrl='https://example.test/README_UA.md')
 
@@ -169,6 +169,15 @@ app.processEvents()
 rows = named('pilotRow')
 assert rows == ['Ухилянт · власник (ви) · o@example.com · станцій: 1', 'Орел · пілот · p@example.com · станцій: 1'], rows
 assert any(t.startswith('Немає зв’язку з хмарою') for t in named('cloudGroupMessage'))
+# The group's cameras and whose they are; one the cloud refused is said, not hidden.
+assert named('groupCamera') == [] and not any(t.startswith('Камери групи') for t in texts())
+group.set(cameras=[{'id': 'c1', 'name': 'Ніс', 'callsign': 'Ухилянт', 'me': True},
+                   {'id': 'c2', 'name': 'Хвіст', 'callsign': 'Орел', 'me': False}],
+          cameraNotes=['«Крило» уже в іншій вашій групі.'])
+app.processEvents()
+assert 'Камери групи (2)' in texts()
+assert named('groupCamera') == ['Ніс · Ухилянт (ви)', 'Хвіст · Орел'], named('groupCamera')
+assert named('groupCameraNote') == ['«Крило» уже в іншій вашій групі.']
 def press(name):
     panel.setProperty('wanted', name)
     QMetaObject.invokeMethod(panel, 'press')

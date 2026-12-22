@@ -44,7 +44,8 @@ const cameras = async () => (await get("/v1/group/" + g.id, owner)).group.camera
 
 // First seen by its MAC (an older station), later by its chip serial with the MAC: one camera, one id.
 assert.equal((await post(`/v1/group/${g.id}/camera`, { camera: mac, name: "Ніс" }, pilot)).status, 200);
-assert.equal((await post(`/v1/group/${g.id}/camera`, { camera: chip, aliases: [mac], name: "Ніс" }, pilot)).status, 200);
+const twice = await post(`/v1/group/${g.id}/camera`, { camera: chip, aliases: [mac], name: "Ніс" }, pilot);
+assert.deepEqual([twice.status, twice.id], [200, mac], "the station is told the id the group's list knows it by");
 let list = await cameras();
 assert.equal(list.length, 1);
 assert.equal(list[0].id, mac, "the id it was first seen by stays");
@@ -81,5 +82,14 @@ assert.equal((await post(`/v1/group/${g.id}/camera`, { camera: chip }, pilot)).e
 assert.equal((await post(`/v1/group/${h.id}/uncamera`, { camera: mac }, other)).status, 200);
 assert.equal((await post("/v1/group/release", { cameras: [mac] }, other)).released, true);
 assert.equal((await post(`/v1/group/${g.id}/camera`, { camera: chip }, pilot)).status, 200, "free for anyone");
+
+// A full group (100 cameras) refuses one more: the camera is in no group then, so another group of its owner takes it.
+for (let n = 0; n < 100; n += 1) assert.equal((await post(`/v1/group/${h.id}/camera`, { camera: key("n" + n), name: "К" }, other)).status, 200);
+const extra = { camera: key("extra"), name: "Зайва" };
+const full = await post(`/v1/group/${h.id}/camera`, extra, other);
+assert.deepEqual([full.status, full.error, full.id], [409, "full", undefined]);
+const k = await post("/v1/group/create", { name: "Гамма" }, other);
+assert.equal((await post(`/v1/group/${k.id}/camera`, extra, other)).status, 200, "not stuck in the group that refused it");
+assert.equal((await post(`/v1/group/${h.id}/camera`, { camera: key("n0"), name: "Нова назва" }, other)).status, 200, "one already in is renamed");
 
 console.log("release worker: ok");

@@ -465,7 +465,40 @@ class CloudGroup(QObject):
                 )
         return rows
 
+    def cameras(self):
+        """The group's cameras as the cloud lists them: the name and whose it is (every member sees them all)."""
+        group = self.group
+        me, members = group.get('me', ''), {m.get('id'): m for m in group.get('members') or []}
+        rows = [
+            {
+                'id': str(c.get('id') or ''),
+                'name': str(c.get('name') or ''),
+                'callsign': str((members.get(c.get('owner')) or {}).get('callsign') or ''),
+                'me': bool(me) and c.get('owner') == me,
+            }
+            for c in group.get('cameras') or []
+        ]
+        return sorted(rows, key=lambda r: r['name'].casefold())
+
+    @property
+    def offline(self) -> bool:
+        return self._offline
+
     # --- actions ----------------------------------------------------------------------------------------------
+    def camera_call(self, gid, action, body, done):
+        """The station's own change of a camera in the group (cloud_cameras): done(error code or '', answer) on the
+        screen's thread; nothing is said in the group's line."""
+        session = self._session()
+        if session is None:
+            done('session', {})
+            return
+
+        def finish(outcome):
+            failed = isinstance(outcome, cloud_api.CloudError)
+            done(outcome.code if failed else '', {} if failed else outcome)
+
+        self._background(lambda: self._client.act(session, gid, action, body), finish)
+
     def act(self, action, body=None, done=None, gid=None):
         """One action on the group (decide, remove, role, owner, leave, delete, code, station, unstation, me…), then
         the group read again. done(error code or ''), on the screen's thread."""

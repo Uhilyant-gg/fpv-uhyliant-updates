@@ -79,6 +79,7 @@ class CloudAccount(QObject):
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
         self.on_logout_others = None  # main: the station's keys and the cameras' password change (key_rotation)
+        self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
         self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
         self._invite = ""
         data.pc_id = self._pc_id(pc_id_path)
@@ -580,6 +581,44 @@ class CloudAccount(QObject):
             self._soon.start()
 
         self._run(lambda: client.change_password(session, new), finish)
+        return ""
+
+    @Slot(str, result=str)
+    def deleteAccount(self, password):
+        """«Видалити акаунт назавжди»: the account goes from the cloud (its groups are handed over or deleted there, its
+        cameras are free), then from this PC, which restarts. '' when started (``message`` says how it ended), else
+        why not; nothing changes here unless the cloud really deleted it."""
+        if self._account.inFlight:
+            return "Під час польоту недоступно."
+        if not self._idle():
+            return "Спершу завершіть запис, трансляцію або прошивку камери."
+        session = self._session() if self.available and not self._session_over else None
+        if session is None:
+            return "Потрібен зв’язок з хмарою: спробуйте, коли станція буде онлайн."
+        if not self._account.password_ok(password):
+            return "Пароль неправильний."
+        if not self._ready():
+            return "Зачекайте: триває обмін з хмарою."
+        client, person = self._client, self._account.personId
+        leave = self.on_delete() if self.on_delete is not None else None
+
+        def job():
+            client.delete_account(session, password)
+            if leave is not None:
+                try:
+                    leave()
+                except Exception:  # noqa: BLE001 - the account is gone already: this PC lets it go too
+                    pass
+
+        def finish(_):
+            for name in ("token-", "pending-"):
+                try:
+                    self._vault.delete("cloud/" + name + person)
+                except Exception:  # noqa: BLE001 - nothing stored
+                    pass
+            self._message = self._account.removePerson(person, password) or "✓ Акаунт видалено."
+
+        self._run(job, finish)
         return ""
 
     # --- in step ---------------------------------------------------------------------------------------

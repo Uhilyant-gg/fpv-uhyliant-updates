@@ -123,6 +123,8 @@ class GroupRuntime(QObject):
         # The group in the cloud (cloud_groups.CloudGroup, set by main; plan step 3): membership, roles and the code
         # live there; this PC's hub follows it.
         self.cloud = None
+        self.cloud_cameras = None  # cloud_cameras.CloudCameras, set by main: this account's cameras in that group
+        self._adders = {}  # camera id -> (the station that added it, its pilot's call sign), as the server last said
         self._cloud_making = False
         self._cloud_again = self._one_shot(60_000, self._cloud_retry)
         self._wg_fails = 0
@@ -297,21 +299,26 @@ class GroupRuntime(QObject):
         self._leave_in_worker('current', work)
         return True
 
-    def _cloud_leave_job(self):
+    def _cloud_leave_job(self, gid='', own=False):
         """For the worker: the cloud group is left (or deleted by its owner) before the station leaves it here; offline
-        it is left here anyway (the owner or an admin removes the station from the cloud later)."""
+        it is left here anyway (the owner or an admin removes the station from the cloud later). gid, own: a group this
+        station is not on now, and whether it was made here (default: the active one)."""
         cloud = self.cloud
-        if cloud is None or not cloud.gid or not cloud.available:
+        if cloud is None or not (gid or cloud.gid) or not cloud.available:
             return lambda: None
-        gid, action = cloud.gid, 'delete' if cloud.role == 'owner' else 'leave'
+        owner = own if gid else cloud.role == 'owner'
+        gid = gid or cloud.gid
         session = cloud._session()
 
         def job():
-            if session is not None:
+            for action in ('delete', 'leave') if owner else ('leave',):
                 try:
-                    cloud._client.act(session, gid, action)
-                except cloud_groups.cloud_api.CloudError:
-                    pass
+                    if session is not None:
+                        cloud._client.act(session, gid, action)
+                    return
+                except cloud_groups.cloud_api.CloudError as error:
+                    if error.code != 'role':  # handed over meanwhile: this account is only a member and leaves
+                        return
 
         return job
 
@@ -324,9 +331,18 @@ class GroupRuntime(QObject):
         s = next((x for x in self._account.all_servers() if x.get('id') == server_id), None)
         if s is None:
             return False
-        if s.get('mode') == 'owner':
-            path, vault = self._path_for(server_id), self._vault
-            self._work(lambda: GroupServerState(path, vault=vault).delete_group(lobby=False))
+        own, path, vault = s.get('mode') == 'owner', self._path_for(server_id), self._vault
+        # Left in the cloud too: else this account's cameras would stay «in another group» with no way to it.
+        gid = str((s.get('server') or {}).get('cloudGroup') or '')
+        cloud_leave = self._cloud_leave_job(gid, own) if gid else lambda: None
+
+        def work():
+            cloud_leave()
+            if own:
+                GroupServerState(path, vault=vault).delete_group(lobby=False)
+
+        if own or gid:
+            self._work(work)
         return self._account.remove_other(server_id)
 
     @Slot(result=bool)
@@ -334,7 +350,12 @@ class GroupRuntime(QObject):
         """Leave every server of the account (the account stays); an own server stops and its group goes away."""
         if self._flying or self._account.inFlight or self._leaving or not self._account.servers:
             return False
-        server, self._server = self._server, None
+        self._leave_in_worker('all', self.leave_all_job())
+        return True
+
+    def leave_all_job(self):
+        """What leaving every group means on this PC, as one job for a worker thread (it waits for the hub): the server
+        stops, the member's tunnel is left, the own groups come off the hub. Also «Видалити акаунт назавжди»."""
         hub = self.wireguard_hub
         leave_tunnel = hub is not None and any(s['mode'] == 'member' for s in self._account.servers)
         owned = [
@@ -349,6 +370,7 @@ class GroupRuntime(QObject):
         vault = self._vault
 
         def work():
+            server, self._server = self._server, None
             if server is not None:
                 server.shutdown()
             if leave_tunnel:
@@ -359,8 +381,7 @@ class GroupRuntime(QObject):
                 except Exception:  # noqa: BLE001 - the next group is still deleted
                     pass
 
-        self._leave_in_worker('all', work)
-        return True
+        return work
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -914,6 +935,9 @@ class GroupRuntime(QObject):
                 restart = files[scope].incoming(blob) or restart
         cameras = result.get('cameras')
         if cameras is not None:
+            self._adders = {
+                c['id']: (str(c.get('addedNode') or ''), str(c.get('addedBy') or '')) for c in cameras if c.get('id')
+            }
             self._sync.apply(cameras, me=self._my_node)
             me = self._my_node
             self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
@@ -931,6 +955,10 @@ class GroupRuntime(QObject):
             self._restart_pending = False
             self.restartRequested.emit()
         self.changed.emit()
+
+    def camera_adders(self):
+        """Who added which camera of the group, and this station's own node (cloud_cameras: whose camera it is)."""
+        return dict(self._adders), self._my_node
 
     def _own_ssh_key(self) -> str:
         key = getattr(self, 'ssh_key', None)
@@ -1113,6 +1141,16 @@ class GroupRuntime(QObject):
             return plain(self.cloud.pilots())
         return plain(self._state.pilots()) if self._account.mode == 'owner' else []
 
+    @Property('QVariantList', notify=changed)
+    def cameras(self):
+        """The cameras of the cloud group and whose each is (owner, admins and pilots all see them)."""
+        return plain(self.cloud.cameras()) if self._cloud_on() else []
+
+    @Property('QVariantList', notify=changed)
+    def cameraNotes(self):
+        """The cameras the cloud did not take into the group, and why."""
+        return plain(self.cloud_cameras.notes()) if self._cloud_on() and self.cloud_cameras is not None else []
+
     @Property('QVariantMap', notify=changed)
     def flights(self):
         return plain(self._flights)
@@ -1237,6 +1275,6 @@ class GroupRuntime(QObject):
         self._timer.stop()
         if self._join is not None:
             self._join.cancelled = True
-        if self._server is not None:
-            self._server.shutdown()
-            self._server = None
+        server, self._server = self._server, None  # leaving every group may be stopping it on its worker
+        if server is not None:
+            server.shutdown()

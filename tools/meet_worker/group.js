@@ -27,7 +27,8 @@
 //   station  {node, wgKey, name}       any member: this account's station (its WireGuard key)
 //   unstation {node}                   the station's member, owner, admin («Відключити станцію»)
 //   hub      {node, key, endpoints, addresses: {node: wgAddress}}   the hub's account (or the owner)
-//   camera   {camera, name}            any member: puts ITS OWN camera into the group
+//   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
+//                                      | 409 owned (another account's) | in group (another group) | full
 //   uncamera {camera}                  the camera's owner, owner, admin
 // POST /v1/group/release {cameras: [key…]}  the camera's own account: out of its group, free for anyone (stock firmware)
 //   service  {url}                     owner: the group's own service address (reserved for «свій сервер»; unused yet)
@@ -631,7 +632,16 @@ export async function groupRequest(request, env, url, ip) {
   if (action === "role" && !ROLES.includes(body.role)) return json({ error: "bad request" }, 400);
 
   const result = await group.act(me, action, body);
-  if (result.status !== 200) return out(result);
+  if (result.status !== 200) {
+    // The camera was claimed for this group above, but the group did not take it (full, too many writes): its record
+    // must not say it is here, or no other group could ever have it.
+    if (action === "camera") {
+      const read = await group.read(me, -1);
+      if (read.status !== 200 || !read.body.group.cameras.some((c) => c.id === body.camera)) await unclaimCamera(env, id, body.camera);
+    }
+    return out(result);
+  }
+  if (action === "camera") result.body.id = body.camera; // the id the group's list knows it by
   await follow(env, id, result.body);
   if (action === "code") {
     await (await codeObject(env, result.body.code)).point(id);
