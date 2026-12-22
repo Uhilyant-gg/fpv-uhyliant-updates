@@ -26,7 +26,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   wrongly): test_cloud_leave left its stations running, their 20-s «read the group» timers fired in a later test's event
   loop and asked a stopped local worker on the main thread (run_async=False, tests only), 2 s each on Windows = 18 s; the
   stations are switched off after each test now (6 of 8 diagnostic runs stood still before). A test that builds a
-  runtime with timers and run_async=False must stop them. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
+  runtime with timers and run_async=False must stop them. control_off «not known = not held for ever» (windows 2/3, run
+  51030666872): a 60-ms sleep against a 50-ms limit reads as 46.9 ms on Python 3.11's 15.6-ms Windows clock (1 run in
+  10); the start time is moved back instead. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
   flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
 - OTHER DRONES IN CI (owner plan 2026-12-17, universality): tools/virtual_camera/drones.py profiles (bench, no-fc,
   ardupilot, betaflight-old-uvc = Betaflight 4.3.2 + CRSF + USB camera 2, inav); the camera's console «дрон <профіль>»
