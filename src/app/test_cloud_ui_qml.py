@@ -1,8 +1,8 @@
 """The account on screen (owner 2026-12-21, scheme «Б», plan step 2 «один акаунт»): «Акаунт» with the cloud in it (no
-switch), «Вийти на всіх інших ПК», signing in and «Забули пароль?» (the letter's code and a new password), the
+switch), «Забули пароль?» in it, «Вийти на всіх інших ПК», signing in and «Забули пароль?» (the letter's code and a new password), the
 first-start wizard (e-mail, password, call sign, then the letter's code).
 UH_SHOT=<file> saves a picture of «Акаунт», UH_SHOT_SIGNIN=<file> one of the sign-in after «Забули пароль?»,
-UH_SHOT_WIZARD=<file> one of the wizard's account page."""
+UH_SHOT_WIZARD=<file> one of the wizard's account page, UH_SHOT_FORGOT=<file> «Акаунт» after «Забули пароль?»."""
 
 import os
 import subprocess
@@ -22,7 +22,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 QQuickStyle.setStyle('Basic')
 
 def make(cls_name, fields, slots=None):
-    attrs = {'changed': Signal()}
+    attrs = {'changed': Signal(), 'passwordSet': Signal()}
     for name, kind in fields.items():
         attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
     for name, (args, result, fn) in (slots or {}).items():
@@ -37,8 +37,10 @@ def said(name):
     return lambda self, *a: calls.append((name, *a))
 
 Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message': str, 'note': str,
-                       'busy': bool, 'codeSent': bool, 'confirming': bool},
-             {'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')), 'setInvite': ((str,), str, lambda self, c: ''),
+                       'busy': bool, 'codeSent': bool, 'confirming': bool, 'forgotten': bool},
+             {'forgotPassword': ((), None, said('forgotPassword')), 'cancelForgotten': ((), None, said('cancelForgotten')),
+              'newPassword': ((str, str), None, said('newPassword')),
+              'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')), 'setInvite': ((str,), str, lambda self, c: ''),
               'joinLater': ((str, str), None, said('joinLater')), 'sendAgain': ((), None, said('sendAgain')),
               'deleteAccount': ((str,), str, lambda self, p: (calls.append(('delete', p)), self._v.get('refuse', ''))[1]),
               'logoutOthers': ((str, str), str, lambda self, a, b: (calls.append(('logoutOthers', a, b)), '')[1]),
@@ -57,7 +59,7 @@ Devices = make('Devices', {'items': 'QVariantList'})
 Group = make('Group', {'status': str, 'message': str})
 Rotation = make('Rotation', {'state': 'QVariantMap'})
 cloud = Cloud(available=True, state='off', status='Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК.',
-              message='', note='Хмара: введіть пароль акаунта в «Акаунті».', busy=False, codeSent=False, confirming=False)
+              message='', note='Хмара: введіть пароль акаунта в «Акаунті».', busy=False, codeSent=False, confirming=False, forgotten=False)
 Passwords = make('Passwords', {'coverage': 'QVariantMap'})
 rotation = Rotation(state={'at': 0, 'left': []})
 account = Account(displayName='Ухилянт', callsign='Ухилянт', email='pilot@example.com', hasPassword=True,
@@ -105,6 +107,65 @@ click(panel, 'cloudConfirm')
 assert ('confirm', 'AB12CD34') in calls
 click(panel, 'cloudSendAgain')
 assert ('sendAgain',) in calls
+
+# «Забули пароль?»: where the password is asked, beside «Змінити пароль» and where the current one is asked.
+shown = lambda name: find(panel, name).property('visible')
+assert shown('accountForgotPassword'), 'also while the first letter is awaited'
+cloud.set(confirming=False, note='Хмара: введіть пароль акаунта в «Акаунті».')
+app.processEvents()
+assert shown('cloudForgotPassword') and not shown('accountForgotPassword'), 'one such button at a time'
+find(panel, 'cloudEnablePassword').setProperty('text', 'not that one')
+calls.clear()
+click(panel, 'cloudForgotPassword')
+assert calls == [('forgotPassword',)] and find(panel, 'cloudEnablePassword').property('text') == ''
+cloud.set(state='on', note='')
+app.processEvents()
+assert shown('accountForgotPassword') and not shown('cloudForgotPassword')
+click(panel, 'accountPasswordChange')
+assert shown('accountForgotCurrent') and shown('accountOldPassword')
+find(panel, 'accountOldPassword').setProperty('text', 'cannot remember')
+calls.clear()
+click(panel, 'accountForgotCurrent')
+assert calls == [('forgotPassword',)]
+assert not shown('cloudForgottenCode'), 'the code is asked once the letter went'
+cloud.set(forgotten=True, note='Хмара: введіть код із листа, надісланого на pilot@example.com.',
+          status='Введіть код із листа, надісланого на pilot@example.com, і новий пароль.')
+app.processEvents()
+assert shown('cloudForgottenCode') and shown('cloudForgottenPassword')
+for name in ('accountOldPassword', 'accountPasswordChange', 'accountForgotCurrent', 'cloudEnablePassword', 'cloudConfirmCode'):
+    assert not shown(name), name + ': the code and the new password only'
+assert find(panel, 'accountEmail').property('readOnly'), 'the letter went to this e-mail'
+assert not find(panel, 'cloudForgottenSet').property('enabled'), 'both are needed'
+find(panel, 'cloudForgottenCode').setProperty('text', 'AB12CD34')
+find(panel, 'cloudForgottenPassword').setProperty('text', 'brand new words')
+app.processEvents()
+assert find(panel, 'cloudForgottenSet').property('enabled')
+account.set(inFlight=True)
+app.processEvents()
+assert not find(panel, 'cloudForgottenSet').property('enabled') and not find(panel, 'cloudForgottenAgain').property('enabled')
+account.set(inFlight=False)
+app.processEvents()
+calls.clear()
+click(panel, 'cloudForgottenSet')
+assert calls == [('newPassword', 'AB12CD34', 'brand new words')]
+cloud.set(message='Код із листа неправильний або застарів.')
+app.processEvents()
+assert find(panel, 'cloudForgottenPassword').property('text') == 'brand new words', 'only the code is typed again'
+click(panel, 'cloudForgottenAgain')
+click(panel, 'cloudForgottenCancel')
+assert calls[1:] == [('forgotPassword',), ('cancelForgotten',)]
+cloud.set(forgotten=False, message='✓ Новий пароль задано.', note='')
+cloud.passwordSet.emit()
+app.processEvents()
+assert find(panel, 'cloudForgottenPassword').property('text') == '' and find(panel, 'cloudForgottenCode').property('text') == ''
+assert shown('accountPasswordChange') and not shown('accountOldPassword'), 'nothing more to type'
+account.set(inFlight=True)
+app.processEvents()
+assert not find(panel, 'accountForgotPassword').property('enabled'), 'never in flight'
+account.set(email='')
+app.processEvents()
+assert not shown('accountForgotPassword'), 'no e-mail: nowhere to send the letter'
+account.set(email='pilot@example.com')
 cloud.set(confirming=False, message='', state='off', note='', status='Немає інтернету: станція працює, хмара підключиться сама, щойно він з’явиться.')
 app.processEvents()
 assert not find(panel, 'cloudEnablePassword').property('visible'), 'no internet: nothing is asked'
@@ -203,6 +264,30 @@ ApplicationWindow {
     click(window, 'accountForeverStart')
     for _ in range(60): app.processEvents()
     window.grabWindow().save(shot)
+
+forgot_shot = os.environ.get('UH_SHOT_FORGOT')
+if forgot_shot:
+    cloud.set(forgotten=True, message='', status='Введіть код із листа, надісланого на pilot@example.com, і новий пароль.')
+    FORGOT = b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow {
+ Theme { id: theme }
+ visible: true; width: 760; height: 420; color: theme.surface
+ font.family: theme.font; font.pixelSize: 14
+ palette.window: theme.surface; palette.windowText: theme.text; palette.text: theme.text
+ palette.buttonText: theme.text; palette.button: theme.surface2; palette.base: theme.surface
+ palette.mid: theme.lineStrong; palette.midlight: theme.hover; palette.dark: theme.lineStrong; palette.light: theme.hover
+ palette.highlight: theme.accent; palette.placeholderText: theme.textFaint
+ AccountPanel { id: p; anchors.fill: parent; anchors.margins: 20 }
+}
+'''
+    forgot_component = QQmlComponent(engine)
+    forgot_component.setData(FORGOT, QUrl.fromLocalFile(str(Path('AccountForgotShot.qml').resolve())))
+    forgot_window = forgot_component.create()
+    assert forgot_window is not None, forgot_component.errors()
+    for _ in range(60): app.processEvents()
+    forgot_window.grabWindow().save(forgot_shot)
+    cloud.set(forgotten=False)
 
 # Signing in on a new PC.
 calls.clear()

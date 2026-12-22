@@ -58,11 +58,18 @@ TEXT = {
     "(код прийде на пошту).",
     "update": "Оновіть станцію: хмара вже не працює з цією версією.",
 }
+# «Забули пароль?» in «Акаунт»: what else differs there.
+FORGOTTEN_TEXT = {
+    "offline": "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет.",
+    "e-mail": "Пошту змінено вже після того, як задали пароль, тому лист не підтвердить, що акаунт ваш. Поверніть "
+    "попередню пошту.",
+}
 
 
 class CloudAccount(QObject):
     changed = Signal()
     restartRequested = Signal()
+    passwordSet = Signal()  # «Забули пароль?» gave a new one (the encrypted copy is made again with it)
     _done = Signal(object)
 
     def __init__(self, account, data, vault, url, pc_id_path, idle=lambda: True, folder=None, run_async=True):
@@ -77,6 +84,7 @@ class CloudAccount(QObject):
         self._message, self._synced_at, self._code_sent = "", 0, False
         self._restart_waits = False
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
+        self._forgotten = None  # (letter's kind, e-mail, when) while «Забули пароль?» waits for the code
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
         self.on_logout_others = None  # main: the station's keys and the cameras' password change (key_rotation)
         self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
@@ -219,9 +227,15 @@ class CloudAccount(QObject):
     def status(self):
         """One line for «Акаунт»."""
         state = self.state
+        if self.forgotten:
+            return "Введіть код із листа, надісланого на " + self._account.email + ", і новий пароль."
         if state == "off":
             if self.confirming:
-                return "Введіть код із листа, надісланого на " + self._account.email + "."
+                return (
+                    "Введіть код із листа, надісланого на "
+                    + self._account.email
+                    + ". Він лише підтверджує пошту: пароль лишається той, що ви ввели."
+                )
             if self._pending() and not self._stuck:
                 if self._offline:
                     return "Немає інтернету: станція працює, хмара підключиться сама, щойно він з’явиться."
@@ -243,7 +257,7 @@ class CloudAccount(QObject):
         if not self.available or not self._account.personId:
             return ""
         state = self.state
-        if self.confirming:
+        if self.confirming or self.forgotten:
             return "Хмара: введіть код із листа, надісланого на " + self._account.email + "."
         if state == "password" or (state == "off" and (self._stuck or not self._pending())):
             return "Хмара: введіть пароль акаунта в «Акаунті»."
@@ -256,10 +270,17 @@ class CloudAccount(QObject):
     @Property(bool, notify=changed)
     def confirming(self):
         """A new cloud account waits for the code from its letter (``confirm``)."""
+        if self.forgotten:
+            return False
         if self._confirm is not None:
             return True
         pending = self._pending() if not self._link() else {}
         return bool(pending.get("sent")) and time.time() - pending["sent"] < CODE_S
+
+    @Property(bool, notify=changed)
+    def forgotten(self):
+        """«Забули пароль?» in «Акаунт»: the letter is sent, its code and a new password are awaited."""
+        return self._forgotten is not None and time.time() - self._forgotten[2] < CODE_S
 
     def _restart(self):
         """Now, or when the station is back on the home screen (asked again at every sync)."""
@@ -272,9 +293,10 @@ class CloudAccount(QObject):
         self.changed.emit()
 
     # --- running ---------------------------------------------------------------------------------------
-    def _run(self, job, finish, quiet=False):
+    def _run(self, job, finish, quiet=False, texts=None):
         """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message.
-        quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``."""
+        quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``.
+        texts: what this job says of an error in its own words."""
         self._busy, self._message = True, ""
         self.changed.emit()
 
@@ -295,6 +317,8 @@ class CloudAccount(QObject):
                     self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
                 if error == "offline" and quiet:
                     pass
+                elif error in (texts or {}):
+                    self._message = texts[error]
                 elif error == "closed" and self._invite_code():
                     self._message = TEXT["invite"]
                 elif error:
@@ -353,7 +377,7 @@ class CloudAccount(QObject):
     def _auto_join(self):
         """The account still waits for the cloud: tried again quietly (every sync, so soon after the PC is online)."""
         pending = self._pending()
-        if not pending or self._stuck or self._link() or self.confirming or not self._ready():
+        if not pending or self._stuck or self._link() or self.confirming or self.forgotten or not self._ready():
             return
         self._enable(pending["p"])
 
@@ -412,7 +436,7 @@ class CloudAccount(QObject):
         self._run(job, finish, quiet=pending.get("p") == password)
 
     def _signed_up(self, password, session):
-        self._confirm = None
+        self._confirm = self._forgotten = None
         invite = self._invite_code()
         if self._account.password_ok(password):
             self._account.rememberPassword(password)
@@ -525,6 +549,81 @@ class CloudAccount(QObject):
             return self._say("Пароль має бути щонайменше з 8 символів.")
         client = self._client
         self._sign_in(password, lambda: client.reset(email, code.strip(), password))
+
+    # --- «Забули пароль?» of the account of this station ------------------------------------------------
+    def _forgotten_reason(self) -> str:
+        """Why the password cannot be set anew by a letter now; ''."""
+        if self._account.inFlight:
+            return "Під час польоту недоступно."
+        if not self._account.email:
+            return "У цього акаунта немає пошти, на яку надіслати код."
+        # In the cloud the e-mail is not changed; outside it anybody at this PC may write his own there.
+        if not self._link() and self._account.email_changed_since_password():
+            return FORGOTTEN_TEXT["e-mail"]
+        return ""
+
+    @Slot()
+    def forgotPassword(self):
+        """A letter with a code (again: a new one, the old stops working). The cloud says itself whether it has the
+        account: then the code sets its new password; an account only on this PC is registered with the new one."""
+        if not self._ready():
+            return
+        reason = self._forgotten_reason()
+        if reason:
+            return self._say(reason)
+        client, email, invite = self._client, self._account.email, self._invite_code()
+        linked, again = bool(self._link()) and not self._gone, self.forgotten
+
+        def job():
+            try:
+                client.signup(email, invite)
+                return "signup"
+            except cloud_api.CloudError as error:
+                # «closed»: only new accounts are refused, the one of this PC is there already.
+                if error.code != "exists" and not (error.code == "closed" and linked):
+                    raise
+            client.forgot(email)
+            return "reset"
+
+        def finish(kind):
+            self._forgotten = (kind, email, time.time())
+            # ``status`` says the rest. Over the limit the cloud sends nothing and does not say so: the last code holds.
+            self._message = "Новий лист відправлено (не більше трьох на годину)." if again else ""
+
+        self._run(job, finish, texts=FORGOTTEN_TEXT)
+
+    @Slot()
+    def cancelForgotten(self):
+        self._forgotten = None
+        self._say("")
+
+    @Slot(str, str)
+    def newPassword(self, code, password):
+        """The letter's code and a new password. This station's own password changes only once the cloud took them; the
+        account's other PCs then ask for the new one."""
+        if not self._ready() or not self.forgotten:
+            return
+        kind, email, _ = self._forgotten
+        reason = self._forgotten_reason()
+        if not reason and email != self._account.email:
+            reason = FORGOTTEN_TEXT["e-mail"]
+        if not reason and len(password) < MIN_PASSWORD:
+            reason = "Пароль має бути щонайменше з 8 символів."
+        if reason:
+            return self._say(reason)
+        client, invite, code = self._client, self._invite_code(), str(code).strip()
+
+        def job():
+            if kind == "signup":
+                return client.register(email, code, password, invite)
+            return client.reset(email, code, password)
+
+        def finish(session):
+            self._signed_up(password, session)
+            self._message = "✓ Новий пароль задано."
+            self.passwordSet.emit()
+
+        self._run(job, finish, texts=FORGOTTEN_TEXT)
 
     # --- the password --------------------------------------------------------------------------------
     @Slot(str, str, result=str)
