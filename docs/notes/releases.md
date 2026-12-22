@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.48 (2026-12-22): PREPARED, not released. Station: #885, #886, #887 (bench 2.1.47). Firmware: the build, commit and agent
+  md5 are filled in with the pin.
+  Content: #885 (ARM raised while the camera restarts never reaches a drone known disarmed, one known armed or not known gets its
+  controls at once; the controls no longer wait for the station's SSH repair, 43 → 25 s); #887 (the controls always come back:
+  a lost answer, an agent without the controller's port, «Вийти» → «▶» in the restart, a second restart right after the first);
+  #886 (height on the ground, «Очікувано» over a real hang, yellow summary, the «Польотник» dot, age of the commands, the error
+  at closing): `control-fc.md`, `osd-ui.md`.
+  LIMITS: ARM raised in the first second of the camera's silence goes through (it cannot be told from a flying drone's); arm
+  state not known before the restart = ARM goes at once (it may be flying); a controller that does not name its ARM switch (PX4,
+  CRSF telemetry only) cannot be held; an agent without the port whose speed was already changed in this boot («once») waits
+  for the next camera start.
+  NOT verified: a real drone and camera, Windows by hand.
 - 2.1.47 (2026-12-22): RELEASED 2.1.47 (run 51144266582, channel test, station commit fe95e49a, PRs #880 and #881; published
   test/release.json = 2.1.47, package sha256 28ae4ad1…; stable still has no release). Uhiles v2.1.47 = a NEW build, fw 5e50e583
   (fw#80, firmware run 51137990963): the agent of station f421e17b, md5 e7278add, 176744 bytes (was 50253184). Both images
