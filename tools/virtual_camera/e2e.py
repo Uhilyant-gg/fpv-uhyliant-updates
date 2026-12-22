@@ -1503,8 +1503,6 @@ def run_ours(t, host):
     t.admin.cmd("перезавантажити")
     run_ours_fc_scan(t, host, shell, login)
     run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_status, encoder)
-    t.wait(bridged, 10, 0.3)
-    run_ours_usb_after_power_on(t, host, agent, "mjpg", "USB-камеру лише з MJPG")
     t.admin.cmd("usb card")  # the update below starts the camera again: with the card then
     with shell(host, *login) as session:
         code, _ = session.run("pidof uhagent")
@@ -2121,6 +2119,7 @@ def run_ours_agent_beside_scanner(t, host, shell, login, agent, telemetry, ask_s
         telemetry.telemetry = known
     t.check("станція запустила свого агента, він відповідає", answered, agent.message)
     t.check("повний кадр через агента", encoder("/request/idr") == 200)
+    run_ours_usb_after_power_on(t, host, agent, "mjpg", "USB-камеру лише з MJPG")
     with shell(host, *login) as session:
         _, scanner = session.run(cmdlines)
     t.check("сканер не зупинено: порти й далі тримає він", "--scan-fc --hold" in scanner, scanner)
