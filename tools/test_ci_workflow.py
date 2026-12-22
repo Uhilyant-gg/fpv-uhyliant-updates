@@ -75,6 +75,12 @@ def test_the_full_matrix_runs_without_the_notes():
         assert all("'*private*key*'" in s for s in between), (name, between)
 
 
+def test_the_release_itself_always_checks_the_firmware_pin():
+    """Whatever path verify.yml took: a version bump beside code runs the full matrix, which does not check the pin."""
+    built = next(s for s in steps(jobs(OTA)["windows"]) if "check_release_pin.py" in s)
+    assert "if:" not in built.split("run: |")[0] and "throw 'Camera firmware pin" in built
+
+
 def test_the_package_is_built_without_the_notes():
     block = jobs(OTA)["windows"]
     assert "docs/" not in block and "docs\\" not in block and rp.NOTES_FILE not in block

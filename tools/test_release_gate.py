@@ -264,6 +264,104 @@ def test_the_commits_under_a_merge_are_mains_own(tmp_path, monkeypatch):
     assert release_gate.commits_under(first) == []
 
 
+GREEN = {"verify": "success", "linux-tests (1/3)": "success", "release-light": "skipped"}
+LIGHT = {"verify": "success", "release-light": "success"}
+
+
+@pytest.fixture
+def history(tmp_path, monkeypatch):
+    """A real main: commit(files, conclusion, jobs) writes the files and gives the commit that verify.yml run; then
+    ``light()`` = what classify says of a head, ``released()`` = what the gate says of it with a green light job."""
+    git, runs = _repo(tmp_path), {}
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path.parent / f"{tmp_path.name}.out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+
+    class History:
+        count = 0
+
+        def commit(self, files, conclusion="success", jobs=GREEN):
+            self.count += 1
+            for name in files:
+                (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / name).write_text(f"{self.count}\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", str(self.count))
+            sha = git("rev-parse", "HEAD")
+            runs[sha] = [run(rp.verify_kind(conclusion, jobs))]
+            return sha
+
+        def light(self):
+            out.unlink(missing_ok=True)
+            head = git("rev-parse", "HEAD")
+            release_gate.classify(head, 0, runs=lambda sha: runs[sha], sleep=lambda s: None)
+            said = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
+            return said["light"], said.get("pin")
+
+        def released(self):
+            head = git("rev-parse", "HEAD")
+            now = {**runs, head: [run("light")]}
+            return release_gate.gate(head, 0, runs=lambda sha: now[sha], sleep=lambda s: None)
+
+    return History()
+
+
+def test_notes_as_a_commit_of_their_own_over_a_release_keep_its_pin_checked(history):
+    history.commit(["src/app/main.py"])
+    history.commit(RELEASE, jobs=LIGHT)
+    history.commit(NOTES, jobs=LIGHT)
+    assert history.light() == ("true", "true") and history.released()
+    history.commit(["docs/notes/video.md"], jobs=LIGHT)
+    assert history.light() == ("true", "true") and history.released(), "however many notes come after it"
+
+
+def test_notes_first_and_then_the_release_have_its_pin_checked(history):
+    history.commit(["src/app/main.py"])
+    history.commit(NOTES, jobs=LIGHT)
+    assert history.light() == ("true", "false")
+    history.commit(RELEASE, jobs=LIGHT)
+    assert history.light() == ("true", "true") and history.released()
+
+
+def test_only_success_is_green():
+    for conclusion in ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "skipped", "", None):
+        assert rp.verify_kind(conclusion, LIGHT) == rp.verify_kind(conclusion, GREEN) == "", conclusion
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+@pytest.mark.parametrize("files", [NOTES, RELEASE, ["src/app/main.py"]])
+def test_the_search_never_passes_over_a_commit_that_is_not_green(history, conclusion, files):
+    history.commit(["src/app/main.py"])
+    history.commit(files, conclusion, {"verify": conclusion, "release-light": conclusion})
+    history.commit(NOTES, jobs=LIGHT)
+    assert history.light()[0] == "false" and not history.released()
+    history.commit(["docs/notes/video.md"], jobs=LIGHT)
+    assert history.light()[0] == "false" and not history.released(), "nor from further up"
+
+
+def test_the_search_never_passes_over_a_commit_of_code_even_with_a_green_light_job(history):
+    history.commit(["src/app/main.py"])
+    history.commit(["src/app/main.py"], jobs=LIGHT)  # cannot happen by the rule; must not be believed if it does
+    history.commit(NOTES)
+    assert history.light()[0] == "false" and not history.released()
+
+
+def test_a_commit_of_code_with_its_own_full_green_run_is_a_base(history):
+    history.commit(["src/app/main.py"], "failure")
+    history.commit(["src/app/other.py"])
+    history.commit(NOTES)
+    assert history.light() == ("true", "false") and history.released()
+
+
+def test_the_search_ends_after_its_ten_commits(history):
+    history.commit(["src/app/main.py"])
+    for _ in range(release_gate.MAX_UNDER):
+        history.commit(NOTES, jobs=LIGHT)
+    assert history.light()[0] == "true"
+    history.commit(NOTES, jobs=LIGHT)
+    assert history.light()[0] == "false" and not history.released()
+
+
 @pytest.mark.parametrize("bad", [["git", "diff"], OSError("no gh")])
 def test_classify_that_cannot_tell_runs_the_full_matrix(bad, tmp_path, monkeypatch):
     out = tmp_path / "out"
