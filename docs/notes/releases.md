@@ -2,6 +2,28 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.48 (2026-12-22): PREPARED, not released (release PR #888). Station: #885, #886, #887, #884. Uhiles v2.1.48 = a NEW build, fw
+  074af3e2 (fw#82, fw#81; firmware run 51174195052), package 7116088 bytes, sha256 db1b7c81…; the agent is the same as in v2.1.47
+  (md5 e7278add, station commit f421e17b). Both images unpacked and compared: of 221 files only /usr/bin/waybeam and os-release
+  differ from v2.1.47, the kernel only by its build date.
+  Content: #885 (ARM raised while the camera restarts never reaches a drone known disarmed, one known armed or not known gets
+  its controls at once; the controls no longer wait for the station's own SSH repair, 43 s on the bench, about 25 s expected);
+  #887 (the controls always come back: a lost answer, an agent without the controller's port, «Вийти» → «▶» in the restart, a
+  second restart right after the first); #886 (height on the ground, «Очікувано» over a real hang, yellow summary, the
+  «Польотник» dot, age of the commands, the error at closing): `control-fc.md`, `osd-ui.md`.
+  fw#82 (the camera's hang in flight: a kernel BUG in `mi_sys` when the zone window's port was closed; the count of buffers is
+  never 0 now): `camera-firmware.md`. #884 + fw#81 (USB cameras with MJPG only as camera 2; the capture card and the USB camera
+  replace each other without a camera restart; «Обладнання» names camera 2's real reason): `video.md`.
+  LIMITS, controls: ARM raised in the first second of the camera's silence goes through (it cannot be told from a flying drone's);
+  arm state not known before the restart = ARM goes at once (it may be flying); a controller that does not name its ARM switch
+  (PX4, CRSF telemetry only) cannot be held; an agent without the port whose speed was already changed in this boot («once»)
+  waits for the next camera start. Seen, not fixed: «Заборона арму» may hold ARM on after the picture is back without a word.
+  LIMITS, camera: the hang's cause is proven from the driver's code and the crash registers, NOT repeated on the camera; MJPG is
+  decoded by the camera's CPU: 10-25 fps expected, fewer or a pause when it is busy or hot, over 720x576 half size; H.264-only USB
+  devices are still not supported; what is behind a capture card (thermal or day camera) the pilot names once; a recording running
+  through a swap keeps its first name; a raw NV12 device on a halved preset gets its top left quarter.
+  NOT verified: a real drone and camera (the new image's boot and update too), a USB plug swapped under power, two PCs, Windows by
+  hand. Drone checks: `testing.md` («CAMERA HANG», «CAMERA 2 SWAPPED», «MJPG CAMERA 2»).
 - 2.1.47 (2026-12-22): RELEASED 2.1.47 (run 51144266582, channel test, station commit fe95e49a, PRs #880 and #881; published
   test/release.json = 2.1.47, package sha256 28ae4ad1…; stable still has no release). Uhiles v2.1.47 = a NEW build, fw 5e50e583
   (fw#80, firmware run 51137990963): the agent of station f421e17b, md5 e7278add, 176744 bytes (was 50253184). Both images
