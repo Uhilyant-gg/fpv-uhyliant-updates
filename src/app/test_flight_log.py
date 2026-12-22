@@ -1,13 +1,32 @@
 import json
+import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 
 import flight_log as fl
 
 APP = QCoreApplication.instance() or QCoreApplication([])
+KEPT = []  # the runtimes of the test that runs now
+
+
+def settle():
+    """The journal is read in a thread that holds its runtime. Let go of earlier, the runtime (a Qt object) would be
+    destroyed from that thread while the next test runs its events. The station keeps its one runtime until it ends."""
+    for thread in threading.enumerate():
+        if thread.name in ("flights-list", "flight-after"):
+            thread.join(10)
+            assert not thread.is_alive(), thread.name
+    KEPT.clear()
+
+
+@pytest.fixture(autouse=True)
+def _settled():
+    yield
+    settle()
 
 
 class Clock:
@@ -31,6 +50,7 @@ def make(tmp_path, samples):
         now=lambda: times["now"] + timedelta(seconds=clock.t),
         open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
     )
+    KEPT.append(rt)
     return rt, clock, opened
 
 
@@ -224,8 +244,6 @@ def test_alerts_camera_and_preflight_become_causes_of_the_summary(tmp_path):
 
 def test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread(tmp_path):
     """«Вийти» stalled the screen 1.2 s (2026-12-10): every flight's JSON was read on the GUI thread."""
-    import threading
-
     samples = [{"fps": 30, "lost": False, "armed": True, "verdictLevel": "ok", "verdictText": ""}]
     rt, clock, _ = make(tmp_path, samples)
     readers = []

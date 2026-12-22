@@ -90,10 +90,12 @@ def test_the_controls_wait_a_moment_for_the_controllers_switches(tmp_path):
 
 def test_a_controller_that_never_names_its_switches_gets_the_controls_after_the_wait(tmp_path):
     agent, *_ = flight(tmp_path, switches=None)
-    agent._map_wait_s = 0.05
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
     agent._ask_status()
     assert not agent.enabled
-    time.sleep(0.06)
+    # The wait is over: its start moved back, no sleep (60 ms read as 46.9 on the 15.6-ms clock of Python 3.11 on Windows).
+    camera, since = agent._ground_at
+    agent._ground_at = (camera, since - ca.ARM_MAP_WAIT_S - 1)
     agent._ask_status()
     assert agent.enabled, "as before: not known = not held for ever"
 
