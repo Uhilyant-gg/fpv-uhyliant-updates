@@ -103,7 +103,7 @@ Item {
   if (presence === "checking") return "Перевіряю…"
   if (updatingNow(deviceId)) return "Оновлюю камеру"
   if (firmwareUpdate(deviceId)) return "Оновіть камеру ⚙"
-  if (prepareBlock(deviceId).state) return ""
+  if (prepareBlock(deviceId).state) return prepareBlock(deviceId).state === "waiting" ? "Перевіряю прошивку…" : ""
   if (!canEnterFpv(deviceId)) return "Немає відео"
   if (!(connectionsRuntime.selected[deviceId] || "")) return "Виберіть мережу ⚙"
   if (!connectionReady(deviceId)) return "Мережа недоступна"

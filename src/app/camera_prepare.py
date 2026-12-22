@@ -62,6 +62,10 @@ CHECK_MS = 10_000
 RETRY_S = 60.0
 OFFLINE_RETRY_S = 15.0  # a switched-off camera: one SSH connect attempt, prepared within seconds of coming back
 RECHECK_S = 300.0
+# A camera that came online and is not checked yet keeps «▶» grey (owner, 2.1.44: an outdated camera must not fly), but no
+# longer than this: on some links its SSH never answers.
+UNCHECKED_WAIT_S = 45.0
+PREPARED_WAIT_S = 15.0  # the same for a camera already checked on this very build (its record says so): one login
 
 TEXT = {
     "working": "Готую камеру: пароль, агент, сторож…",
@@ -74,6 +78,8 @@ TEXT = {
     # «Оновіть станцію» first: the home card shows only the line's beginning.
     "station-old": "Оновіть станцію: на камері новіша прошивка {label}, ніж вона знає. Прошивати камеру не треба.",
     "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
+    "checking": "Перевіряю прошивку…",
+    "unchecked": "Прошивку не перевірено",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
 BRIEF_STATION_OLD = "Оновіть станцію"
@@ -127,6 +133,8 @@ class CameraPreparation(QObject):
         neighbours=camera_identity.neighbour_macs,
         station_keys=lambda: None,
         rotation=None,
+        presence=None,
+        flying=lambda device_id: False,
     ):
         super().__init__()
         self._neighbours = neighbours
@@ -156,6 +164,13 @@ class CameraPreparation(QObject):
         self._updates = {}  # device id -> firmware_pin.update_for(...)
         self._newer = {}  # device id -> firmware_pin.newer_for(...): «оновіть станцію», never a flash
         self._seen_update = {}  # device id -> what the 5-minute check found (from its thread)
+        # «▶» needs a camera checked since it came back: presence(device id) = "online" / … (None = not known, nothing
+        # waits for it), flying(device id) = its flight screen is open (then nothing here touches it).
+        self._presence, self._flying = presence, flying
+        self._online = set()  # device ids online at the last look
+        self._await = {}  # device id -> since when it is online and not checked
+        self._answered = {}  # device id -> when a check last got a real answer from it
+        self._gone = {}  # device id -> when it was last seen going away
         self._run_async = run_async
         self._busy = ""
         self._states = {}  # device id -> "working" / "failed" / "no-access"
@@ -215,14 +230,19 @@ class CameraPreparation(QObject):
         """Why «Почати політ» waits for this camera (owner, 2026-12-05 «менше кнопок»: the flight screen only gets
         a prepared camera). {} = nothing to wait for: prepared, or a camera the station does not prepare (not in
         its own network, no agent in this build). Otherwise {state: "working" / "failed" / "no-video" /
-        "no-access", text, problem}; "waiting" (no text) until the camera has answered. A flight controller is never
-        needed for this."""
+        "no-access", text, problem}; "waiting" until the camera has answered since it came online. {unchecked, text}
+        without a state = its check could not finish in UNCHECKED_WAIT_S: said, but the flight is free. A flight
+        controller is never needed for this."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None or not self.needs(item) or not _private(self._host(item)):
+        if item is None or not _private(self._host(item)):
             return {}
+        if not self.needs(item):
+            unchecked = self._unchecked(device_id, PREPARED_WAIT_S) if self._rechecks(item) else {}
+            return unchecked if unchecked.get("state") else {}
         state = self._states.get(device_id, "") or "waiting"
-        if state == "offline":
+        unchecked = self._unchecked(device_id)
+        if state == "offline" and not unchecked:
             # Switched off (nothing answers at its address): the card says «Не в мережі», nothing about preparing
             # (owner, 2026-12-09, after 2.1.0: «Не вдалося підготувати камеру» under a camera that was off).
             return {}
@@ -231,7 +251,11 @@ class CameraPreparation(QObject):
             # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
             text = f"Є нова прошивка {update.get('label', '')} · Оновити"
             return {"state": "update", "text": text, "problem": False, "update": dict(update)}
+        if unchecked and state in ("offline", "waiting"):
+            return dict(unchecked)
         if state == "waiting":
+            if self._is_online(device_id) and self._armed() is True:
+                return {}  # never checked while armed (check): nothing would ever end this waiting
             return {"state": state, "text": "", "problem": False}
         if state == "working":
             return {"state": state, "text": "Готую камеру…", "problem": False}
@@ -242,6 +266,79 @@ class CameraPreparation(QObject):
             out.update(flash=self._flash[device_id]["way"], reason=self._flash[device_id]["reason"])
             out["text"] = TEXT["needs-flash"]
         return out
+
+    def armBlockFor(self, device_id):
+        """blockFor for «Заборона арму» on the flight screen: a flight that has started is never stopped by a check
+        that has not run yet or by an update found meanwhile; those only keep the next «▶» waiting."""
+        block = self.blockFor(device_id)
+        return {} if block.get("state") in ("waiting", "update") else block
+
+    # --- checked since it came back? ----------------------------------------------------------------------
+    def _is_online(self, device_id) -> bool:
+        return self._presence is not None and self._presence(device_id) == "online"
+
+    def _unchecked(self, device_id, wait=UNCHECKED_WAIT_S) -> dict:
+        """{} = checked since it came online, not online, or no waiting for it; else what blockFor says."""
+        if not self._is_online(device_id) or (device_id in self._online and device_id not in self._await):
+            return {}
+        if self._armed() is True:
+            return {}  # never checked while armed: waiting would lock the pilot out of a flying drone
+        since = self._await.get(device_id)  # None: just came back, ``look`` has not run yet
+        if since is None or self._clock() - since < wait:
+            return {"state": "waiting", "text": TEXT["checking"], "problem": False}
+        return {"unchecked": True, "text": TEXT["unchecked"], "problem": False}
+
+    def _expects(self, device_id):
+        """From now this online camera waits for its check, which runs at once."""
+        self._await[device_id] = self._clock()
+        if device_id not in self._driven:
+            self._next.pop(device_id, None)
+        for wait in (PREPARED_WAIT_S, UNCHECKED_WAIT_S):  # «▶» is free again by itself
+            QTimer.singleShot(int(wait * 1000) + 100, self.changed.emit)
+
+    def _settle(self, device_id):
+        self._answered[device_id] = self._clock()
+        self._await.pop(device_id, None)
+
+    @Slot()
+    def look(self):
+        """Which cameras came online or went away (ConnectionsRuntime.changed)."""
+        if self._presence is None:
+            return
+        came = moved = False
+        for item in self._devices.items:
+            device_id = item.get("id", "")
+            if not self._is_online(device_id):
+                if device_id in self._online:
+                    moved = True
+                    self._gone[device_id] = self._clock()
+                self._online.discard(device_id)
+                self._await.pop(device_id, None)
+            elif device_id not in self._online and not self._flying(device_id):  # in flight: after the flight
+                self._online.add(device_id)
+                moved = True
+                at = self._answered.get(device_id)
+                if at is not None and (
+                    at > self._gone.get(device_id, -1e18)  # it came back and answered a check before this look
+                    or camera_journal.device_up_for(device_id, self._clock() - at)  # only the link broke, no restart
+                ):
+                    continue
+                self._expects(device_id)
+                came = True
+        if moved:
+            self.changed.emit()
+        if came:
+            self._soon()
+
+    def _rechecks(self, item) -> bool:
+        """A prepared camera on the home screen that the station can look at again (its password, its version)."""
+        if item.get("archived") or self.needs(item) or not _private(self._host(item)):
+            return False
+        if not (self._passwords.has_own(item.get("id", "")) or self._marks is not None):
+            return False
+        return item.get("onboardingState", "ready") == "ready" and bool(
+            (item.get("openipcIdentity") or {}).get("prepared")
+        )
 
     @Slot(str)
     def drive(self, device_id):
@@ -292,11 +389,13 @@ class CameraPreparation(QObject):
         if self._busy or self._armed() is True:
             return
         now = self._clock()
-        for item in self._devices.items:
+        # A camera that has just come online first: «▶» waits for it.
+        items = sorted(self._devices.items, key=lambda x: x.get("id", "") not in self._await)
+        for item in items:
             device_id, host = item.get("id", ""), self._host(item)
             if not self.needs(item) or not _private(host) or now < self._next.get(device_id, 0):
                 continue
-            if self._busy_for(device_id):
+            if self._busy_for(device_id) or self._flying(device_id):
                 continue
             self._busy = device_id
             if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
@@ -322,20 +421,17 @@ class CameraPreparation(QObject):
             return
         # Prepared cameras every 5 min: does each still take its own password (reset or reflashed = prepared again),
         # and is it still on the pinned build (updated by hand = off the home screen)? Never while armed (above).
-        for item in self._devices.items:
+        for item in items:
             device_id, host = item.get("id", ""), self._host(item)
-            if item.get("archived") or self.needs(item) or not _private(host):
-                continue
-            if not (self._passwords.has_own(device_id) or self._marks is not None):
-                continue
-            if item.get("onboardingState", "ready") != "ready" or not (item.get("openipcIdentity") or {}).get(
-                "prepared"
-            ):
+            if not self._rechecks(item):
                 continue  # only cameras on the home screen
             since = now - self._checked.get(device_id, -1e9)
-            if since < RECHECK_S:
+            waited = now - self._await.get(device_id, now)
+            if device_id in self._await and waited < PREPARED_WAIT_S and not self._flying(device_id):
+                pass  # it came back: looked at now, «▶» waits for it
+            elif since < RECHECK_S:
                 continue
-            if camera_journal.device_up_for(device_id, since):
+            elif camera_journal.device_up_for(device_id, since):
                 # Its agent answers and has run since the last check: not reset, reflashed or updated by hand (each
                 # restarts the camera), nothing to log in for (owner's camera, 2026-12-09: logins with the agent on).
                 continue
@@ -505,7 +601,9 @@ class CameraPreparation(QObject):
                     lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
                 )
                 release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
-                if answer.get("state") == "done" and not firmware_pin.release_ok(release, virtual=virtual):
+                if answer.get("state") != "done":
+                    state = "unreachable"  # its version was not read: not checked
+                elif not firmware_pin.release_ok(release, virtual=virtual):
                     update = firmware_pin.update_for(release, virtual=virtual)
                     if update:
                         self._seen_update[device_id] = update
@@ -521,6 +619,9 @@ class CameraPreparation(QObject):
 
     def _recheck_done(self, device_id, state):
         self._busy = ""
+        waited = device_id in self._await
+        if state != "unreachable":
+            self._settle(device_id)
         if state == "update":
             # Stays on the home screen (owner, 2026-12-07 «Б»): «Є нова прошивка · Оновити», flight waits.
             self._note_update(device_id, self._seen_update.pop(device_id, None) or {"label": ""})
@@ -531,6 +632,8 @@ class CameraPreparation(QObject):
             self._devices.unprepare(device_id)
         elif state in ("refused", "firmware"):
             self._checked.pop(device_id, None)  # armed meanwhile: looked at again after landing
+        if waited:
+            self.changed.emit()  # last: «▶» is free only when nothing was found
 
     def _read_first(self, session, device_id):
         info = self._stamp_session(session, device_id, write=False)
@@ -979,6 +1082,10 @@ class CameraPreparation(QObject):
         state = result.pop("state", "failed")
         host = result.pop("host", "")
         same, moved = result.pop("same", None), result.pop("moved", "")
+        if state != "offline":
+            self._settle(device_id)
+        elif device_id in self._online and device_id not in self._await:
+            self._expects(device_id)  # online, but its last look got no answer: not checked any more
         update_found = state == "needs-flash" and result.get("flashReason") == "update" and result.get("update")
         if (
             state in ("needs-claim", "needs-flash", "station-old")

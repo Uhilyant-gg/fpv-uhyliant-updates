@@ -363,7 +363,7 @@ Popup {
    Text {
     objectName: "cameraFirmwareStatus"
     readonly property bool current: !firmwareRow.pinned && !firmwareRow.updating && block_empty
-    readonly property bool block_empty: firmwareRow.block.state === undefined
+    readonly property bool block_empty: firmwareRow.block.state === undefined && firmwareRow.block.unchecked !== true
     visible: firmwareRow.pinned || current
     text: firmwareRow.pinned ? "є нова" : "актуальна"
     color: firmwareRow.pinned ? theme.winWarnText : theme.winOkText
