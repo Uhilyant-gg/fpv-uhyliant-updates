@@ -706,3 +706,58 @@ def test_a_drone_that_the_yaw_stick_may_have_armed_is_not_known_to_be_on_the_gro
     fly.switch(True)
     fly.camera_comes("own new agent")
     assert fly.frame() is True and fly.agent.controlOff == {}, "it may be flying"
+
+
+@every_controller
+@pytest.mark.parametrize("when", ("at once", "after a while", "lowered and raised again"))
+def test_raised_while_the_agent_runs_without_the_controllers_port(tmp_path, name, when):
+    """The port had to wait (a young camera): the agent answers, but no channel reaches the controller. The agent with the
+    port comes later, and its first frame must not carry an ARM raised meanwhile."""
+    fly = Flight(tmp_path, name)
+    agent = fly.agent
+    fly.camera_goes()
+    run, young = fly.shell.run, [True]
+
+    def waits(command):
+        if "start-stop-daemon" in command and young[0]:
+            fly.shell.ran.append(command)
+            return 0, "UHFC-WAIT young 46"
+        return run(command)
+
+    fly.shell.run = waits
+    if when == "lowered and raised again":
+        fly.switch(True)
+        assert fly.frame() is None
+    agent._status_at = agent._started_at = time.monotonic() - ca.SILENT_S - 1
+    agent._ensure()
+    assert agent.enabled and agent._fc_conf is None
+    if when == "at once":  # before its first answer
+        fly.switch(True)
+        assert fly.frame() is None
+
+    def answers(uptime):
+        agent._status = {"uptimeS": uptime, "cpuBusy": 5, "fc": {"configured": False}}
+        agent._status_at = time.monotonic()
+
+    answers(50)
+    if when == "after a while":
+        for _ in range(ca.ARM_WORD_ASKS + 2):
+            answers(50)
+            agent._ask_status()
+    if when == "lowered and raised again":
+        assert fly.frame() is None
+        fly.switch(False)
+        fly.frame()
+    fly.switch(True)
+    assert fly.frame() is None
+    young[0] = False
+    agent._fc_wait_until = 0.0
+    agent._started_at -= ca.PORT_RETRY_S
+    answers(400)
+    agent._ensure()
+    assert ca.rc_of(agent._fc_conf), "started again with the port"
+    fly.hears()
+    fly.long()
+    assert fly.frame() is None and agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False and agent.controlOff == {}

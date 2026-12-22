@@ -3988,7 +3988,7 @@ def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_p
     agent._next_try = 0.0
     agent._ensure()
     assert agent._session and agent.foreign_for("cam") == "" and agent.stuckText == ""
-    assert "owner_name=" in shell.files[ca.SESSION][0].decode() and shell.files[ca.SESSION][1] == 0o600
+    assert "owner_name=" in shell.files[ca.SESSION_NEXT][0].decode() and shell.files[ca.SESSION_NEXT][1] == 0o600
 
 
 def test_a_status_only_agent_of_another_station_may_be_replaced(tmp_path):

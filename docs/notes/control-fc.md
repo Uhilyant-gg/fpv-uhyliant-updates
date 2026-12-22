@@ -32,11 +32,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
       with the link: it ran with a key the station did not know, «running» = left alone for ever. Now a start with kill=False
       that finds an agent there reads its session file (`READ_SESSION`): this station's own with another key → the controls go
       on through it (`_take_found`), nothing is stopped; another station's, the same key, no file → left alone as before. A
-      start that broke off with the controls on is tried again in 5 s, not 60. Real agent on a pseudo-terminal: 6 s.
+      start that broke off with the controls on is tried again in 5 s, not 60. Real agent on a pseudo-terminal: 6 s. The
+      new agent's session file goes to `SESSION_NEXT` and gets its name only in START, after the kill: a link that breaks in
+      between leaves the running agent findable.
     - AN AGENT WITHOUT THE CONTROLLER'S PORT IN THE AIR (the port had to wait, «young»): the controls waited for the landing. Now
       it is started again with the port as soon as it may be, armed or not known too, only when the station's record AND the
       agent's own status say it has no port (`_steers_nothing`: nobody steers, so nothing is interrupted). An agent with a
-      port is never restarted in the air. LEFT: «once» (that port's speed was already changed in this boot) still waits for
+      port is never restarted in the air; not more often than `PORT_RETRY_S` (15 s). ARM raised while that agent runs is held
+      as during the restart itself (`_no_port` in `_unheard`): nothing it is sent reaches the controller. LEFT: «once» (that port's speed was already changed in this boot) still waits for
       the next camera start.
     - «Вийти» then «▶» during the restart uses the same word on ARM: known armed = at once (was up to 3 s late), known
       disarmed with ARM raised at home = held and said (it went out after 3 s).

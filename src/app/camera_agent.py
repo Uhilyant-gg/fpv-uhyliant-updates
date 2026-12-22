@@ -124,6 +124,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     RETRY_UNREACHABLE_S,
     RETRY_FAILED_S,
     RETRY_RUNNING_S,
+    PORT_RETRY_S,
     READER_YIELD_S,
     READER_LOOK_S,
     STATUS_HEAD,
@@ -160,6 +161,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     STEERING_PIDS,
     PID_FILE,
     SESSION,
+    SESSION_NEXT,
     RESUME_SECRET,
     WRAP_LABEL,
     READ_SESSION,
@@ -801,9 +803,10 @@ class CameraAgent(QObject):
 
     def _unheard(self) -> bool:
         """Nothing sent now reaches the flight controller, as far as the station can know: the camera has not said a word
-        for ARM_QUIET_S, or only its own boot agent answers, which steers nothing. Any thread."""
+        for ARM_QUIET_S, or only an agent answers that steers nothing (the camera's own one, one without the controller's
+        port). Any thread."""
         heard = max(self._status_at, self._fc_heard_at, self._started_at)
-        return self._boot_agent or time.monotonic() - heard >= ARM_QUIET_S
+        return self._boot_agent or self._no_port() or time.monotonic() - heard >= ARM_QUIET_S
 
     def _sure_ground(self) -> bool:
         """The drone is on the ground although its controller says nothing now: «disarmed» was its last word, and no frame
@@ -1815,7 +1818,7 @@ class CameraAgent(QObject):
                         if step == "put":
                             shell.put(AGENT, binary, 0o755)
                     shell.put(CONF, conf.encode(), 0o600)
-                    shell.put(SESSION, session.encode(), 0o600)
+                    shell.put(SESSION_NEXT, session.encode(), 0o600)
                     code, out = shell.run(start_command(link, start))
                     if boot is not None and code == 0:
                         self._boot_put(shell, device, *boot)
@@ -2025,13 +2028,23 @@ class CameraAgent(QObject):
             host, "агент: на камері працює наш агент — ключ прочитано з неї, керування продовжено", "так"
         )
 
-    def _steers_nothing(self) -> bool:
+    def _no_port(self) -> bool:
         """The running agent was started without the flight controller's port (it had to wait, or was not found yet), so no
-        channel goes anywhere. Both the station's own record and the agent's word: a wrong «nothing» would restart an
-        agent that flies a drone."""
-        answered = self._status_at >= self._started_at and self._status
-        said = ((self._status or {}).get("fc") or {}).get("configured") if answered else None
-        return self._fc_conf is None and said is False
+        channel goes anywhere: the station's own record and the agent's word (before its first answer: the camera's, at
+        the start). Any thread."""
+        if self._fc_conf is not None:
+            return False
+        said = ((self._status or {}).get("fc") or {}).get("configured")
+        return said is False or (said is None and bool(self._fc_wait_why))
+
+    def _steers_nothing(self) -> bool:
+        """_no_port, said by the agent itself just now: it may be stopped in the air for one with the port. A wrong or an
+        old «nothing» would stop an agent that flies a drone (another station's by now, maybe). Not more often than
+        PORT_RETRY_S: a camera that says «busy» at every start is not to be loaded with starts."""
+        now = time.monotonic()
+        said = ((self._status or {}).get("fc") or {}).get("configured")
+        fresh = self._status_at >= self._started_at and now - self._status_at <= FC_FRESH_S
+        return self._no_port() and said is False and fresh and now - self._started_at >= PORT_RETRY_S
 
     def _run_on_camera(self, lines, kind):
         host = self._control_host(self._device) or self._host
@@ -2533,6 +2546,7 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            self._start_lost = False  # the key in use works: no agent of ours is lost
             if taken and self._enabled:
                 self._ask_status()  # the controls' bit at once
             elif take is not None and status["seq"] == take["seq"] and self._take is take:
@@ -4011,7 +4025,7 @@ class CameraAgent(QObject):
         stored key is used at once and the controls go on (no arm check: this goes on, it is not a new switch-on). The
         agent has ADOPT_S to answer; if not, the usual rules (an agent maybe in the air is left alone). record: the key
         read from the camera (READ_SESSION) when Credential Manager had none. running: this station flies already, so
-        nothing is held on the home screen (a drone known armed keeps its controls there, _frames_allowed)."""
+        a hold of the frames stays as it is (none: a drone known armed keeps its controls on the home screen too)."""
         if record is None:
             self._adopt_tried = device
             record = self._stored_session()
@@ -4048,7 +4062,8 @@ class CameraAgent(QObject):
         self._adopt_late = 0
         self._adopt_parked = parked
         # Reopened on the home screen: the frames wait for this camera's flight screen (the failsafe goes on).
-        self._hold_frames = not parked and not running and getattr(self._devices, "activeId", "") != device
+        if not running:
+            self._hold_frames = not parked and getattr(self._devices, "activeId", "") != device
         if self._hold_frames:
             self._resume = device
             self._resume_told = False
