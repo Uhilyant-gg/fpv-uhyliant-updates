@@ -9,6 +9,7 @@ import gc
 import sys
 
 import pytest
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 
 HANG_LIMIT_SECONDS = 180
 
@@ -16,8 +17,9 @@ HANG_LIMIT_SECONDS = 180
 @pytest.fixture(autouse=True)
 def _hang_watchdog(request):
     # A crash (segfault) shows every thread's stack: a test that turned faulthandler off or sent it to a file
-    # (test_crash_report) must not hide the next crash.
-    faulthandler.enable(file=sys.__stderr__, all_threads=True)
+    # (test_crash_report) must not hide the next crash. To the real stderr pytest kept for that: while a test runs, fd 2 is
+    # its capture file, and the stack went down with the process (CI 2026-12-22: exit code 139 and not a line).
+    faulthandler.enable(file=request.config.stash.get(fault_handler_stderr_fd_key, sys.__stderr__), all_threads=True)
     faulthandler.dump_traceback_later(HANG_LIMIT_SECONDS, exit=True, file=sys.stderr)
     try:
         yield
