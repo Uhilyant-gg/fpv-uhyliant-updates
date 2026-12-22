@@ -31,7 +31,8 @@ Stage 1 — release and bench
 
 Stage 2 — groups and network
 1. Groups in the cloud (step 3) and uhwg multi-peer (step 4).
-2. Release 2.1.45 and a bench check on the drone BEFORE step 5.
+2. DONE: 2.1.45 released and checked on the drone (2026-12-22); its bugs are fixed in 2.1.46. A short recheck of 2.1.46 on the
+   drone BEFORE step 5.
 3. Step 5: direct tunnels (needs the owner's Cloudflare TURN key, `tools/meet_worker/README_UA.md`).
 4. Own VPS server.
 5. Security check of the new cloud code + daily cloud backup with a tested restore.

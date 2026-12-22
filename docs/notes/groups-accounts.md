@@ -171,7 +171,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Зробити адміном», «Передати групу» (asked twice), removal asked first; a removed member is told, leaves by hand.
   Cameras in the group and deleting the account: done, next entry. Legacy lobby members of an existing hub are dropped
   at the first follow (dev only). Step 5 (direct tunnels, removing group_server/lobby/WireGuardJoin/GroupReach) not started.
-- «ЗАБУЛИ ПАРОЛЬ?» IN «АКАУНТ» (2026-12-22, bench 2.1.45; NOT released, NOT checked with real letters, real Cloudflare,
+- «ЗАБУЛИ ПАРОЛЬ?» IN «АКАУНТ» (2026-12-22, bench 2.1.45; released in 2.1.46, NOT checked with real letters, real Cloudflare,
   two PCs): beside «Змінити пароль», where the current password is asked, and where the cloud asks the password (one such
   button at a time). A press sends the letter at once; then one row, code + new password (`CloudBlock.qml`).
   `cloud_runtime.forgotPassword` / `newPassword` / `cancelForgotten`; no Worker change. The CLOUD decides which letter:
@@ -183,7 +183,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   The cloud sends ≤3 letters/h per kind and does not say when it sent none: the text names the limit, the last code holds.
   The first letter's code line now says that it only confirms the e-mail and the password stays the one typed.
   Tests: `test_cloud_runtime.py` («forgotten»), `test_cloud_ui_qml.py`.
-- STEP 3, CAMERAS IN THE CLOUD GROUP + «ВИДАЛИТИ АКАУНТ НАЗАВЖДИ» (2026-12-22; built, NOT released, NOT verified on
+- STEP 3, CAMERAS IN THE CLOUD GROUP + «ВИДАЛИТИ АКАУНТ НАЗАВЖДИ» (2026-12-22; released in 2.1.46, NOT verified on
   Windows by hand, real Cloudflare, two PCs or a camera: tests against the real Worker run locally).
   `cloud_cameras.py`, no button: after every read of the group (20 s) and every change of the cameras the station
   compares its cameras with the group's list in the cloud and does the ONE thing missing, then looks again. So a camera
@@ -212,7 +212,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   hands the group over or deletes the account, the network does not move to another PC.
   Tests: `test_cloud_cameras.py`, `test_cloud_groups.py`, `test_cloud_runtime.py`, `test_cloud_ui_qml.py`,
   `test_camera_release.py`, `test_release_worker.mjs`.
-- «ВИЙТИ» NEVER DELETES A GROUP FOR EVERYONE (2026-12-22; built, NOT released, NOT verified on real Cloudflare or two PCs:
+- «ВИЙТИ» NEVER DELETES A GROUP FOR EVERYONE (2026-12-22; released in 2.1.46, NOT verified on real Cloudflare or two PCs:
   tests of two and three stations over the real Worker run locally, `test_cloud_leave.py`). Reproduced before the fix: after
   a hand-over the new owner's «Вийти з сервера» deleted the cloud group; so did the owner's SECOND PC (it joins his own group
   in mode `member`), with no hand-over at all. Cause: the words came from `account.mode`, the action from the cloud role.
