@@ -17,7 +17,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_agent as ca
 import fc_link as fl
-from udp_ports import free_udp_port
+from udp_ports import free_udp_port, wait_listening
 
 app = QCoreApplication.instance() or QCoreApplication([])
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +56,7 @@ def start(
     conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + extra
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")], env=env)
+    wait_listening(port, proc)
     time.sleep(0.2)
     sock = QuietSocket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
@@ -1580,6 +1581,7 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
     conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
@@ -1612,6 +1614,7 @@ def test_the_agent_reads_the_flight_controller_and_asks_only_msp_reads(tmp_path,
     conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
     (tmp_path / "conf").write_text(conf)
     proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
@@ -1656,6 +1659,7 @@ def test_the_agent_never_writes_to_mavlink_and_never_reads_a_port_at_another_spe
         conf = ca.config_text(link, KEY, "stop", [], control=False).replace(f"udp={ca.UDP_PORT}", f"udp={port}")
         (tmp_path / "conf").write_text(conf)
         proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        wait_listening(port, proc)
         time.sleep(0.2)
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(1)
@@ -1701,6 +1705,7 @@ def test_a_port_the_boot_scan_holds_is_never_set_by_the_agent(tmp_path, agent_bi
         conf += f"rc_port={rc_path}\nrc_baud=115200\nrc_protocol=crsf\nheld={tmp_path / 'held'}\n"
         (tmp_path / "conf").write_text(conf)
         proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        wait_listening(port, proc)
         time.sleep(0.2)
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(1)
@@ -3044,6 +3049,7 @@ def start_crsf(tmp_path, binary, failsafe="stop", control=True, switchable=False
     conf = ca.config_text(link, KEY, failsafe, [], control=control, switchable=switchable, hold_ms=1000)
     (tmp_path / "conf").write_text(conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}"))
     proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)
@@ -3143,6 +3149,7 @@ def test_a_receiver_port_at_another_speed_gets_nothing(tmp_path, agent_binary):
     conf = ca.config_text(link, KEY, "stop", [], control=True)
     (tmp_path / "conf").write_text(conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}"))
     proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    wait_listening(port, proc)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(1)

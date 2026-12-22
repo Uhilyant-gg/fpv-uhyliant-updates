@@ -77,8 +77,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   linux 2/3 326 (max 362), windows 2/3 318 (max 381). First run after: 6 min 55 s; e2e 388 + 258, chaos 319 / 302 / 269, all
   256 checks of the e2e there (28 of the preparation twice). Then the minute without logins moved to «service» and the
   durations table refreshed (48 files were unknown to it: shards of 215 / 299 / 261 s of tests, by the new table about 258
-  each). Refresh it when one shard is a minute longer than another. Notes alone or with a release: about 2 min
+  each): 6 min 34 s, the longest linux 1/3 and 2/3 334, chaos 329, e2e 325 + 324. The next longest are all alike now: a
+  further split would only spend runners. Refresh it when one shard is a minute longer than another. Notes alone or with a release: about 2 min
   (2.1.46's light runs: 2 min 9 s on the PR, 1 min 47 s on main) instead of 9.
+  Flake fixed with it: test_agent_take «the station with the key gets the controls» (run 51182840981): the test came first
+  in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
+  Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
+  cause, not measured. The agent's tests now wait for its port (udp_ports.wait_listening) before their pause.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.

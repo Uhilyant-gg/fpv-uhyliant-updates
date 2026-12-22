@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
-from udp_ports import free_udp_port
+from udp_ports import free_udp_port, wait_listening
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
@@ -78,6 +78,7 @@ def test_junk_before_the_signature_never_hurts_the_agent(tmp_path, junk_agent):
     sock.settimeout(1)
     addr = ("127.0.0.1", port)
     try:
+        wait_listening(port, proc)
         time.sleep(0.5)
         rng = random.Random(20261215)
         sent = 0
