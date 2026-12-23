@@ -291,3 +291,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     ×1 (K16 at rest shown «1,5×», video not zoomed); «Перед польотом» ticked itself; camera ⚙ compact, «Прошивка Uhiles 2.1.26».
   - Compass from Starlink: heading 299° «курс: Starlink», dish azimuth «—» (heading from the dish's attitude); turning NOT
     tested — owner: «зараз не міні старлінк», moved to a later test.
+
+- AUDIT 2.1.48 LEFTOVERS (2026-12-23, after the release of 2.1.49; nothing here is started).
+  Flakes seen on Windows runners in one night, each green on a re-run of the failed job: `test_flight_log.py`
+  (`test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread`, a 3 s deadline), `test_osd_tiles_font_qml.py` (the QML
+  child process ended with 0xC0000005), `test_archive_dialog_qml.py` (search under 1 s; it stopped the release run once). Order-
+  dependent: `test_group_runtime.py` with `test_no_gui_blocking.py::test_deleting_the_own_group_never_waits_on_the_screen_thread`;
+  `test_video_rejoin.py` fails on the owner's PC on clean 2.1.48.
+  Other drones: `drone_e2e.run_control` is an empty hook (no control/ARM assertions for no-fc, ArduPilot, INAV, old Betaflight);
+  ArduPilot telemetry streams are never requested; a controller plugged after the camera started needs a camera restart.
+  Release pipeline: findings R5, R7, R9, R17 of the audit are open. Station: P4, P5, S7, S10, S12, S18, L17, L18 (reasons in the
+  text of #901). The short CI path measured 3 min 32 s.
+  DRONE CHECKS OF 2.1.49 (page «Тести 2.1.49»): 40 min of a still detailed scene with the bitrate read from the black box and
+  `/tmp/uhrate` on the camera (is the collapse gone with the 1 s rate window?); three camera restarts with the USB thermal
+  camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;
+  start with no internet; ARM and motors; video cut at the moment of ARM; two PCs: the second station never stops a flown
+  agent, handover by throttle, a viewer never becomes the pilot by itself.
