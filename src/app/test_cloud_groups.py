@@ -555,6 +555,11 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
     group['cameras'] = [{'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': [other], 'at': 1800}}]
     group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1700}]
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    # heard within the second of the removal: the cloud's mark tells the order
+    group['cameras'][0]['said'] = said([other], [other], at=1700, after=1700)
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    group['cameras'][0]['said'] = said([other], [other], at=1700, after=1000)
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: камера ще не вмикалась', 'done': False}
 
 
 def test_a_pc_whose_access_was_taken_says_so_after_a_restart_and_comes_back_by_itself(tmp_path):

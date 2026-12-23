@@ -223,7 +223,10 @@ def taken_lines(group, now=None) -> list:
         for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
             said = camera.get('said') or {}
             name = str(camera.get('name') or 'камера')
-            if int(said.get('at') or 0) <= at:
+            # heard after this removal: the cloud marks its word with the removal it came after (the second of `at`
+            # alone does not tell the order)
+            heard = int(said['after']) >= at if 'after' in said else int(said.get('at') or 0) > at
+            if not heard:
                 lines.append({'text': name + ': камера ще не вмикалась', 'done': False})
             elif node in (said.get('have') or []) or node in (said.get('keys') or []):
                 wait = 'забере після посадки' if said.get('fly') else 'забирає'
