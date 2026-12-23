@@ -257,3 +257,38 @@ def test_the_pilot_of_an_agent_with_the_controls_off_may_hand_the_drone_over(tmp
     a.offerTo(ID_B)
     _answers(b, 1)
     assert b.offerFrom
+
+
+@pytest.mark.parametrize("vault", [True, False])
+def test_an_agent_this_pc_started_without_credential_manager_is_no_other_station(tmp_path, vault):
+    """CI of #898, step «Втрачено»: the session names no id then, only this PC; the station joined its own agent as a
+    reader (its camera 2 stayed empty)."""
+    world = World()
+    a, *_ = station(tmp_path, world, "ПК А", A, 0x11)
+    a._vault, a._fc_link._link = None, lambda *_: None  # no flight controller found: it steers nothing
+    a._ensure()
+    _answers(a)
+    assert world.said("owner") == "" and world.said("control") == "0"
+    old = world.agent
+    (tmp_path / "again").mkdir()
+    again, shell, _ = station(tmp_path / "again", world, "ПК А", A, 0x33)
+    again._vault = again._vault if vault else None
+    _look(again, 2)
+    assert world.agent is not old and _started(shell) and again.controlRole == "pilot"
+
+
+@pytest.mark.parametrize("name, control", [("ПК Б", "0"), ("ПК А", "2")])
+def test_but_not_one_of_another_pc_nor_one_that_may_steer(tmp_path, name, control):
+    world = World()
+    a, *_ = station(tmp_path, world, "ПК А", A, 0x11)
+    a._vault = None
+    if control == "0":
+        a._fc_link._link = lambda *_: None
+    a._ensure()
+    _answers(a)
+    assert world.said("control") == control
+    old = world.agent
+    (tmp_path / "again").mkdir()
+    again, shell, _ = station(tmp_path / "again", world, name, B, 0x33)
+    _look(again, 2)
+    assert world.agent is old and not _started(shell)

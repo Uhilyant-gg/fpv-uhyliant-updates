@@ -2341,6 +2341,10 @@ class CameraAgent(QObject):
                     record["control"] = "0"  # this station never gave it the controls: status only
                 self._adopt(device, host, record)
                 return
+            elif record and self._own_unnamed(record):
+                self._foreign.pop(device, None)
+                self._next_try = 0.0  # this PC's own parked agent, its key is lost: the usual rules
+                self._ensure()
             elif record and not record["mine"] and self._free(record):
                 self._foreign.pop(device, None)
                 self._next_try = 0.0
@@ -2377,6 +2381,12 @@ class CameraAgent(QObject):
         READER_YIELD_S, by the agent's own word: nobody flies with it."""
         silent = record.get("silentS")
         return record["control"] == "0" and silent is not None and silent >= READER_YIELD_S
+
+    def _own_unnamed(self, record) -> bool:
+        """A parked agent that names no station's id, only this PC: started while Credential Manager did not work
+        (agent_guard takes it for this station's own too)."""
+        mine = _plain(self._station_name) or "станція"
+        return not record["owner"] and record["control"] == "0" and record["ownerName"] == mine
 
     def _foreign_there(self, session) -> bool:
         if not self._owner_noted or time.monotonic() - self._owner_noted_at < SILENT_S:

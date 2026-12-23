@@ -1916,7 +1916,7 @@ def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login,
             rt.refresh()
         if time.monotonic() > end - 10 and not late:
             late = len(fc_bytes)
-    guard._noted_at = -1e9  # a note due now goes through the kept session too
+    # a note goes through the kept session too
     guard.tick()
     starlink.setActive(False)
     agent.fc_stop()
