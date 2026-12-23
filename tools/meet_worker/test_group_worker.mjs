@@ -189,8 +189,8 @@ g = await group(gid, owner);
 assert.equal(g.passwordGen, gen + 1);
 assert.ok(g.removed.some((r) => r.node === node(4)));
 // whose it was and how it was called stays with it: the owner's line about it needs no member any more
-const off = g.removed.find((r) => r.node === node(4));
-assert.deepEqual([off.name, off.callsign.length > 0, off.at > 0], ["Другий ПК", true, true]);
+const lostPc = g.removed.find((r) => r.node === node(4));
+assert.deepEqual([lostPc.name, lostPc.callsign.length > 0, lostPc.at > 0], ["Другий ПК", true, true]);
 
 // A PC the owner took off stays off: its key gets no place again, by any way in, until the owner allows it.
 const off = { node: node(4), wgKey: key(4), name: "Другий ПК" };
