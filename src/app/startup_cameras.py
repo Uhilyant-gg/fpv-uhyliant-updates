@@ -4,10 +4,14 @@ video presets, key frames, «Захист від втрат», night, picture-in
 
 import camera_inspect
 import camera_setup
+import time
+
 import low_latency_player
 import push_video
 import video_presets
+import video_starved
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from camera_agent_wire import PATH_PROBE_S
 from connection_profiles import ConnectionStore
 from connections_runtime import ConnectionsRuntime
 from link_doctor import LinkDoctor
@@ -546,6 +550,15 @@ def build(rt):
     connections.video_owner = camera_agent.video_mine
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
     connections.video_paused = camera_agent.video_paused
+
+    def agent_path_ms(device_id, host):
+        # The agent measures every way to the camera each 5 s, also the ones it does not use (bench 2.1.48, bug 4: the
+        # chosen one was knocked once in 5 minutes and its number stood still).
+        path = camera_agent._paths.get(host) if device_id == camera_agent._device else None
+        fresh = path is not None and path['rtt'] and time.monotonic() - path['at'] <= 2.5 * PATH_PROBE_S
+        return path['rtt'][-1] if fresh else None
+
+    connections.agent_path_ms = agent_path_ms
     camera_agent.pilot_name = lambda: account.displayName
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)
@@ -740,6 +753,7 @@ def build(rt):
 
     decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
     link_doctor._decode_probe = decode_probe
+    link_doctor.set_kbps = lambda: video_starved.set_kbps(video_preset_runtime)
     if not x.first_run_acceptance_smoke:
         decode_probe.start()
 

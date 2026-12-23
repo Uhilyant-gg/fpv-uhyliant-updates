@@ -81,14 +81,19 @@ Item {
   // The big view feeds the station's tracker (zone_tracker): the capture follows the camera that is big.
   tracked: root.shownAsMain && !root.fullscreen && !root.isMap
   onSourceChanged: if (source.toString() !== "") play(); else stop()
-  onPlayingChanged: if (playing) { retry.stop(); extraWindows.markPlaying(root.slot) }
+  onPlayingChanged: if (playing) { root.stillS = 0; retry.stop(); extraWindows.markPlaying(root.slot) }
   onTransportChanged: extraWindows.reportTransport(root.slot, transport)
   onErrorOccurred: function(error, errorString) { extraWindows.playbackError(root.slot, errorString); retry.restart() }
  }
  // Frames shown each second, for this stream's row on the flight bar.
  property int frames: 0
- Connections { target: out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
- Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.frames = 0 } }
+ Connections { target: root.detached ? detachedOut.videoSink : out.videoSink; ignoreUnknownSignals: true; function onVideoFrameChanged() { root.frames++ } }
+ Timer { interval: 1000; repeat: true; running: root.win.open === true && !root.isMap; onTriggered: { extraWindows.reportFps(root.slot, root.frames); root.stillS = root.frames > 0 ? 0 : root.stillS + 1; root.frames = 0 } }
+ // Seconds without a new frame. A picture that stands still is never shown as live (bench 2.1.48, bug 3: camera 2 paused
+ // 15 s, its last picture looked alive): dimmed, with the reason.
+ property int stillS: 0
+ readonly property bool frozen: live && !isMap && opened && playing && why === "" && (stillS >= 2 || (stillS >= 1 && !!win.rest))
+ readonly property string whyShown: why !== "" ? why : frozen ? (win.rest || "картинка стоїть · чекаю нову") : ""
  Timer {
   id: retry
   // Camera 2 comes over this PC's own loopback: opened again soon (nothing on the network is asked).
@@ -200,11 +205,18 @@ Item {
   objectName: "extraNoPicture" + root.slot
   readonly property bool big: root.fullscreen || root.shownAsMain
   width: Math.min(implicitWidth, Math.max(80, Math.min(520, (big ? root.width : frame.width) - 24)))
-  visible: !root.isMap && !root.detached && (root.why !== "" || !root.playing)
+  visible: !root.isMap && !root.detached && (root.whyShown !== "" || !root.playing)
   x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
   y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
   z: root.fullscreen ? 61 : root.baseZ + 2
-  text: root.why !== "" ? root.why : "немає сигналу · відновлюю"
+  text: root.whyShown !== "" ? root.whyShown : "немає сигналу · відновлюю"
+ }
+ Rectangle { // the last picture of a stream that stands still
+  objectName: "extraFrozen" + root.slot
+  parent: out.parent
+  visible: root.frozen && !root.detached
+  x: out.x; y: out.y; width: out.width; height: out.height; z: out.z + 0.5
+  color: "#a0000000"
  }
 
  // The probable landing ring over this stream (never over the map).
@@ -216,7 +228,7 @@ Item {
   width: root.fullscreen || root.shownAsMain ? root.width : frame.width
   height: root.fullscreen || root.shownAsMain ? root.height : frame.height
   z: root.fullscreen ? 61.6 : root.baseZ + 2.6
-  active: !root.isMap && root.win.open === true && root.playing && root.why === ""
+  active: !root.isMap && root.win.open === true && root.playing && root.whyShown === ""
   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
   scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
@@ -439,12 +451,13 @@ Item {
   WhyText {
    objectName: "extraDetachedWhy" + root.slot
    anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24); z: 2
-   visible: root.why !== ""; text: root.why
+   visible: root.whyShown !== ""; text: root.whyShown
   }
+  Rectangle { anchors.fill: parent; z: 1; visible: root.frozen; color: "#a0000000" }
   LandingAreaMarker {
    objectName: "extraDetachedLandingMarker" + root.slot
    anchors.fill: parent
-   active: !root.isMap && root.win.open === true && root.why === ""
+   active: !root.isMap && root.win.open === true && root.whyShown === ""
    prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
    heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
    scaleFactor: 1.2

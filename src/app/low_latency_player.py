@@ -70,7 +70,9 @@ def _close(container):
             pass
 
 
-PORT_WAIT_S = 6.0  # a new decoder waits for the old one's port this long at most (it ends at its next packet or timeout)
+PORT_WAIT_S = (
+    6.0  # a new decoder waits for the old one's port this long at most (it ends at its next packet or timeout)
+)
 STUCK_S = 2.0  # the camera's packets come this long and nothing is decoded: this decoder is stuck
 # The loopback ports of pushed video that a decoder of this station holds now (port -> its run). Audit 2.1.48 V1: stop()
 # only tells the old decoder to end; the new one opened the same port at once, failed, and the picture came 0.6-2 s later.

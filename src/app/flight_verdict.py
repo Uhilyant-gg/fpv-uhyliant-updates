@@ -49,6 +49,10 @@ POWERED_OFF_ON_GROUND = "дрон вимикали на землі (роззбр
 ARMED_NEAR_S = 5  # the arm state of the moment the video went: heard at most this long before or after it
 DISH_NOT_USED = " — на відео не вплинуло: воно йшло локальною мережею"
 CAMERA2_NO_PICTURE = "камера 2 (USB) без картинки"
+# Full frames with almost nothing in them (video_starved; bench 2.1.48, bug 1: half of a 40-minute check, «усе добре»).
+STARVED = "камера слала замало даних, картинка була груба (або в кадрі темно)"
+STARVED_GAP_S = 3  # stretches closer than this are one
+USB_STUCK = "USB-камера не відповідала камері дрона"
 # The station's own restart of the camera («Перезавантажити камеру», an update): the video and camera 2 are gone while
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
 # told as this line, never a failure; one that lasts past it is told as usual.
@@ -214,6 +218,20 @@ def camera2_runs(samples: list[dict]) -> list[dict]:
     if current is not None:
         runs.append(current)
     return [r for r in runs if r["seconds"] >= CAMERA2_MIN_S]
+
+
+def flag_runs(samples: list[dict], key: str) -> list[dict]:
+    """The stretches of seconds with this flag set: [{start, seconds}]."""
+    runs, last = [], None
+    for sample in samples:
+        if not sample.get(key):
+            continue
+        t = _number(sample.get("t")) or 0.0
+        if last is None or t - last > STARVED_GAP_S:
+            runs.append({"start": t, "seconds": 0})
+        runs[-1]["seconds"] += 1
+        last = t
+    return runs
 
 
 def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
@@ -673,6 +691,10 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
                 continue
         add(CAMERA2_NO_PICTURE, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
         groups[CAMERA2_NO_PICTURE]["word"] = "тривало"
+    for key, text in (("starved", STARVED), ("usbStuck", USB_STUCK)):
+        for run in flag_runs(video_samples, key):
+            add(text, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
+            groups[text]["word"] = "тривало"
     for stretch in _disturbed(video_samples):
         if _within(stretch["start"], stretch["end"], planned):
             continue  # the picture settling after the station's own restart
