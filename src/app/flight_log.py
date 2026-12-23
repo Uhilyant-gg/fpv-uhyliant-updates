@@ -87,7 +87,9 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
     verdict = flight_verdict.build(samples, events, started, duration)
     # Only seconds with a picture: the first moments before the video starts do not count.
     fps = [s["fps"] for s in samples if isinstance(s.get("fps"), (int, float)) and s["fps"] > 0 and not s.get("lost")]
-    latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float))]
+    # Only seconds with the link: the last answer of a break is a timeout, not a delay (bench 2.1.50: «1014 мс
+    # найбільша» from the middle of an outage while the flight had 3-13 ms).
+    latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float)) and not s.get("lost")]
     loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float))]
     causes = []
     for sample in samples:

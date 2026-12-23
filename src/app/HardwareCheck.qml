@@ -25,6 +25,10 @@ QtObject {
  readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
  readonly property bool noPicture: panel.videoRed === true
  readonly property bool noCommands: panel.controlsRed === true
+ // …unless the cause is here (link_panel's cause: the PC's radio, the flight controller, the camera itself): then its
+ // own line is the one red place and «Зв’язок» keeps its colour (owner 2026-12-23, bench 2.1.50).
+ readonly property bool pictureHere: noPicture && panel.videoCause !== undefined && panel.videoCause !== "link"
+ readonly property bool commandsHere: noCommands && panel.controlsCause !== undefined && panel.controlsCause !== "link"
  function follows(l, same) { return same && (l.level === "bad" || l.level === "warn") ? line("unknown", l.reason, l.brief) : l }
  function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
  // reason: the whole cause (the panel, the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line, «<що>: <стан>»
@@ -41,7 +45,7 @@ QtObject {
  }
  function deg(v) { return String(Math.round(Number(v))) + " °C" }
 
- readonly property var camera: follows(cameraNow, noPicture)
+ readonly property var camera: follows(cameraNow, noPicture && !pictureHere)
  readonly property var cameraNow: {
   if (setup) return line("off")
   if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезавантажується")
@@ -54,7 +58,7 @@ QtObject {
   if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама. Якщо не минає — вимкніть і ввімкніть дрон.")
   return line("ok")
  }
- readonly property var cameraHealth: follows(cameraHealthNow, noPicture && health.videoService === false)
+ readonly property var cameraHealth: follows(cameraHealthNow, noPicture && !pictureHere && health.videoService === false)
  readonly property var cameraHealthNow: {
   if (rebooting) return line("off")  // silent on purpose, back with the camera
   if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
@@ -74,7 +78,8 @@ QtObject {
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
   // Plugged in and silent after the camera's restart: not listed as camera 2 at all, so it is said here (bench 2.1.48).
   var trouble = typeof cameraPip !== "undefined" && cameraPip !== null ? (cameraPip.usbTrouble || "") : ""
-  if (trouble !== "" && !rebooting && !setup) return line("warn", trouble, trouble, cameraPip.usbTroubleTodo)
+  // …and once: a camera 2 that keeps its window says it on its own line (`streams`).
+  if (trouble !== "" && !rebooting && !setup && !secondShownLost) return line("warn", trouble, trouble, cameraPip.usbTroubleTodo)
   if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
   // …nor one the camera had when it was read once: it says itself that nothing is plugged in (a device being swapped)
   if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.noDevice === true) return line("off")
@@ -85,6 +90,13 @@ QtObject {
    return list[i].slot >= 0 && (w.fps || 0) > 0 ? line("ok") : line("off")
   }
   return video.state === "playing" ? line("warn", "камера 2 (USB) не передає відео", "камера 2: немає відео", "Перевірте кабель USB-пристрою на дроні; для польоту камера 2 не потрібна.") : line("off")
+ }
+ // Camera 2 the drone had is not there and its window is open: that window's line tells it.
+ readonly property bool secondShownLost: {
+  if (typeof extraWindows === "undefined" || extraWindows === null) return false
+  var list = extraWindows.sources || []
+  for (var i = 0; i < list.length; i++) if (list[i].kind === "thermal" && list[i].lost === true && list[i].slot >= 0) return true
+  return false
  }
  // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
  readonly property var audio: {
@@ -175,7 +187,7 @@ QtObject {
  // flight bar's «Обладнання» and in «Готово до польоту»; the station only watches, it does not control the drone.
  readonly property bool radioMissing: !setup && controller.level === "off" && typeof controllerRuntime !== "undefined"
    && controllerRuntime !== null && controllerRuntime.absent === true
- readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : follows(controller, noCommands)
+ readonly property var radio: commandsHere && panel.controlsCause === "radio" ? line("bad", "пульт не відповідає: команди не доходять до дрона", "пульт не відповідає") : radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : follows(controller, noCommands && !commandsHere)
  readonly property var recording: {
   if (typeof dvrRuntime === "undefined" || dvrRuntime === null) return line("off")
   if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису", "", "Звільніть місце на диску ПК або видаліть старі записи.")

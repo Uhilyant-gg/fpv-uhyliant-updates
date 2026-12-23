@@ -116,7 +116,7 @@ def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run = Run()
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
-    assert state["message"]["text"] == "Команди не доходять 1 с · пульт не відповідає · відео є"
+    assert state["message"]["text"] == "Пульт не відповідає 1 с · команди не доходять · відео є"
 
 
 def test_both_lost_is_one_message():
@@ -269,3 +269,64 @@ def test_an_unknown_hold_time_is_not_said_as_zero():
     run.feed(15)
     text = run.feed(1, agentState="hold")["message"]["text"]
     assert "камера тримає, далі failsafe" in text and " 0 с" not in text
+
+
+# --- the cause decides the place of the red (owner 2026-12-23, bench 2.1.50: his radio off was red on «Зв’язок») --------
+def test_the_radio_of_this_pc_not_answering_is_red_on_hardware_and_the_link_keeps_its_colour():
+    run = Run()
+    run.feed(15)
+    state = run.feed(4, lostWhy="пульт не відповідає")
+    assert state["controlsRed"] and state["controlsCause"] == "radio" and state["line"] == "bad"
+    assert state["places"] == {"link": "ok", "hardware": "bad"}  # one red place; the path itself is fine
+    assert state["message"] == {
+        "level": "bad",
+        "text": "Пульт не відповідає 3 с · команди не доходять · відео є",
+        "detail": "",
+    }
+    assert state["other"] == []  # one message
+    state = run.feed(0.4)  # the radio is back: the red's last moment stays where it was
+    assert state["message"]["text"].endswith("знову доходять") and state["places"]["hardware"] == "bad"
+    state = run.feed(4)
+    assert state["places"] == {"link": "ok", "hardware": "off"} and state["controlsCause"] == ""
+
+
+def test_every_red_cause_has_its_place():
+    def place(seconds=2, **sample):
+        run = Run()
+        run.feed(15)
+        state = run.feed(seconds, **sample)
+        assert state["line"] == "bad", sample
+        return state["places"], state["controlsCause"], state["videoCause"]
+
+    still = dict(frameAge=2.0, videoMs=None, fps=0)
+    # the hardware: the PC's radio, the flight controller, the camera itself
+    assert place(lostWhy="пульт не відповідає") == ({"link": "ok", "hardware": "bad"}, "radio", "")
+    assert place(lostWhy="польотник не бере команди") == ({"link": "ok", "hardware": "bad"}, "fc", "")
+    assert place(lostWhy="камера перезапустилась") == ({"link": "ok", "hardware": "bad"}, "camera", "")
+    assert place(videoWhy="camera-silent", **still) == ({"link": "ok", "hardware": "bad"}, "", "camera")
+    assert place(videoWhy="camera-service", **still) == ({"link": "ok", "hardware": "bad"}, "", "camera")
+    # the path between the PC and the camera
+    assert place(agentState="hold", holdS=3.0) == ({"link": "bad", "hardware": "off"}, "link", "")
+    assert place(agentState="failsafe") == ({"link": "bad", "hardware": "off"}, "link", "")
+    assert place(silentS=2.0) == ({"link": "bad", "hardware": "off"}, "link", "")
+    for why in ("", "checking", "no-packets", "camera-unreachable", "pc-offline", "no-picture", "video-only"):
+        assert place(videoWhy=why, **still) == ({"link": "bad", "hardware": "off"}, "", "link"), why
+    # both at once, the link away: one red place, the link's
+    assert place(agentState="failsafe", videoWhy="camera-unreachable", **still)[0] == {"link": "bad", "hardware": "off"}
+
+
+def test_yellow_is_always_the_links_and_two_causes_keep_their_own_places():
+    run = Run()
+    run.feed(15)
+    state = run.feed(5, videoMs=400)
+    assert state["line"] == "warn" and state["places"] == {"link": "warn", "hardware": "off"}
+    state = run.feed(2, videoMs=400, lostWhy="пульт не відповідає")  # the radio goes too
+    assert state["places"] == {"link": "warn", "hardware": "bad"} and state["line"] == "bad"
+    assert [m["level"] for m in [state["message"], *state["other"]]] == ["bad", "warn"]
+
+
+def test_the_stations_own_camera_restart_is_no_red_place():
+    run = Run()
+    run.feed(15)
+    state = run.feed(3, restarting=True, frameAge=3.0, agentState="", silentS=3.0, videoMs=None)
+    assert state["places"] == {"link": "busy", "hardware": "off"} and state["line"] == "busy"

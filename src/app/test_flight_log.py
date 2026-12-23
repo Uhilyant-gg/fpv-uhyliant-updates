@@ -106,7 +106,7 @@ def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_pat
     assert summary["fpsMin"] == 24 and summary["causes"] == ["Starlink: перешкода в небі"]
     assert finished == [1], "a summary is shown after a real flight"
     text = (folder / "Підсумок.txt").read_text(encoding="utf-8")
-    assert "Тривалість: 34 с" in text and "Без відео: 3 с (1 обрив)" in text
+    assert "Тривалість: 34 с" in text and "Без відео: 3 с (зв’язок зникав 1 раз)" in text
     assert "10:00 — Starlink: перешкода в небі (без відео 3 с)" in text, text
     assert rt.lastVerdict["level"] == "warn"
     assert [t["label"] for t in rt.lastTiles] == ["Тривалість", "Без відео", "Кадри", "Затримка"]
@@ -259,3 +259,19 @@ def test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread(tmp_path
         fl.list_flights = real
     assert readers == ["flights-list"], readers
     assert len(rt.flights) == 1
+
+
+def test_the_answer_of_an_outage_is_not_the_flights_delay():
+    """Bench 2.1.50: «Затримка 1014 мс найбільша» from a second in the middle of an outage (the flight had 3-13 ms)."""
+    from flight_log import summarize
+
+    good = {"fps": 30, "lost": False, "latencyMs": 9, "lossPct": 0}
+    away = {"fps": 0, "lost": True, "latencyMs": None, "lossPct": 100}
+    samples = [dict(good, t=i) for i in range(20)]
+    samples += [dict(away, t=20 + i) for i in range(4)] + [
+        dict(away, t=24, latencyMs=1014),
+        dict(away, t=25, latencyMs=11),
+    ]
+    samples += [dict(good, t=26 + i, latencyMs=13) for i in range(20)]
+    summary = summarize(samples, [], "2026-12-23T22:42:47", "2026-12-23T22:43:33", 46)
+    assert summary["latencyMaxMs"] == 13 and summary["latencyAvgMs"] == 11

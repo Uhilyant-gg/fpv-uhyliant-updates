@@ -158,6 +158,10 @@ Rectangle {
   iconKind: root.iconFor(source.kind)
   number: source.number || 0
   mark: source.id === "uh-thermal" ? "USB" : ""
+  // Camera 2 the drone had is not there now (owner 2026-12-23): its button stays in its place, dimmed, the reason in
+  // its hint and in its window.
+  readonly property bool lost: source.lost === true
+  opacity: lost ? 0.5 : 1
   // Green = the camera sends this stream now (owner 2026-12-16, «якщо значок не зелений, то потік камера не надсилає»):
   // a closed window's stream is not sent, to save traffic; «Камера 2 · USB» also says why it does not.
   on: source.kind === "map" ? source.slot >= 0 : source.sending === true
@@ -167,9 +171,10 @@ Rectangle {
   settings: source.kind !== "map" || root.hasMapLook
   hint: (source.kind === "map" ? "Мапа (M). " : (source.number ? source.number + " · " : "") + (source.name || "") + ". ")
         + (source.why ? source.why.charAt(0).toUpperCase() + source.why.slice(1) + ". " : "")
-        + (source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " закриває" + (source.kind !== "map" ? ", камера перестане його надсилати." : ".")
+        + (lost ? (source.slot >= 0 ? "Клік або U закриває вікно." : "Клік або U показує вікно; відео з’явиться саме, коли камера 2 повернеться.")
+           : source.slot >= 0 ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " закриває" + (source.kind !== "map" ? ", камера перестане його надсилати." : ".")
                             : (enabled ? "Клік" + (source.kind === "map" ? " або M" : (source.kind === "thermal" ? " або U" : "")) + " показує у вікні" + (source.kind !== "map" ? ", камера почне надсилати." : ".") : "Вже відкрито три вікна."))
-        + (source.kind === "thermal" ? " Shift+U — поміняти з камерою 1. ⚙ — пресет, назва." : "")
+        + (source.kind === "thermal" && !lost ? " Shift+U — поміняти з камерою 1. ⚙ — пресет, назва." : "")
         + (source.kind === "map" && root.hasMapLook ? " ⚙ — вигляд мапи: супутник чи схема, шари, слід дрона, яскравість." : "")
         + root.dotWord(dot, source.kind === "map" ? "мапу показано" : "відео йде", "чекаю відео", "відео немає")
   onClicked: source.slot >= 0 ? extraWindows.close(source.slot) : extraWindows.open(source.id)

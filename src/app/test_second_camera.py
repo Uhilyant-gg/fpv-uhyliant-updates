@@ -160,3 +160,20 @@ def test_another_device_in_its_place_is_the_one_remembered(bench):
     for _ in range(5):
         pip("", "")
     assert bench.lines[-1][1]["device"] == "ircam-composite"
+
+
+def test_the_flight_bar_is_told_only_of_a_camera_2_the_drones_own_firmware_described(bench):
+    assert bench.watch.had("c1") is False
+    bench.look(["USB Video"])  # the home screen's read: a name only, any firmware
+    assert bench.watch.had("c1") is False
+    bench.watch.look_pip("c1", {"usb": {"present": True, "name": "ircam", "id": "32c9:2004"}})
+    assert bench.watch.had("c1") is True
+    bench.now += 60
+    bench.watch.look_pip("c1", {"usb": {"present": False, "name": "", "id": ""}})
+    bench.now += 60
+    bench.watch.look_pip("c1", {"usb": {"present": False, "name": "", "id": ""}})
+    assert bench.watch.missing and bench.watch.had("c1") is True, "gone: still the drone's camera 2"
+    bench.boot()
+    assert bench.watch.had("c1") is True, "kept across a restart of the station"
+    bench.watch.forget("c1")  # «Не нагадувати»
+    assert bench.watch.had("c1") is False

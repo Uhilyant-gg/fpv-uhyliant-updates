@@ -62,6 +62,10 @@ Rectangle {
  readonly property bool judged: panel.line !== undefined
  readonly property bool videoRed: panel.videoRed === true
  readonly property bool linkRed: videoRed || panel.controlsRed === true
+ // The cause decides the place (owner 2026-12-23, bench 2.1.50: his radio off was red on «Зв’язок»): the PC's radio, the
+ // flight controller and the camera itself are «Обладнання», the path between the PC and the camera is «Зв’язок».
+ readonly property var places: panel.places || ({link: panel.line, hardware: "off"})
+ readonly property bool hardwareRed: judged && places.hardware === "bad"
  color: theme.surface
  border.color: theme.line
 
@@ -104,9 +108,10 @@ Rectangle {
  // The ban's cause is the very event the red message tells (no picture, a dead link): nothing more is said and
  // nothing else turns red for it.
  readonly property bool armSameCause: linkRed && (armBlocked === "відео втрачено" || armBlocked.indexOf("Зв’язок") === 0)
- function hardwareLevel() { return armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware && !armSameCause ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ function hardwareLevel() { return hardwareRed ? "problem" : armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware && !armSameCause ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
+  if (hardwareRed && panel.message && panel.message.text) return panel.message.text
   if (armShownOnHardware && !armSameCause) return armShort()
   if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemShort(worstProblem(preflightHardware))
   return hardwareCheck.reason
@@ -154,8 +159,10 @@ Rectangle {
   for (var i = 0; i < mine.length; i++)
    out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
   out = out.concat(ban)
-  if (root.secondSilent && !root.linkRed && colour !== "busy")
-   out.push({key: "cam2", level: "warn", text: "Камера 2 не шле відео", detail: ""})
+  // Camera 2: one amber message, never red (the main video flies the drone); gone by itself with its picture.
+  var second = root.secondLost !== "" ? root.secondLost : (root.secondSilent ? "Камера 2 не шле відео" : "")
+  if (second !== "" && !root.linkRed && colour !== "busy")
+   out.push({key: "cam2", level: "warn", text: second, detail: ""})
   var telemetryTold = false
   for (var j = 0; j < told.length; j++) {
    var m = told[j]
@@ -180,6 +187,9 @@ Rectangle {
  // here (owner 2026-12-23: a USB camera may be there). Yellow, never red: the flown picture is there.
  readonly property var secondRow: streamRows.filter(function (r) { return r.channel === 1 })[0] || null
  readonly property bool secondDry: secondRow !== null && secondRow.fps <= 0
+ // A camera 2 this drone had is gone, deaf or not answered about (camera_pip.lostText; bench 2.1.50: «Усе працює» over
+ // it), whether its window is open or not.
+ readonly property string secondLost: !root.sim && typeof cameraPip !== "undefined" && cameraPip !== null ? (cameraPip.lostText || "") : ""
  property bool secondSeen: false
  property bool secondSilent: false
  onSecondRowChanged: {
@@ -200,7 +210,7 @@ Rectangle {
  // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
  // critical; "" while there is nothing to judge yet.
  function linkButtonLevel() {
-  var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.panel.line] || "" : ""
+  var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.places.link] || "" : ""
   if (level === "") return ""
   if (connectionCheck.reasons.length) level = worse(level, "attention")
   return root.preflightLink.length ? worse(level, problemsLevel(root.preflightLink)) : level
