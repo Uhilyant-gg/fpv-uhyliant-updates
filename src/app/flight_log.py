@@ -355,6 +355,17 @@ _SLOW_KEYS = frozenset(
 )
 
 
+def recorder_trouble_text(recorded: dict) -> str:
+    """What the pilot is told when the detailed record of the flight could not stay in its folder (S17)."""
+    if recorded.get("movedTo"):
+        return (
+            "Детальний запис цього польоту (чорна скринька) дописано в запасну папку "
+            + str(recorded["movedTo"])
+            + ": на диску з польотними логами закінчилося місце або диск зник."
+        )
+    return "Детальний запис цього польоту (чорна скринька) обірвався: диск заповнений або недоступний."
+
+
 def flight_log_error(folder: Path, text: str):
     try:
         with open(Path(folder) / "recorder-errors.txt", "a", encoding="utf-8") as handle:
@@ -429,6 +440,9 @@ class BlackBoxRuntime(QObject):
         self._header = header  # () -> dict about the camera and the link
         self._settings = settings or app_paths.settings()
         self._default_folder = default_folder or system_default_folder()
+        # Where the detailed record goes on when the logs' disk fills up or vanishes in flight (flight_recorder). A
+        # caller that names the folder itself (a test) gets no folder it did not name.
+        self.spare_root = None if default_folder else app_paths.BASE / "black-box-spare"
         self._clock = clock
         self._now = now
         self._open_url = open_url
@@ -707,7 +721,11 @@ class BlackBoxRuntime(QObject):
             self.tick()
             if self._recorder_sample is not None:
                 try:
-                    flight_recorder.start(self._log.folder, {"station": header.get("station", ""), "flight": header})
+                    flight_recorder.start(
+                        self._log.folder,
+                        {"station": header.get("station", ""), "flight": header},
+                        spare=self.spare_root / self._log.folder.name if self.spare_root else None,
+                    )
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
                     self.record()
@@ -762,6 +780,11 @@ class BlackBoxRuntime(QObject):
             summary["short"] = True
         elif summary and recorded:
             summary["recorder"] = recorded
+        if recorded.get("movedTo") or recorded.get("error"):
+            # Said once, in the window that opens after every flight (and in «Польотні логи»), never silently.
+            self._error = recorder_trouble_text(recorded)
+            verdict = summary.setdefault("verdict", {}) if summary else {}
+            verdict["causes"] = list(verdict.get("causes") or []) + [{"time": "", "text": self._error, "level": "warn"}]
         self._summary = summary
         self._read_flights_later()
         self.changed.emit()
