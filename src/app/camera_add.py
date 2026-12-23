@@ -65,6 +65,7 @@ REFIND_EVERY_S = 15.0
 # and that it is looked for elsewhere; before, the search runs without alarming anyone.
 REBOOT_EXPECT_S = 240.0
 LOG_LINES = 200  # camera-updates.log keeps the newest lines only
+LOOK_AGAIN_S = 15.0  # a camera silent at the first look is looked at again by itself this often (window open)
 RESET_EVERY_S = 10.0  # waiting for a reset on the camera's page: looked at again so often
 
 TEXT = {
@@ -210,6 +211,7 @@ class CameraAdd(QObject):
         self._looking = False  # a background look at the camera runs
         self._logging_in = False  # «Увійти»: the typed password is tried in the background
         self._relogin = False  # an added camera that refused the station: its password is asked (start)
+        self._failed_time = 0.0
         self._login_error = ""
         self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
         self._looked_at = -1e9
@@ -762,6 +764,7 @@ class CameraAdd(QObject):
         if step == "flash" and self._net_flash:
             step = self._flash_step()  # which of send / write / reboot it stopped at
         self._failed_at, self._reason, self._action = step, reason, action
+        self._failed_time = self._clock()
         self._give_back()
         self._write_timeline(reason)
         self._set("failed")
@@ -865,6 +868,18 @@ class CameraAdd(QObject):
             elif not self._prepare.busy_with(self._id) and self._clock() - self._looked_at >= RESET_EVERY_S:
                 self._looked_at = self._clock()
                 self._prepare.drive(self._id)  # reset on its page: waits for its first setup, or the old login
+            return
+        if (
+            self._phase == "failed"
+            and self._failed_at == "check"
+            and self._action == "retry"
+            and self._shown
+            and not (self._updating or self._flashed)
+            and self._clock() - self._failed_time >= LOOK_AGAIN_S
+        ):
+            # The first, read-only look found the camera silent (still starting, the cable just plugged in): looked at
+            # again by itself while the window is open, nothing is flashed for it (audit 2.1.48, A6).
+            self.start(self._id)
             return
         if self._phase not in ("check", "reboot", "prepare", "video") or not self._id:
             return

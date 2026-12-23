@@ -758,3 +758,28 @@ def test_a_camera_on_a_newer_uhiles_is_not_asked_to_be_flashed():
     prepare.say("c1", "station-old")
     assert add.phase == "failed" and not add.asking and reflash.started == []
     assert "новіша прошивка" in add.text and add.action == "close"
+
+
+def test_camera_silent_at_the_first_look_is_looked_at_again_by_itself():
+    """Audit 2.1.48, A6: a camera still starting (or its cable just plugged in) answered nothing at the first, read-only
+    look and the window stopped at «Камера не відповідає» until a click. Now the station looks again by itself while
+    the window is open; nothing is flashed for it and a closed window does nothing."""
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "failed")
+    assert add.phase == "failed" and add.action == "retry" and add._reason == camera_add.FAIL["unreachable"]
+    add.tick()
+    assert add.phase == "failed" and prepare.driven == ["c1"], "not at once"
+    now[0] += camera_add.LOOK_AGAIN_S
+    add.tick()
+    assert add.phase == "check" and prepare.driven == ["c1", "c1"] and reflash.started == []
+    prepare.say("c1", "needs-flash")
+    assert add.asking, "it answered: the window goes on as usual"
+    # a closed window looks at nothing
+    add2, _d, prepare2, _r, now2 = make()
+    add2.start("c1")
+    prepare2.say("c1", "failed")
+    add2.close()
+    now2[0] += 10 * camera_add.LOOK_AGAIN_S
+    add2.tick()
+    assert prepare2.driven == ["c1"]
