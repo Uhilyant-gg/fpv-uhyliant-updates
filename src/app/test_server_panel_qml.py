@@ -40,7 +40,7 @@ Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName':
                        'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
                        'wireguardState': str, 'wireguardText': str, 'inCloud': bool, 'cloudRole': str,
                        'canManage': bool, 'cloudMessage': str, 'cameras': 'QVariantList', 'cameraNotes': 'QVariantList',
-                       'accessTaken': 'QVariantList', 'waitingStations': 'QVariantList',
+                       'accessTaken': 'QVariantList', 'waitingStations': 'QVariantList', 'directNote': str,
                        'leaveView': 'QVariantMap', 'leaving': bool, 'leaveError': str},
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
               'allowStation': ((str, bool), None, lambda self, n, yes: calls.append(('allow', n, yes))),
@@ -65,7 +65,7 @@ group = Group(role='owner', status='ready', message='Сервер групи п�
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
               wireguardState='bad', wireguardText='…', inCloud=False, cloudRole='owner', canManage=True,
-              cloudMessage='', cameras=[], cameraNotes=[], accessTaken=[], waitingStations=[], leaveView=leave_view('owner'),
+              cloudMessage='', cameras=[], cameraNotes=[], accessTaken=[], waitingStations=[], directNote='', leaveView=leave_view('owner'),
               leaving=False, leaveError='')
 hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
           turnHelpUrl='https://example.test/README_UA.md')
@@ -243,10 +243,19 @@ assert press('pilotRemoveConfirm') == 'Забрати доступ' and ('remove
 assert named('takenStation') == [] and 'Доступ забрано' not in texts()
 group.set(accessTaken=[{'node': 'n1', 'title': 'Орел · Ноут', 'barred': True, 'lines': [
     {'text': 'Ніс: доступ забрано ✓', 'done': True}, {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
-    {'text': 'Крило: забере після посадки', 'done': False}, {'text': 'ПК групи ще не вмикався', 'done': False}]}],
+    {'text': 'Крило: забере після посадки', 'done': False}, {'text': 'ПК групи ще не вмикався', 'done': False}]},
+    {'node': 'n5', 'title': 'Грім · Старий ноут', 'barred': True, 'lines': []}],
     waitingStations=[{'node': 'n2', 'title': 'Орел · Новий ноут'}])
 app.processEvents()
-assert 'Доступ забрано' in texts() and named('takenStation') == ['Орел · Ноут']
+assert 'Доступ забрано' in texts() and named('takenStation') == ['Орел · Ноут', 'Грім · Старий ноут']
+# which PCs the direct way to the cameras waits for: said under the stations, the PC marked
+assert named('directNote') == []
+before = named('memberStation')
+group.set(directNote='Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: Ноут.',
+          members=[dict(m, old=m.get('nodeId') == 'n1') for m in group.members])
+app.processEvents()
+assert named('directNote') == ['Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: Ноут.']
+assert [a for a, b in zip(named('memberStation'), before) if a != b] == [before[-1] + ' · стара версія'], named('memberStation')
 assert [t.strip() for t in named('takenLine')] == [
     'Ніс: доступ забрано ✓', 'Хвіст: камера ще не вмикалась', 'Крило: забере після посадки', 'ПК групи ще не вмикався']
 assert press('takenReturn') == 'Повернути доступ' and ('allow', 'n1', True) in calls
