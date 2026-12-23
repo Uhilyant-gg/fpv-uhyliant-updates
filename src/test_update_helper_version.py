@@ -24,7 +24,7 @@ class UpdateHelperVersionTests(unittest.TestCase):
     def test_the_same_or_an_older_version_is_refused_before_anything_changes(self):
         self.assertIn('if wanted is None or (installed is not None and wanted <= installed):', TEXT)
         self.assertLess(TEXT.index('wanted <= installed'), TEXT.index('extract_verified_zip(pkg'))
-        self.assertLess(TEXT.index('wanted <= installed'), TEXT.index('os.replace(cur, old)'))
+        self.assertLess(TEXT.index('wanted <= installed'), TEXT.index('switch_current('))
 
 
 if __name__ == '__main__':

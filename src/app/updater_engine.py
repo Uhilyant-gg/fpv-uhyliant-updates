@@ -374,6 +374,16 @@ def prune_all(root=None):
         prune_updates(Path(root) / 'updates', keep)
 
 
+def ready_on_disk(path, pkg):
+    """True when the package of the signed manifest is already downloaded and unchanged (size, then SHA-256)."""
+    try:
+        if not path.is_file() or ('size' in pkg and path.stat().st_size != pkg['size']):
+            return False
+        return sha(path).lower() == pkg['sha256'].lower()
+    except OSError:
+        return False
+
+
 class W(QThread):
     done = Signal(bool, object)
     progress = Signal(int, str)
@@ -403,6 +413,13 @@ class W(QThread):
             t = UP / pkg['file']
             part = t.with_suffix(t.suffix + '.part')
             part.unlink(missing_ok=True)
+            if ready_on_disk(t, pkg):
+                # Already here and whole (audit 2.1.48, S15): an update that was not installed yet (the pilot did not
+                # restart, or the files were in use) is not downloaded again at every start.
+                ready = {'version': o['version'], 'package': str(t), 'sha256': pkg['sha256'].lower()}
+                write_json_atomic(UP / 'ready.json', ready)
+                self.done.emit(True, ready)
+                return
             try:
                 with urllib.request.urlopen(pkg['url'], timeout=DOWNLOAD_TIMEOUT) as r, part.open('wb') as f:
                     total = int(r.headers.get('Content-Length') or 0)

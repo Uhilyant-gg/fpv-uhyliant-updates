@@ -541,3 +541,37 @@ def test_old_packages_are_pruned_but_the_ready_and_the_installed_one_stay(tmp_pa
         'ready.json',
     ]
     assert updater_engine.prune_updates(tmp_path / 'missing', now=now) == []
+
+
+def test_a_package_that_is_already_downloaded_is_not_downloaded_again(monkeypatch, tmp_path):
+    """Audit 2.1.48, S15: a ready update came down again at every start (mobile or Starlink traffic)."""
+    import hashlib
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    newer = f'{major}.{minor}.{patch + 1}'
+    monkeypatch.setattr(updater_engine, 'UP', tmp_path)
+    monkeypatch.setattr(updater_engine, 'verify', lambda o: None)
+    body = b'package' * 100
+    (tmp_path / 'station.zip').write_bytes(body)
+    pkg = {'url': 'https://x/station.zip', 'file': 'station.zip', 'sha256': hashlib.sha256(body).hexdigest().upper()}
+    pkg['size'] = len(body)
+    asked = []
+
+    def urlopen(*a, **k):
+        asked.append(a)
+        raise OSError('no network')
+
+    monkeypatch.setattr(updater_engine.urllib.request, 'urlopen', urlopen)
+    got = []
+    w = updater_engine.W('download', {'m': {'version': newer, 'package': pkg}})
+    w.done.connect(lambda ok, d: got.append((ok, d)))
+    w.run()
+    assert asked == [], 'nothing is fetched'
+    assert got == [(True, {'version': newer, 'package': str(tmp_path / 'station.zip'), 'sha256': pkg['sha256'].lower()})]
+    assert updater_engine.load_ready({'version': newer, 'package': pkg})['version'] == newer
+    # a changed or cut file is fetched again
+    (tmp_path / 'station.zip').write_bytes(body[:-1] + b'!')
+    got.clear()
+    w.run()
+    assert len(asked) == 1 and got[0][0] is False
