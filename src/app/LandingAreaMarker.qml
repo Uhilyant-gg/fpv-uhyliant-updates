@@ -69,7 +69,7 @@ Item {
   Rectangle { objectName: "landingMarkerCrossH"; width: cross.arm; height: cross.line; y: (cross.arm - height) / 2; color: root.ringColor }
   Rectangle { objectName: "landingMarkerCrossV"; width: cross.line; height: cross.arm; x: (cross.arm - width) / 2; color: root.ringColor }
  }
- Text {
+ PlainText {
   objectName: "landingMarkerDistance"
   visible: root.prediction.available === true
   text: root.prediction.distanceText || ""

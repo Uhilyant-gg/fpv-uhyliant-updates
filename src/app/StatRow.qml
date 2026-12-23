@@ -35,8 +35,8 @@ Flow {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left; anchors.leftMargin: 9
                 spacing: 6
-                Text { id: labelText; objectName: "tileTitle"; text: modelData.label; color: theme.textDim; font.pixelSize: 14 }
-                Text {
+                PlainText { id: labelText; objectName: "tileTitle"; text: modelData.label; color: theme.textDim; font.pixelSize: 14 }
+                PlainText {
                     id: valueLabel
                     objectName: modelData.valueObj || "tileValue"
                     text: modelData.value
@@ -45,7 +45,7 @@ Flow {
                     color: parent.parent.level === "" ? theme.text : row.tone(parent.parent.level)
                     font.pixelSize: 17; font.bold: true; font.features: { "tnum": 1 }
                 }
-                Text { visible: !!modelData.unit; text: modelData.unit || ""; color: theme.textDim; font.pixelSize: 13 }
+                PlainText { visible: !!modelData.unit; text: modelData.unit || ""; color: theme.textDim; font.pixelSize: 13 }
             }
         }
     }

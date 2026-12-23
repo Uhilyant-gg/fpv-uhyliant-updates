@@ -40,7 +40,7 @@ Item {
                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                 anchors.leftMargin: 7; anchors.rightMargin: 7; anchors.topMargin: 5
                 spacing: 1
-                Text {
+                PlainText {
                     objectName: "tileTitle"
                     width: parent.width
                     text: tile.label
@@ -51,7 +51,7 @@ Item {
                 Row {
                     width: parent.width
                     spacing: 3
-                    Text {
+                    PlainText {
                         id: valueLabel
                         objectName: tile.modelData.valueObj || "tileValue"
                         text: tile.valueText
@@ -60,7 +60,7 @@ Item {
                         elide: Text.ElideRight
                         width: Math.min(implicitWidth, parent.width - (unitLabel.visible ? unitLabel.implicitWidth + 3 : 0))
                     }
-                    Text {
+                    PlainText {
                         id: unitLabel
                         visible: text !== ""
                         anchors.baseline: valueLabel.baseline

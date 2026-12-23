@@ -291,7 +291,7 @@ Popup {
     Item { Layout.fillWidth: true }
    }
   }
-  Text {
+  PlainText {
    objectName: "cameraNumbersReason"
    visible: root.ours && root.online && !root.numbersKnown && !root.numbers.silent && text !== ""
    text: root.numbers.reason || ""
@@ -304,7 +304,7 @@ Popup {
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Назва"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
+   PlainText { text: "Назва"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
    TextField {
     id: nameField
     objectName: "cameraNameField"
@@ -320,7 +320,7 @@ Popup {
     implicitHeight: 34
     background: Rectangle { radius: 8; color: "transparent"; border.width: 1; border.color: nameField.activeFocus ? theme.winAccentFill : theme.winBorderStrong }
    }
-   Text {
+   PlainText {
     objectName: "cameraCode"
     visible: (root.camera.code || "") !== ""
     text: "ID " + (root.camera.code || "") + " · не змінюється"
@@ -330,7 +330,7 @@ Popup {
    }
   }
   // A camera named first by another station keeps its ID (one drone = one ID); its short code may match another here.
-  Text {
+  PlainText {
    objectName: "cameraCodeClash"
    visible: root.online && text !== ""
    text: root.camera.codeClash ? "⚠ Такий самий ID має камера «" + root.camera.codeClash + "». Розрізняйте їх за назвою." : ""
@@ -341,7 +341,7 @@ Popup {
   }
   // What the home card says under the name about preparing this camera, in full (owner 2026-12-16: a card message
   // is explained here).
-  Text {
+  PlainText {
    objectName: "cameraPrepareProblem"
    readonly property var block: firmwareRow.block
    readonly property bool failed: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId && cameraAdd.phase === "failed"
@@ -363,10 +363,10 @@ Popup {
    readonly property bool pinned: block.state === "update"
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
-   Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
-   Text { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+   PlainText { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
+   PlainText { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
    // Beside the version (owner 2026-12-20): «актуальна» when it is the pinned one, «є нова» when the card offers an update.
-   Text {
+   PlainText {
     objectName: "cameraFirmwareStatus"
     readonly property bool current: !firmwareRow.pinned && !firmwareRow.updating && block_empty
     readonly property bool block_empty: firmwareRow.block.state === undefined && firmwareRow.block.unchecked !== true
@@ -386,7 +386,7 @@ Popup {
    }
    Item { Layout.fillWidth: true }
   }
-  Text { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
   RowLayout {
@@ -468,7 +468,7 @@ Popup {
              && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
     Layout.fillWidth: true
     spacing: 8
-    Text { text: "⚠ Windows блокує відео"; color: root.red; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: "⚠ Windows блокує відео"; color: root.red; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     WindowButton {
      text: videoFirewall && videoFirewall.state === "busy" ? "Чекаю «Так»…" : "Дозволити"
      enabled: videoFirewall && videoFirewall.state !== "busy"
@@ -482,12 +482,12 @@ Popup {
     visible: root.autoKnown
     spacing: 6
     Layout.fillWidth: true
-    Text { text: "Вибір мережі"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
+    PlainText { text: "Вибір мережі"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
     WindowButton { objectName: "cameraLinkMode-auto"; text: "Авто"; primary: root.autoOn; hint: "Станція сама вибирає мережу за порядком нижче."; onClicked: root.setAutoMode(true) }
     WindowButton { objectName: "cameraLinkMode-manual"; text: "Вручну"; primary: !root.autoOn; hint: "Відео йде лише обраною мережею; станція її сама не міняє."; onClicked: root.setAutoMode(false) }
     Item { Layout.fillWidth: true }
    }
-   Text {
+   PlainText {
     objectName: "cameraLinkOrderNote"
     text: root.autoOn ? "«Авто» пробує згори вниз; ↑↓ змінюють порядок. › — подробиці."
                       : "Вручну: клік по рядку вибирає мережу, станція сама її не міняє. › — подробиці."
@@ -533,9 +533,9 @@ Popup {
       anchors.fill: parent
       anchors.leftMargin: 10; anchors.rightMargin: 10
       spacing: 8
-      Text { objectName: "cameraLinkNumber-" + kindButton.modelData.key; visible: root.autoOn; text: (kindItem.index + 1) + "."; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+      PlainText { objectName: "cameraLinkNumber-" + kindButton.modelData.key; visible: root.autoOn; text: (kindItem.index + 1) + "."; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
       Rectangle { width: 8; height: 8; radius: 4; color: theme.winFill(kindButton.toneLevel) }
-      Text {
+      PlainText {
        objectName: "cameraLink-" + kindButton.modelData.key
        text: kindButton.modelData.label + " — " + kindButton.word
        color: kindButton.chosen ? theme.winAccentText : (!kindButton.allowed || kindButton.mark === "off" || (kindButton.mark === "bad" && kindButton.tone === theme.unknown) ? theme.winMuted : (kindButton.tone === theme.ok ? theme.winText : theme.winText2))
@@ -550,7 +550,7 @@ Popup {
        visible: kindButton.chosen
        radius: 9; color: kindButton.mark === "ok" ? theme.winFill("ok") : theme.winFill("warn")
        implicitWidth: activeText.implicitWidth + 14; implicitHeight: 18
-       Text { id: activeText; anchors.centerIn: parent; text: kindButton.mark === "ok" ? "активна зараз" : "вибрана"; color: theme.winBg; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold }
+       PlainText { id: activeText; anchors.centerIn: parent; text: kindButton.mark === "ok" ? "активна зараз" : "вибрана"; color: theme.winBg; font.family: theme.font; font.pixelSize: 11; font.weight: Font.DemiBold }
       }
       // ↑↓: the order «Авто» tries; › unfolds the path, the state and «Дозволено». The area under the two buttons
       // swallows the press, so a click on them (a greyed one too) never chooses the network.
@@ -623,7 +623,7 @@ Popup {
      Item { Layout.fillWidth: true }
     }
    }
-   Text {
+   PlainText {
     objectName: "cameraFcLine"
     visible: root.fcKnown
     text: "Польотник: " + (root.fcPlain.plain || root.fcLine.text || "—")
@@ -640,10 +640,10 @@ Popup {
     visible: known && root.deviceId !== "" && (gpsSource.ignored, gpsSource.ignoredFor(root.deviceId))
     Layout.fillWidth: true
     spacing: 8
-    Text { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: "GPS: попередження вимкнено для цього дрона"; color: root.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     WindowButton { objectName: "cameraGpsIgnoredBack"; text: "Повернути"; onClicked: gpsSource.setIgnoredFor(root.deviceId, false) }
    }
-   Text { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { objectName: "cameraOursError"; visible: text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
   // The camera's clock is set from this PC by itself at every connect (owner 2026-12-16): only shown here.
@@ -674,7 +674,7 @@ Popup {
 
   // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.winBorder }
-  Text { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    visible: !root.confirmReboot
    Layout.fillWidth: true
@@ -718,7 +718,7 @@ Popup {
     Item { Layout.fillWidth: true }
    }
   }
-  Text {
+  PlainText {
    objectName: "cameraRestoreStockState"
    visible: text !== ""
    text: root.stockState.stock || (root.stockState.state === "failed" && root.stockState.text) ? (root.stockState.text || "") : ""
@@ -754,7 +754,7 @@ Popup {
    }
   }
   // What the restart said, for this camera only.
-  Text {
+  PlainText {
    objectName: "cameraRebootResult"
    readonly property bool mine: root.guardKnown && cameraGuard.reportFor === root.deviceId
    visible: mine && text !== ""

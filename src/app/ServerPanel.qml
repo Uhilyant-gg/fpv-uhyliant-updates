@@ -29,7 +29,7 @@ Item {
  RowLayout {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-  Text { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+  PlainText { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
  }
  Flickable {
@@ -52,7 +52,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     spacing: 10
-    Text { text: "Назва цієї станції"; color: theme.textDim; font.pixelSize: 14 }
+    PlainText { text: "Назва цієї станції"; color: theme.textDim; font.pixelSize: 14 }
     TextField { id: stationField; objectName: "stationName"; text: account.stationName; placeholderText: "Наприклад, Станція 1"; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target }
     Button {
      objectName: "stationNameSave"
@@ -62,15 +62,15 @@ Item {
      onClicked: root.nameMessage = account.saveStationName(stationField.text) ? "" : "Не вдалося зберегти назву станції."
     }
    }
-   Text { text: root.nameMessage || "Її бачать пілоти групи у списку станцій."; color: root.nameMessage ? theme.bad : theme.textFaint; font.pixelSize: 12 }
+   PlainText { text: root.nameMessage || "Її бачать пілоти групи у списку станцій."; color: root.nameMessage ? theme.bad : theme.textFaint; font.pixelSize: 12 }
   }
   // The group server of this account: the owner's controls, or the member's state.
   ColumnLayout {
    objectName: "accountGroup"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
-   Text {
+   PlainText { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   PlainText {
     visible: groupServer.role === ""
     text: account.hasServer ? "Цей сервер локальний: пристрої й пресети лише на цій станції." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -90,20 +90,20 @@ Item {
      error = groupServer.makeGroup(groupName.text)
      if (error === "") asking = false
     }
-    Text { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
-    Text {
+    PlainText { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+    PlainText {
      objectName: "localSummary"
      text: "Пристроїв: " + (local.info.cameras || 0) + (local.info.archived ? " (ще в архіві: " + local.info.archived + ")" : "")
        + " · пресетів дрона: " + (local.info.dronePresets || 0)
      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
-    Text { text: "Дані: " + (local.info.folder || ""); color: theme.textDim; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
-    Text { text: "Резервна копія — у «Налаштування станції → Станція»."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: "Дані: " + (local.info.folder || ""); color: theme.textDim; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
+    PlainText { text: "Резервна копія — у «Налаштування станції → Станція»."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 4 }
     RowLayout {
      visible: !local.asking
      Layout.fillWidth: true
-     Text { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     PlainText { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
     }
     GroupReach { objectName: "makeGroupReach"; visible: local.asking; Layout.fillWidth: true }
@@ -120,13 +120,13 @@ Item {
       onClicked: local.create()
      }
     }
-    Text { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { visible: local.error !== ""; text: local.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
    // Progress or a problem of the group itself (creating, joining, failed); «працює» is said by the line below.
    RowLayout {
     visible: groupServer.role !== "" && groupServer.status !== "ready" && groupServer.status !== "approved" && groupServer.message !== ""
     Layout.fillWidth: true
-    Text { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: groupServer.message; color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Button {
      visible: groupServer.status === "failed" || groupServer.status === "declined"
      text: "Спробувати ще"
@@ -148,7 +148,7 @@ Item {
     readonly property string level: hubDown || memberDown ? "bad" : (!reach.state ? "checking" : (reach.ok === true ? "ok" : "warn"))
     readonly property var steps: groupServer.role === "owner" ? (reach.steps || []) : []
     property bool howOpen: false
-    Text {
+    PlainText {
      objectName: "groupNetStatus"
      text: net.level === "bad" ? (net.hubDown ? "⚠ Мережа групи не працює: " + (net.hubKnown ? wireguardHub.message : "хаба немає")
                                               : "⚠ Сервер групи не відповідає — перевірте інтернет на обох ПК")
@@ -158,7 +158,7 @@ Item {
      color: net.level === "ok" ? theme.ok : (net.level === "bad" ? theme.bad : (net.level === "warn" ? theme.warn : theme.textDim))
      font.pixelSize: 15; font.bold: net.level !== "checking"; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
-    Text {
+    PlainText {
      objectName: "groupNetDetail"
      visible: net.level === "ok" && !!net.reach.message
      text: net.reach.message || ""
@@ -170,7 +170,7 @@ Item {
      visible: groupServer.role === "owner" && net.hubKnown && wireguardHub.turnKey === "missing"
      Layout.fillWidth: true
      spacing: 8
-     Text {
+     PlainText {
       text: "Ретранслятора немає: у довіднику не поставлено ключ TURN. Без нього дрон за сірою адресою (Starlink, SIM) не з’єднається з ПК, який теж за сірою адресою (роздача з телефона)."
       color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
@@ -181,7 +181,7 @@ Item {
       onClicked: Qt.openUrlExternally(wireguardHub.turnHelpUrl)
      }
     }
-    Text {
+    PlainText {
      objectName: "groupNetCgnat"
      visible: net.level === "warn" && !!net.reach.cgnatHelp
      text: net.reach.cgnatHelp || ""
@@ -218,9 +218,9 @@ Item {
      spacing: 3
      Repeater {
       model: net.steps
-      delegate: Text { required property var modelData; required property int index; text: (index + 1) + ". " + modelData; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      delegate: PlainText { required property var modelData; required property int index; text: (index + 1) + ". " + modelData; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      }
-     Text { text: "Порт: UDP " + (net.reach.port || 51847) + " · адреса цього ПК: " + (net.reach.lan || "—") + (net.reach.publicIp ? " · біла адреса: " + net.reach.publicIp : ""); color: theme.textFaint; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     PlainText { text: "Порт: UDP " + (net.reach.port || 51847) + " · адреса цього ПК: " + (net.reach.lan || "—") + (net.reach.publicIp ? " · біла адреса: " + net.reach.publicIp : ""); color: theme.textFaint; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
    }
    // The invitation code: copy it; «Новий код» right beside it, asks first (the old one stops working).
@@ -242,32 +242,32 @@ Item {
       onClicked: invite.asking = true
       ToolTip.visible: hovered; ToolTip.text: "Старий код перестане діяти"
      }
-     Text { visible: !invite.asking; text: "старий код перестане діяти"; color: theme.textFaint; font.pixelSize: 11 }
+     PlainText { visible: !invite.asking; text: "старий код перестане діяти"; color: theme.textFaint; font.pixelSize: 11 }
     }
     RowLayout {
      objectName: "inviteNewAsk"
      visible: invite.asking
      Layout.fillWidth: true
      spacing: 8
-     Text { text: "Зробити новий код? Старий код перестане діяти: хто його ще не використав, попросить новий."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     PlainText { text: "Зробити новий код? Старий код перестане діяти: хто його ще не використав, попросить новий."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { text: "Скасувати"; flat: true; onClicked: invite.asking = false }
      Button { objectName: "inviteNewConfirm"; text: "Новий код"; onClicked: { invite.asking = false; groupServer.newInviteCode() } }
     }
    }
    // The group in the cloud (plan step 3): no internet = the copy on this PC, said in one line.
-   Text { objectName: "cloudGroupMessage"; visible: groupServer.cloudMessage !== ""; text: groupServer.cloudMessage; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   PlainText { objectName: "cloudGroupMessage"; visible: groupServer.cloudMessage !== ""; text: groupServer.cloudMessage; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: groupServer.requests.length > 0; text: "Запити на приєднання"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
     model: groupServer.requests
     delegate: RowLayout {
      required property var modelData
      Layout.fillWidth: true
-     Text { text: modelData.callsign + (modelData.email ? " · " + modelData.email : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.text; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     PlainText { text: modelData.callsign + (modelData.email ? " · " + modelData.email : "") + (modelData.stationName ? " · " + modelData.stationName : ""); color: theme.text; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
      Button { objectName: "requestDecline"; text: "Відхилити"; flat: true; onClicked: groupServer.decline(modelData.requestId) }
      Button { objectName: "requestApprove"; text: "Погодити"; onClicked: groupServer.approve(modelData.requestId) }
     }
    }
-   Text { visible: groupServer.pilots.length > 0; text: "Пілоти групи (" + groupServer.pilots.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   PlainText { visible: groupServer.pilots.length > 0; text: "Пілоти групи (" + groupServer.pilots.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    // Who is in the group and with which role (власник / адмін / пілот); the owner changes roles and hands the group
    // over (asked twice), the owner and admins remove pilots.
    Repeater {
@@ -283,7 +283,7 @@ Item {
      readonly property bool canRemove: cloud ? !!modelData.removable : !modelData.owner
      RowLayout {
       Layout.fillWidth: true
-      Text {
+      PlainText {
        objectName: "pilotRow"
        text: modelData.callsign + (pilotRow.cloud ? " · " + modelData.roleText + (modelData.me ? " (ви)" : "") : (modelData.owner ? " · власник" : "")) + " · " + modelData.email + " · станцій: " + modelData.stations
        color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight
@@ -309,7 +309,7 @@ Item {
      RowLayout {
       visible: pilotRow.asking
       Layout.fillWidth: true
-      Text { text: "Видалити " + modelData.callsign + " з групи? Його станції втратять доступ, паролі камер групи зміняться (на землі)."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      PlainText { text: "Видалити " + modelData.callsign + " з групи? Його станції втратять доступ, паролі камер групи зміняться (на землі)."; color: theme.text; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
       Button { text: "Скасувати"; flat: true; onClicked: pilotRow.asking = false }
       Button { objectName: "pilotRemoveConfirm"; text: "Видалити"; onClicked: { pilotRow.asking = false; groupServer.removePilot(modelData.email) } }
      }
@@ -317,7 +317,7 @@ Item {
      RowLayout {
       visible: pilotRow.handing > 0
       Layout.fillWidth: true
-      Text {
+      PlainText {
        text: pilotRow.handing === 1
          ? "Передати групу " + modelData.callsign + "? Він стане власником, ви — адміном."
          : "Точно передати? Повернути групу зможе лише новий власник. Мережа групи поки лишається на " + (account.mode === "owner" ? "цьому ПК" : "ПК-сервері групи") + "."
@@ -332,23 +332,23 @@ Item {
      }
     }
    }
-   Text { visible: groupServer.members.length > 0; text: "Станції групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   PlainText { visible: groupServer.members.length > 0; text: "Станції групи (" + groupServer.members.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
     model: groupServer.members
     delegate: RowLayout {
      required property var modelData
      Layout.fillWidth: true
-     Text { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     PlainText { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
      Button { visible: groupServer.inCloud ? (modelData.role !== "owner" && !!modelData.removable) : modelData.role !== "owner"; text: "Відключити станцію"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Ця станція одразу втратить доступ до мережі групи (наприклад, якщо ноутбук загублено)" }
     }
    }
    // The group's cameras in the cloud and whose each is: every member sees them. The station adds and takes them out by
    // itself (cloud_cameras); a camera the cloud refused is said in one line.
-   Text { visible: root.cameras.length > 0; text: "Камери групи (" + root.cameras.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
+   PlainText { visible: root.cameras.length > 0; text: "Камери групи (" + root.cameras.length + ")"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
     model: root.cameras
-    delegate: Text {
+    delegate: PlainText {
      required property var modelData
      objectName: "groupCamera"
      text: modelData.name + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.me ? " (ви)" : "")
@@ -357,7 +357,7 @@ Item {
    }
    Repeater {
     model: groupServer.cameraNotes || []
-    delegate: Text { required property var modelData; objectName: "groupCameraNote"; text: modelData; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    delegate: PlainText { required property var modelData; objectName: "groupCameraNote"; text: modelData; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
   // Leaving the current server, deleting the own group (its owner in the cloud) or removing the local
@@ -393,7 +393,7 @@ Item {
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: leave.ask(false)
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
     Button {
      objectName: "groupDeleteStart"
@@ -403,12 +403,12 @@ Item {
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: leave.ask(true)
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
-    Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
+    PlainText { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
-   Text { visible: leave.asking; text: leave.what + "?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
-   Text { objectName: "accountLeaveText"; visible: leave.asking; text: (leave.forAll ? leave.info.everyone : leave.info.text) + (leave.action === "" ? "" : " Станція перезапуститься."); color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: leave.asking; text: leave.what + "?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
+   PlainText { objectName: "accountLeaveText"; visible: leave.asking; text: (leave.forAll ? leave.info.everyone : leave.info.text) + (leave.action === "" ? "" : " Станція перезапуститься."); color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     visible: leave.asking
     Layout.alignment: Qt.AlignRight
@@ -422,12 +422,12 @@ Item {
       leave.asking = false
       root.message = started ? "" : "Не вдалося. Спробуйте ще раз."
      }
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
-   Text { visible: groupServer.leaving; text: "Зачекайте: прибираю сервер…"; color: theme.textDim; font.pixelSize: 13 }
-   Text { objectName: "accountLeaveError"; visible: text !== "" && !leave.asking; text: groupServer.leaveError || ""; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text { visible: root.message !== ""; text: root.message; color: theme.bad; font.pixelSize: 13 }
+   PlainText { visible: groupServer.leaving; text: "Зачекайте: прибираю сервер…"; color: theme.textDim; font.pixelSize: 13 }
+   PlainText { objectName: "accountLeaveError"; visible: text !== "" && !leave.asking; text: groupServer.leaveError || ""; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: root.message !== ""; text: root.message; color: theme.bad; font.pixelSize: 13 }
   }
  }
  }

@@ -91,7 +91,7 @@ Rectangle {
    border.width: tile.on ? 1.5 : 1
   }
   contentItem: Item {
-   Text {
+   PlainText {
     visible: tile.label !== ""
     anchors.centerIn: parent
     text: tile.label
@@ -113,7 +113,7 @@ Rectangle {
     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3
     width: 15; height: 15; radius: 5
     color: tile.on ? root.green : theme.hover
-    Text { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
+    PlainText { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
    }
    Rectangle {
     objectName: "tileMark"
@@ -121,9 +121,9 @@ Rectangle {
     anchors.right: numberBadge.left; anchors.rightMargin: 2; anchors.verticalCenter: numberBadge.verticalCenter
     width: markText.implicitWidth + 6; height: 13; radius: 4
     color: theme.cam2Line
-    Text { id: markText; anchors.centerIn: parent; text: tile.mark; color: "#ffffff"; font.pixelSize: 8; font.bold: true }
+    PlainText { id: markText; anchors.centerIn: parent; text: tile.mark; color: "#ffffff"; font.pixelSize: 8; font.bold: true }
    }
-   Text {
+   PlainText {
     objectName: "tileBadge"
     visible: tile.badge !== ""
     anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 2
@@ -143,7 +143,7 @@ Rectangle {
     width: 18; height: 18; padding: 0
     hoverEnabled: true
     background: Rectangle { radius: 9; color: parent.hovered ? theme.line : theme.pressed; border.color: theme.line }
-    contentItem: Text { text: "⚙"; color: root.fg; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+    contentItem: PlainText { text: "⚙"; color: root.fg; font.pixelSize: 11; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     onClicked: tile.settingsRequested()
    }
    TapHandler { acceptedButtons: Qt.RightButton; onTapped: if (tile.settings) tile.settingsRequested() }
@@ -253,7 +253,7 @@ Rectangle {
   property bool picked: false
   Layout.fillWidth: true
   padding: 6
-  contentItem: Text { text: seg.text; color: seg.picked ? theme.accent : root.fg; font.pixelSize: 12; font.bold: seg.picked; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  contentItem: PlainText { text: seg.text; color: seg.picked ? theme.accent : root.fg; font.pixelSize: 12; font.bold: seg.picked; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
   background: Rectangle {
    radius: 8
    color: seg.picked ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16) : theme.hover
@@ -269,7 +269,7 @@ Rectangle {
   property string hint: ""
   signal toggled(bool on)
   Layout.fillWidth: true
-  Text { id: swText; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap
+  PlainText { id: swText; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap
    HoverHint { text: sw.hint; delay: 500 } }
   Switch {
    id: swSwitch
@@ -300,7 +300,7 @@ Rectangle {
    id: mapColumn
    width: mapPopup.availableWidth
    spacing: 8
-   Text { text: "Мапа"; color: root.fg; font.pixelSize: 14; font.bold: true }
+   PlainText { text: "Мапа"; color: root.fg; font.pixelSize: 14; font.bold: true }
    RowLayout {
     spacing: 6
     Layout.fillWidth: true
@@ -318,7 +318,7 @@ Rectangle {
     }
    }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Шари мапи"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Шари мапи"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Repeater {
     model: root.hasMapLook ? mapTiles.layerChoices : []
     MapSwitch {
@@ -331,7 +331,7 @@ Rectangle {
     }
    }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Дані польоту"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Дані польоту"; color: root.fg; font.pixelSize: 12; font.bold: true }
    MapSwitch {
     switchName: "mapTrail"
     text: "Слід дрона"
@@ -357,7 +357,7 @@ Rectangle {
     }
    }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Додатково"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Додатково"; color: root.fg; font.pixelSize: 12; font.bold: true }
    MapSwitch {
     switchName: "mapObstacles"
     text: "Лінії електропередач і перешкоди"
@@ -365,9 +365,9 @@ Rectangle {
     checked: root.hasMapLook && mapTiles.overlays.showObstacles
     onToggled: (on) => mapTiles.overlays.setShowObstacles(on)
    }
-   Text { text: "Потрібен інтернет"; color: root.sub; font.pixelSize: 11; Layout.fillWidth: true }
+   PlainText { text: "Потрібен інтернет"; color: root.sub; font.pixelSize: 11; Layout.fillWidth: true }
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Погода · збільшує трафік"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Погода · збільшує трафік"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Repeater {
     model: [{ key: "rain", name: "Опади" }, { key: "cloud", name: "Хмарність" }, { key: "wind", name: "Вітер" }]
     MapSwitch {
@@ -382,7 +382,7 @@ Rectangle {
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
    RowLayout {
     Layout.fillWidth: true
-    Text {
+    PlainText {
      text: "Яскравість мапи: " + brightSlider.value + " %"
      color: root.fg; font.pixelSize: 12; Layout.fillWidth: true
      HoverHint { text: "Для польотів уночі: темнішає лише сама мапа, а дрон, його слід, дім і точки лишаються яскравими."; delay: 500 }
@@ -391,7 +391,7 @@ Rectangle {
      objectName: "mapBrightnessReset"
      text: "Скинути"
      flat: true
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.accent : root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.accent : root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      enabled: root.hasMapLook && mapTiles.brightness !== 100
      onClicked: mapTiles.setBrightness(100)
     }
@@ -404,7 +404,7 @@ Rectangle {
     Layout.fillWidth: true
     onMoved: mapTiles.setBrightness(value)
    }
-   Text {
+   PlainText {
     text: "Діє в усіх вікнах мапи. Мапи Esri, перешкоди OpenStreetMap, погода Open-Meteo."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
@@ -446,7 +446,7 @@ Rectangle {
    spacing: 8
    RowLayout {
     Layout.fillWidth: true
-    Text { text: "Захват цілі"; color: root.fg; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
+    PlainText { text: "Захват цілі"; color: root.fg; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
     Switch {
      objectName: "targetEnabled"
      palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
@@ -454,7 +454,7 @@ Rectangle {
      onToggled: targetLook.setEnabled(checked)
     }
    }
-   Text {
+   PlainText {
     objectName: "targetHelp"
     text: root.hasLook && targetLook.enabled
           ? "Права кнопка миші на відео — захопити; ще раз права кнопка або Esc — відпустити. Рух тумблера на пульті перемагає мишу. T — вимкнути."
@@ -464,7 +464,7 @@ Rectangle {
 
    // --- what a capture does (owner 2026-12-16) ---
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Що робить захват"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Що робить захват"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Repeater {
     model: root.hasLook ? targetLook.modeChoices : []
     RadioButton {
@@ -477,7 +477,7 @@ Rectangle {
      Layout.fillWidth: true
     }
    }
-   Text {
+   PlainText {
     objectName: "targetModeHint"
     text: {
      if (!root.hasLook) return ""
@@ -488,7 +488,7 @@ Rectangle {
     }
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     objectName: "targetInfo"
     visible: text !== ""
     text: root.hasZone ? cameraZone.info : ""
@@ -497,7 +497,7 @@ Rectangle {
 
    // --- the held target's mark ---
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   Text { text: "Рамка цілі"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Рамка цілі"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Flow {
     spacing: 6
     Layout.fillWidth: true
@@ -514,7 +514,7 @@ Rectangle {
    }
    RowLayout {
     spacing: 8
-    Text { text: "Колір"; color: root.fg; font.pixelSize: 12; Layout.rightMargin: 4 }
+    PlainText { text: "Колір"; color: root.fg; font.pixelSize: 12; Layout.rightMargin: 4 }
     Repeater {
      model: root.hasLook ? targetLook.colourChoices : []
      // a round swatch; the chosen one has a ring (as the OSD's colour rows)
@@ -532,7 +532,7 @@ Rectangle {
      }
     }
    }
-   Text {
+   PlainText {
     objectName: "targetSizeText"
     readonly property string m: root.hasLook ? targetLook.metres.toLocaleString(Qt.locale("uk_UA"), "f", targetLook.metres % 1 === 0 ? 0 : (targetLook.metres * 2 % 1 === 0 ? 1 : 2)) : "1"
     text: "Розмір: як ящик " + m + " м з 40 м · ≈" + Math.round(targetPopup.px) + " px на відео 1920"
@@ -547,7 +547,7 @@ Rectangle {
     Layout.fillWidth: true
     onMoved: targetLook.setMetres(value)
    }
-   Text { text: "Прозорість рамки: " + (root.hasLook ? targetLook.opacity : 60) + " %"; color: root.fg; font.pixelSize: 12 }
+   PlainText { text: "Прозорість рамки: " + (root.hasLook ? targetLook.opacity : 60) + " %"; color: root.fg; font.pixelSize: 12 }
    Slider {
     objectName: "targetOpacity"
     from: 20; to: 100; stepSize: 5; snapMode: Slider.SnapAlways
@@ -555,7 +555,7 @@ Rectangle {
     Layout.fillWidth: true
     onMoved: targetLook.setOpacity(value)
    }
-   Text {
+   PlainText {
     text: "Загубилась ціль — рамка жовта. Станція це все запам’ятовує."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }

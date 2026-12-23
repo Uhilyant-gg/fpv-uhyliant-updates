@@ -28,11 +28,11 @@ Rectangle {
   RowLayout {
    spacing: 10
    Layout.fillWidth: true
-   Text { text: theme.stateIcon(root.level); color: theme.stateColor(root.level); font.pixelSize: 20; font.bold: true }
-   Text { objectName: "problemWhat"; text: root.what; color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { text: theme.stateIcon(root.level); color: theme.stateColor(root.level); font.pixelSize: 20; font.bold: true }
+   PlainText { objectName: "problemWhat"; text: root.what; color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
-  Text { visible: text !== ""; text: root.meaning; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  Text { visible: root.cause !== ""; text: "Можлива причина: " + root.cause; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { visible: text !== ""; text: root.meaning; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { visible: root.cause !== ""; text: "Можлива причина: " + root.cause; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    Layout.fillWidth: true
    Layout.topMargin: 4
@@ -48,7 +48,7 @@ Rectangle {
    }
    Item { Layout.fillWidth: true }
   }
-  Text {
+  PlainText {
    objectName: "problemDetails"
    visible: root.detailsOpen && root.details !== ""
    text: root.details

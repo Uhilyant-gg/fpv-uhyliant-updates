@@ -44,7 +44,7 @@ ColumnLayout {
    border.width: 1
    border.color: option.chosen ? theme.cam2Line : theme.winBorder
   }
-  contentItem: Text {
+  contentItem: PlainText {
    text: option.text
    color: option.chosen ? "#ffffff" : box.fg
    font.family: theme.font; font.pixelSize: 13
@@ -67,13 +67,13 @@ ColumnLayout {
   spacing: 2
   Layout.preferredWidth: box.labelWidth - 6
   Layout.maximumWidth: box.labelWidth - 6
-  Text {
+  PlainText {
    objectName: "usbPictureLabel-" + label.key
    text: label.text; color: box.fg; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight
    Layout.fillWidth: true
    HoverHint { text: label.hint; delay: box.hintDelay }
   }
-  Text {
+  PlainText {
    text: label.why !== "" ? "⚠" : (label.applying ? "…" : "")
    color: label.why !== "" ? box.red : theme.cam2Text
    font.family: theme.font; font.pixelSize: 14; font.bold: true
@@ -115,7 +115,7 @@ ColumnLayout {
    Timer { id: sendLater; interval: 150; onTriggered: level.send(Math.round(slider.value)) }
    HoverHint { text: level.hint; delay: box.hintDelay }
   }
-  Text {
+  PlainText {
    text: level.isAuto && !slider.pressed ? "авто" : (slider.pressed ? String(Math.round(slider.value)) : level.text)
    color: level.isAuto && !slider.pressed ? box.sub : box.fg; font.family: theme.font; font.pixelSize: 13; horizontalAlignment: Text.AlignRight
    Layout.preferredWidth: 48
@@ -133,7 +133,7 @@ ColumnLayout {
  RowLayout {
   Layout.fillWidth: true
   visible: box.rows.length > 0
-  Text {
+  PlainText {
    text: "Картинка камери 2"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true
    HoverHint { text: "Змінюється на самому пристрої камери 2: видно й на екрані, і в записі, і в трансляції. Лише ті налаштування, які має цей пристрій."; delay: box.hintDelay }
   }
@@ -146,7 +146,7 @@ ColumnLayout {
    onClicked: usbPicture.resetAll()
   }
  }
- Text {
+ PlainText {
   objectName: "usbPictureMessage"
   visible: box.known && (box.view.message || "") !== "" || (!box.view.known && box.known && !box.view.old)
   text: (box.view.message || "") !== "" ? (box.view.old ? "" : "⚠ ") + box.view.message : "Читаю налаштування камери 2…"
@@ -221,7 +221,7 @@ ColumnLayout {
   visible: box.pcKeys.length > 0 && box.streamId !== ""
   Layout.fillWidth: true
   spacing: 4
-  Text {
+  PlainText {
    objectName: "usbPicturePcTitle"
    text: "Лише на цьому ПК · не в записі"
    color: theme.winWarnText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold

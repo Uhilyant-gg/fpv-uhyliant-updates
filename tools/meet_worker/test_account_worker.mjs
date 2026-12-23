@@ -15,7 +15,7 @@ const env = { ACCOUNT: namespace(mod.Account), BREVO_API_KEY: "k", MAIL_FROM: "f
 // A wrong token: the last character always changes, so it never equals the real one.
 const spoil = (token) => token.slice(0, -1) + (token.endsWith("0") ? "1" : "0");
 let caller = "1.1.1.1";
-let api = "2";
+let api = "3";
 async function call(method, path, body, token, on = env) {
   const headers = { "cf-connecting-ip": caller, ...(token ? { authorization: "Bearer " + token } : {}) };
   if (api !== null) headers["x-uh-api"] = api;
@@ -88,7 +88,7 @@ assert.equal((await call("GET", "/v1/data")).status, 401);
 // A new password ends every other session («Вийти на всіх інших ПК»): every other PC, however many.
 const third = await post("login", { email, authKey: creds(1).authKey });
 assert.equal(third.status, 200);
-const changed = await post("password", creds(3), login.session);
+const changed = await post("password", { ...creds(3), current: creds(1).authKey }, login.session);
 assert.equal(changed.status, 200);
 assert.equal((await call("GET", "/v1/data", undefined, made.session)).status, 401);
 assert.deepEqual(await call("GET", "/v1/data", undefined, third.session), { status: 401, error: "session" });
@@ -174,23 +174,19 @@ const kept = await register("kept@example.com", creds(1), lost);
 assert.equal((await call("GET", "/v1/data", undefined, made.session, lost)).error, "gone");
 assert.equal((await call("GET", "/v1/data", undefined, spoil(kept.session), lost)).error, "session");
 
-// The API version: none (stations up to 2.1.42) still signs in and syncs, but makes no account without a code;
-// an older one is told to update.
-api = null;
+// The API version: the one before (stations 2.1.43…2.1.48 say 2) is served; an older one is told to update.
+api = "2";
 assert.equal((await post("login", { email: "kept@example.com", authKey: creds(1).authKey }, undefined, lost)).status, 200);
 assert.equal((await call("GET", "/v1/data", undefined, kept.session, lost)).status, 200);
-assert.deepEqual(await post("register", { email: "x@example.com", ...creds(1) }, undefined, lost), {
-  status: 426,
-  error: "update",
-  api: 2,
-});
+api = null;
+assert.deepEqual(await call("GET", "/v1/data", undefined, kept.session, lost), { status: 426, error: "update", api: 3 });
 api = "0";
 assert.equal((await call("GET", "/v1/data", undefined, kept.session, lost)).error, "update");
 api = "abc";
 assert.equal((await post("salt", { email }, undefined, lost)).status, 426);
-api = "3";
+api = "4";
 assert.equal((await post("salt", { email }, undefined, lost)).status, 200, "a newer station is served");
-api = "2";
+api = "3";
 
 // Letters: sign-ups and new passwords have their own daily shares, so a flood of sign-ups never stops a reset.
 const mailEnv = { ...env, ACCOUNT: namespace(mod.Account) };
@@ -204,24 +200,114 @@ assert.equal(n, 30, "30 sign-up letters a day for all accounts");
 const resetLetters = letters.length;
 assert.equal((await post("forgot", { email: "owner2@example.com" }, undefined, mailEnv)).status, 200);
 assert.equal(letters.length, resetLetters + 1, "a reset letter still goes out");
-// Per e-mail: at most 3 sign-up letters an hour, whatever the address; register and reset tries per e-mail.
-const perEmail = { ...env, ACCOUNT: namespace(mod.Account) };
-const statuses = [];
-for (let k = 0; k < 4; k += 1) {
-  caller = "11.0.0." + k;
-  statuses.push((await post("signup", { email: "one@example.com" }, undefined, perEmail)).status);
+// Limits belong to the network that asks: one network gets 3 letters an hour for an e-mail and a few code tries, and the
+// account's owner in another network still gets his letter and sets his password.
+const net = { ...env, ACCOUNT: namespace(mod.Account) };
+await register("owner3@example.com", creds(1), net);
+caller = "20.0.0.1";
+let count = letters.length;
+for (let k = 0; k < 6; k += 1) await post("forgot", { email: "owner3@example.com" }, undefined, net);
+assert.equal(letters.length, count + 3, "three letters an hour for one network");
+caller = "20.0.0.2";
+await post("forgot", { email: "owner3@example.com" }, undefined, net);
+assert.equal(letters.length, count + 4, "another network has its own three");
+const good = codeInMail();
+caller = "20.0.0.1";
+for (let k = 0; k < 25; k += 1)
+  status = (await post("reset", { email: "owner3@example.com", code: "AAAAAAAA", ...creds(6) }, undefined, net)).status;
+assert.equal(status, 429);
+assert.equal((await post("reset", { email: "owner3@example.com", code: good, ...creds(6) }, undefined, net)).status, 429);
+caller = "20.0.0.2";
+assert.equal((await post("reset", { email: "owner3@example.com", code: good, ...creds(6) }, undefined, net)).status, 200);
+// Registering too.
+caller = "20.0.0.3";
+await post("signup", { email: "one@example.com" }, undefined, net);
+const first3 = codeInMail();
+caller = "20.0.0.4";
+for (let k = 0; k < 21; k += 1)
+  status = (await post("register", { email: "one@example.com", code: "AAAAAAAA", ...creds(1) }, undefined, net)).status;
+assert.equal(status, 429);
+caller = "20.0.0.3";
+assert.equal((await post("register", { email: "one@example.com", code: first3, ...creds(1) }, undefined, net)).status, 200);
+
+// A request for an e-mail without an account takes nothing from the letters all accounts share.
+const share = { ...env, ACCOUNT: namespace(mod.Account) };
+await register("owner4@example.com", creds(1), share);
+for (let k = 0; k < 75; k += 1) {
+  caller = "21.0." + Math.floor(k / 9) + "." + (k % 9);
+  assert.equal((await post("forgot", { email: `none${k}@example.com` }, undefined, share)).status, 200);
 }
-assert.deepEqual(statuses, [200, 200, 200, 429]);
-for (let k = 0; k < 21; k += 1) {
-  caller = "12.0.0." + k;
-  status = (await post("register", { email: "one@example.com", code: "AAAAAAAA", ...creds(1) }, undefined, perEmail)).status;
+count = letters.length;
+caller = "21.1.0.1";
+assert.equal((await post("forgot", { email: "owner4@example.com" }, undefined, share)).status, 200);
+assert.equal(letters.length, count + 1, "the owner still gets his letter");
+
+// Many wrong passwords from many networks slow the sign-in down, never close it.
+for (let k = 0; k < 11; k += 1) {
+  caller = "22.0.0." + k;
+  for (let m = 0; m < 29; m += 1) await post("login", { email: "owner4@example.com", authKey: "f".repeat(64) }, undefined, share);
+}
+caller = "22.0.1.1";
+assert.equal((await post("login", { email: "owner4@example.com", authKey: creds(1).authKey }, undefined, share)).status, 200);
+for (let m = 0; m < 6; m += 1) status = (await post("login", { email: "owner4@example.com", authKey: "f".repeat(64) }, undefined, share)).status;
+assert.equal(status, 429, "a network gets fewer tries then");
+
+// An IPv6 network (/64) is one network, however many addresses it has.
+for (let k = 0; k < 121; k += 1) {
+  caller = "2001:db8:1:2::" + (k + 1).toString(16);
+  status = (await post("salt", { email: `v6${k}@example.com` })).status;
 }
 assert.equal(status, 429);
-for (let k = 0; k < 21; k += 1) {
-  caller = "13.0.0." + k;
-  status = (await post("reset", { email: "owner2@example.com", code: "AAAAAAAA", ...creds(1) }, undefined, mailEnv)).status;
-}
+caller = "2001:db8:1:3::1";
+assert.equal((await post("salt", { email: "v6@example.com" })).status, 200, "the next network is another one");
+
+// A new password needs the current one; only a station of the API before may still leave it out, and then the account's
+// owner is told by a letter and the account cannot be deleted for a day.
+const own = { ...env, ACCOUNT: namespace(mod.Account), GROUPS: namespace(mod.Groups) };
+caller = "23.0.0.1";
+let mine = (await register("owner5@example.com", creds(1), own)).session;
+assert.deepEqual(await post("password", creds(2), mine, own), { status: 403, error: "current" });
+assert.deepEqual(await post("password", { ...creds(2), current: creds(3).authKey }, mine, own), { status: 403, error: "auth" });
+count = letters.length;
+let next = await post("password", { ...creds(2), current: creds(1).authKey }, mine, own);
+assert.equal(next.status, 200);
+assert.equal(letters.length, count, "the owner's own change needs no letter");
+api = "2";
+next = await post("password", creds(3), next.session, own);
+assert.equal(next.status, 200);
+assert.match(letters.at(-1).subject, /пароль.*змінено/i);
+api = "3";
+assert.deepEqual(await post("delete", { authKey: creds(3).authKey }, next.session, own), { status: 403, error: "recent" });
+clock += 25 * 3600 * 1000;
+// Deleting the account is told by a letter.
+assert.equal((await post("delete", { authKey: creds(3).authKey }, next.session, own)).status, 200);
+assert.match(letters.at(-1).subject, /видалено/);
+assert.equal(letters.at(-1).to[0].email, "owner5@example.com");
+// Wrong current passwords are counted.
+mine = (await register("owner5@example.com", creds(1), own)).session;
+for (let k = 0; k < 11; k += 1) status = (await post("password", { ...creds(2), current: creds(3).authKey }, mine, own)).status;
 assert.equal(status, 429);
+
+// Two requests at once: a push that overlaps a new password never brings the old record back.
+const both = { ...env, ACCOUNT: namespace(mod.Account) };
+mine = (await register("owner6@example.com", creds(1), both)).session;
+for (let k = 1; k <= 8; k += 1) {
+  const old = mine;
+  const base = (await call("GET", "/v1/data", undefined, mine, both)).version;
+  const [put, set] = await Promise.all([
+    call("PUT", "/v1/data", { base, data: { k } }, old, both),
+    post("password", { ...creds((k % 2) + 1), current: creds(((k + 1) % 2) + 1).authKey }, old, both),
+  ]);
+  assert.equal(set.status, 200);
+  assert.equal((await call("GET", "/v1/data", undefined, old, both)).status, 401, "the old session stays ended");
+  const now = await call("GET", "/v1/data", undefined, set.session, both);
+  assert.equal(now.status, 200);
+  if (put.status === 200) assert.deepEqual([now.version, now.data], [put.version, { k }]);
+  mine = set.session;
+}
+// A body over the limit is refused by its stated length and while it is read.
+const huge = "x".repeat(2 * 1024 * 1024);
+assert.equal((await post("salt", { email, huge })).status, 400);
 caller = "3.3.3.3";
 // The weekly check: one read with the key, nothing is sent; without a key no request at all.
 const asked = [];

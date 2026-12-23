@@ -19,7 +19,7 @@ Rectangle {
     color: warning ? (hover.hovered ? Qt.lighter(theme.winWarnFill, 1.1) : theme.winWarnFill) : primary ? (hover.hovered ? Qt.lighter(theme.winAccentFill, 1.1) : theme.winAccentFill) : (hover.hovered ? theme.winTile : "transparent")
     border.width: primary || warning ? 0 : 1
     border.color: theme.winBorderStrong
-    Text {
+    PlainText {
         id: label
         anchors.centerIn: parent
         // A button narrower than its words (a narrow window, a wider font) wraps them instead of leaving the card.

@@ -8,12 +8,13 @@ import pytest
 from camera_release import TEXT, CameraRelease, ReleaseClient
 from cloud_cameras import REFUSED_EVERY_S, CloudCameras
 from cloud_groups import CloudGroup, GroupClient
+from group_server import wg_node
 from licences import camera_hashes
 from PySide6.QtCore import QCoreApplication
 from test_cloud_api import new_account
 
-NODES = {'owner': 'a' * 10, 'pilot': 'b' * 10}
-WG = {'owner': 'A' * 43 + '=', 'pilot': 'B' * 43 + '='}
+WG = {'owner': 'A' * 43 + '=', 'pilot': 'B' * 42 + 'A='}
+NODES = {who: wg_node(key) for who, key in WG.items()}
 
 
 @pytest.fixture(scope='module', autouse=True)
