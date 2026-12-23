@@ -307,3 +307,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;
   start with no internet; ARM and motors; video cut at the moment of ARM; two PCs: the second station never stops a flown
   agent, handover by throttle, a viewer never becomes the pilot by itself.
+
+## Record in parts: ground check before the first flight with it (2026-12-24)
+
+On the ground, no propellers, the camera's picture on the screen:
+1. Record 3–4 minutes and stop. Expected: «Запис збирається в один файл…», then «Запис збережено: …»; ONE file in the
+   folder, no `.parts` folder; it plays in the standard Windows player and VLC, seek works, the length is the recorded
+   time, the sound is in step. Look at the picture at 1:00, 2:00, 3:00: no jump, no repeated moment, no click in the sound.
+2. Watch the flight screen at each full minute of a record (fps and delay on the OSD): no dip while the next part starts.
+3. Record 2–3 minutes and end the station with the Task Manager («Зняти завдання»), start it again. Expected in about
+   10 s: «Запис відновлено: …» and one file that holds all but the last minute.
+4. Start a new record right after stopping a long one: REC starts at once; both become one file each after it.
+5. The thermal window on: its file lies beside the main one, with the same name start.
