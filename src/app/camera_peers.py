@@ -15,8 +15,8 @@ Rules kept here:
 * the group server's PC is the hub's peer on the camera (one key = one WireGuard peer): never a station line, its SSH
   key all the same;
 * nothing is written when nothing differs (no flash wear, no link restart);
-* direct mode only when every station of the group that was on in the last 14 days knows it: an older one would write
-  its own, shorter list back (it tells by what a station says of itself in the cloud, never by a version number).
+* direct mode only when every station of the group that was on in the last 14 days knows it, the group server's PC
+  too: an older one would write its own, shorter list back (it tells by what a station says of itself in the cloud, never by a version number).
 """
 
 from __future__ import annotations
@@ -75,10 +75,13 @@ def knows_direct(station) -> bool:
 
 
 def direct_ready(group, now=None) -> bool:
-    """Every station of the group that was on in the last 14 days knows the direct tunnels (the group server's own PC
-    is not asked: on a camera it stays the hub's peer). False for a group nobody has said anything in yet."""
+    """Every station of the group that was on in the last 14 days knows the direct tunnels, and so does the group
+    server's own PC (it says its SSH key with the hub: without it the list would take its login off the cameras, and an
+    older one would write its own config back). False for a group nobody has said anything in yet."""
     today = int((time.time() if now is None else now) // 86400)
     hub = str(((group or {}).get("hub") or {}).get("node") or "")
+    if hub and not ((group or {}).get("hub") or {}).get("ssh"):
+        return False
     any_knows = False
     for member in (group or {}).get("members") or []:
         for station in member.get("stations") or []:
