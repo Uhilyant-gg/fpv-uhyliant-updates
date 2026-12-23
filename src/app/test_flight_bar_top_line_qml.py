@@ -104,7 +104,7 @@ def part(name):
     return found
 def places():
     out = {}
-    for name in ('flightBarStreams', 'flightBarLink', 'flightBarHardware', 'flightBarArmChip', 'dvrToggle',
+    for name in ('flightBarStreams', 'flightBarLink', 'flightBarHardware', 'dvrToggle',
                  'broadcastToggle', 'flightBarLeave'):
         it = part(name)
         out[name] = (round(it.mapToScene(QPointF(0, 0)).x()), round(it.property('width')))
@@ -121,20 +121,33 @@ good()
 assert told() == 'Усе працює', told()
 assert (value('flightBarLinkControls'), value('flightBarLinkVideo')) == ('40 мс', '95 мс'), (value('flightBarLinkControls'), value('flightBarLinkVideo'), linked._v['state'])
 assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name()
-assert not part('flightBarArmChip').property('visible')
-# ARM's place is there with nothing in it: nothing moves when it appears.
+# Every message is in the one slot (owner 2026-12-23): no ARM chip beside it.
+assert bar.findChild(QQuickItem, 'flightBarArmChip') is None
 calm = places()
-calm.pop('flightBarArmChip')
+def lines():
+    out = QMetaObject.invokeMethod(bar, 'lineItems', Q_RETURN_ARG('QVariant'))
+    out = out.toVariant() if hasattr(out, 'toVariant') else out
+    return [(m['level'], m['text']) for m in out]
+# A ban of its own (the battery) is a message there: red while the station holds ARM.
+emit(props['armBlock'], reason='батарея: 3,20 В/банку', zone='other')
+settle()
+assert told() == 'ARM заборонено: батарея: 3,20 В/банку', told()
+assert places() == calm, (calm, places())
+emit(props['cameraAgent'], enabled=False)  # control goes past the station: it can only ask
+settle()
+assert lines()[0] == ('warn', 'ARM заборонено: батарея: 3,20 В/банку · не армте'), lines()
+emit(props['cameraAgent'], enabled=True)
+emit(props['armBlock'], reason='', zone='')
+settle()
+assert told() == 'Усе працює', told()
 assert red_texts() == ['● REC', '⏏ Вийти'], red_texts()  # buttons' own red, always
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
 assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
-new = places()
-chip = new.pop('flightBarArmChip')
-assert new == calm, (calm, new)
-assert part('flightBarArmChip').property('level') == 'busy', 'held for the same cause: calm, not a second red'
+assert places() == calm, (calm, places())
+assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
 assert sorted(red_texts()) == sorted(['стоїть', told(), '✕', '● REC', '⏏ Вийти']) or \
@@ -152,7 +165,6 @@ emit(alerts, alerts=[{'code': 'x', 'level': 'critical', 'text': 'Дуже дов
 linked._v['state'] = dict(linked._v['state'], message={'level': 'bad', 'text': 'Картинка стоїть 2 с · ' * 12, 'detail': ''})
 settle()
 long = places()
-long.pop('flightBarArmChip')
 assert long == calm, (calm, long)
 
 # The same places on a narrow and a wide window: everything stays inside, the message gives way.

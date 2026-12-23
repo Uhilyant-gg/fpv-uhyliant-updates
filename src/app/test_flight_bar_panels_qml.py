@@ -363,16 +363,20 @@ props['armBlock']._v['reason'] = 'Starlink: оновлення 25%'; props['armB
 props['armBlock'].changed.emit(); props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'busy', 'an update is a process, not a fault'
 assert (hw.property('level'), ln.property('hint'), hw.property('value')) == _own, 'Обладнання and Зв’язок are not red'
-_chip = child(bar, 'flightBarArmChip')
-assert _chip.property('visible') and _chip.property('level') == 'attention', 'the station holds nothing here (no agent): amber'
-assert any('Starlink: оновлення 25%' in str(o.property('text') or '') for o in _chip.findChildren(QObject)), 'the reason is in the chip hint'
+from PySide6.QtCore import QMetaObject as _Meta, Q_RETURN_ARG as _Ret
+def arm_lines():
+    out = _Meta.invokeMethod(bar, 'lineItems', _Ret('QVariant'))
+    out = out.toVariant() if hasattr(out, 'toVariant') else out
+    return [(m['level'], m['text']) for m in out if m['key'] == 'arm']
+assert bar.findChild(QObject, 'flightBarArmChip') is None, 'every message is in the one slot (owner 2026-12-23)'
+assert arm_lines() == [], 'the dish ban is told by its own message (FlightMessages), not twice'
 props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
 assert (hw.property('level'), ln.property('hint')) == _own[:2]
 props['armBlock']._v['reason'] = ''; props['armBlock']._v['zone'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
-assert not _chip.property('visible'), 'no block, no chip'
+assert arm_lines() == [], 'no block, no message'
 props['starlinkDish']._v['safety'] = {'blocked': False, 'text': '', 'progress': 0}
 props['starlinkDish'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
 # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» with the reason.
@@ -391,8 +395,7 @@ def camera_restart(on, zone, reason):
 camera_restart(True, 'restart', 'камера перезавантажується')
 link = bar.findChild(QObject, 'flightBarLink')
 assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезавантажується'), (hw.property('level'), hw.property('value'))
-chip = bar.findChild(QObject, 'flightBarArmChip')
-assert chip.property('visible') and chip.property('level') != 'problem'
+assert arm_lines() == [], 'a restart is told as a restart, not as a second ban'
 # Bench 2.1.45, bug 1: red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
 # the video was back but not yet the controller's data.
 from PySide6.QtCore import Q_RETURN_ARG

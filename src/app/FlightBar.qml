@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // Static strip above the flight video (owner's approved design 2026-12-23): every element has a fixed place and a
 // fixed width, left to right: the stream's preset · «Керування» / «Відео» · ONE message · Starlink · Обладнання ·
-// ARM · REC · LIVE · help · «Вийти»; a thin line under it, the worst of the two channels. Red only for «no fresh
+// REC · LIVE · help · «Вийти»; a thin line under it, the worst of the two channels. Red only for «no fresh
 // picture» and «commands do not reach the drone» (link_panel.py): what follows from it is grey.
 Rectangle {
  Theme { id: theme }
@@ -91,7 +91,7 @@ Rectangle {
  // is yellow, a failed update is red.
  function dishBanLevel(reason) { return reason === "faulted" ? "problem" : (reason === "reboot-required" ? "attention" : "busy") }
  function armText() { return "ARM заборонено: " + armBlocked }
- // On the tile only what blocks it, in one word («Відео втрачено», «Батарея»; «ARM заборонено» is the chip beside); the whole reason is the first line of
+ // On the tile only what blocks it, in one word («Відео втрачено», «Батарея»; the ban itself is a message in the slot); the whole reason is the first line of
  // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
  function armShort() { var head = armBlocked.split(":")[0].trim(); return head.charAt(0).toUpperCase() + head.slice(1) }
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
@@ -100,7 +100,7 @@ Rectangle {
  // The camera the station itself restarts (zone «restart»): ARM is held, but it is a process, not a fault (blue).
  readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
- // The ban's cause is the very event the red message tells (no picture, a dead link): the chip stays calm and
+ // The ban's cause is the very event the red message tells (no picture, a dead link): nothing more is said and
  // nothing else turns red for it.
  readonly property bool armSameCause: linkRed && (armBlocked === "відео втрачено" || armBlocked.indexOf("Зв’язок") === 0)
  function hardwareLevel() { return armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware && !armSameCause ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
@@ -144,13 +144,15 @@ Rectangle {
  function lineItems() {
   var told = root.messages || []
   var missing = root.sentence()
-  if (!root.judged) return (missing !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: missing, detail: ""}] : []).concat(told)
+  var ban = root.armMessage()
+  if (!root.judged) return (missing !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: missing, detail: ""}] : []).concat(ban, told)
   var p = root.panel, out = [], colour = p.line
   var trouble = colour === "bad" || colour === "warn" || colour === "busy"
   var mine = [p.message].concat(p.other || []).filter(function (m) { return m && m.text })
   var why = told.filter(function (m) { return m.key === "link" })
   for (var i = 0; i < mine.length; i++)
    out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
+  out = out.concat(ban)
   var telemetryTold = false
   for (var j = 0; j < told.length; j++) {
    var m = told[j]
@@ -170,6 +172,15 @@ Rectangle {
   if (!root.sim && typeof broadcastRuntime !== "undefined" && broadcastRuntime !== null && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active))
    out.push({key: "broadcast", level: broadcastRuntime.statusLevel === "error" ? "warn" : "info", text: broadcastRuntime.status, detail: ""})
   return out
+ }
+ // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
+ // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
+ function armMessage() {
+  if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
+  return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
+    text: root.armText() + (root.armHeldByStation ? "" : " · не армте"),
+    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон вона не вимикає" : "Керування йде не через станцію: вона не може заборонити арм",
+    action: "Обладнання ›"}]
  }
  // The delay to the drone over the chosen link (ms), -1 unknown.
  readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
@@ -633,7 +644,7 @@ Rectangle {
    Layout.rightMargin: 4
    Layout.alignment: Qt.AlignVCenter
    calmText: root.judged && !root.sim ? "Усе працює" : ""
-   onActionRequested: function (key) { root.messageAction(key) }
+   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
    items: root.lineItems()
   }
   Item {
@@ -670,26 +681,6 @@ Rectangle {
    value: root.hardwareValue()
    onClicked: root.openHardware()
    HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
-  }
-  // «ARM заборонено» (arm_block): ONE chip for every reason, in its own fixed place. Red only when it stops a flight
-  // that is otherwise possible; calm while its cause is the red message's (or a restart, a dish's update).
-  Item {
-   visible: !root.sim
-   Layout.preferredWidth: armWidth; Layout.minimumWidth: armWidth; Layout.maximumWidth: armWidth
-   Layout.preferredHeight: 26
-   Layout.alignment: Qt.AlignVCenter
-   readonly property int armWidth: root.compact ? 76 : 136
-   Item {
-    id: armChip
-    objectName: "flightBarArmChip"
-    anchors.fill: parent
-    visible: root.armBlocked !== ""
-    readonly property string level: root.armSameCause ? "busy" : root.armByDishOnly || root.armByRestart ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
-    Rectangle { anchors.fill: parent; radius: 13; color: theme.stateTint(armChip.level); border.color: theme.stateColor(armChip.level) }
-    PlainText { anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + (root.compact ? " ARM" : " ARM заборонено"); color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
-    MouseArea { anchors.fill: parent; onClicked: root.armByDishOnly ? root.openStarlink() : root.openHardware() }
-    HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") }
-   }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

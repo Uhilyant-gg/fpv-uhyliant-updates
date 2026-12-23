@@ -11,34 +11,31 @@
 .msg{flex:1 1 0;min-width:0;border-radius:7px;padding:4px 8px;line-height:16px;max-height:32px;overflow:hidden}
 .calm{color:var(--text-secondary)} .warn{background:var(--bg-warning);color:var(--text-warning)}
 .bad{background:var(--bg-danger);color:var(--text-danger);border:1px solid var(--fill-danger)}
-.icon{width:36px;text-align:center}.arm{width:136px}.rec{width:108px}.live{width:100px}
-.arm span{border:1px solid var(--border-accent);background:var(--bg-accent);color:var(--text-accent);border-radius:13px;padding:4px 8px;font-size:12px;font-weight:700}
+.icon{width:36px;text-align:center}.rec{width:108px}.live{width:100px}
 .g{color:var(--fill-success)} .y{color:var(--fill-warning)} .r{color:var(--text-danger)}
 h2{font-size:15px}
 </style></head><body>
+<h2>Усі повідомлення — тільки в одному полі, і заборона арму теж («ARM заборонено: …»).</h2>
 <h2>Кожен елемент має своє місце й свою ширину; довгий текст переноситься на другий рядок і обрізається «…», усе — по кліку.</h2>
 
 <p>Усе працює</p>
 <div class="bar"><div class="fix preset">Авто 1 · 30 к/с · 4,2 Мбіт/с</div>
 <div class="fix link">Керування <b>40 мс →</b><br>Відео <b>95 мс →</b></div>
 <div class="msg calm">✓ Усе працює</div>
-<div class="fix icon g">🛰</div><div class="fix icon g">▣</div><div class="fix arm"></div>
-<button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
+<div class="fix icon g">🛰</div><div class="fix icon g">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
 <div class="line" style="background:var(--fill-success)"></div>
 
 <p>Відео запізнюється (жовте: що відбувається й що робити)</p>
 <div class="bar"><div class="fix preset">Авто 1 · 30 к/с · 2,1 Мбіт/с</div>
 <div class="fix link">Керування <b>48 мс →</b><br>Відео <b class="y">190 мс ↑</b></div>
 <div class="msg warn">! Відео запізнюється · сповільніться</div>
-<div class="fix icon g">🛰</div><div class="fix icon g">▣</div><div class="fix arm"></div>
-<button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
+<div class="fix icon g">🛰</div><div class="fix icon g">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
 <div class="line" style="background:var(--fill-warning)"></div>
 
-<p>Картинки немає (червоне тільки тут; решта сіра «—», заборона арму спокійна)</p>
+<p>Картинки немає (червоне тільки тут; решта сіра «—»; заборона арму з тієї ж причини окремо не пишеться)</p>
 <div class="bar"><div class="fix preset">Авто 1 · — к/с · — Мбіт/с</div>
 <div class="fix link">Керування <b>40 мс →</b><br>Відео <b class="r">стоїть</b></div>
 <div class="msg bad">✕ Картинка стоїть 2 с · керування працює</div>
-<div class="fix icon g">🛰</div><div class="fix icon">▣</div><div class="fix arm"><span>⟳ ARM заборонено</span></div>
-<button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
+<div class="fix icon g">🛰</div><div class="fix icon">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⏏ Вийти</button></div>
 <div class="line" style="background:var(--fill-danger)"></div>
 </body></html>
