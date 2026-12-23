@@ -714,6 +714,11 @@ def test_an_agent_that_is_not_a_lost_one_of_ours_is_left_alone(tmp_path, whose):
     shell.ran.clear()
     shell.files.clear()
     _looks(agent, later, quiet=ca.SILENT_S + 1)
+    if whose == "another station":
+        # Its own agent is gone (audit 2.1.48 F1): nothing it sends is taken; it looks whose agent runs there and reads it.
+        assert not agent.enabled and not agent._session and not shell.files
+        assert set(shell.ran) == {ca.STEERING_PIDS, ca.READ_SESSION} and "інша станція" in agent.message
+        return
     assert agent._key == before and agent.enabled and not shell.files and not agent._busy
     assert set(shell.ran) == {ca.STEERING_PIDS, ca.READ_SESSION}
     assert ca.RETRY_UNREACHABLE_S < agent._next_try - time.monotonic() <= ca.RETRY_RUNNING_S

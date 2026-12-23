@@ -296,11 +296,12 @@ def test_preparation_writes_the_rendezvous_only_where_uhwg_knows_it(tmp_path, kn
     h, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: True)
     session = Session(knows_meet)
     step = camera_prepare.CameraPreparation._wireguard_step
-    out = step(SimpleNamespace(_wireguard=h), session, "cam-1")
+    station = SimpleNamespace(_wireguard=h, _touch=camera_prepare.CameraTouch())
+    out = step(station, session, "cam-1")
     assert out["state"] == "ok"
     assert ("meet_hub=" in session.conf) == knows_meet and "endpoint=" in session.conf
     sets = session.sets
-    step(SimpleNamespace(_wireguard=h), session, "cam-1")  # nothing new: an old camera is not rewritten
+    step(station, session, "cam-1")  # nothing new: an old camera is not rewritten
     assert session.sets - sets == (0 if knows_meet else 1)
 
 

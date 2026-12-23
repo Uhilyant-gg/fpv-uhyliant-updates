@@ -2,6 +2,31 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AUDIT 2.1.48, FLIGHT SAFETY (2026-12-23, for 2.1.49; station + agent; NOT verified on a drone or two PCs; tests named per item):
+  * F1 + F2, A SECOND STATION NEVER STOPS AN AGENT THAT FLIES OR MAY FLY (`test_agent_guard.py`, `test_agent_guard_shell.py`,
+    e2e «12п» `stranger_station`). «Could not read the session» is its own result (looked at again), never «nobody here».
+    `agent_guard` is asked in the same shell command as every kill and start; it ends it with foreign / armed / starting. A parked
+    agent its own station took back is marked in use (`unpark_command`, the controls wait ≤ 3 s for it). A parked one is replaced
+    only after its station is silent ≥ 90 s (10 s on the known ground for a reader).
+  * U1, THE HANDOVER compares throttle with throttle (`arm_block.drone_throttle`): MSP_RC is always roll, pitch, YAW, THROTTLE;
+    MAVLink RC_CHANNELS is in the radio's own order (`ControllerActions.throttleChannel`).
+  * F3, «ЗАБОРОНА АРМУ» starts no hold after a frame that may have armed the drone until a «disarmed» ≥ 2 s newer
+    (`_still_disarmed`, telemetry `armedAt`; `test_arm_hold_start.py`).
+  * F4 + F5 + F9 + F11, «MAY THIS CAMERA BE TOUCHED?» = `camera_touch.CameraTouch` (own arm state, the group's flights, the notes
+    of every station on the camera): preparation, re-key, tunnel, update, stock restore, reboot. Every station writes
+    `/tmp/uh_station.<id>`, and the old `/tmp/uh_station` for older firmware (never over another station's fresh armed=1).
+    A restart of the station (account, group) waits for «disarmed» and then comes by itself (`test_camera_touch.py`).
+  * F7, a former reader gets no controls by itself after a camera restart: «Вийти» and «Почати політ» again. F8, a member is not
+    removed and a group not deleted while they fly; the text names who flies (`test_group_flying.py`).
+  * The camera's own refusals (`uhwg` exit 3 armed, 4 no room) are said in «Обладнання» and tried again later.
+  * F6, SLOW PORT (agent; its md5 changes): a frame is written only when at most one is on its way, the queue is emptied on
+    stop; the station refuses the controls on a port too slow for its protocol (`test_agent_slow_port.py`).
+  * U4 + F13, the drone's own receiver: MSP RSSI counts to 1023; RADIO_STATUS is no receiver; ArduPilot without RSSI is known by
+    SYS_STATUS «RC receiver healthy» + its channels. LIMIT: a receiver without RSSI over MSP is not seen. U8, a controller only on
+    CRSF: a plain line that a UART with MSP or MAVLink is needed (`test_own_receiver.py`).
+  * F12, radio frames that waited in the USB buffer during a stall > 0.2 s are dropped. F14, Alt+F4 at home with an armed drone asks.
+  LEFT: a group of this PC that is not the active one is removed without knowing who flies in it; «Видалити акаунт назавжди»
+  does not ask who flies; a reboot the pilot confirmed in flight goes on as before.
 - BENCH 2.1.47 FIXES, CONTROLS (2026-12-22, for 2.1.48; station only; NOT verified on a real drone; tests
   `test_arm_after_restart.py`, `test_camera_agent_boot.py` (end), `test_agent_take.py` (real agent + serial line)):
   * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come

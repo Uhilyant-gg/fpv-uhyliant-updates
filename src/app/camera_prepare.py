@@ -54,6 +54,7 @@ import own_firmware
 import station_ssh_key
 import flash_mark
 import wireguard_hub
+from camera_touch import CameraTouch
 
 # Our firmware's own parts (fpv-uhyliant-firmware): the agent, the guard and «forget at power-off» in the image.
 OURS_CHECK = "[ -x /usr/bin/uhagent ] && [ -x /usr/bin/uhguard ] && [ -x /etc/init.d/S01uhforget ]"
@@ -80,8 +81,22 @@ TEXT = {
     "needs-claim": "Камера чекає першого налаштування: «Пристрої» → «Додати»",
     "checking": "Перевіряю прошивку…",
     "unchecked": "Прошивку не перевірено",
+    "flown": "На цій камері зараз летять: підготую її після посадки.",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+# The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
+REFUSAL = {
+    "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
+    "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
+}
+
+
+def refusal_text(*steps) -> str:
+    """The first refusal among the steps' answers ({state: …}); "" = none."""
+    states = [(step or {}).get("state") for step in steps]
+    return next((REFUSAL[s] for s in states if s in REFUSAL), "")
+
+
 BRIEF_STATION_OLD = "Оновіть станцію"
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
@@ -135,8 +150,13 @@ class CameraPreparation(QObject):
         rotation=None,
         presence=None,
         flying=lambda device_id: False,
+        flown_by=lambda device_id: "",
+        touch=None,
     ):
         super().__init__()
+        # Somebody else flies this camera (the group's list, the notes on the camera): nothing on it changes.
+        self._touch = touch or CameraTouch(armed=armed, flown_by=flown_by)
+        self._refusals = {}  # device → why the camera itself took no new settings (refusal_text)
         self._neighbours = neighbours
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
@@ -209,7 +229,9 @@ class CameraPreparation(QObject):
     def preparedFor(self, device_id):
         """What «Підготовка камери» put on this camera (for «Обладнання»)."""
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
-        return dict((item.get("openipcIdentity") or {}).get("prepared") or {})
+        prepared = dict((item.get("openipcIdentity") or {}).get("prepared") or {})
+        note = self._refusals.get(str(device_id or ""), "")
+        return dict(prepared, note=note) if note else prepared
 
     @Slot(str, result="QVariantMap")
     def flashFor(self, device_id):
@@ -237,6 +259,8 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or not _private(self._host(item)):
             return {}
+        if self._states.get(device_id) == "flown" or self._touch.why(device_id) == "flying":
+            return {}  # another station flies it: it cannot be checked now, and this one may only watch
         if not self.needs(item):
             unchecked = self._unchecked(device_id, PREPARED_WAIT_S) if self._rechecks(item) else {}
             return unchecked if unchecked.get("state") else {}
@@ -397,6 +421,9 @@ class CameraPreparation(QObject):
                 continue
             if self._busy_for(device_id) or self._flying(device_id):
                 continue
+            if self._touch.why(device_id):
+                self._flown(device_id)
+                continue
             self._busy = device_id
             if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
                 self._states.pop(device_id, None)  # nothing is said until it answers (_on_reached)
@@ -413,7 +440,7 @@ class CameraPreparation(QObject):
                 continue
             if item.get("onboardingState", "ready") != "ready" or now < self._rekey_next.get(device_id, 0):
                 continue
-            if not rotation.pending(device_id) or self._busy_for(device_id):
+            if not rotation.pending(device_id) or self._busy_for(device_id) or self._touch.why(device_id):
                 continue
             self._busy = device_id
             self._rekey_next[device_id] = now + RETRY_S
@@ -423,8 +450,8 @@ class CameraPreparation(QObject):
         # and is it still on the pinned build (updated by hand = off the home screen)? Never while armed (above).
         for item in items:
             device_id, host = item.get("id", ""), self._host(item)
-            if not self._rechecks(item):
-                continue  # only cameras on the home screen
+            if not self._rechecks(item) or self._touch.why(device_id):
+                continue  # only cameras on the home screen, never one that somebody flies
             since = now - self._checked.get(device_id, -1e9)
             waited = now - self._await.get(device_id, now)
             if device_id in self._await and waited < PREPARED_WAIT_S and not self._flying(device_id):
@@ -445,7 +472,7 @@ class CameraPreparation(QObject):
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
             if item.get("archived") or self.needs(item) or not prepared or prepared.get("id") or not _private(host):
                 continue
-            if now < self._stamp_next.get(device_id, 0):
+            if now < self._stamp_next.get(device_id, 0) or self._touch.why(device_id):
                 continue
             self._busy = device_id
             self._stamp_next[device_id] = now + RETRY_S
@@ -462,7 +489,7 @@ class CameraPreparation(QObject):
                 continue
             if item.get("onboardingState", "ready") != "ready" or not _private(host):
                 continue
-            if now < self._wg_next.get(device_id, 0):
+            if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id):
                 continue
             hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
             if not hub_due and not self._pass_due(device_id, prepared):
@@ -471,6 +498,21 @@ class CameraPreparation(QObject):
             self._wg_next[device_id] = now + RECHECK_S
             self._start(self._wg_sync, device_id, host)
             return
+
+    def _flown(self, device_id):
+        """Somebody flies this camera: looked at again in a minute."""
+        self._next[device_id] = self._clock() + RETRY_S
+        if self._states.get(device_id) != "flown":
+            self._states[device_id] = "flown"
+            self.changed.emit()
+
+    def _unless_flown(self, device_id, work):
+        """``work`` for a login: nothing is done on a camera that somebody flies (asked in the same login)."""
+
+        def action(session):
+            return {"state": "flown"} if self._touch.now(device_id, session) else work(session)
+
+        return action
 
     def _on_reached(self, device_id):
         if self._busy == device_id:
@@ -562,7 +604,9 @@ class CameraPreparation(QObject):
                 host,
                 self._identity_logins(device_id, host),
                 self._shell,
-                lambda session: dict(self._stamp_session(session, device_id), state="done"),
+                self._unless_flown(
+                    device_id, lambda session: dict(self._stamp_session(session, device_id), state="done")
+                ),
             )
             info = dict(answer)
         except Exception:  # noqa: BLE001 - tried again in a minute
@@ -590,7 +634,9 @@ class CameraPreparation(QObject):
         state = "unreachable"
         try:
             state = self._passwords.own_state(device_id, host) if self._passwords.has_own(device_id) else "ok"
-            if state == "stale":
+            if state == "stale" and self._touch.why(device_id):
+                state = "unreachable"  # somebody took off meanwhile: after the landing
+            elif state == "stale":
                 # Missed a change of the cameras' password («Втрачено»): the current one now, on the ground.
                 state = "ok" if self._passwords.ensure_now(device_id, host) else "unreachable"
             if state == "ok" and self._marks is not None:
@@ -721,8 +767,11 @@ class CameraPreparation(QObject):
                 host,
                 self._identity_logins(device_id, host, factory=bool(pending)),
                 self._shell,
-                lambda session: self._read_first(session, device_id),
+                self._unless_flown(device_id, lambda session: self._read_first(session, device_id)),
             )
+            if first.get("state") == "flown":
+                self._finished.emit(device_id, dict(result, state="flown"))
+                return
             if first.get("state") == "unreachable":
                 result["state"] = "offline"  # switched off: looked at again soon, no failure shown
                 if self._on_home(device_id):
@@ -807,9 +856,10 @@ class CameraPreparation(QObject):
                 cloudPass=cloud,
             )
 
-        answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, apply)
+        action = self._unless_flown(device_id, apply)
+        answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, action)
         state = answer.get("state")
-        if state in ("no-access", "failed"):
+        if state in ("no-access", "failed", "flown"):
             result["state"] = state
         elif state == "identity":
             result.update(answer)
@@ -850,15 +900,17 @@ class CameraPreparation(QObject):
         plain = wireguard_hub.plain_config(config)
         if (current or "").strip() == config.strip():
             return out
+        if self._touch.now(device_id, session):
+            return {"state": "armed"}  # they took off meanwhile: this link is not restarted under them
         # Only the hub's addresses changed: written without a restart (the link the video goes over stays up).
         code, _ = session.run(wireguard_hub.set_command(config, wireguard_hub.restart_needed(current, config)))
-        if code != 0 and plain != config:
+        if code != 0 and code not in camera_pass.REFUSED and plain != config:
             # An older uhwg (before the rendezvous, our image < v0.2.4) refuses its keys: the plain config there.
             out["meet"] = False
             if (current or "").strip() == plain.strip():
                 return out
             code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
-        return out if code == 0 else {"state": "failed"}
+        return out if code == 0 else {"state": camera_pass.REFUSED.get(code, "failed")}
 
     def _pass_step(self, session, device_id) -> dict:
         """The camera's own pass to the cloud (camera_pass; plan «акаунти і групи», step 4): {state: ok / old (a
@@ -887,7 +939,7 @@ class CameraPreparation(QObject):
         if what == "set":
             code, _ = session.run(camera_pass.set_command(current))
             if code != 0:
-                return {"state": "armed" if code == camera_pass.ARMED_EXIT else "failed"}
+                return {"state": camera_pass.REFUSED.get(code, "failed")}
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         key = ((out or "").strip().splitlines() or [""])[-1]
         cloud = False
@@ -982,7 +1034,10 @@ class CameraPreparation(QObject):
             ours = self._key_only(device_id)
             logins = self._logins(device_id, host) if ours else self._identity_logins(device_id, host)
             answer = camera_setup.with_camera(
-                host, logins, self._shell, lambda session: self._rekey_session(session, device_id, ours)
+                host,
+                logins,
+                self._shell,
+                self._unless_flown(device_id, lambda session: self._rekey_session(session, device_id, ours)),
             )
             answer = dict(answer, ok=answer.get("state") == "done" and bool(answer.get("ok")))
             if answer["ok"] and not ours:
@@ -1011,12 +1066,15 @@ class CameraPreparation(QObject):
                 host,
                 self._logins(device_id, host),
                 self._shell,
-                lambda session: {
-                    "state": "done",
-                    "wireguard": self._wireguard_step(session, device_id),
-                    "keys": self._keys_step(session, device_id),
-                    "cloudPass": self._pass_step(session, device_id),
-                },
+                self._unless_flown(
+                    device_id,
+                    lambda session: {
+                        "state": "done",
+                        "wireguard": self._wireguard_step(session, device_id),
+                        "keys": self._keys_step(session, device_id),
+                        "cloudPass": self._pass_step(session, device_id),
+                    },
+                ),
             )
         except Exception:  # noqa: BLE001 - tried again in 5 minutes
             pass
@@ -1029,7 +1087,9 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
         cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
-        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "failed"):
+        if answer.get("state") == "done":
+            self._refusals[device_id] = refusal_text(wireguard, cloud)
+        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
             self._devices.mark_prepared(device_id, prepared)
             if cloud.get("state") == "other":
@@ -1107,6 +1167,7 @@ class CameraPreparation(QObject):
             self.changed.emit()
             self._soon()
             return
+        self._refusals[device_id] = refusal_text(result.get("wireguard"), result.get("cloudPass"))
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
         update = result.pop("update", None)
         newer = result.pop("newer", None)

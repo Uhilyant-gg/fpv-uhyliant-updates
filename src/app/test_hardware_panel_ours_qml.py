@@ -42,6 +42,11 @@ assert find('hardwareCameraPrepare') is None, 'a finished preparation needs no l
 texts = [o.property('text') for o in hw.findChildren(QObject)]
 assert not any(isinstance(t, str) and ('пароль ✗' in t or 'ZeroTier' in t) for t in texts), texts
 assert find('hardwareCameraSoftware').property('text') == 'Uhiles 0.2.0-a1261e7 · агент працює', find('hardwareCameraSoftware').property('text')
+assert find('hardwareCameraRefused') is None
+note = 'На камері немає вільного місця: нові налаштування не записано, діють старі.'
+put('cameraPrepare', Prepare(states={}, prepared={'v': 3, 'ours': True, 'note': note}))
+app.processEvents()
+assert find('hardwareCameraRefused').property('text') == note, 'the camera refused the settings: said plainly'
 import os
 shot = os.environ.get('UH_SHOT')
 if shot:

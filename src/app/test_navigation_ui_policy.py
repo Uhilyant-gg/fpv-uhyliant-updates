@@ -334,7 +334,8 @@ def test_closing_the_window_in_flight_asks_first():
     quit_confirm = (Path(__file__).parent / 'QuitConfirm.qml').read_text(encoding='utf-8')
     handler = main[main.index('onClosing: function (close)') :]
     handler = handler[: handler.index('closingDown = true;')]
-    assert 'if (!closingDown && connected)' in handler
+    # … and with an armed drone left at home with «Вийти» (audit 2.1.48 F14)
+    assert 'if (!closingDown && (connected || (t.connected === true && t.armed === true)))' in handler
     assert 'close.accepted = false;' in handler and 'quitConfirm.open();' in handler
     assert 'w.closingDown = true;' in quit_confirm and quit_confirm.index('w.closingDown = true;') < quit_confirm.index(
         'w.close();'

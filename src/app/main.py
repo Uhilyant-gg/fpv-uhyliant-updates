@@ -3,6 +3,7 @@ from pathlib import Path
 from json_store import write_json_atomic
 
 PROCESS_STARTED_AT = time.monotonic()
+RESTART_LOOK_MS = 2000  # a restart that had to wait: may it go now?
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
@@ -240,13 +241,26 @@ def _shutdown_log(name, error):
     print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
 
-def watch_restart(rt, app):
+def watch_restart(rt, app, later=None):
     """The arguments to start again with (filled when an account or group change needs a new start)."""
     restart_args = []
+    waits = []
+    if later is None:
+        from PySide6.QtCore import QTimer
+
+        later = QTimer.singleShot
+
+    def look_again():
+        waits.clear()
+        restart_for_account()
 
     def restart_for_account():
-        # Never in flight: a restart drops the video and the control; the request is dropped and asked again later.
-        if rt.account.inFlight:
+        # Never in flight or with an armed drone (also left at home with «Вийти»): a restart drops the video and the
+        # control. It waits and comes by itself once the drone is disarmed (audit 2.1.48 F11).
+        if not rt.restart_allowed():
+            if not waits:
+                waits.append(True)
+                later(RESTART_LOOK_MS, look_again)
             return
         # Each account has its own data, opened at start: start again with the chosen one. The new
         # process starts only after this one has shut down and saved everything (see the end of main).

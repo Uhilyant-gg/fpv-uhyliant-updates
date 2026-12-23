@@ -1916,7 +1916,7 @@ def run_ours_no_logins(t, devices, connections, agent, ask_status, shell, login,
             rt.refresh()
         if time.monotonic() > end - 10 and not late:
             late = len(fc_bytes)
-    guard._noted_at = -1e9  # a note due now goes through the kept session too
+    # a note goes through the kept session too
     guard.tick()
     starlink.setActive(False)
     agent.fc_stop()
@@ -2119,9 +2119,48 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     with shell_for(host) as session:
         _, after = session.run(f"cat {camera_agent.PID_FILE}")
     t.check("той самий агент увесь час", pid.strip() and pid.strip() == after.strip(), (pid, after))
+    stranger_station(t, agent, shell_for, after)
     other._ensure_timer.stop()
     other._stop_sending()
     fly(0.5)
+
+
+def stranger_station(t, agent, shell_for, pid):
+    """Audit 2.1.48 F1, F4, F9 on the camera's own busybox: a third station never stops an agent that flies or may fly,
+    neither the parked one its station took back, and sees another station's «armed» beside its own «unknown»."""
+    import camera_agent
+    import camera_guard
+    from camera_touch import CameraTouch
+
+    me, stranger = agent._me(), "0123456789abcdef"
+    with shell_for(agent._host) as session:
+
+        def refused(left=""):
+            return camera_agent.guard_said(
+                *session.run(camera_agent.agent_guard(stranger, "ПК В", control=False, left=left))
+            )
+
+        try:
+            t.check("чужа станція не зупиняє агента, що керує", refused() == "foreign" and refused(me) == "foreign")
+            session.run(camera_agent.PARK)
+            t.check("залишений на землі агент можна замінити", refused(me) == "", refused(me))
+            code, _ = session.run(camera_agent.unpark_command(me))
+            t.check("його станція повернулась: знову не можна", code == 0 and refused(me) == "foreign", code)
+            session.run(camera_guard.note_command(True, me))
+            session.run(camera_guard.note_command(None, stranger))
+            touch = CameraTouch(armed=lambda: None, station=lambda: stranger)
+            _, old = session.run(f"cat {camera_guard.NOTE}")
+            t.check(
+                "записка «заармлено» першої станції лишається поруч із «не знаю» другої",
+                touch.look(session) == "flying" and "armed=1" in old,
+                old,
+            )
+            session.run(camera_guard.note_command(False, me))
+            t.check("після посадки камеру знову можна чіпати", touch.look(session) == "")
+            _, now = session.run(f"cat {camera_agent.PID_FILE}")
+            t.check("агент той самий", now.strip() == pid.strip(), (pid, now))
+        finally:
+            session.run(f"rm -f {camera_guard.NOTE} {camera_guard.NOTE}.* {camera_agent.CLAIM}")
 
 
 def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
@@ -2582,7 +2621,8 @@ def run_ours_meet(t, host, shell, login):
         hub.checkReach()
         camera(f"echo {home}:{wh.PORT} > {rootfs_hub_at()}")
         with shell(host, *login) as session:
-            out = camera_prepare.CameraPreparation._wireguard_step(SimpleNamespace(_wireguard=hub), session, DEVICE_ID)
+            station = SimpleNamespace(_wireguard=hub, _touch=camera_prepare.CameraTouch(armed=lambda: False))
+            out = camera_prepare.CameraPreparation._wireguard_step(station, session, DEVICE_ID)
             _, conf = session.run(f"cat {wh.CAMERA_CONFIG}")
             _, camera_key = session.run(wh.PUBKEY_COMMAND)
         stand_in.public[meet.id_for(camera_key.strip())] = sim
@@ -2698,14 +2738,14 @@ def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camer
         return {p["key"] for p in camera_pass.parse_peers(camera(camera_pass.PEER_LIST_COMMAND)[1])}
 
     try:
-        camera(camera_guard.note_command(False))
+        camera(camera_guard.note_command(False, "0123456789abcdef"))
         code, _ = camera(camera_pass.peers_command(lines))
         t.check(
             "камера тримає дві станції групи, а хаб на зв’язку як був",
             code == 0 and peers() == {st1, st2} and alive(""),
             camera("uhwg status")[1],
         )
-        camera(camera_guard.note_command(True))
+        camera(camera_guard.note_command(True, "0123456789abcdef"))
         code, _ = camera(camera_pass.peers_command(lines[:1]))
         t.check(
             "дрон заармлений: камера відмовляє міняти станції",
@@ -2715,7 +2755,7 @@ def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camer
         t.check("станцію видалено з групи (хмара)", camera_pass.write_removed(camera_key, current, [st1], base=url))
         camera("uhwg removed-tick")
         t.check("у польоті камера видалену станцію не чіпає", peers() == {st1, st2}, peers())
-        camera(camera_guard.note_command(False))
+        camera(camera_guard.note_command(False, "0123456789abcdef"))
         camera("uhwg removed-tick")
         t.check(
             "після посадки камера сама прибрала видалену станцію, решта й хаб на місці",
@@ -2723,7 +2763,7 @@ def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camer
             peers(),
         )
     finally:
-        camera(f"rm -f {camera_guard.NOTE}")
+        camera(f"rm -f {camera_guard.NOTE} {camera_guard.NOTE}.*")
         camera(camera_pass.peers_command([]))
 
 
@@ -3195,6 +3235,10 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
     devices.activeId = DEVICE_ID
     agent._ensure()
     t.check("агент камери знову працює", bool(agent._session) and t.admin.state()["agentRunning"], agent.message)
+    # This agent has no Credential Manager, so for the camera it is another station: the next step's one would wait 20 s
+    # for its start to end (agent_guard, «starting»).
+    with shell(host, *login) as session:
+        session.run(f"rm -f {camera_agent.CLAIM}")
 
 
 # The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of

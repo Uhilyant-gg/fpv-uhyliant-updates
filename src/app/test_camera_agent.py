@@ -385,6 +385,11 @@ def test_mavlink_override_parses(tmp_path, agent_binary):
 
 
 # --- the station side -----------------------------------------------------------------------
+def _said(command):
+    """A camera where nothing of ours runs: its clock is all the session look brings."""
+    return (0, "now=900\n" if command == ca.READ_SESSION else "")
+
+
 class Shell:
     def __init__(self):
         self.ran, self.files = [], {}
@@ -397,7 +402,7 @@ class Shell:
 
     def run(self, command):
         self.ran.append(command)
-        return (0, "")
+        return _said(command)
 
     def put(self, path, data, mode):
         self.files[path] = (data, mode)
@@ -960,6 +965,8 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
     conf = shell.files[ca.CONF][0].decode()
     assert "control=2" in conf and "port=/dev/ttyS2" in conf, "status only: the FC's port read, steered only once on"
     start = next(c for c in shell.ran if "start-stop-daemon" in c)
+    guard, start = start.split(f"> {ca.CLAIM}; ", 1)
+    assert guard.startswith("uh_me="), "whose agent runs there is looked at in the same command as the kill"
     assert start.startswith(
         fl.speed_once("/dev/ttyS2", 115200, hold=ca.NO_FC)
     ), "the port is never opened only to read its speed: known = untouched, else set in one open"
@@ -990,7 +997,10 @@ def test_the_agent_runs_on_every_connected_camera_with_status_only(tmp_path):
 def test_an_agent_left_running_is_not_touched_while_the_drone_may_fly(tmp_path):
     (tmp_path / "agent.json").write_text('{"steering": true}')  # the station's last agent had the controls
     agent, shell, *_ = make(tmp_path, armed=None)
-    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.STEERING_PIDS else (0, ""))[1]
+    shell.run = lambda command: (
+        shell.ran.append(command),
+        (0, "812\n") if command == ca.STEERING_PIDS else _said(command),
+    )[1]
     agent._ensure()  # the key on the camera first (none here)
     agent._ensure()
     assert shell.ran == [ca.READ_SESSION, ca.STEERING_PIDS] and not shell.files, "nothing killed, nothing written"
@@ -2565,7 +2575,7 @@ def test_a_young_camera_gets_the_agent_without_the_fc_port_and_the_port_later(tm
 
     def run(command):
         shell.ran.append(command)
-        return next(answers) if "start-stop-daemon" in command else (0, "")
+        return next(answers) if "start-stop-daemon" in command else _said(command)
 
     shell.run = run
     before = time.monotonic()
@@ -2596,7 +2606,7 @@ def test_the_fc_port_goes_in_when_the_agents_report_says_calm_and_once_only_afte
 
     def run(command):
         shell.ran.append(command)
-        return next(answers) if "start-stop-daemon" in command else (0, "")
+        return next(answers) if "start-stop-daemon" in command else _said(command)
 
     def starts():
         return sum("start-stop-daemon" in c for c in shell.ran)
@@ -2700,12 +2710,12 @@ def test_the_agent_is_not_put_again_when_its_md5_matches(tmp_path):
 
     def run(command):
         shell.ran.append(command)
-        return (0, same + "\n-\n-\n") if command == ca.AGENT_LOOK else (0, "")
+        return (0, same + "\n-\n-\n") if command == ca.AGENT_LOOK else _said(command)
 
     shell.run = run
     agent._ensure()
     assert ca.AGENT not in shell.files, "the same program is not sent again"
-    assert not any(c == f"{ca.KILL_AGENTS}; true" for c in shell.ran), "nor the running one killed for it"
+    assert not any(c.endswith(f"; {ca.KILL_AGENTS}; true") for c in shell.ran), "nor the running one killed for it"
     assert ca.CONF in shell.files and any("start-stop-daemon" in c for c in shell.ran)
 
 
@@ -2734,7 +2744,7 @@ def test_the_overlay_copy_is_removed_when_the_image_has_the_same_agent(tmp_path)
             return 0, f"{'b' * 32}\n{same}\noverlay\n"
         if command == ca.DROP_OVERLAY_AGENT:
             return 0, same + "\n"
-        return 0, ""
+        return _said(command)
 
     shell.run = run
     agent._ensure()
@@ -2757,7 +2767,7 @@ def test_the_images_agent_runs_from_rom_while_the_removed_copy_is_still_seen(tmp
             return 0, f"{'b' * 32}\n{same}\noverlay\n"
         if command == ca.DROP_OVERLAY_AGENT:
             return 0, "b" * 32 + "\n"  # the old program, still mapped by the scanner
-        return 0, ""
+        return _said(command)
 
     shell.run = run
     agent._ensure()
@@ -2851,10 +2861,10 @@ def flight_start_timing(tmp_path):
             if "start-stop-daemon" in command:
                 mark("agent starting")
                 released.wait(2.2 + 2.0)
-                return 0, ""
+                return _said(command)
             if command == ca.AGENT_LOOK:
                 return 0, md5 + "\n-\n-\n"
-            return 0, ""
+            return _said(command)
 
         def put(self, path, data, mode):
             time.sleep(0.05)
@@ -2993,7 +3003,7 @@ def test_a_camera_without_a_flight_controller_still_says_so_on_the_home_screen(t
 
 def test_a_port_that_must_wait_says_why_when_control_is_asked(tmp_path):
     agent, shell, *_ = make(tmp_path)
-    shell.run = lambda c: (shell.ran.append(c) or ((0, "UHFC-WAIT busy 400") if "start-stop-daemon" in c else (0, "")))
+    shell.run = lambda c: (shell.ran.append(c) or ((0, "UHFC-WAIT busy 400") if "start-stop-daemon" in c else _said(c)))
     agent.setEnabled(True)
     assert not agent.enabled
     assert (
@@ -3273,7 +3283,10 @@ def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_
     long_ago = time.monotonic() - ca.SILENT_S - 1
     agent._status_at = agent._started_at = long_ago  # the camera rebooted: no answer
     shell.ran.clear()
-    shell.run = lambda command: (shell.ran.append(command), (0, "812\n") if command == ca.STEERING_PIDS else (0, ""))[1]
+    shell.run = lambda command: (
+        shell.ran.append(command),
+        (0, "812\n") if command == ca.STEERING_PIDS else _said(command),
+    )[1]
     files = dict(shell.files)
     agent._ensure()
     assert shell.ran == [ca.STEERING_PIDS, ca.READ_SESSION], "only looked at: whose agent it is"
@@ -3282,7 +3295,7 @@ def test_a_camera_that_rebooted_in_flight_gets_its_agent_back_with_the_controls_
     agent._next_try = 0.0
     agent._status_at = agent._started_at = long_ago
     shell.ran.clear()
-    shell.run = lambda command: (shell.ran.append(command), (0, ""))[1]  # nothing runs on the rebooted camera
+    shell.run = lambda command: (shell.ran.append(command), _said(command))[1]  # nothing runs on the rebooted camera
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran) and not any(ca.KILL_AGENTS == c for c in shell.ran)
     assert "control=1" in shell.files[ca.CONF][0].decode(), "started again with the controls the pilot turned on"
@@ -3999,10 +4012,11 @@ def test_another_station_of_the_group_never_stops_or_takes_a_running_agent(tmp_p
 
 
 def test_a_status_only_agent_of_another_station_may_be_replaced(tmp_path):
-    """No port to steer (control=0): it cannot fly the drone, so it is no reason to leave the camera without status."""
+    """Parked (control=0) and nobody has asked it anything for minutes: no reason to leave the camera without status."""
     agent, shell, *_ = make(tmp_path, armed=None, auto=True, vault=_vault(b"o" * 32))
     plain = shell.run
-    shell.run = lambda c: (shell.ran.append(c) or (0, _session_file(control=0))) if c == ca.READ_SESSION else plain(c)
+    left = _session_file(control=0) + "heard=400\n"
+    shell.run = lambda c: (shell.ran.append(c) or (0, left)) if c == ca.READ_SESSION else plain(c)
     agent._ensure()
     assert agent._session and any("start-stop-daemon" in c for c in shell.ran)
 

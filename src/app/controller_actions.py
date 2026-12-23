@@ -335,6 +335,12 @@ class ControllerActions(QObject):
         self._controller = None
         return None
 
+    def throttleChannel(self) -> int | None:
+        """The radio's own throttle channel (index), learned from its sticks; None = no radio through our script."""
+        if self._via != "script":
+            return None
+        return next((ch for ch, name in self._stick_channels().items() if name == "газ"), None)
+
     def _stick_channels(self) -> dict[int, str]:
         """Channel → stick name. Through our script: learned from the sticks the script sends (stick_order; owner,
         2026-12-08: his radio is RETA, no choice to make), AETR until a stick has moved; as a joystick: the saved

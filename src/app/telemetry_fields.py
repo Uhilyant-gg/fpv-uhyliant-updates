@@ -15,6 +15,9 @@ from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal
 NORMALIZED_FIELDS = (
     "connected",
     "armed",
+    # When the controller said so (time.monotonic, stamped by the thread that read it): «Заборона арму» tells an answer
+    # from before the pilot's ARM from one after it (camera_agent, arm_block).
+    "armedAt",
     "flightMode",
     "batteryVoltage",
     "current",
@@ -52,6 +55,8 @@ NORMALIZED_FIELDS = (
     "windFromDeg",
     "windSpeed",
     "rssi",
+    "rssiSource",  # whose it is: "MSP", "RC_CHANNELS" (the drone's receiver) or "RADIO_STATUS" (a telemetry radio)
+    "rcReceiver",  # MAVLink SYS_STATUS: the controller has a radio receiver and it is healthy (None: not told)
     "rssiDbm",
     "linkQuality",
     "rcChannels",
