@@ -146,6 +146,11 @@ def make_application():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):
             pass
+    # Before Qt reads the displays: one too small in points at Windows' scale (125–200 %) gets a scale the whole
+    # window fits (audit 2.1.48, U9).
+    import screen_fit
+
+    screen_fit.apply()
     app = QGuiApplication(sys.argv)
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')

@@ -10,14 +10,34 @@ it again (the station's own search, also in the background).
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 import threading
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 REFRESH_MS = 5000
-# Adapters that are never the way to a camera.
-SKIP_PREFIXES = ("lo", "loopback", "vEthernet", "docker", "br-", "veth", "virbr")
+# Adapters that are never the way to a camera. «lo» only as the whole name (Linux' lo, lo0): as a prefix it also hid
+# Windows' «Local Area Connection» / «Local Network», and «Мережа ПК» said there is no network (audit 2.1.48, U12).
+SKIP_PREFIXES = ("loopback", "vEthernet", "docker", "br-", "veth", "virbr")
+SKIP_NAMES = re.compile(r"lo\d*", re.IGNORECASE)
+# Wi-Fi by the adapter's name in the Windows languages that do not call it «Wi-Fi» / «WLAN».
+WIFI_WORDS = (
+    "wi-fi",
+    "wifi",
+    "wlan",
+    "wireless",
+    "бездрот",
+    "беспровод",
+    "безжич",
+    "drahtlos",
+    "sans fil",
+    "inalámbric",
+)
+
+
+def skipped(name: str) -> bool:
+    return bool(SKIP_NAMES.fullmatch(name)) or name.lower().startswith(tuple(p.lower() for p in SKIP_PREFIXES))
 
 
 def read_adapters():
@@ -34,7 +54,7 @@ def read_adapters():
     out = []
     for name, items in addrs.items():
         stat = stats.get(name)
-        if stat is None or not stat.isup or name.lower().startswith(tuple(p.lower() for p in SKIP_PREFIXES)):
+        if stat is None or not stat.isup or skipped(name):
             continue
         for item in items:
             if getattr(item, "family", None) != socket.AF_INET:
@@ -55,7 +75,7 @@ def read_adapters():
                     "address": address,
                     "network": str(network),
                     "speedMbps": int(stat.speed or 0),
-                    "wifi": any(k in lowered for k in ("wi-fi", "wifi", "wlan", "wireless", "бездрот")),
+                    "wifi": any(k in lowered for k in WIFI_WORDS),
                 }
             )
     return out

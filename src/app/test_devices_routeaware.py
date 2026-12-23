@@ -159,6 +159,46 @@ class Tests(unittest.TestCase):
         self.assertNotIn('Unknown exception', d.scanStatus)
         self.assertNotIn('timeout', d.scanStatus)
 
+    def test_a_large_network_is_searched_in_two_parts_and_says_what_it_covered(self):
+        # Audit 2.1.48, U5: this PC's /24 in full, then only the live addresses of the rest; what was left is said.
+        asked, events = [], []
+        plan = {"targets": ["192.168.5.9"], "wide": ["192.168.6.1", "192.168.6.2", "192.168.7.3"], "skipped": 500}
+
+        def discover(targets, cancel, progress=None, on_found=None):
+            asked.append(list(targets))
+            return [{"host": h, "camera": True, "openipc": True} for h in targets if h != "192.168.6.2"]
+
+        worker = module.DiscoveryWorker([], plan=lambda: plan)
+        worker.done.connect(lambda items, cancelled, error: events.append((items, cancelled, error)))
+        with (
+            patch.object(module, "discover_targets", discover),
+            patch.object(module, "alive_hosts", lambda wide, cancel, progress=None: ["192.168.6.2", "192.168.7.3"]),
+        ):
+            worker.run()
+        self.assertEqual(asked, [["192.168.5.9"], ["192.168.6.2", "192.168.7.3"]])
+        items, cancelled, error = events[0]
+        self.assertEqual([i["host"] for i in items], ["192.168.5.9", "192.168.7.3"])
+        self.assertEqual((cancelled, error), (False, ""))
+        self.assertIn("ще 500", worker.note)
+        d = ErrorState()
+        d._worker = worker
+        module.Devices._on_done(d, [], False, "")
+        self.assertIn("впишіть її адресу вручну", d._scan_note)
+
+    def test_this_pcs_networks_come_with_their_real_mask(self):
+        import socket
+        from types import SimpleNamespace as NS
+
+        import psutil
+
+        stats = {"Ethernet": NS(isup=True), "Старий": NS(isup=False)}
+        addrs = {
+            "Ethernet": [NS(family=socket.AF_INET, address="10.1.2.3", netmask="255.255.252.0")],
+            "Старий": [NS(family=socket.AF_INET, address="192.168.9.9", netmask="255.255.255.0")],
+        }
+        with patch.object(psutil, "net_if_stats", lambda: stats), patch.object(psutil, "net_if_addrs", lambda: addrs):
+            self.assertEqual(self.orig(), [{"name": "10.1.2.3", "address": "10.1.2.3", "network": "10.1.0.0/22"}])
+
     def test_manual_result_for_unrequested_host_fails_closed(self):
         d = module.Devices()
         d._manual_busy = True

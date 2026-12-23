@@ -292,7 +292,8 @@ class CloudJoin:
                 answer = self.client.join(session, code, str(profile.get('callsign') or ''), station)
             except cloud_api.CloudError as error:
                 report('failed', text(error.code))
-                return {'status': 'failed'}
+                # «offline» (no cloud right now): group_runtime asks again by itself; a refusal stays final.
+                return {'status': 'failed', **({'error': 'offline'} if error.code == 'offline' else {})}
             gid = str(answer.get('id') or '')
         report('waiting', 'Запит надіслано. Чекаємо, поки власник або адмін групи погодить.', gid)
         while not self.cancelled:

@@ -130,6 +130,17 @@ def single_shot(delay, callback):
         app.processEvents()
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
+        # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
+        prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
+        prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
+        app.processEvents()
+        assert prep.blockFor('c1').get('state') == 'no-access', prep.blockFor('c1')
+        assert line.property('visible') and line.property('text') == 'Не впускає станцію · Ввести пароль ›', line.property('text')
+        assert line.property('asksPassword') is True and not fly.property('enabled')
+        prep._updates.pop('c1'); prep._driven.discard('c1')
+        prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
+        app.processEvents()
+        assert not line.property('visible')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
         assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
         # Owner 2026-12-20: a click on an icon CHOOSES that kind and never opens the ⚙; a kind that does not work

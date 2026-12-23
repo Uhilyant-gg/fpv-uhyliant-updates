@@ -444,7 +444,8 @@ def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, g
 ELEVATED_SCRIPT = r"""
 param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$ApplySha, [string]$Version)
 $ErrorActionPreference = 'Stop'
-if ($UserSid -notmatch '^S-1-5-21-[0-9-]+$') { exit 14 }
+# A local or domain account (S-1-5-21-…) or a work/school one (Microsoft Entra: S-1-12-1-…).
+if ($UserSid -notmatch '^S-1-(5-21|12-1)-[0-9-]+$') { exit 14 }
 if ($Msi) {
   # Copied where only administrators can write and its WireGuard signature checked THERE: the file in the user's temp
   # could have been swapped after the station's own check.
@@ -733,8 +734,16 @@ def _sha256_hex(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest().upper()
 
 
+# PowerShell closes a '…' string with any of these, not only the ASCII one: a Windows user «O’Brien» (the curly
+# apostrophe Windows keyboards and phones type) broke the command and WireGuard was never set up (audit 2.1.48, U18).
+PS_QUOTES = "'\u2018\u2019\u201a\u201b"
+# A person's account: local or domain (S-1-5-21-…), or work/school (Microsoft Entra, S-1-12-1-…: U13 — «не вдалося
+# визначити користувача Windows», no group on such a PC).
+USER_SID = re.compile(r"(S-1-(?:5-21|12-1)-[0-9-]+)")
+
+
 def _ps_quote(value) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
+    return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in str(value)) + "'"
 
 
 def elevated_arguments(script, apply, msi, sid) -> list[str]:
@@ -764,7 +773,7 @@ def current_user_sid(run=subprocess.run) -> str:
         )
     except (OSError, subprocess.SubprocessError):
         return ""
-    match = re.search(r"(S-1-5-21-[0-9-]+)", done.stdout or "")
+    match = USER_SID.search(done.stdout or "")
     return match.group(1) if match else ""
 
 

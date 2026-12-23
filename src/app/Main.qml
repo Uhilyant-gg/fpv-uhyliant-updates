@@ -11,8 +11,10 @@ ApplicationWindow {
     visible: true
     visibility: Window.Maximized
     flags: Qt.Window | Qt.FramelessWindowHint
-    minimumWidth: 1024
-    minimumHeight: 640
+    // Laid out for 1024×640 points. A display with fewer gets its own scale before Qt starts (screen_fit.py: Windows
+    // scale 125–200 %); one with fewer real pixels than that still gets the whole window: it shrinks to the display.
+    minimumWidth: Math.min(1024, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1024)
+    minimumHeight: Math.min(640, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 640)
     color: theme.bg
     title: appWindowTitle
     Theme {
