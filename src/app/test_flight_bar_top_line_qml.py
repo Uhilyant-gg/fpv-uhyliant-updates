@@ -128,14 +128,14 @@ def lines():
     out = QMetaObject.invokeMethod(bar, 'lineItems', Q_RETURN_ARG('QVariant'))
     out = out.toVariant() if hasattr(out, 'toVariant') else out
     return [(m['level'], m['text']) for m in out]
-# A ban of its own (the battery) is a message there: red while the station holds ARM.
-emit(props['armBlock'], reason='батарея: 3,20 В/банку', zone='other')
+# A ban of its own (never a low battery: that one blocks nothing, owner 2026-12-21) is a message there: red while the station holds ARM.
+emit(props['armBlock'], reason='камера: ще не готова', zone='other')
 settle()
-assert told() == 'ARM заборонено: батарея: 3,20 В/банку', told()
+assert told() == 'ARM заборонено: камера: ще не готова', told()
 assert places() == calm, (calm, places())
 emit(props['cameraAgent'], enabled=False)  # control goes past the station: it can only ask
 settle()
-assert lines()[0] == ('warn', 'ARM заборонено: батарея: 3,20 В/банку'), lines()
+assert lines()[0] == ('warn', 'ARM заборонено: камера: ще не готова'), lines()
 emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()
