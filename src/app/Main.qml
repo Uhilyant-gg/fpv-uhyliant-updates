@@ -1145,6 +1145,17 @@ ApplicationWindow {
                 anchors.topMargin: 6
                 anchors.horizontalCenter: parent.horizontalCenter
             }
+            // «Чистий екран» hides the bar, never its signal (owner 2026-12-23): the same line at the top edge.
+            Rectangle {
+                objectName: "cleanScreenLine"
+                visible: !flightBar.visible && flightBar.signalLevel !== "off"
+                color: flightBar.signalColor
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 4
+                z: 39
+            }
             FlightBar {
                 id: flightBar
                 objectName: "flightBar"

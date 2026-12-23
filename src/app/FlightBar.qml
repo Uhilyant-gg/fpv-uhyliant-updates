@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Static strip above the flight video. Only what matters in the air lives here:
-// the vehicle, one link block, one flight-controller block, recording, menu, hide, exit.
-// Everything set once (OSD, presets, streams) is in the menu; the silent preflight check's problems are on
-// «Зв’язок» / «Обладнання».
+// Static strip above the flight video (owner's approved design 2026-12-23): every element has a fixed place and a
+// fixed width, left to right: the stream's preset · «Керування» / «Відео» · ONE message · Starlink · Обладнання ·
+// REC · LIVE · help · «Вийти»; a thin line under it, the worst of the two channels. Red only for «no fresh
+// picture» and «commands do not reach the drone» (link_panel.py): what follows from it is grey.
 Rectangle {
  Theme { id: theme }
  id: root
@@ -13,9 +13,8 @@ Rectangle {
  signal openPresets(int stream, string name)
  signal openHardware()
  signal openConnection()
- signal openStarlink()
- // A click on the delay graph (owner 2026-12-16): «Графіки потоків», more charts of the streams.
  signal openCharts()
+ signal openStarlink()
  // A message's own button in the message line's list (MessageLine.qml): its key.
  signal messageAction(string key)
  signal openBroadcastSettings()
@@ -57,7 +56,12 @@ Rectangle {
  property color red: theme.bad
  // One stream: one line in a readable size (owner 2026-12-10); several: one smaller line each.
  readonly property int rowFont: streamRows.length > 1 ? 13 : 15
- implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8)
+ implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + signalLine.height
+ // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
+ property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
+ readonly property bool judged: panel.line !== undefined
+ readonly property bool videoRed: panel.videoRed === true
+ readonly property bool linkRed: videoRed || panel.controlsRed === true
  color: theme.surface
  border.color: theme.line
 
@@ -65,21 +69,8 @@ Rectangle {
   return telemetry.connected === true && (telemetry.freshness || {})[field] !== false &&
     telemetry[field] !== undefined && telemetry[field] !== null && telemetry[field] !== ""
  }
- // «Зв’язок»: the worst of the link's lines in its panel (owner, 2026-12-05); the delays when all is well.
+// What the «Зв’язок» window draws, for the block's hint and the message slot.
  ConnectionCheck { id: connectionCheck; video: root.video; transport: root.mainTransport; lost: root.linkLost; lostSeconds: root.linkLostSeconds }
- function linkValue() {
-  if (preflightLink.length && rank(problemsLevel(preflightLink)) >= rank(connectionCheck.level)) return problemShort(worstProblem(preflightLink))
-  if (connectionCheck.level !== "ready") return connectionCheck.reason
-  var parts = []
-  parts.push("дрон " + (root.droneMs >= 0 ? root.droneMs + " мс" : "—"))
-  if (root.compact) return parts[0]  // narrow: the drone only, the server in «Зв’язок»
-  var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
-  if (server === 0) parts.push("сервер тут")
-  else if (server > 0) parts.push("сервер " + server + " мс")
-  else if (server === -2) parts.push("сервер не відповідає")
-  return parts.join(" · ")
- }
- function linkLevel() { return root.worse(connectionCheck.level, root.problemsLevel(root.preflightLink)) }
  // The silent check at «Почати політ» (preflight_check.py): no window (owner, 2026-12-08), each problem it found is
  // on «Зв’язок» (link, Starlink) or «Обладнання» (battery, GPS) with its reason until the flight ends or it clears.
  readonly property bool preflightKnown: typeof preflightCheck !== "undefined" && preflightCheck !== null
@@ -101,7 +92,7 @@ Rectangle {
  // is yellow, a failed update is red.
  function dishBanLevel(reason) { return reason === "faulted" ? "problem" : (reason === "reboot-required" ? "attention" : "busy") }
  function armText() { return "ARM заборонено: " + armBlocked }
- // On the tile only what blocks it, in one word («Відео втрачено», «Батарея»; «ARM заборонено» is the chip beside); the whole reason is the first line of
+ // On the tile only what blocks it, in one word («Відео втрачено», «Батарея»; the ban itself is a message in the slot); the whole reason is the first line of
  // «Обладнання» and the hint (owner 2026-12-09: «не видно тексту попередження»).
  function armShort() { var head = armBlocked.split(":")[0].trim(); return head.charAt(0).toUpperCase() + head.slice(1) }
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
@@ -110,10 +101,13 @@ Rectangle {
  // The camera the station itself restarts (zone «restart»): ARM is held, but it is a process, not a fault (blue).
  readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
- function hardwareLevel() { return armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
+ // The ban's cause is the very event the red message tells (no picture, a dead link): nothing more is said and
+ // nothing else turns red for it.
+ readonly property bool armSameCause: linkRed && (armBlocked === "відео втрачено" || armBlocked.indexOf("Зв’язок") === 0)
+ function hardwareLevel() { return armByRestart ? worse("busy", problemsLevel(preflightHardware)) : armShownOnHardware && !armSameCause ? "problem" : worse(hardwareCheck.level, problemsLevel(preflightHardware)) }
  // The block's word: the check's own reason, or what the preflight found when that is worse.
  function hardwareValue() {
-  if (armShownOnHardware) return armShort()
+  if (armShownOnHardware && !armSameCause) return armShort()
   if (preflightHardware.length && rank(problemsLevel(preflightHardware)) >= rank(hardwareCheck.level)) return problemShort(worstProblem(preflightHardware))
   return hardwareCheck.reason
  }
@@ -146,6 +140,71 @@ Rectangle {
  // The station itself restarts the flown camera (from the command until it is back, camera_journal): a process, not a
  // fault; one that does not come back in time is told in red as any other loss.
  readonly property bool restarting: typeof linkMonitor !== "undefined" && linkMonitor !== null && (linkMonitor.rebooting === true || linkMonitor.cameraRestarting === true)
+ // The one message slot (owner 2026-12-23): the model's message first (link_panel.py), then what the station had
+ // to say that is not the same cause. Without the model (a part of the screen shown alone) as before.
+ function lineItems() {
+  var told = root.messages || []
+  var missing = root.sentence()
+  var ban = root.armMessage()
+  if (!root.judged) return (missing !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: missing, detail: ""}] : []).concat(ban, told)
+  var p = root.panel, out = [], colour = p.line
+  var trouble = colour === "bad" || colour === "warn" || colour === "busy"
+  var mine = [p.message].concat(p.other || []).filter(function (m) { return m && m.text })
+  var why = told.filter(function (m) { return m.key === "link" })
+  for (var i = 0; i < mine.length; i++)
+   out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
+  out = out.concat(ban)
+  if (root.secondSilent && !root.linkRed && colour !== "busy")
+   out.push({key: "cam2", level: "warn", text: "Камера 2 не шле відео", detail: ""})
+  var telemetryTold = false
+  for (var j = 0; j < told.length; j++) {
+   var m = told[j]
+   if (m.key === "link" || (root.linkRed && (m.key === "held" || m.key === "linkBack")) || (p.controlsRed === true && m.key === "control" && m.level === "bad")) continue
+   if (m.key === "linkWarn") { if (!trouble) out.push(Object.assign({}, m, {level: "info"})); continue }
+   if (m.key === "flightAlert") telemetryTold = true
+   out.push(m)
+  }
+  // The data of the flight controller missing over a good link; with no picture it is the same cause, said above.
+  if (!trouble && !telemetryTold && missing !== "" && root.fcSeen && !root.linkLost)
+   out.push({key: "sentence", level: "warn", text: missing, detail: ""})
+  // What the «Зв’язок» window and the check at «▶» know and the two channels do not.
+  if (!trouble && connectionCheck.reasons.length && !root.linkLost)
+   out.push({key: "chain", level: "info", text: "Зв’язок: " + connectionCheck.reasons[0], detail: ""})
+  if (!root.linkRed && root.preflightLink.length)
+   out.push({key: "preflight", level: "warn", text: "Перевірка перед польотом: " + root.problemShort(root.worstProblem(root.preflightLink)), detail: root.problemsText(root.preflightLink)})
+  if (!root.sim && typeof broadcastRuntime !== "undefined" && broadcastRuntime !== null && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active))
+   out.push({key: "broadcast", level: broadcastRuntime.statusLevel === "error" ? "warn" : "info", text: broadcastRuntime.status, detail: ""})
+  return out
+ }
+ // Camera 2 (USB) that sent video and stopped for 3 s: the two channels watch the flown video only, so it is told
+ // here (owner 2026-12-23: a USB camera may be there). Yellow, never red: the flown picture is there.
+ readonly property var secondRow: streamRows.filter(function (r) { return r.channel === 1 })[0] || null
+ readonly property bool secondDry: secondRow !== null && secondRow.fps <= 0
+ property bool secondSeen: false
+ property bool secondSilent: false
+ onSecondRowChanged: {
+  if (secondRow === null) secondSeen = false
+  else if (secondRow.fps > 0) secondSeen = true
+ }
+ onSecondDryChanged: if (!secondDry) secondSilent = false
+ Timer { interval: 3000; running: root.secondDry && root.secondSeen; onTriggered: root.secondSilent = true }
+ // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
+ // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
+ function armMessage() {
+  if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
+  return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
+    text: root.armText(),
+    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон вона не вимикає" : "Керування йде не через станцію: вона не може заборонити арм",
+    action: "Обладнання ›"}]
+ }
+ // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
+ // critical; "" while there is nothing to judge yet.
+ function linkButtonLevel() {
+  var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.panel.line] || "" : ""
+  if (level === "") return ""
+  if (connectionCheck.reasons.length) level = worse(level, "attention")
+  return root.preflightLink.length ? worse(level, problemsLevel(root.preflightLink)) : level
+ }
  // The delay to the drone over the chosen link (ms), -1 unknown.
  readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
@@ -215,60 +274,76 @@ Rectangle {
   Layout.minimumWidth: 34
   background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
- // The three state tiles (Зв’язок, Starlink, Обладнання) are one size whatever they say (owner 2026-12-16: «зменш
- // розміри плиток, зроби їх однаковими по розміру»): the caption above, the value under it cut with «…» inside the
- // tile — the whole text in the tile's hint — and a «(+N)» of more problems always seen.
- readonly property int tileWidth: compact ? 128 : 184
- readonly property int tileHeight: theme.target
- component Info: Button {
-  id: info
+ // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
+ readonly property int presetWidth: compact ? 210 : 264
+ readonly property int linkWidth: compact ? 184 : 216
+ // One row of the link block: the name, a short bar, the delay or «немає» / «стоїть», the trend.
+ component LinkRow: Row {
+  id: linkRow
+  property string title: ""
+  property var channel: ({})
+  readonly property string level: channel.level || "off"
+  readonly property color tone: level === "ok" ? root.green : level === "warn" ? root.amber : level === "bad" ? root.red : level === "busy" ? theme.busy : root.sub
+  spacing: 6
+  height: 17
+  PlainText { width: root.compact ? 62 : 74; anchors.verticalCenter: parent.verticalCenter; text: linkRow.title; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight }
+  Rectangle {
+   width: root.compact ? 34 : 48; height: 5; radius: 2.5; color: theme.line; anchors.verticalCenter: parent.verticalCenter
+   Rectangle { objectName: "linkShare"; width: parent.width * (linkRow.channel.share || 0); height: parent.height; radius: 2.5; color: linkRow.tone }
+  }
+  PlainText {
+   objectName: "linkValue"
+   width: 54; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight
+   text: linkRow.channel.word ? linkRow.channel.word : (linkRow.channel.ms === null || linkRow.channel.ms === undefined ? "—" : linkRow.channel.ms + " мс")
+   color: linkRow.level === "ok" ? root.fg : linkRow.tone
+   font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }
+  }
+  PlainText {
+   objectName: "linkTrend"
+   width: 12; anchors.verticalCenter: parent.verticalCenter
+   text: linkRow.channel.trend === "up" ? "↑" : linkRow.channel.trend === "down" ? "↓" : linkRow.channel.trend === "flat" ? "→" : ""
+   color: linkRow.channel.trend === "up" && linkRow.level !== "ok" ? linkRow.tone : root.sub
+   font.pixelSize: 13
+  }
+ }
+ // «Starlink» and «Обладнання»: an icon in its state's colour with the state's sign; the words in the hint and panel.
+ component StateIcon: Button {
+  id: stateButton
+  property string glyph: ""
   property string caption: ""
   property string value: ""
-  property color dot: "transparent"
-  property string level: ""
-  // Narrow screens: the word of what it is beside its coloured state, the value in the hint and the panel.
-  property bool compactCaption: true
-  default property alias extra: extraSlot.data
-  // «(+N)» / « · N с» at the end of the value: never cut away.
-  readonly property var parts: {
-   var m = /^(.*?)((?: \(\+\d+\))|(?: · \d+ с))$/.exec(info.value)
-   return m ? [m[1], m[2]] : [info.value, ""]
-  }
-  readonly property string shown: root.compact && info.compactCaption ? info.caption : info.parts[0]
-  // What did not fit, said whole at the end of the tile's hint (the hints below end with it).
-  readonly property string cutText: captionText.truncated || valueText.truncated ? " Повністю: " + info.caption + " — " + info.value + "." : ""
-  implicitWidth: root.tileWidth
-  implicitHeight: root.tileHeight
-  Layout.preferredWidth: root.tileWidth
-  Layout.preferredHeight: root.tileHeight
-  Layout.maximumWidth: root.tileWidth
-  Layout.minimumWidth: root.tileWidth
-  leftPadding: 6; rightPadding: 6; topPadding: 2; bottomPadding: 2
+  property string level: "unknown"
+  // A plain button, no state of its own: the icon in the text's colour and no sign.
+  property bool stateless: false
+  implicitWidth: 36; implicitHeight: theme.target
+  Layout.preferredWidth: 36; Layout.minimumWidth: 36; Layout.maximumWidth: 36
   flat: true
-  background: Rectangle { radius: 7; color: info.hovered ? theme.surface2 : "transparent"; border.color: info.hovered ? theme.line : "transparent" }
-  contentItem: RowLayout {
-   spacing: 5
-   PlainText { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 14; font.bold: true }
-   ColumnLayout {
-    spacing: 0
-    Layout.fillWidth: true
-    PlainText { id: captionText; visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-    RowLayout {
-     spacing: 0
-     Layout.fillWidth: true
-     PlainText { id: valueText; objectName: "infoValue"; text: info.shown; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(valueFull.advanceWidth) + 1 }
-     // The value's whole width (a Text's own implicit width follows its elided width): «(+N)» right after it.
-     TextMetrics { id: valueFull; font: valueText.font; text: valueText.text }
-     PlainText { objectName: "infoTail"; visible: text !== "" && info.shown === info.parts[0]; text: info.parts[1]; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 } }
-     Item { Layout.fillWidth: true }
-    }
-   }
-   Item { id: extraSlot; implicitWidth: children.length > 0 ? children[0].width : 0; implicitHeight: children.length > 0 ? children[0].height : 0; visible: children.length > 0 }
+  padding: 0
+  Accessible.name: caption + ": " + value
+  background: Rectangle { radius: 7; color: stateButton.hovered ? theme.surface2 : "transparent"; border.color: stateButton.hovered ? theme.line : "transparent" }
+  contentItem: Item {
+   Icon { anchors.centerIn: parent; name: stateButton.glyph; size: 22; color: stateButton.stateless ? theme.text : theme.stateColor(stateButton.level) }
+   PlainText { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.rightMargin: 1; text: stateButton.stateless ? "" : theme.stateIcon(stateButton.level); color: theme.stateColor(stateButton.level); font.pixelSize: 11; font.bold: true }
   }
+ }
+
+ // For the line Main.qml draws when the bar itself is hidden («Чистий екран»).
+ readonly property alias signalLevel: signalLine.level
+ readonly property alias signalColor: signalLine.color
+
+ // The pilot's peripheral signal: the worst of the two channels, over the whole width.
+ Rectangle {
+  id: signalLine
+  objectName: "flightBarLine"
+  readonly property string level: root.sim || !root.judged ? "off" : root.panel.line
+  anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+  height: 4
+  color: level === "ok" ? root.green : level === "warn" ? root.amber : level === "bad" ? root.red : level === "busy" ? theme.busy : theme.line
  }
 
  RowLayout {
   anchors.fill: parent
+  anchors.bottomMargin: signalLine.height
   anchors.leftMargin: 8
   anchors.rightMargin: 8
   spacing: 6
@@ -279,6 +354,7 @@ Rectangle {
    objectName: "flightBarStreams"
    visible: !root.sim
    spacing: 1
+   Layout.preferredWidth: root.presetWidth; Layout.minimumWidth: root.presetWidth; Layout.maximumWidth: root.presetWidth
    Layout.alignment: Qt.AlignVCenter
    Repeater {
     // By count, not by the list: the rows stay (and a menu stays open) while their numbers change.
@@ -291,17 +367,13 @@ Rectangle {
      flat: true
      padding: 0
      height: root.rowFont + 5
+     width: root.presetWidth
+     clip: true
      // Camera 2 (the USB camera's own stream, channel 1) has its own presets (owner 2026-12-16): secondPresets.
      readonly property bool second: modelData.channel === 1
      readonly property bool secondKnown: typeof secondPresets !== "undefined" && secondPresets !== null
      readonly property bool camera: modelData.channel === 0 || (row.second && row.secondKnown && secondPresets.available)
      readonly property bool auto: row.second ? (row.secondKnown && secondPresets.auto) : (videoPresets.label, videoPresets.autoFor(modelData.channel))
-     // Its own delay now and its losses (link_watch: «ping» camera 1, «ping2» camera 2), by the chain's thresholds.
-     readonly property var delay: root.watchGraph[row.second ? "ping2" : "ping"] || ({})
-     readonly property var lossNow: root.watchGraph[row.second ? "loss2" : "loss"] || ({})
-     readonly property var delayMs: row.delay.now === null || row.delay.now === undefined ? null : Number(row.delay.now)
-     readonly property string delayLevel: row.lostNow ? "bad" : (row.delayMs === null ? "" : (row.delay.level || ""))
-     readonly property string lossLevel: row.lossNow.now === null || row.lossNow.now === undefined ? "" : (row.lossNow.level || "")
      // Camera 2's stream asked for and not coming, or paused for the main video (decision A): its numbers amber.
      readonly property bool secondLagging: row.second && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.lagging === true
      readonly property bool keys: row.camera && modelData.channel === root.keysChannel
@@ -330,7 +402,8 @@ Rectangle {
      readonly property string tunnel: root.linkKind === "cloud" ? (root.linkKindLabel.replace(/^Через\s+/, "") || "тунель") : ""
      // Owner (2026-12-10): only what matters — preset · frames · Mbit/s, readable; colour only when something is wrong.
      // The codec, the size, the delay and the tunnel are in the hint.
-     readonly property bool lostNow: modelData.main && root.linkLost && !root.restarting
+     // No picture: its frames and bitrate are «—» in grey, the red is in «Відео» and the message.
+     readonly property bool lostNow: modelData.main && (root.videoRed || (root.linkLost && !root.restarting))
      contentItem: RowLayout {
       spacing: 7
       Rectangle {
@@ -343,36 +416,17 @@ Rectangle {
        border.color: row.second ? theme.cam2Line : "transparent"
        PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
       }
-      PlainText { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
+      PlainText { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth) }
       PlainText { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      PlainText { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
+      PlainText { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 && !row.lostNow ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.sub : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
       PlainText { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      PlainText { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
+      PlainText { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 && !row.lostNow ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.sub : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
         text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : "Відео зараз не доходить")
             + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }
-      }
-      // Its own delay now (owner 2026-12-16): «30 к/с · 4,3 Мбіт/с · 45 мс», amber / red by the chain's thresholds.
-      PlainText { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      PlainText {
-       objectName: "flightBarStreamDelay" + modelData.number
-       readonly property string level: row.delayLevel
-       text: row.lostNow ? "обрив" : (row.delayMs === null ? "— мс" : Math.round(row.delayMs) + " мс")
-       color: root.levelColor(level)
-       font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
-       HoverHint { delay: 400; text: "Пінг до дрона для цього потоку" + (row.second ? " (той самий шлях + його власна нерівність)" : "") + ": ≤100 мс зелений · ≤200 жовтий · вище червоний." }
-      }
-      // Its losses only when they are a problem (≥3 % amber, ≥10 % red).
-      PlainText {
-       objectName: "flightBarStreamLoss" + modelData.number
-       readonly property string level: row.lossLevel
-       visible: level === "warn" || level === "bad"
-       text: "втрати " + String(Math.round(Number(row.lossNow.now || 0) * 10) / 10).replace(".", ",") + " %"
-       color: root.levelColor(level)
-       font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
       }
       // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
       PlainText {
@@ -381,6 +435,7 @@ Rectangle {
        text: "TCP"; color: theme.warn; font.pixelSize: root.rowFont; font.bold: true; font.family: theme.mono
        HoverHint { delay: 400; text: "UDP не проходить, тому відео йде запасним способом, по TCP: затримка більша, при втратах картинка може зависати. Що робити — у «Зв’язок»." }
       }
+      Item { Layout.fillWidth: true }  // the row's words stay together at the left of its fixed place
      }
      onClicked: { if (root.readOnlyWhy !== "") return; presetMenu.channel = row.camera ? modelData.channel : -1; presetMenu.streamName = modelData.name; presetMenu.popup(row, 0, row.height) }
      // Under the Mbit/s's own hint (owner, 2.0.45 tests: a hint on top took the mouse from them).
@@ -578,99 +633,119 @@ Rectangle {
     onTriggered: root.openPresets(presetMenu.second ? 2 : 1, presetMenu.streamName)
    }
   }
-  // Right of the preset (owner 2026-12-10, in place of the two strips under «Зв’язок»): the delay's last minute as a
-  // line and the delay right now, lit at once when it jumps above its normal (LatencyPulse.qml); a click = «Зв’язок».
-  LatencyPulse {
-   objectName: "flightBarLatency"
-   // Nothing measured yet = no empty strip; its room goes to the message line (owner 2026-12-23).
-   visible: !root.sim && !empty
+  // «Керування» and «Відео» (owner 2026-12-23); a click = «Зв’язок» with the chain and the charts.
+  Button {
+   id: linkInfo
+   objectName: "flightBarLink"
+   visible: !root.sim
+   flat: true
+   padding: 0; leftPadding: 6
+   implicitHeight: theme.target
+   Layout.preferredWidth: root.linkWidth; Layout.minimumWidth: root.linkWidth; Layout.maximumWidth: root.linkWidth
    Layout.alignment: Qt.AlignVCenter
-   // The bar's full height (owner 2026-12-11 «збільш його розмір»); narrow bar: the number only, a little smaller.
-   Layout.preferredWidth: implicitWidth; Layout.minimumWidth: 90; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
-   graph: root.watchGraph
-   series: "ping"
-   // Only the graph (owner 2026-12-16): each row says its own delay now; a narrow bar gets a shorter line.
-   lineWidth: root.compact ? 100 : 180
-   TapHandler { onTapped: root.openCharts() }
+   background: Rectangle { radius: 7; color: linkInfo.hovered ? theme.surface2 : "transparent"; border.color: linkInfo.hovered ? theme.line : "transparent" }
+   contentItem: Column {
+    spacing: 0
+    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+    LinkRow { objectName: "flightBarLinkControls"; title: "Керування"; channel: root.panel.controls || ({}) }
+    LinkRow { objectName: "flightBarLinkVideo"; title: "Відео"; channel: root.panel.video || ({}) }
+   }
+   onClicked: root.openConnection()
+   readonly property string hint: {
+    var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
+    return "Керування: як швидко камера відповідає на команди. Відео: затримка картинки до екрана (оцінка станції). Стрілка — росте чи падає. Зв’язок"
+      + (root.linkKindLabel ? ": " + root.linkKindLabel : "")
+      + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
+      + (server > 0 ? " · сервер " + server + " мс" : (server === -2 ? " · сервер не відповідає" : "")) + ". "
+      + (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "")
+      + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "")
+      + "Натисніть — подробиці зв’язку й графіки."
+   }
+   HoverHint { text: linkInfo.hint }
   }
-  // The message line (owner 2026-12-16): what the banners over the video said, plus what is missing (sentence()),
-  // the most serious first. It takes the room left and gives it up first on a narrow bar.
+  // ONE message (owner 2026-12-23): calm when all works, else what happens and what to do; the other ones on a click.
   MessageLine {
    id: messageLine
    Layout.fillWidth: true
    Layout.minimumWidth: 0
-   Layout.leftMargin: 6
-   Layout.rightMargin: 6
+   Layout.preferredWidth: 0
+   Layout.leftMargin: 4
+   Layout.rightMargin: 4
    Layout.alignment: Qt.AlignVCenter
-   onActionRequested: function (key) { root.messageAction(key) }
-   items: (root.sentence() !== "" ? [{key: "sentence", level: root.linkLost ? "bad" : "warn", text: root.sentence(), detail: ""}] : []).concat(root.messages || [])
+   calmText: root.judged && !root.sim ? "Усе працює" : ""
+   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
+   items: root.lineItems()
   }
-
-  // The states on the right, just left of REC (owner 2026-12-10/11: «обладнання, зв’язок і старлінк перемісти в
-  // правий край панелі», «лівіше від кнопки запису»): Зв’язок, Starlink, Обладнання. «Пульт» is a line in «Обладнання».
-  Info {
-   id: linkInfo
-   objectName: "flightBarLink"
+  // «Графіки потоків» (owner 2026-12-23): one click, as from the delay graph the bar had before.
+  StateIcon {
+   objectName: "flightBarChartsOpen"
    visible: !root.sim
-   compactCaption: false
-   caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
-   value: root.linkValue()
-   level: root.linkLevel()
+   glyph: "heartbeat"
+   caption: "Графіки потоків"
+   value: "затримка, втрати, швидкість, кадри"
+   level: "ready"
+   stateless: true
+   onClicked: root.openCharts()
+   HoverHint { text: "Графіки потоків: затримка, втрати, швидкість, кадри, Starlink і пінг." }
+  }
+  // «Зв’язок» (owner 2026-12-23): its window's button, coloured by linkButtonLevel().
+  StateIcon {
+   objectName: "flightBarLinkOpen"
+   visible: !root.sim
+   glyph: "antenna-bars-5"
+   caption: "Зв’язок"
+   value: linkInfo.hint
+   level: root.linkButtonLevel() || "unknown"
+   stateless: root.linkButtonLevel() === ""
    onClicked: root.openConnection()
-   HoverHint { text: (connectionCheck.reasons.length ? "Зараз: " + connectionCheck.reasons.join("; ") + ". " : "") + (root.preflightLink.length ? "Перевірка перед польотом: " + root.problemsText(root.preflightLink) + ". " : "") + "Тип зв’язку, пінг до дрона і до сервера групи. Затримка за останню хвилину — графік біля пресета. Натисніть — графіки зв’язку." + linkInfo.cutText }
+   HoverHint { text: linkInfo.hint }
   }
-  Info {
-   id: starlinkStatus
-   objectName: "flightBarStarlinkStatus"
-   readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
-   readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
-   visible: !root.sim && known && (root.dishShown || starlinkDish.available || safety.blocked === true)
-   caption: "Starlink"
-   value: safety.blocked === true ? (safety["short"] || safety.text)
-     : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
-       + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
-   level: safety.blocked === true ? root.dishBanLevel(safety.reason)
-     : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
-   onClicked: root.openStarlink()
-   // The hint is a child of the block, not the block itself: its own properties are named through its id
-   // (2.1.2: «ReferenceError: safety is not defined»).
-   HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Стан антени Starlink і якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." + starlinkStatus.cutText }
-  }
-  // «ARM заборонено» (arm_block): ONE chip for every reason, beside the three tiles and never painting them (audit
-  // 2026-12-19). Red when the station really holds the switch, amber when it cannot (a radio wired straight to the
-  // flight controller), blue while only the dish's update forbids it.
   Item {
-   id: armChip
-   objectName: "flightBarArmChip"
-   visible: !root.sim && root.armBlocked !== ""
-   readonly property string level: root.armByDishOnly || root.armByRestart ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
-   Layout.preferredWidth: armChipText.implicitWidth + 28
-   Layout.preferredHeight: 26
-   Layout.alignment: Qt.AlignVCenter
-   Rectangle { anchors.fill: parent; radius: 13; color: theme.stateTint(armChip.level); border.color: theme.stateColor(armChip.level) }
-   PlainText { id: armChipText; anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + " ARM заборонено"; color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
-   MouseArea { anchors.fill: parent; onClicked: root.armByDishOnly ? root.openStarlink() : root.openHardware() }
-   HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") }
+   visible: !root.sim
+   Layout.preferredWidth: 36; Layout.minimumWidth: 36; Layout.maximumWidth: 36
+   Layout.preferredHeight: theme.target
+   StateIcon {
+    id: starlinkStatus
+    objectName: "flightBarStarlinkStatus"
+    anchors.fill: parent
+    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
+    readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
+    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
+    glyph: "satellite"
+    caption: "Starlink"
+    value: safety.blocked === true ? (safety["short"] || safety.text)
+      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+        + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
+    level: safety.blocked === true ? (safety.reason === "faulted" && root.linkRed ? "attention" : root.dishBanLevel(safety.reason))
+      : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")
+    onClicked: root.openStarlink()
+    // The hint is a child of the block, not the block itself: its own properties are named through its id
+    // (2.1.2: «ReferenceError: safety is not defined»).
+    HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Starlink — " + starlinkStatus.value + ". Стан антени й якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+   }
   }
-  // «Обладнання»: the hardware's state in a word (owner, 2026-12-02), last at the right edge.
-  Info {
+  StateIcon {
    id: hardwareInfo
    objectName: "flightBarHardware"
    visible: !root.sim
+   glyph: "cpu"
    caption: "Обладнання"
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
   BarButton {
    objectName: "dvrToggle"
    visible: !root.sim
+   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
    enabled: dvrRuntime.recording || dvrRuntime.canStart
-   text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
+   text: dvrRuntime.recording ? "● REC\n" + dvrRuntime.elapsedText : "● REC"
    font.bold: true
+   font.pixelSize: dvrRuntime.recording ? 11 : 14
+   padding: 0; topInset: 0; bottomInset: 0
    onClicked: dvrRuntime.toggle()
    contentItem: PlainText { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
@@ -679,25 +754,19 @@ Rectangle {
   BarButton {
    objectName: "broadcastToggle"
    visible: !root.sim
+   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
    // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
    // or retrying; without an address it is grey and opens the broadcast settings.
    readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
    enabled: !ready || broadcastRuntime.active || broadcastRuntime.canStart
-   text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
+   text: broadcastRuntime.streaming ? "◉ LIVE\n" + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
+   font.pixelSize: broadcastRuntime.streaming ? 11 : 14
+   padding: 0; topInset: 0; bottomInset: 0
    onClicked: !ready ? root.openBroadcastSettings() : broadcastRuntime.toggle()
    contentItem: PlainText { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
    HoverHint { text: !parent.ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
-  }
-  PlainText {
-   objectName: "broadcastNotice"
-   visible: !root.sim && !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
-   text: broadcastRuntime.status
-   color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
-   font.pixelSize: 12
-   elide: Text.ElideRight
-   Layout.maximumWidth: 240
   }
   // Setting up the flight screen (owner, 2026-12-05, option «А»): no panel over the video, the OSD settings sit
   // beside «⏏ Вийти».
@@ -721,9 +790,11 @@ Rectangle {
   BarButton {
    id: leaveButton
    objectName: "flightBarLeave"
-   text: root.compact ? "⏏" : "⏏ Вийти"
+   // A house (owner 2026-12-23): to the home screen. Drawn, so no new glyph in the icon font.
+   Layout.preferredWidth: 34
+   Accessible.name: "Вийти на головний"
    onClicked: root.leaveFlight()
-   contentItem: PlainText { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: Item { SidebarIcon { objectName: "flightBarLeaveIcon"; anchors.centerIn: parent; width: 20; height: 20; kind: "home"; color: theme.bad } }
    HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
   }
   BarButton {

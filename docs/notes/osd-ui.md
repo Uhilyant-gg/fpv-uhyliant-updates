@@ -2,6 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FLIGHT SCREEN TOP BAR (owner approved 2026-12-23, «так, роби панель за макетом», for 2.1.50; mockup
+  `docs/design/windows-concept/4-flight-top-bar.html`; CI and offscreen only, NOT checked by hand or in flight):
+  fixed places: preset · «Керування»/«Відео» (bar, ms, trend) · ONE message · «Графіки потоків» (plain) and «Зв’язок» (green / yellow for a trouble that does not stop the flight / red critical) (owner asked), Starlink and «Обладнання» icons · REC ·
+  LIVE · help · «Вийти»; a 4 px line under the bar = the worst of the two channels. ONE CAUSE, ONE RED PLACE: red only
+  for no new frame (0,5 s) or commands not reaching the drone; what follows is grey or «—». ALL MESSAGES IN THE ONE SLOT
+  (owner 2026-12-23): no ARM chip, «ARM заборонено: …» is a message; nothing more while its cause is already told. Model:
+  `link_panel.py` (pure; thresholds are its constants, no setting), fed by `link_panel_runtime.py`; yellow = worse than
+  this link's own normal (first 10 s) for 3 s, or picture delay over 150 ms; a colour holds 2 s. The FC failsafe time is
+  not read by the station, so «commands lost» = the agent's hold/failsafe or no answer for ≈1,2 s. Tones: one on yellow,
+  two on red (switch in «Звук з камери», or with the warnings on a camera without a microphone). The delay graph left the
+  bar; «Графіки потоків» opens from «Зв’язок». NO ADVICE to the pilot in the messages (owner 2026-12-23): only what
+  happened; camera 2 that stopped sending is told in yellow («Камера 2 не шле відео», after 3 s); REC and LIVE are narrow and never change size (the time is under the word), «Вийти» is a house (to the home screen); in «Чистий екран» the line stays at the top edge when the bar is hidden; an action is named only when something is to be pressed in the station. The ground warning of a low (not
+  charged) battery is told only before the first arm of the flight; in flight the low voltage is told as before.
 - INTERFACE AUDIT OF 2.1.48 (owner «yes» to every item, 2026-12-23, for 2.1.49; CI and offscreen only, NOT checked by hand):
   one «Прибрати пристрій» offline; «Зв’язок» never green without video; every number once in «Обладнання»; camera passwords and
   «Зробити копію» only when not in the cloud and something is not saved; DVR only MP4; no «Запустити відео» over the video, no

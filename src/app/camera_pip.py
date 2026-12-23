@@ -164,7 +164,7 @@ def device_name(dev: dict, names: dict | None = None) -> str:
         return KIND_TEXT["grabber"]
     if kind in KIND_TEXT:
         return f"{KIND_TEXT[kind]} ({label})" if label else KIND_TEXT[kind]
-    return label or "USB-пристрій"
+    return label or CAMERA_LABEL
 
 
 def problem_text(state: dict) -> str:

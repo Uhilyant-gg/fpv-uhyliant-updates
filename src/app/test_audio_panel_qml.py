@@ -21,6 +21,9 @@ auto = os.environ['GAIN_AUTO'] == '1'
 audio = Gain(state='playing', text='звук грає', available=True, playing=True, muted=False, volume=80, level=-20.0,
              clipping=False, gainAuto=auto, gainDb=9, gainNow=17, gainMax=24)
 ctx.setContextProperty('cameraAudio', audio)
+Link = make('LinkSound', {'sound': bool}, {'setSound': ((bool,), None, lambda self, v: calls.append(('tones', v)))})
+link = Link(sound=True)
+ctx.setContextProperty('linkPanel', link)
 panel = load('AudioPanel.qml')
 app.processEvents()
 def find(name):
@@ -46,6 +49,12 @@ else:
     assert text.property('text') == '+9 дБ', text.property('text')
     slider.setProperty('value', 15); slider.moved.emit()
     assert calls == [('db', 15)], calls
+# The one switch for the link's tones (owner 2026-12-23), with the sound settings, on by default.
+tones = find('audioLinkTones')
+assert tones.property('checked') and tones.property('text') == 'Сигнал, коли зв’язок погіршується', tones.property('text')
+del calls[:]
+tones.toggle(); tones.toggled.emit()
+assert calls == [('tones', False)], calls
 print('ok')
 """
 

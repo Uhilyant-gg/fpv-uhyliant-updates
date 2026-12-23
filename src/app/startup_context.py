@@ -42,6 +42,7 @@ def expose(rt):
         ('pcPower', rt.pc_power),
         ('linkDoctor', rt.link_doctor),
         ('linkWatch', rt.link_watch),
+        ('linkPanel', rt.link_panel),
         ('linkAutoFix', rt.link_autofix),
         ('cameraFollow', rt.camera_follow),
         ('udpCheck', rt.udp_test),

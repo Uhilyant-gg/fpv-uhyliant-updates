@@ -1,0 +1,351 @@
+"""The flight bar's one judgement of the link (owner's approved design, 2026-12-23): «Керування», «Відео», ONE
+message, the thin line under the bar and the sounds. Pure Python: fed with the station's own measurements a few times
+a second (link_panel_runtime.py), it sends nothing to the drone.
+
+Red only for (a) no fresh picture and (b) commands not reaching the drone. Yellow = clearly worse than this link's own
+normal (learnt in the first seconds) held for a few seconds, or a delay over a fixed ceiling. A colour holds at least
+HOLD_S and changes only on a steady change. No setting: the station decides.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from statistics import median
+
+TICK_S = 0.2
+
+# (a) No new frame for this long: the picture is not fresh.
+FROZEN_S = 0.5
+# No picture at all this long after «▶»: «немає» (link_monitor.STARTUP_GRACE_S).
+STARTUP_S = 8.0
+# (b) The camera's agent itself says «hold» / «failsafe» 0.5 s after the last command (its timeout_ms): red at once.
+# Its answers come 2×/s; this long beyond that pace without one (≈1.2 s of silence, two answers missing) is red too.
+# The station cannot read the flight controller's own failsafe time (no parameter it asks for says it), so these are
+# fixed: under half of the usual 1.5–3 s of Betaflight / ArduPilot.
+SILENT_RED_S = 0.7
+
+# Yellow.
+BASE_S = 10.0  # the link's own normal = the median of its first seconds
+ENTER_S = 3.0  # the worse state must hold this long (80 % of the samples)
+LEAVE_S = 3.0  # and be gone this long
+RED_LEAVE_S = 1.0
+HOLD_S = 2.0  # a colour is shown at least this long
+EASE = 0.85  # while yellow the thresholds are a little lower: no flicker on the edge
+VIDEO_CEILING_MS = 150.0  # the picture's delay, whatever the link's normal
+CONTROL_CEILING_MS = 200.0  # the round trip of the commands (the red band of the ping on the charts)
+DELAY_OVER_MS = 40.0  # over the normal by this…
+DELAY_OVER_SHARE = 0.5  # …or by half of it, whichever is more
+LOSS_PCT = 3.0  # video packets lost, and 2 points over the normal
+LOSS_OVER_PCT = 2.0
+CONTROL_LOSS_PCT = 20.0  # control frames lost over ~5 s
+FPS_SHARE = 0.5  # under half of the normal frames
+FROZEN_MS = 200.0  # the picture waited this long within the last second
+
+TREND_NOW_S = 3.0
+TREND_BEFORE_S = 10.0
+TREND_LEAST_MS = 15.0
+TREND_SHARE = 0.2
+LATE_TICK_S = 0.4  # the screen itself stood: what it has not counted yet is not judged
+QUIET_AFTER_RED_S = 5.0  # no yellow tone right after a red
+LOSS_AFTER_RED_S = 6.0  # the control frames' loss is counted over ~5 s
+
+RANK = {"off": 0, "ok": 1, "busy": 2, "warn": 3, "bad": 4}
+
+TEXT_DELAY = "Відео запізнюється"
+TEXT_BREAKS = "Відео з перебоями"
+TEXT_COMMANDS_LATE = "Команди запізнюються"
+TEXT_COMMANDS_LOST = "Команди губляться"
+
+
+def _message(level, text, detail=""):
+    return {"level": level, "text": text, "detail": detail}
+
+
+class _Channel:
+    """One of the two: its colour with the holding, its normal, its trend."""
+
+    def __init__(self):
+        self.level, self.since = "off", -1e9
+        self.why = ""  # the yellow cause's words
+        self.red_start = None
+        self.red_end = -1e9
+        self.red_seconds = 0
+        self._clear_from = None
+        self.new_normal()
+
+    def new_normal(self):
+        self.base: dict[str, float] = {}
+        self._learn: dict[str, list] = {}
+        self._learn_from = None
+        self.window: deque = deque()  # (t, the words of the worse state, "" = none)
+        self.delays: deque = deque()  # (t, ms)
+
+    def learn(self, now, values: dict):
+        if self.base:
+            return
+        if self._learn_from is None:
+            self._learn_from = now
+        for name, value in values.items():
+            if value is not None:
+                self._learn.setdefault(name, []).append(float(value))
+        if now - self._learn_from >= BASE_S:
+            self.base = {name: median(found) for name, found in self._learn.items() if found}
+
+    def judge_yellow(self, now, why):
+        """``why``: the words of what is worse now, "" = nothing. Returns "warn" while it counts."""
+        self.window.append((now, why))
+        while self.window and now - self.window[0][0] > max(ENTER_S, LEAVE_S):
+            self.window.popleft()
+        recent = [w for t, w in self.window if now - t <= ENTER_S]
+        full = now - self.window[0][0] >= ENTER_S - TICK_S * 1.5
+        said = [w for w in recent if w]
+        if self.level == "warn":
+            gone = full and not any(w for t, w in self.window if now - t <= LEAVE_S)
+            if said:
+                self.why = said[-1]
+            return "ok" if gone else "warn"
+        if full and len(said) >= 0.8 * len(recent):
+            self.why = said[-1]
+            return "warn"
+        return "ok"
+
+    def set(self, now, wanted):
+        """The colour, held: a worse one at once, a better one only after HOLD_S."""
+        if wanted == self.level:
+            return
+        if RANK[wanted] < RANK[self.level] and self.level in ("warn", "bad") and now - self.since < HOLD_S:
+            return
+        if self.level == "bad":
+            self.red_end = now
+        self.level, self.since = wanted, now
+
+    def red(self, now, lost) -> bool:
+        """Is it red now; keeps the red a moment after the cause is gone."""
+        if lost:
+            if self.red_start is None:
+                self.red_start = now
+            self._clear_from = None
+            return True
+        if self.red_start is None:
+            return False
+        if self._clear_from is None:
+            self._clear_from = now
+        if now - self._clear_from >= RED_LEAVE_S and now - self.since >= HOLD_S:
+            self.red_start = self._clear_from = None
+            return False
+        return True
+
+    def trend(self, now, ms) -> str:
+        if ms is not None:
+            self.delays.append((now, float(ms)))
+        while self.delays and now - self.delays[0][0] > TREND_NOW_S + TREND_BEFORE_S:
+            self.delays.popleft()
+        last = [v for t, v in self.delays if now - t <= TREND_NOW_S]
+        before = [v for t, v in self.delays if now - t > TREND_NOW_S]
+        if ms is None or not last or not before:
+            return ""
+        was, now_ms = median(before), median(last)
+        step = max(TREND_LEAST_MS, was * TREND_SHARE)
+        return "up" if now_ms - was >= step else ("down" if was - now_ms >= step else "flat")
+
+
+def _over(value, base, ceiling, ease) -> bool:
+    if value is None:
+        return False
+    if value > ceiling * ease:
+        return True
+    return base is not None and value > base + max(DELAY_OVER_MS, base * DELAY_OVER_SHARE) * ease
+
+
+class LinkPanel:
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        """A new flight: nothing learnt, nothing red."""
+        self.video, self.controls = _Channel(), _Channel()
+        self._started = self._last = None
+        self._key = None
+        self._commanded = False  # the commands have worked in this flight
+        self._line = "off"
+
+    # --- the two channels --------------------------------------------------------------------------------------
+    def _video(self, now, s, late):
+        ch = self.video
+        age, seen = s.get("frameAge"), bool(s.get("seenFrame"))
+        frozen = age is not None and age >= FROZEN_S if seen else now - self._started >= STARTUP_S
+        if late:
+            frozen = ch.red_start is not None
+        if s.get("restarting") and (frozen or not seen):
+            ch.red_start = None
+            ch.set(now, "busy")
+            ch.window.clear()
+            return {"frozen": False, "word": ""}
+        word = ("стоїть" if seen else "немає") if frozen else ""
+        if not seen and not frozen:
+            ch.set(now, "off")
+            return {"frozen": False, "word": ""}
+        ms = None if frozen else s.get("videoMs")
+        if not frozen:
+            ease = EASE if ch.level == "warn" else 1.0
+            fps, loss = s.get("fps"), float(s.get("lossPct") or 0)
+            base_fps, base_loss = ch.base.get("fps"), ch.base.get("loss", 0.0)
+            why = ""
+            if _over(ms, ch.base.get("ms"), VIDEO_CEILING_MS, ease):
+                why = TEXT_DELAY
+            elif (
+                (loss >= LOSS_PCT * ease and loss >= base_loss + LOSS_OVER_PCT * ease)
+                or (fps is not None and base_fps and fps < base_fps * FPS_SHARE / ease)
+                or float(s.get("frozenMs") or 0) >= FROZEN_MS * ease
+            ):
+                why = TEXT_BREAKS
+            yellow = ch.judge_yellow(now, why)
+            ch.learn(now, {"ms": ms, "fps": fps, "loss": loss})
+        if ch.red(now, frozen):
+            if frozen:
+                ch.red_seconds = max(1, int(max(age or 0, now - ch.red_start)))
+                ch.window.clear()
+            ch.set(now, "bad")
+        else:
+            ch.set(now, yellow)
+        return {"frozen": frozen, "word": word}
+
+    def _controls(self, now, s, late):
+        ch = self.controls
+        if not s.get("controls"):
+            ch.red_start = None
+            ch.level, ch.since = "off", now
+            ch.window.clear()
+            return {"lost": False, "word": ""}
+        state = s.get("agentState") or ""
+        silent = float(s.get("silentS") or 0)
+        lost = bool(s.get("lostWhy")) or state in ("hold", "failsafe") or silent >= SILENT_RED_S
+        if late:
+            lost = ch.red_start is not None
+        if s.get("restarting") and (lost or state != "active"):
+            ch.red_start = None
+            ch.set(now, "busy")
+            ch.window.clear()
+            return {"lost": False, "word": ""}
+        if state == "active" and not lost:
+            self._commanded = True
+        if not self._commanded:
+            ch.set(now, "off")  # never worked in this flight: nothing is «lost» yet
+            return {"lost": False, "word": ""}
+        yellow = "ok"
+        if not lost:
+            ms, loss = s.get("rttMs"), float(s.get("ctrlLossPct") or 0)
+            ease = EASE if ch.level == "warn" else 1.0
+            why = ""
+            if _over(ms, ch.base.get("ms"), CONTROL_CEILING_MS, ease):
+                why = TEXT_COMMANDS_LATE
+            # The count runs over ~5 s: right after a break it still holds that break, not a new trouble.
+            elif loss >= CONTROL_LOSS_PCT * ease and now - ch.red_end >= LOSS_AFTER_RED_S:
+                why = TEXT_COMMANDS_LOST
+            yellow = ch.judge_yellow(now, why)
+            ch.learn(now, {"ms": ms})
+        if ch.red(now, lost):
+            if lost:
+                ch.red_seconds = max(1, int(max(silent, now - ch.red_start)))
+                ch.window.clear()
+            ch.set(now, "bad")
+        else:
+            ch.set(now, yellow)
+        return {"lost": lost, "word": "немає" if lost else ""}
+
+    # --- the message -------------------------------------------------------------------------------------------
+    def _why_lost(self, s) -> str:
+        state = s.get("agentState") or ""
+        if s.get("lostWhy"):
+            return s["lostWhy"]
+        if state == "hold":
+            held = s.get("holdS")
+            up_to = f" до {held:g} с".replace(".", ",") if held else ""
+            return f"камера тримає{up_to}, далі failsafe"
+        if state == "failsafe":
+            return "працює failsafe польотника"
+        return "камера не відповідає"
+
+    def _messages(self, s, video, controls):
+        v, c = self.video, self.controls
+        frozen, lost = video["frozen"], controls["lost"]
+        picture = (
+            f"Картинка стоїть {v.red_seconds} с" if video["word"] == "стоїть" else f"Відео немає {v.red_seconds} с"
+        )
+        if frozen and lost:
+            return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}")]
+        out = []
+        if c.level == "bad":
+            if lost:
+                there = " · відео є" if v.level in ("ok", "warn") else ""
+                out.append(_message("bad", f"Команди не доходять {c.red_seconds} с · {self._why_lost(s)}{there}"))
+            else:
+                out.append(_message("bad", f"Команди не доходили {c.red_seconds} с · знову доходять"))
+        if v.level == "bad":
+            if frozen:
+                alive = " · керування працює" if c.level in ("ok", "warn") else ""
+                out.append(_message("bad", picture + alive))
+            else:
+                out.append(_message("bad", f"Картинка стояла {v.red_seconds} с · знову йде"))
+        if "busy" in (v.level, c.level):
+            out.append(_message("info", "Камера перезавантажується · відео повернеться саме"))
+        if v.level == "warn":
+            out.append(_message("warn", v.why))
+        if c.level == "warn":
+            out.append(_message("warn", c.why))
+        if not out and v.level == "off":
+            out.append(_message("info", "Чекаю відео від камери…"))
+        return out
+
+    def _part(self, ch, ms, word, trend, ceiling):
+        level = ch.level
+        if level == "off" and not word:
+            return {"level": "off", "ms": None, "word": "", "trend": "", "share": 0.0}
+        if word or level == "busy":
+            ms, trend = None, ""
+        share = 1.0 if word else (0.0 if ms is None else round(min(1.0, max(0.12, ms / (2 * ceiling))), 2))
+        return {
+            "level": level,
+            "ms": None if ms is None else int(round(ms)),
+            "word": word,
+            "trend": trend,
+            "share": share,
+        }
+
+    def update(self, now: float, s: dict) -> dict:
+        """One look: {controls, video, line, message, other, videoRed, controlsRed, sound}."""
+        if self._started is None:
+            self._started = now
+        late = self._last is not None and now - self._last > LATE_TICK_S
+        self._last = now
+        if s.get("key") != self._key:
+            self._key = s.get("key")
+            self.video.new_normal()
+            self.controls.new_normal()
+        video = self._video(now, s, late)
+        controls = self._controls(now, s, late)
+        video_ms = None if video["frozen"] else s.get("videoMs")
+        control_ms = None if controls["lost"] or not s.get("controls") else s.get("rttMs")
+        video_part = self._part(self.video, video_ms, video["word"], self.video.trend(now, video_ms), VIDEO_CEILING_MS)
+        control_part = self._part(
+            self.controls, control_ms, controls["word"], self.controls.trend(now, control_ms), CONTROL_CEILING_MS
+        )
+        messages = self._messages(s, video, controls)
+        line = max((self.video.level, self.controls.level), key=RANK.__getitem__)
+        sound = ""
+        if line == "bad" and self._line != "bad":
+            sound = "red"
+        elif line == "warn" and self._line in ("ok", "off"):
+            if now - max(self.video.red_end, self.controls.red_end) >= QUIET_AFTER_RED_S:
+                sound = "yellow"
+        self._line = line
+        return {
+            "controls": control_part,
+            "video": video_part,
+            "line": line,
+            "message": messages[0] if messages else {},
+            "other": messages[1:],
+            "videoRed": self.video.level == "bad",
+            "controlsRed": self.controls.level == "bad",
+            "sound": sound,
+        }

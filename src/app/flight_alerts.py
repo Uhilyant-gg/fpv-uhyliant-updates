@@ -156,7 +156,7 @@ def evaluate_alerts(
     """Return active alerts, most severe first: {"code", "level", "text"}.
 
     session: what this flight has seen (gpsSeen: a 3D fix was there; gpsQuiet: gps_source says the GPS is no
-    problem — no GPS on this drone, the pilot said so, or Starlink gives the position; disarmedRecently: the motors
+    problem — no GPS on this drone, the pilot said so, or Starlink gives the position; armedSeen: the drone was armed in this flight; disarmedRecently: the motors
     were switched off after being armed, within the last seconds: "air" = in the air for sure, disarmedAtM the height;
     True = where is not known). station: cameraTempC, cameraHeatLevel (the camera's
     agent eased the video for the heat: 1 or 2). Alerts switched off by the operator are left out.
@@ -255,6 +255,9 @@ def _volts(value: float) -> str:
 def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
     voltage = _fresh(telemetry, "batteryVoltage")
     if not limits["cellVoltageMin"] or voltage is None or voltage <= 0:
+        return []
+    # An uncharged battery is told on the ground only before the first arm (owner 2026-12-23).
+    if telemetry.get("armed") is False and session.get("armedSeen"):
         return []
     # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
     level = "warning" if telemetry.get("armed") is False else "critical"
