@@ -167,6 +167,17 @@ def test_nothing_is_written_when_somebody_took_off_while_the_package_was_on_its_
     assert index(camera, "install") == -1 and not marks.pending_for("c1")
 
 
+def test_nothing_is_written_when_somebody_took_off_during_the_backup_of_the_old_flash(tmp_path):
+    camera = Camera("", asked=True)
+    reflash, marks = reflash_of(tmp_path, camera, backup_root=lambda: tmp_path)
+    flown = []
+    reflash._save_flash = lambda session, device_id, root: flown.append("flying")
+    reflash._touch.look = lambda session: "".join(flown)
+    reflash.start("c1", True)
+    assert reflash.stateFor("c1") == {"state": "failed", "text": TEXT["flying"]}
+    assert index(camera, "fw_setenv") == -1 and index(camera, " install ") == -1 and not marks.pending_for("c1")
+
+
 @pytest.mark.parametrize("asked", (True, False))
 def test_one_copy_becomes_two(tmp_path, asked):
     camera = Camera("", asked=asked)

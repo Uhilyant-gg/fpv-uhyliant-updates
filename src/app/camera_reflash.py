@@ -527,6 +527,10 @@ class CameraReflash(QObject):
                     self._save_flash(session, device_id, backup)
                 except (camera_flash_backup.BackupError, OSError):
                     pass
+                why = self._touch.now(device_id, session)  # that took minutes: they may have taken off meanwhile
+                if why:
+                    session.run(f"rm -f {PACKAGE}")
+                    return {"state": "failed", "text": TEXT[why]}
             # Its settings go along; should they be lost, the camera still knows its station by these (as after a wipe).
             session.run(own_firmware.env_command([key_line], device_id))
         self._marks.add_pending(device_id, macs, "network", token="", host=host)
