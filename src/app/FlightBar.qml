@@ -119,6 +119,9 @@ Rectangle {
  }
  // A drone without a flight-controller link is not a fault until its data has been seen in this flight.
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
+ // Setting up the flight screen without a drone: nothing of a drone on the bar (owner 2026-12-23), only the settings
+ // and «Вийти».
+ readonly property bool sim: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
  // The flight controller's data arrive now; only the old ones kept (marked stale) are not data.
  readonly property bool fcLive: telemetry.connected === true && telemetry.health !== "stale"
  // What is missing, said in words (nothing when everything works).
@@ -128,7 +131,7 @@ Rectangle {
  readonly property var menus: [messageLine.listPopup]
  function sentence() {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
-  if (typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active) return ""
+  if (root.sim) return ""
   // The station's own camera reboot: «Камера перезавантажується · ~N с» says it (FlightMessages), not a lost link.
   // The video comes back first, the controller's data (the camera's agent) a little later: still that restart, not a
   // new trouble (bench 2.1.45, bug 1: yellow «Немає ні відео, ні даних» after the picture was back).
@@ -205,12 +208,6 @@ Rectangle {
  // The last minute of the link (link_watch.py), the same the «Зв’язок» window draws.
  readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
- function fcValue() {
-  if (telemetry.connected === true && !fcLive) return "дані не оновлюються"
-  if (telemetry.connected !== true) return root.fcSeen ? "немає даних" : "не підключено"
-  if (fresh("batteryVoltage")) return "АКБ " + Number(telemetry.batteryVoltage).toFixed(1).replace(".", ",") + " В"
-  return "дані є"
- }
 
  component BarButton: Button {
   font.pixelSize: 14
@@ -280,6 +277,7 @@ Rectangle {
   // that stream's presets, − / + beside a manual preset (owner decision).
   Column {
    objectName: "flightBarStreams"
+   visible: !root.sim
    spacing: 1
    Layout.alignment: Qt.AlignVCenter
    Repeater {
@@ -584,6 +582,8 @@ Rectangle {
   // line and the delay right now, lit at once when it jumps above its normal (LatencyPulse.qml); a click = «Зв’язок».
   LatencyPulse {
    objectName: "flightBarLatency"
+   // Nothing measured yet = no empty strip; its room goes to the message line (owner 2026-12-23).
+   visible: !root.sim && !empty
    Layout.alignment: Qt.AlignVCenter
    // The bar's full height (owner 2026-12-11 «збільш його розмір»); narrow bar: the number only, a little smaller.
    Layout.preferredWidth: implicitWidth; Layout.minimumWidth: 90; Layout.fillHeight: true; Layout.topMargin: 4; Layout.bottomMargin: 4
@@ -611,6 +611,7 @@ Rectangle {
   Info {
    id: linkInfo
    objectName: "flightBarLink"
+   visible: !root.sim
    compactCaption: false
    caption: "Зв’язок" + (root.linkKindLabel ? " · " + root.linkKindLabel : "")
    value: root.linkValue()
@@ -623,7 +624,7 @@ Rectangle {
    objectName: "flightBarStarlinkStatus"
    readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
    readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
-   visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
+   visible: !root.sim && known && (root.dishShown || starlinkDish.available || safety.blocked === true)
    caption: "Starlink"
    value: safety.blocked === true ? (safety["short"] || safety.text)
      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
@@ -641,7 +642,7 @@ Rectangle {
   Item {
    id: armChip
    objectName: "flightBarArmChip"
-   visible: root.armBlocked !== ""
+   visible: !root.sim && root.armBlocked !== ""
    readonly property string level: root.armByDishOnly || root.armByRestart ? (root.armHeldByStation ? "busy" : "attention") : (root.armHeldByStation ? "problem" : "attention")
    Layout.preferredWidth: armChipText.implicitWidth + 28
    Layout.preferredHeight: 26
@@ -655,16 +656,18 @@ Rectangle {
   Info {
    id: hardwareInfo
    objectName: "flightBarHardware"
+   visible: !root.sim
    caption: "Обладнання"
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
    HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." + hardwareInfo.cutText }
   }
-  Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
+  Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
   BarButton {
    objectName: "dvrToggle"
+   visible: !root.sim
    enabled: dvrRuntime.recording || dvrRuntime.canStart
    text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
@@ -675,6 +678,7 @@ Rectangle {
   }
   BarButton {
    objectName: "broadcastToggle"
+   visible: !root.sim
    // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
    // or retrying; without an address it is grey and opens the broadcast settings.
    readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
@@ -688,7 +692,7 @@ Rectangle {
   }
   PlainText {
    objectName: "broadcastNotice"
-   visible: !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
+   visible: !root.sim && !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
    text: broadcastRuntime.status
    color: broadcastRuntime.statusLevel === "error" ? root.red : root.sub
    font.pixelSize: 12
@@ -699,7 +703,7 @@ Rectangle {
   // beside «⏏ Вийти».
   BarButton {
    objectName: "setupOsd"
-   visible: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
+   visible: root.sim
    text: root.compact ? "OSD" : "OSD, пресети, пороги"
    onClicked: root.openOsdSettings()
    HoverHint { text: "Розставити OSD, вибрати пресет, задати пороги попереджень." }
@@ -717,11 +721,10 @@ Rectangle {
   BarButton {
    id: leaveButton
    objectName: "flightBarLeave"
-   readonly property bool sim: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active
    text: root.compact ? "⏏" : "⏏ Вийти"
    onClicked: root.leaveFlight()
    contentItem: PlainText { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   HoverHint { text: parent.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
+   HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
   }
   BarButton {
    objectName: "flightBarScreen"

@@ -43,7 +43,7 @@ def test_manual_popup_has_one_action_button_and_none_disabled():
     """Owner's option «Б» (2026-12-05): «Перевірити» → «Додати» → «Готово», never a greyed-out button."""
     popup = _manual_popup(Path(__file__).with_name("DevicesPanel.qml").read_text(encoding="utf-8"))
     assert "enabled:" not in popup
-    for label in ("Перевірити", "Додати", "Спробувати ще раз", "Готово", "Закрити", "Перевіряю…"):
+    for label in ("Перевірити", "Додати", "Спробувати ще раз", "Готово", "✕", "Перевіряю…"):
         assert f'"{label}"' in popup
     assert "Перевірити готовність" not in popup
     assert '"Додано"' not in popup

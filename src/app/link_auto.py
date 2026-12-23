@@ -36,7 +36,7 @@ FRESH_S = 1.0  # the newest packet is at most this old: the video goes now
 EVENTS_KEEP = 30
 # Equal delay (or none measured): the shorter way first.
 ORDER = ("local", "starlink", "cloud", "static")
-SHORT = {"local": "LAN", "cloud": "WireGuard", "static": "Адреса станції", "starlink": "IPv6"}
+SHORT = {"local": "Локальна", "cloud": "WireGuard", "static": "Адреса станції", "starlink": "IPv6"}
 
 
 def short(kind) -> str:
@@ -180,7 +180,7 @@ class Switch:
         return f"{self.prefix()}{short(self.old)}{lost} → {short(self.new)} {how}"
 
     def failed_text(self, back: bool) -> str:
-        tail = f", повертаю {short(self.old)}" if back else ""
+        tail = f", повертаю {'локальну' if self.old == 'local' else short(self.old)}" if back else ""
         return f"{self.prefix()}{short(self.old)} → {short(self.new)}: відео не пішло{tail}"
 
 

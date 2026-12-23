@@ -217,7 +217,7 @@ def test_a_camera_without_sound_says_so_and_no_relay_means_off(tmp_path):
     r.firmware_version = lambda: "0.2.6-1a2b3c4"
     assert "оновіть прошивку камери" in r.text
     off, _ = runtime(tmp_path, None)
-    assert off.state == "off" and off.text == "звук з’явиться в польоті"
+    assert off.state == "off" and off.text == "чекаю звук від камери"
 
 
 def test_sound_that_stops_is_waiting_again_and_no_sound_device_is_said(tmp_path):

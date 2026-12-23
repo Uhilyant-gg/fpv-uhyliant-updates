@@ -15,7 +15,9 @@ Popup {
  property string openId: ""
  // "all" / "lost" / "manual"
  // The filter as the pilot left it (owner, 2026-12-08); the search text is not kept.
- property string filter: typeof uiPreferences !== "undefined" && uiPreferences && ["all", "lost", "manual"].indexOf(uiPreferences.ui.archiveFilter) >= 0 ? uiPreferences.ui.archiveFilter : "all"
+ property string filter: "all"
+ // Read once, not bound: writing the pilot's choice back would change the binding it came from (a binding loop).
+ Component.onCompleted: if (typeof uiPreferences !== "undefined" && uiPreferences && ["all", "lost", "manual"].indexOf(uiPreferences.ui.archiveFilter) >= 0) filter = uiPreferences.ui.archiveFilter
  property string query: ""
  // id → true; only the rows shown count («what you see is what you act on»).
  property var selected: ({})
@@ -342,7 +344,15 @@ Popup {
       RowLayout {
        visible: root.confirmId === row.modelData.id
        Layout.fillWidth: true
-       PlainText { text: "Видалити «" + row.modelData.displayName + "» назавжди? Повернути її не вийде."; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       // In a group: for everyone (the station that added it, the owner), or another pilot's camera only from this list.
+       PlainText {
+        objectName: "archiveDeleteQuestion"
+        readonly property string scope: visible && typeof groupServer !== "undefined" && groupServer !== null && typeof groupServer.deleteScope === "function" ? groupServer.deleteScope(row.modelData.id) : ""
+        text: scope === "all" ? "Видалити «" + row.modelData.displayName + "» назавжди для всієї групи? Повернути не вийде."
+          : scope === "mine" ? "«" + row.modelData.displayName + "» додав інший пілот: камера зникне лише з вашого списку. Видалити?"
+          : "Видалити «" + row.modelData.displayName + "» назавжди? Повернути її не вийде."
+        color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true
+       }
        Button { text: "Ні"; onClicked: root.confirmId = "" }
        Button {
         objectName: "archiveDeleteConfirm"

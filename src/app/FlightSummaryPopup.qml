@@ -52,6 +52,12 @@ Popup {
                 color: theme.textDim
                 font.pixelSize: 13
             }
+            Button {
+                objectName: "flightSummaryClose"
+                text: "✕"
+                flat: true
+                onClicked: flightSummaryPopup.close()
+            }
         }
         // 1. The verdict, coloured.
         Rectangle {
@@ -261,11 +267,6 @@ Popup {
                     flightSummaryPopup.close();
                     flightsPopup.open();
                 }
-            }
-            Button {
-                objectName: "flightSummaryClose"
-                text: "Закрити"
-                onClicked: flightSummaryPopup.close()
             }
         }
     }

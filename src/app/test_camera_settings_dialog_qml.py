@@ -167,7 +167,7 @@ texts = [o.property('text') for o in dialog.findChildren(QObject)]
 texts = [t for t in texts if isinstance(t, str)]
 
 assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» moved to the stream ⚙ (owner, 2026-12-09)'
-assert visible('cameraHealth') and item('cameraHealth').property('text') == 'На зв’язку · відео через Локальна мережа · 60 к/с'
+assert visible('cameraHealth') and item('cameraHealth').property('text') == 'На зв’язку · відео по локальній мережі · 60 к/с'
 assert watched == ['c1'], 'the open ⚙ has the agent started for its camera (2.1.13: all «—» on the home screen)'
 if SILENT:
     # The agent is silent: amber «Агент не відповідає» + «Перезапустити агент» instead of «—» tiles (2.1.40).
@@ -202,7 +202,7 @@ assert item('cameraCode').property('text') == 'ID K7Q2 · не змінюєть�
 assert item('cameraNameField').parent() == item('cameraCode').parent()
 # The networks ONCE: one row each (the old «Тип підключення» buttons and the «Зв’язок» list are one now).
 assert item('cameraLinkChoice-local').property('mark') == 'ok' and item('cameraLinkChoice-local').property('chosen')
-assert item('cameraLink-local').property('text') == 'Локальна мережа — працює'
+assert item('cameraLink-local').property('text') == 'Локальна — працює'
 assert item('cameraLinkActive-local').property('visible') and not item('cameraLinkActive-cloud').property('visible'), 'the «активна зараз» mark is apart from the state'
 assert item('cameraLink-cloud').property('text') == 'WireGuard — не працює'
 assert item('cameraLink-starlink').property('text') == 'IPv6 — немає'

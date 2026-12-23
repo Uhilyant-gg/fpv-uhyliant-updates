@@ -5,8 +5,9 @@ import QtQuick.Layouts
 // «Обладнання» in the approved design (owner 2026-12-15, docs/design/windows-concept/1-windows-compact.html and
 // 2-windows-expanded.html): the header (drone · camera id · ×), the verdict (the most important hardware issue; the same
 // verdicts as the flight bar: HardwareCheck), six numbers, the camera's temperature and the cell voltage of the last
-// 15 minutes, one row per part (camera · flight controller · Starlink · broadcast · PC; a click unfolds its numbers or
-// opens its window) and «Для діагностики» folded. Only the hardware: the link is «Зв’язок»'s.
+// 15 minutes, one row per part (camera · flight controller · radio · Starlink · broadcast · recording; a click unfolds its
+// numbers or opens its window). Every number once (owner 2026-12-23): the tiles' numbers are not repeated below, and
+// there is no «Для діагностики». Only the hardware: the link is «Зв’язок»'s.
 // Values come from live data only; what is not known is «—», never guessed. Nothing here blocks: no IO, no subprocess.
 Item {
  Theme { id: theme }
@@ -14,22 +15,19 @@ Item {
  signal closeRequested()
  signal openController()  // the «Пульт» row: the sticks, the switches, the flight mode
  signal openStarlink()
- signal openConnection()
  signal openRecording()  // «ПК» opens the recording settings
  signal openBroadcast()  // «Трансляція»: its settings window
- signal openPresets()  // «Пресет» opens the video presets
  signal openCameraSettings()  // «⚙ Камера»: the camera's own window on the home screen
  property bool cameraSettingsWired: false  // the sheet says whether it can open the camera's ⚙; the button hides otherwise
  property var video: ({})
  property string decoder: ""  // who decodes the main video: "gpu" / "cpu" (LowLatencyPlayer.decoder)
  property var telemetry: ({})
- // The rows unfolded and «Для діагностики» (the unfolded mockup has the camera and the broadcast open together).
+ // The rows unfolded (the unfolded mockup has the camera and the broadcast open together).
  property bool cameraOpen: false
  property bool fcOpen: false
  property bool broadcastOpen: false
- property alias diagOpen: diag.open
- // The unfolded look (2-windows-expanded.html): the rows show their ⌄/› and the diagnostics a heading.
- readonly property bool expanded: diagOpen || cameraOpen || fcOpen || broadcastOpen
+ // The unfolded look (2-windows-expanded.html): the rows show their ⌄/›.
+ readonly property bool expanded: cameraOpen || fcOpen || broadcastOpen
  // The same verdicts as the flight bar's «Обладнання» (owner, 2026-12-05: the bar said «усе працює» over a red line).
  HardwareCheck { id: check; video: root.video; telemetry: root.telemetry }
  function levelOf(l) { return l && l.level ? l.level : "off" }
@@ -142,7 +140,7 @@ Item {
    level: check.cameraHealth.level === "bad" ? "bad" : "", hint: "Температура чипа камери: до 80 °C — добре, 80–90 °C — гарячий, від 90 °C — перегрів."},
   {obj: "hardwareTileCpu", label: "Процесор", value: cpuPct >= 0 ? String(Math.round(cpuPct)) : "—", unit: "%", alert: cpuPct >= 90,
    hint: "Наскільки зайнятий процесор камери."},
-  {obj: "hardwareTileRecord", label: "Запис", value: freeParts.value, unit: freeParts.unit,
+  {obj: "hardwareTileRecord", label: "Місце", value: freeParts.value, unit: freeParts.unit,
    level: check.recording.level === "bad" ? "bad" : "", alert: dvrKnown && dvrRuntime.lowSpace === true, hint: "Вільне місце на диску ПК для запису польоту."}]
 
  // --- rows ----------------------------------------------------------------------------------------------------------
@@ -196,18 +194,24 @@ Item {
   }
   return out
  }
- readonly property var cameraRows: attentionRows(check.cameraLines, "hardwareCameraAttention").concat([
+ readonly property var cameraRows: attentionRows(check.cameraLines, "hardwareCameraAttention").concat(cameraNotes(), [
   {k: "Прошивка / агент", v: softwareValue() + (agentState !== "" ? " · агент " + agentState.split(" · ")[0] : ""), obj: "hardwareCameraSoftware", level: check.software.level === "warn" || check.agent.level === "warn" ? "warn" : ""},
-  {k: "Відео", v: check.setup ? "—" : (fpsNote ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""},
-  {k: "Пресет", v: presetsKnown ? videoPresets.label : "—", obj: "hardwareCameraPreset"},
-  {k: "Процесор", v: cpuPct >= 0 ? Math.round(cpuPct) + " %" : "—", obj: "hardwareCameraCpu", level: cpuPct >= 90 ? "warn" : ""}],
-  // The chip's heat, coloured like the dot (check.cameraHealth): only when the camera tells it. Memory/flash is not
-  // reported by any camera or agent, so it has no row (no empty rows).
-  tempC >= 0 ? [{k: "Температура", v: Math.round(tempC) + " °C", obj: "hardwareCameraTemp", level: tempC >= 90 ? "bad" : (tempC >= 80 ? "warn" : "")}] : [],
+  {k: "Відео", v: check.setup ? "—" : (fpsNote ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""}],
   [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
   {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],
   // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
   usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : [])
+ // What the station advises about the camera and what it is doing by itself.
+ function cameraNotes() {
+  var out = []
+  var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
+  for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})
+  // The camera itself took no new settings (somebody flies it, no room): camera_prepare.REFUSAL.
+  var kept = typeof cameraPrepare !== "undefined" && cameraPrepare !== null && deviceId !== "" ? (cameraPrepare.states, cameraPrepare.preparedFor(deviceId)).note || "" : ""
+  if (kept !== "") out.push({k: "Налаштування", v: kept, obj: "hardwareCameraRefused", level: "warn"})
+  if (fixText !== "") out.push({k: "Станція сама", v: fixText, obj: "hardwareAutoFix"})
+  return out
+ }
  // «Камеру 2 не видно…» (second_camera): said, never a colour: the main video flies the drone.
  readonly property string secondGone: typeof secondCamera !== "undefined" && secondCamera !== null ? (secondCamera.missing[deviceId] || "") : ""
  readonly property bool usbShown: typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available && cameraPip.cameraId === deviceId
@@ -226,10 +230,12 @@ Item {
   {k: "Режим", v: fcLive ? (telemetry.flightMode || "—") : "—", obj: "hardwareFcMode"},
   {k: "ARM", v: !fcLive || telemetry.armed === undefined || telemetry.armed === null ? "—" : (telemetry.armed === true ? "увімкнено" : "вимкнено"), obj: "hardwareFcArm"},
   {k: "Порт", v: typeof fcLink !== "undefined" && fcLink !== null && fcLink.text ? fcLink.text : "—", obj: "hardwareFcPort"},
-  {k: "Батарея", v: fcLive ? powerValue() : "—", obj: "hardwareFcPower"},
-  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}])
- // The dish is not part of the hardware verdict (audit 2026-12-19): only a link to its own window.
- readonly property string starlinkValue: dishD.side === undefined ? "немає антени" : "стан — у вікні Starlink"
+  {k: "GPS дрона", v: fcLive ? gpsValue() : "—", obj: "hardwareFcGps"}],
+  fcLive && powerValue() !== "" ? [{k: "Акумулятор", v: powerValue(), obj: "hardwareFcPower"}] : [],
+  !check.setup && !fcLive && agentKnown && cameraAgent.stuckText ? [{k: "Чому немає даних", v: cameraAgent.stuckText, obj: "hardwareFcStuck", level: "warn"}] : [])
+ // The dish is not part of the hardware verdict (audit 2026-12-19): its row is there only while it says its state.
+ readonly property string starlinkValue: typeof starlinkDish !== "undefined" && starlinkDish !== null && starlinkDish.available === true
+   ? String((starlinkDish.status || {}).stateShort || (starlinkDish.status || {}).stateText || "") : ""
  // The radio on this PC, in a word: its own row in the list (owner 2026-12-16: «зник пункт пульт»).
  readonly property string radioValue: {
   if (typeof controllerRuntime === "undefined" || controllerRuntime === null) return "—"
@@ -280,15 +286,14 @@ Item {
   return out
  }
 
- // --- «Для діагностики» ---------------------------------------------------------------------------------------------
+ // --- numbers of the unfolded rows -------------------------------------------------------------------------------
+ // What the tiles do not show already: the current, what was used and what is left.
  function powerValue() {
   var t = telemetry, parts = []
-  if (known(t.batteryVoltage) && Number(t.batteryVoltage) > 0) parts.push(num(t.batteryVoltage, 1) + " В")
-  if (known(t.cellVoltage) && Number(t.cellVoltage) > 0) parts.push(num(t.cellVoltage, 2) + " В/банку" + (known(t.cellCount) && t.cellCount > 0 ? " (" + t.cellCount + "S)" : ""))
   if (known(t.current)) parts.push(num(t.current, 1) + " А")
   if (known(t.consumedMah)) parts.push("спожито " + Math.round(t.consumedMah) + " мА·год")
   if (known(t.batteryRemaining)) parts.push("залишок " + Math.round(t.batteryRemaining) + "%")
-  return parts.length ? parts.join(" · ") : "польотник не надсилає дані батареї"
+  return parts.join(" · ")
  }
  function gpsValue() {
   var t = telemetry
@@ -299,64 +304,10 @@ Item {
   if (known(t.hdop)) parts.push("HDOP " + num(t.hdop, 1))
   return parts.join(" · ")
  }
- readonly property string preparedText: {
-  var known_ = typeof cameraPrepare !== "undefined" && cameraPrepare !== null && root.deviceId !== ""
-  if (!known_) return ""
-  var p = (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId))
-  var busy = (cameraPrepare.states, cameraPrepare.stateText(root.deviceId))
-  if (busy !== "") return busy
-  if (p.note) return p.note
-  if (!p.v) return "ще не підготовлено"
-  function mark(ok) { return ok ? "✓" : "✗" }
-  var wg = (p.wireguard || {}).state
-  return ["вхід ключем ✓", "агент " + mark(p.agent), "сторож " + mark(p.guard), "WireGuard " + (wg === "ok" ? "✓" : wg === "failed" ? "✗" : "—"), "відео " + mark(p.video)].join(" · ")
- }
  readonly property string fixText: {
   if (root.autoFix === null || check.setup) return ""
   var done = root.autoFix.note || "", busy = root.autoFix.working || ""
   return done !== "" ? done : (busy !== "" ? "Виправляю сама: " + busy : "")
- }
- readonly property var diagRows: {
-  var out = []
-  out.push({k: "Польотник", v: check.setup ? "дрона немає" : (fcLive ? "дані надходять" + (telemetry.provider && telemetry.provider !== "setup" ? " · " + telemetry.provider : "") : (agentKnown && cameraAgent.stuckText && !fcLive ? "немає даних: " + cameraAgent.stuckText : (fcSeen ? "немає даних від польотника" : "не видно · політ без телеметрії"))),
-            obj: "hardwareFlightController", level: root.levelOf(check.fc) === "bad" || root.levelOf(check.fc) === "warn" ? check.fc.level : ""})
-  if (typeof fcLink !== "undefined" && fcLink !== null)
-   out.push({k: "Порт польотника", v: fcLink.text + (fcLink.streaming && typeof fcPortBridge !== "undefined" && fcPortBridge !== null ? " · на ПК: " + fcPortBridge.text : ""), obj: "hardwareFcLink",
-             level: root.levelOf(check.fcLinkState) === "warn" ? "warn" : ""})
-  if (fcLive) out.push({k: "Живлення", v: powerValue(), obj: "hardwarePower", level: check.power.level === "warn" || check.power.level === "bad" ? check.power.level : ""})
-  if (fcLive) out.push({k: "GPS дрона", v: gpsValue(), obj: "hardwareGps", level: check.gps.level === "warn" || check.gps.level === "bad" ? check.gps.level : ""})
-  if (typeof controllerRuntime !== "undefined" && controllerRuntime !== null)
-   out.push({k: "Пульт", v: check.radioMissing ? "не підключено: станція не керує дроном, лише дивиться" : (controllerRuntime.summary || "немає даних"), obj: "hardwareController", level: check.radioMissing ? "warn" : ""})
-  if (agentKnown && !check.setup && ipState.text) out.push({k: "Керування пультом", v: ipState.text, obj: "hardwareIpControl"})
-  if (featuresKnown && check.usb.level === "warn") out.push({k: "USB-відео", v: cameraFeatures.usbText, obj: "hardwareUsbVideo", level: "warn"})
-  if (featuresKnown) out.push({k: "Стан камери", v: cameraFeatures.healthText || "—", obj: "hardwareCameraHealth", level: check.cameraHealth.level === "warn" || check.cameraHealth.level === "bad" ? check.cameraHealth.level : ""})
-  var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
-  for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})
-  if (preparedText !== "") out.push({k: "Підготовка камери", v: preparedText, obj: "hardwareCameraPrepare", level: check.prepare.level === "warn" ? "warn" : ""})
-  var streams = otherStreams()
-  for (var i = 0; i < streams.length; i++) {
-   var s = streams[i]
-   out.push({k: s.name, v: (s.slot < 0 ? "на паузі" : (s.fps > 0 ? s.fps + " к/с" : (s.why || s.rest || "підключення…"))) + (s.usb ? " · " + s.usb : ""), obj: "hardwareStream" + s.number,
-             level: check.streams[i] && check.streams[i].level === "warn" ? "warn" : ""})
-  }
-  if (root.trends !== null && root.trends.cellWarning) out.push({k: "Батарея", v: root.trends.cellWarning, obj: "hardwareCellTrend", level: "warn"})
-  if (root.trends !== null && root.trends.tempWarning) out.push({k: "Камера", v: root.trends.tempWarning, obj: "hardwareTempTrend", level: "warn"})
-  for (i = 0; i < root.readiness.length; i++)
-   if (root.readiness[i].level !== "ok") out.push({k: "Перед зльотом · " + root.readiness[i].label, v: root.readiness[i].text, obj: "hardwareTodoItem_" + root.readiness[i].key, tip: root.howTo(root.readiness[i].key), level: root.readiness[i].level === "bad" ? "bad" : "warn"})
-  if (check.radioMissing) out.push({k: "Перед зльотом · Пульт", v: "не підключено: станція не керує дроном, лише дивиться", obj: "hardwareTodoItem_radio", level: "warn"})
-  if (fixText !== "") out.push({k: "Станція сама", v: fixText, obj: "hardwareAutoFix"})
-  out.push({k: "ПЗ камери", v: softwareValue(), obj: "hardwareSoftwareInfo"})
-  return out
- }
- function howTo(key) {
-  return ({battery: "Замініть акумулятор на заряджений.",
-           video: "Станція відновлює відео сама: зачекайте кілька секунд.",
-           control: "Подробиці — у вікні «Зв’язок» (або Starlink, якщо причина в антені).",
-           fc: "Перезапустіть камеру: під час увімкнення вона сама шукає польотник.",
-           gps: "Дочекайтеся 3D-фіксу під відкритим небом.",
-           temp: "Дайте камері охолонути: не тримайте дрон на сонці.",
-           armguard: "Призначте ARM на тумблер (AUX) у польотнику: станція прочитає це сама й зможе його втримати.",
-           radio: "Підключіть пульт кабелем USB і натисніть «Налаштувати»."})[key] || ""
  }
 
  // The title and × stand still; only the content under them scrolls (owner 2.1.14).
@@ -381,7 +332,7 @@ Item {
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
   // The position the pilot scrolled to. A refresh rebuilds the unfolded rows; for a moment the content can be shorter
   // than the window, the Flickable clamps to the top and never comes back (owner 2026-12-18: the window jumped to the
-  // top, «Для діагностики» could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and
+  // top, the bottom rows could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and
   // the position comes back as soon as the content is tall enough again.
   property real keptY: 0
   readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
@@ -468,7 +419,6 @@ Item {
      Flow {
       Layout.fillWidth: true
       spacing: 6
-      WindowButton { objectName: "hardwareCameraPresets"; text: "Пресет"; hint: "Відкрити пресети відео камери."; onClicked: root.openPresets() }
       WindowButton { objectName: "hardwareCameraSettings"; visible: root.cameraSettingsWired; text: "⚙ Камера"; hint: "Налаштування, обслуговування і підготовка цієї камери."; onClicked: root.openCameraSettings() }
       WindowButton {
        objectName: "hardwareCameraReboot"
@@ -508,6 +458,13 @@ Item {
      onToggled: root.fcOpen = !root.fcOpen
      hint: "Польотник дрона: його дані, режим, батарея, GPS."
      KeyValueGrid { objectName: "hardwareFcNumbers"; rowName: "hardwareFcDetail"; rows: root.fcOpen ? root.fcRows : [] }
+     WindowButton {
+      objectName: "hardwareGpsIgnore"
+      visible: root.gpsKnown && !gpsSource.quiet && (check.gps.level === "warn" || check.gps.level === "bad")
+      text: "Не вважати за проблему"
+      hint: "Для цього дрона попередження про GPS більше не показується (назавжди). Повернути — у ⚙ камери на головному екрані."
+      onClicked: gpsSource.setIgnored(true)
+     }
     }
     ListRow {
      objectName: "hardwareRadioRow"
@@ -523,6 +480,7 @@ Item {
     }
     ListRow {
      objectName: "hardwareStarlinkRow"
+     visible: root.starlinkValue !== ""
      icon: "satellite"
      name: "Starlink"
      value: root.starlinkValue
@@ -558,35 +516,13 @@ Item {
      icon: "player-record"
      name: "Запис відео"
      value: root.recordValue
-     dots: [root.worst([check.recording, check.pc])]
+     // Grey while nothing is recorded: green would say a recording is fine (audit E14).
+     dots: [(root.dvrKnown && dvrRuntime.recording) || check.recording.level !== "ok" || check.pc.level !== "ok" ? root.worst([check.recording, check.pc]) : "off"]
      opens: true
      topLine: true
      showChevron: root.expanded
      hint: "Запис відео польоту на цей ПК. Натисніть — налаштування запису."
      onActivated: root.openRecording()
-    }
-   }
-   // Everything else, folded.
-   FoldSection {
-    id: diag
-    objectName: "hardwareDiag"
-    framed: true
-    title: "Для діагностики"
-    headerName: "hardwareDiagToggle"
-    heading: root.expanded
-    KeyValueGrid { objectName: "hardwareDiagBody"; rowName: "hardwareDiagRow"; boxed: true; rows: root.diagRows }
-    Flow {
-     Layout.fillWidth: true
-     spacing: 6
-     WindowButton {
-      objectName: "hardwareGpsIgnore"
-      visible: root.gpsKnown && !gpsSource.quiet && (check.gps.level === "warn" || check.gps.level === "bad")
-      text: "Не вважати за проблему"
-      hint: "Для цього дрона попередження про GPS більше не показується (назавжди). Повернути — у ⚙ камери на головному екрані."
-      onClicked: gpsSource.setIgnored(true)
-     }
-     WindowButton { objectName: "hardwareControllerSetup"; text: "Налаштувати пульт"; hint: "Стіки, перемикачі й керування дроном через станцію."; onClicked: root.openController() }
-     WindowButton { objectName: "hardwareOpenConnection"; text: "Зв’язок ›"; hint: "Відкрити вікно «Зв’язок»."; onClicked: root.openConnection() }
     }
    }
   }
