@@ -219,6 +219,13 @@ let g = await group(gid, owner);
 entry = g.cameras.find((c) => c.id === CAM);
 assert.deepEqual(entry.said.have, left);
 assert.ok(entry.said.at >= removedAt && g.version > versionBefore, "«доступ забрано ✓»: said after the removal");
+// A list that keeps changing back and forth costs the group one write a minute, not one a look.
+const busy = g.version;
+for (let n = 0; n < 6; n += 1) await look(cam, { have: n % 2 ? left : [...left, stray].sort() });
+assert.ok((await group(gid, owner)).version - busy <= 1, "at most the one that only lost somebody");
+later(61);
+await look(cam, { have: left });
+g = await group(gid, owner);
 // The same answer again and again costs no write of the group.
 const quiet = g.version;
 await look(cam, { have: left });
@@ -263,6 +270,14 @@ assert.equal((await post(`/v1/group/${gid}/leave`, {}, guest)).status, 200);
 assert.deepEqual((await look(gcam, { have: [node(11), node(31)].sort() })).gone, [node(11)]);
 // …and the group's camera drops the guest's PC.
 assert.deepEqual((await look(cam, { have: [...mine, node(31)].sort() })).gone, [node(31)]);
+// The first look after a preparation carries the word AND the stations the camera has: both come in the one answer
+// (the camera reads «bound» and «gone» wherever they stand; this is the order it gets them in).
+assert.equal((await post(`/v1/group/${gid}/uncamera`, { camera: CAM }, owner)).status, 200);
+put = await post(`/v1/group/${gid}/camera`, { camera: CAM, name: "Дрон", bind: true }, owner);
+const both = await look(cam, { word: put.word, have: [...mine, node(31)].sort() });
+assert.equal(both.bound, true);
+assert.deepEqual(both.gone, [node(31)]);
+assert.deepEqual(Object.keys(both).filter((k) => k === "bound" || k === "gone"), ["bound", "gone"]);
 
 // The group is deleted for everyone: its camera keeps its own account's stations.
 const g2 = await post("/v1/group/create", { name: "Друга", callsign: "Сокіл" }, owner);
@@ -297,6 +312,11 @@ assert.equal(await env.WHERE.get("box:" + B.id).snapshot(), null, "a station's m
 caller = "8.8.8.8";
 assert.equal((await post("/v1/turn/" + A.id, {}, owner)).status, 501, "no TURN key: as before");
 Object.assign(env, { TURN_KEY_ID: "id", TURN_KEY_API_TOKEN: "t" });
+assert.equal((await post("/v1/turn/" + A.id, {}, owner)).status, 501, "a key, but nobody is named: nobody relays");
+assert.equal(turnAsked, 0);
+env.TURN_ACCOUNTS = "somebody@example.com";
+assert.equal((await post("/v1/turn/" + A.id, {}, owner)).status, 501, "an account in a group that is not named");
+env.TURN_ACCOUNTS = "somebody@example.com, OWNER@Example.com";
 const turn = await post("/v1/turn/" + A.id, {}, owner);
 assert.equal(turn.status, 200);
 assert.equal(turn.iceServers.username, "u");
