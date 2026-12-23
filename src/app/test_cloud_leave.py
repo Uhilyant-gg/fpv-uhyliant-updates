@@ -72,12 +72,12 @@ class Station:
     def _restarted(self):
         self.restarts += 1
 
-    def _transport(self, method, url, body=None, token='', timeout=10):
+    def _transport(self, method, url, body=None, token='', timeout=10, headers=None):
         if not self.online:
             raise cloud_api.Offline()
         if method == 'POST':
             self.sent.append(url.rsplit('/', 1)[1])
-        return cloud_api.http(method, url, body, token, timeout)
+        return cloud_api.http(method, url, body, token, timeout, headers)
 
     @property
     def me(self):
