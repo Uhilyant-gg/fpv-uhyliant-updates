@@ -3235,6 +3235,10 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
     devices.activeId = DEVICE_ID
     agent._ensure()
     t.check("агент камери знову працює", bool(agent._session) and t.admin.state()["agentRunning"], agent.message)
+    # This agent has no Credential Manager, so for the camera it is another station: the next step's one would wait 20 s
+    # for its start to end (agent_guard, «starting»).
+    with shell(host, *login) as session:
+        session.run(f"rm -f {camera_agent.CLAIM}")
 
 
 # The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of
