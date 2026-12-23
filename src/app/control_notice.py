@@ -11,6 +11,9 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal
 NOTE_S = 10.0  # «ввімкнено» / «вимкнено» / «відновлено» stay this long; «втрачено» stays while it is lost
 # After an ordered restart the camera answers first; its agent with the controls is put a little later (≈11 s, bench).
 RESTART_GRACE_S = 15.0
+# … and before it goes down the old agent may answer once more (bench 2.1.48, bug 7: «відновлено» 10,6 s after the order,
+# taken back 0,5 s later): during an ordered restart the controls are back only when they stay back.
+BACK_STEADY_S = 2.0
 EVENT_LEVEL = {"info": "info", "warn": "warning", "bad": "error"}
 
 
@@ -32,6 +35,7 @@ class ControlNotice(QObject):
         self._record, self._black_box, self._clock = record, black_box, clock
         self._restarting = restarting  # the station itself restarts the flown camera (link_monitor.cameraRestarting)
         self._calm_until = None
+        self._ok_since = None  # the controls answer again after an ordered restart, not yet told
         self._message: dict = {}
         self._until = None
         self._told = ""  # "" (never steered here) / "on" / "calm" (gone with the ordered restart) / "lost"
@@ -57,6 +61,8 @@ class ControlNotice(QObject):
         if self._restarting():
             self._calm_until = self._clock() + RESTART_GRACE_S
         calm = self._calm_until is not None and self._clock() < self._calm_until
+        if health != "ok" or self._told != "calm":
+            self._ok_since = None
         if not self._told:
             if health == "ok":
                 self._told = "on"
@@ -69,6 +75,11 @@ class ControlNotice(QObject):
                 self._say("warn", "Керування з пульта вимкнено")
             self._told = ""
         elif health == "ok":
+            if self._told == "calm":
+                if self._ok_since is None:
+                    self._ok_since = self._clock()
+                if self._clock() - self._ok_since < BACK_STEADY_S:
+                    return
             if self._told != "on":
                 self._told = "on"
                 self._say("info", "Керування з пульта відновлено")

@@ -355,6 +355,12 @@ ApplicationWindow {
         }
         videoRecoveryCount++;
         videoRecovery.interval = videoRecoveryCount < 10 ? 1000 : 2000;
+        if (player.keepsWaiting()) {
+            // Its decoder still listens on this PC's own port (audit 2.1.48 V1): looked at again until the picture is back.
+            if (linkMonitor.lost)
+                videoRecovery.restart();
+            return;
+        }
         player.stop();
         if (videoRuntime.reconnect()) {
             player.source = "";

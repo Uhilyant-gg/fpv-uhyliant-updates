@@ -64,6 +64,9 @@ QtObject {
   // `streams` judges the frames (closed by the pilot = off); amber only when the device is there and camera 2 is not
   // offered at all while the main video plays.
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
+  // Plugged in and silent after the camera's restart: not listed as camera 2 at all, so it is said here (bench 2.1.48).
+  var trouble = typeof cameraPip !== "undefined" && cameraPip !== null ? (cameraPip.usbTrouble || "") : ""
+  if (trouble !== "" && !rebooting && !setup) return line("warn", trouble, trouble, cameraPip.usbTroubleTodo)
   if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
   // …nor one the camera had when it was read once: it says itself that nothing is plugged in (a device being swapped)
   if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.noDevice === true) return line("off")

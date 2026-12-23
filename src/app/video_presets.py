@@ -1044,7 +1044,11 @@ class VideoPresetsRuntime(QObject):
                 "fps": video.get("fps") or 0,
                 "reason": ", ".join(
                     x
-                    for x in (template.format(why=why_text(int(video.get("why") or 0), self._report)), heat_text(video))
+                    for x in (
+                        template.format(why=why_text(int(video.get("why") or 0), self._report)),
+                        heat_text(video),
+                        "але камера шле замало даних, картинка груба" if self._report.get("starved") else "",
+                    )
                     if x
                 ),
                 "trend": video.get("trend") or "",
