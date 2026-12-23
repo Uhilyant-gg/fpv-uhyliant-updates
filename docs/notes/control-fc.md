@@ -18,6 +18,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     A restart of the station (account, group) waits for «disarmed» and then comes by itself (`test_camera_touch.py`).
   * F7, a former reader gets no controls by itself after a camera restart: «Вийти» and «Почати політ» again. F8, a member is not
     removed and a group not deleted while they fly; the text names who flies (`test_group_flying.py`).
+  * The camera's own refusals (`uhwg` exit 3 armed, 4 no room) are said in «Обладнання» and tried again later.
   * F6, SLOW PORT (agent; its md5 changes): a frame is written only when at most one is on its way, the queue is emptied on
     stop; the station refuses the controls on a port too slow for its protocol (`test_agent_slow_port.py`).
   * U4 + F13, the drone's own receiver: MSP RSSI counts to 1023; RADIO_STATUS is no receiver; ArduPilot without RSSI is known by

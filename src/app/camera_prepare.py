@@ -84,6 +84,19 @@ TEXT = {
     "flown": "На цій камері зараз летять: підготую її після посадки.",
     "elsewhere": "Камера не відповідає на своїй адресі (там інший пристрій або нікого): шукаю її.",
 }
+# The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
+REFUSAL = {
+    "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
+    "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
+}
+
+
+def refusal_text(*steps) -> str:
+    """The first refusal among the steps' answers ({state: …}); "" = none."""
+    states = [(step or {}).get("state") for step in steps]
+    return next((REFUSAL[s] for s in states if s in REFUSAL), "")
+
+
 BRIEF_STATION_OLD = "Оновіть станцію"
 # Why a camera needs flashing, for the hint under «Камеру треба прошити цією станцією».
 FLASH_REASON = {
@@ -143,6 +156,7 @@ class CameraPreparation(QObject):
         super().__init__()
         # Somebody else flies this camera (the group's list, the notes on the camera): nothing on it changes.
         self._touch = touch or CameraTouch(armed=armed, flown_by=flown_by)
+        self._refusals = {}  # device → why the camera itself took no new settings (refusal_text)
         self._neighbours = neighbours
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
@@ -215,7 +229,9 @@ class CameraPreparation(QObject):
     def preparedFor(self, device_id):
         """What «Підготовка камери» put on this camera (for «Обладнання»)."""
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})
-        return dict((item.get("openipcIdentity") or {}).get("prepared") or {})
+        prepared = dict((item.get("openipcIdentity") or {}).get("prepared") or {})
+        note = self._refusals.get(str(device_id or ""), "")
+        return dict(prepared, note=note) if note else prepared
 
     @Slot(str, result="QVariantMap")
     def flashFor(self, device_id):
@@ -888,13 +904,13 @@ class CameraPreparation(QObject):
             return {"state": "armed"}  # they took off meanwhile: this link is not restarted under them
         # Only the hub's addresses changed: written without a restart (the link the video goes over stays up).
         code, _ = session.run(wireguard_hub.set_command(config, wireguard_hub.restart_needed(current, config)))
-        if code != 0 and plain != config:
+        if code != 0 and code not in camera_pass.REFUSED and plain != config:
             # An older uhwg (before the rendezvous, our image < v0.2.4) refuses its keys: the plain config there.
             out["meet"] = False
             if (current or "").strip() == plain.strip():
                 return out
             code, _ = session.run(wireguard_hub.set_command(plain, wireguard_hub.restart_needed(current, plain)))
-        return out if code == 0 else {"state": "failed"}
+        return out if code == 0 else {"state": camera_pass.REFUSED.get(code, "failed")}
 
     def _pass_step(self, session, device_id) -> dict:
         """The camera's own pass to the cloud (camera_pass; plan «акаунти і групи», step 4): {state: ok / old (a
@@ -923,7 +939,7 @@ class CameraPreparation(QObject):
         if what == "set":
             code, _ = session.run(camera_pass.set_command(current))
             if code != 0:
-                return {"state": "armed" if code == camera_pass.ARMED_EXIT else "failed"}
+                return {"state": camera_pass.REFUSED.get(code, "failed")}
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         key = ((out or "").strip().splitlines() or [""])[-1]
         cloud = False
@@ -1071,7 +1087,9 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
         cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
-        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "failed"):
+        if answer.get("state") == "done":
+            self._refusals[device_id] = refusal_text(wireguard, cloud)
+        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
             self._devices.mark_prepared(device_id, prepared)
             if cloud.get("state") == "other":
@@ -1149,6 +1167,7 @@ class CameraPreparation(QObject):
             self.changed.emit()
             self._soon()
             return
+        self._refusals[device_id] = refusal_text(result.get("wireguard"), result.get("cloudPass"))
         way, reason = result.pop("flashWay", ""), result.pop("flashReason", "")
         update = result.pop("update", None)
         newer = result.pop("newer", None)

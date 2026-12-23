@@ -305,6 +305,7 @@ Item {
   var p = (cameraPrepare.states, cameraPrepare.preparedFor(root.deviceId))
   var busy = (cameraPrepare.states, cameraPrepare.stateText(root.deviceId))
   if (busy !== "") return busy
+  if (p.note) return p.note
   if (!p.v) return "ще не підготовлено"
   function mark(ok) { return ok ? "✓" : "✗" }
   var wg = (p.wireguard || {}).state

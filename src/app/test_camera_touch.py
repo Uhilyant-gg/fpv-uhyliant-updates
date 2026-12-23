@@ -255,7 +255,7 @@ def test_the_notes_carry_this_stations_id_and_stay_fresh(tmp_path):
     )
     guard.tick()
     assert f"{g.NOTE}.{ID_B}" in shell.ran[-1]
-    assert g.AGENT_NOTE_S + g.NOTE_EVERY_MS / 1000 <= camera_touch.NOTE_FRESH_S, "the next note before this one is old"
+    assert 2 * g.NOTE_EVERY_MS / 1000 < camera_touch.NOTE_FRESH_S, "one note may get lost"
 
 
 def test_a_station_without_a_key_store_keeps_one_id_of_its_own(tmp_path):
@@ -336,3 +336,58 @@ def test_it_is_wired():
     assert SOURCE.count("touch=camera_touch") == 3, "preparation, flashing and the guard ask the same helper"
     assert "account.droneArmed" in SOURCE
     assert camera_prepare.TEXT["flown"]
+
+
+# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room) --------------------------
+@pytest.mark.parametrize("code, state, words", [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця")])
+def test_a_refusal_of_the_camera_is_said_plainly_and_nothing_else_is_written(tmp_path, code, state, words):
+    from types import SimpleNamespace
+
+    import camera_pass
+    import camera_prepare
+    from test_meet import FakeMeet, Session, make_hub
+
+    class Refuses(Session):
+        def run(self, command):
+            if "uhwg set" in command or "uhwg token set" in command:
+                self.sets += 1
+                return code, ""
+            return (0, "none\n") if command == camera_pass.HASH_COMMAND else super().run(command)
+
+    hub, _ = make_hub(tmp_path, FakeMeet(), alive=lambda ip: True)
+    session = Refuses(True)
+    station = SimpleNamespace(
+        _wireguard=hub,
+        _touch=camera_prepare.CameraTouch(armed=lambda: False),
+        _armed=lambda: False,
+        _passwords=SimpleNamespace(cloud_pass=lambda device: {"current": camera_pass.new_pass()}),
+    )
+    step = camera_prepare.CameraPreparation
+    assert step._wireguard_step(station, session, "cam-1") == {"state": state}
+    assert session.sets == 1, "the camera is no old one: the shorter config is not tried"
+    assert step._pass_step(station, session, "cam-1") == {"state": state}
+    assert words in camera_prepare.refusal_text({"state": "ok"}, {"state": state})
+    assert camera_prepare.refusal_text({"state": "ok"}, {"state": "failed"}, None) == ""
+
+
+def test_the_refusal_is_shown_until_the_camera_takes_the_settings():
+    import camera_prepare
+
+    device = {"id": "cam", "openipcIdentity": {"prepared": {"v": 1}}}
+
+    class Items:
+        items = [device]
+
+        def mark_prepared(self, *_):
+            pass
+
+    prep = camera_prepare.CameraPreparation.__new__(camera_prepare.CameraPreparation)
+    camera_prepare.QObject.__init__(prep)
+    prep._devices, prep._refusals, prep._wg_next, prep._busy = Items(), {}, {}, "cam"
+    prep._pass_due, prep._soon = lambda *_: False, lambda: None
+    prep._wg_done("cam", {"state": "done", "wireguard": {"state": "full"}, "cloudPass": {"state": "old"}})
+    assert "немає вільного місця" in prep.preparedFor("cam")["note"]
+    prep._wg_done("cam", {"state": "offline"})
+    assert prep.preparedFor("cam")["note"], "not asked: nothing new is known"
+    prep._wg_done("cam", {"state": "done", "wireguard": {"state": "ok"}, "cloudPass": {"state": "old"}})
+    assert "note" not in prep.preparedFor("cam")

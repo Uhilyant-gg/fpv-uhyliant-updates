@@ -34,9 +34,8 @@ from camera_agent_wire import NOTE_FRESH_S, STATION_NOTE
 from camera_touch import CameraTouch
 
 NOTE_EVERY_MS = 20000
-# While the camera's agent answers the same note goes only every other tick; the next one is there before this one is old
-# for the other stations and the camera's own scripts (NOTE_FRESH_S, 60 s).
-AGENT_NOTE_S = 30.0
+# The note every 20 s also while the agent answers: it counts for 60 s (NOTE_FRESH_S), one may get lost. It goes through one
+# kept SSH session, no login a note.
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
 REBOOT_S = 900
@@ -122,7 +121,6 @@ class CameraGuard(QObject):
             except Exception:  # noqa: BLE001 - nothing remembered
                 self._remembered = ""
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
-        self._noted_at = -1e9  # when (time.monotonic) it got it
         self._quiet_until = 0.0  # after a failed note: no new try at every watch tick
         self._message = ""
         self._restarting = ""  # camera_journal's window of the reboot the station sent
@@ -253,17 +251,6 @@ class CameraGuard(QObject):
         # The scripts are put on the camera only by «Підготовка камери» (camera_prepare); here, once per camera,
         # a guard that is there but stopped is started again.
         install = self._installed_on != device
-        if (
-            not install
-            and armed == self._noted
-            and camera_journal.agent_alive(host)
-            and time.monotonic() - self._noted_at < AGENT_NOTE_S
-        ):
-            # The agent answers 2×/s, the camera is fine: an SSH login every 20 s to write the same note was most of
-            # the station's logins on the owner's camera (2026-12-08). A changed arm state still goes at once.
-            self._busy = False
-            return
-
         me = self._me()
 
         def note(shell):
@@ -365,7 +352,6 @@ class CameraGuard(QObject):
                 self._remember(installed)
             self._noted = noted
             if noted != "none":
-                self._noted_at = time.monotonic()
                 # The camera answers again (an answer in the first seconds is the one before it went down).
                 if self._reboot_at is not None and time.monotonic() - self._reboot_at >= REBOOT_GONE_S:
                     self._reboot_at = None
