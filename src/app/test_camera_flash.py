@@ -321,7 +321,7 @@ def usb_library(monkeypatch, error):
 
 
 class WchDll:
-    """WCH's CH341DLL with a chip behind it: over 4096 bytes in one call it refuses, as the real one did."""
+    """WCH's CH341DLL with a chip behind it: 4004 bytes in one call and more it refuses, as the real one did."""
 
     def __init__(self, chip, opens=True):
         self.chip, self.opens = FakeCh341a(chip), opens
@@ -336,7 +336,7 @@ class WchDll:
         pass
 
     def CH341StreamSPI4(self, _index, _select, size, buffer):
-        if size > 4096:
+        if size >= 4004:
             return 0
         self.chip.mosi = bytearray()
         buffer.raw = bytes(self.chip._spi(b) for b in buffer.raw[:size])

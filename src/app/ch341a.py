@@ -31,9 +31,15 @@ SPEED_750K = 0x03  # the fastest the CH341A's SPI stream takes reliably with a c
 
 PAGE = 256
 BLOCK = 64 * 1024
-# One read: WCH's driver refuses a call of 4096 + 4 bytes and takes 2048 + 4 (tried on a CH341A, 2026-12-23).
+# One read: WCH's driver refuses a call of 4004 bytes and more and takes 2052 (tried on a CH341A, 2026-12-23).
 READ_STEP = 2048
 
+PROTECTED = 0x3C  # the status register's block protection bits (BP0-BP2 and what vendors keep at bit 5)
+
+NOT_THERE = (
+    "Мікросхема не відповідає. Перевірте прищепку: червоний провід — до точки (ніжка 1) на "
+    "мікросхемі, прищепка сидить рівно на всіх 8 ніжках; живлення камери вимкнене."
+)
 NO_DRIVER = (
     "Програматор видно, але Windows не має для нього драйвера. Натисніть «Поставити драйвер», завантажте й запустіть "
     "CH341PAR, натисніть INSTALL. Потім вийміть програматор з USB і вставте знову: далі станція піде сама."
@@ -57,6 +63,7 @@ CHIPS = {
     0x0B4018: ("XTX XT25F128", 16 << 20),
     0x5E4017: ("Zbit ZB25VQ64", 8 << 20),
     0x5E4018: ("Zbit ZB25VQ128", 16 << 20),
+    0x684018: ("Boya / BoHong 25Q128AS", 16 << 20),  # flashrom's list; on E3822A
 }
 
 _REV = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
@@ -257,10 +264,7 @@ class SpiNor:
         """The chip's name and size; refuses a missing or badly clipped chip (all 00 or FF)."""
         jid = self.jedec()
         if jid in (0, 0xFFFFFF):
-            raise FlashError(
-                "Мікросхема не відповідає. Перевірте прищепку: червоний провід — до точки (ніжка 1) на "
-                "мікросхемі, прищепка сидить рівно на всіх 8 ніжках; живлення камери вимкнене."
-            )
+            raise FlashError(NOT_THERE)
         if jid in CHIPS:
             return CHIPS[jid]
         size_code = jid & 0xFF
@@ -294,6 +298,20 @@ class SpiNor:
     def _status(self) -> int:
         return self._spi.transfer(b"\x05", 1)[0]
 
+    def check_writable(self):
+        """Before the first erase: a chip that protects its blocks takes the commands and keeps its content."""
+        status = self._status()
+        if status == 0xFF:  # nothing on the wire
+            raise FlashError(NOT_THERE)
+        if status & PROTECTED:
+            raise FlashError(self._protected(status))
+
+    def _protected(self, status: int) -> str:
+        return (
+            "Мікросхема захищена від запису: програматором станція її не змінить. Спробуйте спосіб «Через USB-UART "
+            f"адаптер» або надішліть розробникам цей текст (JEDEC {self.jedec():06X}, стан {status:02X})."
+        )
+
     def _wait(self, timeout: float):
         end = self._clock() + timeout
         while self._status() & 1:
@@ -304,7 +322,7 @@ class SpiNor:
     def _enable_write(self):
         self._spi.transfer(b"\x06")
         if not self._status() & 2:
-            raise FlashError("Мікросхема не дозволяє запис (захист від запису або погана прищепка)")
+            raise FlashError("Мікросхема не приймає команду запису. Поправте прищепку й натисніть «Спробувати ще раз».")
 
     def erase_block(self, address: int):
         self._check_address(address, BLOCK)
@@ -330,7 +348,10 @@ class SpiNor:
             block = image[a : a + BLOCK]
             for p in range(0, len(block), PAGE):
                 self.program_page(a + p, block[p : p + PAGE])
-            if self.read(a, len(block)) != block:
+            got = self.read(a, len(block))
+            if got != block and got == current[a : a + BLOCK]:
+                raise FlashError(self._protected(self._status()))  # neither erased nor written: protected another way
+            if got != block:
                 raise FlashError(
                     f"Записане не збіглося з прочитаним (адреса {a:#x}). Прищепка могла зрушити: "
                     "камеру не вмикайте, поправте прищепку й натисніть «Спробувати ще раз» — станція допише лише те, що "

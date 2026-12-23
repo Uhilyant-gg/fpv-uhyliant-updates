@@ -174,7 +174,7 @@ Item {
     // A saved copy of this very camera can go back instead of a new firmware.
     PlainText {
      visible: copiesFlow.visible
-     text: "Або поверніть збережену копію цієї камери, з її налаштуваннями й ключами:"
+     text: "Або поверніть збережену копію цієї камери: налаштування, ключі й група лишаться."
      color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     Flow {

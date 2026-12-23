@@ -22,17 +22,21 @@ class Chip:
     def __init__(self, mem):
         self.mem, self.wel = bytearray(mem), False
         self.erased, self.stray, self.dies = [], (), None
+        self.status, self.deaf = 0, False  # its protection bits; protected in a way they do not tell
 
     def transfer(self, out, read=0):
         command, at = out[0], int.from_bytes(out[1:4], "big")
         if command == 0x9F:
             return (0xC84017).to_bytes(3, "big")
         if command == 0x05:
-            return bytes([2 if self.wel else 0])
+            return bytes([self.status | (2 if self.wel else 0)])
         if command == 0x03:
             return bytes(self.mem[at : at + read])
         if command == 0x06:
             self.wel = True
+            return b""
+        if self.deaf:
+            self.wel = False
             return b""
         if command == 0xD8:
             self.erased.append(at)
@@ -118,6 +122,29 @@ def test_the_clip_on_another_camera_after_the_copy_writes_nothing(tmp_path):
     wiz.next()
     assert key(wiz) == "backup" and "Нічого не записано" in wiz.message and not wiz.messageOk
     assert bytes(chip.mem) == other and not chip.erased
+
+
+@pytest.mark.parametrize("status, said", [(0x1C, "захищена від запису.*стан 1C"), (0xFF, "Перевірте прищепку")])
+def test_a_protected_chip_is_named_before_anything_is_written(tmp_path, status, said):
+    chip = Chip(camera())
+    wiz = window(tmp_path, chip)
+    chip.status = status
+    with pytest.raises(FlashError, match=said):
+        wiz._clip_flash()
+    assert bytes(chip.mem) == camera() and not chip.erased
+
+
+def test_a_chip_that_keeps_its_content_is_called_protected(tmp_path):
+    """The first status register says nothing (E3822A's 80 is only the lock of the register itself)."""
+    chip = Chip(camera())
+    chip.status = 0x80
+    chip.deaf = True
+    wiz = window(tmp_path, chip)
+    wiz.next()
+    assert "захищена від запису" in wiz.message and not wiz.messageOk and bytes(chip.mem) == camera()
+    chip.deaf = False
+    wiz.next()
+    assert key(wiz) == "done", "80 alone does not stop the writing: " + wiz.message
 
 
 def test_the_loader_and_its_settings_are_written_last(tmp_path):

@@ -246,14 +246,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   kernel 3 MiB @0x50000, rootfs 10 MiB @0x350000; 8 MiB = 2/5 MiB @0x50000/0x250000), each part CRC32-checked
   in RAM and after read-back, then setenv bootargs (the camera's own LX_MEM / mma_heap kept — stops if
   missing) + bootcmd, saveenv, reset. Programmer (ch341a.py): WinUSB via pyusb+libusb-package or WCH's own
-  driver via CH341DLL (CH341StreamSPI4, at most 2048 + 4 bytes a call: 4096 + 4 are refused, tried on a CH341A
+  driver via CH341DLL (CH341StreamSPI4, at most 2048 + 4 bytes a call: 4004 and more are refused, tried on a CH341A
   2026-12-23). `ch341a.windows_problem` asks Windows for the programmer's problem code (28 = no driver): the window says so
   on the tile and at the step «Вставте програматор у USB» by itself and goes on by itself when the driver came (owner,
   2026-12-23); before that pyusb's NotImplementedError ended in «Непередбачена помилка», with WCH's driver too.
   JEDEC check, reads the whole chip twice, saves it («…-full.bin»), composes the image (the camera's own boot loader kept, env rebuilt with CRC). Since the owner's audit of
-  2026-12-23 (NOT run on a real chip): the whole chip is read again right before the first erase (another content = nothing
+  2026-12-23 (the writing is NOT run on a real chip; opening, identifying and reading 1 MiB with this code are, 22:35): the whole chip is read again right before the first erase (another content = nothing
   written, back to the copy) and compared after the last block, what differs is written again, up to three rounds; the
-  loader and its settings go last; a writing that did not end leaves «…-full.bin.writing», and the window opened anew goes on
+  loader and its settings go last; a protected chip is named before the first erase (protection bits of the status register;
+  80 alone, as on E3822A, is only the lock of that register) or by a block that keeps its content; a writing that did not end leaves «…-full.bin.writing», and the window opened anew goes on
   from that copy (what the chip holds then is saved as «…-part.bin»); up to three saved copies of the same camera
   (`flash_copies.py`: from a running camera first; the same MAC, or the same loader when the settings are lost) can go back
   instead of a new firmware. Measured on E3822A through WCH's driver: 119 KiB/s, two reads 4 min 36 s, 228 blocks 4 min 36 s.
