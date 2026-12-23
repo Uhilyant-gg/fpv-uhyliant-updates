@@ -38,16 +38,17 @@ ColumnLayout {
   Layout.fillWidth: true
   spacing: 8
   Rectangle { width: 10; height: 10; radius: 5; color: line.dot }
-  Text { text: line.title; color: theme.textDim; font.pixelSize: line.titlePx; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
+  PlainText { text: line.title; color: theme.textDim; font.pixelSize: line.titlePx; Layout.preferredWidth: line.titleWidth; elide: Text.ElideRight }
   // A long value wraps (owner, 2.0.45 tests: nothing cut with «…»); the ▸ stays in one column at the right.
-  Text { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  PlainText { text: line.value; color: theme.text; font.pixelSize: 14; font.bold: true; wrapMode: Text.Wrap; Layout.fillWidth: true }
   Row { id: lead; spacing: 4; visible: children.length > 0; Layout.alignment: Qt.AlignVCenter }
-  Text { text: line.opens ? "▸" : (!line.folds || (line.detail === "" && !line.foldable) ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
+  PlainText { text: line.opens ? "▸" : (!line.folds || (line.detail === "" && !line.foldable) ? "" : (line.expanded ? "▾" : "▸")); color: theme.textDim; font.pixelSize: 13; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop; horizontalAlignment: Text.AlignHCenter }
   Row { id: tail; spacing: 4 }
  }
- Text { objectName: "compactLineDetail"; visible: (line.folds ? line.expanded : line.detailShown) && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: line.detailPx; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
+ PlainText { objectName: "compactLineDetail"; visible: (line.folds ? line.expanded : line.detailShown) && line.detail !== ""; text: line.detail; color: theme.textDim; font.pixelSize: line.detailPx; wrapMode: Text.Wrap; Layout.fillWidth: true; Layout.leftMargin: 18 }
  ColumnLayout { id: under; Layout.fillWidth: true; Layout.leftMargin: 18; visible: children.length > 0; spacing: 4 }
  HoverHandler { id: hintHover; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad }
- ToolTip { objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.folds || line.detail === "" || line.detailShown ? line.hint : line.hint + "\n\n" + line.detail; delay: 700; timeout: 10000 }
+ ToolTip { id: tip; objectName: "compactLineHint"; visible: hintHover.hovered && line.hint !== ""; text: line.folds || line.detail === "" || line.detailShown ? line.hint : line.hint + "\n\n" + line.detail; delay: 700; timeout: 10000
+  contentItem: PlainText { text: tip.text; font: tip.font; color: tip.palette.toolTipText; wrapMode: Text.Wrap } }
  TapHandler { enabled: line.opens || (line.folds && (line.foldable || line.detail !== "")); onTapped: line.opens ? line.openRequested() : (line.expanded = !line.expanded) }
 }

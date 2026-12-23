@@ -43,7 +43,7 @@ Rectangle {
         Repeater {
             id: measurer
             model: kv.rows
-            Text {
+            PlainText {
                 required property var modelData
                 text: modelData.k || ""
                 font.family: theme.font; font.pixelSize: 13
@@ -72,7 +72,7 @@ Rectangle {
                     id: line
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                     spacing: 12
-                    Text {
+                    PlainText {
                         visible: parent.parent.label !== ""
                         text: parent.parent.label
                         color: theme.winText2

@@ -26,10 +26,10 @@ Item {
   spacing: 10
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ГАРЯЧІ КЛАВІШІ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "ГАРЯЧІ КЛАВІШІ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "hotkeysClose"; text: "Закрити"; flat: true; onClicked: root.closeRequested() }
   }
-  Text {
+  PlainText {
    text: root.flight ? "Спершу — клавіші польотного екрана." : "Більшість клавіш працює на польотному екрані."
    color: theme.textDim; font.pixelSize: 13
    Layout.fillWidth: true; wrapMode: Text.WordWrap
@@ -50,7 +50,7 @@ Item {
       required property var modelData
       Layout.fillWidth: true
       spacing: 4
-      Text {
+      PlainText {
        text: modelData.title + (modelData.screen === "flight" ? " · польотний екран" : "")
        color: theme.accent; font.pixelSize: 14; font.bold: true
       }
@@ -67,7 +67,7 @@ Item {
          radius: 6
          color: theme.surface2
          border.color: theme.line
-         Text {
+         PlainText {
           id: keyText
           anchors.fill: parent; anchors.margins: 4
           text: modelData.label
@@ -75,7 +75,7 @@ Item {
           horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
          }
         }
-        Text {
+        PlainText {
          text: modelData.text
          color: theme.text; font.pixelSize: 14
          Layout.fillWidth: true; wrapMode: Text.WordWrap

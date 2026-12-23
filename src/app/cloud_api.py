@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 # The cloud API this station speaks (tools/meet_worker/account.js API): the worker serves it and the one before;
 # an older station is told «update».
-API = 2
+API = 3
 TIMEOUT_S = 10
 MAX_ANSWER = 4 * 1024 * 1024
 # Fixed here: nothing the server answers can make them weaker. ~0.3 s and 128 MB, in a thread, never on the screen's.
@@ -59,6 +59,7 @@ class Offline(CloudError):
 class Session:
     email: str
     token: str
+    groups: list | None = None  # the groups this account's other stations just left (change_password, reset)
 
     def __repr__(self):  # never shows the token
         return "Session(%r)" % self.email
@@ -121,35 +122,50 @@ class CloudClient:
             body["invite"] = invite
         return Session(email, self._account("register", body)["session"])
 
-    def login(self, email: str, password: str) -> Session:
-        salt = self._account("salt", {"email": email})["salt"]
+    def _key_of(self, email, password) -> str:
+        """The key of the account's password until now (the cloud says its salt)."""
+        salt = self._account("salt", {"email": email}).get("salt")
         try:
-            answer = self._account("login", {"email": email, "authKey": auth_key(password, bytes.fromhex(salt))})
-            return Session(email, answer["session"])
-        except (ValueError, KeyError, TypeError) as error:
+            return auth_key(password, bytes.fromhex(salt))
+        except (ValueError, TypeError) as error:
             raise CloudError("server") from error
 
-    def change_password(self, session: Session, password: str) -> Session:
-        answer = self._account("password", self._new_password(password, session.email), session.token)
-        return Session(session.email, answer["session"])
+    @staticmethod
+    def _signed(email, answer) -> Session:
+        groups = answer.get("groups")
+        return Session(email, answer["session"], groups if isinstance(groups, list) else None)
+
+    def login(self, email: str, password: str) -> Session:
+        try:
+            return Session(
+                email, self._account("login", {"email": email, "authKey": self._key_of(email, password)})["session"]
+            )
+        except KeyError as error:
+            raise CloudError("server") from error
+
+    def change_password(self, session: Session, old: str, new: str, keep: str | None = None) -> Session:
+        """keep: «Вийти на всіх інших ПК» — every station of the account but this one («» none) leaves its groups
+        before the password changes; ``groups`` of the answer names them."""
+        body = self._new_password(new, session.email)
+        body["current"] = self._key_of(session.email, old)
+        if keep is not None:
+            body["keep"] = keep
+        return self._signed(session.email, self._account("password", body, session.token))
 
     def delete_account(self, session: Session, password: str) -> None:
         """The account and everything it keeps in the cloud go for good; the password once more."""
-        salt = self._account("salt", {"email": session.email})["salt"]
-        try:
-            body = {"authKey": auth_key(password, bytes.fromhex(salt))}
-        except (ValueError, TypeError) as error:
-            raise CloudError("server") from error
-        self._account("delete", body, session.token)
+        self._account("delete", {"authKey": self._key_of(session.email, password)}, session.token)
 
     def forgot(self, email: str) -> None:
         self._account("forgot", {"email": email})
 
-    def reset(self, email: str, code: str, password: str) -> Session:
-        """A new password by the letter's code; the account's data in the cloud stays as it is."""
+    def reset(self, email: str, code: str, password: str, keep: str | None = None) -> Session:
+        """A new password by the letter's code; the account's data in the cloud stays as it is. keep: change_password."""
         body = self._new_password(password, email)
         body["code"] = code
-        return Session(email, self._account("reset", body)["session"])
+        if keep is not None:
+            body["keep"] = keep
+        return self._signed(email, self._account("reset", body))
 
     def pull(self, session: Session, since: int = -1):
         """(version, document) — document None when the cloud has nothing newer than ``since`` (or nothing)."""

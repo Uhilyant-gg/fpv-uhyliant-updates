@@ -14,7 +14,7 @@ ColumnLayout {
  RowLayout {
   Layout.fillWidth: true
   spacing: 10
-  Text { objectName: "licenceCount"; text: root.known ? licences.label : ""; color: theme.text; font.pixelSize: 16; font.bold: true }
+  PlainText { objectName: "licenceCount"; text: root.known ? licences.label : ""; color: theme.text; font.pixelSize: 16; font.bold: true }
   Item { Layout.fillWidth: true }
   Button {
    objectName: "developerPanelOpen"
@@ -24,7 +24,7 @@ ColumnLayout {
    onClicked: { developerPopup.open(); licences.adminLoad() }
   }
  }
- Text {
+ PlainText {
   visible: root.known && !licences.developer && !licences.free
   text: "Одна ліцензія — прошивка однієї нової камери. Оновлення й повторна прошивка тієї ж камери — безкоштовно. " + (root.known ? licences.paymentText : "")
   color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true

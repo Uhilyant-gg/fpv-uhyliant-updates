@@ -257,7 +257,7 @@ Item {
   y: video ? video.y + video.height - height - 8 : 0
   width: zoomText.implicitWidth + 16; height: 24; radius: 12
   color: theme.overlay
-  Text {
+  PlainText {
    id: zoomText
    anchors.centerIn: parent
    text: (Math.round(root.targetFactor * 10) / 10).toString().replace(".", ",") + "×"

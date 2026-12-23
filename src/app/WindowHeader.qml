@@ -19,7 +19,7 @@ RowLayout {
     spacing: 8
     Layout.fillWidth: true
     Icon { name: header.icon; size: 22; color: header.iconColor; visible: header.icon !== ""; Layout.preferredWidth: 22 }
-    Text {
+    PlainText {
         objectName: header.titleName
         text: header.title
         color: theme.winText
@@ -27,7 +27,7 @@ RowLayout {
         elide: Text.ElideRight
         Layout.fillWidth: true
     }
-    Text {
+    PlainText {
         visible: header.subtitle !== ""
         text: header.subtitle
         color: theme.winText2

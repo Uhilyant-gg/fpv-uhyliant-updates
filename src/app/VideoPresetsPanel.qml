@@ -41,7 +41,7 @@ Item {
   implicitWidth: 26; implicitHeight: 26; radius: 7
   color: lit ? theme.winAccentBg : theme.winBg
   border.color: lit ? theme.winAccentBorder : theme.winBorderStrong
-  Text { anchors.centerIn: parent; text: parent.key; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.bold: true }
+  PlainText { anchors.centerIn: parent; text: parent.key; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.bold: true }
  }
  component Chip: Rectangle {
   id: chip
@@ -51,11 +51,11 @@ Item {
   implicitWidth: Math.max(56, word.implicitWidth + 24); implicitHeight: 30; radius: 15
   color: chosen ? theme.winAccentBg : (over.hovered ? theme.winBg : "transparent")
   border.color: chosen ? theme.winAccentBorder : theme.winBorderStrong
-  Text { id: word; anchors.centerIn: parent; text: chip.label; color: chip.chosen ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: chip.chosen ? Font.DemiBold : Font.Normal }
+  PlainText { id: word; anchors.centerIn: parent; text: chip.label; color: chip.chosen ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: chip.chosen ? Font.DemiBold : Font.Normal }
   HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
   TapHandler { onTapped: chip.clicked() }
  }
- component Label2: Text { color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+ component Label2: PlainText { color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
  component RateField: TextField {
   id: rf
   Layout.preferredWidth: 64
@@ -203,7 +203,7 @@ Item {
   objectName: "videoPresetsHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   spacing: 10
-  Text { text: "Відеопотоки"; color: theme.winText; font.family: theme.font; font.pixelSize: 20; font.weight: Font.DemiBold }
+  PlainText { text: "Відеопотоки"; color: theme.winText; font.family: theme.font; font.pixelSize: 20; font.weight: Font.DemiBold }
   Item { Layout.fillWidth: true }
   WindowButton {
    id: presetsReset
@@ -222,7 +222,7 @@ Item {
     background: Rectangle { color: theme.winBg; border.color: theme.winBorderStrong; radius: 10 }
     ColumnLayout {
      spacing: 10
-     Text { text: "Повернути кроки 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с?"; color: theme.winText; font.family: theme.font; font.pixelSize: 13 }
+     PlainText { text: "Повернути кроки 0,1 · 0,2 · 0,3 · 0,6 · 1 · 1,9 · 3,4 · 6 Мбіт/с?"; color: theme.winText; font.family: theme.font; font.pixelSize: 13 }
      RowLayout {
       Layout.alignment: Qt.AlignRight
       WindowButton { objectName: "videoPresetsResetNo"; text: "Ні"; onClicked: resetConfirm.close() }
@@ -245,13 +245,13 @@ Item {
    width: scroll.availableWidth - theme.scrollGutter
    spacing: 12
 
-   Text {
+   PlainText {
     objectName: "videoPresetsIntro"
     text: "Один набір для всіх дронів і камер. Який пресет у потоку — вибирайте в меню потоку на верхній панелі або клавішами 1…0. Кадри й розмір картинки кожна камера бере сама, як уміє."
     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
    }
    // A good news line fades by itself after 3 s (videoPresets clears it); an error stays until the next action.
-   Text {
+   PlainText {
     objectName: "videoPresetsMessage"
     visible: videoPresets.message !== ""
     text: videoPresets.message
@@ -260,7 +260,7 @@ Item {
    }
 
    // Camera 2 on a firmware without the station's set (owner 2026-12-17): said honestly, with what to do.
-   Text {
+   PlainText {
     objectName: "videoPresetsOldFirmware"
     readonly property string note: typeof secondPresets !== "undefined" && secondPresets ? secondPresets.oldFirmwareNote : ""
     visible: note !== ""
@@ -281,12 +281,12 @@ Item {
      RowLayout {
       spacing: 8
       KeyBadge { key: String(autoCard.mode) }
-      Text { text: "Авто " + autoCard.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+      PlainText { text: "Авто " + autoCard.mode; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
       Label2 { text: "станція сама підбирає бітрейт за каналом, у ваших межах"; Layout.fillWidth: true; elide: Text.ElideRight }
      }
      AutoRow { id: autoLimits; mode: autoCard.mode }
      // A refused typed limit: said under the row (the row itself keeps its width for the slider).
-     Text {
+     PlainText {
       objectName: "autoHint" + autoCard.mode
       visible: autoLimits.hint !== ""
       text: autoLimits.hint
@@ -323,7 +323,7 @@ Item {
     objectName: "videoPresetsSteps"
     RowLayout {
      spacing: 8
-     Text { text: "Кроки"; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
+     PlainText { text: "Кроки"; color: theme.winText; font.family: theme.font; font.pixelSize: 16; font.weight: Font.DemiBold }
      Label2 { text: "клавіші 3…9, 0 · клік — змінити бітрейт"; Layout.fillWidth: true; elide: Text.ElideRight }
     }
     Repeater {
@@ -346,13 +346,13 @@ Item {
         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 10
         spacing: 10
         KeyBadge { key: step.modelData.key; lit: step.open }
-        Text {
+        PlainText {
          objectName: "videoPresetRate" + step.modelData.key
          text: step.modelData.empty ? "порожньо" : root.mbps(step.modelData.bitrateKbps) + " Мбіт/с"
          color: theme.winText; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold
          Layout.fillWidth: true
         }
-        Text { text: "›"; color: theme.winMuted; font.pixelSize: 16; rotation: step.open ? 90 : 0 }
+        PlainText { text: "›"; color: theme.winMuted; font.pixelSize: 16; rotation: step.open ? 90 : 0 }
        }
        HoverHandler { id: rowOver; cursorShape: Qt.PointingHandCursor }
        TapHandler { onTapped: parent.clicked() }

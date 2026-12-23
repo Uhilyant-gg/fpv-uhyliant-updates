@@ -18,7 +18,7 @@ Rectangle {
   id: head
   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 10
   spacing: 6
-  Text { text: card.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+  PlainText { text: card.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
   Icon {
    visible: card.info !== ""
    anchors.verticalCenter: parent.verticalCenter

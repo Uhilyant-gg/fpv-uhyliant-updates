@@ -198,8 +198,11 @@ find(panel, 'accountLogoutNew').setProperty('text', 'brand new words')
 click(panel, 'accountLogoutConfirm')
 assert ('logoutOthers', 'another long one', 'brand new words') in calls
 assert not find(panel, 'accountLogoutNew').property('visible') and find(panel, 'accountLogoutNew').property('text') == ''
-rotation.set(state={'at': 1800000000, 'left': ['Ніс', 'Хвіст']})
+assert not find(panel, 'accountRotationWaits').property('visible'), 'no group waits: nothing is said'
+rotation.set(state={'at': 1800000000, 'left': ['Ніс', 'Хвіст'], 'waits': 'Сервер групи «Альфа» ще не прибрав станції ваших '
+                    'інших ПК: він вимкнений, без інтернету або зі старою версією. Станція завершить це сама й ще раз змінить ключі.'})
 app.processEvents()
+assert find(panel, 'accountRotationWaits').property('visible')
 assert 'Ніс, Хвіст' in find(panel, 'accountRotationState').property('text')
 cloud.set(message='✓ Інші ПК вийшли з акаунта. Ключі станції й пароль камер змінено; камери отримають їх самі, щойно будуть на зв’язку на землі.')
 app.processEvents()
