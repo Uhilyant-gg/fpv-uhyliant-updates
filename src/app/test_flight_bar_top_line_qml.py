@@ -131,6 +131,8 @@ charts = []
 bar.openCharts.connect(lambda: charts.append(1))
 part('flightBarChartsOpen').clicked.emit()
 assert charts == [1] and part('flightBarChartsOpen').property('caption') == 'Графіки потоків'
+# Green while all is well (owner 2026-12-23); with a trouble it is plain, the red is told once, elsewhere.
+assert part('flightBarLinkOpen').property('stateless') is False and part('flightBarLinkOpen').property('level') == 'ready'
 # Every message is in the one slot (owner 2026-12-23): no ARM chip beside it.
 assert bar.findChild(QQuickItem, 'flightBarArmChip') is None
 calm = places()
@@ -157,7 +159,7 @@ assert told().startswith('Картинка стоїть 2 с') and told().endswi
 assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
-assert part('flightBarLinkOpen').property('level') != 'problem'
+assert part('flightBarLinkOpen').property('level') != 'problem' and part('flightBarLinkOpen').property('stateless') is True
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'

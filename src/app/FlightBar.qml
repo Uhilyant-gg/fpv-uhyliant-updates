@@ -680,8 +680,8 @@ Rectangle {
    onClicked: root.openCharts()
    HoverHint { text: "Графіки потоків: затримка, втрати, швидкість, кадри, Starlink і пінг." }
   }
-  // «Зв’язок» (owner 2026-12-23): its window's button. The link's state is in «Керування / Відео», the message and
-  // the line, so the icon itself is calm.
+  // «Зв’язок» (owner 2026-12-23): its window's button, green while the link is well. A trouble is told by
+  // «Керування / Відео», the message and the line, so the icon is then plain, never a second red.
   StateIcon {
    objectName: "flightBarLinkOpen"
    visible: !root.sim
@@ -689,7 +689,7 @@ Rectangle {
    caption: "Зв’язок"
    value: linkInfo.hint
    level: "ready"
-   stateless: true
+   stateless: !(root.judged && root.panel.line === "ok")
    onClicked: root.openConnection()
    HoverHint { text: linkInfo.hint }
   }
