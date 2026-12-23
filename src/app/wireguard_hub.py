@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 
 import gui_offload
+import job_faults
 from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, Slot
 from json_store import read_json, write_json_atomic
 
@@ -443,7 +444,8 @@ def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, g
 ELEVATED_SCRIPT = r"""
 param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$ApplySha, [string]$Version)
 $ErrorActionPreference = 'Stop'
-if ($UserSid -notmatch '^S-1-5-21-[0-9-]+$') { exit 14 }
+# A local or domain account (S-1-5-21-…) or a work/school one (Microsoft Entra: S-1-12-1-…).
+if ($UserSid -notmatch '^S-1-(5-21|12-1)-[0-9-]+$') { exit 14 }
 if ($Msi) {
   # Copied where only administrators can write and its WireGuard signature checked THERE: the file in the user's temp
   # could have been swapped after the station's own check.
@@ -732,8 +734,16 @@ def _sha256_hex(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest().upper()
 
 
+# PowerShell closes a '…' string with any of these, not only the ASCII one: a Windows user «O’Brien» (the curly
+# apostrophe Windows keyboards and phones type) broke the command and WireGuard was never set up (audit 2.1.48, U18).
+PS_QUOTES = "'\u2018\u2019\u201a\u201b"
+# A person's account: local or domain (S-1-5-21-…), or work/school (Microsoft Entra, S-1-12-1-…: U13 — «не вдалося
+# визначити користувача Windows», no group on such a PC).
+USER_SID = re.compile(r"(S-1-(?:5-21|12-1)-[0-9-]+)")
+
+
 def _ps_quote(value) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
+    return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in str(value)) + "'"
 
 
 def elevated_arguments(script, apply, msi, sid) -> list[str]:
@@ -763,7 +773,7 @@ def current_user_sid(run=subprocess.run) -> str:
         )
     except (OSError, subprocess.SubprocessError):
         return ""
-    match = re.search(r"(S-1-5-21-[0-9-]+)", done.stdout or "")
+    match = USER_SID.search(done.stdout or "")
     return match.group(1) if match else ""
 
 
@@ -1418,6 +1428,9 @@ class WireGuardHub(QObject):
                 if code == 0 and self._book.items() and not self._member():
                     self._apply()
                 self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
+            except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
+                job_faults.note("wireguard-setup", error)
+                self._done.emit(*SETUP_RESULTS[None])
             finally:
                 if target is not None:
                     Path(target).unlink(missing_ok=True)
@@ -1884,7 +1897,10 @@ class WireGuardHub(QObject):
             every = int(_meet.FAST_EVERY_S * 1000)
         if self._relay_wanted:  # a silent camera that may need the relay: decided within seconds, not a minute
             every = min(every, RELAY_LOOK_MS)
-        self._meet_timer.setInterval(every)
+        if self._meet_timer.interval() != every:
+            # Only when it changes: setInterval starts a running timer over, and the every-second look for a lost
+            # camera kept putting off the minute's publish of this hub's own address (audit 2.1.48, S8).
+            self._meet_timer.setInterval(every)
         if moved:  # this PC's place changed: the cameras' configs get the new addresses (camera_prepare resyncs)
             self.checkReach()
         self.changed.emit()

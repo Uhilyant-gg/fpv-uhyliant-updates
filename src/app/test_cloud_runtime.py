@@ -3,6 +3,7 @@
 import base64
 import json
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -120,7 +121,9 @@ class Pc:
             StationSshKey(self.vault),
             FlashRegistry(self.vault, self.root / "flash-marks.json"),
         )
-        self.cloud.on_logout_others = self.rotation.rotate
+        self.cloud.on_logout_others = self.rotation.start
+        self.node = getattr(self, "node", "")
+        self.cloud.this_station = lambda: self.node
 
     def _restart(self):
         self.restarts += 1
@@ -591,6 +594,59 @@ def test_logout_on_all_other_pcs(pcs):
     assert camera_password(two) == camera_password(one) != before_password, "a new one, on both PCs"
 
 
+def in_the_group(pcs, monkeypatch):
+    """The account on two PCs, both stations in its cloud group, the group's server on the second one."""
+    import cloud_api
+    import test_wireguard_hub as twh
+    from cloud_groups import GroupClient
+    from group_server import wg_node
+
+    one, two = first_pc(pcs), pcs.make("two")
+    one.node = wg_node(twh.key(1))
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    client, session = GroupClient(pcs.cloud.url), one.cloud.current_session()
+    gid = client.create(session, "Альфа", "Сокіл")["id"]
+    for n in (1, 2):
+        client.act(session, gid, "station", {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n})
+    hub = {"node": wg_node(twh.key(9)), "key": twh.key(9), "endpoints": ["203.0.113.5:51847"], "addresses": {}}
+    client.act(session, gid, "hub", hub)
+
+    def nodes():
+        session = one.cloud.current_session()
+        return [s["node"] for m in client.read(session, gid)[1]["members"] for s in m["stations"]]
+
+    assert len(nodes()) == 2 and cloud_api.API == 3
+    return one, two, client, gid, hub, nodes
+
+
+def test_logout_on_all_other_pcs_takes_their_stations_off_the_groups_first(pcs, monkeypatch):
+    one, two, client, gid, hub, nodes = in_the_group(pcs, monkeypatch)
+    asked = []
+    one.rotation.follow(lambda groups, done: asked.append((groups, done)), lambda: False, lambda: "me")
+    old_key = one.vault.get("station/ssh-key")
+    one.use()
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    assert one.cloud.message.startswith("✓ Інші ПК вийшли")
+    assert nodes() == [one.node], "only this PC's station stays"
+    assert one.vault.get("station/ssh-key") == old_key, "the keys wait for the group's server"
+    one.rotation._look()
+    groups, done = asked[0]
+    assert [(g["id"], g["name"], g["mine"], g["here"]) for g in groups] == [(gid, "Альфа", True, False)]
+    done([])
+    assert one.vault.get("station/ssh-key") != old_key and one.rotation.state["waits"] == ""
+
+
+def test_a_new_password_by_letter_takes_the_other_stations_off_too(pcs, monkeypatch):
+    one, two, client, gid, hub, nodes = in_the_group(pcs, monkeypatch)
+    one.use()
+    one.cloud.forgotPassword()
+    one.cloud.newPassword(pcs.cloud.mail_code(), "brand new words")
+    assert "✓ Новий пароль задано." in one.cloud.message and "вийшли з груп" in one.cloud.message
+    assert nodes() == [one.node]
+
+
 def test_a_pilot_with_a_group_code_registers_and_the_code_files_the_join(tmp_path, monkeypatch):
     """Owner 2026-12-22: the cloud keeps a list of e-mails (ACCOUNT_EMAILS), yet a pilot with a live group code makes
     an account (the letter's code still needed) and the same code then files the join request by itself."""
@@ -809,3 +865,91 @@ def test_forgotten_after_the_cloud_lost_the_account_makes_it_again(pcs):
     one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
     one.sync()
     assert one.cloud.state == "on" and one.account.password_ok(NEW) and one.names() == ["Ніс"]
+
+
+# --- a lost or damaged local file is never the pilot's deletion (audit 2.1.48, S2) ------------------------------
+def two_pcs(pcs):
+    one = first_pc(pcs)
+    one.camera("Хвіст", "192.168.1.11")
+    one.sync()
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс", "Хвіст"]
+    return one, two
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "garbage", "replaced by an empty database"])
+def test_a_lost_database_never_deletes_the_cameras_on_the_other_pc(pcs, damage):
+    import sqlite3
+
+    one, two = two_pcs(pcs)
+    db = one.root / "station.db"
+    Path(str(db) + ".good").unlink(missing_ok=True)  # the worst case: no good copy either
+    if damage == "missing":
+        db.unlink()
+    elif damage == "empty":
+        db.write_bytes(b"")
+    elif damage == "garbage":
+        db.write_bytes(b"not a database" * 300)
+    else:  # a healthy file with no cameras, as a tool or a hand could leave it: only the sudden drop gives it away
+        with sqlite3.connect(db) as d:
+            d.execute("DELETE FROM streams")
+            d.execute("DELETE FROM devices")
+        d.close()
+    one.boot()
+    assert one.names() == []
+    one.sync()
+    two.sync()
+    assert two.names() == ["Ніс", "Хвіст"], "the other PC keeps its cameras"
+    assert one.names() == ["Ніс", "Хвіст"], "and they come back here from the cloud"
+    assert not one.devices.cloud_unsynced()
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс", "Хвіст"]
+
+
+def test_a_database_put_back_from_an_old_copy_takes_the_clouds_newer_state(pcs):
+    import station_db
+
+    one, two = two_pcs(pcs)
+    db = one.root / "station.db"
+    assert station_db.save_good(db)  # the copy: Ніс, Хвіст
+    two.camera("Крило", "192.168.1.12")
+    gone = camera_id(two, "Хвіст")
+    assert two.devices.archive(gone) and two.devices.deleteArchived(gone)
+    two.sync()
+    one.sync()
+    assert one.names() == ["Крило", "Ніс"]
+    db.write_bytes(b"damaged" * 400)
+    one.boot()
+    assert one.devices.storage == "restored" and one.names() == ["Ніс", "Хвіст"]
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Крило", "Ніс"], "the old copy never undoes what the pilot did since"
+
+
+def test_the_pilots_own_deletion_still_reaches_the_other_pc(pcs):
+    one, two = two_pcs(pcs)
+    gone = camera_id(one, "Хвіст")
+    assert one.devices.archive(gone) and one.devices.deleteArchived(gone)
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс"]
+
+
+@pytest.mark.parametrize("text", ["", "[{\"name\": \"Ба", "\x00" * 40, "{}"])
+def test_a_damaged_settings_file_is_not_sent_and_the_clouds_copy_comes_back(pcs, text):
+    one, two = two_pcs(pcs)
+    one.marks().write_text(text, encoding="utf-8")
+    one.sync()
+    two.sync()
+    assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    one.marks().unlink()
+    one.sync()
+    two.sync()
+    assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]

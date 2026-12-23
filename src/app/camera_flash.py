@@ -511,7 +511,7 @@ class CameraFlash(QObject):
         chip, size = parse_flash(self._session.run("sf probe 0", 10))
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
-        check_chip(self._env)  # stops here when U-Boot names another chip: Uhiles is built for one
+        check_chip(self._env)  # stops here when U-Boot names another chip or sensor: Uhiles is built for one
         nl.boot_settings(self._env, nl.layout_for(size))  # stops here when the memory split is unknown
         return f"Завантажувач зупинено. Пам’ять камери: {chip or 'SPI NOR'}, {size // nl.MIB} МБ."
 
@@ -689,6 +689,7 @@ class CameraFlash(QObject):
             )
         if first.count(0xFF) == len(first) or first.count(0) == len(first):
             raise FlashError("Мікросхема читається порожньою: прищепка не дістає до ніжок. Перевірте її.")
+        check_chip(_env_in(first))  # another chip or sensor: no step to the writing at all
         path = self._backup_file(self._flash[0], "full")
         path.write_bytes(first)
         self._original = first
@@ -696,6 +697,7 @@ class CameraFlash(QObject):
         return f"Копію збережено: {path.name}"
 
     def _clip_flash(self):
+        check_chip(_env_in(self._original))
         self._licence_ok(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
         nor = self._open_spi()
         kernel, rootfs = self._package()
@@ -706,14 +708,22 @@ class CameraFlash(QObject):
 
 
 def check_chip(env) -> None:
-    """U-Boot's own «soc» setting (OpenIPC boards keep it) must not name another whole chip: this path writes the
-    SSC30KQ image and its memory split, and a wrong chip's image can brick a board (audit 2.1.37, universality rule).
-    Nothing or only a family («ssc33x») proves nothing: the memory split and the settings block are checked after."""
+    """U-Boot's own «soc» and «sensor» settings (OpenIPC boards keep them) must not name another whole chip or another
+    sensor: these paths write the SSC30KQ + IMX335 image and its memory split, and a wrong one can brick a board or
+    leave it without video (audits 2.1.37 and 2.1.48, universality rule; the search refuses the same cameras).
+    Nothing or only a family («ssc33x», «auto») proves nothing: the memory split and the settings block are checked
+    after."""
     soc = str((env or {}).get("soc", "")).strip().lower()
     if soc and soc != PLATFORM and not soc.endswith("x"):
         raise FlashError(
             f"Чип цієї камери — {soc.upper()}: прошивки Uhiles для нього немає, нічого не записано. "
             "Цей спосіб розрахований лише на SSC30KQ."
+        )
+    sensor = str((env or {}).get("sensor", "")).strip().lower()
+    if re.match(r"[a-z]+\d{3,}", sensor) and not sensor.startswith(SENSOR):
+        raise FlashError(
+            f"Сенсор цієї камери — {sensor.upper()}: прошивка Uhiles поки лише для IMX335, нічого не записано. "
+            "З іншим сенсором камера лишилася б без відео."
         )
 
 

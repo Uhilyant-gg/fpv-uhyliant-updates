@@ -217,7 +217,7 @@ def test_a_camera_without_sound_says_so_and_no_relay_means_off(tmp_path):
     r.firmware_version = lambda: "0.2.6-1a2b3c4"
     assert "оновіть прошивку камери" in r.text
     off, _ = runtime(tmp_path, None)
-    assert off.state == "off" and off.text == "звук з’явиться в польоті"
+    assert off.state == "off" and off.text == "чекаю звук від камери"
 
 
 def test_sound_that_stops_is_waiting_again_and_no_sound_device_is_said(tmp_path):
@@ -355,7 +355,7 @@ def test_a_camera_sending_only_silence_has_no_microphone_and_no_tile(tmp_path):
     assert r.text == "чекаю звук від камери"
     send(b"\x00", ca.SILENCE_S)
     assert r.state == "silent" and not r.available and not r.playing
-    assert r.text == "камера шле тишу — мабуть, немає мікрофона" and "silent" in told
+    assert r.text == "зараз тихо: камера шле тишу" and "silent" in told
     send(b"\x05", 0.04)  # real sound: the tile is back at once
     assert r.state == "playing" and r.available and r.text == "звук грає"
 
@@ -392,7 +392,7 @@ def test_a_board_without_microphone_sends_its_noise_floor_and_muting_changes_not
 
     send(b"n", ca.SILENCE_S + 1)
     assert r.state == "silent" and not r.available, "muted or not: no microphone wins"
-    assert r.text == "камера шле лише шум (−55 дБ) — мабуть, немає мікрофона", r.text
+    assert r.text == "зараз тихо: лише слабкий шум (−55 дБ)", r.text
     send(b"l", 0.04)
     assert r.state == "playing" and r.available and r.text == "звук вимкнено на станції (S)"
     r.shutdown()

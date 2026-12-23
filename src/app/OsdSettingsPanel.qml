@@ -110,7 +110,7 @@ Item {
    Layout.fillWidth: true
    spacing: 8
    Icon { name: "layout-grid"; size: 22; color: theme.winText2; Layout.preferredWidth: 22 }
-   Text {
+   PlainText {
     objectName: "osdTitle"
     text: "Налаштування OSD"
     color: theme.winText
@@ -118,7 +118,7 @@ Item {
     elide: Text.ElideRight
     Layout.fillWidth: true
    }
-   Text { text: "Пресет:"; color: theme.winText2; font.pixelSize: 14 }
+   PlainText { text: "Пресет:"; color: theme.winText2; font.pixelSize: 14 }
    WinCombo {
     id: presetSelector
     objectName: "osdPresetSelector"
@@ -159,7 +159,7 @@ Item {
     TapHandler { onTapped: parent.clicked() }
    }
   }
-  Text {
+  PlainText {
    objectName: "osdPresetMessage"
    visible: osdPresets.message !== ""; text: osdPresets.message; color: theme.winText2; font.pixelSize: 13
    elide: Text.ElideRight; Layout.fillWidth: true
@@ -193,7 +193,7 @@ Item {
       anchors.leftMargin: 11; anchors.rightMargin: 11
       columns: root.width >= 620 ? 2 : 1
       columnSpacing: 12; rowSpacing: 2
-      Text {
+      PlainText {
        objectName: "osdVerdictText"
        text: root.stripText
        color: theme.winTextOf(strip.level)
@@ -201,7 +201,7 @@ Item {
        wrapMode: Text.Wrap
        Layout.fillWidth: true
       }
-      Text {
+      PlainText {
        objectName: "osdFontSource"
        text: root.fontSourceText
        color: theme.winTextOf(strip.level)
@@ -234,6 +234,9 @@ Item {
         id: preview
         objectName: "osdPreview"
         Layout.fillWidth: true
+        // In a low window the preview gives way: the switches under it must be seen without scrolling (audit E15).
+        Layout.maximumWidth: Math.max(180, settingsScroll.height * 0.55) * 16 / 9
+        Layout.alignment: Qt.AlignHCenter
         Layout.preferredHeight: width * 9 / 16
         color: "black"; radius: 10; clip: true
         border.color: theme.winBorder
@@ -299,7 +302,7 @@ Item {
          anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 6
          radius: 4; color: "#a0000000"
          width: previewNote.implicitWidth + 12; height: previewNote.implicitHeight + 6
-         Text {
+         PlainText {
           id: previewNote
           objectName: "osdPreviewNote"
           anchors.centerIn: parent
@@ -346,11 +349,11 @@ Item {
           onClicked: station.setOSDSourceMode(modelData.value)
           HoverHint { delay: 600; below: true; text: "Відео з камери не змінюється. Якщо її OSD вбудоване в зображення, прибрати його тут неможливо." }
           background: Rectangle { radius: 8; color: parent.chosen ? theme.winAccentBg : "transparent"; border.color: parent.chosen ? theme.winAccentBorder : theme.winBorderStrong; border.width: 1 }
-          contentItem: Text { text: modelData.title; color: parent.chosen ? theme.winAccentText : theme.winText; font.weight: Font.DemiBold; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+          contentItem: PlainText { text: modelData.title; color: parent.chosen ? theme.winAccentText : theme.winText; font.weight: Font.DemiBold; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
          }
         }
        }
-       Text {
+       PlainText {
         objectName: "osdSourceNow"
         text: {
          var modes = sourceCard.modes
@@ -360,7 +363,7 @@ Item {
         color: theme.winText2; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
        }
        // Only when the pilot chose the controller's OSD and it is missing (in «Авто» the station switches by itself).
-       Text {
+       PlainText {
         objectName: "osdFcState"
         visible: !root.fcActive && (station.osdSourceMode === "fc" || station.osdSourceMode === "both")
         text: "Польотник зараз не надсилає свій OSD. Щоб він з’явився, у польотнику має бути ввімкнений MSP DisplayPort на порту камери."
@@ -376,7 +379,7 @@ Item {
        readonly property string colorChosen: root.showFc ? (root.look.color === "font" ? "auto" : root.look.color) : station.osdFontColor
        RowLayout {
         Layout.fillWidth: true; spacing: 6
-        Text { text: "Колір"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
+        PlainText { text: "Колір"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
         Repeater {
          model: [
           {value: "auto", label: "Авто", color: "white", hint: root.showFc ? "Кольори самого шрифту польотника: кольорові значки лишаються кольоровими." + (root.showTiles ? " Плитки станції — білі з чорним обведенням." : "") : "Білий із чорним обведенням: читається на будь-якому фоні."},
@@ -391,7 +394,7 @@ Item {
           implicitWidth: modelData.label ? 56 : 36; implicitHeight: 38
           onClicked: { station.setOSDFontColor(modelData.value); station.setOSDFcLook("color", modelData.value === "auto" ? "font" : modelData.value); station.setOSDOutline(true) }  // tiles always outlined
           background: Rectangle { radius: 8; color: "#202a33"; border.color: lookCard.colorChosen === modelData.value ? theme.winAccentFill : theme.winBorderStrong; border.width: lookCard.colorChosen === modelData.value ? 2 : 1 }
-          contentItem: Text { text: modelData.label || "Aa"; color: modelData.color; font.bold: true; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; style: Text.Outline; styleColor: "black" }
+          contentItem: PlainText { text: modelData.label || "Aa"; color: modelData.color; font.bold: true; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; style: Text.Outline; styleColor: "black" }
           HoverHint { text: modelData.hint }
          }
         }
@@ -400,17 +403,17 @@ Item {
        RowLayout {
         visible: root.showTiles
         Layout.fillWidth: true; spacing: 6
-        Text { text: "Розмір"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
+        PlainText { text: "Розмір"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
         WindowButton { objectName: "osdScaleMinus"; text: "−"; implicitWidth: 32; implicitHeight: 34; enabled: station.osdScale > 0.71; onClicked: station.setOSDStyle(station.osdOpacity, Math.max(0.7, Math.round((station.osdScale - 0.1) * 20) / 20)) }
-        Text { objectName: "osdScaleValue"; text: Math.round(station.osdScale * 100) + " %"; color: theme.winText; font.pixelSize: 14; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 64 }
+        PlainText { objectName: "osdScaleValue"; text: Math.round(station.osdScale * 100) + " %"; color: theme.winText; font.pixelSize: 14; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 64 }
         WindowButton { objectName: "osdScalePlus"; text: "+"; implicitWidth: 32; implicitHeight: 34; enabled: station.osdScale < 1.99; onClicked: station.setOSDStyle(station.osdOpacity, Math.min(2.0, Math.round((station.osdScale + 0.1) * 20) / 20)) }
-        Text { text: "плитки станції; OSD польотника завжди на все відео"; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 8 }
+        PlainText { text: "плитки станції; OSD польотника завжди на все відео"; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 8 }
        }
        // The station's own elements: one click switches the whole look (owner 2026-12-11).
        RowLayout {
         visible: root.showTiles
         Layout.fillWidth: true; spacing: 6
-        Text { text: "Стиль"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90; Layout.alignment: Qt.AlignTop; Layout.topMargin: 7 }
+        PlainText { text: "Стиль"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90; Layout.alignment: Qt.AlignTop; Layout.topMargin: 7 }
         Flow {
          Layout.fillWidth: true; spacing: 6
          Repeater {
@@ -426,7 +429,7 @@ Item {
            implicitHeight: 34
            onClicked: station.chooseOSDStyle(modelData.value)
            background: Rectangle { radius: 8; color: station.osdStyle === modelData.value ? theme.winAccentBg : "transparent"; border.color: station.osdStyle === modelData.value ? theme.winAccentBorder : theme.winBorderStrong; border.width: 1 }
-           contentItem: Text { text: modelData.label; color: station.osdStyle === modelData.value ? theme.winAccentText : theme.winText; font.weight: Font.DemiBold; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
+           contentItem: PlainText { text: modelData.label; color: station.osdStyle === modelData.value ? theme.winAccentText : theme.winText; font.weight: Font.DemiBold; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; leftPadding: 10; rightPadding: 10 }
            HoverHint { text: modelData.hint }
           }
          }
@@ -434,7 +437,7 @@ Item {
        }
        RowLayout {
         Layout.fillWidth: true; spacing: 6
-        Text { text: "Шрифт"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
+        PlainText { text: "Шрифт"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
         WinCombo {
          objectName: "osdFcFont"
          Layout.fillWidth: true
@@ -444,7 +447,7 @@ Item {
          HoverHint { delay: 600; text: "Шрифт OSD польотника і плиток станції. «Як у польотника» — шрифт підключеного польотника (Betaflight, INAV чи ArduPilot), HD на HD-сітці. Шрифти: HD — з прошивки окулярів HDZero (MIT) і власний HD-шрифт INAV (GPL-3.0); аналогові «clarity» — з Betaflight, INAV і ArduPilot (GPL-3.0). Тексти ліцензій — у папці програми fonts." }
         }
        }
-       Text {
+       PlainText {
         objectName: "osdFcFontMismatch"
         readonly property string fontFc: root.chosenFont ? (root.chosenFont.fc || "") : ""
         visible: root.showFc && fontFc !== "" && root.fcNames[root.fcVariant] !== undefined && fontFc !== root.fcVariant
@@ -454,7 +457,7 @@ Item {
        RowLayout {
         visible: root.showFc
         Layout.fillWidth: true; spacing: 6
-        Text { text: "Обведення"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
+        PlainText { text: "Обведення"; color: theme.winText; font.pixelSize: 14; Layout.preferredWidth: 90 }
         WinCombo {
          objectName: "osdFcOutline"
          Layout.fillWidth: true
@@ -502,7 +505,7 @@ Item {
          objectName: "osdGroup-" + modelData.key
          Layout.fillWidth: true
          spacing: 6
-         Text { text: groupBox.modelData.label; color: theme.winText2; font.weight: Font.DemiBold; font.pixelSize: 13; Layout.topMargin: 4 }
+         PlainText { text: groupBox.modelData.label; color: theme.winText2; font.weight: Font.DemiBold; font.pixelSize: 13; Layout.topMargin: 4 }
          Flow {
           Layout.fillWidth: true
           Layout.preferredWidth: 1
@@ -537,6 +540,12 @@ Item {
        readonly property bool lqShown: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.linkQualitySeen
        readonly property var sources: station.alertSources
        readonly property var fcValues: station.fcAlertValues
+       readonly property var cells: typeof flightAlerts !== "undefined" && flightAlerts && flightAlerts.cells ? flightAlerts.cells : ({count: 0, source: ""})
+       // «Банок в акумуляторі» (the owner removed the field 2026-12-09: the controller tells it) is shown ONLY when the
+       // controller gives no cell count AND the low-voltage warning is on; 0 = «сама» (the count the voltage shows).
+       readonly property bool cellsAsked: fcValues.cellCount === undefined && cells.source !== "fc" && station.alertThresholds.cellVoltageMin > 0
+       // {switch key: why this drone cannot raise that warning}: said under the switch, never a dead one in silence.
+       readonly property var notes: typeof flightAlerts !== "undefined" && flightAlerts && flightAlerts.notes ? flightAlerts.notes : ({})
        KeyValueGrid {
         visible: alertsCard.fcValues.cellCount !== undefined
         rows: alertsCard.fcValues.cellCount !== undefined ? [{k: "Акумулятор", v: alertsCard.fcValues.cellCount + "S · з польотника", obj: "alertCells"}] : []
@@ -545,7 +554,7 @@ Item {
         columns: 3
         Layout.fillWidth: true
         columnSpacing: 10
-        Text { visible: alertsCard.lqShown; text: "LQ нижче, %"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        PlainText { visible: alertsCard.lqShown; text: "LQ нижче, %"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         WinSpin {
          objectName: "alertLinkQualityMin"
          visible: alertsCard.lqShown
@@ -554,7 +563,20 @@ Item {
          onValueModified: station.setAlertThreshold("linkQualityMin", value)
         }
         Item { visible: alertsCard.lqShown; width: 1 }
-        Text { text: "Напруга на банку нижче, В"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        // Any controller (audit 2.1.48): asked only when the controller gives no cell count; until typed, the
+        // station takes the count the voltage shows, and says so.
+        PlainText { visible: alertsCard.cellsAsked; text: "Банок в акумуляторі"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        WinSpin {
+         objectName: "alertCellCount"
+         visible: alertsCard.cellsAsked
+         from: 0; to: 16; stepSize: 1; editable: true
+         value: station.alertThresholds.cellCount
+         textFromValue: function(v) { return v > 0 ? v + "S" : "сама" }
+         valueFromText: function(text) { return parseInt(String(text).replace(/\D/g, "")) || 0 }
+         onValueModified: station.setAlertThreshold("cellCount", value)
+        }
+        Item { visible: alertsCard.cellsAsked; width: 1 }
+        PlainText { text: "Напруга на банку нижче, В"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         WinSpin {
          objectName: "alertCellVoltageMin"
          from: 0; to: 420; stepSize: 5; editable: true
@@ -566,7 +588,7 @@ Item {
          onValueModified: station.setAlertThreshold("cellVoltageMin", value / 100)
         }
         FromFc { key: "cellVoltageMin"; shown: Number(alertsCard.fcValues.cellVoltageMin || 0).toFixed(2).replace(".", ",") + " В" }
-        Text { text: "Далі від дому, ніж, м"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        PlainText { text: "Далі від дому, ніж, м"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         WinSpin {
          objectName: "alertHomeDistanceMax"
          from: 0; to: 50000; stepSize: 100; editable: true
@@ -577,13 +599,21 @@ Item {
         }
         Item { width: 1 }
        }
-       Text {
+       PlainText {
+        objectName: "alertCellsNote"
+        visible: text !== ""
+        text: alertsCard.cells.source === "guess" ? "Польотник не передає кількість банок. Станція бачить за напругою: " + alertsCard.cells.count + "S. Якщо банок інакше, впишіть вище."
+          : alertsCard.cells.source === "pack" ? "Польотник не передає кількість банок: станція попереджає за його власним порогом для всього акумулятора."
+          : ""
+        color: theme.winText2; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+       }
+       PlainText {
         objectName: "alertNoFc"
         visible: Object.keys(alertsCard.fcValues).length === 0
         text: "Польотник ще не надіслав свої пороги — поки стоять звичайні. Щойно надішле, станція візьме їх сама."
         color: theme.winText2; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
-       Text { text: "Які попередження показувати"; color: theme.winText; font.bold: true; Layout.topMargin: 6 }
+       PlainText { text: "Які попередження показувати"; color: theme.winText; font.bold: true; Layout.topMargin: 6 }
        GridLayout {
         objectName: "alertSwitches"
         columns: root.twoColumns ? 1 : 2
@@ -604,10 +634,22 @@ Item {
            checked: station.alertThresholds[modelData.key] !== 0
            onToggled: station.setAlertThreshold(modelData.key, checked ? 1 : 0)
           }
-          Text {
-           text: modelData.label; color: alertSwitch.checked ? theme.winText : theme.winText2
-           wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14
-           MouseArea { anchors.fill: parent; onClicked: alertSwitch.toggle(), alertSwitch.toggled() }
+          ColumnLayout {
+           Layout.fillWidth: true
+           spacing: 0
+           PlainText {
+            text: modelData.label; color: alertSwitch.checked ? theme.winText : theme.winText2
+            wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14
+            MouseArea { anchors.fill: parent; onClicked: alertSwitch.toggle(), alertSwitch.toggled() }
+           }
+           PlainText {
+            objectName: "alertNote-" + modelData.key
+            readonly property string why: alertsCard.notes[modelData.key] || ""
+            visible: why !== ""
+            text: "Не спрацює: " + why
+            color: theme.winWarnText
+            wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12
+           }
           }
          }
         }
@@ -618,7 +660,7 @@ Item {
    }
   }
 
-  Text {
+  PlainText {
    visible: station.osdSettingsError !== ""
    text: station.osdSettingsError
    color: theme.winBadText
@@ -640,8 +682,8 @@ Item {
   onOpened: presetName.forceActiveFocus()
   ColumnLayout {
    width: parent.width; spacing: 10
-   Text { text: nameDialog.mode === "new" ? "Новий пресет OSD" : "Перейменувати пресет"; color: theme.winText; font.pixelSize: 18; font.weight: Font.DemiBold }
-   Text { visible: nameDialog.mode === "new"; text: "Буде створено з того, як OSD налаштоване зараз, і він стане активним."; color: theme.winText2; wrapMode: Text.Wrap; Layout.fillWidth: true; font.pixelSize: 14 }
+   PlainText { text: nameDialog.mode === "new" ? "Новий пресет OSD" : "Перейменувати пресет"; color: theme.winText; font.pixelSize: 18; font.weight: Font.DemiBold }
+   PlainText { visible: nameDialog.mode === "new"; text: "Буде створено з того, як OSD налаштоване зараз, і він стане активним."; color: theme.winText2; wrapMode: Text.Wrap; Layout.fillWidth: true; font.pixelSize: 14 }
    WinField { id: presetName; objectName: "osdPresetName"; Layout.fillWidth: true; placeholderText: "Наприклад, «Нічний» або «Мінімум»"; maximumLength: 40; onAccepted: okButton.clicked() }
    RowLayout {
     Layout.fillWidth: true
@@ -672,7 +714,7 @@ Item {
   readonly property string source: (alertsCard.sources || {})[key] || "default"
   readonly property bool fcKnown: (alertsCard.fcValues || {})[key] !== undefined
   spacing: 4
-  Text {
+  PlainText {
    objectName: "alertSource-" + fromFc.key
    visible: fromFc.source === "fc"
    text: "з польотника"
@@ -715,7 +757,7 @@ Item {
     width: 8; height: 8; radius: 4
     color: !tile.shown ? theme.winMuted : (tile.reason === "" ? theme.winOkFill : theme.winWarnFill)
    }
-   Text { text: tile.element.short || tile.element.label; color: theme.winText; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter }
+   PlainText { text: tile.element.short || tile.element.label; color: theme.winText; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter }
    Button {
     objectName: "osd-style-" + tile.element.name
     visible: tile.element.style === true || tile.element.name === "compass"
@@ -774,7 +816,7 @@ Item {
   spacing: 6
   RowLayout {
    Layout.fillWidth: true; spacing: 8
-   Text {
+   PlainText {
     text: "Ваш логотип"; color: theme.winText; Layout.leftMargin: 0
     HoverHint { text: "Ваш логотип поверх відео: PNG з прозорістю або SVG. Станція сама ставить його у вільний кут — не на плитки й не на OSD польотника; перетягнути можна кнопкою «Розставити елементи на екрані польоту». Один для всієї станції, переноситься разом із «Перенесенням даних»." }
    }
@@ -787,7 +829,7 @@ Item {
      source: logoRow.present ? root.logo.source : ""
      fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
     }
-    Text { anchors.centerIn: parent; visible: !logoRow.present; text: "немає"; color: theme.winText2; font.pixelSize: 13 }
+    PlainText { anchors.centerIn: parent; visible: !logoRow.present; text: "немає"; color: theme.winText2; font.pixelSize: 13 }
    }
    WindowButton {
     objectName: "osdLogoChoose"
@@ -804,7 +846,7 @@ Item {
    }
    Item { Layout.fillWidth: true }
   }
-  Text {
+  PlainText {
    objectName: "osdLogoMessage"
    visible: text !== ""
    text: root.logo ? root.logo.message : ""
@@ -815,7 +857,7 @@ Item {
    visible: logoRow.present
    RowLayout {
     Layout.fillWidth: true; spacing: 10
-    Text { text: "Розмір"; color: theme.winText2; Layout.preferredWidth: 80 }
+    PlainText { text: "Розмір"; color: theme.winText2; Layout.preferredWidth: 80 }
     WinSlider {
      objectName: "osdLogoSize"
      Layout.fillWidth: true
@@ -823,11 +865,11 @@ Item {
      value: root.logo ? root.logo.size : 0.1
      onMoved: root.logo.setSize(value)
     }
-    Text { text: Math.round((root.logo ? root.logo.size : 0) * 100) + "% ширини"; color: theme.winText2; Layout.preferredWidth: 80 }
+    PlainText { text: Math.round((root.logo ? root.logo.size : 0) * 100) + "% ширини"; color: theme.winText2; Layout.preferredWidth: 80 }
    }
    RowLayout {
     Layout.fillWidth: true; spacing: 10
-    Text { text: "Прозорість"; color: theme.winText2; Layout.preferredWidth: 80 }
+    PlainText { text: "Прозорість"; color: theme.winText2; Layout.preferredWidth: 80 }
     WinSlider {
      objectName: "osdLogoOpacity"
      Layout.fillWidth: true
@@ -835,7 +877,7 @@ Item {
      value: root.logo ? root.logo.opacity : 0.8
      onMoved: root.logo.setOpacity(value)
     }
-    Text { text: Math.round((root.logo ? root.logo.opacity : 0) * 100) + "%"; color: theme.winText2; Layout.preferredWidth: 80 }
+    PlainText { text: Math.round((root.logo ? root.logo.opacity : 0) * 100) + "%"; color: theme.winText2; Layout.preferredWidth: 80 }
    }
    Flow {
     Layout.fillWidth: true; spacing: 10
@@ -879,7 +921,7 @@ Item {
   function inkFor(name) { return name === "green" ? "#4cff7a" : (name === "yellow" ? "#ffd23f" : "#f4f7fb") }
   Layout.fillWidth: true
   columns: 2; columnSpacing: 10; rowSpacing: 4
-  Text { text: "Вигляд"; color: theme.winText2; font.pixelSize: 14 }
+  PlainText { text: "Вигляд"; color: theme.winText2; font.pixelSize: 14 }
   Flow {
    objectName: "osdMark-" + editor.element + "-kind"
    Layout.fillWidth: true
@@ -923,10 +965,10 @@ Item {
     }
    }
   }
-  Text { text: "Колір"; color: theme.winText2; font.pixelSize: 14 }
+  PlainText { text: "Колір"; color: theme.winText2; font.pixelSize: 14 }
   WinCombo { objectName: "osdMark-" + editor.element + "-color"; Layout.fillWidth: true; model: editor.colors.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.colors, editor.look.color); onActivated: function(i) { station.setOSDMark(editor.element, "color", editor.colors[i].value) } }
   // How far up the camera looks (only the pilot knows): the horizon lies where the real one is in the picture.
-  Text { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.winText2; font.pixelSize: 14 }
+  PlainText { visible: editor.element === "horizon"; text: "Нахил камери вгору"; color: theme.winText2; font.pixelSize: 14 }
   WinSpin {
    objectName: "osdMark-" + editor.element + "-tilt"
    visible: editor.element === "horizon"
@@ -938,7 +980,7 @@ Item {
    onValueModified: station.setOSDMark("horizon", "tilt", value)
    HoverHint { delay: 400; text: "На скільки градусів камера дивиться вгору від корпусу дрона (видно на рамі). Тоді лінія горизонту лягає на справжній горизонт на відео." }
   }
-  Text { text: "Розмір"; color: theme.winText2; font.pixelSize: 14 }
+  PlainText { text: "Розмір"; color: theme.winText2; font.pixelSize: 14 }
   WinCombo { objectName: "osdMark-" + editor.element + "-size"; Layout.fillWidth: true; model: editor.sizes.map(function(k) { return k.label }); currentIndex: editor.indexOf(editor.sizes, editor.look.size); onActivated: function(i) { station.setOSDMark(editor.element, "size", editor.sizes[i].value); station.setOSDMark(editor.element, "thickness", editor.lines[i].value) } }
  }
 
@@ -949,11 +991,11 @@ Item {
   implicitHeight: 34
   font.pixelSize: 14
   background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong; border.width: 1 }
-  contentItem: Text { leftPadding: 10; rightPadding: 24; text: wc.displayText; color: theme.winText; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+  contentItem: PlainText { leftPadding: 10; rightPadding: 24; text: wc.displayText; color: theme.winText; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
   indicator: Icon { x: wc.width - width - 8; y: (wc.height - height) / 2; name: "chevron-down"; size: 14; color: theme.winText2 }
   delegate: ItemDelegate {
    width: wc.width; height: 28
-   contentItem: Text { text: modelData; color: theme.winText; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+   contentItem: PlainText { text: modelData; color: theme.winText; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
    background: Rectangle { color: highlighted || hovered ? theme.winTile : "transparent" }
    highlighted: wc.highlightedIndex === index
   }
@@ -972,8 +1014,8 @@ Item {
   contentItem: TextInput { text: ws.displayText; font: ws.font; color: theme.winText; horizontalAlignment: Qt.AlignHCenter; verticalAlignment: Qt.AlignVCenter
    readOnly: !ws.editable; validator: ws.validator; inputMethodHints: Qt.ImhFormattedNumbersOnly; selectByMouse: true }
   background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong; border.width: 1 }
-  up.indicator: Text { x: ws.width - width - 6; height: ws.height; text: "+"; color: theme.winText2; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter }
-  down.indicator: Text { x: 6; height: ws.height; text: "−"; color: theme.winText2; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter }
+  up.indicator: PlainText { x: ws.width - width - 6; height: ws.height; text: "+"; color: theme.winText2; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter }
+  down.indicator: PlainText { x: 6; height: ws.height; text: "−"; color: theme.winText2; font.pixelSize: 15; verticalAlignment: Text.AlignVCenter }
  }
  component WinSwitch: Switch {
   id: sw
@@ -1005,7 +1047,7 @@ Item {
    border.color: cb.checked ? theme.winAccentFill : theme.winBorderStrong
    Icon { anchors.centerIn: parent; visible: cb.checked; name: "check"; size: 14; color: "#ffffff" }
   }
-  contentItem: Text { leftPadding: cb.indicator.width + 6; text: cb.text; font: cb.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
+  contentItem: PlainText { leftPadding: cb.indicator.width + 6; text: cb.text; font: cb.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
  }
  component WinField: TextField {
   implicitHeight: 34
@@ -1040,11 +1082,11 @@ Item {
     Layout.fillWidth: true
     spacing: 6
     Icon { visible: card.icon !== ""; name: card.icon; size: 18; color: theme.winText2 }
-    Text { text: card.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+    PlainText { text: card.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
     Item { Layout.fillWidth: true }
-    Text { objectName: card.stateName; visible: card.state !== ""; text: card.state; textFormat: Text.RichText; Layout.minimumWidth: implicitWidth; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+    PlainText { objectName: card.stateName; visible: card.state !== ""; text: card.state; Layout.minimumWidth: implicitWidth; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
    }
-   Text { visible: card.hint !== ""; text: card.hint; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: card.hint !== ""; text: card.hint; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    ColumnLayout { id: body; Layout.fillWidth: true; spacing: 8 }
   }
  }

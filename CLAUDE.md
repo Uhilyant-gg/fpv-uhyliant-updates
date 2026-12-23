@@ -54,31 +54,35 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-23): RELEASED 2.1.48 (run 51182996311, channel test; station commit 989f7c40; Uhiles v2.1.48 = fw
-  074af3e2, a new build, agent md5 e7278add as in 2.1.47). What it contains, limits, PRs: `docs/notes/releases.md`. Owner page
-  «Тести 2.1.48» (new items and the unchecked ones of «Тести 2.1.47»). NOT verified on Windows by hand, a real camera, the drone,
-  two PCs or real Brevo: CI only; its check on the drone waits for the owner to power it.
-  Cloud: one account, registration by a live group code (#865), group in the cloud with roles (#851, #855); licences foundation
-  OFF until Worker secret LICENCES=on (#846). The release deploys the uh-meet Worker itself (2.1.48 deployed version b705ee73).
-  Since 2.1.46 the station registers its cameras in the cloud group by itself, «Видалити акаунт назавжди», «Вийти» never deletes
-  a group for everyone, «Забули пароль?» in «Акаунт» (`groups-accounts.md`, «STEP 3, CAMERAS» and the entries around it).
-  Not done in the cloud: step 5 (direct tunnels: station list to the camera, `setRemoved`). Design:
-  `docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md`. uh-meet moved to the project's
-  Cloudflare account: cameras get the new address from the station; keep the old worker until all have it.
-  Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started; Є is
-  released in 2.1.45 (#856, #857), not checked on a drone.
-  Bench 2.1.47 on the drone (2026-12-22): it never armed or took the controls by itself; three bugs (the camera hung in flight, ARM
-  raised during a camera restart went out unguarded, the controls back late: 43 s and 80 s) are fixed in 2.1.48, not checked on
-  the drone yet (`control-fc.md`, `camera-firmware.md`; checks in `testing.md`).
+- CURRENT STATE (2026-12-23): RELEASED 2.1.49 (run 51235704723, channel test; station commit d883c42a; Uhiles v2.1.49 = fw
+  11144071, a new build, agent md5 72f66105). It is the fix of the full audit of 2.1.48 (7 parts, owner's page «Аудит 2.1.48»:
+  yes to 59 of 61) and of its bench check. What it contains, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.49»
+  (new items and the unchecked ones of «Тести 2.1.48»). NOT verified on Windows by hand, a real camera, the drone, two PCs or
+  real Cloudflare/Brevo: CI only. The owner let this ONE release go out at night without him; the rule «release only on his
+  word» stands for every next one.
+  FIRST CHECK of 2.1.49: on the ground, no propellers: update of the camera (the encoder driver and the USB start changed),
+  then ARM and motors, then two PCs. Until the two-PC group is checked: fly with one station on, no handover in the air. Every
+  PC of a group must be on 2.1.49 (an older station can still stop a new one's agent).
+  Bench 2.1.48 (2026-12-23, drone on the table, no ARM): the camera did not hang in 360 restarts, MJPG camera 2 works; found and
+  fixed in 2.1.49, not checked: bitrate collapse to 15-50 kbit/s («cubes», cause NOT proven), the USB camera lost after a camera
+  restart, the wrong latency number (`video.md`, `camera-firmware.md`, checks in `testing.md`).
+  Cloud: one account, group in the cloud; ROLES ARE GOING (owner 2026-12-23: owner + members only, the camera itself drops a
+  removed person or PC by the cloud's list at power-on and every 2 min on the ground): it is part of step 5, plan
+  `docs/superpowers/specs/2026-12-23-direct-tunnels-plan.md` (#891). Licences foundation OFF until Worker secret LICENCES=on. Daily encrypted
+  copy of the cloud is merged (#892) and OFF until the owner's steps (`tools/meet_worker/README_UA.md`, «Резервна копія
+  хмари»). The release deploys uh-meet itself (2.1.49: version 6083dfa7). Keep the old worker until all cameras have the new
+  address.
+  OPEN OWNER DECISIONS: the flight record in parts (built, off: `video.md`, «Record in parts»: 60 s parts as built, or parts
+  joined into one file after the flight); the answers of the page «Аудит повідомлень 2.1.47».
+  OWNER-ONLY STEPS (security, he does them himself): 2FA on the mail, GitHub, Cloudflare, Brevo; the `release` environment for
+  the secrets; remove `scenario-ci` from the ruleset of `main` (keep `verify`); GitHub private e-mail; the cloud-copy steps.
+  NOT IN 2.1.49: the camera update with two copies of the firmware (draft PRs #894 and fw#85: rebase first, its own day on the
+  drone); second-wave findings of the audit (`docs/notes/testing.md`, «AUDIT 2.1.48 LEFTOVERS»).
+  Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started.
   Bench 2.1.44 bug 5 (fps dips every 3 s) is open: read the black box event «gui-small-stalls» of the next flight.
-  CI flakes and other drones in CI (no-fc, ArduPilot, old Betaflight + USB camera 2, INAV): done 2026-12-22,
-  `docs/notes/testing.md` («CI SPEED AND FLAKES», «OTHER DRONES IN CI»).
-  IN WORK (2026-12-23, each in its own session, none merged without the coordinator): the plan of the direct tunnels (docs only);
-  the camera update with two copies of the firmware (draft PRs, not merged before the check of 2.1.48 and its own day on the
-  drone); the daily private copy of the cloud with a tested restore.
-  NEXT: check of 2.1.48 on E3822A; the audit of the station's messages (the owner answers its page first) -> 2.1.49; then the code
-  of step 5 (direct tunnels) by its plan. Then (order in `DELIVERY_ROADMAP.md`) own server (VPS), cloud security check, Starlink
-  test day, first promote-to-stable (release-channel.yml, never run) -> theme Ж.
+  NEXT: check of 2.1.49 on E3822A (ground, ARM, two PCs) -> the code of step 5 (direct tunnels, the group without roles inside
+  it) by its plan -> the camera's two copies. Then (order in `DELIVERY_ROADMAP.md`) own server (VPS), cloud security check,
+  Starlink test day, first promote-to-stable (release-channel.yml, never run) -> theme Ж.
   The TURN key is only a fallback, step 5 does not wait for it.
 
 ### Still-open owner decisions / TODOs (details in the notes files)

@@ -94,7 +94,7 @@ class WireGuardJoin:
                 'Сервер групи не відповідає. Можливо, станція власника вимкнена або її адреса змінилася'
                 ' (попросіть новий код).',
             )
-            return {'status': 'failed'}
+            return {'status': 'failed', 'error': 'offline'}  # nobody there right now: group_runtime tries again
         if not request_id:
             answer = (0, {})
             for _ in range(5):
@@ -117,7 +117,7 @@ class WireGuardJoin:
                 return {'status': 'failed'}
             if status != 200:
                 report('failed', 'Сервер групи не прийняв запит. Спробуйте ще раз.')
-                return {'status': 'failed'}
+                return {'status': 'failed', **({'error': 'offline'} if status == 0 else {})}  # 0 = it did not answer
             if body.get('status') == 'approved':
                 return self._approved(body, info, endpoint, report)
             request_id = body.get('requestId', '')

@@ -69,6 +69,33 @@ CONTROL_ARM_UP = {
     "brief": "опустіть тумблер ARM",
     "todo": "Поки тумблер ARM угорі, дрон не слухає пульт. Опустіть його — керування ввімкнеться саме.",
 }
+# This station only watched the drone when the camera restarted, and the station that steered it did not come back.
+FORMER_READER_REASON = "дроном керувала інша станція: щоб керувати звідси, вийдіть і почніть політ знову"
+CONTROL_FORMER_READER = {
+    "key": "reader",
+    "level": "bad",
+    "text": "Керування вимкнено: дроном керувала інша станція",
+    "brief": "почніть політ знову",
+    "todo": "Якщо тепер керуєте ви — натисніть «Вийти» і знову «Почати політ».",
+}
+# The flight controller's port is too slow for 50 frames of channels a second (slow_port).
+SLOW_PORT_REASON = "порт польотника заповільний для керування ({baud}): поставте в польотнику 115200"
+CONTROL_SLOW_PORT = {
+    "key": "slow",
+    "level": "bad",
+    "text": "Керування вимкнено: порт польотника заповільний ({baud})",
+    "brief": "порт польотника: 115200",
+    "todo": "Поставте в налаштуваннях польотника швидкість цього порту 115200. Станція побачить її сама.",
+}
+# The controller talks to the camera only over CRSF: its arm state is never told there, so the controls cannot come on.
+CRSF_ONLY_REASON = "польотник на зв’язку лише через CRSF: під’єднайте до камери ще його UART з MSP або MAVLink"
+CONTROL_CRSF_ONLY = {
+    "key": "crsf",
+    "level": "bad",
+    "text": "Керування вимкнено: польотник не каже, чи він заармлений",
+    "brief": "потрібен UART з MSP",
+    "todo": "Через CRSF польотник цього не передає. Під’єднайте до камери ще його UART з MSP або MAVLink.",
+}
 CONTROL_NOT_TAKEN = {
     "key": "takes",
     "level": "warn",
@@ -92,6 +119,7 @@ ARM_LOOK_S = 3.0  # controls already on when the flight screen opens: this long 
 ARM_QUIET_S = (
     1.0  # no word from the camera this long (two status answers and the controller's data): it takes no frames
 )
+ARM_ANSWER_S = 2.0  # a «disarmed» this long after a frame with ARM up: made after the controller took that frame
 ARM_WORD_S = (
     4.0  # «disarmed» may be this old when it is read (MSP / MAVLink keep it 3 s): an ARM sent since may be newer
 )
@@ -101,6 +129,7 @@ ADOPT_S = 3.0  # a station started again: the agent left steering has this long 
 # picture after the station's start took ~4 s, the flight controller 11 s): taken back with the stored key at the next
 # start, a full frame in milliseconds. Not answering this long (the camera restarted meanwhile): the usual start.
 PARK_ADOPT_S = 1.0
+UNPARK_WAIT_S = 3.0  # the controls wait this long for the camera to hear that a parked agent is in use again
 # Credential Manager takes only its own prefixes (windows_secret_store._target): «camera-agent/session» was refused, so
 # no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
 # 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
@@ -118,6 +147,7 @@ RETRY_RUNNING_S = 30.0  # another agent runs and the drone may be flying: look a
 # drone is known disarmed (audit 2.1.26 A5); it looks whether the pilot's agent runs again every READER_LOOK_S.
 READER_YIELD_S = 90.0
 READER_LOOK_S = 5.0
+READER_GROUND_S = 20.0  # the same on the known ground: long enough for the pilot station's own start (F7)
 STATUS_HEAD = 63
 FC_DATA_HEAD = 10
 FC_HOLD_S = 0.05  # a piece of the FC's data that overtook a lost one waits this long for it, then goes on
@@ -216,14 +246,16 @@ SESSION = "/tmp/uhagent.session"
 # The next agent's, put there before START takes the running one's place (its kill, then this name): a link that breaks in
 # between leaves the running agent with its own file, or nobody could ever take it back.
 SESSION_NEXT = "/tmp/uhagent.session.next"
+# The agent's own word: the camera's uptime at the last signed request of any station (uhagent.c heard_note, every 5 s).
+HEARD = "/tmp/uhagent.heard"
 RESUME_SECRET = "station/agent-resume-secret"
 WRAP_LABEL = b"uhagent-session"
 # The session file, only while the agent it belongs to runs (our pid file, the agent's own command line), and the
 # camera's clock: the resumed session's numbers start past everything the old one can have sent.
 READ_SESSION = (
     f"p=$(cat {PID_FILE} 2>/dev/null); c=$(tr '\\000' ' ' < /proc/$p/cmdline 2>/dev/null); "
-    f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null ;; esac; '
-    "echo now=$(cut -d. -f1 /proc/uptime)"
+    f'case "$c" in *--scan-fc*) ;; *uhagent*) cat {SESSION} 2>/dev/null; sed -n "s/^at=/heard=/p" {HEARD} 2>/dev/null ;; '
+    'esac; echo now=$(cut -d. -f1 /proc/uptime)'
 )
 
 
@@ -244,9 +276,78 @@ ROM_START = start_text(ROM_AGENT)  # the image's own agent, while /usr/bin/uhage
 _NO_FC_SED = "sed -i -e '/^port=/d' -e '/^baud=/d' -e '/^protocol=/d' -e 's/^control=.*/control=0/'"
 NO_FC = f"{_NO_FC_SED} {SESSION_NEXT} 2>/dev/null; {_NO_FC_SED} {CONF}"
 STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION} {SESSION_NEXT}; true"
-# The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so any other
-# station may replace it (session_record: control 0 is never «another station flies it»).
+# The station quits on the ground: its agent stays (status only); the camera's session says «no controls», so another
+# station may replace it once nobody talks to it any more (agent_guard). Taken back by its own station: unpark_command.
 PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
+
+# Every station's own note on the camera (camera_guard: is its drone armed), one file a station; the single old file is
+# what stations up to 2.1.48 write. Only a note this young counts (the firmware's own rule too).
+STATION_NOTE = "/tmp/uh_station"
+NOTE_FRESH_S = 60
+CLAIM = "/tmp/uhagent.claim"  # which station is starting its agent right now (two at once: agent_guard)
+CLAIM_S = 20
+GUARD_REFUSED = 7  # agent_guard's exit code
+
+
+def agent_guard(me: str, name: str, control: bool, left: str = "", known: str = "") -> str:
+    """Shell text run right before an agent on the camera is stopped, in the same command as the kill (audit 2.1.48 F1,
+    F2: what the camera said in an earlier login no longer counts). It ends the command (GUARD_REFUSED, «uh_refused=…»):
+
+    * foreign: an agent runs there that another station started. Except ``left``: that station's own agent, still marked
+      as parked on the ground, whose station has been silent (the caller saw that); ``known`` ("*" = whoever): this
+      station is that agent's pilot by now, only the note about it was lost;
+    * armed: another station's fresh note says its drone is armed;
+    * starting: another station is starting its agent there right now.
+
+    control=True (this station's own controls come back after a camera restart in flight) looks only at agents that may
+    steer: the image's own agent steers nothing, and a reader's note says «armed» about this very flight."""
+    import shlex
+
+    head = " ".join(
+        f"{k}={shlex.quote(v)}"
+        for k, v in (("uh_me", me), ("uh_ctl", "1" if control else "0"), ("uh_left", left), ("uh_known", known))
+    )
+    text = (
+        f"{head}; uh_name={shlex.quote(name)}; "
+        "uh_no() { echo uh_refused=$1; exit " + str(GUARD_REFUSED) + "; }; "
+        'uh_v() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }; '
+        "uh_young() { case \"$1\" in ''|*[!0-9]*) return 1;; esac; [ $((uh_now - $1)) -le $2 ]; }; "
+        "uh_now=$(cut -d. -f1 /proc/uptime); "
+        f'if [ -n "$({STEERING_PIDS if control else AGENT_PIDS})" ] && [ "$uh_known" != "*" ]; then '
+        f"uh_o=$(uh_v owner {SESSION}); uh_n=$(uh_v owner_name {SESSION}); uh_w=${{uh_o:-$uh_n}}; "
+        'if [ -n "$uh_w" ] && [ "$uh_o" != "$uh_me" ] && { [ -n "$uh_o" ] || [ "$uh_n" != "$uh_name" ]; } '
+        '&& [ "$uh_w" != "$uh_known" ]; then '
+        f'[ "$uh_w" = "$uh_left" ] && [ "$(uh_v control {SESSION})" = 0 ] || uh_no foreign; fi; fi; '
+    )
+    if not control:
+        text += (
+            f"for uh_f in {STATION_NOTE} {STATION_NOTE}.*; do "
+            f'case "$uh_f" in *.new|{STATION_NOTE}.$uh_me) continue;; esac; '
+            '[ -f "$uh_f" ] && [ "$(uh_v armed "$uh_f")" = 1 ] && [ "$(uh_v id "$uh_f")" != "$uh_me" ] '
+            f'&& uh_young "$(uh_v at "$uh_f")" {NOTE_FRESH_S} && uh_no armed; done; '
+            f'uh_c=$(uh_v owner {CLAIM}); [ -n "$uh_c" ] && [ "$uh_c" != "$uh_me$uh_name" ] '
+            f'&& uh_young "$(uh_v at {CLAIM})" {CLAIM_S} && uh_no starting; '
+        )
+    return text + f'printf "at=%s\\nowner=%s\\n" "$uh_now" "$uh_me$uh_name" > {CLAIM}'
+
+
+def guard_said(code, out) -> str:
+    """Why agent_guard ended the command ("" = it did not)."""
+    if code != GUARD_REFUSED:
+        return ""
+    found = re.search(r"^uh_refused=(\w+)", str(out or ""), re.M)
+    return found.group(1) if found else ""
+
+
+def unpark_command(me: str) -> str:
+    """A parked agent taken back by its own station may steer again: the camera's session says so before the controls go
+    on (audit 2.1.48 F1: «control=0» stayed there and the next station took a flying agent for a parked one)."""
+    return (
+        f"uh_unpark={me}; grep -qx owner={me} {SESSION} && sed -i 's/^control=0$/control=2/' {SESSION} "
+        f"&& grep -qx control=2 {SESSION}"
+    )
+
+
 FORGET = f"rm -f {CONF} {INIT}; true"  # in the air: the agent keeps its failsafe, nothing restarts it at boot
 
 
@@ -1065,7 +1166,12 @@ def session_record(text, wall: float, secret: bytes | None = None) -> dict | Non
         "ownerName": _plain(values.get("owner_name")) or "інша станція",
         "mine": mine,
         "control": values.get("control", ""),
+        "silentS": None,  # how long no station has asked this agent anything; None = the camera does not say
     }
+    try:
+        record["silentS"] = max(0, now - int(values["heard"]))
+    except (KeyError, ValueError):
+        pass
     names = {p.lower(): p for p in fc_link_mod.PROTOCOLS}
     link = None
     if values.get("port"):
@@ -1136,17 +1242,33 @@ def rc_of(link) -> dict | None:
     return dict(link.get("rc") or {k: link[k] for k in ("port", "baud", "protocol")})
 
 
+# What 16 channels 50 times a second take, bytes a second (uhagent.c write_msp / write_mavlink / write_crsf, TICK_MS).
+RC_BYTES_S = {"MSP": 38 * 50, "MAVLink": 50 * 50, "CRSF": 26 * 50}
+
+
+def slow_port(link) -> int:
+    """The speed of the port the channels go to when it cannot carry them (audit 2.1.48 F6), else 0."""
+    rc = rc_of(link)
+    return rc["baud"] if rc and rc["baud"] / 10 < RC_BYTES_S.get(rc["protocol"], 0) else 0
+
+
 def own_receiver(telemetry: dict) -> str:
     """The flight controller hears its own radio receiver (owner 2026-12-10, rule 4): «RSSI 87» / «LQ 100»; "" = no.
-    MSP gives RSSI only from a receiver; ArduPilot's from RC_CHANNELS (RADIO_STATUS is a telemetry radio, not this)."""
+    MSP gives RSSI only from a receiver, 0…1023; ArduPilot's from RC_CHANNELS, 0…254 (RADIO_STATUS is a telemetry radio,
+    not this). A receiver that tells no RSSI: the controller itself calls it healthy and names its channels (ArduPilot
+    counts there only what a receiver gave, never this station's own channels). Over MSP such a receiver is not seen."""
     telemetry = telemetry or {}
     lq = telemetry.get("linkQuality")
     if isinstance(lq, (int, float)) and lq > 0:
         return f"LQ {int(lq)}"
     rssi = telemetry.get("rssi")
     source = telemetry.get("rssiSource")
-    if isinstance(rssi, (int, float)) and 0 < rssi < 255 and source in (None, "", "RC_CHANNELS"):
+    top = 254 if source == "RC_CHANNELS" else 1023
+    if isinstance(rssi, (int, float)) and 0 < rssi <= top and source in (None, "", "MSP", "RC_CHANNELS"):
         return f"RSSI {int(rssi)}"
+    channels = telemetry.get("rcChannels") or []
+    if telemetry.get("rcReceiver") is True and len(channels) >= 4 and all(800 <= c <= 2200 for c in channels[:4]):
+        return f"{len(channels)} каналів"
     return ""
 
 

@@ -82,6 +82,10 @@ class FakeAlerts(QObject):
     lq = False
     switches = Property("QVariantList", lambda self: [{"key": k, "label": t} for k, t in SWITCHES], constant=True)
     linkQualitySeen = Property(bool, lambda self: self.lq, notify=changed)
+    drone_cells = {"count": 0, "source": ""}
+    drone_notes = {}
+    cells = Property("QVariantMap", lambda self: self.drone_cells, notify=changed)
+    notes = Property("QVariantMap", lambda self: self.drone_notes, notify=changed)
 
 
 alerts = FakeAlerts()
@@ -94,8 +98,9 @@ assert panel is not None, [e.toString() for e in component.errors()]
 panel.setProperty("width", 1000); panel.setProperty("height", 680)
 app.processEvents()
 # Owner 2026-12-09 («оптимізувати вікно»): no «Де стоять спочатку» (the tiles start in the corners and are dragged on
-# the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it).
-for gone in ("osdLayoutSelector", "osdOutline", "alertCellCount", "osdFcOpacity",
+# the flight screen), no separate outline switch, no «Банок в акумуляторі» (the controller tells it; since the audit
+# of 2.1.48 it is back only for a controller that does NOT tell it: checked below with «alertCellsNote»).
+for gone in ("osdLayoutSelector", "osdOutline", "osdFcOpacity",
              "osdFcFontLicences", "osdFcColor-custom", "osdMark-reticle-thickness", "osdMark-reticle-opacity"):
     assert panel.findChild(QObject, gone) is None, gone
 from PySide6.QtQuick import QQuickItem
@@ -330,11 +335,42 @@ station.resetOSDStyle()
 assert station.osdFcLook == {"font": "auto", "color": "font", "outline": "font", "ink": "font"}
 # Point 3: the battery warnings from the flight controller by itself, «з польотника»; the pilot may override.
 assert item(panel, "alertNoFc").property("visible") is True
+# Audit 2.1.48, U6 and U7: a controller that gives no cell count: the count seen from the voltage is said and the
+# real one can be typed; a warning this drone gives no data for says so under its switch.
+assert item(panel, "alertCellsNote").property("visible") is False
+assert item(panel, "alertNote-showFailsafe").property("visible") is False
+alerts.drone_cells = {"count": 6, "source": "guess"}
+alerts.drone_notes = {"showFailsafe": "цей польотник не передає станції режим польоту"}
+alerts.changed.emit()
+app.processEvents()
+assert "6S" in item(panel, "alertCellsNote").property("text")
+assert item(panel, "alertCellCount").property("visible") is True
+assert item(panel, "alertNote-showFailsafe").property("text").startswith("Не спрацює: цей польотник")
+assert item(panel, "alertNote-showDisarmed").property("visible") is False
+item(panel, "alertCellCount").setProperty("value", 5)
+item(panel, "alertCellCount").valueModified.emit()
+app.processEvents()
+assert station.alertThresholds["cellCount"] == 5 and station.alertSources["cellCount"] == "manual"
+was = station.alertThresholds["cellVoltageMin"]
+station.setAlertThreshold("cellVoltageMin", 0)
+app.processEvents()
+assert item(panel, "alertCellCount").property("visible") is False, "the low-voltage warning is off: nothing to ask"
+station.setAlertThreshold("cellVoltageMin", was)
+station.useFcAlert("cellVoltageMin")
+app.processEvents()
+assert item(panel, "alertCellCount").property("visible") is True
+station.setAlertThreshold("cellCount", 0)
+station.useFcAlert("cellCount")
+alerts.drone_cells = {"count": 0, "source": ""}
+alerts.drone_notes = {}
+alerts.changed.emit()
+app.processEvents()
 station.noteFcTelemetry({"cellCount": 4, "fcWarnCellVoltage": 3.4})
 app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert item(panel, "alertSource-cellVoltageMin").property("visible") is True
 assert item(panel, "alertCells").property("text") == "4S · з польотника"
+assert item(panel, "alertCellCount").property("visible") is False, "the controller tells the cells: not asked"
 assert item(panel, "alertNoFc").property("visible") is False
 station.setAlertThreshold("cellVoltageMin", 3.6)
 app.processEvents()
@@ -346,6 +382,17 @@ app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert panel.findChild(QObject, "alertReset") is None
 assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e and 'HoverHint: Detected anchors' not in e]  # the latter: KeyValueGrid's own row hint, errors
+# Audit E15: in a low window (1024x640) the preview gives way, the switches under it are seen without scrolling.
+from PySide6.QtQuick import QQuickWindow
+_window = QQuickWindow(); _window.resize(980, 520); _window.show()
+panel.setParentItem(_window.contentItem())
+panel.setProperty("width", 980); panel.setProperty("height", 520)
+for _ in range(60): app.processEvents()
+_low = panel.findChild(QObject, "osdPreview")
+assert 100 <= _low.property("height") <= 300, (_low.property("width"), _low.property("height"))
+assert abs(_low.property("width") * 9 / 16 - _low.property("height")) < 2, "the picture keeps its shape"
+panel.setParentItem(None); panel.setProperty("width", 1000); panel.setProperty("height", 680)
+for _ in range(20): app.processEvents()
 print("ok")
 """
 

@@ -107,5 +107,26 @@ class QmlModelBindingTests(unittest.TestCase):
             self.assertGreaterEqual(meta.indexOfSignal(signature), 0, signature)
 
 
+class ExposedObjectsTests(unittest.TestCase):
+    def test_qml_is_given_only_what_it_uses(self):
+        # Audit S14: an object no screen reads is not put into QML.
+        exposed = re.findall(r"\('(\w+)', rt\.", (HERE / "startup_context.py").read_text(encoding="utf-8"))
+        qml = "\n".join(path.read_text(encoding="utf-8") for path in HERE.glob("*.qml"))
+        for name in (
+            "cameraCredentials",
+            "cameraPresets",
+            "cameraPresetExecutor",
+            "pairingRegistry",
+            "mavlinkRuntime",
+            "mspSerial",
+            "crsfSerial",
+            "vehicleRuntime",
+            "diagnosticsRuntime",
+            "linkTest",
+        ):
+            self.assertNotIn(name, exposed)
+            self.assertIsNone(re.search(r"\b" + name + r"\b", qml), name)
+
+
 if __name__ == "__main__":
     unittest.main()

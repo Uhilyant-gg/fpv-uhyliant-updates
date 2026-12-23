@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // «Зв’язок» in the approved design (owner 2026-12-15, docs/design/windows-concept/1-windows-compact.html and
-// 2-windows-expanded.html): the header, the verdict, the path chips (Авто · WireGuard · LAN · Адреса станції · IPv6),
+// 2-windows-expanded.html): the header, the verdict, the path chips (Авто · WireGuard · Локальна · Адреса станції · IPv6),
 // six numbers, the delay and loss charts of the last 15 minutes, the signal path (a click unfolds its numbers), this
 // flight's events and «Для діагностики» folded. Only the link: the camera itself (fps, temperature) is «Обладнання»'s.
 // The data comes from ConnectionCheck (the same verdicts as the flight bar) and the runtimes; nothing here blocks.
@@ -76,7 +76,7 @@ Item {
  // --- the verdict ---------------------------------------------------------------------------------------------------
  readonly property var headParts: String(check.headline.text || "").split(" → ")
  readonly property string headLevel: check.headline.level
- readonly property string pathName: check.lan ? "LAN" : (check.kind === "cloud" ? "WireGuard" : (check.dish ? "Starlink дрона" : (check.kind === "static" ? "Адреса станції" : (check.kind === "starlink" ? "IPv6" : check.channelName))))
+ readonly property string pathName: check.lan ? "Локальна" : (check.kind === "cloud" ? "WireGuard" : (check.dish ? "Starlink дрона" : (check.kind === "static" ? "Адреса станції" : (check.kind === "starlink" ? "IPv6" : check.channelName))))
  readonly property string verdictText: {
   var t = root.headParts[0]
   if (headLevel === "off" || headLevel === "unknown" || headLevel === "busy") return t
@@ -90,7 +90,7 @@ Item {
  }
  readonly property bool adviceAuto: root.advice.length > 0 && /«Авто»/.test(root.advice[0]) && presetsKnown && !(videoPresets.label, videoPresets.autoFor(0))
 
- // --- the path chips (Авто · WireGuard · LAN · Адреса станції · IPv6) ---------------------------------------------------
+ // --- the path chips (Авто · WireGuard · Локальна · Адреса станції · IPv6) ---------------------------------------------------
  readonly property bool autoKnown: rtKnown && typeof connectionsRuntime.autoFor === "function"
  readonly property bool autoOn: autoKnown && check.deviceId !== "" && (connectionsRuntime.selected, connectionsRuntime.autoFor(check.deviceId))
  readonly property var kindsInfo: rtKnown && check.deviceId !== "" && typeof connectionsRuntime.availableKinds === "function"
@@ -110,7 +110,7 @@ Item {
   var out = []
   if (autoKnown) out.push({key: "auto", label: "Авто", level: root.headLevel === "ok" ? "ok" : (root.headLevel === "bad" ? "bad" : (root.headLevel === "warn" ? "warn" : "off")),
                            available: true, obj: "pathChip_auto", hint: "Станція сама вибирає найкращий шлях і перемикає без зупинки відео, коли він гіршає."})
-  out.push(chipFor("cloud", "WireGuard"), chipFor("local", "LAN"), chipFor("static", "Адреса станції"), chipFor("starlink", "IPv6"))
+  out.push(chipFor("cloud", "WireGuard"), chipFor("local", "Локальна"), chipFor("static", "Адреса станції"), chipFor("starlink", "IPv6"))
   return out
  }
  function choosePath(key) {
@@ -257,16 +257,16 @@ Item {
     textName: "connectionVerdictLine"
     Repeater {
      model: root.advice.slice(0, 1).filter(function() { return !check.setup })
-     Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     PlainText { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
-    Text {
+    PlainText {
      objectName: "connectionAdminNotice"
      visible: root.fixKnown && linkAutoFix.notice !== ""
      text: root.fixKnown ? linkAutoFix.notice : ""
      color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     // Another area's problem (#657): one small link, never the verdict or its colour.
-    Text {
+    PlainText {
      objectName: "connectionOtherArea"
      visible: !!check.otherArea.text
      text: (check.otherArea.text || "") + " → Обладнання ›"
@@ -294,7 +294,7 @@ Item {
       + (typeof armBlock !== "undefined" && armBlock !== null && armBlock.reason !== "" ? " Доти ARM заборонено." : "")
     Repeater {
      model: root.preflightLink
-     Text { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     PlainText { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
    }
    // The video path: Авто or one way by hand; a dimmed chip says on hover why it cannot be used now.

@@ -289,14 +289,14 @@ QtObject {
  readonly property bool watchKnown: typeof linkWatch !== "undefined" && linkWatch !== null
  readonly property bool worsening: watchKnown && linkWatch.worsening === true && !lost && !none
  readonly property string trendText: worsening ? (linkWatch.trendText || "") : ""
- readonly property string level: count("bad") ? "problem" : rebooting ? "busy" : (count("warn") || worsening ? "attention" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
+ readonly property string level: count("bad") ? "problem" : rebooting ? "busy" : (count("warn") || worsening ? "attention" : lost && !none ? "problem" : (setup ? "unknown" : (count("unknown") && first("unknown").reason ? "unknown" : "ready")))
  readonly property string reason: {
   if (level === "ready") return ""
   if (setup) return "дрона немає"
   if (level === "busy") return camera.reason
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "unknown")
   var n = count(lv), f = first(lv)
-  if (!f) return "зв’язок погіршується"  // amber from the trend alone
+  if (!f) return lost ? "немає відео " + lostSeconds + " с" : "зв’язок погіршується"  // no link to blame: the video, or the trend alone
   var tail = lost && level === "problem" && f !== camera ? " · " + lostSeconds + " с" : (n > 1 ? " (+" + (n - 1) + ")" : "")
   return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
  }
@@ -307,8 +307,8 @@ QtObject {
  }
  // --- the window's top line (owner 2026-12-10, point 1) -----------------------------------------------------------
  // What is wrong + what the station does or what the pilot should do, from the same worst link as the bar:
- // «Відео немає: камера не відповідає → перевірте живлення камери»; all well: «Усе гаразд · LAN · 12 мс».
- readonly property string shortChannel: lan ? "LAN" : (kind === "cloud" ? "WireGuard" : (kind === "static" ? "Адреса станції" : (kind === "starlink" ? (dish ? "Starlink" : "IPv6") : channelName)))
+ // «Відео немає: камера не відповідає → перевірте живлення камери»; all well: «Усе гаразд · Локальна · 12 мс».
+ readonly property string shortChannel: lan ? "Локальна" : (kind === "cloud" ? "WireGuard" : (kind === "static" ? "Адреса станції" : (kind === "starlink" ? (dish ? "Starlink" : "IPv6") : channelName)))
  readonly property int headMs: link.state === "available" && known(link.latencyMs) ? Number(link.latencyMs) : delayMs
  function cap(text) { text = String(text || ""); return text.length ? text.charAt(0).toUpperCase() + text.slice(1) : text }
  // The camera cannot be seen: first the station looks for it, after 10 s the pilot is told what to check.
@@ -350,6 +350,8 @@ QtObject {
   if (!f && worsening) return {level: "warn", text: "Зв’язок погіршується: " + trendText + " → тримайте дрон ближче, станція стежить"}
   if (!f && rebooting) return {level: "busy", text: "Камера перезавантажується → відео повернеться саме, приблизно за хвилину"}
   if (!f) {
+   // Never «✓» nor a calm «чекаю» while the video is lost (audit E2), whatever the links say.
+   if (lost) return {level: "bad", text: "Відео немає " + lostSeconds + " с → " + todo(camera)}
    if (!playing) return {level: "unknown", text: "Чекаю відео від камери…"}
    return {level: "ok", text: "Усе гаразд · " + shortChannel + (headMs > 0 ? " · " + headMs + " мс" : "")}
   }

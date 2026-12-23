@@ -48,13 +48,14 @@ Item {
   var i = count - slots + Math.floor(mouse.mouseX / (plot.width / slots))
   return i >= 0 && i < count ? i : -1
  }
+ // Not one value and no outage: there is nothing to draw.
+ readonly property bool empty: !hasSecond && !lost.some(function(v) { return v === true }) && !delayValues.some(function(v) { return v !== null && v !== undefined })
  implicitWidth: lineShown ? lineWidth : 0
  implicitHeight: 40
 
  function rank(level) { return level === "bad" ? 2 : (level === "warn" ? 1 : 0) }
  function worse(a, b) { return rank(b) > rank(a) ? b : a }
  function colorOf(level) { return level === "bad" ? theme.bad : (level === "warn" ? theme.warn : (level === "ok" ? theme.ok : theme.unknown)) }
- function tintOf(level) { return level === "bad" ? theme.badTint : (level === "warn" ? theme.warnTint : "transparent") }
  function num(v) { return (Math.abs(v) < 10 && v !== Math.round(v) ? v.toFixed(1) : String(Math.round(v))).replace(".", ",") }
  function describe(i) {
   if (i < 0) return ""
@@ -160,7 +161,7 @@ Item {
   text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
       + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона" + (root.hasSecond ? " · синя — Кам 2" : "")
       + "\nЧервоний стовпчик — обрив · риска — втрати · натисніть — більше"
-  contentItem: Text {
+  contentItem: PlainText {
    id: tipText
    text: tip.text
    color: theme.text

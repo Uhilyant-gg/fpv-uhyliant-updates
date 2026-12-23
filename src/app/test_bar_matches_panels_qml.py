@@ -158,15 +158,15 @@ assert lvl('usb') == 'off' and block.property('level') == 'ready', (lvl('usb'), 
 usb_src = {'id': 'uh-thermal', 'kind': 'thermal', 'number': 2, 'slot': 0}
 usb_win = {'open': True, 'kind': 'video', 'streamId': 'uh-thermal', 'number': 2, 'fps': 25}
 def camera2():
-    hw.setProperty('expanded', True)
-    rows = hw.property('diagRows')
+    rows = hw.property('cameraRows')
     rows = rows.toVariant() if hasattr(rows, 'toVariant') else rows
-    row = [r for r in rows if r['obj'] == 'hardwareStream2'][0]
-    return child(hw, 'hardwareStreamRow2').property('name'), row['k'], row['v']
+    row = [r for r in rows if r['obj'] == 'hardwareCameraUsb'][0]
+    stream = child(hw, 'hardwareStreamRow2')
+    return stream.property('name'), row['k'], stream.property('value')
 for label, device in (('Тепловізор · USB', 'Тепловізор USB (ircam-composite)'), ('Камера 2 · USB', 'Аналогова камера (граббер)')):
     emit('cameraPip', noDevice=False, available=True, deviceName=device)
     emit('extraWindows', windows=[dict(usb_win, name=label)], sources=[dict(usb_src, name=label)])
-    assert camera2() == (label, label, '25 к/с · ' + device), camera2()
+    assert camera2() == (label, device, '25 к/с'), camera2()
 ctx.setContextProperty('cameraPip', None)
 emit('cameraFeatures', features={'usb': {}, 'health': {'videoService': True, 'tempC': 61}})
 assert lvl('usb') == 'off' and block.property('level') == 'ready'

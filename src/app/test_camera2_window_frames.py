@@ -80,12 +80,15 @@ if steal:  # another program (or another part of the station) takes the window's
         return found
     camera_thermal.pv.free_loopback_port = chosen
 
+stop = threading.Event()
 def camera():
     clip = video.Clip()
     out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     out.bind(("127.0.0.1", 0))
     seq = {97: 0, 99: 0}
     for n in range(100000):
+        while stop.is_set():
+            time.sleep(0.05)
         frame = clip.frames[n % len(clip.frames)]
         pieces = [p for nal in frame for p in video.payload_pieces(nal, clip.codec)]
         for step, kind in ((0, 97), (1, 99))[: 1 if cannot else 2]:
@@ -133,6 +136,18 @@ def items(item):
     for child in item.childItems():
         yield from items(child)
 root = engine.rootObjects()[0]
+dim = lambda: [i for i in items(root.contentItem()) if i.objectName() == f"extraFrozen{slot}" and i.isVisible()]
+if sys.argv[2].startswith("freeze"):
+    assert not dim(), "a picture that comes is not dimmed"
+    stop.set()
+    if sys.argv[2] == "freeze-paused":
+        Pip.pauseWhy = "пауза — камера гаряча"
+    wins.changed.emit()
+    end = time.monotonic() + 6
+    while time.monotonic() < end and not dim():
+        app.processEvents()
+        time.sleep(0.005)
+    assert dim(), "the last picture is dimmed"
 seen = [i for i in items(root.contentItem()) if i.objectName().startswith("extraNoPicture") and i.isVisible()]
 window = next(i for i in items(root.contentItem()) if i.objectName() == f"extraWindowFrame{slot}")
 said = [[i.property("text"), window.x() <= i.x() and i.x() + i.width() <= window.x() + window.width()] for i in seen]
@@ -174,6 +189,15 @@ def test_the_window_shows_camera_2s_frames(case):
     assert got["said"] == [], "nothing is written over a picture that comes"
     if case == "steal":
         assert got["thief"] not in (got["port"], got["port"] + 1), "the window moved to a port of its own"
+
+
+@pytest.mark.parametrize(
+    "case, text", [("freeze", "картинка стоїть · чекаю нову"), ("freeze-paused", "пауза — камера гаряча")]
+)
+def test_a_picture_that_stands_still_is_never_shown_as_live(case, text):
+    """Bench 2.1.48, bug 3: camera 2 paused for 15 s and its window showed the last picture as if it were live."""
+    got = run_window(case)
+    assert got["said"] == [[text, True]], got
 
 
 def test_a_port_held_on_this_pc_only_is_not_free():

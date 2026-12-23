@@ -130,6 +130,17 @@ def single_shot(delay, callback):
         app.processEvents()
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
+        # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
+        prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
+        prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
+        app.processEvents()
+        assert prep.blockFor('c1').get('state') == 'no-access', prep.blockFor('c1')
+        assert line.property('visible') and line.property('text') == 'Не впускає станцію · Ввести пароль ›', line.property('text')
+        assert line.property('asksPassword') is True and not fly.property('enabled')
+        prep._updates.pop('c1'); prep._driven.discard('c1')
+        prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
+        app.processEvents()
+        assert not line.property('visible')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
         assert window.findChild(QObject, 'connectionMore') is None and not find_all(window.contentItem(), 'connectionMore', [])
         # Owner 2026-12-20: a click on an icon CHOOSES that kind and never opens the ⚙; a kind that does not work
@@ -228,8 +239,8 @@ def single_shot(delay, callback):
         assert names == ['Квадрик 7'], names
         assert one(window, 'cameraFly').property('enabled'), 'the renamed card is rebuilt; look it up again'
 
-        # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «В архів»,
-        # «Видалити»; the rest comes back by itself when the camera answers again, also while the window is open.
+        # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «Прибрати пристрій»;
+        # the rest comes back by itself when the camera answers again, also while the window is open.
         one(window, 'cameraSettings').clicked.emit()
         app.processEvents()
         visible = lambda name: window.findChild(QObject, name).property('visible')
@@ -242,10 +253,8 @@ def single_shot(delay, callback):
         state = window.findChild(QObject, 'cameraOfflineState').property('text')
         assert state.startswith('Не в мережі · востаннє бачили ') and ' за адресою ' in state, state
         assert visible('cameraOfflineActions') and visible('cameraNameField')
-        window.findChild(QObject, 'cameraDelete').clicked.emit()
-        app.processEvents()
-        assert visible('cameraDeleteRow') and not visible('cameraOfflineActions'), 'delete asks first'
-        dialog.setProperty('confirmDelete', False)
+        # Audit E1: one red button «Прибрати пристрій», no second «Видалити».
+        assert window.findChild(QObject, 'cameraDelete') is None and window.findChild(QObject, 'cameraDeleteRow') is None
         reachable.update(saved_reachable)
         runtime.refresh()
         app.processEvents()
@@ -296,7 +305,7 @@ def single_shot(delay, callback):
         archive.close()
         devices.setActive('c1')
         lost_dialog = window.findChild(QObject, 'lostConfirm')
-        assert lost_dialog.property('title') == 'Дрон втрачено?'
+        assert lost_dialog.property('heading') == 'Дрон втрачено?'
         lost_dialog.ask('c1', 'Кам')  # from «Підсумок польоту» (owner, 2026-12-08)
         app.processEvents()
         window.findChild(QObject, 'lostConfirmYes').clicked.emit()
@@ -355,7 +364,7 @@ def single_shot(delay, callback):
         lost_btn, close_btn = find_all(content, 'flightSummaryLost', [])[0], find_all(content, 'flightSummaryClose', [])[0]
         assert lost_btn.property('visible')
         x = lambda item: item.mapToItem(content, 0, 0).x()
-        assert x(lost_btn) < x(find_all(content, 'flightSummaryOpen', [])[0]) < x(close_btn), '«Втрачено» left, «Закрити» right'
+        assert x(lost_btn) < x(find_all(content, 'flightSummaryOpen', [])[0]) < x(close_btn), '«Втрачено» left, «✕» right'
         assert find_all(content, 'flightSummaryJournal', []), 'both log buttons stay'
         close_btn.clicked.emit()
         app.processEvents()

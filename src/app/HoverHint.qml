@@ -21,7 +21,7 @@ Item {
  Connections{target:hover;function onHoveredChanged(){if(hover.hovered&&root.visible&&root.text!==""){showTimer.restart()}else{showTimer.stop();tip.close()}}}
  // Never forever: gone after 10 s even when a «left» was missed.
  ToolTip{id:tip;objectName:"hoverHintTip";text:root.text;contentWidth:Math.min(Math.ceil(measure.implicitWidth),root.widest)
-  contentItem:Text{text:tip.text;font:tip.font;color:tip.palette.toolTipText;wrapMode:Text.Wrap}
-  Text{id:measure;visible:false;text:tip.text;font:tip.font}
+  contentItem:PlainText{text:tip.text;font:tip.font;color:tip.palette.toolTipText;wrapMode:Text.Wrap}
+  PlainText{id:measure;visible:false;text:tip.text;font:tip.font}
   delay:0;timeout:10000;visible:false;y:root.below?root.height+4:-implicitHeight-3}
 }

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -139,8 +140,11 @@ def copy_text(title: str, data: dict, lines: list[str]) -> str:
 
 class StationReports(QObject):
     changed = Signal()
+    _warmed = Signal()  # the reports were read in the background: the list is made on the screen's thread
 
-    def __init__(self, folder, crash_folder, diagnostics=None, version="", wall=time.time, clipboard=None):
+    def __init__(
+        self, folder, crash_folder, diagnostics=None, version="", wall=time.time, clipboard=None, background=False
+    ):
         super().__init__()
         self._clipboard = clipboard or (lambda text: QGuiApplication.clipboard().setText(text))
         self.folder = Path(folder)
@@ -158,7 +162,25 @@ class StationReports(QObject):
         # path -> (its size and mtime, its data): a refresh reads only new or changed files (bench 2026-12-18: a
         # report written froze the screen 1029 ms while every report was read again on the GUI thread).
         self._read_cache: dict[str, tuple[tuple[int, int], dict]] = {}
-        self.refresh()
+        self._warmed.connect(self.refresh)
+        if background:
+            # The station's start (audit 2.1.48, L16): 150 reports read before the window appeared took 2.9 s on a
+            # cold disk. They are read in a thread; the list fills a moment after the window is there.
+            threading.Thread(target=self._warm, name="reports-read", daemon=True).start()
+        else:
+            self.refresh()
+
+    def _warm(self):
+        try:
+            for folder in (self.folder, self.crash_folder):
+                for path in folder.glob("*.json") if folder.is_dir() else []:
+                    self._cached_json(path)
+        except OSError:
+            pass
+        try:
+            self._warmed.emit()
+        except RuntimeError:
+            pass  # the station closed meanwhile
 
     def _cached_json(self, path: Path) -> dict:
         try:

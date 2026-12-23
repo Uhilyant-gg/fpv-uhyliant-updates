@@ -30,13 +30,13 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    ColumnLayout {
-    Text { text: "Оновлення"; color: fg; font.pixelSize: 22; font.bold: true }
-    Text { text: "Зараз встановлено: " + updater.currentVersion; color: sub }
+    PlainText { text: "Оновлення"; color: fg; font.pixelSize: 22; font.bold: true }
+    PlainText { text: "Зараз встановлено: " + updater.currentVersion; color: sub }
    }
    Item { Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+   Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
-  Text {
+  PlainText {
    objectName: "updateState"
    text: root.stateText()
    color: st === "error" || st === "blocked" ? theme.bad : (st === "ready" || st === "available" ? theme.ok : fg)
@@ -60,10 +60,10 @@ Item {
    onToggled: updater.setTestChannel(checked)
    hint: "Вимкнено: станція бере лише перевірені (стабільні) версії. Увімкнено: також нові версії, які ще перевіряються."
   }
-  Text { visible: updater.releaseNotes.length > 0; text: "Що нового:"; color: sub; font.bold: true }
+  PlainText { visible: updater.releaseNotes.length > 0; text: "Що нового:"; color: sub; font.bold: true }
   ListView {
    Layout.fillWidth: true; Layout.fillHeight: true; model: updater.releaseNotes; clip: true
-   delegate: Text { required property string modelData; width: ListView.view.width; text: "• " + modelData; color: fg; wrapMode: Text.WordWrap }
+   delegate: PlainText { required property string modelData; width: ListView.view.width; text: "• " + modelData; color: fg; wrapMode: Text.WordWrap }
   }
  }
 }

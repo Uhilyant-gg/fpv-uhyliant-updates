@@ -17,6 +17,10 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.49 (2026-12-23): a new build, fw 11144071: fw#84 (settings never lost by a power cut, boot without waiting for the
+    # internet time, «armed» of any station holds restarts and tunnel changes, watchers kept alive), fw#83 (encoder rate window
+    # 1 s and a guard against the bitrate collapse, USB camera back after a restart, more MJPG frames) and fw#86 (the agent of
+    # station #898, md5 72f66105: no stale frames on a slow controller port).
     # v2.1.48 (2026-12-22): a new build, fw 074af3e2: fw#82 (the camera's hang in flight: the zone window's port never without
     # buffers while it closes) and fw#81 (camera 2: USB cameras with MJPG only, card and USB camera swapped by themselves).
     # Only waybeam and os-release differ from v2.1.47; the same agent, md5 e7278add.
@@ -120,13 +124,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.48",
-        "version": "2.1.48",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.48/"
+        "build": "v2.1.49",
+        "version": "2.1.49",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.49/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "db1b7c81a0a0338f50c2188125b531381fca7250d5cf21f0df35cb4f8e24850f",
-        "size": 7116088,
-        "agent_md5": "e7278add38da7df2f90b5fb58cb65817",
+        "sha256": "bab2caa039a83b0f946f6a8f780940f007742eca87c1dcb604d157d3135fc0bb",
+        "size": 7122159,
+        "agent_md5": "72f66105ef8e313822845dfaa2f553b4",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"

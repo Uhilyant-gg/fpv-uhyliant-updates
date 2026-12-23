@@ -31,17 +31,11 @@ CenterPopup {
                         key: "video",
                         label: "Відео",
                         detail: "Записи польотів"
-                    },
-                    {
-                        key: "reports",
-                        label: "Звіти",
-                        detail: "Станція робить їх сама"
                     }
                 ]
                 pages: ({
                         flights: flightsPage,
-                        video: videoRecordingPage,
-                        reports: reportsPage
+                        video: videoRecordingPage
                     })
                 onCloseRequested: flightsPopup.close()
                 Component {
@@ -51,10 +45,6 @@ CenterPopup {
                         onWantedShown: hub.wantedFlight = ""
                         onCloseRequested: flightsPopup.close()
                     }
-                }
-                Component {
-                    id: reportsPage
-                    ReportsPanel {}
                 }
                 Component {
                     id: videoRecordingPage

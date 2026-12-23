@@ -4,10 +4,14 @@ video presets, key frames, «Захист від втрат», night, picture-in
 
 import camera_inspect
 import camera_setup
+import time
+
 import low_latency_player
 import push_video
 import video_presets
+import video_starved
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from camera_agent_wire import PATH_PROBE_S
 from connection_profiles import ConnectionStore
 from connections_runtime import ConnectionsRuntime
 from link_doctor import LinkDoctor
@@ -190,6 +194,13 @@ def build(rt):
         armed = (telemetry.telemetry or {}).get('armed')
         return True if armed is None and rt.account.inFlight else armed
 
+    from camera_touch import CameraTouch
+
+    # «May this camera be touched?»: this drone, the group's flights, the notes of every station on the camera itself.
+    camera_touch = CameraTouch(
+        armed=armed_or_unknown_in_flight, flown_by=group.flown_by, station=lambda: camera_guard._me()
+    )
+
     # «Прошити цією станцією» over the network: the whole firmware, old settings wiped (owner, 2026-12-05).
     camera_reflash = CameraReflash(
         d,
@@ -201,8 +212,7 @@ def build(rt):
         armed=armed_or_unknown_in_flight,
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
-        # «Повернути стандартну прошивку»: never while someone in the group flies this camera.
-        flying=lambda device_id: bool((getattr(group, '_flights', None) or {}).get(device_id)),
+        touch=camera_touch,
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)
@@ -245,6 +255,7 @@ def build(rt):
         # «▶» waits for a camera that has just come online until its firmware is checked; a running flight never does.
         presence=lambda device_id: connections.presence.get(device_id, 'offline'),
         flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
+        touch=camera_touch,
     )
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
@@ -287,6 +298,7 @@ def build(rt):
         camera_shell,
         connections.control_host,
         armed=armed_or_unknown_in_flight,
+        station=lambda: camera_guard._me(),  # its note on the camera, one file a station
     )
     camera_reflash.copies = camera_prepare.copies = camera_copies
     camera_copies.changed.connect(camera_prepare.changed)
@@ -332,6 +344,21 @@ def build(rt):
             and not any(camera_reflash.busy(item['id']) for item in d.items)
         )
 
+    def drone_armed():
+        return (telemetry.telemetry or {}).get('armed') is True
+
+    def restart_allowed():
+        # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
+        # home with «Вийти») or while a camera is being written.
+        return not (
+            account.inFlight
+            or drone_armed()
+            or rt.camera_flash.busy
+            or any(camera_reflash.busy(item['id']) for item in d.items)
+        )
+
+    rt.restart_allowed = restart_allowed
+    account.droneArmed = drone_armed
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -340,7 +367,8 @@ def build(rt):
         DATA / 'cloud-pc.json',
         idle=station_idle,
     )
-    cloud.on_logout_others = key_rotation.rotate
+    cloud.on_logout_others = key_rotation.start
+    cloud.this_station = group.this_node
     d.changed.connect(cloud.soon)
     camera_passwords.changed.connect(cloud.soon)
     account.changed.connect(cloud.soon)
@@ -361,6 +389,8 @@ def build(rt):
         idle=station_idle,
     )
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
+    cloud.signedIn.connect(group.cloud.signed_in)
+    key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId)
 
     def file_invite(code):
         # The invitation code typed at the first start: once the account is in the cloud, the join request goes out by
@@ -460,6 +490,8 @@ def build(rt):
         armed=lambda: (telemetry.telemetry or {}).get('armed'),
         on_ground=not_armed,
         memory=ACCOUNT_DATA / 'camera-guard.json',
+        touch=camera_touch,
+        station=lambda: camera_agent._me(),  # the id its agent has on the camera
     )
     if not x.first_run_acceptance_smoke:
         camera_features.start()
@@ -560,6 +592,15 @@ def build(rt):
     connections.video_owner = camera_agent.video_mine
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
     connections.video_paused = camera_agent.video_paused
+
+    def agent_path_ms(device_id, host):
+        # The agent measures every way to the camera each 5 s, also the ones it does not use (bench 2.1.48, bug 4: the
+        # chosen one was knocked once in 5 minutes and its number stood still).
+        path = camera_agent._paths.get(host) if device_id == camera_agent._device else None
+        fresh = path is not None and path['rtt'] and time.monotonic() - path['at'] <= 2.5 * PATH_PROBE_S
+        return path['rtt'][-1] if fresh else None
+
+    connections.agent_path_ms = agent_path_ms
     camera_agent.pilot_name = lambda: account.displayName
     camera_reflash.copies.follow = camera_agent.follow_trial
     camera_features.copies_text = camera_reflash.copies.textFor
@@ -757,6 +798,7 @@ def build(rt):
 
     decode_probe = DecodeProbe(DATA / 'decode-probe.json', VERSION, busy=lambda: bool(link_monitor.fps))
     link_doctor._decode_probe = decode_probe
+    link_doctor.set_kbps = lambda: video_starved.set_kbps(video_preset_runtime)
     if not x.first_run_acceptance_smoke:
         decode_probe.start()
 

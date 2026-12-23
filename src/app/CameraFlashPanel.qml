@@ -89,7 +89,7 @@ Item {
    closeName: "flashClose"
    onCloseRequested: root.closeRequested()
   }
-  Text {
+  PlainText {
    visible: root.known && cameraFlash.way === ""
    text: "Для камери SigmaStar SSC30KQ, яка ще не в мережі, має заводську прошивку або не запускається. Станція веде крок за кроком і перед записом зберігає рідну прошивку."
    color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
@@ -115,9 +115,9 @@ Item {
     ColumnLayout {
      id: wayCol
      anchors.fill: parent; anchors.margins: 12; spacing: 4
-     Text { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
-     Text { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     Text { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+     PlainText { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
+     PlainText { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     PlainText { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 13 }
     }
    }
   }
@@ -133,7 +133,7 @@ Item {
      required property var modelData
      width: stepLabel.implicitWidth + 16; height: 24; radius: 12
      color: modelData.state === "active" ? theme.winAccentFill : (modelData.state === "done" ? theme.winOkBg : theme.winTile)
-     Text { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? "#ffffff" : theme.winText; font.family: theme.font; font.pixelSize: 13 }
+     PlainText { id: stepLabel; anchors.centerIn: parent; text: (modelData.state === "done" ? "✓ " : (modelData.index + 1) + " ") + (modelData.state === "active" ? modelData.title : ""); color: modelData.state === "active" ? "#ffffff" : theme.winText; font.family: theme.font; font.pixelSize: 13 }
     }
    }
   }
@@ -147,8 +147,8 @@ Item {
    ColumnLayout {
     id: stepCol
     anchors.fill: parent; anchors.margins: 14; spacing: 10
-    Text { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    Text { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
+    PlainText { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    PlainText { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
     // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
     // drawn by tools/build_flash_art.py).
     Image {
@@ -176,14 +176,14 @@ Item {
      indeterminate: cameraFlash.progress < 0
      value: Math.max(0, cameraFlash.progress)
     }
-    Text {
+    PlainText {
      objectName: "flashMessage"
      visible: text !== ""
      text: cameraFlash.message
      color: cameraFlash.messageOk ? theme.winOkText : theme.winBadText
      font.family: theme.font; font.pixelSize: 14; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
-    Text {
+    PlainText {
      objectName: "flashSearch"
      visible: root.cur.key === "done"
      text: root.foundName !== "" ? "✓ Камеру знайдено: " + root.foundName + " · " + root.prepText()
@@ -192,7 +192,7 @@ Item {
      color: root.foundName !== "" ? theme.winOkText : (root.searching ? theme.winText2 : theme.winWarnText)
      font.family: theme.font; font.pixelSize: 14; font.bold: root.foundName !== ""; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
-    Text {
+    PlainText {
      visible: cameraFlash.backupPath !== ""
      text: "Рідна прошивка збережена на комп’ютері."
      color: theme.winText2; font.family: theme.font; font.pixelSize: 13

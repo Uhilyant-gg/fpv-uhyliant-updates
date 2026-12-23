@@ -37,6 +37,7 @@ from udp_probes import PROBE_PREFIX, PROBES, note_probe  # noqa: F401 - note_pro
 
 TICK_MS = 5000
 CHECK_EVERY_S = 600.0
+NO_INTERNET_RETRY_S = 30.0  # without internet the look is cheap (nothing answers) and its return must be seen soon
 CHECK_IDLE_S = 1800.0  # no camera has «Адреса станції» chosen: only whether it could work
 LEASE_S = 3600
 SECOND_STREAM_STEP = 1  # rtp_relay.THERMAL_PORT_STEP: the USB camera's own stream comes to the next port
@@ -110,7 +111,7 @@ PROOF_TEXT = {
     "hairpin": (
         "вдома не перевірити",
         "Порт відкрито, але з домашньої мережі роутер не повертає пакети на свою ж адресу (немає «NAT loopback»)."
-        " Вдома виберіть «Локальна мережа»; з SIM/Starlink на дроні «Адреса станції» має працювати.",
+        " Вдома виберіть «Локальна»; з SIM/Starlink на дроні «Адреса станції» має працювати.",
     ),
     "blocked": (
         "камера не достукується",
@@ -620,6 +621,8 @@ class StationReach(QObject):
         wanted = frozenset(self._ports())
         if age >= min([CHECK_EVERY_S if wanted else CHECK_IDLE_S] + renew):
             return True
+        if self._net.get("state") == "no-internet" and age >= NO_INTERNET_RETRY_S:
+            return True  # «no internet» at the start was remembered for 10-30 min after it came back (audit 2.1.48, S9)
         return wanted != self._assessed_ports and self._net.get("state") not in NEVER
 
     @Slot()

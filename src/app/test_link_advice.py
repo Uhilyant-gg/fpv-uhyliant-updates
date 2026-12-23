@@ -42,8 +42,8 @@ def test_outages_by_side():
 
 def test_the_way_of_connecting():
     split = la.delay_split(300)
-    assert any("«Локальна мережа»" in t for t in la.advice(kind="cloud", split=split))
-    assert any("«Локальна мережа»" in t for t in la.advice(kind="starlink", split=split))
+    assert any("«Локальна»" in t for t in la.advice(kind="cloud", split=split))
+    assert any("«Локальна»" in t for t in la.advice(kind="starlink", split=split))
     assert la.advice(kind="local", split=split) == []
     assert any("згладжує" in t for t in la.advice(split=la.delay_split(20, 40)))
     assert la.BIG_SMOOTHING_MS <= __import__("rtp_relay").SMOOTHING_MAX_MS, "reachable"

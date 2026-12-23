@@ -11,10 +11,14 @@
 // POST /v1/account/register  {email, code, salt, authKey}     → {session, version: 0} | 403 code | 409 exists
 //   (plan step 1, 2026-12-21: an account exists only with a confirmed address, so no session without one)
 // POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
-// POST /v1/account/password  Bearer; {salt, authKey}          → {session}  (every other session ends: a new password,
-//   and «Вийти на всіх інших ПК» on the station, plan step 2)
+// POST /v1/account/password  Bearer; {salt, authKey, current, keep?} → {session, groups?} | 403 current | auth
+//   (every other session ends. current: the key of the password until now; a station of the API before does not send
+//   it: then the owner gets a letter and the account cannot be deleted for a day. keep: «Вийти на всіх інших ПК» — the
+//   account's other stations leave every group first, all but this one (its node in the group, "" none); groups: the
+//   groups they left, group.js othersOff)
 // POST /v1/account/forgot    {email}                          → {ok}  (the same for an unknown e-mail) | 501
-// POST /v1/account/reset     {email, code, salt, authKey}     → {session, version}  (the data stays)
+// POST /v1/account/reset     {email, code, salt, authKey, keep?} → {session, version, groups?}  (the data stays; keep:
+//   as above, a station of the API before does not send it and no station leaves a group)
 // GET  /v1/data?since=N      Bearer                           → {version, data}  (data null: nothing new)
 // PUT  /v1/data              Bearer; {base, data: {…}}        → {version} | 409 conflict {version}
 // POST /v1/account/delete    Bearer; {authKey}                → {ok}  the account, its data and its place in groups go
@@ -23,6 +27,10 @@
 //
 // API version: the station sends «X-Uh-Api: <n>» (src/app/cloud_api.py API; none = 1, stations up to 2.1.42). The
 // current one and the one before are served; an older one gets 426 {error: "update"} («оновіть станцію»).
+// 3 (station 2.1.49): the current password for a new one, «keep».
+//
+// Limits count by the caller's network (limits.js): what one network does wrong never closes the account's sign-in, its
+// letters or its codes for the owner in another one.
 //
 // Secrets of the worker (npx wrangler secret put …, README_UA.md): BREVO_API_KEY and MAIL_FROM (the letters),
 // ACCOUNT_EMAILS (optional: only these e-mails may register, comma-separated; DEVELOPER_EMAILS and a live group
@@ -32,24 +40,31 @@
 // caller address and one for all letters, for the limits.
 
 import { DurableObject } from "cloudflare:workers";
-import { inviteLetsIn } from "./group.js";
+import { restore, snapshot } from "./backup.js";
+import { inviteLetsIn, othersOff } from "./group.js";
 import { isDeveloper } from "./licence.js";
+import { readText } from "./limits.js";
 
-export const API = 2;
+export const API = 3;
 const HOUR = 3600;
 const DAY = 24 * HOUR;
 // Letters a day for all accounts together (Brevo's free plan: 300; the station takes at most 100): a new password
 // has its own share, so a flood of sign-ups never stops one.
-const MAIL_DAY = { reset: 70, signup: 30 };
-// Per e-mail an hour, whatever the address (an address has its own limits below).
+const MAIL_DAY = { reset: 70, signup: 30, notice: 40 };
+// Tries an hour for one e-mail from one network (a network has its own limits for all e-mails below).
 const PER_EMAIL = { register: 20, reset: 20 };
+// Letters with a code for one e-mail: from one network, and from all together.
+const LETTERS = { hour: 3, day: 5, allHour: 10, allDay: 20 };
+// Wrong passwords an hour: from one network; over `all` from everywhere a network gets fewer and each try waits.
+const WRONG = { network: 30, all: 300, slowNetwork: 5, slowMs: 500 };
 const SESSION_S = 180 * 24 * HOUR;
 const CODE_S = 30 * 60;
-const CODE_TRIES = 5;
+const CODE_TRIES = 5; // from one network; a code is 40 random bits, so all together may try more
+const CODE_TRIES_ALL = 1000;
 const SESSIONS = 20; // per account: the oldest ends when one more is made
 const MAX_DATA = 1536 * 1024; // the document as JSON text (a Durable Object keeps at most 2 MB in one value)
 const MAX_BODY = MAX_DATA + 4096;
-const EMAIL = /^[^@\s]{1,64}@[^@\s]{1,253}\.[^@\s.]{2,63}$/;
+const EMAIL = /^[^@\s<>"]{1,64}@[^@\s<>"]{1,253}\.[^@\s<>".]{2,63}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const SALT = /^[0-9a-f]{32}$/;
 const CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // 32 signs: 5 bits of a random byte, all equally likely
@@ -82,8 +97,25 @@ function credentials(body) {
 }
 
 export class Account extends DurableObject {
+  // The cloud's copy (backup.js).
+  async snapshot() {
+    return snapshot(this.ctx, "account");
+  }
+
+  async restore(data) {
+    return restore(this.ctx, "account", data);
+  }
+
   async now() {
     return Math.floor(Date.now() / 1000);
+  }
+
+  // One change of the account's record at a time: a request that waits (a hash) never writes back what it read before
+  // another one changed it. Never one inside another.
+  async alone(work) {
+    const run = (this.queue || Promise.resolve()).then(work);
+    this.queue = run.catch(() => {});
+    return run;
   }
 
   async account() {
@@ -136,37 +168,40 @@ export class Account extends DurableObject {
     return Boolean(await this.account());
   }
 
-  async register(body) {
-    if (await this.account()) return fail("exists", 409);
-    if (!(await this.hit("register", PER_EMAIL.register, HOUR))) return fail("too many", 429);
-    if (!(await this.codeOk("signup", body.code))) return fail("code", 403);
-    if (!credentials(body)) return fail("bad request", 400);
-    const account = { email: body.email, version: 0, sessions: [] };
-    await this.setPassword(account, body);
-    const token = await this.session(account);
-    await this.ctx.storage.delete("code:signup");
-    await this.ctx.storage.put("a", account);
-    return answer({ session: token, version: 0 });
+  async register(body, net) {
+    return this.alone(async () => {
+      if (await this.account()) return fail("exists", 409);
+      if (!(await this.hit("register:" + net, PER_EMAIL.register, HOUR))) return fail("too many", 429);
+      if (!(await this.codeOk("signup", body.code, net))) return fail("code", 403);
+      if (!credentials(body)) return fail("bad request", 400);
+      const account = { email: body.email, version: 0, sessions: [] };
+      await this.setPassword(account, body);
+      const token = await this.session(account);
+      await this.ctx.storage.delete("code:signup");
+      await this.ctx.storage.put("a", account);
+      return answer({ session: token, version: 0 });
+    });
   }
 
-  // Only wrong passwords count, mostly against the address they come from: a stranger who knows the e-mail does not
-  // lock the owner out.
-  async login(body, ip) {
-    if (
-      (await this.recent("fail:" + ip, HOUR)).length >= 30 ||
-      (await this.recent("fail", HOUR)).length >= 300
-    )
-      return fail("too many", 429);
-    const account = await this.account();
-    const given = await sha256hex((account ? account.serverSalt : "") + String(body.authKey || ""));
-    if (!account || !same(given, account.auth)) {
-      await this.hit("fail:" + ip, 30, HOUR);
-      await this.hit("fail", 300, HOUR);
-      return fail("auth", 403);
-    }
-    const token = await this.session(account);
-    await this.ctx.storage.put("a", account);
-    return answer({ session: token, version: account.version });
+  // Only wrong passwords count, against the network they come from: a stranger who knows the e-mail does not lock the
+  // owner out, however many networks he has (then every sign-in waits a little and a network gets fewer tries).
+  async login(body, net) {
+    const slow = (await this.recent("fail", HOUR)).length >= WRONG.all;
+    const tries = slow ? WRONG.slowNetwork : WRONG.network;
+    if ((await this.recent("fail:" + net, HOUR)).length >= tries) return fail("too many", 429);
+    if (slow) await new Promise((resolve) => setTimeout(resolve, WRONG.slowMs));
+    return this.alone(async () => {
+      const account = await this.account();
+      const given = await sha256hex((account ? account.serverSalt : "") + String(body.authKey || ""));
+      if (!account || !same(given, account.auth)) {
+        await this.hit("fail:" + net, WRONG.network, HOUR);
+        await this.hit("fail", WRONG.all, HOUR);
+        return fail("auth", 403);
+      }
+      const token = await this.session(account);
+      await this.ctx.storage.put("a", account);
+      return answer({ session: token, version: account.version });
+    });
   }
 
   // The account of a session, or the refusal: «gone» when the cloud no longer holds the account at all.
@@ -187,76 +222,127 @@ export class Account extends DurableObject {
 
   // The e-mail of a session (licence.js), or null.
   async whoami(token) {
-    const { account } = await this.signedIn(token);
+    const { account } = await this.alone(() => this.signedIn(token));
     return account ? account.email : null;
   }
 
-  // The password once more before the account is deleted (group.js deleteAccount).
+  // Is this the key of the account's password? null when it is, else the refusal (10 wrong ones an hour).
+  async wrongKey(account, authKey) {
+    if ((await this.recent("confirm", HOUR)).length >= 10) return fail("too many", 429);
+    if (same(await sha256hex(account.serverSalt + String(authKey || "")), account.auth)) return null;
+    await this.hit("confirm", 10, HOUR);
+    return fail("auth", 403);
+  }
+
+  // The password once more before the account is deleted (group.js deleteAccount). A password set without the one before
+  // it (a station of the API before) does not delete the account for a day: its owner has got a letter meanwhile.
   async confirm(token, authKey) {
-    const { account, ...refused } = await this.signedIn(token);
-    if (!account) return refused;
-    if (!(await this.hit("confirm", 10, HOUR))) return fail("too many", 429);
-    if (!same(await sha256hex(account.serverSalt + String(authKey || "")), account.auth)) return fail("auth", 403);
-    return answer({ ok: true });
+    return this.alone(async () => {
+      const { account, ...refused } = await this.signedIn(token);
+      if (!account) return refused;
+      const wrong = await this.wrongKey(account, authKey);
+      if (wrong) return wrong;
+      if (account.unproven && (await this.now()) - account.unproven < DAY) return fail("recent", 403);
+      return answer({ email: account.email });
+    });
   }
 
   // The account and its data are gone; the e-mail may register again.
   async erase() {
-    await this.ctx.storage.deleteAll();
+    return this.alone(() => this.ctx.storage.deleteAll());
   }
 
+  // May this session set a new password: the refusal or {ok, email}. old: the station is of the API before.
+  async mayChange(token, body, old) {
+    return this.alone(async () => {
+      const { account, ...refused } = await this.signedIn(token);
+      if (!account) return refused;
+      if (!credentials(body)) return fail("bad request", 400);
+      if (body.current === undefined) return old && body.keep === undefined ? answer({ ok: true }) : fail("current", 403);
+      return (await this.wrongKey(account, body.current)) || answer({ ok: true });
+    });
+  }
+
+  // After mayChange.
   async password(token, body) {
-    const { account, ...refused } = await this.signedIn(token);
-    if (!account) return refused;
-    if (!credentials(body)) return fail("bad request", 400);
-    await this.setPassword(account, body);
-    account.sessions = [];
-    const next = await this.session(account);
-    await this.ctx.storage.put("a", account);
-    return answer({ session: next });
+    return this.alone(async () => {
+      const { account, ...refused } = await this.signedIn(token);
+      if (!account) return refused;
+      const proven = body.current !== undefined;
+      const wrong = proven ? await this.wrongKey(account, body.current) : null;
+      if (wrong) return wrong;
+      await this.setPassword(account, body);
+      if (proven) delete account.unproven;
+      else account.unproven = await this.now();
+      account.sessions = [];
+      const next = await this.session(account);
+      await this.ctx.storage.put("a", account);
+      return answer({ session: next, tell: proven ? "" : account.email });
+    });
   }
 
-  // A code for one letter of a kind (reset, signup): at most 3 an hour and 10 a day per e-mail, each new one replaces
-  // the last of its kind. "" when the limit is reached.
-  async newCode(kind) {
-    if (!(await this.hit("mail:" + kind, 3, HOUR)) || !(await this.hit("mail-day:" + kind, 10, DAY))) return "";
+  // A code for one letter of a kind (reset, signup), each new one replaces the last of its kind. "" when the limit is
+  // reached: the asking network's own, or that of all of them together.
+  async newCode(kind, net) {
+    const mine = "mail:" + kind + ":" + net;
+    const all = "mail:" + kind;
+    if ((await this.recent(all, HOUR)).length >= LETTERS.allHour || (await this.recent(all + "-day", DAY)).length >= LETTERS.allDay)
+      return "";
+    if (!(await this.hit(mine, LETTERS.hour, HOUR)) || !(await this.hit(mine + "-day", LETTERS.day, DAY))) return "";
+    await this.hit(all, LETTERS.allHour, HOUR);
+    await this.hit(all + "-day", LETTERS.allDay, DAY);
     const code = [...random(8)].map((b) => CODE_ALPHABET[b & 31]).join("");
     const until = (await this.now()) + CODE_S;
-    await this.ctx.storage.put("code:" + kind, { th: await sha256hex(code), until, tries: 0 });
+    await this.ctx.storage.put("code:" + kind, { th: await sha256hex(code), until, tries: 0, by: {} });
     return code;
   }
 
-  async forgot() {
-    return { code: (await this.account()) ? await this.newCode("reset") : "" };
+  async forgot(net) {
+    return { code: (await this.account()) ? await this.newCode("reset", net) : "" };
   }
 
-  async codeOk(kind, code) {
+  async codeOk(kind, code, net) {
+    const given = await sha256hex(String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, ""));
     const key = "code:" + kind;
     const stored = await this.ctx.storage.get(key);
-    if (!stored || stored.until < (await this.now()) || stored.tries >= CODE_TRIES) return false;
-    const given = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if (same(await sha256hex(given), stored.th)) return true;
-    stored.tries += 1;
-    await this.ctx.storage.put(key, stored);
+    if (!stored || stored.until < (await this.now())) return false;
+    const by = stored.by || {};
+    if (stored.tries >= CODE_TRIES_ALL || (by[net] || 0) >= CODE_TRIES) return false;
+    if (same(given, stored.th)) return true;
+    await this.ctx.storage.put(key, { ...stored, tries: stored.tries + 1, by: { ...by, [net]: (by[net] || 0) + 1 } });
     return false;
   }
 
-  async reset(body) {
+  // Does the letter's code open the account: null when it does, else the refusal.
+  async badCode(body, net) {
     const account = await this.account();
-    if (!(await this.hit("reset", PER_EMAIL.reset, HOUR))) return fail("too many", 429);
-    if (!account || !(await this.codeOk("reset", body.code))) return fail("code", 403);
-    if (!credentials(body)) return fail("bad request", 400);
-    await this.setPassword(account, body);
-    account.sessions = [];
-    const token = await this.session(account);
-    // Only the password changes: the account's data stays as it is.
-    await this.ctx.storage.delete("code:reset");
-    await this.ctx.storage.put("a", account);
-    return answer({ session: token, version: account.version });
+    if (!(await this.hit("reset:" + net, PER_EMAIL.reset, HOUR))) return fail("too many", 429);
+    if (!account || !(await this.codeOk("reset", body.code, net))) return fail("code", 403);
+    return credentials(body) ? null : fail("bad request", 400);
+  }
+
+  async mayReset(body, net) {
+    return this.alone(async () => (await this.badCode(body, net)) || answer({ ok: true }));
+  }
+
+  async reset(body, net) {
+    return this.alone(async () => {
+      const bad = await this.badCode(body, net);
+      if (bad) return bad;
+      const account = await this.account();
+      await this.setPassword(account, body);
+      delete account.unproven;
+      account.sessions = [];
+      const token = await this.session(account);
+      // Only the password changes: the account's data stays as it is.
+      await this.ctx.storage.delete("code:reset");
+      await this.ctx.storage.put("a", account);
+      return answer({ session: token, version: account.version });
+    });
   }
 
   async pull(token, since) {
-    const { account, ...refused } = await this.signedIn(token);
+    const { account, ...refused } = await this.alone(() => this.signedIn(token));
     if (!account) return refused;
     const text = since === account.version ? null : await this.ctx.storage.get("data");
     // Kept as JSON text; a value from before scheme «Б» (an encrypted box, not an object) reads as nothing.
@@ -270,19 +356,21 @@ export class Account extends DurableObject {
   }
 
   async push(token, body) {
-    const { account, ...refused } = await this.signedIn(token);
-    if (!account) return refused;
-    const data = body.data;
-    if (!Number.isInteger(body.base) || !data || typeof data !== "object" || Array.isArray(data))
-      return fail("bad request", 400);
-    const text = JSON.stringify(data);
-    if (text.length > MAX_DATA) return fail("too big", 413);
-    if (body.base !== account.version) return answer({ error: "conflict", version: account.version }, 409);
-    if (!(await this.hit("push", 600, HOUR))) return fail("too many", 429);
-    account.version += 1;
-    await this.ctx.storage.put("data", text);
-    await this.ctx.storage.put("a", account);
-    return answer({ version: account.version });
+    return this.alone(async () => {
+      const { account, ...refused } = await this.signedIn(token);
+      if (!account) return refused;
+      const data = body.data;
+      if (!Number.isInteger(body.base) || !data || typeof data !== "object" || Array.isArray(data))
+        return fail("bad request", 400);
+      const text = JSON.stringify(data);
+      if (text.length > MAX_DATA) return fail("too big", 413);
+      if (body.base !== account.version) return answer({ error: "conflict", version: account.version }, 409);
+      if (!(await this.hit("push", 600, HOUR))) return fail("too many", 429);
+      account.version += 1;
+      await this.ctx.storage.put("data", text);
+      await this.ctx.storage.put("a", account);
+      return answer({ version: account.version });
+    });
   }
 }
 
@@ -296,14 +384,14 @@ export async function sessionEmail(request, env) {
   return match ? object(env, match[1]).whoami(match[2]) : null;
 }
 
-// True when this caller address made more than `limit` requests of `kind` this hour.
-export async function limited(env, ip, kind, limit) {
-  return !(await object(env, "ip:" + ip).hit(kind, limit, HOUR));
+// True when this network (limits.js) made more than `limit` requests of `kind` this hour.
+export async function limited(env, net, kind, limit) {
+  return !(await object(env, "ip:" + net).hit(kind, limit, HOUR));
 }
 
 async function readBody(request) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  const text = await readText(request, MAX_BODY);
+  if (text === null) return null;
   try {
     const body = JSON.parse(text);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
@@ -323,6 +411,17 @@ const LETTER = {
     text: "Код для вашого акаунта FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
       "Якщо ви не створювали акаунт FPV Uhyliant, просто не зважайте на цей лист.",
   },
+  changed: {
+    subject: "FPV Uhyliant: пароль вашого акаунта змінено",
+    text: "Пароль вашого акаунта FPV Uhyliant щойно змінено.\n\nЯкщо це були ви, нічого робити не треба.\n" +
+      "Якщо ні: на своїй станції відкрийте «Акаунт» → «Забули пароль?» і задайте новий пароль. Код прийде на цю пошту.",
+  },
+  deleted: {
+    subject: "FPV Uhyliant: ваш акаунт видалено",
+    text: "Ваш акаунт FPV Uhyliant і його дані в хмарі щойно видалено.\n\nЯкщо це були ви, нічого робити не треба.\n" +
+      "Якщо ні: змініть пароль цієї пошти, а на своїй станції введіть пароль станції в «Акаунті»: вона створить акаунт " +
+      "знову зі своєї копії.",
+  },
 };
 
 async function sendMail(env, to, code, kind) {
@@ -339,6 +438,35 @@ async function sendMail(env, to, code, kind) {
   return response.ok;
 }
 
+// A letter to the developer about the service itself (backup.js). Nothing without Brevo or DEVELOPER_EMAILS.
+export async function tellDevelopers(env, subject, text) {
+  const to = String(env.DEVELOPER_EMAILS || "")
+    .toLowerCase()
+    .split(/[\s,;]+/)
+    .filter((e) => EMAIL.test(e))
+    .slice(0, 3);
+  if (!to.length || !env.BREVO_API_KEY || !env.MAIL_FROM) return false;
+  for (const email of to) {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: "FPV Uhyliant", email: env.MAIL_FROM }, to: [{ email }], subject, textContent: text }),
+    });
+    if (!response.ok) console.error("letter to the developer: " + response.status);
+  }
+  return true;
+}
+
+// Tells the account's owner what was done with it (LETTER changed, deleted). Never stops what was done.
+export async function tellOwner(env, email, kind) {
+  if (!email || !env.BREVO_API_KEY || !env.MAIL_FROM) return;
+  try {
+    if (await object(env, "mail").hit("notice", MAIL_DAY.notice, DAY)) await sendMail(env, email, "", kind);
+  } catch {
+    // no letter: Brevo did not answer
+  }
+}
+
 // Brevo switches off an API key left unused for 90 days, and a letter here is rare: once a week one harmless read with
 // the key (the sending statistics, within its «Transactional email» permission; nothing is sent).
 export async function keepMailKey(env) {
@@ -353,33 +481,31 @@ export async function keepMailKey(env) {
 // developer's (DEVELOPER_EMAILS) and a person with a live group invitation code («invite»: fresh, not used up). Every
 // refusal is the same «closed» as before, whatever was wrong. The letter's code is needed all the same, and the group's
 // owner or an admin still approves the join.
-async function allowed(env, email, invite, ip) {
+async function allowed(env, email, invite, net) {
   const list = String(env.ACCOUNT_EMAILS || "")
     .toLowerCase()
     .split(/[\s,;]+/)
     .filter(Boolean);
   if (list.length === 0 || list.includes(email) || isDeveloper(env, email)) return "yes";
   if (!invite) return "";
-  // Guessing codes: at most 20 tries an hour per address (a code is 60 random bits anyway).
-  if (await limited(env, ip, "invite", 20)) return "";
+  // Guessing codes: at most 20 tries an hour per network (a code is 60 random bits anyway).
+  if (await limited(env, net, "invite", 20)) return "";
   return (await inviteLetsIn(env, invite)) ? "invite" : "";
 }
 
-// Limits per caller address (requests an hour), so one address cannot walk through e-mails or send letters.
+// Limits per caller network (requests an hour), so one network cannot walk through e-mails or send letters.
 const PER_ADDRESS = { salt: 120, signup: 10, register: 20, login: 60, forgot: 10, reset: 30 };
 
 // The station's API version (header X-Uh-Api; none = 1). null when it is served.
-function tooOld(request, action) {
-  const raw = request.headers.get("x-uh-api");
-  const api = raw === null ? 1 : Number(raw);
-  if (!Number.isInteger(api) || api < API - 1) return json({ error: "update", api: API }, 426);
-  // API 1 made an account without a confirmed address: that is no longer done.
-  if (api < 2 && action === "register") return json({ error: "update", api: API }, 426);
-  return null;
+const apiOf = (request) => Number(request.headers.get("x-uh-api") ?? 1);
+
+function tooOld(request) {
+  const api = apiOf(request);
+  return !Number.isInteger(api) || api < API - 1 ? json({ error: "update", api: API }, 426) : null;
 }
 
-export async function accountRequest(request, env, url, ip) {
-  const old = tooOld(request, url.pathname.slice("/v1/account/".length));
+export async function accountRequest(request, env, url, net) {
+  const old = tooOld(request);
   if (old) return old;
   if (url.pathname === "/v1/data") {
     const auth = request.headers.get("authorization") || "";
@@ -403,21 +529,28 @@ export async function accountRequest(request, env, url, ip) {
   if (action === "password") {
     const match = (request.headers.get("authorization") || "").match(/^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/);
     if (!match) return json({ error: "session" }, 401);
-    const result = await object(env, match[1]).password(match[2], body);
-    if (result.body.session) result.body.session = match[1] + "." + result.body.session;
-    return json(result.body, result.status);
+    const account = object(env, match[1]);
+    const may = await account.mayChange(match[2], body, apiOf(request) < 3);
+    if (may.status !== 200) return json(may.body, may.status);
+    // First the other stations off the groups, then the password: a station never keeps its place without the account.
+    const groups = typeof body.keep === "string" ? await othersOff(env, match[1], body.keep) : undefined;
+    const result = await account.password(match[2], body);
+    const { tell, ...said } = result.body;
+    if (tell) await tellOwner(env, tell, "changed");
+    if (said.session) Object.assign(said, { session: match[1] + "." + said.session, groups });
+    return json(said, result.status);
   }
 
   if (!(action in PER_ADDRESS)) return json({ error: "not found" }, 404);
   const email = String(body.email || "").trim().toLowerCase();
   if (!EMAIL.test(email)) return json({ error: "email" }, 400);
-  if (!(await object(env, "ip:" + ip).hit(action, PER_ADDRESS[action], HOUR))) return json({ error: "too many" }, 429);
+  if (!(await object(env, "ip:" + net).hit(action, PER_ADDRESS[action], HOUR))) return json({ error: "too many" }, 429);
   const id = (await sha256hex("uh-account\n" + email)).slice(0, 32);
   const account = object(env, id);
   body.email = email;
   let why = "";
   if (action === "signup" || action === "register") {
-    why = await allowed(env, email, typeof body.invite === "string" ? body.invite : "", ip);
+    why = await allowed(env, email, typeof body.invite === "string" ? body.invite : "", net);
     if (!why) return json({ error: "closed" }, 403);
   }
 
@@ -425,18 +558,26 @@ export async function accountRequest(request, env, url, ip) {
     if (!env.BREVO_API_KEY || !env.MAIL_FROM) return json({ error: "no mail" }, 501);
     const kind = action === "forgot" ? "reset" : "signup";
     if (kind === "signup" && (await account.exists())) return json({ error: "exists" }, 409);
-    // Each kind of letter has its own daily share of all accounts' letters.
-    if (!(await object(env, "mail").hit(kind, MAIL_DAY[kind], DAY))) return json({ error: "too many" }, 429);
-    const code = kind === "reset" ? (await account.forgot()).code : await account.newCode("signup");
+    // Each kind of letter has its own daily share of all accounts' letters; only a letter that really goes takes from it.
+    const share = object(env, "mail");
+    if ((await share.recent(kind, DAY)).length >= MAIL_DAY[kind]) return json({ error: "too many" }, 429);
+    const code = kind === "reset" ? (await account.forgot(net)).code : await account.newCode("signup", net);
     if (kind === "signup" && !code) return json({ error: "too many" }, 429);
+    if (code) await share.hit(kind, MAIL_DAY[kind], DAY);
     if (code && !(await sendMail(env, email, code, kind))) return json({ error: "mail" }, 502);
     return json({ ok: true });
   }
 
   const method = { salt: "salt", register: "register", login: "login", reset: "reset" };
-  const result = await account[method[action]](body, ip);
+  let groups;
+  if (action === "reset" && typeof body.keep === "string") {
+    const may = await account.mayReset(body, net);
+    if (may.status !== 200) return json(may.body, may.status);
+    groups = await othersOff(env, id, body.keep);
+  }
+  const result = await account[method[action]](body, net);
   if (why === "invite" && result.status === 200) await inviteLetsIn(env, body.invite, true); // one registration used
   // The token names its account, so the next request finds it without the e-mail.
-  if (result.body.session) result.body.session = id + "." + result.body.session;
+  if (result.body.session) Object.assign(result.body, { session: id + "." + result.body.session, groups });
   return json(result.body, result.status);
 }

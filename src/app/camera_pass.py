@@ -36,7 +36,9 @@ import meet
 UHWG = "/usr/bin/uhwg"
 HASH_COMMAND = f"{UHWG} token hash 2>/dev/null"
 PEER_LIST_COMMAND = f"{UHWG} peer list 2>/dev/null"
-ARMED_EXIT = 3  # uhwg: the station's fresh note says the drone is armed
+ARMED_EXIT = 3  # uhwg: a station's fresh note says the drone is armed
+FULL_EXIT = 4  # … no room on the camera: nothing was written, the old settings stay
+REFUSED = {ARMED_EXIT: "armed", FULL_EXIT: "full"}  # `uhwg set|restart|peer|token` (firmware 2.1.49)
 MAX_PEERS = 32
 PASS = re.compile(r"[A-Za-z0-9_-]{32,128}")
 HASH = re.compile(r"[0-9a-f]{64}")

@@ -18,10 +18,6 @@ Item {
  readonly property bool muted: cameraAudio.muted
  readonly property int volume: cameraAudio.volume
  // How loud the camera's sound is (RMS, the hiss already taken out and «Підсилення» added by the station): −60 … 0 dBFS → 0 … 1
- // Does the camera's sound go into the recording / the broadcast («Запис відео», «Трансляція»: «… звук»)
- function soundTo(which) {
-  try { return (which === "dvr" ? dvrRuntime : broadcastRuntime).options.sound !== "0" } catch (e) { return true }
- }
  readonly property real meter: Math.max(0, Math.min(1, (cameraAudio.level + 60) / 60))
 
  component IconButton: Button {
@@ -30,7 +26,7 @@ Item {
   implicitWidth: 30; implicitHeight: 30; padding: 0; flat: true
   background: Rectangle { radius: 15; color: parent.hovered ? theme.hover : "transparent" }
   contentItem: Item {
-   Text { visible: parent.parent.glyph.length === 1; anchors.centerIn: parent; text: parent.parent.glyph; color: root.fg; font.pixelSize: 15 }
+   PlainText { visible: parent.parent.glyph.length === 1; anchors.centerIn: parent; text: parent.parent.glyph; color: root.fg; font.pixelSize: 15 }
    SidebarIcon { visible: parent.parent.glyph.length > 1; anchors.centerIn: parent; width: 20; height: 20; kind: parent.parent.glyph; muted: parent.parent.crossed; color: parent.parent.crossed ? root.sub : root.fg }
   }
  }
@@ -42,21 +38,21 @@ Item {
   spacing: 8
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Звук з камери"; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "Звук з камери"; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
    IconButton { glyph: "✕"; onClicked: root.closeRequested() }
   }
-  Text { objectName: "audioState"; text: cameraAudio.text; color: cameraAudio.playing ? root.green : root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  PlainText { objectName: "audioState"; text: cameraAudio.text; color: cameraAudio.playing ? root.green : root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
   RowLayout { // loudness on this PC; 🔊 turns the sound on and off (S)
    Layout.fillWidth: true
    IconButton { objectName: "audioPlay"; glyph: "sound"; crossed: root.muted; onClicked: cameraAudio.toggleMute(); HoverHint { text: root.muted ? "Увімкнути звук (S)." : "Вимкнути звук (S)." } }
    Slider { objectName: "audioVolume"; from: 0; to: 100; stepSize: 5; value: root.volume; enabled: !root.muted; onMoved: cameraAudio.setVolume(value); Layout.fillWidth: true }
-   Text { text: root.volume + "%"; color: root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 38 }
+   PlainText { text: root.volume + "%"; color: root.sub; font.pixelSize: 12; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 38 }
   }
   RowLayout { // «Підсилення» (owner 2026-12-17: «тихо чути»): the station makes the sound louder, by itself or by hand
    Layout.fillWidth: true
-   Text { text: "Підсилення"; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true }
-   Text { objectName: "audioGainText"; text: "+" + Math.round(gainSlider.value) + " дБ"; color: root.sub; font.pixelSize: 12 }
+   PlainText { text: "Підсилення"; color: root.fg; font.pixelSize: 12; Layout.fillWidth: true }
+   PlainText { objectName: "audioGainText"; text: "+" + Math.round(gainSlider.value) + " дБ"; color: root.sub; font.pixelSize: 12 }
    WinCheckBox {
     objectName: "audioGainAuto"
     text: "Авто"
@@ -91,17 +87,11 @@ Item {
     Behavior on width { NumberAnimation { duration: 90 } }
    }
   }
-  Text { // the camera's input ran out of room: the loudest part of the sound is cut
+  PlainText { // the camera's input ran out of room: the loudest part of the sound is cut
    objectName: "audioClipping"
    visible: cameraAudio.clipping
    text: "Звук гучніший, ніж витримує мікрофон камери — найгучніше обрізається."
    color: theme.warn; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-  Text {
-   objectName: "audioWhere"
-   text: "Шум мікрофона станція приглушує сама, тихий звук підсилює. Звук: у запис — " + (root.soundTo("dvr") ? "так" : "ні")
-         + ", у трансляцію — " + (root.soundTo("broadcast") ? "так" : "ні") + "."
-   color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }
 }

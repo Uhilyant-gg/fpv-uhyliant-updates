@@ -57,6 +57,9 @@ TEXT = {
     "gone": "Хмара більше не має цього акаунта. Введіть пароль станції — вона створить його знову зі своєї копії "
     "(код прийде на пошту).",
     "update": "Оновіть станцію: хмара вже не працює з цією версією.",
+    "current": "Хмара не прийняла поточний пароль. Введіть той, яким входите в акаунт.",
+    "recent": "Пароль акаунта нещодавно змінено зі станції старої версії, тому видалити акаунт можна через добу після "
+    "цього.",
 }
 # «Забули пароль?» in «Акаунт»: what else differs there.
 FORGOTTEN_TEXT = {
@@ -69,6 +72,7 @@ FORGOTTEN_TEXT = {
 class CloudAccount(QObject):
     changed = Signal()
     restartRequested = Signal()
+    signedIn = Signal()  # the password was typed on this PC and the cloud took it (cloud_groups.signed_in)
     passwordSet = Signal()  # «Забули пароль?» gave a new one (the encrypted copy is made again with it)
     _done = Signal(object)
 
@@ -86,7 +90,9 @@ class CloudAccount(QObject):
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
         self._forgotten = None  # (letter's kind, e-mail, when) while «Забули пароль?» waits for the code
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
-        self.on_logout_others = None  # main: the station's keys and the cameras' password change (key_rotation)
+        # main: (the groups the other PCs' stations just left) the keys and the cameras' password change (key_rotation)
+        self.on_logout_others = None
+        self.this_station = None  # main: () -> this PC's node in its group ('' none), read in the worker thread
         self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
         self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
         self._invite = ""
@@ -168,6 +174,11 @@ class CloudAccount(QObject):
         # The first sync after this pulls everything: a cloud that holds nothing gets this PC's whole copy.
         self._session_over, self._gone = False, False
         self._drop_pending()
+        self.signedIn.emit()
+
+    def _keep(self) -> str:
+        """The one station of this account that stays in its groups: this PC's."""
+        return self.this_station() if self.this_station is not None else ""
 
     # The password of an account not in the cloud yet (no internet at its first start): kept in the key store only
     # until the cloud is reached, then dropped. {"p": password, "sent": when the letter with the code went}.
@@ -513,6 +524,8 @@ class CloudAccount(QObject):
                 self._account.adopt_password(password)
                 self._new_link(session)
                 self._soon.start()
+            if session.groups and self.on_logout_others is not None:
+                self.on_logout_others(session.groups)
 
         self._run(job, finish)
 
@@ -548,7 +561,7 @@ class CloudAccount(QObject):
         if len(password) < MIN_PASSWORD:
             return self._say("Пароль має бути щонайменше з 8 символів.")
         client = self._client
-        self._sign_in(password, lambda: client.reset(email, code.strip(), password))
+        self._sign_in(password, lambda: client.reset(email, code.strip(), password, self._keep()))
 
     # --- «Забули пароль?» of the account of this station ------------------------------------------------
     def _forgotten_reason(self) -> str:
@@ -616,11 +629,13 @@ class CloudAccount(QObject):
         def job():
             if kind == "signup":
                 return client.register(email, code, password, invite)
-            return client.reset(email, code, password)
+            return client.reset(email, code, password, self._keep())
 
         def finish(session):
             self._signed_up(password, session)
             self._message = "✓ Новий пароль задано."
+            if session.groups and self.on_logout_others is not None:
+                self._message += " Інші ваші ПК вийшли з груп. " + self.on_logout_others(session.groups)
             self.passwordSet.emit()
 
         self._run(job, finish, texts=FORGOTTEN_TEXT)
@@ -649,13 +664,14 @@ class CloudAccount(QObject):
             self._keep_session(changed_session)
             self._message = "✓ Пароль змінено"
 
-        self._run(lambda: client.change_password(session, new), finish)
+        self._run(lambda: client.change_password(session, old, new), finish, texts={"auth": TEXT["current"]})
         return ""
 
     @Slot(str, str, result=str)
     def logoutOthers(self, old, new):
-        """«Вийти на всіх інших ПК»: every other PC's session ends in the cloud with a new password; then the station's
-        keys and the cameras' password change (on each camera at its next contact on the ground). '' when started
+        """«Вийти на всіх інших ПК»: the account's other stations leave its groups and every other PC's session ends in
+        the cloud with a new password; then, once the groups' servers took them off, the station's keys and the cameras'
+        password change (key_rotation; on each camera at its next contact on the ground). '' when started
         (``message`` says how it ended), else why not."""
         if self._account.inFlight:
             return "Під час польоту недоступно."
@@ -675,11 +691,14 @@ class CloudAccount(QObject):
         def finish(changed_session):
             self._account.setPassword(old, new)
             self._keep_session(changed_session)
-            rotated = self.on_logout_others() if self.on_logout_others is not None else ""
+            rotated = self.on_logout_others(changed_session.groups or []) if self.on_logout_others is not None else ""
             self._message = "✓ Інші ПК вийшли з акаунта. " + (rotated or "")
+            self.signedIn.emit()
             self._soon.start()
 
-        self._run(lambda: client.change_password(session, new), finish)
+        self._run(
+            lambda: client.change_password(session, old, new, self._keep()), finish, texts={"auth": TEXT["current"]}
+        )
         return ""
 
     @Slot(str, result=str)
@@ -735,8 +754,11 @@ class CloudAccount(QObject):
 
         def job():
             local, observable = data.gather(ui), data.observable(ui)
-            state = cloud_doc.observe(local, link.get("state") or {}, observable, int(time.time()))
-            since = -1 if cloud_doc.changed_here(state) else int(link.get("version", -1))
+            # What this PC lost by damage is never a deletion (audit 2.1.48, S2): the cloud's copy comes back instead.
+            known = link.get("state") or {}
+            seen = data.trusted_state(ui, local, known, observable)
+            state = cloud_doc.observe(local, seen, observable, int(time.time()))
+            since = -1 if seen is not known or cloud_doc.changed_here(state) else int(link.get("version", -1))
             for attempt in range(3):
                 version, document = client.pull(session, since)
                 if document is None and version == since:
@@ -770,6 +792,7 @@ class CloudAccount(QObject):
             arrived = any(key.startswith("device:") for key in applied)
             # A change that waits is asked for again: the next pull takes the whole document.
             self._save_link(dict(self._link(), version=-1 if waiting or arrived else version, state=state))
+            data.settled(ui)
             if restart:
                 self._restart()
             elif arrived:

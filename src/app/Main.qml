@@ -11,8 +11,10 @@ ApplicationWindow {
     visible: true
     visibility: Window.Maximized
     flags: Qt.Window | Qt.FramelessWindowHint
-    minimumWidth: 1024
-    minimumHeight: 640
+    // Laid out for 1024×640 points. A display with fewer gets its own scale before Qt starts (screen_fit.py: Windows
+    // scale 125–200 %); one with fewer real pixels than that still gets the whole window: it shrinks to the display.
+    minimumWidth: Math.min(1024, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : 1024)
+    minimumHeight: Math.min(640, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 640)
     color: theme.bg
     title: appWindowTitle
     Theme {
@@ -117,9 +119,9 @@ ApplicationWindow {
             w.primaryDetached = true;
     }
     // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
-    // QuitConfirm sets closingDown itself and then closes for real).
+    // QuitConfirm sets closingDown itself and then closes for real). The same with an armed drone left at home (F14).
     onClosing: function (close) {
-        if (!closingDown && connected) {
+        if (!closingDown && (connected || (t.connected === true && t.armed === true))) {
             close.accepted = false;
             quitConfirm.open();
             return;
@@ -355,6 +357,12 @@ ApplicationWindow {
         }
         videoRecoveryCount++;
         videoRecovery.interval = videoRecoveryCount < 10 ? 1000 : 2000;
+        if (player.keepsWaiting()) {
+            // Its decoder still listens on this PC's own port (audit 2.1.48 V1): looked at again until the picture is back.
+            if (linkMonitor.lost)
+                videoRecovery.restart();
+            return;
+        }
         player.stop();
         if (videoRuntime.reconnect()) {
             player.source = "";
@@ -701,6 +709,15 @@ ApplicationWindow {
             backupFailurePopup.open();
         }
     }
+    // The list of cameras was damaged and put back at this start (station_db): said once, on the home screen.
+    Timer {
+        interval: 1500
+        running: (devicesModel.storageNotice || "") !== ""
+        onTriggered: {
+            backupFailurePopup.message = devicesModel.storageNotice;
+            backupFailurePopup.open();
+        }
+    }
     Connections {
         target: updater
         function onChanged() {
@@ -834,7 +851,7 @@ ApplicationWindow {
         if (!w.videoFull && w.prefs && !w.closingDown)
             w.prefs.remember("flightBarHidden", w.flightBarHidden);
     }
-    // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
+    // Arranging the OSD on the flight screen (P or the OSD settings): drag elements, they stick to each other.
     property bool osdMoving: false
     property var osdMoveStart: ({})
     property var osdUndo: []
@@ -1195,8 +1212,6 @@ ApplicationWindow {
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
                 readOnlyWhy: w.readOnlyWhy
-                osdArranging: w.osdMoving
-                onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
                 onOpenAudio: audioPopup.open()
                 onOpenStreamSettings: function (stream) {
@@ -1301,7 +1316,7 @@ ApplicationWindow {
                     height: setupNoteText.implicitHeight + 8
                     radius: 6
                     color: "#99000000"
-                    Text {
+                    PlainText {
                         id: setupNoteText
                         anchors.centerIn: parent
                         text: "Налаштування екрана — дрона немає"
@@ -1567,25 +1582,19 @@ ApplicationWindow {
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
                 }
+                // Only the state: the station starts and restarts the video by itself, F2 too (owner 2026-12-23).
                 Column {
                     objectName: "videoStartOverlay"
                     visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
-                    Text {
+                    PlainText {
                         objectName: "videoStartText"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: videoRuntime.state === "stopped" || videoRuntime.state === "" ? "Відео не запущено" : (videoRuntime.state === "reconnecting" || videoRuntime.state === "stalled" ? "Відновлюю відео…" : "Підключаю відео…")
                         color: theme.overlayText
                         font.pixelSize: 20
                         font.bold: true
-                    }
-                    Button {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        visible: videoRuntime.state === "stopped" || videoRuntime.state === ""
-                        text: "Запустити відео"
-                        enabled: selectedStreamId !== ""
-                        onClicked: startSelected()
                     }
                 }
                 // A video that did not open is told with the common problem template, not as raw text.
@@ -1606,7 +1615,7 @@ ApplicationWindow {
                     visible: primaryDetached
                     anchors.centerIn: parent
                     spacing: 8
-                    Text {
+                    PlainText {
                         text: "Основний потік відкрито в окремому вікні"
                         color: theme.overlayText
                         font.pixelSize: 18
@@ -1726,7 +1735,20 @@ ApplicationWindow {
                                 w.osdMoveStart = station.osdElements;
                                 w.osdUndo = [];
                             }
-                            contentItem: Text {
+                            delegate: ItemDelegate {
+                                id: presetChoice
+                                required property var modelData
+                                required property int index
+                                width: ListView.view ? ListView.view.width : implicitWidth
+                                highlighted: presetBox.highlightedIndex === index
+                                contentItem: PlainText {
+                                    text: presetChoice.modelData
+                                    font: presetBox.font
+                                    color: presetChoice.highlighted ? presetChoice.palette.highlightedText : presetChoice.palette.text
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            contentItem: PlainText {
                                 leftPadding: 8
                                 rightPadding: 22
                                 text: presetBox.displayText
@@ -1735,7 +1757,7 @@ ApplicationWindow {
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
                             }
-                            indicator: Text {
+                            indicator: PlainText {
                                 x: presetBox.width - width - 8
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "▾"
@@ -1814,7 +1836,7 @@ ApplicationWindow {
                     radius: 10
                     color: theme.overlay
                     border.color: w.dvrNoticeWarn ? theme.warn : (dvrRuntime.statusLevel === "error" ? theme.overlayBad : theme.overlayOk)
-                    Text {
+                    PlainText {
                         id: dvrNotice
                         anchors.centerIn: parent
                         width: Math.min(implicitWidth, parent.parent.width - 64)
@@ -1846,7 +1868,7 @@ ApplicationWindow {
         property bool primary: false
         implicitHeight: 28
         font.pixelSize: 12
-        contentItem: Text {
+        contentItem: PlainText {
             text: bb.text
             font: bb.font
             color: bb.primary ? "#06130d" : (bb.enabled ? theme.overlayText : "#6f8092")
@@ -2035,25 +2057,20 @@ ApplicationWindow {
     LostConfirmDialog {
         id: lostConfirm
     }
-    Dialog {
+    AskPopup {
         id: leaveFlightConfirm
         objectName: "leaveFlightConfirm"
-        modal: true
-        // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
-        closePolicy: Popup.NoAutoClose
-        anchors.centerIn: Overlay.overlay
-        title: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
-        standardButtons: Dialog.Yes | Dialog.No
-        onAccepted: disconnectDevice()
-        readonly property string warning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
-        Text {
-            objectName: "leaveFlightText"
-            text: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
-                + (leaveFlightConfirm.warning !== "" ? leaveFlightConfirm.warning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
-            color: fg
-            wrapMode: Text.Wrap
-            width: 360
-        }
+        heading: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
+        cancelText: "Лишитися"
+        confirmText: "Вийти"
+        textName: "leaveFlightText"
+        cancelName: "leaveFlightStay"
+        confirmName: "leaveFlightLeave"
+        onConfirmed: disconnectDevice()
+        readonly property string cameraWarning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
+        warning: cameraWarning !== ""
+        message: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
+            + (cameraWarning !== "" ? cameraWarning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
     }
     VideoPresetsPopup {
         id: videoPresetsPopup

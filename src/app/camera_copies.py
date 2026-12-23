@@ -30,11 +30,12 @@ import firmware_pin
 
 OWN_TOOL = "/usr/bin/uhupgrade"  # the running image's: later it also checks the new image's signature
 SENT_TOOL = "/tmp/uh-upgrade"  # the package's, for a camera whose firmware has none yet
-LOG = "/tmp/uh-sysupgrade.log"
+LOG = "/tmp/uh-copies.log"
 SPLIT = "--uh-copies--"
-# Read-only. An image without uhupgrade answers its version and uptime only.
+# Read-only. An image without uhupgrade answers its version and uptime only. fresh=1: the camera has restarted since the
+# station's last command of uhupgrade (run() leaves its log in /tmp, and /tmp is RAM).
 LOOK = (
-    f"{firmware_pin.RELEASE_COMMAND}; echo '{SPLIT}'; echo up=$(cut -d. -f1 /proc/uptime); "
+    f"{firmware_pin.RELEASE_COMMAND}; echo '{SPLIT}'; echo up=$(cut -d. -f1 /proc/uptime); [ -e {LOG} ] || echo fresh=1; "
     f"[ ! -x {OWN_TOOL} ] || {OWN_TOOL} status 2>/dev/null; true"
 )
 ASKED = "grep -q uhprobe=ok /proc/cmdline"
@@ -94,7 +95,8 @@ def tool_of(package: bytes) -> dict:
 
 
 def parse(text) -> dict:
-    """LOOK's answer: uhupgrade's own words (layout, state, slot, waits, why, able, …), «version», «up» (seconds)."""
+    """LOOK's answer: uhupgrade's own words (layout, state, slot, waits, why, able, …), «version», «up» (seconds),
+    «fresh» (restarted since this station's last command)."""
     release, _, rest = str(text or "").partition(SPLIT)
     out = {k: v.strip() for k, sep, v in (line.strip().partition("=") for line in rest.splitlines()) if sep}
     out["version"] = firmware_pin.parse_release(release).get("UHYLIANT_VERSION", "")
@@ -102,6 +104,7 @@ def parse(text) -> dict:
         out["up"] = int(out.get("up", ""))
     except ValueError:
         out["up"] = None
+    out["fresh"] = out.get("fresh") == "1"
     out.setdefault("layout", "")  # "ab", "one", "other"; "" = a firmware without uhupgrade
     out.setdefault("state", "")  # with two copies: "ok", "trial", "failed", "ready"
     return out
@@ -243,10 +246,11 @@ def failed_text(seen: dict, target: str) -> str:
     return outcome(seen, target, "").get("text", "")
 
 
-def help_trial(session, seen, armed) -> None:
-    """A trial start waits for a station's note about the arm state: written once, only when there is none."""
+def help_trial(session, seen, armed, me) -> None:
+    """A trial start waits for a station's note about the arm state: written once, only when there is none. me: this
+    station's id on the cameras (its note's own file)."""
     if seen.get("state") == "trial" and "station" in str(seen.get("waits", "")).split():
-        session.run(f"{HAS_NOTE} || {{ {camera_guard.note_command(armed)}; }}")
+        session.run(f"{HAS_NOTE} || {{ {camera_guard.note_command(armed, me)}; }}")
 
 
 class CopiesWatch(QObject):
@@ -262,12 +266,13 @@ class CopiesWatch(QObject):
         shell,
         host_for,
         armed=lambda: None,
+        station=lambda: "0" * 16,
         run_async=True,
         clock=time.monotonic,
     ):
         super().__init__()
         self._logins, self._shell, self._host_for = logins, shell, host_for
-        self._armed = armed
+        self._armed, self._station = armed, station
         self.follow = lambda device_id: None  # camera_agent.follow_trial: the camera's agent must hear a station
         self._run_async, self._clock = run_async, clock
         self._states: dict = {}
@@ -339,7 +344,7 @@ class CopiesWatch(QObject):
             return
         self._looking = True
         jobs = [(device_id, self._host_for(device_id)) for device_id in self._jobs]
-        armed = self._armed()
+        armed, me = self._armed(), self._station()
 
         def work():
             for device_id, host in jobs:
@@ -349,7 +354,7 @@ class CopiesWatch(QObject):
 
                         def ask(session):
                             seen = look(session)
-                            help_trial(session, seen, armed)
+                            help_trial(session, seen, armed, me)
                             return dict(seen, answer=True)
 
                         seen = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, ask)
@@ -374,10 +379,9 @@ class CopiesWatch(QObject):
         if seen:
             job["heard"] = now
             self._last[device_id] = dict(seen)
-            # Up for longer than the update's restart is ago: the answer of the time before it. Not for ever: when the link
-            # was lost during a write that failed, there is no restart to wait for.
-            ago = now - job["since"]
-            if seen["state"] == "trial" or (seen["up"] or 0) <= ago + 5 or ago >= WAIT_S:
+            # Not restarted yet: the answer of the time before the update. Not for ever: when the link was lost during a
+            # write that failed, there is no restart to wait for.
+            if seen["state"] == "trial" or seen["fresh"] or now - job["since"] >= WAIT_S:
                 found = outcome(seen, job["to"], job["from"])
         state = found.get("state", "")
         if state == "trial":

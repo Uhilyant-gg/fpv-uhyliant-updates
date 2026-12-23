@@ -30,7 +30,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ArchiveDialog.qml",
                 "PrimaryButton.qml",
                 "ProblemCard.qml",
-                "ReportsPanel.qml",
                 "Theme.qml",
                 "StillTimer.qml",
                 "BroadcastSettingsPanel.qml",
@@ -46,7 +45,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ExtraVideoWindow.qml",
                 "DetachedWindowControls.qml",
                 "MainVideoTools.qml",
-                "CompactLine.qml",
                 "FlightBar.qml",
                 "HotkeyList.qml",
                 "HotkeysPanel.qml",
@@ -60,8 +58,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "CameraFlashPanel.qml",
                 "StarlinkPanel.qml",
                 "StarlinkControls.qml",
-                "StarlinkLineChart.qml",
-                "StatRow.qml",
                 "HomePanel.qml",
                 "InviteCodeRow.qml",
                 "HoverHint.qml",
@@ -76,6 +72,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "FlightLogsPopup.qml",
                 "QuitConfirm.qml",
                 "LostConfirmDialog.qml",
+                "AskPopup.qml",
                 "FlightSummaryPopup.qml",
                 "HardwareSheet.qml",
                 "VideoDelayPopup.qml",
@@ -98,6 +95,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "UnifiedChart.qml",
                 "ListRow.qml",
                 "KeyValueGrid.qml",
+                "PlainText.qml",
                 "EventsList.qml",
                 "FoldSection.qml",
                 "ChipSwitcher.qml",
@@ -134,7 +132,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "TabbedHub.qml",
                 "GroupReach.qml",
                 "LatencyPulse.qml",
-                "Sparkline.qml",
                 "ConnectionPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",
@@ -214,6 +211,14 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
         self.assertIn("property int delay:5000", hint)
         self.assertIn("showTimer.restart()", hint)
         self.assertIn("tip.close()", hint)
+
+
+def test_no_dialog_shows_english_buttons():
+    """Audit E13 / item 26: a Dialog's standard buttons read «Yes», «No», «Cancel»: every question has its own."""
+    for path in Path(__file__).parent.glob("*.qml"):
+        text = path.read_text(encoding="utf-8")
+        assert "standardButtons" not in text, path.name
+        assert "Dialog.Yes" not in text and "Dialog.Cancel" not in text, path.name
 
 
 if __name__ == "__main__":

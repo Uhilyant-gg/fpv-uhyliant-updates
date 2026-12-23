@@ -23,7 +23,42 @@ _PROBLEMS = {
     "no-video": "Запис можна почати, коли на екрані є відео з камери.",
     "recorder-failed": "Не вдалося записати відео. Перевірте папку для записів і спробуйте ще раз.",
     "disk-full": "Запис зупинено: на диску закінчується місце. Записане відео збережено.",
+    "not-growing": "Запис зупинено: файл запису перестав рости (диск зник або не відповідає). Записане збережено.",
 }
+# Said once when the recording had to go somewhere else (audit 2.1.48, V6): the pilot keeps flying, REC stays honest.
+_MOVED = {
+    "folder-unavailable": "Папка для записів недоступна: запис іде в запасну папку ",
+    "low-space": "На диску з папкою для записів замало місця: запис іде в запасну папку ",
+    "disk-full": "На диску закінчується місце: запис продовжено в запасній папці ",
+    "not-growing": "Файл запису перестав рости (диск зник?): запис продовжено в запасній папці ",
+}
+
+
+def moved_text(code: str, folder) -> str:
+    return _MOVED.get(code, _MOVED["folder-unavailable"]) + str(folder) + "."
+
+
+def part_path(first: Path | str, number: int) -> Path:
+    """The file of part ``number`` (2, 3, …) of a recording that began as ``first``, in the same folder."""
+    first = Path(first)
+    return unique_path(first.parent, f"{first.stem}_частина-{number}{first.suffix}")
+
+
+def first_usable(folders, min_free: int = MIN_FREE_BYTES):
+    """(the first folder a recording can start in, the problem of the very first one): ('', problem) when none can."""
+    first_problem = None
+    seen = set()
+    for folder in folders:
+        key = os.path.normcase(str(folder or ""))
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        problem = check_folder(folder, min_free)
+        if first_problem is None:
+            first_problem = problem
+        if not problem:
+            return str(folder), first_problem
+    return "", first_problem or "folder-unavailable"
 
 
 def default_recordings_folder() -> str:

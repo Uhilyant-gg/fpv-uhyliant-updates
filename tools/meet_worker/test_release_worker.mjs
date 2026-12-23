@@ -14,7 +14,7 @@ const env = { ACCOUNT: namespace(mod.Account), GROUPS: namespace(mod.Groups), BR
 let caller = 1;
 async function call(method, path, body, token) {
   caller += 1;
-  const headers = { "cf-connecting-ip": "10.1.0." + caller, "x-uh-api": "2", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "cf-connecting-ip": "10.1.0." + caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
     env,

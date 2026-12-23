@@ -34,7 +34,7 @@ ColumnLayout {
  spacing: 6
  readonly property int labelWidth: 146
  readonly property int hintDelay: 600  // the explanations are read by hovering: no long wait
- readonly property var labels: ({brightness: "Яскравість", contrast: "Контраст", saturation: "Насиченість", shutter: "Найдовша витримка", nr3d: "Шумозаглушення", wdr: "WDR"})
+ readonly property var labels: ({brightness: "Яскравість", contrast: "Контраст", saturation: "Насиченість", shutter: "Витримка", nr3d: "Шумозаглушення", wdr: "WDR"})
  function has(key) { return (box.picture.keys || []).indexOf(key) >= 0 }
  function applying(key) { return (box.picture.applying || []).indexOf(key) >= 0 }
  function failed(key) { return (box.picture.failed || {})[key] || "" }
@@ -56,13 +56,13 @@ ColumnLayout {
   spacing: 2
   Layout.preferredWidth: box.labelWidth
   Layout.maximumWidth: box.labelWidth
-  Text {
+  PlainText {
    objectName: "pictureLabel-" + label.key
    text: label.text; color: box.fg; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight
    Layout.fillWidth: true
    HoverHint { text: label.hint; delay: box.hintDelay }
   }
-  Text {
+  PlainText {
    objectName: "pictureState-" + label.key
    readonly property string why: box.failed(label.key)
    text: why !== "" ? "⚠" : (box.applying(label.key) ? "…" : "")
@@ -90,7 +90,7 @@ ColumnLayout {
    border.width: 1
    border.color: option.chosen ? option.tone : theme.winBorder
   }
-  contentItem: Text {
+  contentItem: PlainText {
    text: option.text
    color: option.chosen ? "#ffffff" : box.fg
    font.family: theme.font; font.pixelSize: 13
@@ -104,7 +104,7 @@ ColumnLayout {
 
  RowLayout {
   Layout.fillWidth: true
-  Text {
+  PlainText {
    text: "Камера"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true
    HoverHint { text: "Змінюється на самій камері: видно й на екрані, і в записі, і в трансляції. Лампи — завжди 50 Гц, станція ставить сама."; delay: box.hintDelay }
   }
@@ -119,7 +119,7 @@ ColumnLayout {
   }
  }
  // What went wrong with the camera, or what this block is: one line, so nothing moves.
- Text {
+ PlainText {
   objectName: "pictureMessage"
   visible: box.ready
   text: box.problem !== "" ? "⚠ " + box.problem : "Змінюється на самій камері: і на екрані, і в записі, і в трансляції."
@@ -129,7 +129,7 @@ ColumnLayout {
   maximumLineCount: 1
   Layout.fillWidth: true
  }
- Text { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ PlainText { objectName: "pictureReason"; visible: !box.ready; text: box.reason; color: box.sub; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
  // The picture: three levels, one group.
  Rectangle {
@@ -177,7 +177,7 @@ ColumnLayout {
       Timer { id: levelSend; interval: 150; onTriggered: cameraPicture.set(box.deviceId, levelRow.modelData.key, Math.round(levelSlider.value)) }
       HoverHint { text: levelRow.modelData.hint; delay: box.hintDelay }
      }
-     Text {
+     PlainText {
       text: levelRow.auto && !levelSlider.pressed ? "авто" : Math.round(levelSlider.pressed ? levelSlider.value : Number(levelRow.value)) + levelRow.modelData.unit
       color: levelRow.auto && !levelSlider.pressed ? box.sub : box.fg; font.family: theme.font; font.pixelSize: 13; horizontalAlignment: Text.AlignRight
       Layout.preferredWidth: 40
@@ -232,7 +232,7 @@ ColumnLayout {
  }
  // 3DNR on (owner 2026-12-10: «додай пояснення, що може бути»): what it can bring, without hovering. Under the last row,
  // so no row above moves when it comes or goes.
- Text {
+ PlainText {
   objectName: "pictureNr3dWarning"
   visible: box.ready && box.has("nr3d") && box.picture.nr3dOn === true
   text: "⚠ Шумозаглушення увімкнене: у швидкому русі може з’являтися «мозаїка» — великі квадрати застиглої картинки, що зникають за мить. «Вимк.» прибирає її, але в сутінках буде більше зерна."

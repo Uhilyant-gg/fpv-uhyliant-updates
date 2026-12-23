@@ -37,7 +37,7 @@ Item {
   anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
   icon: "camera"
   iconColor: root.usb ? theme.cam2Line : theme.cam1Line
-  title: root.stream.name || "Потік"
+  title: root.stream.name || "Кам " + (root.stream.number || 1)
   closeName: "streamSettingsClose"
   onCloseRequested: root.closeRequested()
  }
@@ -83,17 +83,11 @@ Item {
      onToggled: { extraWindows.setDisplay(root.stream.id || "", "antifog", checked); root.revision++ }
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
-    Text {
+    PlainText {
      objectName: "antifogLabel"
      text: "Антитуман"; color: root.fg; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
-   }
-   Text {
-    objectName: "streamSettingsNotOurs"
-    visible: !cameraBox.visible && !root.usb
-    text: "Яскравість, витримку й інше можна змінювати лише на камері з прошивкою Uhiles: тоді вони з’являться тут."
-    color: root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
  }

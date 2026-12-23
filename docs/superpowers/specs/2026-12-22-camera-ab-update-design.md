@@ -34,6 +34,11 @@ section and the text below differ, this section is right.
 - **A camera that cannot** (another layout, another start command, a loader that does not answer the question) says why; the station then does
   today's one-copy update and says «без запасної». The question costs one restart, once.
 - **Before the change to two copies** the whole old flash is copied to the PC. A copy that fails does not stop the update.
+- **On top of 2.1.49:** «armed» is read by the one rule of the camera's scripts (`uh.sh`: `armed_now`, `armed_last`) from every station's own
+  note (`/tmp/uh_station.<id>`), and «an update runs» (`updating`) is one rule too: the guard, the network and the video watchers wait for
+  `uhupgrade` as for `sysupgrade`. The tool inside the package carries `uh.sh` in itself (`tools/one_file.sh`): a camera up to 2.1.48 has
+  none. In the station `camera_touch` is asked at the start and again after the upload, before `uhupgrade` is called.
+- **«Has it restarted?»** is told by `/tmp`, not by the clock: the log of the station's last command (`/tmp/uh-copies.log`) is gone.
 - **A failed update leaves the flight free:** «камера працює на попередній vX», with «Оновити» still there. ▶ and ARM wait only during the trial.
 - **Old station, new camera:** its `sysupgrade --archive=…` is taken over by `uhupgrade`: the other copy, a trial, the settings kept.
   **New station, old camera or an image without `uhupgrade`:** exactly today's update.

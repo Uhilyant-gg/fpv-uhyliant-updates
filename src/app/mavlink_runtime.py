@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer, Signal, Slot
 from pymavlink import mavutil
 
+import job_faults
+
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
@@ -15,6 +17,7 @@ from fc_switches import (  # noqa: E402
     ardupilot_switches_known,
     is_switch_param,
 )
+from fc_advice import QUIET_ADVICE, QUIET_AFTER_S  # noqa: E402
 from ground_height import GroundHeight  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
@@ -37,7 +40,15 @@ STALE_AFTER = {
 }
 GROUP_FIELDS = {
     "heartbeat": ("armed", "flightMode"),
-    "battery": ("batteryVoltage", "current", "batteryRemaining", "consumedMah", "cellCount", "cellVoltage"),
+    "battery": (
+        "batteryVoltage",
+        "current",
+        "batteryRemaining",
+        "consumedMah",
+        "cellCount",
+        "cellVoltage",
+        "rcReceiver",
+    ),
     "gps": ("gpsFix", "satellites", "hdop"),
     "position": (
         "altitude",
@@ -108,6 +119,11 @@ def _version(value):
     return f"{(value >> 24) & 255}.{(value >> 16) & 255}.{(value >> 8) & 255}"
 
 
+# The reader that ended by itself is started again after this long, doubled up to the maximum while it keeps failing.
+RESTART_FIRST_MS = 2000
+RESTART_MAX_MS = 30000
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
@@ -136,11 +152,13 @@ class MavlinkWorker(QThread):
         self._window = deque()
         self._last_packet = 0.0
         self._vehicle = None
+        self._vehicle_since = 0.0  # its first heartbeat: «only heartbeats since then» = it sends no data (fc_advice)
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
         self._vehicle = None
+        self._vehicle_since = 0.0
         self._switch_params = {}
         for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
             self._data.pop(field, None)
@@ -161,6 +179,11 @@ class MavlinkWorker(QThread):
             self._window.popleft()
         total = self._received + self._lost
         loss = (100.0 * self._lost / total) if total else 0.0
+        quiet = bool(
+            self._vehicle_since
+            and now - self._vehicle_since >= QUIET_AFTER_S
+            and not any(at >= self._vehicle_since for group, at in self._seen.items() if group != "heartbeat")
+        )
         return {
             "messagesReceived": self._received,
             "packetsLost": self._lost,
@@ -176,6 +199,11 @@ class MavlinkWorker(QThread):
             "localNoise": self._data.get("localNoise"),
             "remoteNoise": self._data.get("remoteNoise"),
             "remoteRssi": self._data.get("remoteRssi"),
+            # Any controller (audit 2.1.48): its own system number (the camera sends the controls to one number), and
+            # «there, but sends nothing but heartbeats» (its telemetry rates are 0): fc_advice says what to set.
+            "systemId": self._vehicle[0] if self._vehicle else None,
+            "onlyHeartbeat": quiet,
+            "quietAdvice": QUIET_ADVICE if quiet else "",  # «Обладнання» shows it on the controller's line
         }
 
     def _snapshot(self):
@@ -196,6 +224,7 @@ class MavlinkWorker(QThread):
                 if not field_fresh:
                     out[field] = None
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
+        out["armedAt"] = self._field_seen.get("armed")
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -232,6 +261,7 @@ class MavlinkWorker(QThread):
         autopilot = getattr(msg, "autopilot", mavutil.mavlink.MAV_AUTOPILOT_INVALID)
         if self._vehicle is None and autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID:
             self._vehicle = (sysid, compid)
+            self._vehicle_since = time.monotonic()
         return self._vehicle == (sysid, compid)
 
     def _account(self, msg):
@@ -322,6 +352,12 @@ class MavlinkWorker(QThread):
                 gpsPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x20),
                 # MAV_SYS_STATUS_SENSOR_3D_MAG (0x04): a compass.
                 magPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x04),
+                # MAV_SYS_STATUS_SENSOR_RC_RECEIVER (0x10000): there and healthy (not in its radio failsafe).
+                rcReceiver=bool(
+                    int(getattr(msg, "onboard_control_sensors_present", 0) or 0)
+                    & int(getattr(msg, "onboard_control_sensors_health", 0) or 0)
+                    & 0x10000
+                ),
             )
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []
@@ -391,10 +427,12 @@ class MavlinkWorker(QThread):
                 "attitude", roll=math.degrees(msg.roll), pitch=math.degrees(msg.pitch), yaw=math.degrees(msg.yaw)
             )
         elif kind == "RADIO_STATUS":
+            # Beside a receiver's own RSSI (RC_CHANNELS) the telemetry radio's one is not taken.
+            rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
+            own = self._data.get("rssiSource") == "RC_CHANNELS" and self._data.get("rssi") is not None
             self._emit(
                 "radio",
-                rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None,
-                rssiSource="RADIO_STATUS",
+                **({} if own else {"rssi": rssi, "rssiSource": "RADIO_STATUS"}),
                 remoteRssi=int(msg.remrssi) if getattr(msg, "remrssi", 255) != 255 else None,
                 txBuffer=int(getattr(msg, "txbuf", 0)),
                 localNoise=int(getattr(msg, "noise", 0)),
@@ -403,10 +441,11 @@ class MavlinkWorker(QThread):
                 fixedErrors=int(getattr(msg, "fixed", 0)),
             )
         elif kind == "RC_CHANNELS":
+            rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
+            other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
             self._emit(
                 "radio",
-                rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None,
-                rssiSource="RC_CHANNELS",
+                **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
                 # What the autopilot takes as its channels (an override included): the station checks control over IP.
                 rcChannels=[
                     int(getattr(msg, f"chan{i}_raw", 0))
@@ -477,6 +516,11 @@ class MavlinkRuntime(QObject):
         self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(50)
         self._emit_timer.timeout.connect(self.changed)
+        self._restart_timer = QTimer(self)
+        self._restart_timer.setSingleShot(True)
+        self._restart_timer.timeout.connect(self._restart_after_fault)
+        self._restart_delay_ms = RESTART_FIRST_MS
+        self._restart_generation = -1
         if auto_start and self._enabled:
             self.start()
 
@@ -558,6 +602,7 @@ class MavlinkRuntime(QObject):
         self._generation += 1
         generation = self._generation
         self._error = ""
+        self._restart_timer.stop()
         worker = MavlinkWorker(self._endpoint, self._baud, self._target_system, self._target_component)
         self._worker = worker
         worker.telemetry.connect(lambda values, g=generation: self._on_telemetry(g, values))
@@ -576,9 +621,15 @@ class MavlinkRuntime(QObject):
         """The controller named all its switches (fc_link asks once more for the ones that got lost)."""
         return self._telemetry.get("fcSwitchesKnown") is True
 
+    def _restart_after_fault(self):
+        if self._restart_generation == self._generation and self._worker is None and self._enabled:
+            self.start()
+
     @Slot()
     def stop(self):
         self._generation += 1
+        self._restart_timer.stop()
+        self._restart_delay_ms = RESTART_FIRST_MS
         worker = self._worker
         self._worker = None
         if worker is not None:
@@ -592,6 +643,7 @@ class MavlinkRuntime(QObject):
     def _on_telemetry(self, generation, values):
         if generation != self._generation:
             return
+        self._restart_delay_ms = RESTART_FIRST_MS  # it reads again: the next fault is retried quickly
         self._telemetry = dict(values)
         # A MAVLink stream brings tens of messages a second: the screen hears of them at most 20 times a second.
         if QCoreApplication.instance() is None:
@@ -610,6 +662,14 @@ class MavlinkRuntime(QObject):
         if generation == self._generation and worker is self._worker:
             self._worker = None
             self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
+            # The reader ended by itself (an error in the port, in a message): nobody started another, and an ArduPilot
+            # drone had no data until the station was restarted (audit 2.1.48, S6). It is started again by itself,
+            # a little later each time while it keeps failing; stop() and a new address end the waiting.
+            if self._enabled:
+                job_faults.note("mavlink-reader", RuntimeError(self._error or "the reader ended"))
+                self._restart_generation = generation
+                self._restart_timer.start(self._restart_delay_ms)
+                self._restart_delay_ms = min(self._restart_delay_ms * 2, RESTART_MAX_MS)
         self._stopping.discard(worker)
         worker.deleteLater()
         self.changed.emit()

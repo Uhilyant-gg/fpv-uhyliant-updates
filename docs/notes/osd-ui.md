@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- INTERFACE AUDIT OF 2.1.48 (owner «yes» to every item, 2026-12-23, for 2.1.49; CI and offscreen only, NOT checked by hand):
+  one «Прибрати пристрій» offline; «Зв’язок» never green without video; every number once in «Обладнання»; camera passwords and
+  «Зробити копію» only when not in the cloud and something is not saved; DVR only MP4; no «Запустити відео» over the video, no
+  «Звіти» tab (its folder button is at the foot of the flight log), no list of non-camera addresses; questions are `AskPopup`
+  (never a Dialog's Yes / No / Cancel); «✕», «Локальна», «FPV Uhyliant»; QML gets only the objects it reads.
+  Kept on purpose: station settings tabs «Відеопотоки» / «Пульт» / «OSD» (without a drone the flight screen cannot be opened).
 - BENCH 2.1.47, SMALL ONES (2026-12-22, for 2.1.48; NOT checked by hand or on a drone; a failing test was written first for each):
   * HEIGHT (bug 5): `ground_height.GroundHeight` for MSP (Betaflight, INAV) and MAVLink (ArduPilot, PX4): a drone that has not
     armed yet is at 0 (the barometer drifts 1–2 m; a Betaflight with GPS gives its height over the sea until it arms); after a

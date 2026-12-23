@@ -78,20 +78,30 @@ assert text('accountEmailHint').startswith('Не вдалося'), text('account
 account._v['ok'] = True
 email.setProperty('text', account.property('email'))
 QMetaObject.invokeMethod(panel, 'saveProfile')
-# 3: the cameras' password: on how many of them it is.
-state = text('accountCameraPasswordState')
-assert state.startswith('Паролі камер — окремі для кожної камери, керує станція.') and 'Ще не отримали свій: 2' in state, state
-assert find('accountCameraPasswordField') is None, 'nobody types a camera password (owner 2026-12-21)'
-passwords.set(coverage={'on': 3, 'total': 3, 'keyOnly': 0})
-app.processEvents()
-assert text('accountCameraPasswordState') == 'Паролі камер — окремі для кожної камери, керує станція.'
-# 4: the copy: «немає» + a reminder + a button that makes it.
-assert text('accountCopyState') == 'Копія даних: немає'
-assert find('accountCopyHint').property('visible') and 'новий ПК не зможе зайти на камери' in text('accountCopyHint')
+# 3: nothing about the cameras' passwords while all is well (owner 2026-12-23): no block, no «Копія даних».
+assert find('accountCameraPassword') is None and find('accountCameraPasswordState') is None
+assert find('accountCopyState') is None
+# 4: a new password only on this PC (no cloud): one line and a button that makes the copy.
+assert find('accountCopy').property('visible') and 'новий ПК не зайде на камери' in text('accountCopyHint')
 QMetaObject.invokeMethod(find('accountCopyMake'), 'clicked')
 app.processEvents()
-assert 'copy' in calls and text('accountCopyState') == 'Копія даних: зроблено ✓ (сьогодні 14:05)'
-assert not find('accountCopyMake').property('visible') and not find('accountCopyHint').property('visible')
+assert 'copy' in calls and not find('accountCopy').property('visible')
+# In the cloud the passwords sync: the same need says nothing.
+Cloud = make('Cloud', {'available': bool, 'state': str, 'forgotten': bool, 'busy': bool}, {})
+cloud = Cloud(available=True, state='on', forgotten=False, busy=False)
+transfer2 = Transfer(lockedCopy={'at': 0, 'when': '', 'needed': True})
+engine2 = QQmlEngine()
+ctx2 = engine2.rootContext()
+for name, obj in (('account', account), ('dataTransfer', transfer2), ('cloudAccount', cloud)):
+    ctx2.setContextProperty(name, obj)
+component2 = QQmlComponent(engine2, QUrl.fromLocalFile(str(Path('AccountPanel.qml').resolve())))
+panel2 = component2.create()
+assert panel2 is not None, component2.errors()
+app.processEvents()
+assert not panel2.findChild(QObject, 'accountCopy').property('visible')
+cloud.set(state='off')
+app.processEvents()
+assert panel2.findChild(QObject, 'accountCopy').property('visible'), 'out of the cloud it is true again'
 # 6: deleting the account is asked first.
 QMetaObject.invokeMethod(find('accountRemove'), 'clicked')
 app.processEvents()

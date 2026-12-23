@@ -90,6 +90,11 @@ WHY_TEXT = {
     "h264": "дає лише H.264 — передати його як є камера не вміє",
     "format": "невідомий формат картинки",
 }
+# After the camera's restart its USB device may answer nothing until its port is started anew (bench 2.1.48, bug 2; the
+# camera does it by itself, only while the drone is disarmed: uhusb).
+USB_STUCK = "usb-stuck"
+USB_STUCK_TEXT = "USB-камера не відповідає"
+USB_STUCK_TODO = "Камера повертає її сама, поки дрон роззброєний. Якщо за хвилину не повернулась — вимкніть і ввімкніть живлення дрона."
 NAME_MAX = 24
 CAMERA_LABEL = "Камера 2"  # the side panel's name when the device has none of its own
 SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не доходить» (no fallback)
@@ -166,6 +171,8 @@ def problem_text(state: dict) -> str:
     code = str(state.get("error") or "")
     if not code or code == "no-usb":
         return ""
+    if code == USB_STUCK:
+        return USB_STUCK_TEXT
     usb = state.get("usb") or {}
     if code == "format" and usb.get("format") == "MJPG":
         return MJPG_TOO_BIG if "offers" in state else MJPG_OLD_FIRMWARE
@@ -256,6 +263,15 @@ class CameraPip(QObject):
     def noDevice(self):
         """The camera itself says that no USB video device is plugged in (False also while it is not known)."""
         return bool(self._state) and self._usb().get("present") is False
+
+    @Property(str, notify=changed)
+    def usbTrouble(self):
+        """A USB device is plugged in and does not answer the camera at all: the top bar says it until it is back."""
+        return USB_STUCK_TEXT if (self._state or {}).get("error") == USB_STUCK else ""
+
+    @Property(str, constant=True)
+    def usbTroubleTodo(self):
+        return USB_STUCK_TODO
 
     @Property(bool, notify=changed)
     def supported(self):

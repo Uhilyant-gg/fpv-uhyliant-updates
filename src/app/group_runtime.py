@@ -15,10 +15,12 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
 import gui_offload
+import job_faults
 import cloud_groups
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
+from plain_names import plain_texts
 from qml_safe import plain
 from settings_sync import GROUP, PERSONAL, FileSet
 
@@ -35,6 +37,8 @@ STATE_TEXT = {
     'declined': 'Власник сервера відхилив запит',
     'failed': 'Не вдалося',
 }
+RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
+RETRY_NOTE = 'Станція спробує ще раз сама.'
 ERRORS = {
     'password': 'Неправильний пароль для цієї пошти.',
     'password-short': 'Пароль має бути щонайменше з 8 символів.',
@@ -71,6 +75,7 @@ class GroupRuntime(QObject):
     _created = Signal(str, str)
     _joined = Signal(str, object)
     _synced = Signal(object)
+    _moved = Signal(str, object)
     _probed = Signal(object)
     _pinged = Signal(int)
     # ('current' / 'all' / 'other:<server id>', why not or ''): the cloud's and the hub's work for leaving is done
@@ -128,6 +133,8 @@ class GroupRuntime(QObject):
         self.cloud_cameras = None  # cloud_cameras.CloudCameras, set by main: this account's cameras in that group
         self._adders = {}  # camera id -> (the station that added it, its pilot's call sign), as the server last said
         self._cloud_making = False
+        self._moving = False
+        self._moved.connect(self._on_moved)
         self._cloud_again = self._one_shot(60_000, self._cloud_retry)
         self._wg_fails = 0
         self._wg_timer = QTimer(self)
@@ -145,6 +152,12 @@ class GroupRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
+        # A join that found nobody there (the owner's station is off, no internet): tried again by itself, each miss
+        # after a longer wait (audit 2.1.48, A2). Never for a refusal: a wrong or old code stays «failed».
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_join)
+        self._retry_step = 0
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(5000)
         self._sync_timer.timeout.connect(self.syncNow)
@@ -259,6 +272,20 @@ class GroupRuntime(QObject):
         """Why the last «Вийти» / «Видалити» changed nothing; '' otherwise."""
         return self._leave_error
 
+    def _in_air(self):
+        """In flight, or home with a drone known to be armed: its link and this station stay as they are."""
+        return bool(self._flying or self._account.inFlight or self._account.droneArmed())
+
+    def _others_fly(self, **who) -> bool:
+        """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""
+        names = self._state.flying_names(**who) if self._account.mode == 'owner' else ''
+        self._leave_error = (
+            f'Зараз летить {names}, тому нічого не змінено. Після посадки натисніть ще раз.' if names else ''
+        )
+        if names:
+            self.changed.emit()
+        return bool(names)
+
     def _on_a_server(self):
         return any(s.get('id') == self._account.activeId for s in self._account.servers)
 
@@ -270,7 +297,7 @@ class GroupRuntime(QObject):
 
         def job():
             error = cloud()
-            if not error and (self._flying or self._account.inFlight):
+            if not error and self._in_air():
                 error = 'flight'  # it began meanwhile: this PC's network and list wait until the pilot asks again
             try:
                 if not error:
@@ -334,8 +361,10 @@ class GroupRuntime(QObject):
         return self._leave_current('delete' if self.leaveView['everyone'] else '')
 
     def _leave_current(self, action):
-        if self._flying or self._account.inFlight or self._leaving or not self._on_a_server() or not action:
+        if self._in_air() or self._leaving or not self._on_a_server() or not action:
             return False
+        if self._others_fly():
+            return True  # said (leaveError)
         gid = self._saved('')[1]
         hub = self.wireguard_hub if self._account.mode == 'member' else None
         state = self._state if self._account.mode == 'owner' else None
@@ -357,7 +386,7 @@ class GroupRuntime(QObject):
         """A saved server goes from the list without moving to it (owner, 2026-12-06, «А»): what ``leaveInfo`` said, in
         the cloud first, then here (a group's server on this PC: its member stations off the hub; the hub's lobby
         belongs to the active group and stays). True: started or done, as in ``leaveServer``."""
-        if self._flying or self._account.inFlight or self._leaving:
+        if self._in_air() or self._leaving:
             return False
         s, gid = self._saved(server_id)
         if not server_id or server_id == self._account.activeId or not s:
@@ -381,8 +410,10 @@ class GroupRuntime(QObject):
     @Slot(result=bool)
     def leaveAllServers(self):
         """Leave every server of the account (the account stays); an own server stops and its group goes away."""
-        if self._flying or self._account.inFlight or self._leaving or not self._account.servers:
+        if self._in_air() or self._leaving or not self._account.servers:
             return False
+        if self._others_fly():
+            return True
         self._leave_in_worker('all', self.leave_all_job())
         return True
 
@@ -450,9 +481,48 @@ class GroupRuntime(QObject):
         hub = (self._state, self.wireguard_hub) if mode == 'owner' and self._state.ready else None
         if mode == 'member' and server.get('status') != 'approved':
             gid = ''  # a station still joining asks through its CloudJoin
+        cloud.this_station = self._this_station
         cloud.link(gid, hub)
         if mode == 'owner' and self._state.ready and not gid and cloud.available and not self._cloud_making:
             self._cloud_create()
+
+    def _this_station(self) -> dict:
+        """This PC's station as its cloud group knows it (a worker thread reads the key); {} without WireGuard."""
+        key = self.wireguard_hub.own_key() if self.wireguard_hub is not None else ''
+        return {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]} if key else {}
+
+    def this_node(self) -> str:
+        return self._this_station().get('node', '')
+
+    def _cloud_place(self):
+        """The group's server put this station on its network anew, at another address: the tunnel follows, on the
+        ground only."""
+        hub, server = self.wireguard_hub, self._account.server_info()
+        have = dict(server.get('wg') or {})
+        if self._account.mode != 'member' or server.get('status') != 'approved' or not have or hub is None:
+            return
+        if self._account.inFlight or getattr(self._devices, 'activeId', '') or self._moving:
+            return
+        account_id, group = self._account.activeId, self.cloud.group
+        stations = [s for m in group.get('members') or [] for s in m.get('stations') or []]
+        if not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
+            return
+        self._moving = True
+
+        def work():
+            wg = cloud_groups.member_wg(group, self.this_node())
+            moved = {}
+            if wg and wg['hubKey'] == have.get('hubKey') and wg['address'] != have.get('address'):
+                moved = dict(have, address=wg['address'])
+                moved = moved if hub.connect_group(moved) else {}
+            self._moved.emit(account_id, moved)
+
+        self._work(work)
+
+    def _on_moved(self, account_id, wg):
+        self._moving = False
+        if wg:
+            self._account.update_server_for(account_id, wg=wg)
 
     def _cloud_create(self):
         cloud, account_id = self.cloud, self._account.activeId
@@ -491,6 +561,7 @@ class GroupRuntime(QObject):
             if self.cloud.on_removed is None:
                 self.cloud.on_removed = self._cloud_removed
                 self.cloud.changed.connect(self.changed)
+                self.cloud.changed.connect(self._cloud_place)
             self._cloud_follow()
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
@@ -505,7 +576,7 @@ class GroupRuntime(QObject):
             elif self._status not in ('creating', 'failed'):
                 self._status, self._message = (
                     'failed',
-                    'Сервер групи ще не створено. Введіть пароль і спробуйте ще раз.',
+                    'Сервер групи ще не створено. Натисніть «Спробувати ще».',
                 )
         elif mode == 'member':
             server = self._account.server_info()
@@ -525,7 +596,7 @@ class GroupRuntime(QObject):
                 # A server that came back with a copy: the station joins it by itself, once.
                 self._start_join(self._account.activeId, server, self._account.server_key())
             elif self._join is None and self._status not in ('waiting', 'joining', 'failed', 'declined'):
-                self._status, self._message = 'failed', 'Запит ще не надіслано. Введіть пароль і спробуйте ще раз.'
+                self._status, self._message = 'failed', 'Запит ще не надіслано. Натисніть «Спробувати ще».'
         self.changed.emit()
 
     # --- setting up an account's group (wizard) ------------------------------------------------
@@ -634,6 +705,7 @@ class GroupRuntime(QObject):
         if cloud_groups.is_cloud_code(server['code']):
             if self.cloud is None or not self.cloud.available:
                 self._status, self._message = 'failed', cloud_groups.TEXT['offline']
+                self._retry_later()  # no cloud right now: asked again by itself
                 self.changed.emit()
                 return
             self._join = self.cloud.joiner(self.wireguard_hub)
@@ -651,7 +723,13 @@ class GroupRuntime(QObject):
             self._report.emit(account_id, state, message, request_id)
 
         def work():
-            self._joined.emit(account_id, self._join.run(server['code'], profile, report, server.get('requestId', '')))
+            try:
+                result = self._join.run(server['code'], profile, report, server.get('requestId', ''))
+            except Exception as error:  # noqa: BLE001 - never left on «joining» for good (audit 2.1.48, S4)
+                job_faults.note('group-join', error)
+                report('failed', 'Не вдалося приєднатися до групи. Спробуйте ще раз.')
+                result = {}
+            self._joined.emit(account_id, result)
 
         self._work(work)
 
@@ -680,10 +758,31 @@ class GroupRuntime(QObject):
             self._account.update_server_for(account_id, status='declined')
         elif result.get('error') in ERRORS:
             self._status, self._message = 'failed', ERRORS[result['error']]
+        if result.get('error') == 'offline' and result.get('status') != 'approved':
+            self._retry_later()
+        else:
+            self._retry_timer.stop()
         self.changed.emit()
+
+    def _retry_later(self):
+        """Nobody answered: the same request again after RETRY_S[step] seconds, said in the message."""
+        wait = RETRY_S[min(self._retry_step, len(RETRY_S) - 1)]
+        self._retry_step += 1
+        if RETRY_NOTE not in self._message:
+            self._message = (self._message.rstrip() + ' ' + RETRY_NOTE).strip()
+        self._status = 'failed'
+        self._retry_timer.start(wait * 1000)
+
+    def _retry_join(self):
+        server = self._account.server_info() if self._account.mode == 'member' else {}
+        if self._join is not None or not server.get('code') or server.get('status') == 'approved':
+            return
+        self._start_join(self._account.activeId, server, self._account.server_key())
 
     @Slot(str)
     def retryJoin(self, password):
+        self._retry_timer.stop()
+        self._retry_step = 0
         if self._account.mode == 'member' and self._join is None:
             server = self._account.server_info()
             if server.get('status') != 'approved':
@@ -833,7 +932,8 @@ class GroupRuntime(QObject):
                 flash_out, outgoing = self._gather_outgoing()
                 own_key = self._own_ssh_key()
                 proposals = self._camera_proposals()
-            except (OSError, ValueError, KeyError):
+            except Exception as error:  # noqa: BLE001 - the sync still answers (audit 2.1.48, S4)
+                self._sync_fault(error)
                 flash_out, outgoing, own_key, proposals = None, [], '', {}
             result = {
                 'sent': [],
@@ -891,8 +991,9 @@ class GroupRuntime(QObject):
                         'name': str(body.get('serverName') or '')[:40],
                         'owner': str(body.get('serverOwner') or '')[:40],
                     }
-            except (OSError, ValueError, KeyError):
-                pass
+            except Exception as error:  # noqa: BLE001 - whatever happened, the result is sent: a sync that never
+                # answered stayed «busy» until the station was restarted and the flight lock ran out (audit 2.1.48, S4)
+                self._sync_fault(error)
             self._synced.emit(result)
 
         self._sync_run(work)
@@ -918,6 +1019,12 @@ class GroupRuntime(QObject):
         ]
         return flash_out, outgoing
 
+    @staticmethod
+    def _sync_fault(error):
+        """A network or file error is the sync's everyday life; anything else is told to the black box."""
+        if not isinstance(error, (OSError, ValueError, KeyError)):
+            job_faults.note('group-sync', error)
+
     def _sync_run(self, fn):
         """Every 5 s: in ONE long-lived thread (gui_offload.Worker), never on the screen's thread. The group PC's own
         sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
@@ -932,7 +1039,8 @@ class GroupRuntime(QObject):
         try:
             flash_out, outgoing = self._gather_outgoing()
             return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
-        except (OSError, ValueError, KeyError):
+        except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
+            self._sync_fault(error)
             return {
                 'sent': [],
                 'cameras': None,
@@ -985,6 +1093,10 @@ class GroupRuntime(QObject):
 
     def _on_synced(self, result):
         self._sync_busy = False
+        # Names other pilots gave come in as plain words, whatever version their server is.
+        if result.get('cameras') is not None:
+            result['cameras'] = plain_texts(result['cameras'], ('name', 'addedBy', 'changedBy', 'flyingBy'))
+        result.update({k: plain_texts(result[k]) for k in ('refused', 'server') if result.get(k)})
         if 'nameSent' in result:
             self._name_sent = result['nameSent']
         self._my_node = result.get('me') or self._my_node
@@ -1034,7 +1146,7 @@ class GroupRuntime(QObject):
             self._account.update_server(**fresh)
         if restart:
             self._restart_pending = True
-        if self._restart_pending and not self._flying and not self._account.inFlight:
+        if self._restart_pending and not self._in_air():
             # Settings from another station of this pilot or group take effect after a restart.
             self._restart_pending = False
             self.restartRequested.emit()
@@ -1293,7 +1405,8 @@ class GroupRuntime(QObject):
         if self._cloud_on():
             self.cloud.act('unstation', {'node': node})
             return
-        self._state.remove(node)
+        if not self._others_fly(node=node):
+            self._state.remove(node)
         self.changed.emit()
 
     @Slot(str)
@@ -1303,7 +1416,8 @@ class GroupRuntime(QObject):
             if who:
                 self.cloud.act('remove', {'account': who})
             return
-        self._state.remove_pilot(email)
+        if not self._others_fly(email=email):
+            self._state.remove_pilot(email)
         self.changed.emit()
 
     @Slot(str, str)

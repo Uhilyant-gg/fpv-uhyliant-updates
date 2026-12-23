@@ -58,13 +58,13 @@ Item {
     text: root.verdict.text
     titleName: "broadcastVerdictTitle"
     textName: "broadcastVerdictText"
-    Text {
+    PlainText {
      objectName: "broadcastEncoderNote"
      visible: !broadcastRuntime.encoderAvailable
      text: "Кодувальник із комплекту станції не знайдено, тому трансляція не почнеться. Перевстановіть станцію."
      color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
-    Text {
+    PlainText {
      objectName: "broadcastLockedNote"
      visible: root.locked
      text: "Щоб змінити налаштування, спершу зупиніть трансляцію."
@@ -79,8 +79,8 @@ Item {
     RowLayout {
      Layout.fillWidth: true; spacing: 8
      visible: broadcastRuntime.destinationSet
-     Text { text: "Зараз:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 14 }
-     Text { objectName: "broadcastDestinationMasked"; text: broadcastRuntime.destinationMasked; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideMiddle; Layout.fillWidth: true }
+     PlainText { text: "Зараз:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 14 }
+     PlainText { objectName: "broadcastDestinationMasked"; text: broadcastRuntime.destinationMasked; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideMiddle; Layout.fillWidth: true }
      WindowButton { objectName: "broadcastClear"; text: "Видалити"; danger: true; enabled: !root.locked; onClicked: broadcastRuntime.clearDestination() }
     }
     RowLayout {
@@ -112,8 +112,8 @@ Item {
       onClicked: root.save()
      }
     }
-    Text { objectName: "broadcastFieldProblem"; visible: root.fieldProblem !== ""; text: root.fieldProblem; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Text {
+    PlainText { objectName: "broadcastFieldProblem"; visible: root.fieldProblem !== ""; text: root.fieldProblem; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText {
      objectName: "broadcastSettingsStatus"
      visible: broadcastRuntime.status !== "" && !broadcastRuntime.active
      text: broadcastRuntime.status
@@ -131,7 +131,7 @@ Item {
      onChosen: function(value) { broadcastRuntime.setOption("content", value) }
      values: root.contents.map(function(c) { return {value: c.value, text: c.text, hint: c.detail} })
     }
-    Text {
+    PlainText {
      objectName: "broadcastContentDetail"
      text: root.contentDetail()
      color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap

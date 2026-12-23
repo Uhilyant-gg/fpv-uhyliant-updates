@@ -3,6 +3,8 @@ from pathlib import Path
 from startup_acceptance import read_startup_acceptance  # noqa: F401 - re-exported for main.py
 from json_store import write_json_atomic
 
+STAGES_LIMIT = 2 * 1024 * 1024
+
 PROBES = (
     ('python-runtime', None),
     ('pyside-core', 'PySide6.QtCore'),
@@ -23,8 +25,15 @@ class StartupHarness:
         self.path = Path(path)
         self.version = version
         self.started = time.monotonic() if started_at is None else started_at
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.latest = self.path.with_suffix('.latest.json')
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # Never cleaned before (audit 2.1.48, L13): a line for every stage of every start. The previous part is
+            # kept once.
+            if self.path.stat().st_size > STAGES_LIMIT:
+                os.replace(self.path, self.path.with_suffix('.old.jsonl'))
+        except OSError:
+            pass
 
     def mark(self, stage, status='ok', detail=None):
         payload = {
@@ -38,11 +47,16 @@ class StartupHarness:
         }
         if detail is not None:
             payload['detail'] = detail
-        with self.path.open('a', encoding='utf-8') as f:
-            f.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + '\n')
-            f.flush()
-            os.fsync(f.fileno())
-        write_json_atomic(self.latest, payload, ensure_ascii=False, indent=2)
+        # A full disk or a file another program holds must not stop the start (audit 2.1.48, S16): the stage is
+        # then only not written. The launcher's check of a new version waits for the station's own answer, not this.
+        try:
+            with self.path.open('a', encoding='utf-8') as f:
+                f.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + '\n')
+                f.flush()
+                os.fsync(f.fileno())
+            write_json_atomic(self.latest, payload, ensure_ascii=False, indent=2)
+        except OSError:
+            pass
         return payload
 
     def failed(self, stage, exc):

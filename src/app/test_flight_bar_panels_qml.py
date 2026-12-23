@@ -652,8 +652,8 @@ hw.setProperty('cameraOpen', True); app.processEvents()
 assert child(hw, 'hardwareCameraVideo').property('text') == 'H.265 · 1280×720 · 30 к/с · 3,2 Мбіт/с', child(hw, 'hardwareCameraVideo').property('text')
 texts = value_texts(hw)
 assert 'Камера' in texts, texts
-assert child(hw, 'hardwareFlightController').property('text') == 'дані надходять', child(hw, 'hardwareFlightController').property('text')
-assert child(hw, 'hardwarePower').property('text') == '16,4 В', child(hw, 'hardwarePower').property('text')
+assert child(hw, 'hardwareTileBattery').property('valueText') == '16,4', 'the voltage once: in its tile'
+assert hw.findChild(QObject, 'hardwarePower') is None and hw.findChild(QObject, 'hardwareDiag') is None, 'no «Для діагностики»'
 # Owner (2026-12-02): the network and the link moved to «Зв’язок»; «Обладнання» is the hardware only.
 for gone in ('hardwareLink', 'hardwareInternet', 'hardwareZeroTier', 'hardwareStarlinkDish', 'hardwareNetworkDetails', 'hardwareStarlink'):
     assert hw.findChild(QObject, gone) is None, gone
@@ -665,18 +665,16 @@ assert child(hw, 'hardwareCamera').property('visible') and hw.property('cameraOp
 child(hw, 'hardwareCamera').toggled.emit(); app.processEvents()
 assert hw.property('cameraOpen') is True
 assert hw.findChild(QObject, 'fcLinkMore') is None and hw.findChild(QObject, 'cameraHealthMore') is None, 'no hidden «⋯» menus'
-# «Пульт» left the flight bar: «Налаштувати пульт» in the diagnostics (and the flight controller's row) opens the sticks and switches.
+# «Пульт» left the flight bar: its row in «Обладнання» opens the sticks and switches; the flight controller's row its own.
 assert bar.findChild(QObject, 'flightBarController') is None, '«Пульт» is not on the bar'
 opened = []
 hw.openController.connect(lambda: opened.append(1))
-setup_btn = child(hw, 'hardwareControllerSetup')
-assert setup_btn.property('text') == 'Налаштувати пульт'
-setup_btn.clicked.emit()
+child(hw, 'hardwareRadioRow').activated.emit()
 assert opened == [1]
 child(hw, 'hardwareFcRow').toggled.emit(); app.processEvents()
 assert opened == [1] and hw.property('fcOpen') is True, '«Польотник» unfolds its own data, not the radio'
 hw.setProperty('fcOpen', False); app.processEvents()
-assert child(hw, 'hardwareController').property('text') == 'Пульт готовий', child(hw, 'hardwareController').property('text')
+assert hw.property('radioValue').startswith('готовий'), hw.property('radioValue')
 # R2 idea 6: the camera's software, the firmware updated by one press.
 sw = child(hw, 'hardwareCameraSoftware')
 assert sw.property('text') == 'OpenIPC fpv 2.6.11.25', sw.property('text')
@@ -733,7 +731,7 @@ props['connectionsRuntime']._v['statuses'] = statuses
 props['connectionsRuntime'].changed.emit()
 from PySide6.QtQuick import QQuickWindow
 # Five path chips in a narrow window: an even grid of three a row, never a lone chip below (owner 2026-12-16).
-grid_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'LAN'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
+grid_items = [{'key': k, 'label': t, 'obj': 'chipT_' + k} for k, t in (('auto', 'Авто'), ('wg', 'WireGuard'), ('lan', 'Локальна'), ('st', 'Адреса станції'), ('v6', 'IPv6'))]
 for grid_w, grid_rows in ((120, 2), (900, 1)):
     grid_sw = load('ChipSwitcher.qml', width=grid_w, items=grid_items)
     grid_cwin = QQuickWindow(); grid_cwin.resize(grid_w, 120); grid_sw.setParentItem(grid_cwin.contentItem()); grid_cwin.show()  # a Row is laid out in a window
@@ -937,17 +935,18 @@ if _os.environ.get('CONNECTION_SHOT'):
     _win.grabWindow().save(_os.environ['CONNECTION_SHOT'])
 _cp.setProperty('openKey', ''); _cp.setProperty('visible', False); sl.setProperty('visible', True); app.processEvents()
 _sky.setProperty('open', False); app.processEvents()
-_hw_rows = [r['v'] for r in hw.property('diagRows').toVariant() + hw.property('cameraRows').toVariant()]
-assert 'відеосервіс працює · чип 61 °C · процесор 40 %' in _hw_rows, _hw_rows
-assert 'дані надходять · MAVLink · порт ttyS2 · 57600 · ArduPilot' in _hw_rows, _hw_rows
+_hw_rows = [r['v'] for r in hw.property('cameraRows').toVariant()]
 assert hw.findChild(QObject, 'fcLinkPort') is None, 'no port by hand at all (owner 2026-12-10)'
-assert [v for v in _hw_rows if v.endswith('P2 Pro: камера кодує, потік на бічній панелі')], _hw_rows
 assert 'звук грає' in _hw_rows, 'the camera microphone (Uhiles 0.2.8+, owner 2026-12-09): the «Звук» line'
 
 # Setting up the flight screen: no simulation (owner, 2026-12-05) — the panels show the real camera's state.
 props['setupScreen']._v['active'] = True
 props['setupScreen'].changed.emit(); app.processEvents()
 assert child(bar, 'setupOsd').property('visible'), 'the OSD settings on the bar'
+# Nothing of a drone without a drone (owner 2026-12-23): only the settings and «Вийти».
+for _gone in ('flightBarStreams', 'flightBarLatency', 'flightBarLink', 'flightBarHardware', 'dvrToggle', 'broadcastToggle'):
+    assert not child(bar, _gone).property('visible'), _gone
+assert child(bar, 'flightBarLeave').property('visible')
 props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],
                                 sources=[{'id': 'thermal', 'name': 'Кам 2', 'kind': 'thermal', 'number': 2, 'slot': 0, 'channel': 2}])
 props['extraWindows'].changed.emit(); app.processEvents()
@@ -1035,7 +1034,7 @@ for width in (1600, 1000):
         assert hint and hint[0].endswith('Повністю: Обладнання — ' + hard.property('value') + '.'), 'the whole text in the hint'
     for t in tiles():
         assert min(o.property('font').pixelSize() for o in t.findChildren(QObject)
-                   if o.metaObject().className() == 'QQuickText' and o.property('visible')) >= 12, 'no font under 12 px (#677)'
+                   if o.inherits('QQuickText') and o.property('visible')) >= 12, 'no font under 12 px (#677)'
     dish.setProperty('visible', False)
     assert sizes() == {(w, h)}, 'no Starlink: the others keep their size'
     dish.setProperty('visible', True)
@@ -1060,6 +1059,9 @@ _tip = [o for o in pulse.findChildren(QObject) if o.objectName() == 'latencyPuls
 _lines = _tip.property('text').split('\n')
 assert len(_lines) == 3, _lines  # 2.1.36 bench: a small three-line tip, not six
 assert 'натисніть' in _lines[2] and 'зелена' in _lines[1], _lines
+# Audit «empty band»: nothing measured yet — no empty strip in the bar.
+pulse.setProperty('graph', {}); app.processEvents()
+assert pulse.property('empty') and not pulse.property('visible')
 print('ok')
 """
 

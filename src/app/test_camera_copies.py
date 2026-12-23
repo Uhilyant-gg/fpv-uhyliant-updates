@@ -53,6 +53,7 @@ class Camera(tfm.Camera):
         super().__init__(release=release(version), camera_id="c1", **options)
         self.layout, self.able, self.asked, self.state, self.more = layout, able, asked, state, dict(more)
         self.version, self.up, self.logs, self.note = version, 9000, [], False
+        self.fresh = True  # no log of a command in /tmp: restarted since
         self.starts = []  # what the camera is after each restart: a change of this object
 
     def words(self):
@@ -61,7 +62,7 @@ class Camera(tfm.Camera):
         return "\n".join(out + [f"{k}={v}" for k, v in self.more.items()])
 
     def restart(self):
-        self.up = 1
+        self.up, self.fresh = 1, True
         if self.starts:
             self.starts.pop(0)(self)
         self.release = release(self.version)
@@ -74,6 +75,7 @@ class Camera(tfm.Camera):
             if command == camera_copies.LOOK:
                 camera.ran.append(command)
                 words = camera.words() if camera.layout else ""
+                words = f"fresh=1\n{words}" if camera.fresh else words
                 return 0, f"{camera.release}{camera_copies.SPLIT}\nup={int(camera.up)}\n{words}"
             if command.startswith(f"sh {camera_copies.SENT_TOOL} status"):
                 camera.ran.append(command)
@@ -90,6 +92,8 @@ class Camera(tfm.Camera):
                 return 0, said
             if command.startswith(camera_copies.HAS_NOTE):
                 camera.note = True
+            if f"> {camera_copies.LOG}" in command:
+                camera.fresh = False
             return base(command)
 
         session.run = run
@@ -150,6 +154,17 @@ def test_two_copies_the_other_one_is_written_and_no_loader_setting_is_touched(tm
     assert camera_copies.SENT_TOOL not in camera.files
     assert "Записую прошивку в запасну копію" in reflash.said
     assert marks.pending_for("c1"), "a camera back at another address is still known"
+
+
+def test_nothing_is_written_when_somebody_took_off_while_the_package_was_on_its_way(tmp_path):
+    """The notes of every station on the camera (camera_touch, 2.1.49) are looked at right before uhupgrade too."""
+    camera = Camera("ab")
+    reflash, marks = reflash_of(tmp_path, camera)
+    looks = iter(("", "flying"))
+    reflash._touch.look = lambda session: next(looks)
+    reflash.start("c1", True)
+    assert reflash.stateFor("c1") == {"state": "failed", "text": TEXT["flying"]}
+    assert index(camera, "install") == -1 and not marks.pending_for("c1")
 
 
 @pytest.mark.parametrize("asked", (True, False))
@@ -340,6 +355,7 @@ class Watch:
             camera.shell,
             lambda device_id: "192.168.1.10",
             armed=lambda: armed,
+            station=lambda: "0123456789abcdef",
             run_async=False,
             clock=lambda: self.now,
         )
@@ -363,6 +379,7 @@ def test_the_watch_follows_a_trial_to_its_end_and_holds_flight():
     assert block["state"] == "trial" and "немає відео, камера не чує станцію" in block["text"]
     note = next(c for c in camera.ran if c.startswith(camera_copies.HAS_NOTE))
     assert "armed=u" in note and camera_guard.NOTE in note, "only where the camera has no note at all"
+    assert f"{camera_guard.NOTE}.0123456789abcdef" in note, "this station's own file (2.1.49)"
     camera.state, camera.more = "ok", {}
     assert w.tick() == "ok" and w.watch.blockFor("c1") == {}
     assert w.watch.textFor("c1") == "є запасна копія"
@@ -372,10 +389,12 @@ def test_the_watch_follows_a_trial_to_its_end_and_holds_flight():
 
 def test_the_answer_of_the_time_before_the_restart_is_no_answer():
     camera = Camera("ab", version=OLD)
+    camera.fresh = False
     w = Watch(camera)
     w.watch.watch("c1", NEW, OLD)
     assert w.tick() == "away"
-    camera.up, camera.state, camera.more = 3, "failed", {"to": NEW, "why": "video"}
+    camera.restart()
+    camera.state, camera.more = "failed", {"to": NEW, "why": "video"}
     assert w.tick() == "failed"
     assert "не запрацювала: немає відео" in w.watch.stateFor("c1")["text"]
     assert w.watch.blockFor("c1") == {}, "it flies on the previous version"
@@ -384,7 +403,9 @@ def test_the_answer_of_the_time_before_the_restart_is_no_answer():
 
 def test_a_camera_that_never_restarted_is_said_to_run_the_previous_firmware():
     """The link was lost while it wrote, and the write failed: it answers, but there is no restart to wait for."""
-    w = Watch(Camera("ab", version=OLD))
+    camera = Camera("ab", version=OLD)
+    camera.fresh = False
+    w = Watch(camera)
     w.watch.watch("c1", NEW, OLD)
     assert w.tick() == "away" and w.tick(camera_copies.WAIT_S - 10) == "away", "it may still be writing"
     assert w.tick(10) == "failed"

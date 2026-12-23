@@ -21,6 +21,7 @@ from pathlib import Path
 
 import invite_code
 from json_store import read_json, write_bytes_atomic, write_json_atomic
+from plain_names import plain_name
 
 PORT = 47600
 MAX_PENDING = 20
@@ -113,7 +114,7 @@ def norm_email(value):
 
 
 def clean(value, limit=60):
-    return ' '.join(str(value or '').split())[:limit]
+    return plain_name(value, limit)
 
 
 class SealedKeys:
@@ -542,6 +543,8 @@ class GroupServerState:
             nodes = [n for n, m in self.data['members'].items() if m.get('email') == email and m.get('role') != 'owner']
             if any(m.get('email') == email and m.get('role') == 'owner' for m in self.data['members'].values()):
                 return False
+            if self.flying_nodes().intersection(nodes):
+                return False
             for node in nodes:
                 self.remove(node)
             self.data.setdefault('pilots', {}).pop(email, None)
@@ -596,10 +599,11 @@ class GroupServerState:
             return 200, target[key]
 
     def remove(self, node):
-        """Take a station out of the group: it loses its place on the hub at once."""
+        """Take a station out of the group: it loses its place on the hub at once. Never while it flies (its drone's
+        link goes over this hub; audit 2.1.48 F8): False, nothing changed."""
         with self.lock:
             member = self.data['members'].get(node)
-            if member is None or member.get('role') == 'owner':
+            if member is None or member.get('role') == 'owner' or node in self.flying_nodes():
                 return False
             hub = WIREGUARD_HUB
             if hub is not None:
@@ -771,7 +775,7 @@ class GroupServerState:
             cameras = self.data.setdefault('cameras', {})
             old = cameras.get(cid)
             stored = {k: record[k] for k in CAMERA_KEYS if k in record}
-            stored['id'] = cid
+            stored['id'], stored['name'] = cid, clean(record.get('name'))
             if old is not None:
                 adder = self._adder(old)
                 if node != adder and member.get('role') != 'owner':
@@ -954,6 +958,8 @@ class GroupServerState:
         key and public addresses. Blocks until the hub took it (the SYSTEM task, up to ~30 s)."""
         if self.member(node) is None:
             return 403, {'error': 'member'}
+        if wg_node(clean(key, 64)) != node:  # a station's place belongs to its key
+            return 403, {'error': 'key'}
         if WIREGUARD_HUB is None:
             return 503, {'error': 'hub'}
         try:
@@ -1001,7 +1007,10 @@ class GroupServerState:
 
     # --- the group in the cloud (cloud_groups, plan step 3): this hub follows the cloud's membership --------------
     def admit_station(self, node, pilot, station_name, wg_key):
-        """A station the cloud's group has approved: its place on the hub. Its address, or '' (a bad key, no hub)."""
+        """A station the cloud's group has approved: its place on the hub. Its address, or '' (a key that is not this
+        place's, no hub, another key for a station in flight: that waits until it lands)."""
+        if wg_node(wg_key) != node:
+            return ''
         with self.lock:
             if not self.ready or self.data['members'].get(node, {}).get('role') == 'owner':
                 return ''
@@ -1011,6 +1020,8 @@ class GroupServerState:
                     old['callsign'] = pilot['callsign']
                     self.save()
                 return old['wgAddress']
+            if old and old.get('wgKey') != wg_key and node in self.flying_nodes():
+                return ''
             if not self._admit(node, pilot, station_name, wg_key):
                 return ''
             return self.data['members'][node].get('wgAddress', '')
@@ -1025,6 +1036,16 @@ class GroupServerState:
         with self.lock:
             now = self.clock()
             return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
+
+    def flying_names(self, email=None, node=None) -> str:
+        """Who of the group flies now, except this PC itself ('' = nobody): all, one pilot's stations or one station."""
+        with self.lock:
+            names = []
+            for n in sorted((self.flying_nodes() or set()) - {self.node_id, None}):
+                m = self.data['members'].get(n) or {}
+                if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
+                    names.append(m.get('callsign') or m.get('stationName') or 'інша станція')
+            return ', '.join(dict.fromkeys(names))
 
     def rotate_cameras(self):
         with self.lock:

@@ -44,11 +44,7 @@ assert code == 0, "recording did not finish"
 files = list((tmp / "rec").glob("*.mkv")) + list((tmp / "rec").glob("*.mp4"))
 assert len(files) == 1, files
 data = files[0].read_bytes()
-import dvr_runtime
-if dvr_runtime.MATROSKA_WITH_SOUND_BROKEN:  # Windows records a file with sound as MP4 (container_options)
-    assert data[4:8] == b"ftyp", data[:16]
-else:
-    assert data[:4] == b"\x1a\x45\xdf\xa3", data[:16]  # Matroska (the default format)
+assert data[4:8] == b"ftyp", data[:16]  # MP4 (the one format)
 assert len(data) > 1000, len(data)
 assert runtime.statusLevel == "info", runtime.status
 assert runtime.lastFileName == files[0].name
@@ -124,7 +120,7 @@ timer = QTimer(); timer.timeout.connect(push); timer.start(20)
 QTimer.singleShot(30000, lambda: (print("timeout"), app.exit(2)))
 assert app.exec() == 0, "recording did not finish"
 import av
-path = next((tmp / "rec").glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4"))
+path = next((tmp / "rec").glob("*.mp4"))
 with av.open(str(path)) as c:
     kinds = sorted(s.type for s in c.streams)
     assert kinds == ["audio", "video"], kinds
@@ -167,7 +163,6 @@ NO_SOUND_SCRIPT = (
         "assert runtime.start(), runtime.status",
         "assert runtime.setOption('sound', '0')\nassert runtime.start(), runtime.status",
     )
-    .replace('glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4")', 'glob("*.mkv")')
     .replace(
         """    assert kinds == ["audio", "video"], kinds
     sound = np.concatenate([f.to_ndarray().reshape(-1) for f in c.decode(audio=0)])""",
@@ -206,10 +201,85 @@ def test_without_sound_the_file_has_no_sound_track(tmp_path):
     assert "ok" in output
 
 
-def test_windows_records_sound_into_mp4_not_matroska():
-    from dvr_runtime import container_options
+PARTS_SCRIPT = r"""
+import sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtGui import QColor, QGuiApplication, QImage
+from PySide6.QtMultimedia import QVideoFrame, QVideoSink
+from dvr_runtime import DvrRuntime
 
-    both = {"format": "mkv", "sound": "1"}
-    assert container_options(both, True)["format"] == "mp4"
-    assert container_options(both, False)["format"] == "mkv"
-    assert container_options({"format": "mkv", "sound": "0"}, True)["format"] == "mkv"
+app = QGuiApplication(sys.argv)
+tmp = Path(tempfile.mkdtemp())
+runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"), disk=lambda job: job(), part_s=1.5)
+sink = QVideoSink()
+runtime.setVideoSink(sink)
+runtime.setVideoAvailable(True)
+assert runtime.start(), runtime.status
+sent, refused, taken_once, tail = [0], [], [False], [0]
+
+def push():
+    image = QImage(320, 180, QImage.Format_RGB32)
+    image.fill(QColor((sent[0] * 8) % 255, 90, 160))
+    before = runtime._frames
+    sink.setVideoFrame(QVideoFrame(image))
+    sent[0] += 1
+    if runtime._frames > before:
+        taken_once[0] = True
+    elif taken_once[0]:
+        # A frame no part took, after the record had begun: (which frame, the part, is the next part starting).
+        refused.append((sent[0], runtime._parts, runtime._next is not None))
+    if runtime._parts >= 3:
+        tail[0] += 1
+    if tail[0] >= 25:  # the third part holds half a second too
+        timer.stop()
+        runtime.shutdown()
+        assert not runtime.recording and runtime.canStart, "shutdown waits for the files"
+        app.quit()
+
+timer = QTimer(); timer.timeout.connect(push); timer.start(20)
+QTimer.singleShot(60000, lambda: (print("timeout"), app.exit(2)))
+code = app.exec()
+assert code == 0, "recording did not finish"
+files = sorted((tmp / "rec").glob("*.mp4"))
+assert len(files) == 3, files
+for one in files:
+    data = one.read_bytes()
+    assert data[4:8] == b"ftyp" and len(data) > 1000, (one.name, len(data))
+print("refused", refused, "of", sent[0])
+# The very start of a record is not a join: there the encoder may refuse frames until it runs, as it always did.
+at_joins = [r for r in refused if r[1] >= 2 or r[2]]
+assert not at_joins, "a frame was lost between parts"
+print("ok")
+"""
+
+
+def _run(script, tmp_path):
+    client_conf = tmp_path / "pulse-client.conf"
+    client_conf.write_text("autospawn = no\n")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
+    with out_path.open("w") as out, err_path.open("w") as err:
+        process = subprocess.Popen(
+            [sys.executable, "-c", script],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
+        try:
+            code = process.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            code = "timeout"
+    return code, out_path.read_text() + err_path.read_text()
+
+
+@pytest.mark.flaky(reruns=1)
+def test_real_parts_are_whole_files_and_no_frame_is_lost_between_them(tmp_path):
+    # The real encoder: the next part's encoder is started ahead and takes over with the first frame it accepts.
+    code, output = _run(PARTS_SCRIPT, tmp_path)
+    assert code == 0, output
+    assert "ok" in output

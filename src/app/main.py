@@ -3,6 +3,7 @@ from pathlib import Path
 from json_store import write_json_atomic
 
 PROCESS_STARTED_AT = time.monotonic()
+RESTART_LOOK_MS = 2000  # a restart that had to wait: may it go now?
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
@@ -41,6 +42,19 @@ def log_startup():
         (DATA / 'startup.log').write_text(traceback.format_exc(), encoding='utf-8')
     except Exception:
         pass
+
+
+def leave_program_folder(frozen=None, chdir=os.chdir, target=None):
+    """The installed station does not sit in its own program folder (audit 2.1.48, S14): whatever it opens (Explorer,
+    an encoder, an installer) inherits the working folder, and Windows then refuses to rename app/current, so the next
+    update or rollback failed. Its data folder is used instead; nothing in the station reads a relative path."""
+    if not (getattr(sys, 'frozen', False) if frozen is None else frozen):
+        return False
+    try:
+        chdir(str(target or DATA))
+        return True
+    except OSError:
+        return False
 
 
 def compile_qml_smoke(here):
@@ -133,6 +147,11 @@ def make_application():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):
             pass
+    # Before Qt reads the displays: one too small in points at Windows' scale (125–200 %) gets a scale the whole
+    # window fits (audit 2.1.48, U9).
+    import screen_fit
+
+    screen_fit.apply()
     app = QGuiApplication(sys.argv)
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
@@ -222,13 +241,26 @@ def _shutdown_log(name, error):
     print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
 
-def watch_restart(rt, app):
+def watch_restart(rt, app, later=None):
     """The arguments to start again with (filled when an account or group change needs a new start)."""
     restart_args = []
+    waits = []
+    if later is None:
+        from PySide6.QtCore import QTimer
+
+        later = QTimer.singleShot
+
+    def look_again():
+        waits.clear()
+        restart_for_account()
 
     def restart_for_account():
-        # Never in flight: a restart drops the video and the control; the request is dropped and asked again later.
-        if rt.account.inFlight:
+        # Never in flight or with an armed drone (also left at home with «Вийти»): a restart drops the video and the
+        # control. It waits and comes by itself once the drone is disarmed (audit 2.1.48 F11).
+        if not rt.restart_allowed():
+            if not waits:
+                waits.append(True)
+                later(RESTART_LOOK_MS, look_again)
             return
         # Each account has its own data, opened at start: start again with the chosen one. The new
         # process starts only after this one has shut down and saved everything (see the end of main).
@@ -379,6 +411,7 @@ def main():
     code = run_check_mode(x, harness, here)
     if code is not None:
         return code
+    leave_program_folder()
     import fine_timer
 
     fine_timer.enable()  # Windows' 1-ms timer: even control frames and video pacing (code audit 2.1.26, D1/D2)

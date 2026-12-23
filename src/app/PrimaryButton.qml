@@ -11,7 +11,7 @@ Button {
  implicitWidth: Math.max(big ? 220 : 140, contentItem.implicitWidth + 40)
  font.pixelSize: big ? 18 : 15
  font.bold: true
- contentItem: Text {
+ contentItem: PlainText {
   text: control.text
   font: control.font
   color: control.enabled ? theme.onAccent : theme.textFaint

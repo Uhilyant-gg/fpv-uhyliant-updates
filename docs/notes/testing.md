@@ -94,12 +94,32 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
+- RELEASE PIPELINE (audit 2.1.48 part 7, 2026-12-23; none of it has run in a real release yet: the next one is the first).
+  `release_channels.py release-check` (before the build and again before publishing): refuses a withdrawn or already
+  published version, one not newer than the channel's, or a tag on another commit; a tag on the SAME commit is accepted,
+  so a release that failed after the tag is run again with «Re-run failed jobs» (a new dispatch only while main has not
+  moved). The withdrawn list: `releases/withdrawn.json` in the releases repository, carried into every new manifest.
+  `check_release_pin.py --published` downloads the pinned image and its manifest.json and compares sha256, size, agent
+  md5 (release, short path, linux-tests 1/3). Any completed red verify run of the commit (nightly and manual too; not a
+  cancelled one) stops the release: re-run its failed jobs. `version.py` / `firmware_pin.py` take the short path only when
+  just assigned literal values and comments changed. `automated-ota.yml`: one release at a time; only its publishing job
+  shares `release-channel` with promote/withdraw (GitHub keeps ONE waiting job per group: a second dispatch cancels the
+  first waiting one). `release-channel.yml` input `dry_run` = everything but the push. Before the first promote to stable
+  the owner turns on «Отримувати тестові версії» in «Оновлення», or his station stops getting test releases.
 - OTHER DRONES IN CI (owner plan 2026-12-17, universality): tools/virtual_camera/drones.py profiles (bench, no-fc,
   ardupilot, betaflight-old-uvc = Betaflight 4.3.2 + CRSF + USB camera 2, inav); the camera's console «дрон <профіль>»
   / `--drone`. drone_e2e.py: add → Uhiles → prepare (bring_up_ours, shared with e2e.py), then video, agent, the
   camera's own FC scan + the station's reading of it, FC data through the agent, camera 2 present/absent. verify.yml
   job `virtual-camera-drones` (matrix from `changes`): a PR runs ONE profile in turn (PR number), main/nightly/manual
   run all; ~2 min each, in parallel, below the longest jobs, so no extra wall time.
+- OTHER DRONES IN CI: WHAT THE STATION SHOWS AND WARNS (2026-12-23, audit 2.1.48): each other profile has "shows" in
+  drones.py (the controller's line, where the cell count comes from, which warning switches must be marked «не
+  спрацює») and drone_e2e.run_shows checks it with the station's own readers (mavlink_runtime / msp_runtime over the
+  bytes that came through the agent, flight_alerts.unavailable / evaluate_alerts, fc_link.scan_reason); the same
+  judgement runs without the camera in test_drones.py. The virtual MSP controllers answer only who they are (no
+  voltage, mode, position), so for them all three data warnings are «не спрацює» — true for that fake, not for a
+  real Betaflight. NOT there yet: control, ARM, switches, arm hold, channels, failsafe on the other profiles —
+  the hook is drone_e2e.run_control + profile["control"] (None), filled by the control session.
 
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then
@@ -278,3 +298,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     ×1 (K16 at rest shown «1,5×», video not zoomed); «Перед польотом» ticked itself; camera ⚙ compact, «Прошивка Uhiles 2.1.26».
   - Compass from Starlink: heading 299° «курс: Starlink», dish azimuth «—» (heading from the dish's attitude); turning NOT
     tested — owner: «зараз не міні старлінк», moved to a later test.
+
+- AUDIT 2.1.48 LEFTOVERS (2026-12-23, after the release of 2.1.49; nothing here is started).
+  Flakes seen on Windows runners in one night, each green on a re-run of the failed job: `test_flight_log.py`
+  (`test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread`, a 3 s deadline), `test_osd_tiles_font_qml.py` (the QML
+  child process ended with 0xC0000005), `test_archive_dialog_qml.py` (search under 1 s; it stopped the release run once). Order-
+  dependent: `test_group_runtime.py` with `test_no_gui_blocking.py::test_deleting_the_own_group_never_waits_on_the_screen_thread`;
+  `test_video_rejoin.py` fails on the owner's PC on clean 2.1.48.
+  Other drones: `drone_e2e.run_control` is an empty hook (no control/ARM assertions for no-fc, ArduPilot, INAV, old Betaflight);
+  ArduPilot telemetry streams are never requested; a controller plugged after the camera started needs a camera restart.
+  Release pipeline: findings R5, R7, R9, R17 of the audit are open. Station: P4, P5, S7, S10, S12, S18, L17, L18 (reasons in the
+  text of #901). The short CI path measured 3 min 32 s.
+  DRONE CHECKS OF 2.1.49 (page «Тести 2.1.49»): 40 min of a still detailed scene with the bitrate read from the black box and
+  `/tmp/uhrate` on the camera (is the collapse gone with the 1 s rate window?); three camera restarts with the USB thermal
+  camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;
+  start with no internet; ARM and motors; video cut at the moment of ARM; two PCs: the second station never stops a flown
+  agent, handover by throttle, a viewer never becomes the pilot by itself.

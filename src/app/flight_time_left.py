@@ -24,6 +24,7 @@ import time
 from collections import deque
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal
+from flight_alerts import cells_from_voltage
 from number_utils import finite_or_none as _num
 
 AVERAGE_S = 10.0  # the current is averaged over this many seconds
@@ -117,10 +118,11 @@ class TimeLeftEstimator:
         self._cells_guess, self._fed_at = 0, None
 
     def _guess_cells(self, volts) -> int:
-        """The cell count when the controller gives none: the usual guess (3.9 V a cell in flight), kept at the most it
-        ever was for this battery. Guessed afresh on every sample, a pack that sags looks like a smaller, full one
-        (audit 2.1.37: 6S under 21.45 V became «5S at 4.28 V» = 100 %, exactly when it was low)."""
-        guess = round(volts / 3.9)
+        """The cell count when the controller gives none: the fewest cells the voltage can be (flight_alerts, the same
+        count as the voltage warning; volts / 3.9 rounded made a full 7S, 8S or 12S pack into 8, 9, 13: audit 2.1.48),
+        kept at the most it ever was for this battery. Guessed afresh on every sample, a pack that sags looks like a
+        smaller, full one (audit 2.1.37: 6S under 21.45 V became «5S at 4.28 V» = 100 %, exactly when it was low)."""
+        guess = cells_from_voltage(volts)
         if self._cells_guess and volts / self._cells_guess < 3.0:
             self._cells_guess = 0  # no flying LiPo is that low: a smaller battery was put in
         self._cells_guess = max(self._cells_guess, guess)

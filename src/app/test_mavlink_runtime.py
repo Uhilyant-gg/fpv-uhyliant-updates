@@ -23,6 +23,31 @@ class Tests(unittest.TestCase):
         self.assertTrue(stale['freshness']['gpsFix'])
         self.assertEqual(stale['gpsFix'], 3)
 
+    def test_the_link_tells_the_system_number_and_a_controller_that_sends_only_heartbeats(self):
+        # Audit 2.1.48, U14: ArduPilot with SYSID_THISMAV != 1; and one whose telemetry rates are 0 («no data yet»).
+        import fc_advice
+
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        now = time.monotonic()
+        self.assertIsNone(worker._snapshot()['link']['systemId'])
+        worker._vehicle, worker._vehicle_since = (3, 1), now - 2
+        worker._last_heartbeat = now
+        worker._seen['heartbeat'] = now
+        link = worker._snapshot()['link']
+        self.assertEqual(link['systemId'], 3)
+        self.assertFalse(link['onlyHeartbeat'], 'the data are due in the first seconds')
+        worker._vehicle_since = now - 20
+        quiet = worker._snapshot()
+        self.assertTrue(quiet['link']['onlyHeartbeat'])
+        self.assertIn('SRn_POSITION', fc_advice.quiet_controller(quiet))
+        self.assertIn('номер системи 3', fc_advice.mavlink_control_hint(quiet))
+        worker._seen['battery'] = now - 30  # another controller's, before this one
+        self.assertTrue(worker._snapshot()['link']['onlyHeartbeat'])
+        worker._seen['battery'] = now
+        self.assertFalse(worker._snapshot()['link']['onlyHeartbeat'])
+        worker.forget_controller()
+        self.assertIsNone(worker._snapshot()['link']['systemId'])
+
     def test_updates_do_not_refresh_other_fields_in_same_group(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         with patch('mavlink_runtime.time.monotonic', return_value=10):

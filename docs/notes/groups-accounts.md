@@ -2,6 +2,21 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
+  NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);
+  a name on a button, a list row or a hint has a `PlainText` / `HoverHint` of its own. `plain_names.py`, the group's server
+  and the worker (`group.js` clean) take markup, control and direction signs out of names.
+  PLACE: a station's node is made from its WireGuard key; the worker, the hub plan and the group's server take no other and
+  none that another member has (409 taken); another key for a station in flight waits until it lands. Pilots do not see the
+  others' e-mails and station keys (the owner, admins and the server's account do). Removing a pilot changes the code.
+  «ВИЙТИ НА ВСІХ ІНШИХ ПК» and a new password by letter: the cloud first takes the account's other stations off its groups
+  (`keep` = this PC), the group's server says `applied` once they are off its network, then `key_rotation` changes the keys
+  and passwords (at the latest after 45 s; then «Акаунт» says which group's PC did not answer, and they change once more by
+  themselves). Nothing in flight. The account's own other PC returns to the group by itself once the new password is typed.
+  PASSWORD: a new one needs the current one or the letter's code; deleting the account sends a letter. Limits count by network
+  (IPv6 /64, `limits.js`). Cloud API 3; stations of 2.1.48 (API 2) are served for this one release, after it `API = 4` drops
+  their branch (`account.js` mayChange). A hub before 2.1.49 never says `applied`: «Акаунт» keeps saying so until it updates.
+
 - A DELETED CAMERA CAME BACK (bench 2.1.46, released in 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
   the next sync. Now the server remembers what was deleted (`group_server`, last 200) and refuses old copies; only a camera
   added or prepared anew returns. The station that added it or the group's owner deletes it for everyone, another pilot only
@@ -246,6 +261,21 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   the result and, when the cloud group shows the camera as another account's, already in the confirmation. Licence
   binding unchanged. Known limit: a camera already on stock that its owner never released can be freed only by putting
   Uhiles back from the owner's account and restoring again (no workaround by design).
+- CLOUD COPY EVERY DAY + RESTORE (2026-12-23, owner approved; OFF until the owner's steps, NOT run on real Cloudflare or
+  GitHub). Owner steps and restore: `tools/meet_worker/README_UA.md` «Резервна копія хмари» (one command
+  `node backup_setup.mjs`). A PRIVATE repo (`fpv-uhyliant-cloud-copies`) pulls at 02:17 UTC (`backup_repo/`): lists
+  object ids by Cloudflare's REST API (read-only token), the Worker (`backup.js`, DO `Backup`, migration `v5`) answers
+  only ciphertext (RSA+AES-GCM, signed seal; private key only in the owner's file), kept as releases (14 daily + 8
+  weekly); red run = GitHub's letter; the Worker writes to `DEVELOPER_EMAILS` when off (Mondays) or 3 days without a
+  copy. Restore `backup_tool.mjs restore` into an EMPTY database only (route off without the temporary secret
+  `RESTORE_TOKEN`), `try` = the same into memory on the PC. RULES FOR LATER WORK: a new Durable Object class or a new
+  kind of stored key must be added to `backup.js` (`KINDS`, `durable`) or it is not copied (`test_backup_worker.mjs`
+  checks the classes; counters `hits:*` and codes are left out on purpose, `account.unproven` and `hub.applied` go with
+  their records); names of accounts/groups/cameras/codes are worked out from the data, a `Where` object records its
+  own (`keepName`). Limits: a camera pass not used since this deploy has no name yet (restorable only into the same
+  Cloudflare account); after a restore stations take the copy's older data for what they had not changed (a station fix
+  would be «cloud version went back → keep mine»); sessions are not restored; if stations re-created accounts before the
+  restore, the full restore refuses.
 - RESEARCH «POINT 8»: THE GROUP IN THE CLOUD, NO GROUP SERVER ON A PC/VPS (2026-12-21; research only, nothing built;
   the 8-point account concept the owner approved that day is in the spec, section «Погоджена концепція»).
   **Answer: yes, feasible — fully for membership/roles/invites/passwords, and for the network if each station becomes

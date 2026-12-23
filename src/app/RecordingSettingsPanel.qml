@@ -14,7 +14,6 @@ Item {
  property color green: theme.ok
  property color red: theme.bad
  readonly property var opts: dvrRuntime.options
- readonly property bool soundMakesMp4: dvrRuntime.mkvWithSoundIsMp4 === true && root.opts.sound === "1"
 
  // The verdict: what recording does now, and how much room the disk has.
  function verdictText() {
@@ -40,7 +39,7 @@ Item {
     text: dvrRuntime.recording ? "Поки йде запис, налаштування змінити не можна. Записи — у «Польотні логи» → «Відео»." : root.verdictText()
     titleName: "recordingVerdictTitle"
     textName: "recordingVerdictText"
-    Text {
+    PlainText {
      objectName: "recordingState"
      visible: !dvrRuntime.recording && dvrRuntime.status !== ""
      text: dvrRuntime.status
@@ -121,24 +120,15 @@ Item {
     }
    }
 
-   // The file format and where the videos are kept: always visible (owner 2026-12-17).
+   // Where the videos are kept: always visible (owner 2026-12-17). Always MP4 (owner 2026-12-23).
    SettingCard {
     title: "Файл"
-    SettingRow {
-     label: "Формат"; prefix: "dvrOption-format"; current: root.opts.format; enabled: !dvrRuntime.recording
-     onChosen: function(value) { dvrRuntime.setOption("format", value) }
-     values: [
-      {value: "mp4", text: "MP4", hint: "Відкривається будь-де."},
-      {value: "mkv", text: soundMakesMp4 ? "MKV (зі звуком буде MP4)" : "MKV",
-       hint: soundMakesMp4 ? "Зі звуком на Windows файл записується як MP4: це не MKV. Без звуку — справжній MKV, що не зіпсується при обриві."
-        : "Не зіпсується, якщо запис обірветься (наприклад, вимкнулось живлення)."}]
-    }
     RowLayout {
      objectName: "recordingFolderRow"
      Layout.fillWidth: true
      spacing: 8
-     Text { text: "Папка відео"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 122 }
-     Text {
+     PlainText { text: "Папка відео"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 122 }
+     PlainText {
       objectName: "recordingFolderText"
       text: dvrRuntime.folder + (dvrRuntime.folderIsDefault ? "  (типова)" : "")
       color: theme.winText2; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true

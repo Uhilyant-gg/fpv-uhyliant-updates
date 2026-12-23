@@ -202,9 +202,25 @@ class NavigationUiPolicyTests(unittest.TestCase):
         banner = self.home.split('objectName: "homePasswordsUnsaved"', 1)[1].split('Rectangle {', 1)[0]
         self.assertIn('objectName: "homePasswordsSave"', banner)
         self.assertNotIn('homePasswordsSetOwn', banner)
+        # Audit E4: in the cloud the passwords sync by themselves.
+        self.assertIn('cloudAccount.state', banner)
         panel = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
         self.assertNotIn('setOwnPassword', panel)
         self.assertNotIn('accountCameraPasswordField', panel)
+
+    def test_one_station_name_and_a_server_pill_that_fits(self):
+        # Audit E12 / E10.
+        app_dir = Path(__file__).parent
+        for path in app_dir.glob('*.qml'):
+            self.assertNotIn('ФПВ УХИЛЯНТ', path.read_text(encoding='utf-8'), path.name)
+        self.assertIn('objectName: "homeStationName"; text: "FPV Uhyliant"', self.home)
+        self.assertIn('current.mode === "local" ? "Локально"', self.home)
+
+    def test_controller_has_no_second_all_channels_button(self):
+        # Audit E8: the fold under the bars is the one way to every channel.
+        panel = (Path(__file__).parent / 'ControllerPanel.qml').read_text(encoding='utf-8')
+        self.assertNotIn('controllerShowChannels', panel)
+        self.assertIn('id: more', panel)
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
@@ -318,7 +334,8 @@ def test_closing_the_window_in_flight_asks_first():
     quit_confirm = (Path(__file__).parent / 'QuitConfirm.qml').read_text(encoding='utf-8')
     handler = main[main.index('onClosing: function (close)') :]
     handler = handler[: handler.index('closingDown = true;')]
-    assert 'if (!closingDown && connected)' in handler
+    # … and with an armed drone left at home with «Вийти» (audit 2.1.48 F14)
+    assert 'if (!closingDown && (connected || (t.connected === true && t.armed === true)))' in handler
     assert 'close.accepted = false;' in handler and 'quitConfirm.open();' in handler
     assert 'w.closingDown = true;' in quit_confirm and quit_confirm.index('w.closingDown = true;') < quit_confirm.index(
         'w.close();'

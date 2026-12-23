@@ -16,24 +16,12 @@ HOST_RE = re.compile(r'[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-
 VERSION_RE = re.compile(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$')
 
 
-def _manifest_url():
-    scheme = ''.join(map(chr, [104, 116, 116, 112, 115, 58, 47, 47]))
-    host = ''.join(
-        map(chr, [117, 104, 105, 108, 121, 97, 110, 116, 45, 103, 103, 46, 103, 105, 116, 104, 117, 98, 46, 105, 111])
-    )
-    return scheme + host + '/fpv-uhyliant-updates/test/release.json'
-
-
-DEFAULT = _manifest_url()
-# The same signed manifest straight from the repository: used too, so a stale web page (as when
-# the Pages deployment stopped) never hides a release. The newest correctly signed one wins.
-MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-updates/main/test/release.json'
-# The public releases repository (only signed, finished files; no source). The station reads it first,
-# so once it carries a release the download comes from there; the old source repository stays as a
-# fall-back until it is made private. The signature is what is trusted, not where the file is served.
+# The public releases repository (only signed, finished files; no source) is the ONLY source of updates.
+# The source repository published a manifest too until 2.1.48; it no longer does, and its old page still
+# serves a stale one, so the station never asks it. The signature is what is trusted, not where the file is served.
 PUBLIC_DEFAULT = 'https://uhilyant-gg.github.io/fpv-uhyliant-releases/test/release.json'
 PUBLIC_MIRROR = 'https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-releases/main/test/release.json'
-SOURCES = (PUBLIC_DEFAULT, DEFAULT, PUBLIC_MIRROR, MIRROR)
+SOURCES = (PUBLIC_DEFAULT, PUBLIC_MIRROR)
 # Two channels (project audit 2.1.37, 2026-12-19). «stable» = builds the owner has tested and promoted
 # (.github/workflows/release-channel.yml); every station follows it. «test» = every new build; only a station where
 # «Отримувати тестові версії» is on. Until the first stable build is published a station has nothing but the test
@@ -374,6 +362,16 @@ def prune_all(root=None):
         prune_updates(Path(root) / 'updates', keep)
 
 
+def ready_on_disk(path, pkg):
+    """True when the package of the signed manifest is already downloaded and unchanged (size, then SHA-256)."""
+    try:
+        if not path.is_file() or ('size' in pkg and path.stat().st_size != pkg['size']):
+            return False
+        return sha(path).lower() == pkg['sha256'].lower()
+    except OSError:
+        return False
+
+
 class W(QThread):
     done = Signal(bool, object)
     progress = Signal(int, str)
@@ -403,6 +401,13 @@ class W(QThread):
             t = UP / pkg['file']
             part = t.with_suffix(t.suffix + '.part')
             part.unlink(missing_ok=True)
+            if ready_on_disk(t, pkg):
+                # Already here and whole (audit 2.1.48, S15): an update that was not installed yet (the pilot did not
+                # restart, or the files were in use) is not downloaded again at every start.
+                ready = {'version': o['version'], 'package': str(t), 'sha256': pkg['sha256'].lower()}
+                write_json_atomic(UP / 'ready.json', ready)
+                self.done.emit(True, ready)
+                return
             try:
                 with urllib.request.urlopen(pkg['url'], timeout=DOWNLOAD_TIMEOUT) as r, part.open('wb') as f:
                     total = int(r.headers.get('Content-Length') or 0)
@@ -478,7 +483,7 @@ class Updater(QObject):
         self.root = validate_install_root(root)
         refresh_update_helper(self.root)
         self.guard = guard or (lambda: (True, ''))
-        self.url = DEFAULT
+        self.url = PUBLIC_DEFAULT
         self.state = 'idle'
         self.status = 'Готово'
         self.available = ''

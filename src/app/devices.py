@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
+import station_db
 
 
 def camera_code(did):
@@ -90,9 +91,28 @@ def valid_host(v):
 
 
 def interfaces():
+    """This PC's IPv4 addresses with their real networks (the adapter's own mask: audit 2.1.48, U5 — every network was
+    taken for a /24, so on a /23…/16 a camera in another part was never looked for). No mask known → /24."""
     import socket, ipaddress
 
     out = []
+    try:
+        import psutil
+
+        up = {name for name, stat in psutil.net_if_stats().items() if stat.isup}
+        for name, addrs in psutil.net_if_addrs().items():
+            for a in addrs:
+                if a.family != socket.AF_INET or name not in up or not valid_host(a.address):
+                    continue
+                try:
+                    network = ipaddress.ip_network(f"{a.address}/{a.netmask or 24}", strict=False)
+                except ValueError:
+                    network = ipaddress.ip_network(a.address + '/24', strict=False)
+                out.append({'name': a.address, 'address': a.address, 'network': str(network)})
+    except Exception:  # noqa: BLE001 - no adapter list: the addresses the host name gives, as before
+        out = []
+    if out:
+        return out
     try:
         for _, _, _, _, sa in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = sa[0]
@@ -136,8 +156,32 @@ class Devices(QObject):
         self._found = 0
         self._worker = None
         self._before_critical_change = None
+        # A missing, empty or damaged station.db never stops the start (audit 2.1.48, S3): the damaged file is set
+        # aside and the last good copy takes its place. `storage` says how the file was found (station_db).
+        self._db = DB
+        self.storage, self._db = station_db.open_checked(DB, self._open)
+        if self.storage == 'ok':
+            # The last good copy, made here at the start beside the read above (a few ms for this small file): in a
+            # thread it could meet the first write of the session.
+            station_db.save_good(self._db)
+
+    def _open(self, path):
+        self._db = path
         self._init()
         self._load()
+
+    @Property(str, constant=True)
+    def storageNotice(self):
+        """What the pilot is told once when the list of cameras had to be put back ('' = nothing happened)."""
+        return station_db.notice(self.storage)
+
+    def cloud_unsynced(self):
+        """True until the cloud sync has seen that this file was new, restored or emptied: what it lacks is not the
+        pilot's deletion (S2)."""
+        return station_db.unsynced(DB)
+
+    def cloud_synced(self):
+        station_db.synced(DB)
 
     def setBackupGuard(self, guard):
         self._before_critical_change = guard
@@ -147,7 +191,7 @@ class Devices(QObject):
 
     @contextmanager
     def _connect(self):
-        with closing(sqlite3.connect(DB)) as connection:
+        with closing(sqlite3.connect(self._db)) as connection:
             with connection:
                 yield connection
 
@@ -871,6 +915,13 @@ class Devices(QObject):
             return address
         item = next((x for x in self._items if x.get('id') == did), {})
         return str(item.get('lastSeenAddress') or '')
+
+    def seenAll(self) -> dict:
+        """{camera id: when it answered last} for every camera, in one pass (seenAt walks the list for each one)."""
+        return {
+            x.get('id', ''): max(int(x.get('lastObservedAt') or 0), self._seen.get(x.get('id'), (0, ''))[0])
+            for x in self._items
+        }
 
     def seenAt(self, did) -> int:
         """When the camera answered last (time.time(), this run or stored); 0 = never."""

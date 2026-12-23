@@ -13,6 +13,7 @@ so a camera record pointed at someone else's SSH never gets the station's passwo
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import threading
 import time
@@ -31,7 +32,9 @@ CODEC_FROM_CAMERA = {"h264": "h264", "h265": "h265", "hevc": "h265", "avc": "h26
 MESSAGES = {
     "configured": "Камеру налаштовано: вона надсилатиме відео на станцію.",
     "already": "Камера вже надсилає відео на станцію.",
-    "no-access": "Не вдалося увійти в камеру. Введіть пароль камери в налаштуваннях.",
+    # Where the password is typed: the home card's «Ввести пароль» (camera_add.start: «Введіть пароль камери»).
+    "no-access": "Не вдалося увійти в камеру: на ній інший пароль. На головному екрані натисніть під камерою "
+    "«Ввести пароль».",
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
     "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
@@ -148,6 +151,22 @@ class HostPins:
 
 # The station's pins (startup_cameras sets them; None in tests and tools: address-only trust as before).
 HOST_PINS: HostPins | None = None
+
+
+def load_known_hosts(client, path):
+    """Read the cameras' known keys. A damaged file (cut by a power loss, zero-filled) used to block SSH to every
+    camera, and the message blamed the camera (audit 2.1.48, S11): it is set aside and the keys are learnt again
+    (the pinned keys, HOST_PINS, are kept apart and still guard a camera already known)."""
+    try:
+        client.load_host_keys(str(path))
+        return True
+    except Exception:  # noqa: BLE001 - whatever the file holds, a login must still be possible
+        try:
+            os.replace(str(path), str(path) + ".damaged")
+        except OSError:
+            pass
+        client._host_keys_filename = None  # paramiko reads this file again before it saves: it is gone now
+        return False
 
 
 def trust_on_first_use_policy():
@@ -306,7 +325,7 @@ class CameraShell:
 
             client = paramiko.SSHClient()
             if self.known_hosts.exists():
-                client.load_host_keys(str(self.known_hosts))
+                load_known_hosts(client, self.known_hosts)
             if HOST_PINS is not None:
                 HOST_PINS.prepare(client.get_host_keys(), self.host, self.port)
             client.set_missing_host_key_policy(trust_on_first_use_policy())
@@ -341,8 +360,11 @@ class CameraShell:
             raise SetupError("unreachable") from None
         if not self.client_factory:
             _note_taken(self.host)
-            self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
-            client.save_host_keys(str(self.known_hosts))
+            try:
+                self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
+                client.save_host_keys(str(self.known_hosts))
+            except OSError:
+                pass  # a full disk: the login itself worked, the camera's key is learnt again next time
             pins = HOST_PINS
             transport = client.get_transport() if pins is not None else None
             if transport is not None:
