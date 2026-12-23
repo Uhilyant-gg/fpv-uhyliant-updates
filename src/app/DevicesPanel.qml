@@ -27,12 +27,10 @@ Item {
  })
  // «Додавання камери» (owner, 2026-12-05): a camera the search found that is not added yet (new, deleted and found
  // again, or one that lost the station's trust) waits here with one «Додати»; the window does the rest.
- // Owner, 2026-12-05 («А»): only what the station recognised as a camera gets a card; routers, PCs and the like
- // fold into one line (their «Увійти» only confused).
+ // Only what the station recognised as a camera gets a card (owner 2026-12-23): routers and PCs are not listed, a
+ // camera that does not show itself is added by «Вказати IP вручну».
  function cameraLike(item) { return !!(item.openipc || item.authRequired) }
  readonly property var newCameras: newFound.filter(function(item) { return root.cameraLike(item) })
- readonly property var otherDevices: newFound.filter(function(item) { return !root.cameraLike(item) })
- property bool otherOpen: false
  readonly property int cameraCount: newCameras.length + foundCameras.length
  component LinkText: Text {
   signal clicked()
@@ -51,16 +49,6 @@ Item {
   for (var i = 0; i < devicesModel.discovered.length; i++) if (devicesModel.discovered[i].host === item.host) return true
   return false
  })
- // The found device described (owner, 2026-12-06, «А»): what it is, then what the station will do with it.
- // Anything the station could not learn is said so («сенсор невідомий»), never left out.
- function describe(identity, host, mac) {
-  var id = identity || {}
-  var chip = String(id.platform || id.soc || "").toUpperCase()
-  var parts = [chip !== "" ? chip : "чип невідомий", id.sensor ? "сенсор " + String(id.sensor).toUpperCase() : "сенсор невідомий",
-               id.firmware ? "прошивка " + id.firmware : "прошивка невідома", host]
-  if (mac) parts.push("MAC " + String(mac).toUpperCase())
-  return parts.join(" · ")
- }
  function newPlan(item) {
   var r = root.readiness(item)
   if (r.ready) return root.readySaved(item) ? "Вже на головному екрані." : "Готова: після «Додати» з’явиться на головному екрані."
@@ -97,7 +85,7 @@ Item {
    Layout.fillWidth: true
    Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true }
    Item { Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
+   Button { text: "✕"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
 
   // One line (owner, 2026-12-05, «А»): what the search is doing. No «Шукати ще раз» (owner 2026-12-10): while this
@@ -169,7 +157,6 @@ Item {
        Text { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: foundColumn; Layout.fillWidth: true; spacing: 2
         Text { text: "Знайдено нову камеру · " + modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { objectName: "foundCameraWhat"; text: root.describe(modelData.openipcIdentity, modelData.host, (modelData.openipcIdentity || {}).mac || (modelData.openipcIdentity || {}).seenMac); color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
         Text { objectName: "foundCameraPlan"; text: root.foundPlan; color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton {
         objectName: "foundCameraAdd"
@@ -194,7 +181,6 @@ Item {
        Text { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: newColumn; Layout.fillWidth: true; spacing: 2
         Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { objectName: "foundCardWhat"; text: root.describe(modelData.identity, modelData.host, modelData.mac); color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
         Text { objectName: "foundCardPlan"; text: root.newPlan(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
       }
@@ -202,25 +188,6 @@ Item {
     }
     Text { objectName: "devicesNotFound"; visible: !devicesModel.scanning && root.cameraCount === 0; text: "Нова камера із заводською прошивкою в мережі не видна: прошийте її через адаптер (посилання внизу)."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
-    // Everything else that answered (routers, PCs…): folded, kept only for the rare case.
-    LinkText {
-     objectName: "devicesOther"
-     visible: root.otherDevices.length > 0; Layout.topMargin: 6
-     color: muted
-     text: "Є ще " + root.otherDevices.length + " пристр" + (root.otherDevices.length === 1 ? "ій" : (root.otherDevices.length < 5 ? "ої" : "оїв")) + ", не схож" + (root.otherDevices.length === 1 ? "ий" : "их") + " на камеру " + (root.otherOpen ? "▾" : "▸")
-     hint: "Роутери, комп’ютери та інше в мережі. Якщо серед них ваша камера, увійдіть до неї тут."
-     onClicked: root.otherOpen = !root.otherOpen
-    }
-    Repeater {
-     model: root.otherOpen ? root.otherDevices : []
-     delegate: RowLayout {
-      objectName: "otherDevice"
-      required property var modelData
-      Layout.fillWidth: true; Layout.leftMargin: 12; spacing: 10
-      Text { text: modelData.host + (root.foundName(modelData) !== "Пристрій у мережі" ? " · " + root.foundName(modelData) : ""); color: muted; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { text: "Увійти"; flat: true; onClicked: root.foundAction(modelData); HoverHint { text: "Якщо це камера з паролем: ввести логін і перевірити її." } }
-     }
-    }
     Item { implicitHeight: 6 }
    }
   }
@@ -266,7 +233,11 @@ Item {
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 13
-   Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true }
+   RowLayout {
+    Layout.fillWidth: true
+    Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true; Layout.fillWidth: true }
+    Button { visible: manualPopup.step !== "done"; text: "✕"; flat: true; onClicked: manualPopup.close() }
+   }
    Text { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; readOnly: manualPopup.step === "busy" || manualPopup.step === "done"; onTextEdited: manualPopup.invalidateEvidence(text); onAccepted: manualPopup.primary(); HoverHint { text: "Приватна IPv4-адреса пристрою. Enter — те саме, що кнопка нижче." } }
    Connections { target: devicesModel; function onManualChanged() { if (devicesModel.manualStatus === "verified") manualPopup.verifiedHost = devicesModel.manualResult.host || ""; if (devicesModel.manualStatus === "added") manualPopup.addedHost = devicesModel.manualResult.host || "" } }
@@ -290,7 +261,6 @@ Item {
      HoverHint { text: manualPopup.step === "ready" ? "Відкрити «Додавання камери»: станція сама перевірить, за потреби прошиє, підготує камеру й покаже її на головному екрані." : (manualPopup.step === "done" ? "Закрити вікно." : "Перевірити доступність, OpenIPC та ідентичність пристрою.") }
     }
     Item { Layout.fillWidth: true }
-    Button { visible: manualPopup.step !== "done"; text: "Закрити"; flat: true; onClicked: manualPopup.close() }
    }
   }
  }

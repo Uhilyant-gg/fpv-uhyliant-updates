@@ -27,7 +27,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    Text { text: "ГАРЯЧІ КЛАВІШІ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "hotkeysClose"; text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+   Button { objectName: "hotkeysClose"; text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
   Text {
    text: root.flight ? "Спершу — клавіші польотного екрана." : "Більшість клавіш працює на польотному екрані."

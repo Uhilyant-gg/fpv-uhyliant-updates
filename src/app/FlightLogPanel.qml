@@ -66,7 +66,7 @@ Item {
    visible: !root.inHub
    Layout.fillWidth: true
    Text { text: "Польоти"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "✕"; onClicked: root.closeRequested() }
   }
   Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   Text {
@@ -253,6 +253,9 @@ Item {
    WindowButton { objectName: "chooseBlackBoxFolder"; text: "Змінити…"; enabled: !blackBox.active; onClicked: boxDialog.open()
     hint: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Зберігаються останні 200 польотів." }
    WindowButton { objectName: "flightLogFolder"; text: "Відкрити"; onClicked: blackBox.openFolder() }
+   // The station's own reports (no tab for them, owner 2026-12-23): the folder is enough.
+   WindowButton { objectName: "reportsFolder"; text: "Звіти"; visible: typeof stationReports !== "undefined" && stationReports !== null; onClicked: stationReports.openFolder()
+    hint: "Відкрити папку звітів, які станція пише сама. Паролів і ключів у них немає." }
    WindowButton { objectName: "resetBlackBoxFolder"; text: "Типова"; visible: !blackBox.folderIsDefault; enabled: !blackBox.active; onClicked: blackBox.resetFolder() }
    WindowButton { objectName: "flightLogWhatIsKept"; text: root.keptOpen ? "Що записується ▾" : "Що записується ▸"; onClicked: root.keptOpen = !root.keptOpen }
   }

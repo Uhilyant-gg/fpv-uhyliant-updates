@@ -75,7 +75,10 @@ Item {
         maxHeight: 420
         contentItem: ColumnLayout {
             spacing: 10
-            Text { text: "Передати керування"; color: theme.text; font.pixelSize: 18; font.bold: true }
+            RowLayout {
+                Text { text: "Передати керування"; color: theme.text; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
+                Button { objectName: "handOverClose"; text: "✕"; flat: true; onClicked: pickPopup.close() }
+            }
             Text {
                 text: "Дрон перейде до вибраної станції, коли там натиснуть «Прийняти». Поки ні — керуєте ви; без відповіді 15 с усе лишається як є."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -91,7 +94,6 @@ Item {
             }
             Text { visible: root.stations.length === 0; text: "Інших станцій групи на цій камері зараз немає."; color: theme.textDim; font.pixelSize: 13 }
             Item { Layout.fillHeight: true }
-            Button { text: "Закрити"; Layout.alignment: Qt.AlignRight; onClicked: pickPopup.close() }
         }
     }
 

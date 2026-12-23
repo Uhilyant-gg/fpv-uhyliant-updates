@@ -940,7 +940,7 @@ class AudioRuntime(QObject):
     def text(self) -> str:
         state = self.state
         if state == "off":
-            return "звук з’явиться в польоті"
+            return "чекаю звук від камери"
         if state == "none":
             return none_text(self._firmware(), self._audio_enabled())
         if state == "silent":

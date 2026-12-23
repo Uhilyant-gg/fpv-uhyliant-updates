@@ -20,10 +20,8 @@ Rectangle {
  property bool mainDetached: false
  property bool canDetachMain: false
  signal openStreamSettings(var stream)
- signal arrangeOsd()
  signal openOsdSettings()
  signal openAudio()
- property bool osdArranging: false
  // Another station of the group flies the camera (owner 2026-12-11): no video comes here, the camera's own tiles
  // (target capture, USB picture) are that station's; the reason why.
  property string readOnlyWhy: ""
@@ -621,15 +619,6 @@ Rectangle {
    hint: "OSD (O): " + (station.osdEnabled ? "показано. Клік або O — сховати." : "сховано. Клік або O — показати.") + " ⚙ — налаштування OSD."
    onClicked: station.setOSDEnabled(!station.osdEnabled)
    onSettingsRequested: root.openOsdSettings()
-  }
-  // Arranging the OSD right on the flight screen.
-  Tile {
-   objectName: "sideOsdArrange"
-   iconKind: "move"
-   settings: false
-   on: root.osdArranging
-   hint: "Розставити OSD (P): " + (root.osdArranging ? "розставляєте зараз. Клік або P — готово." : "перетягуйте елементи OSD прямо на польотному екрані. Клік або P — почати.")
-   onClicked: root.arrangeOsd()
   }
   Tile {
    objectName: "sideLandingZone"

@@ -746,6 +746,7 @@ Item {
     }
     Text {
      objectName: "osdLandingConfidence"
+     visible: root.landingPrediction.available === true  // else the line below says it once
      text: root.landingPrediction.confidenceText || ""
      color: root.landingPrediction.confidence === "good" ? root.good : root.warning
      font.pixelSize: 10 * root.scaleFactor

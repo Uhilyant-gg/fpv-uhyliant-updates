@@ -346,6 +346,17 @@ app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert panel.findChild(QObject, "alertReset") is None
 assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e and 'HoverHint: Detected anchors' not in e]  # the latter: KeyValueGrid's own row hint, errors
+# Audit E15: in a low window (1024x640) the preview gives way, the switches under it are seen without scrolling.
+from PySide6.QtQuick import QQuickWindow
+_window = QQuickWindow(); _window.resize(980, 520); _window.show()
+panel.setParentItem(_window.contentItem())
+panel.setProperty("width", 980); panel.setProperty("height", 520)
+for _ in range(60): app.processEvents()
+_low = panel.findChild(QObject, "osdPreview")
+assert 100 <= _low.property("height") <= 300, (_low.property("width"), _low.property("height"))
+assert abs(_low.property("width") * 9 / 16 - _low.property("height")) < 2, "the picture keeps its shape"
+panel.setParentItem(None); panel.setProperty("width", 1000); panel.setProperty("height", 680)
+for _ in range(20): app.processEvents()
 print("ok")
 """
 

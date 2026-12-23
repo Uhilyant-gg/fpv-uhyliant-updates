@@ -121,7 +121,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     Item { Layout.fillWidth: true }
-    WindowButton { visible: !root.inHub; text: "Закрити"; onClicked: root.closePanel() }
+    WindowButton { visible: !root.inHub; text: "✕"; onClicked: root.closePanel() }
    }
   }
  }

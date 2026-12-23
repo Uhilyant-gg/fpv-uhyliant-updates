@@ -18,10 +18,6 @@ Item {
  readonly property bool muted: cameraAudio.muted
  readonly property int volume: cameraAudio.volume
  // How loud the camera's sound is (RMS, the hiss already taken out and «Підсилення» added by the station): −60 … 0 dBFS → 0 … 1
- // Does the camera's sound go into the recording / the broadcast («Запис відео», «Трансляція»: «… звук»)
- function soundTo(which) {
-  try { return (which === "dvr" ? dvrRuntime : broadcastRuntime).options.sound !== "0" } catch (e) { return true }
- }
  readonly property real meter: Math.max(0, Math.min(1, (cameraAudio.level + 60) / 60))
 
  component IconButton: Button {
@@ -96,12 +92,6 @@ Item {
    visible: cameraAudio.clipping
    text: "Звук гучніший, ніж витримує мікрофон камери — найгучніше обрізається."
    color: theme.warn; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
-  }
-  Text {
-   objectName: "audioWhere"
-   text: "Шум мікрофона станція приглушує сама, тихий звук підсилює. Звук: у запис — " + (root.soundTo("dvr") ? "так" : "ні")
-         + ", у трансляцію — " + (root.soundTo("broadcast") ? "так" : "ні") + "."
-   color: root.sub; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
  }
 }

@@ -28,6 +28,8 @@ Item {
  readonly property bool closeBlocked: danger.asking || forever.asking
  readonly property bool copyKnown: typeof dataTransfer !== "undefined" && dataTransfer !== null
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
+ // The cameras' passwords go to the cloud with the account: then no other PC needs a copy (audit E4).
+ readonly property bool cloudKeeps: cloudKnown && (cloudAccount.state === "on" || cloudAccount.state === "offline")
  // The cloud account is known by its e-mail: it is not changed while the cloud is on.
  readonly property bool inCloud: cloudKnown && cloudAccount.state !== "off"
  // «Забули пароль?»: while the letter's code and a new password are asked (CloudBlock), nothing else of the password is.
@@ -73,7 +75,7 @@ Item {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   Text { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-  Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+  Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
  }
  Flickable {
   id: scroll
@@ -258,54 +260,27 @@ Item {
    }
   }
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
-  // The cameras' hidden passwords (owner, 2026-12-21): one per camera, made and kept by the station, never shown.
-  ColumnLayout {
-   id: cameraPassword
-   objectName: "accountCameraPassword"
-   visible: typeof cameraPasswords !== "undefined" && cameraPasswords !== null
-   Layout.fillWidth: true
-   spacing: 4
-   Text { text: "Паролі камер"; color: theme.text; font.pixelSize: 16; font.bold: true }
-   Text {
-    objectName: "accountCameraPasswordState"
-    readonly property var cover: cameraPassword.visible ? (cameraPasswords.coverage || ({})) : ({})
-    text: "Паролі камер — окремі для кожної камери, керує станція."
-      + (cover.total > 0 && cover.on < cover.total ? " Ще не отримали свій: " + (cover.total - cover.on) + " (отримають самі на землі)." : "")
-    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-   }
-  }
-
-  // The encrypted copy (the cameras' passwords in its 🔒 part): made again by itself after a new password.
-  ColumnLayout {
+  // Nothing about the cameras' passwords while all is well (owner 2026-12-23); one line when they are only on this PC
+  // (no cloud, the copy not made by itself) or the copy failed.
+  RowLayout {
    id: copyRow
    objectName: "accountCopy"
-   visible: root.copyKnown
    readonly property var info: root.copyKnown ? (dataTransfer.lockedCopy || ({})) : ({})
+   readonly property bool needed: info.needed === true && !root.cloudKeeps
+   visible: root.copyKnown && (needed || root.copyMessage !== "")
    Layout.fillWidth: true
-   spacing: 6
-   RowLayout {
-    Layout.fillWidth: true
-    spacing: 10
-    Text {
-     objectName: "accountCopyState"
-     text: "Копія даних: " + (!copyRow.info.when ? "немає"
-       : (copyRow.info.needed ? "стара (" + copyRow.info.when + "), нового пароля в ній немає" : "зроблено ✓ (" + copyRow.info.when + ")"))
-     color: copyRow.info.needed ? theme.warn : (copyRow.info.when ? theme.text : theme.textDim); font.pixelSize: 14; Layout.fillWidth: true
-    }
-    Button {
-     objectName: "accountCopyMake"
-     visible: copyRow.info.needed === true
-     text: "Зробити копію"
-     Layout.preferredHeight: theme.target
-     onClicked: root.copyAgain()
-    }
-   }
+   spacing: 10
    Text {
     objectName: "accountCopyHint"
-    visible: copyRow.info.needed === true || root.copyMessage !== ""
-    text: root.copyMessage !== "" ? root.copyMessage
-      : "Нові паролі є лише на цьому ПК: без копії новий ПК не зможе зайти на камери. Копія зашифрована паролем акаунта."
-    color: root.copyMessage !== "" ? theme.bad : theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    text: root.copyMessage !== "" ? root.copyMessage : "Нові паролі камер є лише на цьому ПК: без копії даних новий ПК не зайде на камери."
+    color: root.copyMessage !== "" ? theme.bad : theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   Button {
+    objectName: "accountCopyMake"
+    visible: copyRow.needed
+    text: "Зробити копію"
+    Layout.preferredHeight: theme.target
+    onClicked: root.copyAgain()
    }
   }
 

@@ -40,7 +40,7 @@ Item {
    visible: !root.inHub
    Layout.fillWidth: true
    Text { text: "Записи відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
+   Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "✕"; onClicked: root.closeRequested() }
   }
 
   Rectangle {
@@ -197,8 +197,7 @@ Item {
     color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true
    }
    WindowButton { objectName: "openRecordingFolder"; text: "Відкрити"; onClicked: dvrRuntime.openFolder() }
-   WindowButton { objectName: "recordingSettings"; text: "Налаштування запису…"; onClicked: root.settingsRequested()
-    hint: "Папка, вміст, формат, розмір, кадри, якість — у «Налаштування станції» → «Запис відео»." }
+   WindowButton { objectName: "recordingSettings"; text: "Налаштування запису…"; onClicked: root.settingsRequested() }
   }
  }
 }

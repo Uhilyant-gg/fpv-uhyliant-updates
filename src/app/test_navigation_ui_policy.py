@@ -202,9 +202,25 @@ class NavigationUiPolicyTests(unittest.TestCase):
         banner = self.home.split('objectName: "homePasswordsUnsaved"', 1)[1].split('Rectangle {', 1)[0]
         self.assertIn('objectName: "homePasswordsSave"', banner)
         self.assertNotIn('homePasswordsSetOwn', banner)
+        # Audit E4: in the cloud the passwords sync by themselves.
+        self.assertIn('cloudAccount.state', banner)
         panel = (Path(__file__).parent / 'AccountPanel.qml').read_text(encoding='utf-8')
         self.assertNotIn('setOwnPassword', panel)
         self.assertNotIn('accountCameraPasswordField', panel)
+
+    def test_one_station_name_and_a_server_pill_that_fits(self):
+        # Audit E12 / E10.
+        app_dir = Path(__file__).parent
+        for path in app_dir.glob('*.qml'):
+            self.assertNotIn('ФПВ УХИЛЯНТ', path.read_text(encoding='utf-8'), path.name)
+        self.assertIn('objectName: "homeStationName"; text: "FPV Uhyliant"', self.home)
+        self.assertIn('current.mode === "local" ? "Локально"', self.home)
+
+    def test_controller_has_no_second_all_channels_button(self):
+        # Audit E8: the fold under the bars is the one way to every channel.
+        panel = (Path(__file__).parent / 'ControllerPanel.qml').read_text(encoding='utf-8')
+        self.assertNotIn('controllerShowChannels', panel)
+        self.assertIn('id: more', panel)
 
     def test_home_screen_has_compact_window_buttons(self):
         header = self.home.split('НАЗЕМНА СТАНЦІЯ', 1)[1].split('МОЇ ПРИСТРОЇ', 1)[0]
