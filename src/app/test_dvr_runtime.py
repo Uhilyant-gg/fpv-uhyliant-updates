@@ -70,11 +70,6 @@ class Clock:
         return self.value
 
 
-@pytest.fixture(autouse=True)
-def _matroska_everywhere(monkeypatch):
-    monkeypatch.setattr('dvr_runtime.MATROSKA_WITH_SOUND_BROKEN', False)  # the Windows switch has its own test
-
-
 @pytest.fixture
 def make(tmp_path):
     FakePipeline.instances = []
@@ -717,44 +712,121 @@ def test_without_a_spare_folder_the_recording_stops_and_says_why(make, tmp_path)
     assert runtime.status == dvr.problem_text("not-growing")
 
 
-def test_an_mp4_is_written_in_parts_so_a_power_cut_loses_only_the_last_one(make, tmp_path):
-    """V5: an MP4 cut short does not open at all, and on Windows a recording with sound must be MP4."""
-    runtime, sink = recording(make, tmp_path, part_s=300.0)
-    runtime.setOption("format", "mp4")
+def test_the_record_is_written_in_parts_so_a_power_cut_loses_only_the_last_one(make, tmp_path):
+    """V5: an MP4 cut short does not open at all; parts of a minute, each a finished file."""
+    import dvr_runtime
+
+    assert dvr_runtime.PART_S <= 60.0, "a power cut loses a minute at most"
+    runtime, sink = recording(make, tmp_path, part_s=60.0)
     assert runtime.start()
     first = FakePipeline.instances[0]
-    for second in range(301):
+    for second in range(60):
         runtime.clock.value += 1.0
         sink.videoFrameChanged.emit(FakeFrame())
         runtime._tick()
-    assert len(FakePipeline.instances) == 2 and runtime.recording
+    # The next part's encoder is started ahead; the record moves to it with the first frame it takes.
+    assert len(FakePipeline.instances) == 2 and runtime.recording and not first.stopped
     second = FakePipeline.instances[1]
-    assert first.stopped and second.started
+    assert second.started and second.frames == []
+    runtime.clock.value += 1.0
+    sink.videoFrameChanged.emit(FakeFrame())
+    assert first.stopped and second.frames == [0]
     assert second.path.name == first.path.stem + "_частина-2.mp4" and second.path.parent == first.path.parent
     first.finish()  # the first part is a finished file now, whatever happens later
     assert runtime.recording and first.path.stat().st_size > 0
     runtime.clock.value += 1.0
     sink.videoFrameChanged.emit(FakeFrame())
     assert second.frames == [0, 1_000_000], "each part's time starts at zero"
-    assert runtime.elapsedText == dvr.format_duration(301), "the pilot sees one recording"
+    runtime._tick()
+    assert runtime.elapsedText == dvr.format_duration(62), "the pilot sees one recording"
     runtime.stop()
     second.finish()
     assert runtime.status == f"Запис збережено частинами (2): {first.path.name}"
 
 
-def test_an_mkv_stays_one_file(make, tmp_path):
-    runtime, sink = recording(make, tmp_path, part_s=300.0)
-    assert runtime.options["format"] == "mkv" and runtime.start()
-    for second in range(700):
+def test_no_frame_is_lost_between_parts_while_the_next_encoder_starts(make, tmp_path):
+    """Qt's input refuses frames until its encoder runs (about a second with Media Foundation): until the next part
+    takes a frame, every frame goes on into the part before."""
+    runtime, sink = recording(make, tmp_path, part_s=60.0)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    real = runtime._pipeline_factory
+
+    def slow(path, on_finished):
+        pipeline = real(path, on_finished)
+        pipeline.accept = False  # started, not running yet
+        return pipeline
+
+    runtime._pipeline_factory = slow
+    sent = 0
+    for second in range(60):
+        runtime.clock.value += 1.0
+        sink.videoFrameChanged.emit(FakeFrame())
+        sent += 1
+        runtime._tick()
+    second = FakePipeline.instances[1]
+    for _ in range(5):  # the encoder is still starting
+        runtime.clock.value += 0.2
+        sink.videoFrameChanged.emit(FakeFrame())
+        sent += 1
+    assert not first.stopped and second.frames == [] and len(first.frames) == sent
+    second.accept = True
+    for _ in range(3):
+        runtime.clock.value += 0.2
+        sink.videoFrameChanged.emit(FakeFrame())
+        sent += 1
+    assert first.stopped and len(first.frames) + len(second.frames) == sent, "every frame is in exactly one part"
+    assert second.frames == [0, 200_000, 400_000] and runtime._frames == sent
+    assert len(FakePipeline.instances) == 2
+
+
+def test_an_encoder_that_never_starts_is_given_up_and_the_part_before_goes_on(make, tmp_path):
+    import dvr_runtime
+
+    runtime, sink = recording(make, tmp_path, part_s=60.0)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    real = runtime._pipeline_factory
+
+    def dead(path, on_finished):
+        pipeline = real(path, on_finished)
+        pipeline.accept = False
+        return pipeline
+
+    runtime._pipeline_factory = dead
+    for second in range(60 + int(dvr_runtime.NEXT_WAIT_S) + 2):
         runtime.clock.value += 1.0
         sink.videoFrameChanged.emit(FakeFrame())
         runtime._tick()
-    assert len(FakePipeline.instances) == 1
+    second = FakePipeline.instances[1]
+    assert second.stopped and not first.stopped and runtime.recording
+    assert len(first.frames) == 60 + int(dvr_runtime.NEXT_WAIT_S) + 2, "nothing was lost meanwhile"
+    second.finish()
+    assert runtime.recording and not second.path.exists(), "its empty file is not left as a «part»"
+    runtime.stop()
+    first.finish()
+    assert runtime.status == "Запис збережено: " + first.path.name
+
+
+def test_stopping_while_the_next_part_starts_leaves_no_empty_part(make, tmp_path):
+    runtime, sink = recording(make, tmp_path, part_s=60.0)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    for second in range(60):
+        runtime.clock.value += 1.0
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    second = FakePipeline.instances[1]
+    runtime.stop()
+    assert second.stopped and first.stopped
+    second.finish()
+    first.finish()
+    assert not second.path.exists() and first.path.exists()
+    assert runtime.status == "Запис збережено: " + first.path.name and not runtime.recording
 
 
 def test_a_part_that_cannot_be_opened_keeps_the_recording_in_the_file_it_has(make, tmp_path):
     runtime, sink = recording(make, tmp_path, part_s=300.0)
-    runtime.setOption("format", "mp4")
     assert runtime.start()
     first = FakePipeline.instances[0]
 

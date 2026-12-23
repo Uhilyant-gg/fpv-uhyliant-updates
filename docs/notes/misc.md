@@ -96,8 +96,11 @@ Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does no
   the MAVLink reader starts again by itself (2 s, doubled to 30 s).
 - **Recording (V5, V6, S17).** `dvr_runtime.py`: the chosen folder, else the system video folder, else `…\FPV-Uhyliant\recordings`
   — at the start and when the disk fills or the file stops growing for 20 s while frames go in (new file opened first, the old one
-  finished); one message. An MP4 is written in parts of 5 min (`PART_S`, names `…_частина-2.mp4`): a power cut loses the last part
-  only; an MKV stays one file. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
+  finished); one message. The record (MP4 only since 2026-12-23) is written in parts of 60 s
+  (`PART_S`, names `…_частина-2.mp4`): a power cut loses the last part only, a minute at most. NO frame is lost
+  between parts: the next part's encoder is started ahead and the record moves to it with the first frame it takes
+  (`_take_next`; checked with the real encoder, `test_dvr_recording_qt.py`); the sound may miss about 0.05 s at a
+  join. One file that survives a cut (fragmented MP4) is not possible through Qt's recorder. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
   and the summary window says so.
 - **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
   it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ (and nothing else was told since); `devices.seenAll()` is one pass. A kept answer of `presence` was
