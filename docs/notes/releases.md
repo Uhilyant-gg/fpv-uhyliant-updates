@@ -2,6 +2,30 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.49 (2026-12-23): PREPARED 2.1.49, the fixes of the full audit of 2.1.48 and of its bench check (owner's answers «yes» to
+  59 of 61 items of the page «Аудит 2.1.48»; his one-time word for this release: «після закінчень всіх сесій і злиттів, випускай
+  версію сам»). Station PRs: #898 (flight safety: a second station never stops a flown agent, handover compares throttle with
+  throttle, «Заборона арму» never starts after ARM went out, one «may this camera be touched» check, per-station armed notes),
+  #897 (video: collapse of the bitrate told to the pilot, picture back faster after an outage, camera 2 never frozen as live),
+  #893 (security: names as plain text, a station's place bound to its key, «Вийти на всіх інших ПК» to the end, password change
+  with the current password or a mail code; the private report stays in the notes folder), #900 (universality: alerts that cannot
+  fire are marked, big networks, Windows accounts and scale, plain FC hints), #901 (reliability: rollback of a hung update,
+  damaged local database, background jobs restart, record fallback folder; record in parts is BUILT BUT OFF, `dvr_runtime.PART_S`
+  = 0, owner's decision in `video.md`), #899 (interface errors E1–E17, superfluous S1–S14 removed), #895 (release pipeline: the
+  withdrawn list survives a release, a failed release can be re-run, the pin is compared with the published image), #896 (flash by
+  UART/programmer refuses another chip or sensor), #892 (daily encrypted copy of the cloud, OFF until the owner's steps), #891 (the
+  plan of the direct tunnels, no roles). Uhiles v2.1.49 = a NEW build, fw 11144071 (fw#84, fw#83, fw#86; package 7122159 bytes,
+  sha256 bab2caa0…; agent md5 72f66105, station commit f953ca0c).
+  LIMITS: the cause of the bitrate collapse is NOT proven (best-supported: the encoder's rate window as long as the 30 s GOP; the
+  vendor driver `mhal.ko` is patched in two instructions to 1 s, proven by disassembly to be the right places, NOT proven to cure
+  it); an OLD station (≤ 2.1.48) beside a new one can still stop its agent: every PC of a group must be updated; a 2.1.48 station
+  may change the password without the current one for one more release (a letter and a 24 h block of deletion instead); after the
+  update every PC asks once for the administrator's permission for the tunnel script; parts of the record are off, so a power cut
+  or a crash still loses the whole record; `drone_e2e.run_control` (control/ARM on the other-drone profiles) is an empty hook;
+  ArduPilot telemetry streams are still not requested.
+  NOT verified: anything on the drone, the real camera (the new image's boot, the patched encoder driver, the USB controller
+  restart: FIRST ON THE GROUND), two PCs, Windows by hand, real Cloudflare/Brevo. Bench steps: the reports `fix-*-2149.md` in the
+  coordinator's notes folder and each PR's text. First check: ground, no propellers, ARM and motors.
 - 2.1.48 (2026-12-22): RELEASED 2.1.48 (run 51182996311, channel test, about 9 min; station commit 989f7c40, PRs #884, #885, #886,
   #887 and the release PR #888; published test/release.json = 2.1.48, package sha256 3b85d48e…, 161367567 bytes; stable still has
   no release). Cloud: the release deployed uh-meet version b705ee73-1b17-4253-99dc-f541011d3fab. Uhiles v2.1.48 = a NEW build, fw
