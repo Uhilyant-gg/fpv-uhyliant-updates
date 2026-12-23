@@ -1188,6 +1188,7 @@ ApplicationWindow {
                 readOnlyWhy: w.readOnlyWhy
                 onOpenHardware: w.toggleSheet(hardwarePopup)
                 onOpenConnection: w.toggleSheet(connectionPopup)
+                onOpenCharts: w.toggleSheet(streamChartsPopup)
                 // The Starlink ban's row in the message line (#713): the Starlink window at «Керування антеною».
                 onMessageAction: function (key) {
                     if (key === "starlinkBan")

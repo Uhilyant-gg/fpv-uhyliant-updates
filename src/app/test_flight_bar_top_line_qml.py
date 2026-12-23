@@ -104,7 +104,7 @@ def part(name):
     return found
 def places():
     out = {}
-    for name in ('flightBarStreams', 'flightBarLink', 'flightBarLinkOpen', 'flightBarHardware', 'dvrToggle',
+    for name in ('flightBarStreams', 'flightBarLink', 'flightBarChartsOpen', 'flightBarLinkOpen', 'flightBarHardware', 'dvrToggle',
                  'broadcastToggle', 'flightBarLeave'):
         it = part(name)
         out[name] = (round(it.mapToScene(QPointF(0, 0)).x()), round(it.property('width')))
@@ -126,6 +126,11 @@ opened = []
 bar.openConnection.connect(lambda: opened.append(1))
 part('flightBarLinkOpen').clicked.emit()
 assert opened == [1] and part('flightBarLinkOpen').property('caption') == 'Зв’язок'
+# The graphs' button (owner 2026-12-23): one click to «Графіки потоків».
+charts = []
+bar.openCharts.connect(lambda: charts.append(1))
+part('flightBarChartsOpen').clicked.emit()
+assert charts == [1] and part('flightBarChartsOpen').property('caption') == 'Графіки потоків'
 # Every message is in the one slot (owner 2026-12-23): no ARM chip beside it.
 assert bar.findChild(QQuickItem, 'flightBarArmChip') is None
 calm = places()

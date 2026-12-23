@@ -13,6 +13,7 @@ Rectangle {
  signal openPresets(int stream, string name)
  signal openHardware()
  signal openConnection()
+ signal openCharts()
  signal openStarlink()
  // A message's own button in the message line's list (MessageLine.qml): its key.
  signal messageAction(string key)
@@ -666,6 +667,18 @@ Rectangle {
    calmText: root.judged && !root.sim ? "Усе працює" : ""
    onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
    items: root.lineItems()
+  }
+  // «Графіки потоків» (owner 2026-12-23): one click, as from the delay graph the bar had before.
+  StateIcon {
+   objectName: "flightBarChartsOpen"
+   visible: !root.sim
+   glyph: "heartbeat"
+   caption: "Графіки потоків"
+   value: "затримка, втрати, швидкість, кадри"
+   level: "ready"
+   stateless: true
+   onClicked: root.openCharts()
+   HoverHint { text: "Графіки потоків: затримка, втрати, швидкість, кадри, Starlink і пінг." }
   }
   // «Зв’язок» (owner 2026-12-23): its window's button. The link's state is in «Керування / Відео», the message and
   // the line, so the icon itself is calm.
