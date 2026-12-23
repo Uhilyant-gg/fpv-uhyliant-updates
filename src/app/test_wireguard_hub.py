@@ -575,7 +575,13 @@ def test_a_curly_apostrophe_in_the_user_name_does_not_break_the_command(tmp_path
         " | ForEach-Object { $_.Value } | Where-Object { $_ -like '*setup.ps1' }"
     )
     done = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + check],
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + check,
+        ],
         capture_output=True,
         encoding="utf-8",
         env=dict(os.environ, S=text),
@@ -585,4 +591,7 @@ def test_a_curly_apostrophe_in_the_user_name_does_not_break_the_command(tmp_path
 
 
 def test_every_powershell_quote_is_doubled():
-    assert wh._ps_quote("O\u2019Brien's \u2018a\u201a\u201b") == "'O\u2019\u2019Brien''s \u2018\u2018a\u201a\u201a\u201b\u201b'"
+    assert (
+        wh._ps_quote("O\u2019Brien's \u2018a\u201a\u201b")
+        == "'O\u2019\u2019Brien''s \u2018\u2018a\u201a\u201a\u201b\u201b'"
+    )

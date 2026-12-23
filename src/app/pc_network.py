@@ -22,7 +22,18 @@ REFRESH_MS = 5000
 SKIP_PREFIXES = ("loopback", "vEthernet", "docker", "br-", "veth", "virbr")
 SKIP_NAMES = re.compile(r"lo\d*", re.IGNORECASE)
 # Wi-Fi by the adapter's name in the Windows languages that do not call it «Wi-Fi» / «WLAN».
-WIFI_WORDS = ("wi-fi", "wifi", "wlan", "wireless", "бездрот", "беспровод", "безжич", "drahtlos", "sans fil", "inalámbric")
+WIFI_WORDS = (
+    "wi-fi",
+    "wifi",
+    "wlan",
+    "wireless",
+    "бездрот",
+    "беспровод",
+    "безжич",
+    "drahtlos",
+    "sans fil",
+    "inalámbric",
+)
 
 
 def skipped(name: str) -> bool:

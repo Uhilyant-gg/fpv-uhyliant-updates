@@ -37,7 +37,8 @@ def test_a_display_too_small_in_points_gets_a_scale_the_window_fits(width, heigh
 
 
 @pytest.mark.parametrize(
-    "width,height,scale", [(1920, 1080, 1.0), (1920, 1080, 1.25), (1920, 1080, 1.5), (2560, 1440, 2.0), (3840, 2160, 3.0)]
+    "width,height,scale",
+    [(1920, 1080, 1.0), (1920, 1080, 1.25), (1920, 1080, 1.5), (2560, 1440, 2.0), (3840, 2160, 3.0)],
 )
 def test_a_display_with_room_keeps_the_scale_windows_gave_it(width, height, scale):
     assert factor_for(width, height - TASKBAR, scale) is None
@@ -61,7 +62,10 @@ def test_only_the_small_display_is_changed_and_both_its_names_are_given():
     assert apply(env, monitors) == "\\\\.\\DISPLAY1=1.61;\\\\.\\DISPLAY6=1.13;DELL P2417H=1.13"
     assert env == {"QT_SCREEN_SCALE_FACTORS": "\\\\.\\DISPLAY1=1.61;\\\\.\\DISPLAY6=1.13;DELL P2417H=1.13"}
     # two monitors of one model: the smaller factor, so the window fits on either
-    twins = [dict(names=["A", "X"], width=1920, height=1032, scale=2.0), dict(names=["B", "X"], width=1366, height=728, scale=1.5)]
+    twins = [
+        dict(names=["A", "X"], width=1920, height=1032, scale=2.0),
+        dict(names=["B", "X"], width=1366, height=728, scale=1.5),
+    ]
     assert scale_factors(twins)["X"] == 1.13
 
 

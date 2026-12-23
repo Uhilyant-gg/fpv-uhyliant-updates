@@ -79,7 +79,9 @@ def test_a_user_name_the_oem_code_page_cannot_print_is_not_a_missing_rule():
     assert [c[0][0] for c in run.calls] == ["netsh", "powershell"], "read only: no administrator prompt"
     assert fr.allow_video_udp(program, OemRun(program), platform="win32") == "ok"
     # the rule really names an older install: said as before
-    assert fr.rule_state(program, OemRun(program, kept="C:\\Users\\Іван\\Old\\FPV-Uhyliant.exe"), fr.VIDEO_RULE) is False
+    assert (
+        fr.rule_state(program, OemRun(program, kept="C:\\Users\\Іван\\Old\\FPV-Uhyliant.exe"), fr.VIDEO_RULE) is False
+    )
     # Windows did not answer: not known = not allowed, never «ok»
     assert fr.rule_state(program, OemRun(program, powershell_code=1), fr.VIDEO_RULE) is False
 
