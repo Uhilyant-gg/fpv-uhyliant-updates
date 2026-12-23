@@ -176,6 +176,32 @@ jobs:
       - name: Run tooling unit tests (this shard's files)
         working-directory: tools
         run: python -m pytest -v -p no:cacheprovider -p ci_pytest .
+      - name: Which camera firmware the station is tested against (tools/ci/firmware_ref.txt)
+        if: ${{ matrix.shard == 1 }}
+        id: firmware
+        shell: bash
+        run: echo "ref=$(tr -d ' \r\n' < tools/ci/firmware_ref.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: ${{ matrix.shard == 1 }}
+        with:
+          repository: Uhilyant-gg/fpv-uhyliant-firmware
+          ref: ${{ steps.firmware.outputs.ref }}
+          path: firmware-under-test
+          persist-credentials: false
+      - name: The station's list on a camera - its own code, the camera's real scripts, the real cloud service (sh, then BusyBox)
+        if: ${{ matrix.shard == 1 }}
+        working-directory: src/app
+        shell: bash
+        env:
+          UH_FIRMWARE_DIR: ${{ github.workspace }}/firmware-under-test
+          UH_SHARD: ''
+        run: |
+          set -euo pipefail
+          python -m pytest -v -p no:cacheprovider -p no_skip test_camera_list_real.py
+          sudo apt-get install -y -qq busybox
+          mkdir -p /tmp/bb
+          for a in $(busybox --list); do [ "$a" = curl ] || ln -sf "$(command -v busybox)" "/tmp/bb/$a"; done
+          PATH=/tmp/bb:$PATH UHWG_SH="busybox sh" python -m pytest -v -p no:cacheprovider -p no_skip test_camera_list_real.py
       - name: Run launcher and updater boundary tests (every test file directly in src/; Windows runs the same)
         if: ${{ matrix.shard == 1 }}
         working-directory: src

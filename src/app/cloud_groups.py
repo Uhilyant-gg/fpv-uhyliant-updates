@@ -78,6 +78,17 @@ def leave_text(code) -> str:
 
 
 class GroupClient(cloud_api.CloudClient):
+    station = None  # () -> «<node>.<this PC's mailbox secret>»: which PC of the account calls ('' = not said)
+
+    def _as(self):
+        """The header that says which PC calls: the cloud gives a group's own data, and the list for a camera, only to a
+        station of the group (tools/meet_worker/group.js, ``proven``)."""
+        try:
+            said = str(self.station() or '') if callable(self.station) else ''
+        except Exception:  # noqa: BLE001 - no key store: asked as the account alone
+            said = ''
+        return {'X-Uh-Station': said} if re.fullmatch(r'[0-9a-f]{10}\.[\x21-\x7e]{20,200}', said) else None
+
     def mine(self, session) -> list:
         return plain_texts(list(self._call('GET', '/v1/group/mine', token=session.token).get('groups') or []))
 
@@ -92,12 +103,12 @@ class GroupClient(cloud_api.CloudClient):
 
     def read(self, session, gid, since=-1):
         """(version, group view or None when nothing is newer). CloudError 'not found' with ``.answer['state']``."""
-        answer = self._call('GET', '/v1/group/%s?since=%d' % (gid, since), token=session.token)
+        answer = self._call('GET', '/v1/group/%s?since=%d' % (gid, since), token=session.token, headers=self._as())
         group = answer.get('group')
         return int(answer.get('version') or 0), plain_texts(group) if isinstance(group, dict) else None
 
     def act(self, session, gid, action, body=None) -> dict:
-        return self._call('POST', '/v1/group/%s/%s' % (gid, action), body or {}, session.token)
+        return self._call('POST', '/v1/group/%s/%s' % (gid, action), body or {}, session.token, headers=self._as())
 
 
 # --- what the hub does with the cloud's group (pure: tested without a hub) -----------------------------------------
@@ -357,7 +368,11 @@ class CloudGroup(QObject):
         self._done.connect(lambda finish: finish())
         self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
         self.this_station = None  # GroupRuntime: () -> {node, wgKey, name} of this PC, in the worker thread
+        self.proof = None  # GroupRuntime: () -> «<node>.<mailbox secret>» of this PC (GroupClient.station)
+        if isinstance(self._client, GroupClient):
+            self._client.station = lambda: self.proof() if callable(self.proof) else ''
         self._applied_said = (0, '')
+        self._saw_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
         self._timer = QTimer(self)
         self._timer.setInterval(MEMBER_EVERY_MS)
@@ -502,7 +517,8 @@ class CloudGroup(QObject):
         if not mine or not said or all(mine.get(k) == v for k, v in said.items()):
             return version, group
         try:
-            answer = self._client.act(session, gid, 'station', station)
+            # «known»: only said again, a PC that is not in the group is never put into it by this
+            answer = self._client.act(session, gid, 'station', dict(station, known=True))
         except cloud_api.CloudError as error:
             if error.code == 'offline':
                 raise
@@ -623,8 +639,13 @@ class CloudGroup(QObject):
         # A station still in flight keeps the old generation «not applied»: the password changes after it lands.
         applied = applied_gen if plan['wait'] or any(n in addresses for n in plan['remove']) else gen
         body = {'node': state.node_id, 'key': wg.hub_key(), 'endpoints': list(wg.endpoints() or [])[:8]}
-        # the server PC's own SSH key: a member's station writes it onto the group's cameras with the others (access)
-        ssh = ' '.join(str((self.this_station() if self.this_station else {}).get('ssh') or '').split()[:2])
+        # the server PC's own SSH key: a member's station writes it onto the group's cameras with the others (access);
+        # its mailbox and version: the cloud tells by them that this PC knows the direct tunnels and which PC calls
+        own = self.this_station() if self.this_station else {}
+        ssh = ' '.join(str(own.get('ssh') or '').split()[:2])
+        more = {k: str(own[k]) for k in ('meet', 'v') if own.get(k) and own.get('wgKey') == body['key']}
+        # the generation it has SEEN (it may wait for a landing to reach it): «забере після посадки», not «не вмикався»
+        saw = gen if int(hub_info.get('saw') or 0) < gen else 0
         known = {
             s.get('node'): s.get('wgAddress', '') for m in group.get('members') or [] for s in m.get('stations') or []
         }
@@ -634,11 +655,16 @@ class CloudGroup(QObject):
             or list(hub_info.get('endpoints') or []) != body['endpoints']
             or any(known.get(n, a) != a for n, a in addresses.items())
             or (ssh and hub_info.get('ssh') != ssh)
+            or any(hub_info.get(k) != v for k, v in more.items())
             or (applied > int(hub_info.get('applied') or 0) and self._applied_said != (applied, gid))
+            or (saw and self._saw_said != (saw, gid))
         ):
-            said = dict(body, addresses=addresses, applied=applied, **({'ssh': ssh} if ssh else {}))
+            said = dict(body, addresses=addresses, applied=applied, **({'ssh': ssh} if ssh else {}), **more)
+            if saw:
+                said['saw'] = saw
             self._client.act(session, gid, 'hub', said)
             self._applied_said = (applied, gid)  # once: a cloud before 2.1.49 does not keep it
+            self._saw_said = (saw, gid)
         return applied
 
     # --- what GroupRuntime shows ------------------------------------------------------------------------------

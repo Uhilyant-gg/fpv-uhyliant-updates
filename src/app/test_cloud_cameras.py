@@ -58,13 +58,13 @@ class Side:
     def boot(self):
         """A (re)start of the program: everything from the disk again."""
 
-        def transport(method, url, body=None, token='', timeout=10):
+        def transport(method, url, body=None, token='', timeout=10, headers=None):
             if not self.online:
                 raise cloud_api.Offline()
             action = url.rsplit('/', 1)[1]
             if action in ('camera', 'uncamera', 'release'):
                 self.sent.append((action, body))
-            return cloud_api.http(method, url, body, token, timeout)
+            return cloud_api.http(method, url, body, token, timeout, headers)
 
         self.group = CloudGroup(
             '',
@@ -454,7 +454,9 @@ def says(side, n):
     who = {'owner': 'A', 'pilot': 'B'}[side.who]
     ssh = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + who * 43
     station = {'node': NODES[side.who], 'wgKey': WG[side.who], 'name': f'ПК {n}', 'v': '2.2.0', 'ssh': ssh}
-    side.group.this_station = lambda: dict(station, meet=f'{n:032x}')
+    secret = f'{n:048x}'  # its mailbox secret: the cloud tells by it which PC of the account calls
+    side.group.this_station = lambda: dict(station, meet=__import__('meet').hub_id_for(WG[side.who], secret))
+    side.group.proof = lambda: f'{NODES[side.who]}.{secret}'
     return ssh
 
 
@@ -478,7 +480,8 @@ def test_the_stations_of_a_camera_come_from_the_cloud_once_every_station_knows_t
     first_sig = one.cameras.access_sig('c1')
     ssh_one = says(one, 1)
     one.look()
-    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'the other PC was on lately and is older'
+    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'the other PC is at work and is older'
+    assert one.group.group['direct'] == {'ready': False, 'waits': [NODES['pilot']]}
     ssh_two = says(two, 2)
     two.look()
     one.look()
@@ -500,7 +503,12 @@ def test_the_stations_of_a_camera_come_from_the_cloud_once_every_station_knows_t
     assert camera_says(world.url, secret, wg, got['word']) == box
     one.look()
     again = one.cameras.access_for('c1', wg, box)
-    assert again['word'] == '' and again['address'].startswith('10.7')
+    assert again['word'] == '' and again['address'].startswith('10.7') and again['ownN'] is None
+    # somebody was taken off the camera: its mailbox secret is made anew, which takes a new word
+    assert len(one.cameras.access_for('c1', wg, box, renew=True)['word']) == 32
+    # … and none is asked for a camera that has not reached the cloud since the last one (the list all the same)
+    quiet = one.cameras.access_for('c1', wg, 'e' * 32, new_word=False)
+    assert quiet['state'] == 'ok' and quiet['word'] == '' and len(quiet['stations']) == 2
     assert one.cameras.access_sig('c1') != first_sig
     # offline: nothing is given, nothing is written
     one.online = False

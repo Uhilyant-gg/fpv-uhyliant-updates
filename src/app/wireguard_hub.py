@@ -1122,6 +1122,8 @@ class WireGuardHub(QObject):
         self._direct_worker = gui_offload.Worker("wireguard-direct")
         self._ways: dict[str, str] = {}  # camera id -> "direct" | "hub": the host it is talked to at now
         self._way_heard: set[str] = set()  # cameras whose agent was answering on the direct path a second ago
+        self._way_down: dict[str, float] = {}  # camera id -> since when its present host is silent, in a flight
+        self._way_clock = time.monotonic
         self._hub_knock: dict[str, bool] = {}  # a member's own knock at a camera's hub address (the direct one silent)
         self._agent_alive = _agent_alive
         self._net_note = ""  # this PC's own network sits on the drones' addresses (said in «Зв’язок»)
@@ -1411,6 +1413,14 @@ class WireGuardHub(QObject):
         """This station's own address on the direct network ("" before WireGuard is set up)."""
         return self._direct.own_address() if valid_key(self.own_key()) else ""
 
+    def direct_proof(self) -> str:
+        """«<this station's place>.<its mailbox secret>»: how the cloud tells which PC of the account calls (the
+        mailbox id this station said in its group is made of that secret and its key). "" without a key."""
+        from group_server import wg_node
+
+        key = self.own_key()
+        return f"{wg_node(key)}.{self._direct.secret()}" if valid_key(key) and self._direct.box_id() else ""
+
     def direct_box(self) -> str:
         """This station's id in the cloud's mailbox: what a camera keeps beside this station's peer."""
         return self._direct.box_id()
@@ -1451,7 +1461,6 @@ class WireGuardHub(QObject):
         port = self._reach.get("externalPort") if self._reach.get("map") else 0
         return port if isinstance(port, int) and 0 < port < 65536 else PORT
 
-    @Slot()
     # --- «Через WireGuard»: one connection, two hosts (the camera's direct address and its place on the hub) --------
     def way_of(self, camera_id) -> str:
         """ "direct", "hub" or "" (the camera has no tunnel address here)."""
@@ -1491,7 +1500,16 @@ class WireGuardHub(QObject):
             self._way_heard.discard(camera_id)
             self._direct.hurry()
         was = self._ways.get(camera_id, "")
-        now = direct_tunnels.pick(was, bool(direct), direct_alive, bool(hub), hub_alive, bool(self.flying()))
+        flying = bool(self.flying())
+        if flying and was in ("direct", "hub") and not (direct_alive if was == "direct" else hub_alive):
+            # In a flight the host is left only when it has been silent for a while: a few lost packets on a poor
+            # link are not a dead path, and every move costs the video a restart.
+            since = self._way_down.setdefault(camera_id, self._way_clock())
+            if self._way_clock() - since < direct_tunnels.WAY_HOLD_S:
+                direct_alive, hub_alive = (True, hub_alive) if was == "direct" else (direct_alive, True)
+        else:
+            self._way_down.pop(camera_id, None)
+        now = direct_tunnels.pick(was, bool(direct), direct_alive, bool(hub), hub_alive, flying)
         if now == was:
             return False
         if now:

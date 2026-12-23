@@ -60,6 +60,12 @@ def kind_of(value: str) -> str:
     return "camera" if int(ip) >= BASE["camera"] else "station"
 
 
+def n_of(key: str, kind: str, value: str):
+    """Which address of this key ``value`` is (its n), None when it is none of them."""
+    value = str(value or "").strip()
+    return next((n for n in range(MAX_N + 1) if value and address(key, kind, n) == value), None)
+
+
 def first_free(key: str, kind: str, taken) -> tuple[str, int]:
     """The first address of this key that nobody in ``taken`` has, and its n; ("", -1) when there is none."""
     used = {str(one) for one in taken}

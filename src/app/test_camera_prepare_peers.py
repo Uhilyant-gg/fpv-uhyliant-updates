@@ -18,6 +18,7 @@ class Hub:
 
     def __init__(self, n=1, member=True):
         self.n, self.member, self.direct = n, member, []
+        self.own_n, self.camera_n, self.refuse_n = 0, [], False
 
     def ready(self):
         return True
@@ -38,7 +39,13 @@ class Hub:
         return key(self.n)
 
     def direct_address(self):
-        return f'10.64.0.{self.n + 2}'
+        return f'10.64.{self.own_n}.{self.n + 2}'
+
+    def direct_own_n(self, n):
+        if self.refuse_n:
+            return False
+        self.own_n = n
+        return True
 
     def direct_box(self):
         return f'{self.n:032x}'
@@ -48,6 +55,7 @@ class Hub:
 
     def direct_camera(self, camera_id, camera_key, box=None, n=None):
         self.direct.append((camera_id, camera_key, box))
+        self.camera_n.append(n)
         return '10.72.0.9'
 
 
@@ -63,6 +71,9 @@ class Uhwg(Camera):
     def __init__(self, api=2, armed=False, **kw):
         super().__init__(**kw)
         self.api, self.armed = api, armed
+        # kept_lost: its writer's «it is me» does not arrive (the session went with the link); takes_back: the camera
+        # then puts back what it had; renew / looked / box: what its status says
+        self.kept_lost, self.takes_back, self.renew, self.looked, self.box, self.before = 0, False, False, -1, BOX, None
         self.conf, self.peers, self.keys, self.pending, self.applied, self.kept, self.refuse_code = (
             '',
             [],
@@ -76,11 +87,19 @@ class Uhwg(Camera):
     def shell(self, host, user, password):
         session = super().shell(host, user, password)
         camera, run = self, session.run
+        if camera.takes_back and camera.pending and camera.before:
+            # nobody said «it is me» in 120 s: what it had comes back by itself
+            camera.conf, camera.peers, camera.keys = camera.before
+            camera.pending, camera.before = '', None
 
         def answer(command):
             if command == camera_peers.STATUS_COMMAND:
-                api = f'api={camera.api}\nbox={BOX}\n' if camera.api else ''
-                return 0, f'pub={CAMERA_KEY}\n{api}pending={"yes" if camera.pending else "no"}\nflying=no\nstate=up\n'
+                api = f'api={camera.api}\nbox={camera.box}\n' if camera.api else ''
+                more = f'renew={"yes" if camera.renew else "no"}\nlooked={camera.looked}\n'
+                return (
+                    0,
+                    f'pub={CAMERA_KEY}\n{api}pending={"yes" if camera.pending else "no"}\nflying=no\n{more}state=up\n',
+                )
             if command == wireguard_hub.PUBKEY_COMMAND:
                 return 0, CAMERA_KEY + '\n'
             if command == camera_peers.PEER_LIST_COMMAND:
@@ -96,6 +115,9 @@ class Uhwg(Camera):
                     return camera.refuse_code, ''
                 text = command[len("printf '%s' '") : -len("' | /usr/bin/uhwg apply")]
                 lines = text.splitlines()
+                camera.before = camera.before or (camera.conf, camera.peers, camera.keys)
+                if camera.renew and any(x.startswith('word=') for x in lines):
+                    camera.renew, camera.box = False, 'e' * 32  # a new secret: a new mailbox id
                 camera.applied.append(lines)
                 camera.conf = ''.join(
                     x + '\n' for x in lines if x.split('=')[0] in ('address', 'allowed', 'hub_key', 'endpoint')
@@ -110,10 +132,13 @@ class Uhwg(Camera):
                 return 0, ''
             if command.startswith('/usr/bin/uhwg kept '):
                 node = command.split()[-1]
+                if camera.kept_lost:
+                    camera.kept_lost -= 1
+                    return 255, ''
                 camera.kept.append(node)
                 if camera.pending != node:
                     return 2, ''
-                camera.pending = ''
+                camera.pending, camera.before = '', None
                 return 0, ''
             if '| /usr/bin/uhwg set' in command:
                 camera.conf = ''.join(x + '\n' for x in command.split("'")[3::2] if '=' in x)
@@ -154,7 +179,8 @@ def test_the_group_s_stations_are_written_once_whole_and_confirmed():
     said = []
     prep.stationAdded.connect(lambda device_id, who: said.append((device_id, who)))
     prep.check()
-    noted = devices.prepared['c1']['peers']
+    noted = dict(devices.prepared['c1']['peers'])
+    assert abs(noted.pop('at') - __import__('time').time()) < 60, 'when it was looked at'
     assert noted == {'state': 'ok', 'stations': 2, 'kept': True, 'word': False, 'sig': 's1'}
     assert len(camera.applied) == 1 and camera.kept == [wg_node(key(1))], 'kept in the same session'
     lines = camera.applied[0]
@@ -255,3 +281,117 @@ def test_the_camera_refuses_and_nothing_is_said_done():
         prepared(devices)
         assert prep._peers_due('c1', devices.prepared['c1']), 'tried again'
     assert camera_item()  # fixtures of test_camera_prepare stay as they are
+
+
+def look_again(prep, devices):
+    """The next look at a camera that is on the home screen (the first check after a preparation only writes its id)."""
+    prepared(devices)
+    prep._wg_next.clear()
+    prep.check()
+    if not prep._wg_next:
+        prep.check()
+    return prepared(devices)
+
+
+def test_a_list_its_writer_could_not_confirm_is_not_done_and_is_confirmed_within_seconds():
+    """The first list goes over the link it changes: the session may go before «it is me» arrives."""
+    camera, hub = Uhwg(), Hub(1)
+    camera.kept_lost = 1
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=hub, access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    said = []
+    prep.stationAdded.connect(lambda device_id, who: said.append(who))
+    prep.check()
+    noted = devices.prepared['c1']['peers']
+    assert noted['state'] == 'unkept' and noted['kept'] is False and noted['tries'] == 1 and said == []
+    assert camera.pending, 'the camera still waits for its writer'
+    assert devices.prepared['c1']['cloudPass'] == {'state': 'direct'}, 'the way before is not written over it'
+    soon = prep._wg_next.get('c1', 0) - prep._clock()
+    assert soon <= camera_peers.UNKEPT_S, 'looked at again before the camera takes it back (120 s)'
+    prepared(devices)
+    assert prep._peers_due('c1', devices.prepared['c1'])
+    look_again(prep, devices)
+    noted = devices.prepared['c1']['peers']
+    assert noted['state'] == 'same' and 'tries' not in noted and not camera.pending
+    assert len(camera.applied) == 1, 'said «it is me», nothing written again'
+
+
+def test_a_list_nobody_can_confirm_is_not_written_in_a_loop():
+    camera = Uhwg()
+    camera.kept_lost, camera.takes_back = 99, True
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    for expected in (1, 2, 3):
+        assert devices.prepared['c1']['peers']['tries'] == expected
+        if expected < 3:
+            look_again(prep, devices)
+    assert len(camera.applied) == 3
+    wait = prep._wg_next['c1'] - prep._clock()
+    assert wait > camera_peers.CHECK_S - 5, 'after a few, only now and then'
+
+
+def test_a_list_in_place_is_looked_at_again_now_and_then():
+    camera = Uhwg()
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    item = prepared(devices)
+    noted = item['openipcIdentity']['prepared']['peers']
+    assert not prep._peers_due('c1', item['openipcIdentity']['prepared']), 'just looked at'
+    # somebody else wrote over it meanwhile (a station of an older kind, a camera reset by hand)
+    camera.peers = camera.peers[:1]
+    noted['at'] -= camera_peers.CHECK_S + 1
+    assert prep._peers_due('c1', item['openipcIdentity']['prepared'])
+    prep._wg_next.clear()
+    prep.check()
+    if not prep._wg_next:
+        prep.check()
+    assert len(camera.applied) == 2 and len(camera.peers) == 2 and devices.prepared['c1']['peers']['state'] == 'ok'
+    # a note from before the checks (no time in it) is looked at once
+    del noted['at']
+    assert prep._peers_due('c1', {'peers': noted})
+
+
+def test_a_mailbox_secret_made_anew_takes_a_word_and_its_new_id_is_used_at_once():
+    camera, hub, asked = Uhwg(), Hub(1), []
+    camera.renew = True
+
+    def access(device_id, camera_key, box, **more):
+        asked.append(more)
+        return group_access(1, 2, word='c' * 32 if more.get('renew') else '')(device_id, camera_key, box)
+
+    prep, devices = make(camera, passwords=KeyStore(1), wireguard=hub, access=access, access_sig=lambda d: 's')
+    prep.check()
+    assert asked == [{'renew': True}]
+    assert hub.direct == [('c1', CAMERA_KEY, 'e' * 32)], 'the camera is looked for under its new id, not the old one'
+    # the word was given and the camera has not reached the cloud since: no new one at every look
+    look_again(prep, devices)
+    assert asked[-1] == {'new_word': False}
+    camera.looked = 40
+    look_again(prep, devices)
+    assert asked[-1] == {}
+
+
+def test_the_address_the_group_gave_after_a_clash_is_used():
+    import direct_address
+
+    camera, hub = Uhwg(), Hub(1)
+    third = direct_address.address(CAMERA_KEY, 'camera', 2)
+
+    def access(device_id, camera_key, box):
+        return dict(group_access(1, 2)(device_id, camera_key, box), ownN=3, address=third)
+
+    prep, devices = make(camera, passwords=KeyStore(1), wireguard=hub, access=access, access_sig=lambda d: 's')
+    prep.check()
+    assert hub.own_n == 3 and hub.camera_n == [2]
+    assert f'address={third}/32' in camera.applied[0]
+    # this station's address cannot change now (a drone is flown): nothing is written
+    camera, hub = Uhwg(), Hub(1)
+    hub.refuse_n = True
+    prep, devices = make(camera, passwords=KeyStore(1), wireguard=hub, access=access, access_sig=lambda d: 's')
+    prep.check()
+    assert devices.prepared['c1']['peers']['state'] == 'wait' and camera.applied == []

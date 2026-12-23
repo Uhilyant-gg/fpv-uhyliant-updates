@@ -38,6 +38,7 @@ MAX_CAMERAS = 32  # the mailbox takes 32 ids in `want`
 ROTATE_S = 6  # a silent camera: its next address after this (a WireGuard handshake is tried again every 5 s)
 KNOCK_WAIT_S = 3  # … and waited for this long at most (the knock's own time-out is shorter)
 LISTEN_PORT = 51847  # the port every station's tunnel listens on itself (wireguard_hub.PORT)
+WAY_HOLD_S = 2.0  # in a flight a camera's host is left only after it was silent this long on top of the 3 s unheard
 KNOCK_S = 60  # a silent camera is knocked on (a TCP connect, no login) at most this often once the first minute is over
 FAST_S = 60
 PACE = ((FAST_S, 3), (300, 10), (3600, 30))
@@ -235,6 +236,10 @@ class Direct:
     # --- what the tunnel is told ---
     def own_address(self) -> str:
         return direct_address.address(self._own_key(), "station", self.own_n)
+
+    def secret(self) -> str:
+        """This station's mailbox secret (it proves this PC to the cloud; never shown, never logged)."""
+        return self._token.get()
 
     def box_id(self) -> str:
         """This station's id in the mailbox ("" without a key): what a camera keeps beside this station's peer."""

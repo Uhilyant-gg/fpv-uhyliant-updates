@@ -885,7 +885,7 @@ class CameraPreparation(QObject):
         group that is not there yet keeps the way before: the group's SSH keys and the camera's pass."""
         wireguard = self._wireguard_step(session, device_id)
         peers = self._peers_step(session, device_id)
-        if peers.get("state") in ("ok", "same"):
+        if peers.get("state") in ("ok", "same", "unkept"):
             return {"wireguard": wireguard, "keys": "direct", "cloudPass": {"state": "direct"}, "peers": peers}
         return {
             "wireguard": wireguard,
@@ -901,15 +901,21 @@ class CameraPreparation(QObject):
             return ""
 
     def _peers_due(self, device_id, prepared) -> bool:
-        """The stations on this camera are to be looked at: never done here, the group's list changed since, or the
-        last time nothing could be written (then at the pace of ``_wg_next``)."""
+        """The stations on this camera are to be looked at: never done here, the group's list changed since, the last
+        time nothing could be written or its writer could not confirm it (then at the pace of ``_wg_next``), or it is
+        simply time to see that the camera still holds it (somebody else may have written over it)."""
         noted = prepared.get("peers") or {}
         sig = self._sig(device_id)
         if not sig:
             return False
         if noted.get("sig") != sig:
             return True
-        return noted.get("state") not in ("ok", "same", "old", "hub") or bool(noted.get("word"))
+        if noted.get("state") not in ("ok", "same", "old", "hub") or bool(noted.get("word")):
+            return True
+        at = noted.get("at")
+        if noted.get("state") in ("ok", "same") and isinstance(at, (int, float)):
+            return not 0 <= time.time() - at < camera_peers.CHECK_S
+        return noted.get("state") in ("ok", "same")  # a note from before the checks: looked at once
 
     def access_notes(self) -> list:
         return list(self._access_notes)
@@ -946,9 +952,36 @@ class CameraPreparation(QObject):
         hub, own = self._wireguard, self._own_station()
         if hub is None or not own:
             return {"state": "no-hub"}
-        return dict(self._peers_work(session, device_id, hub, own), sig=self._sig(device_id))
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
+        before = (((item or {}).get("openipcIdentity") or {}).get("prepared") or {}).get("peers") or {}
+        result = dict(
+            self._peers_work(session, device_id, hub, own, before), sig=self._sig(device_id), at=int(time.time())
+        )
+        if result.get("state") == "unkept":
+            # written, and its writer could not say «it is me»: not done. Counted, so it is not written in a loop.
+            result["tries"] = int(before.get("tries") or 0) + 1
+        return result
 
-    def _peers_work(self, session, device_id, hub, own) -> dict:
+    def _access_now(self, device_id, camera_key, status, before) -> dict:
+        """The cloud's list for this camera (cloud_cameras.access_for). A new word is asked for a camera whose mailbox
+        secret is to be made anew; none while the camera has not reached the cloud since the last one was given (a
+        camera with no internet would get a word, and a write, at every look)."""
+        if not callable(self._access):
+            return {"state": "alone"}
+        more = {}
+        if status["renew"]:
+            more["renew"] = True
+        if before.get("word") and status["looked"] < 0:
+            more["new_word"] = False
+        try:
+            access = dict(self._access(device_id, camera_key, status["box"], **more))
+        except Exception:  # noqa: BLE001 - no list = nothing touched
+            return {"state": "wait"}
+        if "new_word" in more:
+            access["wordHeld"] = True  # still owed: asked for once the camera reaches the cloud
+        return access
+
+    def _peers_work(self, session, device_id, hub, own, before=None) -> dict:
         _, out = session.run(camera_peers.STATUS_COMMAND)
         status = camera_peers.parse_status(out)
         if status["api"] < camera_peers.API or not status["box"]:
@@ -960,12 +993,13 @@ class CameraPreparation(QObject):
         camera_key = ((out or "").strip().splitlines() or [""])[-1]
         if code != 0 or not wireguard_hub.valid_key(camera_key):
             return {"state": "failed"}
-        try:
-            access = (
-                self._access(device_id, camera_key, status["box"]) if callable(self._access) else {"state": "alone"}
-            )
-        except Exception:  # noqa: BLE001 - no list = nothing touched
-            access = {"state": "wait"}
+        access = self._access_now(device_id, camera_key, status, before or {})
+        own_n = access.get("ownN")
+        if isinstance(own_n, int) and hasattr(hub, "direct_own_n"):
+            # the cloud gave this station another address (its first one is somebody's in the group)
+            if not hub.direct_own_n(own_n):
+                return {"state": "wait"}
+            own = self._own_station() or own
         _, out = session.run(camera_peers.PEER_LIST_COMMAND)
         current = camera_peers.parse_peers(out)
         member = bool(getattr(hub, "member_now", lambda: False)())
@@ -1005,20 +1039,29 @@ class CameraPreparation(QObject):
             if code != 0:
                 return {"state": camera_peers.REFUSED.get(code, "failed")}
             kept, _ = session.run(camera_peers.kept_command(own["node"]))
+            _, out = session.run(camera_peers.STATUS_COMMAND)
+            after = camera_peers.parse_status(out)
             names = access.get("names") or {}
             from group_server import wg_node
 
             new = [k for k in camera_peers.added(want, current) if k != own["key"]]
+            # Done only when the camera itself says nothing waits: a writer whose word did not arrive (the link it
+            # wrote over was made anew, the session went) would have its list taken back by the camera in 120 s.
+            done = after["api"] >= camera_peers.API and not after["pending"] and (kept == 0 or bool(after["box"]))
             result = {
-                "state": "ok",
+                "state": "ok" if done else "unkept",
                 "stations": len(want["peers"]),
-                "added": [names.get(wg_node(k)) or "станція " + wg_node(k) for k in new],
-                "kept": kept == 0,
+                "added": [names.get(wg_node(k)) or "станція " + wg_node(k) for k in new] if done else [],
+                "kept": done,
                 "word": bool(word),
             }
+            if after["box"]:
+                status = dict(status, box=after["box"])  # a mailbox secret made anew: its new id, at once
+        if access.get("wordHeld"):
+            result["word"] = True
         # the camera as this station's own peer (the group server's PC talks to it through its hub as before)
         if any(p[0] == own["key"] for p in want["peers"]):
-            hub.direct_camera(device_id, camera_key, status["box"])
+            hub.direct_camera(device_id, camera_key, status["box"], direct_address.n_of(camera_key, "camera", address))
         return result
 
     def _wireguard_step(self, session, device_id) -> dict:
@@ -1234,7 +1277,12 @@ class CameraPreparation(QObject):
             self._note_access(device_id, peers)
             prepared = dict(prepared, peers={k: v for k, v in peers.items() if k != "added"})
             self._devices.mark_prepared(device_id, prepared)
-            if peers.get("word"):
+            if peers.get("state") == "unkept":
+                # its writer says «it is me» at the next look (the camera waits 120 s for it); after a few writes
+                # nobody could confirm, only now and then
+                soon = int(peers.get("tries") or 0) <= camera_peers.UNKEPT_TRIES
+                self._wg_next[device_id] = self._clock() + (camera_peers.UNKEPT_S if soon else camera_peers.CHECK_S)
+            elif peers.get("word"):
                 # the camera says the cloud's word at its next look: looked at again later, not every 5 minutes
                 self._wg_next[device_id] = self._clock() + RECHECK_S * 6
         if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "failed"):

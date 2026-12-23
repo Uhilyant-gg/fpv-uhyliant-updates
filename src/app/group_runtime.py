@@ -482,6 +482,7 @@ class GroupRuntime(QObject):
         if mode == 'member' and server.get('status') != 'approved':
             gid = ''  # a station still joining asks through its CloudJoin
         cloud.this_station = self._this_station
+        cloud.proof = lambda: getattr(self.wireguard_hub, 'direct_proof', lambda: '')()
         cloud.link(gid, hub)
         if mode == 'owner' and self._state.ready and not gid and cloud.available and not self._cloud_making:
             self._cloud_create()

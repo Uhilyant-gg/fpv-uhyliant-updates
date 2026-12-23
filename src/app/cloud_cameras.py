@@ -322,8 +322,11 @@ class CloudCameras(QObject):
         whole += [cloud.get('id'), cloud.get('meet'), cloud.get('wg'), cloud.get('address')]
         return hashlib.sha256(json.dumps(whole, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 
-    def access_for(self, device_id, camera_key, box) -> dict:
-        """What this station writes onto the camera now: {state, stations, hub, word, address, names}.
+    def access_for(self, device_id, camera_key, box, renew=False, new_word=True) -> dict:
+        """What this station writes onto the camera now: {state, stations, hub, word, address, names, ownN}.
+        renew: the camera makes its mailbox secret anew with the next word (somebody was taken off it); new_word=False: no
+        new word now (the camera has not reached the cloud since the last one). ownN: which of its addresses the group
+        gave this station (None: the first, as ever).
 
         state: «ok» (the cloud's list for a camera of the group), «alone» (in no group: this station is added to what
         the camera has), «wait» (not every station of the group knows the direct tunnels yet, or the cloud did not
@@ -346,8 +349,9 @@ class CloudCameras(QObject):
         cloud = next((shown[k] for k in keys if k in shown), None)
         adders, own_node = self._adders()
         mine = cloud.get('owner') == group['me'] if cloud else is_mine(item, group, adders, own_node)
+        ask = cloud is None or cloud.get('meet') != box or cloud.get('wg') != camera_key or bool(renew)
         word = ''
-        if mine and (cloud is None or cloud.get('meet') != box or cloud.get('wg') != camera_key):
+        if mine and ask and new_word:
             error, answer = self._group.call_now('camera', dict(self._body(keys, name_of(item)), bind=True), gid)
             if error:
                 return {'state': 'wait', 'error': error}
@@ -371,7 +375,17 @@ class CloudCameras(QObject):
             'word': word,
             'address': address,
             'names': names,
+            'ownN': self._own_n(group, own_node),
         }
+
+    def _own_n(self, group, node):
+        """Which of its addresses the group gave this PC's station (None: not said, or the first one)."""
+        import cloud_groups
+        import direct_address
+
+        mine = cloud_groups.my_station(group, node) or {}
+        n = direct_address.n_of(str(mine.get('wgKey') or ''), 'station', mine.get('address'))
+        return n if n else None
 
     # --- what is said ------------------------------------------------------------------------------------------
     def state_of(self, device_id) -> str:

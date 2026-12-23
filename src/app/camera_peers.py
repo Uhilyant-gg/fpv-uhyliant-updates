@@ -15,21 +15,25 @@ Rules kept here:
 * the group server's PC is the hub's peer on the camera (one key = one WireGuard peer): never a station line, its SSH
   key all the same;
 * nothing is written when nothing differs (no flash wear, no link restart);
-* direct mode only when every station of the group that was on in the last 14 days knows it, the group server's PC
-  too: an older one would write its own, shorter list back (it tells by what a station says of itself in the cloud, never by a version number).
+* direct mode only while no station of an older kind is at work in the group, the group server's PC too: an older one
+  would write its own, shorter list back. The cloud tells (``group.direct``): it sees who reads the group and how, a
+  station only what the others once said of themselves.
+* a list its writer could not confirm (``kept``) is not done: looked at again within seconds, and now and then for as
+  long as the camera is this station's.
 """
 
 from __future__ import annotations
 
 import re
 import shlex
-import time
 
 UHWG = "/usr/bin/uhwg"
 STATUS_COMMAND = f"{UHWG} status 2>/dev/null"
 PEER_LIST_COMMAND = f"{UHWG} peer list 2>/dev/null"
 API = 2  # `uhwg status` says api=2: apply, kept, a line per station, the mailbox
-SEEN_DAYS = 14
+CHECK_S = 1800  # a list that is in place is looked at again this often (a camera on the ground, nobody flying it)
+UNKEPT_S = 20  # a list its writer could not confirm: looked at again this soon (the camera waits 120 s for it)
+UNKEPT_TRIES = 2  # … so many times in a row, then at the calm pace: no writing in a loop
 MAX_STATIONS = 32
 KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
 NODE = re.compile(r"[0-9a-f]{10}")
@@ -42,7 +46,9 @@ REFUSED = {2: "failed", 3: "armed", 4: "full"}  # uhwg apply
 
 
 def parse_status(text) -> dict:
-    """``uhwg status`` → {api, box, pending, flying}; api 0 for a firmware before the direct tunnels."""
+    """``uhwg status`` → {api, box, pending, flying, renew, looked}; api 0 for a firmware before the direct tunnels.
+    renew: somebody was taken off this camera, its mailbox secret is made anew with the next cloud's word; looked: how
+    many seconds ago it last reached the cloud (-1: not in this run)."""
     fields = dict(line.split("=", 1) for line in str(text or "").splitlines() if "=" in line and " " not in line)
     try:
         api = int(fields.get("api", "0"))
@@ -54,6 +60,8 @@ def parse_status(text) -> dict:
         "box": box if BOX.fullmatch(box) else "",
         "pending": fields.get("pending") == "yes",
         "flying": fields.get("flying", "no") != "no",
+        "renew": fields.get("renew") == "yes",
+        "looked": int(fields["looked"]) if re.fullmatch(r"-?\d{1,9}", fields.get("looked", "")) else -1,
     }
 
 
@@ -74,27 +82,19 @@ def knows_direct(station) -> bool:
     return bool(station.get("meet") and station.get("ssh") and station.get("address"))
 
 
-def direct_ready(group, now=None) -> bool:
-    """Every station of the group that was on in the last 14 days knows the direct tunnels, and so does the group
-    server's own PC (it says its SSH key with the hub: without it the list would take its login off the cameras, and an
-    older one would write its own config back). False for a group nobody has said anything in yet."""
-    today = int((time.time() if now is None else now) // 86400)
-    hub = str(((group or {}).get("hub") or {}).get("node") or "")
-    if hub and not ((group or {}).get("hub") or {}).get("ssh"):
-        return False
-    any_knows = False
-    for member in (group or {}).get("members") or []:
-        for station in member.get("stations") or []:
-            if station.get("node") == hub:
-                continue
-            seen = station.get("seen")
-            if not isinstance(seen, int):
-                seen = int((station.get("at") or 0) // 86400)
-            if knows_direct(station):
-                any_knows = True
-            elif today - seen <= SEEN_DAYS:
-                return False
-    return any_knows or bool(hub)
+def direct_ready(group) -> bool:
+    """The group's cameras take station lists now: the cloud's word (``group.direct.ready``, tools/meet_worker/group.js
+    ``directOf``). It is false while a station of an older kind is at work in the group (its login would go off the
+    cameras, and it would write its own list back), the group server's PC too; a cloud that does not say it: false."""
+    direct = (group or {}).get("direct")
+    return isinstance(direct, dict) and direct.get("ready") is True
+
+
+def direct_waits(group) -> list[str]:
+    """The stations (their places in the group) the direct tunnels wait for: they are to be updated."""
+    direct = (group or {}).get("direct")
+    waits = direct.get("waits") if isinstance(direct, dict) else None
+    return [str(n) for n in waits if NODE.fullmatch(str(n))] if isinstance(waits, list) else []
 
 
 def ssh_line(line, node) -> str:
