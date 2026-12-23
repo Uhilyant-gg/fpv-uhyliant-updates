@@ -46,7 +46,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "Панель розробника"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+   Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
 
   // Grant / take back / tester by e-mail (an e-mail with no account yet keeps them till it signs up).

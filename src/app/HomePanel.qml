@@ -198,7 +198,7 @@ Item {
    }
    ColumnLayout {
     spacing: 0
-    PlainText { text: "ФПВ УХИЛЯНТ"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
+    PlainText { objectName: "homeStationName"; text: "FPV Uhyliant"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
     // «Станція (розробка)»: the window has no system title bar, so the header says which code runs.
     readonly property string devStation: typeof appDevStation !== "undefined" ? appDevStation : ""
     PlainText { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? theme.warn : theme.textDim; font.pixelSize: 12 }
@@ -372,7 +372,8 @@ Item {
      PlainText { text: "Сервери"; color: theme.text; font: serversButton.font }
      PlainText {
       visible: text !== ""
-      text: serversButton.current ? "· " + serversButton.current.name : ""
+      // The local one's long name never fits the pill: one word of it (audit E10).
+      text: serversButton.current ? "· " + (serversButton.current.mode === "local" ? "Локально" : serversButton.current.name) : ""
       color: theme.textDim; font.pixelSize: 13; elide: Text.ElideRight; Layout.maximumWidth: 150
      }
      PlainText { text: serversPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
@@ -599,7 +600,9 @@ Item {
     // A camera got a password of its own that only this PC holds (owner, 2026-12-05): save a copy.
     Rectangle {
      objectName: "homePasswordsUnsaved"
+     // In the cloud the passwords sync by themselves: nothing to save (audit E4).
      visible: typeof dataTransfer !== "undefined" && dataTransfer !== null && dataTransfer.passwordsUnsaved
+       && !(typeof cloudAccount !== "undefined" && cloudAccount !== null && (cloudAccount.state === "on" || cloudAccount.state === "offline"))
      Layout.fillWidth: true
      implicitHeight: 52
      radius: 10

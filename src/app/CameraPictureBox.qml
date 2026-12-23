@@ -34,7 +34,7 @@ ColumnLayout {
  spacing: 6
  readonly property int labelWidth: 146
  readonly property int hintDelay: 600  // the explanations are read by hovering: no long wait
- readonly property var labels: ({brightness: "Яскравість", contrast: "Контраст", saturation: "Насиченість", shutter: "Найдовша витримка", nr3d: "Шумозаглушення", wdr: "WDR"})
+ readonly property var labels: ({brightness: "Яскравість", contrast: "Контраст", saturation: "Насиченість", shutter: "Витримка", nr3d: "Шумозаглушення", wdr: "WDR"})
  function has(key) { return (box.picture.keys || []).indexOf(key) >= 0 }
  function applying(key) { return (box.picture.applying || []).indexOf(key) >= 0 }
  function failed(key) { return (box.picture.failed || {})[key] || "" }

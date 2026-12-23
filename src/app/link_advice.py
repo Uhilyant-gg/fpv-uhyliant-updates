@@ -148,7 +148,7 @@ def advice(code="", stream=None, outages=(), kind="", split=None, cpu=None) -> l
     if sides.count("тарілка") >= 2 or code == "starlink":
         tips.append("Обриви на боці Starlink → антені потрібне відкрите небо (див. мапу неба в панелі Starlink).")
     if split and split["channel"] >= SLOW_CHANNEL_MS and kind != "local":
-        tips.append("Повільний канал → якщо камера й ПК поруч, «Локальна мережа» найшвидша.")
+        tips.append("Повільний канал → якщо камера й ПК поруч, «Локальна» найшвидша.")
     if split and not split["measured"] and split.get("smoothingMs", 0) >= BIG_SMOOTHING_MS:
         tips.append("Станція довго згладжує нерівне відео → знизьте пресет, щоб канал став рівнішим.")
     seen, out = set(), []

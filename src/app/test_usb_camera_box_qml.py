@@ -143,7 +143,7 @@ box = find(panel, 'usbCameraBox')
 assert box is not None and box.property('visible'), 'the USB camera block in the same window'
 picture = find(panel, 'cameraPicture')
 assert picture is None or not picture.property('visible'), 'the sensor picture does not apply'
-assert not find(panel, 'streamSettingsNotOurs').property('visible')
+assert find(panel, 'streamSettingsNotOurs') is None
 assert find(panel, 'pictureAntifog').property('visible'), '«Антитуман» as for the main camera'
 assert find(panel, 'usbSending').property('text').startswith('не надсилає: вікно закрите')
 assert find(panel, 'usbDevice').property('text') == 'USB Video · YUYV'

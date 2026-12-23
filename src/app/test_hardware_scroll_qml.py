@@ -1,5 +1,5 @@
 """«Обладнання» keeps its scroll position when its numbers refresh (owner 2026-12-18: the window jumped back to the top
-within a second, «Для діагностики» could not be reached)."""
+within a second, the bottom rows could not be reached)."""
 
 import os
 import subprocess
@@ -10,7 +10,7 @@ import test_flight_bar_panels_qml as base
 import test_hardware_panel_qml as panel
 
 TAIL = r"""
-hw.setProperty('height', 500); hw.setProperty('cameraOpen', True); hw.setProperty('diagOpen', True)
+hw.setProperty('height', 500); hw.setProperty('cameraOpen', True); hw.setProperty('fcOpen', True); hw.setProperty('broadcastOpen', True)
 flick = find('hardwareScroll').property('contentItem')
 import time
 t1 = time.time()
@@ -75,12 +75,12 @@ flick.setProperty('contentY', 0); app.processEvents()
 keep.append(sc)
 flick.setProperty('contentY', bottom); app.processEvents()
 assert abs(sc.property('keptY') - bottom) < 1
-hw.setProperty('cameraOpen', False); hw.setProperty('diagOpen', False)
+hw.setProperty('cameraOpen', False); hw.setProperty('fcOpen', False); hw.setProperty('broadcastOpen', False)
 t1 = time.time()
 while flick.property('contentHeight') >= 1000 and time.time() - t1 < 3:
     app.processEvents(); time.sleep(0.01)
 assert flick.property('contentY') < bottom, (flick.property('contentY'), bottom, flick.property('contentHeight'))
-hw.setProperty('cameraOpen', True); hw.setProperty('diagOpen', True)
+hw.setProperty('cameraOpen', True); hw.setProperty('fcOpen', True); hw.setProperty('broadcastOpen', True)
 t1 = time.time()
 while flick.property('contentHeight') < 1040 and time.time() - t1 < 3:
     app.processEvents(); time.sleep(0.01)

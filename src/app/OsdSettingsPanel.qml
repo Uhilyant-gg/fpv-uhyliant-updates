@@ -234,6 +234,9 @@ Item {
         id: preview
         objectName: "osdPreview"
         Layout.fillWidth: true
+        // In a low window the preview gives way: the switches under it must be seen without scrolling (audit E15).
+        Layout.maximumWidth: Math.max(180, settingsScroll.height * 0.55) * 16 / 9
+        Layout.alignment: Qt.AlignHCenter
         Layout.preferredHeight: width * 9 / 16
         color: "black"; radius: 10; clip: true
         border.color: theme.winBorder

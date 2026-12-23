@@ -83,7 +83,7 @@ assert find('tempChart').property('capacity') == 180
 
 # Rows: the camera unfolds, the flight controller / Starlink / PC open their windows.
 opened = []
-for sig in ('openController', 'openStarlink', 'openRecording', 'openPresets', 'openConnection', 'openCameraSettings'):
+for sig in ('openController', 'openStarlink', 'openRecording', 'openCameraSettings'):
     getattr(hw, sig).connect(lambda s=sig: opened.append(s))
 assert hw.property('cameraOpen') is False and not hw.property('expanded')
 find('hardwareCamera').toggled.emit(); app.processEvents()
@@ -94,13 +94,14 @@ assert not [o for o in items(hw) if o.objectName() == 'hardwareCameraMemory'], '
 # A warn «камера гаряча» names itself (and what to do) when the row is unfolded, plus a «Температура» row.
 _att = find('hardwareCameraAttention0').property('text')
 assert _att.startswith('Камера гаряча 80 °C') and 'охолонути' in _att, _att
-assert find('hardwareCameraTemp').property('text') == '80 °C'
+# Every number once (owner 2026-12-23): temperature, CPU and preset are not repeated under the tiles.
+assert not [o for o in items(hw) if o.objectName() in ('hardwareCameraTemp', 'hardwareCameraCpu', 'hardwareCameraPreset', 'hardwareCameraPresets')]
 assert not find('hardwareCameraSettings').property('visible'), '«⚙ Камера» only when the sheet can open it'
 hw.setProperty('cameraSettingsWired', True); app.processEvents()
 assert find('hardwareCameraSettings').property('visible')
-find('hardwareCameraPresets').clicked.emit(); find('hardwareCameraSettings').clicked.emit()
+find('hardwareCameraSettings').clicked.emit()
 find('hardwareStarlinkRow').activated.emit(); find('hardwareRecord').activated.emit()
-assert opened == ['openPresets', 'openCameraSettings', 'openStarlink', 'openRecording'], opened
+assert opened == ['openCameraSettings', 'openStarlink', 'openRecording'], opened
 # Each device row does its own thing (owner 2026-12-16: «Польотник» opened the radio's settings).
 def row_opens(name):
     del opened[:]
@@ -157,13 +158,8 @@ emit('broadcastRuntime', streaming=False, active=False)
 assert find('hardwareBroadcast').property('value') == 'вимкнено' and not find('hardwareBroadcastStop').property('visible')
 emit('broadcastRuntime', destinationSet=False)
 assert find('hardwareBroadcast').property('value') == 'немає адреси'
-# Diagnostics folded; opening them shows the old technical lines.
-assert hw.property('diagOpen') is False
-hw.setProperty('diagOpen', True); app.processEvents()
-assert find('hardwareFlightController').property('text').startswith('дані надходять')
-assert find('hardwareCameraHealth').property('text') == 'чип 80 °C'
-find('hardwareOpenConnection').clicked.emit()
-assert opened[-1] == 'openConnection'
+# No «Для діагностики» any more.
+assert not [o for o in items(hw) if o.objectName() in ('hardwareDiag', 'hardwareDiagBody', 'hardwareSoftwareInfo')]
 
 # Nothing leaves the 336 px of the window.
 for it in items(hw):
@@ -216,7 +212,7 @@ emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 61, '
 # No radio on this PC: amber, in plain words, with a way to set it up.
 emit('controllerRuntime', health='unknown', summary='Пульт не знайдено', absent=True)
 assert find('hardwareTopText').property('text') == 'Летіти можна · пульт не підключено', find('hardwareTopText').property('text')
-assert find('hardwareTodoItem_radio').property('text').startswith('не підключено')
+assert hw.property('radioValue') == 'не підключено'
 assert find('hardwareRecord').property('dots') is not None
 # A low battery on the ground is only amber, even below 3,3 V, and ARM stays free (owner 2026-12-21).
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)

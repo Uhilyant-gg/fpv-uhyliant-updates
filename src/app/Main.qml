@@ -842,7 +842,7 @@ ApplicationWindow {
         if (!w.videoFull && w.prefs && !w.closingDown)
             w.prefs.remember("flightBarHidden", w.flightBarHidden);
     }
-    // Arranging the OSD on the flight screen (sidebar "OSD"): drag elements, they stick to each other.
+    // Arranging the OSD on the flight screen (P or the OSD settings): drag elements, they stick to each other.
     property bool osdMoving: false
     property var osdMoveStart: ({})
     property var osdUndo: []
@@ -1203,8 +1203,6 @@ ApplicationWindow {
                 canDetachMain: player.playbackState === MediaPlayer.PlayingState
                 onDetachMainRequested: primaryDetached = !primaryDetached
                 readOnlyWhy: w.readOnlyWhy
-                osdArranging: w.osdMoving
-                onArrangeOsd: w.osdMoving ? w.finishOsdMove(true) : w.startOsdMove()
                 onOpenOsdSettings: w.openOsdSettings()
                 onOpenAudio: audioPopup.open()
                 onOpenStreamSettings: function (stream) {
@@ -1575,6 +1573,7 @@ ApplicationWindow {
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
                 }
+                // Only the state: the station starts and restarts the video by itself, F2 too (owner 2026-12-23).
                 Column {
                     objectName: "videoStartOverlay"
                     visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
@@ -1587,13 +1586,6 @@ ApplicationWindow {
                         color: theme.overlayText
                         font.pixelSize: 20
                         font.bold: true
-                    }
-                    Button {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        visible: videoRuntime.state === "stopped" || videoRuntime.state === ""
-                        text: "Запустити відео"
-                        enabled: selectedStreamId !== ""
-                        onClicked: startSelected()
                     }
                 }
                 // A video that did not open is told with the common problem template, not as raw text.
@@ -2056,25 +2048,20 @@ ApplicationWindow {
     LostConfirmDialog {
         id: lostConfirm
     }
-    Dialog {
+    AskPopup {
         id: leaveFlightConfirm
         objectName: "leaveFlightConfirm"
-        modal: true
-        // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
-        closePolicy: Popup.NoAutoClose
-        anchors.centerIn: Overlay.overlay
-        title: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
-        standardButtons: Dialog.Yes | Dialog.No
-        onAccepted: disconnectDevice()
-        readonly property string warning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
-        PlainText {
-            objectName: "leaveFlightText"
-            text: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
-                + (leaveFlightConfirm.warning !== "" ? leaveFlightConfirm.warning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
-            color: fg
-            wrapMode: Text.Wrap
-            width: 360
-        }
+        heading: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
+        cancelText: "Лишитися"
+        confirmText: "Вийти"
+        textName: "leaveFlightText"
+        cancelName: "leaveFlightStay"
+        confirmName: "leaveFlightLeave"
+        onConfirmed: disconnectDevice()
+        readonly property string cameraWarning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
+        warning: cameraWarning !== ""
+        message: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
+            + (cameraWarning !== "" ? cameraWarning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
     }
     VideoPresetsPopup {
         id: videoPresetsPopup

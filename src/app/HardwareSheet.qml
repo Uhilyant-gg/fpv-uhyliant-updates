@@ -21,8 +21,6 @@ SideSheet {
                 telemetry: telemetryRuntime.fields
                 onCloseRequested: hardwarePopup.close()
                 onOpenStarlink: starlinkPopup.open()
-                onOpenConnection: connectionPopup.open()
-                onOpenPresets: videoPresetsPopup.open()
                 onOpenBroadcast: {
                     hardwarePopup.close();
                     w.openStationSettings("broadcast");

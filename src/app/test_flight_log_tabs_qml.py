@@ -1,4 +1,4 @@
-"""«Відео» and «Звіти» (owner 2026-12-16): the real panels; «Відкрити політ», delete confirm, a report opened."""
+"""«Відео» (owner 2026-12-16): the real panel; «Відкрити політ», delete confirm."""
 
 import os
 import subprocess
@@ -17,7 +17,6 @@ from PySide6.QtTest import QTest
 
 app = QGuiApplication(sys.argv)
 from dvr_runtime import DvrRuntime
-from station_reports import StationReports
 from test_video_library import flight, recording
 from video_library import VideoLibrary
 
@@ -39,11 +38,8 @@ box = Box()
 box.folder = str(tmp / "box")
 library = VideoLibrary(dvr, box, cache=tmp / "cache", previewer=NoPreviews(), run_async=False,
                        today=lambda: date(2026, 12, 16))
-copied = []
-reports = StationReports(tmp / "reports", tmp / "crashes", clipboard=copied.append)
-reports.write("link-problems", "Проблем: 1 · обрив", {"lines": ["Обрив 1 с"]}, problem=True)
 engine = QQmlApplicationEngine()
-for name, value in (("dvrRuntime", dvr), ("videoLibrary", library), ("stationReports", reports)):
+for name, value in (("dvrRuntime", dvr), ("videoLibrary", library)):
     engine.rootContext().setContextProperty(name, value)
 engine.loadData('''
 import QtQuick
@@ -52,7 +48,6 @@ ApplicationWindow {
  width: 1000; height: 700; visible: true
  property string asked: ""
  RecordingPanel { width: 1000; height: 350; objectName: "videoPage"; onFlightRequested: path => asked = path }
- ReportsPanel { y: 350; width: 1000; height: 350; objectName: "reportsPage" }
 }
 '''.encode(), QUrl.fromLocalFile(str(Path("Main.qml").resolve())))
 w = engine.rootObjects()[0]
@@ -83,21 +78,13 @@ click("recordingDelete")
 assert video.exists() and get("videoPage").property("closeBlocked")
 click("recordingDeleteCancel")
 assert video.exists() and not get("videoPage").property("closeBlocked")
-page = get("reportsPage")
-page.setProperty("opened", "")
-from PySide6.QtCore import QMetaObject, Q_ARG
-QMetaObject.invokeMethod(page, "open", Q_ARG("QVariant", reports.items[0]["path"]))
-QTest.qWait(200)
-assert get("reportTitle").property("text") == "Проблеми зі зв’язком у польоті"
-click("reportCopy")
-assert copied and "Обрив 1 с" in copied[0]
 print("OK")
 sys.stdout.flush()
 os._exit(0)
 """
 
 
-def test_the_video_and_reports_pages():
+def test_the_video_page():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     run = subprocess.run(
         [sys.executable, "-c", SCRIPT],

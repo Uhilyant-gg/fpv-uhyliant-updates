@@ -23,7 +23,7 @@ def head():
     return h['level'], h['text']
 
 # All well: green, the channel and its delay.
-assert head() == ('ok', 'Усе гаразд · LAN · 4 мс'), head()
+assert head() == ('ok', 'Усе гаразд · Локальна · 4 мс'), head()
 
 # Loss: what is wrong → what the station does.
 doctor(lossPct=6.0)
@@ -62,6 +62,14 @@ assert not check.property('worsening')
 put('linkMonitor', lost=False, lostSeconds=0, fps=30)
 put('linkWatch', worsening=False, trendText='')
 assert check.property('level') == 'ready'
+
+# Audit E2: the video lost and no link to blame (the PC's network notice only) — never «✓» or «Усе гаразд».
+put('linkDoctor', code='pc-offline', level='lost', text='')
+put('linkMonitor', lost=True, lostSeconds=7, fps=0)
+assert check.property('level') == 'problem', (check.property('level'), head())
+assert check.property('reason') != '' and head()[0] == 'bad' and 'Відео немає' in head()[1], head()
+put('linkDoctor', code='ok', level='ok', text='')
+put('linkMonitor', lost=False, lostSeconds=0, fps=30)
 
 # Hover hints: what the link is and what can break there.
 from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG

@@ -371,7 +371,7 @@ Item {
     Item { Layout.fillWidth: true }
    }
 
-   // Every channel at a glance while the radio is connected (the full list with names: «Усі канали»).
+   // Every channel at a glance while the radio is connected (the full list with names: the fold below).
    Row {
     objectName: "controllerChannelPreview"
     visible: root.ch.length > 0 && !controllerRuntime.wizardActive && !more.open
@@ -395,14 +395,9 @@ Item {
    }
    Flow {
     objectName: "controllerActionsRow"
-    visible: root.ch.length > 0
+    visible: root.ch.length > 0 && root.allOk
     Layout.fillWidth: true
     spacing: 6
-    WindowButton {
-     objectName: "controllerShowChannels"
-     text: more.open ? "Сховати канали" : (root.via === "joystick" ? "Усі канали · Налаштувати стіки" : "Усі канали")
-     onClicked: more.open = !more.open
-    }
     WindowButton {
      objectName: "controllerRecheckBottom"
      visible: root.allOk
