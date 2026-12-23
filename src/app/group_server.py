@@ -542,6 +542,8 @@ class GroupServerState:
             nodes = [n for n, m in self.data['members'].items() if m.get('email') == email and m.get('role') != 'owner']
             if any(m.get('email') == email and m.get('role') == 'owner' for m in self.data['members'].values()):
                 return False
+            if self.flying_nodes().intersection(nodes):
+                return False
             for node in nodes:
                 self.remove(node)
             self.data.setdefault('pilots', {}).pop(email, None)
@@ -596,10 +598,11 @@ class GroupServerState:
             return 200, target[key]
 
     def remove(self, node):
-        """Take a station out of the group: it loses its place on the hub at once."""
+        """Take a station out of the group: it loses its place on the hub at once. Never while it flies (its drone's
+        link goes over this hub; audit 2.1.48 F8): False, nothing changed."""
         with self.lock:
             member = self.data['members'].get(node)
-            if member is None or member.get('role') == 'owner':
+            if member is None or member.get('role') == 'owner' or node in self.flying_nodes():
                 return False
             hub = WIREGUARD_HUB
             if hub is not None:
@@ -1025,6 +1028,16 @@ class GroupServerState:
         with self.lock:
             now = self.clock()
             return {f.get('node') for f in self.data.get('flights', {}).values() if f.get('until', 0) > now}
+
+    def flying_names(self, email=None, node=None) -> str:
+        """Who of the group flies now, except this PC itself ('' = nobody): all, one pilot's stations or one station."""
+        with self.lock:
+            names = []
+            for n in sorted((self.flying_nodes() or set()) - {self.node_id, None}):
+                m = self.data['members'].get(n) or {}
+                if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
+                    names.append(m.get('callsign') or m.get('stationName') or 'інша станція')
+            return ', '.join(dict.fromkeys(names))
 
     def rotate_cameras(self):
         with self.lock:

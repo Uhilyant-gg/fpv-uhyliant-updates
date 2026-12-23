@@ -21,6 +21,8 @@ leaves it notes and asks it for a report:
 
 from __future__ import annotations
 
+import re
+import secrets
 import threading
 import time
 
@@ -28,9 +30,13 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
 import json_store
+from camera_agent_wire import NOTE_FRESH_S, STATION_NOTE
+from camera_touch import CameraTouch
 
 NOTE_EVERY_MS = 20000
-AGENT_NOTE_S = 60.0  # while the camera's agent answers: the same note only once a minute (still 3 inside RESTART_NET_S)
+# While the camera's agent answers the same note goes only every other tick; the next one is there before this one is old
+# for the other stations and the camera's own scripts (NOTE_FRESH_S, 60 s).
+AGENT_NOTE_S = 30.0
 WATCH_ARMED_MS = 500  # a changed arm state is noted on the camera at once, not at the next 20 s note
 RESTART_NET_S = 180
 REBOOT_S = 900
@@ -40,16 +46,28 @@ REBOOT_NOTE = "Камера перезавантажується — відео 
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
 FORGET = "/etc/init.d/S01uhforget"
-NOTE = "/tmp/uh_station"
+NOTE = STATION_NOTE  # the single old file; every station's own one is NOTE.<its id> (note_command)
 UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 
-def note_command(armed: bool | None) -> str:
-    """The station's note: armed 1 / 0 / u (unknown); the camera fills in its uptime and the station's address."""
+FLOWN_NOTE = "На цій камері зараз летять: камеру не перезавантажую"
+STATION_ID = re.compile(r"[0-9a-f]{6,16}")
+
+
+def note_command(armed: bool | None, me: str) -> str:
+    """The station's note: armed 1 / 0 / u (unknown); the camera fills in its uptime and the station's address.
+
+    Every station (``me``, its own id) has its own file, so one that knows nothing never hides another one's armed drone
+    (audit 2.1.48 F9). Camera firmware up to 2.1.48 reads only the single old file: it is written too, except over
+    another station's fresh «armed=1»."""
     a = "u" if armed is None else (1 if armed else 0)
+    temp = NOTE.replace("uh_station", ".uh_note") + f".{me}"  # never seen by those who read NOTE.*
     return (
-        f"printf 'at=%s\\narmed={a}\\nstation=%s\\n' \"$(cut -d. -f1 {UPTIME})\" "
-        f"\"$(echo $SSH_CLIENT | cut -d' ' -f1)\" > {NOTE}.new && mv {NOTE}.new {NOTE}"
+        f"uh_t=$(cut -d. -f1 {UPTIME}); uh_note() {{ printf 'at=%s\\narmed={a}\\nstation=%s\\nid={me}\\n' \"$uh_t\" "
+        f"\"$(echo $SSH_CLIENT | cut -d' ' -f1)\" > {temp} && mv {temp} \"$1\"; }}; "
+        f"uh_note {NOTE}.{me}; uh_at=$(sed -n 's/^at=//p' {NOTE} 2>/dev/null); "
+        f"if grep -qsx armed=1 {NOTE} && ! grep -qx id={me} {NOTE} "
+        f"&& [ $((uh_t - ${{uh_at:-0}})) -le {NOTE_FRESH_S} ]; then :; else uh_note {NOTE}; fi"
     )
 
 
@@ -67,6 +85,8 @@ class CameraGuard(QObject):
         every_ms=NOTE_EVERY_MS,
         on_ground=None,
         memory=None,
+        touch=None,
+        station=lambda: "",
     ):
         super().__init__()
         self._devices, self._connections, self._shell_for = devices, connections, shell_for
@@ -74,6 +94,9 @@ class CameraGuard(QObject):
         # The camera's ⚙ on the home screen (owner, 2026-12-05 «менше кнопок»): there the station is not flying it
         # and has no flight-controller link at all; on_ground() says so (the UART audit's rule). None = armed only.
         self._on_ground = on_ground
+        # Does another station fly this camera (camera_touch)? This station's own arm state is judged in _reboot.
+        self._touch = touch or CameraTouch(armed=armed)
+        self._station, self._station_id = station, ""  # this station's id on the cameras (the agent's owner id)
         self._report_for = ""  # the camera the last reboot was about
         self._reboot_at = None
         self._run_async = run_async
@@ -90,10 +113,12 @@ class CameraGuard(QObject):
         # stayed on the home screen; the new run knew no flown camera, so uhguard rebooted it 180 s after the old
         # run's last note). The next run goes on noting it from its first tick.
         self._memory = memory
-        self._remembered = ""
+        self._remembered = self._own_id = ""
         if memory is not None:
             try:
-                self._remembered = str(json_store.read_json_dict(memory).get("device") or "")
+                kept = json_store.read_json_dict(memory)
+                self._remembered = str(kept.get("device") or "")
+                self._own_id = str(kept.get("station") or "")
             except Exception:  # noqa: BLE001 - nothing remembered
                 self._remembered = ""
         self._noted = "none"  # the arm state of the last note the camera got (True / False / None)
@@ -172,6 +197,23 @@ class CameraGuard(QObject):
         device = getattr(self._devices, "activeId", "") or self._installed_on or self._remembered or ""
         return (self._connections.control_host(device) if device else ""), device
 
+    def _me(self) -> str:
+        """This station's id in its notes: the one its agent has on the camera; without a key store one of its own,
+        kept on disk."""
+        if self._station_id:
+            return self._station_id
+        try:
+            found = str(self._station() or "")
+        except Exception:  # noqa: BLE001 - no key store
+            found = ""
+        if STATION_ID.fullmatch(found):
+            self._station_id = found
+            return found
+        if not STATION_ID.fullmatch(self._own_id):
+            self._own_id = secrets.token_hex(8)
+            self._save_memory()
+        return self._own_id
+
     def _run(self, work):
         if self._run_async:
             threading.Thread(target=work, name="camera-guard", daemon=True).start()
@@ -222,10 +264,12 @@ class CameraGuard(QObject):
             self._busy = False
             return
 
+        me = self._me()
+
         def note(shell):
             if install:
                 shell.run(f"pidof uhguard >/dev/null || {{ [ -x {INIT} ] && {INIT} start; }}; true")
-            shell.run(note_command(armed))
+            shell.run(note_command(armed, me))
 
         def work():
             try:
@@ -268,6 +312,8 @@ class CameraGuard(QObject):
             self._message = "Дрон заармлено: камеру не перезавантажую"
         elif not host:
             self._message = "Камера не підключена"
+        elif not confirmed and self._touch.why(device) == "flying":
+            self._message = FLOWN_NOTE
         else:
             self._busy = True
             self._reboot_at = time.monotonic() if confirmed else None
@@ -279,9 +325,12 @@ class CameraGuard(QObject):
             def work():
                 try:
                     with self._shell_for(host) as shell:
-                        # Answer first, then reboot, so the command comes back before the camera goes.
-                        shell.run("sync; (sleep 1; reboot) >/dev/null 2>&1 &")
-                    result = True
+                        # The camera's own notes last: a station outside the group may fly it. (Confirmed: this pilot
+                        # restarts the camera of the drone they fly themselves, its note says «armed».)
+                        result = "flown" if not confirmed and self._touch.look(shell) else True
+                        if result is True:
+                            # Answer first, then reboot, so the command comes back before the camera goes.
+                            shell.run("sync; (sleep 1; reboot) >/dev/null 2>&1 &")
                 except Exception:
                     result = None
                 self._done.emit("reboot", result)
@@ -294,8 +343,16 @@ class CameraGuard(QObject):
         if device == self._remembered or self._memory is None:
             return
         self._remembered = device
+        self._save_memory()
+
+    def _save_memory(self):
+        if self._memory is None:
+            return
+        kept = {"device": self._remembered}
+        if self._own_id:
+            kept["station"] = self._own_id
         try:
-            json_store.write_json_atomic(self._memory, {"device": device})
+            json_store.write_json_atomic(self._memory, kept)
         except Exception:  # noqa: BLE001 - only the next run's first notes depend on it
             pass
 
@@ -318,8 +375,9 @@ class CameraGuard(QObject):
                 QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
             self._installed_on = ""  # the guard is checked again once the camera is back
-            camera_journal.restart_ends(self._restarting, sent=bool(result))
-            if not result:
+            sent = result is True
+            camera_journal.restart_ends(self._restarting, sent=sent)
+            if not sent:
                 self._reboot_at = None
-            self._message = REBOOT_NOTE if result else "Камера не відповіла"
+            self._message = REBOOT_NOTE if sent else FLOWN_NOTE if result == "flown" else "Камера не відповіла"
         self.changed.emit()

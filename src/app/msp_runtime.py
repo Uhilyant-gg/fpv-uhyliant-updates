@@ -274,6 +274,7 @@ class MspRuntime(QObject):
             {
                 'connected': True if fresh else (False if observed else None),
                 'armed': armed,
+                'armedAt': self._updated.get('armed'),
                 'flightMode': None,
                 'health': 'ok' if fresh else ('stale' if observed else None),
                 'ages': {k: round(now - v, 3) for k, v in self._updated.items()},
@@ -419,6 +420,7 @@ class MspRuntime(QObject):
             # voltage in 0.01 V after the current.
             volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
             self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
+            self._set({'rssiSource': 'MSP'})
         elif command == MSP_MODE_RANGES:
             self._mode_ranges = parse_mode_ranges(payload)
         elif command == MSP_BATTERY_CONFIG and len(payload) >= 3:

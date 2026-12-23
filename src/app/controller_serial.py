@@ -27,6 +27,7 @@ PRODUCT_ID = 0x5740
 NAME = "Пульт EdgeTX (скрипт)"
 MAX_COUNT = 32
 FIRST_FRAME_S = 2.0
+GAP_S = 0.2  # polled later than this after the last time: the waiting frames are not new
 STALE_S = 0.3  # the radio sends every ~30 ms; older channels must not reach the drone (audit)
 SKIP_S = 60.0  # a port with other data on it (a flight controller?) is left alone this long
 SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be turning the script on right now
@@ -229,6 +230,8 @@ class RadioSerialSource:
         self._port = None
         self._name = ""
         self._opened_at = 0.0
+        self._polled_at = None
+        self._resumed_at = 0.0  # when this thread read the port again after it stood still (GAP_S)
         self._last_frame_at = None
         self._channels = None
         self._sticks = None  # ail, ele, thr, rud −1…1 from a newer script, else None
@@ -312,6 +315,7 @@ class RadioSerialSource:
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
+        stood, self._polled_at = self._polled_at is not None and now - self._polled_at > GAP_S, now
         if self._port is None:
             self._scan(now)
         if self._port is None:
@@ -321,6 +325,12 @@ class RadioSerialSource:
         except Exception:  # noqa: BLE001 - unplugged
             self._close(0)
             return []
+        if stood and self._last_frame_at is not None:
+            # This thread stood still: what waited in the USB buffer is old by an unknown time (an ARM since lowered).
+            # The next frame comes in ~30 ms; until then the last one keeps its real age (audit 2.1.48 F12).
+            data = b""
+            self._buffer.clear()
+            self._resumed_at = now
         if data:
             if self._last_frame_at is None and len(self._seen_bytes) < 512:
                 self._seen_bytes += data[: 512 - len(self._seen_bytes)]
@@ -343,7 +353,8 @@ class RadioSerialSource:
                     self._close(SKIP_S)  # not our radio (a flight controller?): leave it alone
             return []
         if now - self._last_frame_at > STALE_S:
-            self._close(0)
+            if now - self._resumed_at > STALE_S:
+                self._close(0)
             return []
         self._note("ok", self._name)
         return [

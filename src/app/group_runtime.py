@@ -259,6 +259,20 @@ class GroupRuntime(QObject):
         """Why the last «Вийти» / «Видалити» changed nothing; '' otherwise."""
         return self._leave_error
 
+    def _in_air(self):
+        """In flight, or home with a drone known to be armed: its link and this station stay as they are."""
+        return bool(self._flying or self._account.inFlight or self._account.droneArmed())
+
+    def _others_fly(self, **who) -> bool:
+        """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""
+        names = self._state.flying_names(**who) if self._account.mode == 'owner' else ''
+        self._leave_error = (
+            f'Зараз летить {names}, тому нічого не змінено. Після посадки натисніть ще раз.' if names else ''
+        )
+        if names:
+            self.changed.emit()
+        return bool(names)
+
     def _on_a_server(self):
         return any(s.get('id') == self._account.activeId for s in self._account.servers)
 
@@ -270,7 +284,7 @@ class GroupRuntime(QObject):
 
         def job():
             error = cloud()
-            if not error and (self._flying or self._account.inFlight):
+            if not error and self._in_air():
                 error = 'flight'  # it began meanwhile: this PC's network and list wait until the pilot asks again
             try:
                 if not error:
@@ -334,8 +348,10 @@ class GroupRuntime(QObject):
         return self._leave_current('delete' if self.leaveView['everyone'] else '')
 
     def _leave_current(self, action):
-        if self._flying or self._account.inFlight or self._leaving or not self._on_a_server() or not action:
+        if self._in_air() or self._leaving or not self._on_a_server() or not action:
             return False
+        if self._others_fly():
+            return True  # said (leaveError)
         gid = self._saved('')[1]
         hub = self.wireguard_hub if self._account.mode == 'member' else None
         state = self._state if self._account.mode == 'owner' else None
@@ -357,7 +373,7 @@ class GroupRuntime(QObject):
         """A saved server goes from the list without moving to it (owner, 2026-12-06, «А»): what ``leaveInfo`` said, in
         the cloud first, then here (a group's server on this PC: its member stations off the hub; the hub's lobby
         belongs to the active group and stays). True: started or done, as in ``leaveServer``."""
-        if self._flying or self._account.inFlight or self._leaving:
+        if self._in_air() or self._leaving:
             return False
         s, gid = self._saved(server_id)
         if not server_id or server_id == self._account.activeId or not s:
@@ -381,8 +397,10 @@ class GroupRuntime(QObject):
     @Slot(result=bool)
     def leaveAllServers(self):
         """Leave every server of the account (the account stays); an own server stops and its group goes away."""
-        if self._flying or self._account.inFlight or self._leaving or not self._account.servers:
+        if self._in_air() or self._leaving or not self._account.servers:
             return False
+        if self._others_fly():
+            return True
         self._leave_in_worker('all', self.leave_all_job())
         return True
 
@@ -1034,7 +1052,7 @@ class GroupRuntime(QObject):
             self._account.update_server(**fresh)
         if restart:
             self._restart_pending = True
-        if self._restart_pending and not self._flying and not self._account.inFlight:
+        if self._restart_pending and not self._in_air():
             # Settings from another station of this pilot or group take effect after a restart.
             self._restart_pending = False
             self.restartRequested.emit()
@@ -1293,7 +1311,8 @@ class GroupRuntime(QObject):
         if self._cloud_on():
             self.cloud.act('unstation', {'node': node})
             return
-        self._state.remove(node)
+        if not self._others_fly(node=node):
+            self._state.remove(node)
         self.changed.emit()
 
     @Slot(str)
@@ -1303,7 +1322,8 @@ class GroupRuntime(QObject):
             if who:
                 self.cloud.act('remove', {'account': who})
             return
-        self._state.remove_pilot(email)
+        if not self._others_fly(email=email):
+            self._state.remove_pilot(email)
         self.changed.emit()
 
     @Slot(str, str)

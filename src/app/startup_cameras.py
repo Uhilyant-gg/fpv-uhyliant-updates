@@ -190,6 +190,13 @@ def build(rt):
         armed = (telemetry.telemetry or {}).get('armed')
         return True if armed is None and rt.account.inFlight else armed
 
+    from camera_touch import CameraTouch
+
+    # «May this camera be touched?»: this drone, the group's flights, the notes of every station on the camera itself.
+    camera_touch = CameraTouch(
+        armed=armed_or_unknown_in_flight, flown_by=group.flown_by, station=lambda: camera_guard._me()
+    )
+
     # «Прошити цією станцією» over the network: the whole firmware, old settings wiped (owner, 2026-12-05).
     camera_reflash = CameraReflash(
         d,
@@ -201,8 +208,7 @@ def build(rt):
         armed=armed_or_unknown_in_flight,
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
-        # «Повернути стандартну прошивку»: never while someone in the group flies this camera.
-        flying=lambda device_id: bool((getattr(group, '_flights', None) or {}).get(device_id)),
+        touch=camera_touch,
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)
@@ -245,6 +251,7 @@ def build(rt):
         # «▶» waits for a camera that has just come online until its firmware is checked; a running flight never does.
         presence=lambda device_id: connections.presence.get(device_id, 'offline'),
         flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
+        touch=camera_touch,
     )
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
@@ -318,6 +325,21 @@ def build(rt):
             and not any(camera_reflash.busy(item['id']) for item in d.items)
         )
 
+    def drone_armed():
+        return (telemetry.telemetry or {}).get('armed') is True
+
+    def restart_allowed():
+        # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
+        # home with «Вийти») or while a camera is being written.
+        return not (
+            account.inFlight
+            or drone_armed()
+            or rt.camera_flash.busy
+            or any(camera_reflash.busy(item['id']) for item in d.items)
+        )
+
+    rt.restart_allowed = restart_allowed
+    account.droneArmed = drone_armed
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -446,6 +468,8 @@ def build(rt):
         armed=lambda: (telemetry.telemetry or {}).get('armed'),
         on_ground=not_armed,
         memory=ACCOUNT_DATA / 'camera-guard.json',
+        touch=camera_touch,
+        station=lambda: camera_agent._me(),  # the id its agent has on the camera
     )
     if not x.first_run_acceptance_smoke:
         camera_features.start()

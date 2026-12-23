@@ -95,6 +95,7 @@ class AccountRuntime(QObject):
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
+        self.droneArmed = lambda: False  # known armed, also when left at home with «Вийти» (startup_cameras)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load()
         self._active = active or app_paths.active_id(self._registry)
@@ -437,8 +438,12 @@ class AccountRuntime(QObject):
         me = self._person()
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight:
-            return 'Спершу завершіть політ.'
+        if self._in_flight or self.droneArmed():
+            return (
+                'Спершу завершіть політ.'
+                if self._in_flight
+                else 'Дрон заармлено. Спершу посадіть його й вимкніть мотори.'
+            )
         if me is not None and person['id'] == me['id']:
             return ''
         if person.get('password') and not check_password(password, person['password']):
@@ -477,8 +482,12 @@ class AccountRuntime(QObject):
         person = self._person(person_id)
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight:
-            return 'Спершу завершіть політ.'
+        if self._in_flight or self.droneArmed():
+            return (
+                'Спершу завершіть політ.'
+                if self._in_flight
+                else 'Дрон заармлено. Спершу посадіть його й вимкніть мотори.'
+            )
         if person.get('password') and not check_password(password, person['password']):
             return 'Пароль неправильний.'
         current = self._person()

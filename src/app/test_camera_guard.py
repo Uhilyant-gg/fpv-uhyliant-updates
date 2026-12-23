@@ -14,14 +14,14 @@ app = QCoreApplication.instance() or QCoreApplication([])
 
 @pytest.mark.skipif(os.name == "nt", reason="the guard is a Linux (busybox) script for the camera")
 def test_note_runs_on_a_shell(tmp_path):
-    cmd = g.note_command(True).replace(g.NOTE, str(tmp_path / "note"))
+    cmd = g.note_command(True, "0123456789abcdef").replace("/tmp/", f"{tmp_path}/")
     subprocess.run(["sh", "-c", cmd], check=True, env={"SSH_CLIENT": "10.0.0.5 5000 22", "PATH": "/usr/bin:/bin"})
-    text = (tmp_path / "note").read_text()
+    text = (tmp_path / "uh_station").read_text()
     assert "armed=1" in text and "station=10.0.0.5" in text and text.startswith("at=")
     seen = int(text.split("\n")[0][3:])
     uptime = int(open("/proc/uptime").read().split(".")[0])
     assert abs(seen - uptime) <= 2, "the camera's uptime, not its wall clock"
-    assert "armed=u" in g.note_command(None) and "armed=0" in g.note_command(False)
+    assert "armed=u" in g.note_command(None, "aa") and "armed=0" in g.note_command(False, "aa")
 
 
 def test_the_forget_script_is_checked_never_installed():
