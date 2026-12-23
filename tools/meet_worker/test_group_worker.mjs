@@ -489,6 +489,16 @@ const addressOf = (who, n) => row(g, who).stations.find((x) => x.node === node(n
 const listed = (who, n) => ({ node: node(n), wgKey: key(n), ssh: `${ssh(n)} uh-${node(n)}`, meet: box(n), address: addressOf(who, n) });
 assert.deepEqual(access.stations, [listed(e, 32), listed(f, 33)].sort((x, y) => (x.node < y.node ? -1 : 1)));
 assert.ok(access.stations.every((x) => x.address.startsWith("10.6") || x.address.startsWith("10.7")));
+// The group server's PC is the hub's peer on a camera, never a station of the list; its SSH key is given apart.
+assert.equal(access.hub, null, "not said yet");
+const hubSays = { node: node(31), key: key(31), endpoints: ["1.2.3.4:51847"], ssh: ssh(31) + " any comment" };
+assert.equal((await post(`/v1/group/${t6.id}/hub`, hubSays, e)).status, 200);
+const quietHub = (await group(t6.id, e)).version;
+await post(`/v1/group/${t6.id}/hub`, { ...hubSays, ssh: undefined }, e);
+assert.equal((await group(t6.id, e)).version, quietHub, "a server that does not say it again changes nothing");
+const withHub = await post(`/v1/group/${t6.id}/access`, { camera: camera("t6") }, f);
+assert.deepEqual(withHub.hub, { node: node(31), ssh: `${ssh(31)} uh-${node(31)}` });
+assert.ok(!withHub.stations.some((x) => x.node === node(31)));
 assert.deepEqual((await group(t6.id, e)).cameras[0].rec, { type: "ssc338q", lens: 2 });
 assert.equal((await post(`/v1/group/${t6.id}/camera`, { camera: camera("t6"), name: "Дрон", rec: { big: "x".repeat(2000) } }, f)).status, 200);
 assert.deepEqual((await group(t6.id, e)).cameras[0].rec, { type: "ssc338q", lens: 2 }, "too big: the old one stays");
