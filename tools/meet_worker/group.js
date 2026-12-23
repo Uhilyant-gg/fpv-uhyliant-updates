@@ -78,7 +78,7 @@
 // password — both on the ground only.
 //
 // A camera that was bound (meet, wg) tells in its look which stations it keeps; the answer is those no longer in its
-// group (whoGoes below), and what it said last is kept with its entry (`said`: {have, at}) for the station's «доступ
+// group (whoGoes below), and what it said last is kept with its entry (`said`: {have, keys, old, fly, at, after}) for the station's «доступ
 // забрано ✓». When it leaves a group its box keeps the stations of its own account (`kept`, box.js cameraLeft).
 //
 // One Durable Object per group ("g:<id>"), per account ("a:<account id>": its groups), per camera ("c:<hash>": its
@@ -818,7 +818,8 @@ export class Groups extends DurableObject {
     const less = was && !same && Boolean(was.fly) === Boolean(said.fly) && (said.old || 0) <= (was.old || 0) && holds(said).every((node) => holds(was).includes(node));
     const changed = was && !same && (less || t - was.at >= SAID_GAP_S);
     if (!was || changed || was.at <= removal || t - was.at > SAID_AGAIN_S) {
-      entry.said = { have: said.have, keys: said.keys, old: said.old, fly: said.fly, at: t };
+      // after: the latest removal this word was heard after (the second alone does not tell the order)
+      entry.said = { have: said.have, keys: said.keys, old: said.old, fly: said.fly, at: t, after: removal };
       group.version += 1;
       await this.ctx.storage.put("g", group);
     }
