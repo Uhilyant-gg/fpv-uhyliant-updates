@@ -87,7 +87,11 @@ def test_changing_the_password_keeps_the_data(local_cloud):
     client = cloud_api.CloudClient(local_cloud.url)
     session = new_account(client, local_cloud)
     client.push(session, 0, {"a": 1})
-    changed = client.change_password(session, "another long one")
+    with pytest.raises(cloud_api.CloudError) as wrong:
+        client.change_password(session, "not this one", "another long one")
+    assert wrong.value.code == "auth", "a new password needs the one until now"
+    changed = client.change_password(session, PASSWORD, "another long one", keep="")
+    assert changed.groups == [], "it is in no group"
     assert client.pull(changed) == (1, {"a": 1})
     with pytest.raises(cloud_api.CloudError):
         client.login(EMAIL, PASSWORD)
@@ -102,9 +106,9 @@ def test_no_answer_is_offline():
 def test_the_station_says_its_api_version_and_an_old_one_is_told_to_update(local_cloud, monkeypatch):
     client = cloud_api.CloudClient(local_cloud.url)
     new_account(client, local_cloud)
-    monkeypatch.setattr(cloud_api, "API", 0)
+    monkeypatch.setattr(cloud_api, "API", 1)
     with pytest.raises(cloud_api.CloudError) as old:
         client.login(EMAIL, PASSWORD)
     assert old.value.code == "update"
-    monkeypatch.setattr(cloud_api, "API", 1)  # the one before is still served (stations up to 2.1.42)
+    monkeypatch.setattr(cloud_api, "API", 2)  # the one before is still served (stations up to 2.1.48)
     assert client.login(EMAIL, PASSWORD).email == EMAIL

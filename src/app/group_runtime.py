@@ -20,6 +20,7 @@ import cloud_groups
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
+from plain_names import plain_texts
 from qml_safe import plain
 from settings_sync import GROUP, PERSONAL, FileSet
 
@@ -72,6 +73,7 @@ class GroupRuntime(QObject):
     _created = Signal(str, str)
     _joined = Signal(str, object)
     _synced = Signal(object)
+    _moved = Signal(str, object)
     _probed = Signal(object)
     _pinged = Signal(int)
     # ('current' / 'all' / 'other:<server id>', why not or ''): the cloud's and the hub's work for leaving is done
@@ -129,6 +131,8 @@ class GroupRuntime(QObject):
         self.cloud_cameras = None  # cloud_cameras.CloudCameras, set by main: this account's cameras in that group
         self._adders = {}  # camera id -> (the station that added it, its pilot's call sign), as the server last said
         self._cloud_making = False
+        self._moving = False
+        self._moved.connect(self._on_moved)
         self._cloud_again = self._one_shot(60_000, self._cloud_retry)
         self._wg_fails = 0
         self._wg_timer = QTimer(self)
@@ -451,9 +455,48 @@ class GroupRuntime(QObject):
         hub = (self._state, self.wireguard_hub) if mode == 'owner' and self._state.ready else None
         if mode == 'member' and server.get('status') != 'approved':
             gid = ''  # a station still joining asks through its CloudJoin
+        cloud.this_station = self._this_station
         cloud.link(gid, hub)
         if mode == 'owner' and self._state.ready and not gid and cloud.available and not self._cloud_making:
             self._cloud_create()
+
+    def _this_station(self) -> dict:
+        """This PC's station as its cloud group knows it (a worker thread reads the key); {} without WireGuard."""
+        key = self.wireguard_hub.own_key() if self.wireguard_hub is not None else ''
+        return {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]} if key else {}
+
+    def this_node(self) -> str:
+        return self._this_station().get('node', '')
+
+    def _cloud_place(self):
+        """The group's server put this station on its network anew, at another address: the tunnel follows, on the
+        ground only."""
+        hub, server = self.wireguard_hub, self._account.server_info()
+        have = dict(server.get('wg') or {})
+        if self._account.mode != 'member' or server.get('status') != 'approved' or not have or hub is None:
+            return
+        if self._account.inFlight or getattr(self._devices, 'activeId', '') or self._moving:
+            return
+        account_id, group = self._account.activeId, self.cloud.group
+        stations = [s for m in group.get('members') or [] for s in m.get('stations') or []]
+        if not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
+            return
+        self._moving = True
+
+        def work():
+            wg = cloud_groups.member_wg(group, self.this_node())
+            moved = {}
+            if wg and wg['hubKey'] == have.get('hubKey') and wg['address'] != have.get('address'):
+                moved = dict(have, address=wg['address'])
+                moved = moved if hub.connect_group(moved) else {}
+            self._moved.emit(account_id, moved)
+
+        self._work(work)
+
+    def _on_moved(self, account_id, wg):
+        self._moving = False
+        if wg:
+            self._account.update_server_for(account_id, wg=wg)
 
     def _cloud_create(self):
         cloud, account_id = self.cloud, self._account.activeId
@@ -492,6 +535,7 @@ class GroupRuntime(QObject):
             if self.cloud.on_removed is None:
                 self.cloud.on_removed = self._cloud_removed
                 self.cloud.changed.connect(self.changed)
+                self.cloud.changed.connect(self._cloud_place)
             self._cloud_follow()
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
@@ -1001,6 +1045,10 @@ class GroupRuntime(QObject):
 
     def _on_synced(self, result):
         self._sync_busy = False
+        # Names other pilots gave come in as plain words, whatever version their server is.
+        if result.get('cameras') is not None:
+            result['cameras'] = plain_texts(result['cameras'], ('name', 'addedBy', 'changedBy', 'flyingBy'))
+        result.update({k: plain_texts(result[k]) for k in ('refused', 'server') if result.get(k)})
         if 'nameSent' in result:
             self._name_sent = result['nameSent']
         self._my_node = result.get('me') or self._my_node

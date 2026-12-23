@@ -46,7 +46,7 @@ Rectangle {
                 size: 12
                 color: fold.heading ? theme.winText : theme.winText2
             }
-            Text {
+            PlainText {
                 text: fold.title
                 color: fold.heading ? theme.winText : theme.winText2
                 font.family: theme.font; font.pixelSize: 14; font.weight: fold.heading ? Font.DemiBold : Font.Normal

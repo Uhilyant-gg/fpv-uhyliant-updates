@@ -18,7 +18,7 @@ const env = {
 };
 let caller = "1.1.1.1";
 async function call(method, path, body, token) {
-  const headers = { "cf-connecting-ip": caller, "x-uh-api": "2", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
     env,
@@ -37,7 +37,7 @@ async function account(email, n) {
 const idOf = (session) => session.split(".")[0];
 const camera = (name) => createHash("sha256").update("uh-device\n" + name).digest("hex");
 const key = (n) => Buffer.alloc(32, n).toString("base64");
-const node = (n) => String(n).repeat(10).slice(0, 10);
+const node = (n) => createHash("sha256").update(key(n)).digest("hex").slice(0, 10); // group_server.wg_node
 const group = async (id, token) => (await get("/v1/group/" + id, token)).group;
 
 const owner = await account("owner@example.com", 1);
@@ -163,7 +163,7 @@ assert.equal(asked.state, "member");
 g = await group(gid, pilot);
 assert.equal(g.members.find((m) => m.id === idOf(pilot)).stations.length, 2);
 // One WireGuard key is one station.
-assert.equal((await post(`/v1/group/${gid}/station`, { node: node(5), wgKey: key(4), name: "x" }, pilot)).status, 409);
+assert.equal((await post(`/v1/group/${gid}/station`, { node: node(5), wgKey: key(4), name: "x" }, pilot)).status, 400);
 
 // «Відключити станцію» (a lost laptop): the station goes into «removed», the cameras' password changes.
 const gen = g.passwordGen;
@@ -172,6 +172,8 @@ g = await group(gid, owner);
 assert.equal(g.passwordGen, gen + 1);
 assert.ok(g.removed.some((r) => r.node === node(4)));
 
+// An invitation code given before a removal lets nobody in after it.
+const codeBefore = (await group(gid, owner)).code;
 // Removing the pilot: he loses the group at once, his stations go, his camera leaves it, a new password.
 assert.equal((await post(`/v1/group/${gid}/remove`, { account: idOf(pilot) }, admin)).status, 200);
 assert.equal((await get("/v1/group/" + gid, pilot)).status, 404);
@@ -181,6 +183,11 @@ g = await group(gid, owner);
 assert.equal(g.passwordGen, gen + 2);
 assert.ok(g.removed.some((r) => r.node === node(3)));
 assert.equal(g.cameras.length, 0);
+assert.notEqual(g.code, codeBefore);
+assert.equal((await post("/v1/group/join", { code: codeBefore, callsign: "Грім" }, pilot)).status, 403);
+assert.equal((await post("/v1/group/join", { code: g.code, callsign: "Грім" }, pilot)).status, 200);
+await post(`/v1/group/${gid}/decide`, { account: idOf(pilot), approve: false }, admin);
+fresh.code = g.code;
 // His camera is free for another of HIS groups now, still not for anyone else.
 assert.equal((await post(`/v1/group/${other.id}/camera`, { camera: camera("a") }, pilot)).status, 200);
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("a") }, owner)).status, 409);
@@ -234,7 +241,7 @@ assert.equal((await post(`/v1/group/${other.id}/camera`, { camera: camera("a") }
 // member; his cameras go with him and stay his, the others' stay in the group.
 caller = "3.3.3.3";
 const a = await account("a@example.com", 5);
-const b = await account("b@example.com", 6);
+let b = await account("b@example.com", 6);
 const c = await account("c@example.com", 7);
 async function trio(name) {
   const t = await post("/v1/group/create", { name, callsign: "А" }, a);
@@ -291,5 +298,99 @@ const t4 = await trio("Четверта");
 await post(`/v1/group/${t4.id}/owner`, { account: idOf(b) }, a);
 assert.equal((await post("/v1/account/delete", { authKey: "6".repeat(64) }, b)).status, 200);
 assert.deepEqual(await roles(t4.id, a), { А: "owner", В: "pilot" });
+
+// A station's place in the group belongs to its own key: its id is made from the key, and a place one member has is
+// not given to another, by any way in.
+caller = "4.4.4.4";
+b = await account("b@example.com", 6);
+const t5 = await trio("П’ята");
+const at = (n, name = "ПК") => ({ node: node(n), wgKey: key(n), name });
+assert.equal((await post(`/v1/group/${t5.id}/station`, at(21), c)).status, 200);
+const d = await account("d@example.com", 8);
+for (const wrong of [{ ...at(22), node: node(21) }, { ...at(21), node: node(22) }]) {
+  assert.equal((await post(`/v1/group/${t5.id}/station`, wrong, a)).status, 400);
+  assert.equal((await post("/v1/group/join", { code: t5.code, callsign: "Г", station: wrong }, d)).status, 400);
+}
+assert.equal((await post(`/v1/group/${t5.id}/station`, at(21), a)).error, "taken");
+assert.equal((await post("/v1/group/join", { code: t5.code, station: at(21) }, a)).error, "taken");
+assert.equal((await post("/v1/group/join", { code: t5.code, callsign: "Г", station: at(21) }, d)).error, "taken");
+assert.equal((await post("/v1/group/join", { code: t5.code, callsign: "Г", station: at(1) }, d)).error, "taken", "the server's place");
+// Two asked with the same station, one got in: the place is taken for the other.
+assert.equal((await post("/v1/group/join", { code: t5.code, callsign: "Г", station: at(23) }, d)).status, 200);
+assert.equal((await post(`/v1/group/${t5.id}/station`, at(23), c)).status, 200);
+assert.equal((await post(`/v1/group/${t5.id}/decide`, { account: idOf(d), approve: true }, a)).error, "taken");
+await post(`/v1/group/${t5.id}/unstation`, { node: node(23) }, c);
+assert.equal((await post(`/v1/group/${t5.id}/decide`, { account: idOf(d), approve: true }, a)).status, 200);
+g = await group(t5.id, a);
+assert.deepEqual(g.members.find((m) => m.id === idOf(c)).stations.map((x) => x.wgKey), [key(21)]);
+
+// E-mails and the other stations' keys are for the owner and admins (and the server's own account, which needs them).
+const seen = await group(t5.id, d);
+const row = (view, who) => view.members.find((m) => m.id === idOf(who));
+assert.equal(row(seen, c).email, "");
+assert.equal(row(seen, d).email, "d@example.com");
+assert.equal(row(seen, c).stations[0].wgKey, undefined);
+assert.equal(row(seen, c).stations[0].node, node(21));
+assert.equal(row(seen, d).stations[0].wgKey, key(23));
+assert.equal(row(g, c).email, "c@example.com");
+assert.equal(row(g, c).stations[0].wgKey, key(21));
+
+// Names are kept as plain words: no markup signs, no control or direction signs.
+await post(`/v1/group/${t5.id}/me`, { callsign: "<b>Гр\u202eім</b>\n & Ко" }, d);
+await post(`/v1/group/${t5.id}/station`, at(23, "<i>ПК"), d);
+await post(`/v1/group/${t5.id}/camera`, { camera: camera("m"), name: "Ніс<u>" }, d);
+g = await group(t5.id, a);
+assert.equal(row(g, d).callsign, "bГрім/b & Ко");
+assert.equal(row(g, d).stations[0].name, "iПК");
+assert.equal(g.cameras[0].name, "Нісu");
+// Also a name kept from before.
+const kept5 = env.GROUPS.get("g:" + t5.id);
+const raw5 = await kept5.ctx.storage.get("g");
+raw5.members[idOf(d)].callsign = "<b>Г";
+raw5.name = "<b>П";
+await kept5.ctx.storage.put("g", raw5);
+assert.equal(row(await group(t5.id, a), d).callsign, "bГ");
+assert.equal((await get("/v1/group/mine", d)).groups[0].name, "bП");
+
+// «Вийти на всіх інших ПК» and a new password by a letter: this account's other stations leave every group in the same
+// request (only with the current password or the letter's code), and the group's server says when it has done it.
+assert.equal((await post(`/v1/group/${t5.id}/station`, at(24), d)).status, 200);
+const second = await post("/v1/group/create", { name: "Шоста", callsign: "Г" }, d);
+await post(`/v1/group/${second.id}/hub`, { node: node(23), key: key(23), endpoints: ["1.2.3.4:51847"] }, d);
+await post(`/v1/group/${second.id}/station`, at(25), d);
+const word = (n) => ({ salt: String(n).repeat(32), authKey: String(n).repeat(64) });
+const mineIn = async (id, who) => row(await group(id, who), d).stations.map((x) => x.node);
+assert.equal((await post("/v1/account/password", { ...word(9), current: word(1).authKey, keep: node(23) }, d)).status, 403);
+assert.equal((await post("/v1/account/password", { ...word(9), keep: node(23) }, d)).status, 403);
+assert.equal((await mineIn(t5.id, a)).length, 2, "nothing changes without the password");
+const genBefore = (await group(t5.id, a)).passwordGen;
+const outNow = await post("/v1/account/password", { ...word(9), current: word(8).authKey, keep: node(23) }, d);
+assert.equal(outNow.status, 200);
+assert.deepEqual(await mineIn(t5.id, a), [node(23)]);
+assert.deepEqual(await mineIn(second.id, outNow.session), []);
+g = await group(t5.id, a);
+assert.equal(g.passwordGen, genBefore + 1);
+assert.ok(g.removed.some((r) => r.node === node(24)));
+assert.deepEqual(outNow.groups.map((x) => [x.id, x.name, x.gen, x.mine, x.here]), [
+  [t5.id, "bП", genBefore + 1, false, false],
+  [second.id, "Шоста", 2, true, true],
+]);
+assert.equal(g.hub.applied || 0, 0);
+await post(`/v1/group/${t5.id}/hub`, { node: node(1), key: key(1), endpoints: ["1.2.3.4:51847"], applied: genBefore + 1 }, a);
+assert.equal((await group(t5.id, a)).hub.applied, genBefore + 1);
+await post(`/v1/group/${t5.id}/hub`, { node: node(1), key: key(1), endpoints: ["1.2.3.5:51847"] }, a);
+assert.equal((await group(t5.id, a)).hub.applied, genBefore + 1, "a server that does not say it changes nothing");
+// By a letter's code.
+await post(`/v1/group/${t5.id}/station`, at(24), outNow.session);
+await post("/v1/account/forgot", { email: "d@example.com" });
+const mailCode = letters.at(-1).textContent.match(/: ([2-9A-Z]{8})\n/)[1];
+assert.equal((await post("/v1/account/reset", { email: "d@example.com", code: "AAAAAAAA", ...word(7), keep: node(23) })).status, 403);
+assert.equal((await mineIn(t5.id, a)).length, 2);
+const back = await post("/v1/account/reset", { email: "d@example.com", code: mailCode, ...word(7), keep: node(23) });
+assert.equal(back.status, 200);
+assert.deepEqual(back.groups.map((x) => x.id), [t5.id]);
+assert.deepEqual(await mineIn(t5.id, a), [node(23)]);
+// Nothing to take off: no groups named. A station of the API before does not name its place: nobody is taken off.
+assert.deepEqual((await post("/v1/account/password", { ...word(9), current: word(7).authKey, keep: node(23) }, back.session)).groups, []);
 
 console.log("group worker: ok");

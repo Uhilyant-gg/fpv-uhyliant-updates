@@ -290,3 +290,102 @@ def test_the_group_window_lists_the_cameras_and_the_adders_come_from_the_server(
     runtime._sync = type('Sync', (), {'apply': quiet, 'drop': quiet})()
     runtime._on_synced({'me': 'n1', 'cameras': [{'id': 'c1', 'addedNode': 'n2', 'addedBy': 'Пілот0'}]})
     assert runtime.camera_adders() == ({'c1': ('n2', 'Пілот0')}, 'n1')
+
+
+def test_a_place_on_the_hub_belongs_to_its_key(tmp_path, monkeypatch):
+    one = station(1)
+    foreign = dict(station(2), node=one['node'])
+    assert hub_plan(a_group(foreign), {})['add'] == [], 'the node is not made of this key'
+    # Two members say the same station: who has it on this hub keeps it.
+    held = {one['node']: {'wgKey': one['wgKey'], 'wgAddress': '10.47.0.2', 'callsign': 'Пілот1', 'email': 'p1@x.com'}}
+    plan = hub_plan(a_group(one, one), held)
+    assert plan['add'] == [] and plan['remove'] == []
+    # Another key for a station in flight waits until it lands.
+    old = {one['node']: dict(held[one['node']], wgKey=twh.key(7))}
+    plan = hub_plan(a_group(one), old, flying={one['node']})
+    assert plan['add'] == [] and plan['wait'] == [one['node']]
+    assert [a[0] for a in hub_plan(a_group(one), old)['add']] == [one['node']]
+
+    state, _, _ = wg_group(tmp_path, monkeypatch)
+    pilot = {'callsign': 'Пілот', 'email': 'p@x.com'}
+    assert state.admit_station(one['node'], pilot, 'ПК', twh.key(2)) == ''
+    assert state.admit_station(one['node'], pilot, 'ПК', twh.key(1))
+    state.data['members'][one['node']]['wgKey'] = twh.key(7)
+    state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот', 'until': 10**12}
+    assert state.admit_station(one['node'], pilot, 'ПК', twh.key(1)) == ''
+    assert state.data['members'][one['node']]['wgKey'] == twh.key(7), 'nothing of a station in flight changes'
+    state.data['flights'].clear()
+    assert state.admit_station(one['node'], pilot, 'ПК', twh.key(1))
+    assert state.wireguard_station(one['node'], twh.key(2))[0] == 403
+
+
+def test_the_hub_says_which_removals_it_has_done(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1)
+    client = FakeClient(a_group(one, hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    said = lambda: [c[1]['applied'] for c in client.calls if c[0] == 'hub']  # noqa: E731
+    assert said() == [1]
+    state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот0', 'until': 10**12}
+    client.group = a_group(hub_node=state.node_id, gen=2)
+    group.refresh()
+    assert max(said()) == 1, 'not yet: the station is in flight'
+    state.data['flights'].clear()
+    group.refresh()
+    assert said()[-1] == 2 and state.station_nodes() == {}
+    left = []
+    client.group['hub']['applied'] = 1
+    group.settled([{'id': 'g' * 32, 'gen': 2}], left.append)
+    client.group['hub']['applied'] = 2
+    group.settled([{'id': 'g' * 32, 'gen': 2}], left.append)
+    client.reads = ['none', 'none']
+    group.settled([{'id': 'g' * 32, 'gen': 2}], left.append)
+    assert [len(x) for x in left] == [1, 0, 0], 'a group that is gone waits for nothing'
+
+
+def test_a_station_comes_back_to_its_group_only_after_the_password_was_typed(tmp_path):
+    one = station(1)
+    client = FakeClient(a_group())
+    group = cloud(tmp_path, client)
+    group.this_station = lambda: {'node': one['node'], 'wgKey': one['wgKey'], 'name': 'ПК 1'}
+    group.link('g' * 32)
+    group.refresh()
+    assert not [c for c in client.calls if c[0] == 'station'], 'a station taken off by the owner stays off'
+    group.signed_in()
+    assert [c[1]['node'] for c in client.calls if c[0] == 'station'] == [one['node']]
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1, 'once'
+
+
+def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
+    from account import AccountRuntime
+    from group_runtime import GroupRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', CODE) == ''
+    wg = {
+        'address': '10.47.0.4',
+        'hubKey': twh.HUB,
+        'endpoints': ['203.0.113.5:51847'],
+        'endpoint': '203.0.113.5:51847',
+    }
+    account.update_server_for(account.activeId, mode='member', status='approved', wg=wg, cloudGroup='g' * 32)
+    joined = []
+
+    class Hub:
+        own_key = staticmethod(lambda: twh.key(1))
+        connect_group = staticmethod(lambda place: joined.append(place['address']) or True)
+
+    runtime = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    runtime.wireguard_hub = Hub()
+    client = FakeClient(a_group(station(1, '10.47.0.9')))
+    runtime.cloud = cloud(tmp_path, client)
+    account.setInFlight(True)
+    runtime._account_changed()
+    assert joined == []
+    account.setInFlight(False)
+    runtime.cloud.refresh()
+    assert joined == ['10.47.0.9'] and account.server_info()['wg']['address'] == '10.47.0.9'
+    runtime.cloud.refresh()
+    assert len(joined) == 1

@@ -18,7 +18,7 @@ ColumnLayout {
  // The password is asked only when the cloud cannot go on by itself (cloudAccount.note says so).
  readonly property bool asksPassword: !confirming && !forgotten && known && cloudAccount.note !== "" && account.email !== ""
  spacing: 8
- Text {
+ PlainText {
   objectName: "cloudStatus"
   text: root.known ? cloudAccount.status : ""
   color: root.cloudState === "on" && !root.forgotten ? theme.ok : (root.cloudState === "offline" || root.asksPassword || root.confirming || root.forgotten ? theme.warn : theme.textDim)
@@ -106,7 +106,7 @@ ColumnLayout {
    onClicked: cloudAccount.sendAgain()
   }
  }
- Text {
+ PlainText {
   objectName: "cloudMessage"
   visible: text !== ""
   text: !root.known ? "" : (cloudAccount.busy ? "Зачекайте…" : cloudAccount.message)

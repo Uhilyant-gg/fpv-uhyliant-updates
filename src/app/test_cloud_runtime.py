@@ -121,7 +121,9 @@ class Pc:
             StationSshKey(self.vault),
             FlashRegistry(self.vault, self.root / "flash-marks.json"),
         )
-        self.cloud.on_logout_others = self.rotation.rotate
+        self.cloud.on_logout_others = self.rotation.start
+        self.node = getattr(self, "node", "")
+        self.cloud.this_station = lambda: self.node
 
     def _restart(self):
         self.restarts += 1
@@ -590,6 +592,59 @@ def test_logout_on_all_other_pcs(pcs):
     two.sync()
     assert two.vault.get("station/ssh-key") == one.vault.get("station/ssh-key")
     assert camera_password(two) == camera_password(one) != before_password, "a new one, on both PCs"
+
+
+def in_the_group(pcs, monkeypatch):
+    """The account on two PCs, both stations in its cloud group, the group's server on the second one."""
+    import cloud_api
+    import test_wireguard_hub as twh
+    from cloud_groups import GroupClient
+    from group_server import wg_node
+
+    one, two = first_pc(pcs), pcs.make("two")
+    one.node = wg_node(twh.key(1))
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    client, session = GroupClient(pcs.cloud.url), one.cloud.current_session()
+    gid = client.create(session, "Альфа", "Сокіл")["id"]
+    for n in (1, 2):
+        client.act(session, gid, "station", {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n})
+    hub = {"node": wg_node(twh.key(9)), "key": twh.key(9), "endpoints": ["203.0.113.5:51847"], "addresses": {}}
+    client.act(session, gid, "hub", hub)
+
+    def nodes():
+        session = one.cloud.current_session()
+        return [s["node"] for m in client.read(session, gid)[1]["members"] for s in m["stations"]]
+
+    assert len(nodes()) == 2 and cloud_api.API == 3
+    return one, two, client, gid, hub, nodes
+
+
+def test_logout_on_all_other_pcs_takes_their_stations_off_the_groups_first(pcs, monkeypatch):
+    one, two, client, gid, hub, nodes = in_the_group(pcs, monkeypatch)
+    asked = []
+    one.rotation.follow(lambda groups, done: asked.append((groups, done)), lambda: False, lambda: "me")
+    old_key = one.vault.get("station/ssh-key")
+    one.use()
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    assert one.cloud.message.startswith("✓ Інші ПК вийшли")
+    assert nodes() == [one.node], "only this PC's station stays"
+    assert one.vault.get("station/ssh-key") == old_key, "the keys wait for the group's server"
+    one.rotation._look()
+    groups, done = asked[0]
+    assert [(g["id"], g["name"], g["mine"], g["here"]) for g in groups] == [(gid, "Альфа", True, False)]
+    done([])
+    assert one.vault.get("station/ssh-key") != old_key and one.rotation.state["waits"] == ""
+
+
+def test_a_new_password_by_letter_takes_the_other_stations_off_too(pcs, monkeypatch):
+    one, two, client, gid, hub, nodes = in_the_group(pcs, monkeypatch)
+    one.use()
+    one.cloud.forgotPassword()
+    one.cloud.newPassword(pcs.cloud.mail_code(), "brand new words")
+    assert "✓ Новий пароль задано." in one.cloud.message and "вийшли з груп" in one.cloud.message
+    assert nodes() == [one.node]
 
 
 def test_a_pilot_with_a_group_code_registers_and_the_code_files_the_join(tmp_path, monkeypatch):
