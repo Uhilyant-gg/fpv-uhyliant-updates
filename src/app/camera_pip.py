@@ -152,8 +152,9 @@ SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не
 # The camera's reason codes (uh_pip.c) → what the operator reads after «не надсилає: ».
 PROBLEMS = {
     "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG",
-    # just plugged in it may still be starting: the camera tries it again by itself (owner 2026-12-22: a swap needs nothing)
-    "usb-stream": "USB-пристрій ще не дає картинки: камера пробує знову сама; якщо довго — перепідключіть його",
+    # one code, three cases (firmware 2.1.50): it may still be starting, or it is started and quiet (the camera keeps it
+    # started and waits; it restarts a quiet stream itself only on the ground and never for a device that dies of it)
+    "usb-stream": "USB-пристрій ще не дає картинки: камера чекає на неї; якщо довго — перезапустіть його живлення",
     "encoder": "камера не змогла запустити кодування другого відео (пробує знову кожні 30 с)",
     "venc": "камера не змогла запустити кодування другого відео",
     "stream": "камера не змогла запустити друге відео",
