@@ -95,6 +95,27 @@ WHY_TEXT = {
 USB_STUCK = "usb-stuck"
 USB_STUCK_TEXT = "USB-камера не відповідає"
 USB_STUCK_TODO = "Камера повертає її сама, поки дрон роззброєний. Якщо за хвилину не повернулась — вимкніть і ввімкніть живлення дрона."
+# The camera tried all that reaches a USB device over its wires and gave up (firmware 2.1.50, uhusb «state=power»). A
+# device with its own power (the owner's thermal camera: its own BEC) is not restarted by the camera's plug, so the
+# true remedy is said, once and calmly, not «камера повертає її сама» for ever.
+USB_POWER = "usb-power"
+USB_POWER_TEXT = "USB-камера не відповідає: вимкніть і ввімкніть її живлення (живлення дрона)"
+USB_POWER_TODO = "Камера дрона спробувала все, що могла. Вимкніть і ввімкніть живлення USB-камери (або всього дрона)."
+# Deaf in flight (owner 2026-12-23: «якщо пропаде в польоті, то потрібно відновлювати теж»): the camera resets the USB
+# device's own port, a few times («usb-air»), then once a minute («usb-later»). Calm words, never an order to cut the
+# power in flight, never red.
+USB_AIR = "usb-air"
+USB_AIR_TEXT = "USB-камера не відповідає · камера дрона пробує повернути її"
+USB_AIR_TODO = "Камера дрона пробує повернути її сама. Основне відео й керування це не зачіпає."
+USB_LATER = "usb-later"
+USB_LATER_TEXT = "USB-камера не відповідає · повернеться після посадки або перезапуску її живлення"
+USB_LATER_TODO = "Повернеться після посадки або після перезапуску її живлення. Основне відео й керування працюють."
+USB_DEAF = {
+    USB_STUCK: (USB_STUCK_TEXT, USB_STUCK_TODO),
+    USB_POWER: (USB_POWER_TEXT, USB_POWER_TODO),
+    USB_AIR: (USB_AIR_TEXT, USB_AIR_TODO),
+    USB_LATER: (USB_LATER_TEXT, USB_LATER_TODO),
+}
 NAME_MAX = 24
 CAMERA_LABEL = "Камера 2"  # the side panel's name when the device has none of its own
 SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не доходить» (no fallback)
@@ -171,8 +192,8 @@ def problem_text(state: dict) -> str:
     code = str(state.get("error") or "")
     if not code or code == "no-usb":
         return ""
-    if code == USB_STUCK:
-        return USB_STUCK_TEXT
+    if code in USB_DEAF:
+        return USB_DEAF[code][0]
     usb = state.get("usb") or {}
     if code == "format" and usb.get("format") == "MJPG":
         return MJPG_TOO_BIG if "offers" in state else MJPG_OLD_FIRMWARE
@@ -267,11 +288,12 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def usbTrouble(self):
         """A USB device is plugged in and does not answer the camera at all: the top bar says it until it is back."""
-        return USB_STUCK_TEXT if (self._state or {}).get("error") == USB_STUCK else ""
+        return USB_STUCK_TEXT if (self._state or {}).get("error") in USB_DEAF else ""
 
-    @Property(str, constant=True)
+    @Property(str, notify=changed)
     def usbTroubleTodo(self):
-        return USB_STUCK_TODO
+        """What to do about usbTrouble: wait while the camera still tries, the device's power once it gave up."""
+        return USB_DEAF.get((self._state or {}).get("error"), USB_DEAF[USB_STUCK])[1]
 
     @Property(bool, notify=changed)
     def supported(self):
