@@ -1,0 +1,186 @@
+"""The flight bar by the owner's design of 2026-12-23: fixed places, one message, one cause = one red place.
+
+The bar is fed by the real model (link_panel.py); the event is the owner's «це жах»: the camera stops sending video
+while the controls work, the controller's data go with it and ARM is held for it. Before: five red places."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import test_flight_bar_panels_qml as base
+
+HERE = Path(__file__).resolve().parent
+
+SCENE = r"""
+from link_panel import LinkPanel
+from PySide6.QtCore import QMetaObject, Q_RETURN_ARG
+from PySide6.QtQuick import QQuickItem, QQuickWindow
+
+Monitor = make('Monitor', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str,
+                           'rebooting': bool, 'cameraRestarting': bool, 'text': str, 'justRestored': bool, 'held': bool,
+                           'lastFrameShown': bool, 'lastFramePhoto': bool, 'photoSeconds': int})
+Words = make('Words', {'details': 'QVariantMap', 'text': str, 'level': str, 'delaySplit': 'QVariantMap', 'advice': 'QVariantList'})
+Alerts = make('Alerts', {'active': bool, 'level': str, 'text': str, 'alerts': 'QVariantList', 'telemetrySeen': bool,
+                         'linkQualitySeen': bool})
+Thresholds = make('Thresholds', {'alertThresholds': 'QVariantMap', 'osdEnabled': bool})
+Model = make('Model', {'state': 'QVariantMap', 'sound': bool})
+monitor = Monitor(history=[30, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720', rebooting=False,
+                  cameraRestarting=False, text='', justRestored=False, held=False, lastFrameShown=False,
+                  lastFramePhoto=False, photoSeconds=0)
+words = Words(details={'hasStream': True, 'kbps': 4200, 'lossPct': 0.0}, text='', level='ok',
+              delaySplit={'total': 95}, advice=[])
+alerts = Alerts(active=False, level='warning', text='', alerts=[], telemetrySeen=True, linkQualitySeen=False)
+thresholds = Thresholds(alertThresholds={'showLink': 1}, osdEnabled=True)
+Agent = make('Agent', {'enabled': bool})  # the station holds ARM itself: the chip was red for this event
+model = LinkPanel()
+linked = Model(state={}, sound=True)
+for name, obj in (('linkMonitor', monitor), ('linkDoctor', words), ('flightAlerts', alerts), ('station', thresholds),
+                  ('linkPanel', linked), ('cameraAgent', Agent(enabled=True))):
+    props[name] = obj
+    ctx.setContextProperty(name, obj)
+GOOD = dict(frameAge=0.03, seenFrame=True, videoMs=95, fps=30, lossPct=0.0, frozenMs=0, controls=True, lostWhy='',
+            silentS=0.1, agentState='active', rttMs=40, ctrlLossPct=0.0, holdS=None, restarting=False, key='c1')
+clock = [0.0]
+def run_model(seconds, **change):
+    for _ in range(int(round(seconds / 0.2))):
+        clock[0] += 0.2
+        sample = dict(GOOD, **change)
+        if change.get('frameAge'):
+            sample['frameAge'] = change['frameAge'] + run_model.gone
+            run_model.gone += 0.2
+        linked._v['state'] = model.update(clock[0], sample)
+run_model.gone = 0.0
+
+def emit(obj, **values):
+    obj._v.update(values)
+    obj.changed.emit()
+    app.processEvents()
+
+video = {'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}
+tele = {'connected': True, 'batteryVoltage': 16.4, 'freshness': {}}
+props['extraWindows']._v.update(windows=[], sources=[])
+bar = load('FlightBar.qml', linkKind='local', linkKindLabel='Локальна мережа', linkStatus=statuses['c1']['local'],
+           linkFps=30, video=video, telemetry=tele)
+messages = load('FlightMessages.qml')
+win = QQuickWindow(); win.resize(1366, 60); win.setColor('#0b0f14')
+bar.setProperty('parent', win.contentItem()); bar.setProperty('width', 1366); win.show()
+
+def settle():
+    for obj in (linked, alerts, monitor, words, props['armBlock']):
+        obj.changed.emit()
+    bar.setProperty('messages', messages.property('items'))
+    import time
+    end = time.monotonic() + 0.4
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.01)
+
+def good():
+    run_model(20)
+    settle()
+
+def camera_stopped():
+    run_model(2, frameAge=0.4, fps=0, videoMs=None)
+    emit(monitor, lost=True, lostSeconds=2, fps=0, text='Відео немає: камера не шле відео')
+    emit(words, text='камера не шле відео', level='bad', details={'hasStream': False, 'kbps': 0, 'lossPct': 0.0})
+    critical = {'code': 'telemetry-lost', 'level': 'critical', 'text': 'Телеметрію втрачено'}
+    emit(alerts, active=True, level='critical', text=critical['text'], alerts=[critical])
+    emit(props['armBlock'], reason='відео втрачено', zone='other')
+    bar.setProperty('linkLost', True); bar.setProperty('linkLostSeconds', 2); bar.setProperty('linkFps', 0)
+    bar.setProperty('video', dict(video, state='stalled')); bar.setProperty('telemetry', {'connected': False})
+    settle()
+"""
+
+CHECKS = r"""
+RED = QColor(bar.property('red')).name()
+def walk(item):
+    yield item
+    for c in item.childItems():
+        yield from walk(c)
+def part(name):
+    found = bar.findChild(QQuickItem, name) or next((o for o in walk(bar) if o.objectName() == name), None)
+    assert found is not None, name
+    keep.append(found)
+    return found
+def places():
+    out = {}
+    for name in ('flightBarStreams', 'flightBarLink', 'flightBarHardware', 'flightBarArmChip', 'dvrToggle',
+                 'broadcastToggle', 'flightBarLeave'):
+        it = part(name)
+        out[name] = (round(it.mapToScene(QPointF(0, 0)).x()), round(it.property('width')))
+    return out
+def red_texts():
+    return [str(o.property('text')) for o in walk(bar) if o.property('text') and o.property('visible')
+            and o.property('color') is not None and hasattr(o.property('color'), 'name') and o.property('color').name() == RED]
+def told():
+    return part('messageLineText').property('text')
+def value(row):
+    return part(row).findChild(QObject, 'linkValue').property('text')
+
+good()
+assert told() == 'Усе працює', told()
+assert (value('flightBarLinkControls'), value('flightBarLinkVideo')) == ('40 мс', '95 мс'), (value('flightBarLinkControls'), value('flightBarLinkVideo'), linked._v['state'])
+assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name()
+assert not part('flightBarArmChip').property('visible')
+# ARM's place is there with nothing in it: nothing moves when it appears.
+calm = places()
+calm.pop('flightBarArmChip')
+assert red_texts() == ['● REC', '⏏ Вийти'], red_texts()  # buttons' own red, always
+
+camera_stopped()
+assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
+assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
+assert part('flightBarLine').property('color').name() == RED
+new = places()
+chip = new.pop('flightBarArmChip')
+assert new == calm, (calm, new)
+assert part('flightBarArmChip').property('level') == 'busy', 'held for the same cause: calm, not a second red'
+assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
+assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
+assert sorted(red_texts()) == sorted(['стоїть', told(), '✕', '● REC', '⏏ Вийти']) or \
+    sorted(red_texts()) == sorted(['стоїть', told(), '● REC', '⏏ Вийти']), red_texts()
+
+# What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
+import time as _time
+_end = _time.monotonic() + 3
+while part('messageLineText').property('truncated') and _time.monotonic() < _end:
+    app.processEvents(); _time.sleep(0.01)
+assert not part('messageLineText').property('truncated'), (told(), part('messageLineText').property('width'))
+
+# A very long message is cut in its own place; no element moves or changes width.
+emit(alerts, alerts=[{'code': 'x', 'level': 'critical', 'text': 'Дуже довге попередження ' * 12}])
+linked._v['state'] = dict(linked._v['state'], message={'level': 'bad', 'text': 'Картинка стоїть 2 с · ' * 12, 'detail': ''})
+settle()
+long = places()
+long.pop('flightBarArmChip')
+assert long == calm, (calm, long)
+
+# The same places on a narrow and a wide window: everything stays inside, the message gives way.
+for width in (1000, 1366, 1920):
+    win.resize(width, 60); bar.setProperty('width', width); settle()
+    last = part('flightBarHide')
+    assert last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5, width
+print('ok')
+"""
+
+
+def run(script, cwd=HERE):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    return subprocess.run(
+        [sys.executable, "-"],
+        input=script,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+
+def test_one_event_one_red_place_and_nothing_moves():
+    mocks = base.SCRIPT[: base.SCRIPT.index("bar = load(")]
+    imports = "from PySide6.QtCore import QPointF\nfrom PySide6.QtGui import QColor\n"
+    result = run(mocks + imports + SCENE + CHECKS)
+    assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
+    assert "ok" in result.stdout

@@ -575,6 +575,17 @@ def build(rt):
     link_watch.second_presets = getattr(rt, 'second_presets', None)
     link_watch.group = getattr(rt, 'group', None)
     link_watch.camera = getattr(rt, 'camera_features', None)
+    # The flight bar's «Керування», «Відео», the one message, the line and the tones (owner's design 2026-12-23).
+    from link_panel_runtime import LinkPanelRuntime
+
+    link_panel = LinkPanelRuntime(
+        link_monitor,
+        link_doctor,
+        camera_agent.command_watch,
+        key=lambda: (connections.selected.get(d.activeId, ''), video_preset_runtime.label),
+        store_path=ACCOUNT_DATA / 'link-panel.json',
+        timer=not x.first_run_acceptance_smoke,
+    )
     link_autofix = LinkAutoFix(
         d,
         connections,
@@ -588,6 +599,7 @@ def build(rt):
     )
     app._runtime_refs = app._runtime_refs + (
         link_watch,
+        link_panel,
         link_autofix,
         starlink_dish,
         camera_features,

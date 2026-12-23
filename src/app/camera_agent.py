@@ -1456,6 +1456,28 @@ class CameraAgent(QObject):
             return "lost", "зв’язок зник, " + ("дрон тримає останні команди" if state == "hold" else "failsafe")
         return ("ok" if state == "active" else "waiting"), ""
 
+    def command_watch(self) -> dict:
+        """Read only, for the flight bar (link_panel): are this station's commands expected to reach the drone, why
+        they do not, how long the camera's status answers are late beyond their pace, the agent's state."""
+        health, why = self.control_health()
+        if health == "off":
+            return {"controls": False}
+        state = (self._status or {}).get("state", "")
+        if why not in ("пульт не відповідає", "камера перезапустилась"):
+            why = ""  # the silence and the agent's state say it themselves
+        if not why and self.takes is False:
+            why = "польотник не бере команди"
+        late = time.monotonic() - self._status_at - STATUS_MS / 1000
+        return {
+            "controls": True,
+            "lostWhy": why,
+            "silentS": round(max(0.0, late), 2),
+            "agentState": state,
+            "rttMs": self._rtt_ms,
+            "ctrlLossPct": control_loss(self._counts),
+            "holdS": self.holdSeconds if self._running_fs == "hold" else None,
+        }
+
     def control_off(self) -> dict:
         """The flight screen is open and the radio of this PC is ready, but the drone does not listen to it and only the
         pilot can change that (bench 2.1.45, bug 2: the ARM switch up before «▶», everything green, 65 s without a word):

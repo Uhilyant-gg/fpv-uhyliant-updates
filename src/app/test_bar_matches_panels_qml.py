@@ -172,13 +172,17 @@ emit('cameraFeatures', features={'usb': {}, 'health': {'videoService': True, 'te
 assert lvl('usb') == 'off' and block.property('level') == 'ready'
 emit('extraWindows', windows=[thermal_win], sources=[thermal_src])
 
-# «Зв’язок»: an amber or red line of its panel shows on the bar instead of the delays.
-assert link.property('level') == 'ready' and link.property('value').startswith('дрон 3 мс'), link.property('value')
+# «Зв’язок»: an amber or red line of its panel is named in the link block's hint (the colours of the bar are
+# link_panel.py's since 2026-12-23).
+def now_said():
+    hint = link.property('hint')
+    return hint.split('Зараз: ')[1].split('. ')[0] if 'Зараз: ' in hint else ''
+assert 'пінг до дрона 3 мс' in link.property('hint') and now_said() == '', link.property('hint')
 emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
 assert chain_link('pc').property('dot').name() == red and chain_link('pc').property('reason') == 'затримка відео 390 мс'
-assert link.property('level') == 'problem' and link.property('value') == 'затримка відео 390 мс', link.property('value')
+assert now_said() == 'затримка відео 390 мс', link.property('hint')
 emit('linkDoctor', delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': ''})
-assert link.property('level') == 'ready'
+assert now_said() == ''
 
 # Setting up the flight screen: no drone, and both the panel and the bar say just that (nothing red).
 emit('setupScreen', active=True)
@@ -187,12 +191,12 @@ app.processEvents()
 assert lvl('camera') == 'off' and lvl('fc') == 'off'
 assert child(hw, 'hardwareCamera').property('value') == 'дрона немає · налаштування екрана'
 assert block.property('level') == 'unknown' and block.property('value') == 'дрона немає', block.property('value')
-assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
+assert not link.property('visible'), 'no drone: nothing of a drone on the bar'
 assert chain_link('channel').property('dot').name() == grey and chain_link('channel').property('reason') == 'не підключено'
 assert chain_link('camera').property('dot').name() == grey and chain_link('pc').property('reason') == 'не підключено'
 # «Виправлення» left the flight screen (owner, 2026-12-05): a fix the diagnostics know changes nothing here.
 emit('diagnosticsRuntime', snapshot={'networkHealth': {'remediation': {'title': 'Оновити стан мережі'}}})
-assert link.property('level') == 'unknown' and link.property('value') == 'дрона немає', link.property('value')
+assert not link.property('visible')
 emit('setupScreen', active=False)
 print('ok')
 """

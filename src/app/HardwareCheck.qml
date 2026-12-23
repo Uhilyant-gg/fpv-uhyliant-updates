@@ -20,6 +20,12 @@ QtObject {
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
 
+ // No picture / no commands (link_panel.py): what follows from it is told in the flight bar's red message, so these
+ // lines are grey «—», never a second red (owner 2026-12-23).
+ readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
+ readonly property bool noPicture: panel.videoRed === true
+ readonly property bool noCommands: panel.controlsRed === true
+ function follows(l, same) { return same && (l.level === "bad" || l.level === "warn") ? line("unknown", l.reason, l.brief) : l }
  function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
  // reason: the whole cause (the panel, the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line, «<що>: <стан>»
  // ≤ shortMax characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
@@ -35,7 +41,8 @@ QtObject {
  }
  function deg(v) { return String(Math.round(Number(v))) + " °C" }
 
- readonly property var camera: {
+ readonly property var camera: follows(cameraNow, noPicture)
+ readonly property var cameraNow: {
   if (setup) return line("off")
   if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезавантажується")
   if (!video.streamId) return line("bad", "камера: немає відео")
@@ -47,7 +54,8 @@ QtObject {
   if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама. Якщо не минає — вимкніть і ввімкніть дрон.")
   return line("ok")
  }
- readonly property var cameraHealth: {
+ readonly property var cameraHealth: follows(cameraHealthNow, noPicture && health.videoService === false)
+ readonly property var cameraHealthNow: {
   if (rebooting) return line("off")  // silent on purpose, back with the camera
   if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
@@ -114,7 +122,8 @@ QtObject {
   if (setup || rebooting) return line("off")
   return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
- readonly property var fc: {
+ readonly property var fc: follows(fcNow, noPicture)
+ readonly property var fcNow: {
   if (setup) return line("off")
   // There (heartbeats) and sending nothing else: its telemetry rates are 0 (audit 2.1.48; mavlink_runtime, fc_advice).
   if (fcLive && telemetry.link && telemetry.link.quietAdvice) return line("warn", "польотник на зв’язку, але не надсилає свої дані", "польотник: без даних", telemetry.link.quietAdvice)
@@ -166,7 +175,7 @@ QtObject {
  // flight bar's «Обладнання» and in «Готово до польоту»; the station only watches, it does not control the drone.
  readonly property bool radioMissing: !setup && controller.level === "off" && typeof controllerRuntime !== "undefined"
    && controllerRuntime !== null && controllerRuntime.absent === true
- readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : controller
+ readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : follows(controller, noCommands)
  readonly property var recording: {
   if (typeof dvrRuntime === "undefined" || dvrRuntime === null) return line("off")
   if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису", "", "Звільніть місце на диску ПК або видаліть старі записи.")
@@ -212,7 +221,7 @@ QtObject {
   if (level === "busy") return camera.reason
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : (level === "unknown" ? "unknown" : ""))
   if (lv === "") return "усе працює"
-  if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
+  if (lv === "unknown") return setup ? "дрона немає" : (noPicture ? camera.reason : "ще перевіряю")
   var n = count(lv), f = first(lv)
   var tail = n > 1 ? " (+" + (n - 1) + ")" : ""
   return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
@@ -237,7 +246,7 @@ QtObject {
    else if (rank(l.level) === rank(worst.level)) n++
   }
   if (worst === null) return {level: setup ? "off" : "ok", brief: setup ? "дрона немає" : "усе працює", problem: false}
-  if (worst.level === "unknown") return {level: "unknown", brief: restartShown && lines.indexOf(camera) >= 0 ? camera.reason : "ще перевіряю", problem: false}
+  if (worst.level === "unknown") return {level: "unknown", brief: (restartShown || noPicture) && lines.indexOf(camera) >= 0 ? camera.reason : "ще перевіряю", problem: false}
   return {level: worst.level, brief: worst.brief + (n > 1 ? " (+" + (n - 1) + ")" : ""), problem: true}
  }
  // What the pilot should do about «ARM заборонено» (arm_block.critical's reasons), in a few words.
@@ -261,7 +270,7 @@ QtObject {
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "")
   if (lv !== "") return {level: level, text: "⚠ " + first(lv).reason}
   if (trendWarning) return {level: "attention", text: "⚠ " + trendWarning}
-  if (level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…"}
+  if (level === "unknown") return {level: "unknown", text: noPicture ? "Відео немає — решту обладнання видно, коли повернеться картинка" : "Перевіряю обладнання…"}
   return {level: "ready", text: "✓ Готово до польоту"}
  }
  // A dot's colour for a level (the panel's lines).

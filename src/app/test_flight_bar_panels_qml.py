@@ -213,55 +213,23 @@ bar = load('FlightBar.qml', linkKind='starlink', linkKindLabel='Starlink IPv6', 
 bar.setProperty('width', 1366)
 app.processEvents()
 link = child(bar, 'flightBarLink')
-# Owner (2026-12-10): no strips under «Зв’язок»; right of the preset a line of the delay's minute + the delay right now.
-assert bar.findChild(QObject, 'flightBarLinkStrips') is None
-pulse = child(bar, 'flightBarLatency')
-assert pulse.property('visible') and pulse.property('lineShown') and pulse.property('count') == 4
-# Owner (2026-12-16): only the graph — no big number on its right (each stream's row says its own delay now).
-assert bar.findChild(QObject, 'latencyPulseNow') is None, 'the number on the right is gone'
-# Owner (2026-12-11, «збільш його розмір»): the line ≈2× wider and the bar's full height.
-_line = child(pulse, 'latencyPulseLine')
-assert pulse.property('implicitWidth') >= 170 and _line.property('width') >= 90, _line.property('width')
-assert pulse.property('height') >= bar.property('height') - 10 and _line.property('height') == pulse.property('height'), (pulse.property('height'), bar.property('height'))
-assert pulse.property('width') == _line.property('width'), 'the graph alone'
-# A narrow bar: a shorter line, still the graph; the bar stays one line.
-bar.setProperty('width', 1000); app.processEvents()
-assert _line.property('visible') and 90 <= _line.property('width') < 170 and pulse.property('implicitWidth') < 170
-bar.setProperty('width', 1366); app.processEvents()
-assert pulse.property('implicitWidth') >= 170
-assert pulse.property('nowText') == '400 мс' and pulse.property('nowLevel') == 'bad' and pulse.property('spike')
-from PySide6.QtCore import QMetaObject, Q_RETURN_ARG, Q_ARG
-_desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 2))
-assert '12:00:03' in _desc and 'обрив' in _desc, _desc
-_desc = QMetaObject.invokeMethod(pulse, 'describe', Q_RETURN_ARG('QVariant'), Q_ARG('QVariant', 3))
-assert 'втрати 12 %' in _desc and 'пінг 400 мс' in _desc, _desc
-# All three sit in the bar's one row: their x is in the same frame.
+# No strips and no delay graph on the bar (owner 2026-12-23): the delays are in «Керування» / «Відео».
+assert bar.findChild(QObject, 'flightBarLinkStrips') is None and bar.findChild(QObject, 'flightBarLatency') is None
 from PySide6.QtQuick import QQuickItem
 _streams = bar.findChild(QQuickItem, 'flightBarStreams')  # as an item first: PySide keeps the first wrapper's type
-assert _streams.property('x') + _streams.property('width') <= pulse.property('x') < link.property('x'), 'right of the preset, before «Зв’язок»'
-# A jump above the minute's normal is lit even while still green; an outage right now says so.
-_g = props['linkWatch']._v['graph']
-props['linkWatch']._v['graph'] = dict(_g, lost=[False] * 4, delay=dict(_g['delay'], values=[999.0] * 4), ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, 110.0], levels=['ok'] * 4, spike=True))
-props['linkWatch'].changed.emit(); app.processEvents()
-assert pulse.property('nowLevel') == 'warn' and pulse.property('nowText') == '110 мс'
-props['linkWatch']._v['graph'] = dict(_g, lost=[False, False, False, True], ping=dict(_g['ping'], values=[50.0, 50.0, 50.0, None], spike=False))
-props['linkWatch'].changed.emit(); app.processEvents()
-assert pulse.property('nowText') == 'обрив' and pulse.property('nowLevel') == 'bad'
-props['linkWatch']._v['graph'] = _g
-props['linkWatch'].changed.emit(); app.processEvents()
-# The bar's «Зв’язок» is the worst of the panel's link lines (owner, 2026-12-05): the dish's alert is amber there.
+assert _streams.property('x') + _streams.property('width') <= link.property('x'), 'right of the preset'
+# What the «Зв’язок» window knows (the dish's alert) is told in the link block's hint (owner, 2026-12-05).
 # (the dish is on the way only over the internet: not for a local connection)
 props['connectionsRuntime']._v['selected'] = {'c1': 'starlink'}
 _doc = props['linkDoctor']._v['details']
 props['linkDoctor']._v['details'] = dict(_doc, internet=True)
 props['connectionsRuntime'].changed.emit(); props['linkDoctor'].changed.emit(); app.processEvents()
 # The bar says only the facts (owner 2026-12-09: «скороти опис»); the whole alert is in the panel's chain.
-assert link.property('level') == 'attention' and link.property('value') == 'Starlink: гаряча, повільно', link.property('value')
+assert 'Зараз: Starlink: антена перегріта, швидкість знижена' in link.property('hint'), link.property('hint')
 _alerts = props['starlinkDish']._v['status']
 props['starlinkDish']._v['status'] = dict(_alerts, alerts=[])
 props['starlinkDish'].changed.emit(); app.processEvents()
-assert link.property('caption') == 'Зв’язок · Starlink IPv6' and link.property('value') == 'дрон 58 мс · сервер 41 мс', link.property('value')
-assert link.property('level') == 'ready'
+assert 'Зв’язок: Starlink IPv6 · пінг до дрона 58 мс · сервер 41 мс' in link.property('hint') and 'Зараз:' not in link.property('hint'), link.property('hint')
 props['starlinkDish']._v['status'] = _alerts
 props['starlinkDish'].changed.emit(); app.processEvents()
 props['connectionsRuntime']._v['selected'] = {'c1': 'local'}
@@ -280,12 +248,9 @@ for gone in ('flightBarBitrateDown1', 'flightBarBitrateUp1', 'flightBarLock1', '
 cells = [child(bar, n + '1').property('text') for n in ('flightBarStreamFps', 'flightBarStreamKbps')]
 assert cells[0] == '30 к/с' and cells[1].endswith('Мбіт/с'), cells
 assert bar.findChild(QObject, 'flightBarStreamCodec1') is None
-# Owner (2026-12-16): each row its own delay now, «30 к/с · 4,3 Мбіт/с · 45 мс», lit by the chain's thresholds.
-_d1 = child(bar, 'flightBarStreamDelay1')
-assert _d1.property('text') == '400 мс' and _d1.property('level') == 'bad', _d1.property('text')
-_l1 = child(bar, 'flightBarStreamLoss1')
-assert _l1.property('visible') and _l1.property('text') == 'втрати 12 %' and _l1.property('level') == 'bad', _l1.property('text')
-# Camera 2 (owner 2026-12-16): its own row — blue badge, its own delay, its own preset from its own menu.
+# The delay and the losses left the row (owner 2026-12-23: the link block's).
+assert bar.findChild(QObject, 'flightBarStreamDelay1') is None and bar.findChild(QObject, 'flightBarStreamLoss1') is None
+# Camera 2 (owner 2026-12-16): its own row — blue badge, its own preset from its own menu.
 _wins = props['extraWindows']._v['windows']
 props['extraWindows']._v['windows'] = [dict(_wins[0], channel=1)] + _wins[1:]
 props['extraWindows'].changed.emit(); app.processEvents()
@@ -294,9 +259,6 @@ _badge2 = child(bar, 'flightBarStreamBadge2')
 _c2, _c1 = _QC(_badge2.property('color')), _QC(child(bar, 'flightBarStreamBadge1').property('color'))
 assert _c2.blue() > _c2.red() and _c2.blue() > _c2.green(), 'camera 2 is blue'
 assert _c1.green() > _c1.red() and _c1.green() > _c1.blue(), 'camera 1 keeps its green'
-_d2 = child(bar, 'flightBarStreamDelay2')
-assert _d2.property('text') == '130 мс' and _d2.property('level') == 'warn', _d2.property('text')
-assert not child(bar, 'flightBarStreamLoss2').property('visible'), '1 % is no problem: not shown'
 assert child(bar, 'flightBarStreamPreset2').property('text') == 'Високий'
 from PySide6.QtCore import QMetaObject
 menu = child(bar, 'flightBarPresetMenu')
@@ -370,7 +332,7 @@ props['linkDoctor'].changed.emit(); props['videoPresets'].changed.emit(); app.pr
 assert child(bar, 'flightBarHardware').property('caption') == 'Обладнання', 'the hardware block in the style of «Зв’язок» (owner)'
 # No «Передпольотна перевірка» window (owner, 2026-12-08): the silent check's problems are on the bar's blocks.
 hw, ln = child(bar, 'flightBarHardware'), child(bar, 'flightBarLink')
-before = (hw.property('level'), ln.property('level'))
+before = (hw.property('level'), ln.property('hint'))
 # The real problems (preflight_check.problems): the bar says only the facts, ≤ 30 characters (owner 2026-12-09:
 # «GPS: немає фіксу: дрон не знає, де він…» was cut off, «скороти опис, тільки конкретика»).
 import preflight_check
@@ -380,13 +342,13 @@ _found = preflight_check.problems(
 props['preflightCheck']._v['problems'] = _found
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert [(p['short'], p['level']) for p in _found if p['label'] == 'Батарея'] == [('Батарея: 3,40 В/банку', 'attention')]
-assert ln.property('level') == 'problem' and ln.property('value') == 'відео зникало 6 с', ln.property('value')
+assert 'Перевірка перед польотом: ' in ln.property('hint') and 'відео зникало 6 с' in ln.property('hint'), ln.property('hint')
 assert [p['short'] for p in _found if p['label'] == 'GPS'] == ['GPS: немає фіксу']
 hint = hw.findChildren(QObject)
 assert any('«додому» не повернеться' in str(o.property('text') or '') for o in hint), 'the whole cause stays in the hint'
 props['preflightCheck']._v['problems'] = []
 props['preflightCheck'].changed.emit(); app.processEvents()
-assert (hw.property('level'), ln.property('level')) == before, 'cleared: the blocks show their own state again'
+assert (hw.property('level'), ln.property('hint')) == before, 'cleared: the blocks show their own state again'
 # The Starlink block's hint reads the block's own «safety» (2.1.2: «ReferenceError: safety is not defined»).
 _sl_block = child(bar, 'flightBarStarlinkStatus')
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
@@ -395,19 +357,19 @@ assert any(str(o.property('text') or '').startswith('Антена оновлює
            for o in _sl_block.findChildren(QObject)), 'the dish blocking the take-off is in its hint'
 # One event, one place (audit 2026-12-19): «Starlink оновлюється 25 %» forbids ARM, but only the Starlink tile speaks;
 # «Зв’язок» and «Обладнання» keep their own colour (the link and the hardware are fine).
-_own = (hw.property('level'), ln.property('level'), hw.property('value'))
+_own = (hw.property('level'), ln.property('hint'), hw.property('value'))
 props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'updating', 'text': 'Оновлення Starlink 25%', 'short': 'оновлення 25%', 'progress': 25}
 props['armBlock']._v['reason'] = 'Starlink: оновлення 25%'; props['armBlock']._v['zone'] = 'starlink'
 props['armBlock'].changed.emit(); props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'busy', 'an update is a process, not a fault'
-assert (hw.property('level'), ln.property('level'), hw.property('value')) == _own, 'Обладнання and Зв’язок are not red'
+assert (hw.property('level'), ln.property('hint'), hw.property('value')) == _own, 'Обладнання and Зв’язок are not red'
 _chip = child(bar, 'flightBarArmChip')
 assert _chip.property('visible') and _chip.property('level') == 'attention', 'the station holds nothing here (no agent): amber'
 assert any('Starlink: оновлення 25%' in str(o.property('text') or '') for o in _chip.findChildren(QObject)), 'the reason is in the chip hint'
 props['starlinkDish']._v['safety'] = {'blocked': True, 'reason': 'faulted', 'text': 'Помилка оновлення Starlink', 'short': 'помилка', 'progress': 0}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('level') == 'problem', 'a failed update is red, on the Starlink tile only'
-assert (hw.property('level'), ln.property('level')) == _own[:2]
+assert (hw.property('level'), ln.property('hint')) == _own[:2]
 props['armBlock']._v['reason'] = ''; props['armBlock']._v['zone'] = ''
 props['armBlock'].changed.emit(); app.processEvents()
 assert not _chip.property('visible'), 'no block, no chip'
@@ -429,23 +391,22 @@ def camera_restart(on, zone, reason):
 camera_restart(True, 'restart', 'камера перезавантажується')
 link = bar.findChild(QObject, 'flightBarLink')
 assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезавантажується'), (hw.property('level'), hw.property('value'))
-assert (link.property('level'), link.property('value')) == ('busy', 'камера перезавантажується'), (link.property('level'), link.property('value'))
 chip = bar.findChild(QObject, 'flightBarArmChip')
 assert chip.property('visible') and chip.property('level') != 'problem'
-# Bench 2.1.45, bug 1: «обрив» and red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
+# Bench 2.1.45, bug 1: red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
 # the video was back but not yet the controller's data.
 from PySide6.QtCore import Q_RETURN_ARG
 _red = QColor(bar.property('red'))
 def row1():
-    fps, delay = child(bar, 'flightBarStreamFps1'), child(bar, 'flightBarStreamDelay1')
-    return delay.property('text'), QColor(fps.property('color')) == _red, QColor(delay.property('color')) == _red
+    fps = child(bar, 'flightBarStreamFps1')
+    return fps.property('text'), QColor(fps.property('color')) == _red
 def words():
     return QMetaObject.invokeMethod(bar, 'sentence', Q_RETURN_ARG('QVariant'))
 _tele, _alerted = bar.property('telemetry'), make('SeenAlerts', {'telemetrySeen': bool})(telemetrySeen=True)
 _tele = _tele.toVariant() if hasattr(_tele, 'toVariant') else _tele
 ctx.setContextProperty('flightAlerts', _alerted)
 bar.setProperty('telemetry', {'connected': False}); app.processEvents()
-assert row1()[0] != 'обрив' and not row1()[1], row1()
+assert row1() == ('30 к/с', False), row1()
 assert words() == '', words()
 bar.setProperty('linkLost', False)
 props['linkMonitor']._v.update(lost=False, rebooting=False); props['linkMonitor'].changed.emit(); app.processEvents()
@@ -453,10 +414,10 @@ assert words() == '', words()
 props['linkMonitor']._v.update(cameraRestarting=False); props['linkMonitor'].changed.emit(); app.processEvents()
 assert 'даних польотника' in words(), 'the restart is over: what is missing is said'
 camera_restart(False, 'other', 'відео втрачено')
-assert row1() == ('обрив', True, True), row1()
+assert row1() == ('— к/с', False), row1()  # no red here: one cause, one red place
 bar.setProperty('telemetry', _tele)
 ctx.setContextProperty('flightAlerts', None); app.processEvents()
-assert hw.property('level') == 'problem' and link.property('level') == 'problem', 'it did not come back: the real alarm'
+assert hw.property('level') == 'problem', 'it did not come back: the real alarm'
 props['linkMonitor']._v.update(lost=False, lostSeconds=0)
 bar.setProperty('linkLost', False)
 props['armBlock']._v.update(reason='', zone='')
@@ -496,8 +457,15 @@ assert live.property('text') == '◉ LIVE 00:42'
 props['broadcastRuntime']._v.update(streaming=False, active=False, canStart=True, status='Не вдалося почати трансляцію', statusLevel='error')
 props['broadcastRuntime'].changed.emit()
 app.processEvents()
-assert child(bar, 'broadcastNotice').property('visible')
-assert child(bar, 'broadcastNotice').property('text') == 'Не вдалося почати трансляцію'
+assert bar.findChild(QObject, 'broadcastNotice') is None, 'told in the one message slot'
+_told = QMetaObject.invokeMethod(bar, 'lineItems', Q_RETURN_ARG('QVariant'))
+_told = _told.toVariant() if hasattr(_told, 'toVariant') else _told
+assert not any(m['key'] == 'broadcast' for m in _told), 'without the link model the bar adds nothing of its own'
+bar.setProperty('panel', {'line': 'ok'}); app.processEvents()
+_told = QMetaObject.invokeMethod(bar, 'lineItems', Q_RETURN_ARG('QVariant'))
+_told = _told.toVariant() if hasattr(_told, 'toVariant') else _told
+assert [(m['level'], m['text']) for m in _told if m['key'] == 'broadcast'] == [('warn', 'Не вдалося почати трансляцію')], _told
+bar.setProperty('panel', {}); app.processEvents()
 opened = []
 bar.openHardware.connect(lambda: opened.append('hardware'))
 bar.openConnection.connect(lambda: opened.append('connection'))
@@ -536,7 +504,7 @@ props['preflightCheck']._v['problems'] = [{'label': 'Зв’язок', 'text': '
 props['preflightCheck'].changed.emit(); app.processEvents()
 assert child(cp, 'connectionPreflightCard').property('visible')
 assert child(cp, 'connectionPreflightCard').property('firstLine') == 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
-assert ln.property('value') == 'відео зникало 6 с', 'the bar: only the facts; «перевіряю ще раз» in the panel'
+assert 'відео зникало 6 с' in ln.property('hint'), 'the whole cause is in the hint'
 props['armBlock']._v['reason'] = 'Зв’язок: відео зникало 6 с · перевіряю ще раз'
 props['armBlock'].changed.emit(); app.processEvents()
 assert hw.property('value') == 'Зв’язок', 'the bar: the block in one word, the reason in the panel'
@@ -608,7 +576,7 @@ bar.setProperty('linkKind', 'starlink')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
 app.processEvents()
-assert link.property('value') == 'немає відео 4 с'
+assert 'немає відео 4 с' in link.property('hint'), link.property('hint')
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
 assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
@@ -944,7 +912,7 @@ props['setupScreen']._v['active'] = True
 props['setupScreen'].changed.emit(); app.processEvents()
 assert child(bar, 'setupOsd').property('visible'), 'the OSD settings on the bar'
 # Nothing of a drone without a drone (owner 2026-12-23): only the settings and «Вийти».
-for _gone in ('flightBarStreams', 'flightBarLatency', 'flightBarLink', 'flightBarHardware', 'dvrToggle', 'broadcastToggle'):
+for _gone in ('flightBarStreams', 'flightBarLink', 'flightBarHardware', 'dvrToggle', 'broadcastToggle'):
     assert not child(bar, _gone).property('visible'), _gone
 assert child(bar, 'flightBarLeave').property('visible')
 props['extraWindows']._v.update(windows=[{'open': True, 'kind': 'video', 'streamId': 'thermal', 'number': 2, 'name': 'Кам 2', 'fps': 25, 'channel': 2}],
@@ -975,93 +943,6 @@ for panel, scroll_name, close_name in ((hw, 'hardwareScroll', 'closeHardware'), 
                                        (sl, 'starlinkScroll', 'closeStarlink')):
     header_stays(panel, scroll_name, close_name)
 
-# The three state tiles are one size whatever they say (owner 2026-12-16: «зменш розміри плиток, зроби їх однаковими
-# по розміру»): a long value is cut with «…» (the whole of it in the hint), «(+N)» stays seen, no Starlink = the same size.
-from PySide6.QtQuick import QQuickWindow as _QW
-_tiles_win = _QW(); _tiles_win.resize(1600, 60)
-bar.setProperty('parent', _tiles_win.contentItem()); _tiles_win.show()
-def tiles():
-    return [child(bar, n) for n in ('flightBarLink', 'flightBarStarlinkStatus', 'flightBarHardware')]
-def sizes():
-    app.processEvents()
-    return {(t.property('width'), t.property('height')) for t in tiles() if t.property('visible')}
-def text_of(tile, name):
-    return next(o for o in tile.findChildren(QObject) if o.objectName() == name)
-def settled(text, truncated):
-    # A layout gives a Text its new width only when the window is polished, some milliseconds later: right after one
-    # processEvents() the width is still the previous word's (CI flake: ('flightBarStarlinkStatus', 'треба рестарт')).
-    # Wait for the layout; a word that really does not fit stays cut and fails after the 3 s.
-    import time
-    end = time.monotonic() + 3
-    app.processEvents()
-    while text.property('truncated') != truncated and time.monotonic() < end:
-        time.sleep(0.01)
-        app.processEvents()
-    return text.property('truncated') == truncated
-# The words the bar itself puts into the three tiles are never cut at the laptop's 1366 px (audit 2026-12-19: «Starlink:
-# оновлення …», «ARM заборонено: sta…» were): the tile's value fits, whatever the cause (the link tile's own «дрон · сервер»
-# line is cut by design, its whole text is in the hint).
-bar.setProperty('width', 1366)
-_link, _dish, _hard = tiles()
-for _tile, _words in ((_dish, ('оновлення 25%', 'перезапуск', 'треба рестарт', 'помилка', 'на зв’язку')),
-                      (_hard, ('Відео втрачено', 'Батарея', 'Камера', 'Зв’язок', 'Польотник', 'усе працює')),
-                      (_link, ('дрон 58 мс',))):
-    for _word in _words:
-        _tile.setProperty('value', _word); app.processEvents()
-        _v = text_of(_tile, 'infoValue')
-        if _v.property('implicitWidth') > 20:  # real fonts only
-            assert settled(_v, False), (_tile.objectName(), _word)
-for width in (1600, 1000):
-    bar.setProperty('width', width)
-    link, dish, hard = tiles()
-    link.setProperty('value', 'дрон 3 мс')
-    hard.setProperty('value', 'усе працює')
-    calm = sizes()
-    assert len(calm) == 1, (width, calm)
-    link.setProperty('value', 'Через WireGuard — дрон 3 мс · сервер тут, а ще дуже довгий хвіст тексту')
-    hard.setProperty('value', 'камера гаряча 85 °C, дуже довгий опис проблеми (+3)')
-    dish.setProperty('value', 'на зв’язку · 100%')
-    assert sizes() == calm, (width, sizes(), calm)
-    w, h = calm.pop()
-    assert w <= 190 and h <= 44, ('compact', w, h)
-    assert text_of(hard, 'infoTail').property('text') == ' (+3)'
-    # Cut or not needs real fonts (here a test machine without them may give every text 1 px).
-    if width >= 1100 and text_of(hard, 'infoValue').property('implicitWidth') > 20:
-        assert text_of(hard, 'infoTail').property('visible') and text_of(hard, 'infoTail').property('text') == ' (+3)'
-        assert settled(text_of(hard, 'infoValue'), True), 'the long value is cut inside the tile'
-        assert hard.property('cutText').startswith(' Повністю: Обладнання — камера гаряча 85 °C'), hard.property('cutText')
-        hint = [o.property('text') for o in hard.findChildren(QObject) if 'HoverHint' in o.metaObject().className()]
-        assert hint and hint[0].endswith('Повністю: Обладнання — ' + hard.property('value') + '.'), 'the whole text in the hint'
-    for t in tiles():
-        assert min(o.property('font').pixelSize() for o in t.findChildren(QObject)
-                   if o.inherits('QQuickText') and o.property('visible')) >= 12, 'no font under 12 px (#677)'
-    dish.setProperty('visible', False)
-    assert sizes() == {(w, h)}, 'no Starlink: the others keep their size'
-    dish.setProperty('visible', True)
-    hard.clicked.emit(); link.clicked.emit(); app.processEvents()
-
-# A click on the delay graph opens «Графіки потоків» (owner 2026-12-16); the hand and «Більше графіків» say so.
-from PySide6.QtCore import Qt as _Qt
-bar.setProperty('width', 1600); _tiles_win.resize(1600, 60)
-for _ in range(20): app.processEvents()
-charts = []
-bar.openCharts.connect(lambda: charts.append('charts'))
-pulse = child(bar, 'flightBarLatency')
-# The graph's own tap handler (a real mouse click is not reliable on a headless CI screen).
-from PySide6.QtGui import QEventPoint as _EP
-_tap = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickTapHandler'][0]
-_tap.tapped.emit(_EP(), _Qt.LeftButton)
-for _ in range(10): app.processEvents()
-assert charts == ['charts'], charts
-_area = [o for o in pulse.findChildren(QObject) if o.metaObject().className() == 'QQuickMouseArea'][0]
-assert _area.property('cursorShape') == _Qt.PointingHandCursor
-_tip = [o for o in pulse.findChildren(QObject) if o.objectName() == 'latencyPulseTip'][0]
-_lines = _tip.property('text').split('\n')
-assert len(_lines) == 3, _lines  # 2.1.36 bench: a small three-line tip, not six
-assert 'натисніть' in _lines[2] and 'зелена' in _lines[1], _lines
-# Audit «empty band»: nothing measured yet — no empty strip in the bar.
-pulse.setProperty('graph', {}); app.processEvents()
-assert pulse.property('empty') and not pulse.property('visible')
 print('ok')
 """
 

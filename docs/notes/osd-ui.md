@@ -2,6 +2,16 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FLIGHT SCREEN TOP BAR (owner approved 2026-12-23, «так, роби панель за макетом», for 2.1.50; mockup
+  `docs/design/windows-concept/4-flight-top-bar.html`; CI and offscreen only, NOT checked by hand or in flight):
+  fixed places: preset · «Керування»/«Відео» (bar, ms, trend) · ONE message · Starlink and «Обладнання» icons · ARM · REC ·
+  LIVE · help · «Вийти»; a 4 px line under the bar = the worst of the two channels. ONE CAUSE, ONE RED PLACE: red only
+  for no new frame (0,5 s) or commands not reaching the drone; what follows is grey or «—», the ARM chip is blue. Model:
+  `link_panel.py` (pure; thresholds are its constants, no setting), fed by `link_panel_runtime.py`; yellow = worse than
+  this link's own normal (first 10 s) for 3 s, or picture delay over 150 ms; a colour holds 2 s. The FC failsafe time is
+  not read by the station, so «commands lost» = the agent's hold/failsafe or no answer for ≈1,2 s. Tones: one on yellow,
+  two on red (switch in «Звук з камери», or with the warnings on a camera without a microphone). The delay graph left the
+  bar; «Графіки потоків» opens from «Зв’язок».
 - INTERFACE AUDIT OF 2.1.48 (owner «yes» to every item, 2026-12-23, for 2.1.49; CI and offscreen only, NOT checked by hand):
   one «Прибрати пристрій» offline; «Зв’язок» never green without video; every number once in «Обладнання»; camera passwords and
   «Зробити копію» only when not in the cloud and something is not saved; DVR only MP4; no «Запустити відео» over the video, no

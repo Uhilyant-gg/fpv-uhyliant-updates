@@ -12,6 +12,8 @@ Item {
  id: root
  signal closeRequested()
  signal openStarlink()
+ // «Графіки потоків» (owner 2026-12-16), from here since the delay graph left the flight bar.
+ signal openCharts()
  signal measureDelay()
  signal openUdpGuide()
  signal openPreflight()
@@ -449,6 +451,7 @@ Item {
     Flow {
      Layout.fillWidth: true
      spacing: 6
+     WindowButton { objectName: "connectionStreamCharts"; text: "Графіки потоків ›"; onClicked: root.openCharts() }
      WindowButton { objectName: "connectionMeasure"; text: "Виміряти точно"; onClicked: root.measureDelay() }
      WindowButton { objectName: "connectionCopyReport"; text: copied.running ? "Скопійовано ✓" : "Скопіювати звіт"; onClicked: root.copyReport() }
     }
