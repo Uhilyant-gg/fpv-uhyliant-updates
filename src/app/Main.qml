@@ -701,6 +701,15 @@ ApplicationWindow {
             backupFailurePopup.open();
         }
     }
+    // The list of cameras was damaged and put back at this start (station_db): said once, on the home screen.
+    Timer {
+        interval: 1500
+        running: (devicesModel.storageNotice || "") !== ""
+        onTriggered: {
+            backupFailurePopup.message = devicesModel.storageNotice;
+            backupFailurePopup.open();
+        }
+    }
     Connections {
         target: updater
         function onChanged() {

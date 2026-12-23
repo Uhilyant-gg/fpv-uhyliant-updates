@@ -735,8 +735,11 @@ class CloudAccount(QObject):
 
         def job():
             local, observable = data.gather(ui), data.observable(ui)
-            state = cloud_doc.observe(local, link.get("state") or {}, observable, int(time.time()))
-            since = -1 if cloud_doc.changed_here(state) else int(link.get("version", -1))
+            # What this PC lost by damage is never a deletion (audit 2.1.48, S2): the cloud's copy comes back instead.
+            known = link.get("state") or {}
+            seen = data.trusted_state(ui, local, known, observable)
+            state = cloud_doc.observe(local, seen, observable, int(time.time()))
+            since = -1 if seen is not known or cloud_doc.changed_here(state) else int(link.get("version", -1))
             for attempt in range(3):
                 version, document = client.pull(session, since)
                 if document is None and version == since:
@@ -770,6 +773,7 @@ class CloudAccount(QObject):
             arrived = any(key.startswith("device:") for key in applied)
             # A change that waits is asked for again: the next pull takes the whole document.
             self._save_link(dict(self._link(), version=-1 if waiting or arrived else version, state=state))
+            data.settled(ui)
             if restart:
                 self._restart()
             elif arrived:
