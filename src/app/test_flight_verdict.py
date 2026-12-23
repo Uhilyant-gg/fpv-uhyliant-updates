@@ -434,6 +434,20 @@ def test_camera_2_that_stopped_after_it_had_worked_is_one_calm_line():
     assert [c["text"] for c in verdict["causes"]] == ["21:00 — камера 2 (USB) без картинки (тривало 1 хв 30 с)"]
 
 
+def test_camera_2_that_stopped_answering_is_one_line_not_two():
+    """Review 2026-12-23, S7: a deaf USB camera sets both marks for the same seconds («usbStuck» from the camera's word,
+    «thermalStopped» from the window): one cause, one amber line."""
+    samples = flight(120)
+    for i in range(120):
+        if i < 30:
+            samples[i] = dict(samples[i], thermal="live", thermalFps=25.0, thermalShownFps=25)
+        else:
+            samples[i] = dict(samples[i], thermalStopped=True, usbStuck=True)
+    verdict = fv.build(samples, [], STARTED, 120)
+    assert verdict["level"] == "warn" and verdict["noVideoS"] == 0
+    assert len(verdict["causes"]) == 1 and fv.USB_STUCK in verdict["causes"][0]["text"], verdict["causes"]
+
+
 def test_camera_2_watch_blames_only_a_camera_that_had_worked_and_whose_window_is_open():
     fault = "не надсилає: цей USB-пристрій не підтримується"
     watch = fv.Camera2Watch()

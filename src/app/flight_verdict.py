@@ -225,7 +225,8 @@ def camera2_runs(samples: list[dict]) -> list[dict]:
     for sample in samples:
         state, shown = sample.get("thermal"), sample.get("thermalShownFps")
         bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
-        bad = bad or bool(sample.get("thermalStopped"))
+        # (the camera says the USB device does not answer: that second is told by its own line, USB_STUCK, not twice)
+        bad = bad or bool(sample.get("thermalStopped") and not sample.get("usbStuck"))
         # Lost, then gone altogether (its stream and window removed while the camera does not offer it): still no
         # picture until it is back (bench 2.1.36 row 16: «тривало 6 с» for 326 s).
         gone = current is not None and not state
