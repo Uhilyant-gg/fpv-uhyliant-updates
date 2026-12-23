@@ -265,7 +265,6 @@ def build(rt):
     )
     group.access_notes = camera_prepare.access_notes
     camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
-    group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
@@ -424,6 +423,7 @@ def build(rt):
     )
     group.cloud_cameras.changed.connect(group.changed)
     group.cloud.changed.connect(group.cloud_cameras.look)
+    group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
