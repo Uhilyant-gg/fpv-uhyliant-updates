@@ -8,6 +8,7 @@ import random
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -576,6 +577,20 @@ def test_two_copies_the_trial_is_confirmed_or_the_camera_goes_back(tmp_path):
     assert Copies(camera).now == copies.now, "kept over a restart of this program"
     copies.command("ні")
     assert "able=1" in said.read_text() and "layout=one" in said.read_text()
+
+
+def test_the_loader_s_answer_is_in_the_command_line_after_the_next_start(tmp_path):
+    """The mounts stay from one start to the next: the line is written anew at each (e2e «two-copies», 2026-12-23)."""
+    from virtual_camera import camera as vcam
+
+    one = SimpleNamespace(root=tmp_path, copies=SimpleNamespace(now={"asked": False}), _mounts=["mounted already"])
+    one._write_cmdline = lambda: vcam.VirtualCamera._write_cmdline(one)
+    line = rootfs.inside(tmp_path, rootfs.CMDLINE_FILE)
+    vcam.VirtualCamera._mount_all(one)
+    assert line.read_text(encoding="utf-8") == rootfs.CMDLINE + "\n"
+    one.copies.now["asked"] = True
+    vcam.VirtualCamera._mount_all(one)
+    assert line.read_text(encoding="utf-8").endswith(" uhprobe=ok\n")
 
 
 @POSIX

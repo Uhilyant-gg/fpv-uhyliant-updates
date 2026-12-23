@@ -521,7 +521,17 @@ class VirtualCamera:
         subprocess.run(["mount", *options, str(source), str(target)], check=True)
         self._mounts.append(target)
 
+    def _write_cmdline(self):
+        """The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
+        U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout). Written at every start, in place:
+        the file stays bound over /proc/cmdline from one start to the next."""
+        line = rootfs.inside(self.root, rootfs.CMDLINE_FILE)
+        line.parent.mkdir(parents=True, exist_ok=True)
+        line.write_text(rootfs.CMDLINE + (" uhprobe=ok" if self.copies.now["asked"] else "") + "\n", encoding="utf-8")
+        return line
+
     def _mount_all(self):
+        line = self._write_cmdline()
         if self._mounts:
             return
         dev = rootfs.inside(self.root, "/dev")
@@ -538,11 +548,6 @@ class VirtualCamera:
         port.touch()
         self._mount(self.crsf.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
-        # The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
-        # U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout).
-        line = rootfs.inside(self.root, rootfs.CMDLINE_FILE)
-        line.parent.mkdir(parents=True, exist_ok=True)
-        line.write_text(rootfs.CMDLINE + (" uhprobe=ok" if self.copies.now["asked"] else "") + "\n", encoding="utf-8")
         self._mount(line, rootfs.inside(self.root, "/proc/cmdline"), "--bind")
 
     def _unmount_camera_own(self):
