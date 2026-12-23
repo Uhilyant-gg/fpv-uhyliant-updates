@@ -105,7 +105,7 @@ def test_the_command_is_one_and_refuses_what_is_not_a_list():
 def test_direct_mode_waits_for_every_station_that_was_on_lately():
     now = 20000 * 86400
     old = {'node': 'a' * 10, 'wgKey': key(3), 'at': now - 3 * 86400}
-    group = {'members': [{'stations': [station(1, seen=20000), old]}], 'hub': {'node': 'c' * 10}}
+    group = {'members': [{'stations': [station(1, seen=20000), old]}], 'hub': {'node': 'c' * 10, 'ssh': ssh(9)}}
     assert not camera_peers.direct_ready(group, now), 'a station on 3 days ago does not know it'
     old['at'] = now - 15 * 86400
     assert camera_peers.direct_ready(group, now), 'silent for more than 14 days: not waited for'
@@ -114,3 +114,5 @@ def test_direct_mode_waits_for_every_station_that_was_on_lately():
     group['members'][0]['stations'][1] = {'node': 'c' * 10, 'wgKey': key(4), 'seen': 20000}
     assert camera_peers.direct_ready(group, now), 'the group server\'s own PC is not asked'
     assert not camera_peers.direct_ready({'members': [{'stations': []}]}, now)
+    del group['hub']['ssh']
+    assert not camera_peers.direct_ready(group, now), 'the group server\'s PC is older: its login would go'
