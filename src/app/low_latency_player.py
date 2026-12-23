@@ -70,6 +70,12 @@ def _close(container):
             pass
 
 
+PORT_WAIT_S = 6.0  # a new decoder waits for the old one's port this long at most (it ends at its next packet or timeout)
+STUCK_S = 2.0  # the camera's packets come this long and nothing is decoded: this decoder is stuck
+# The loopback ports of pushed video that a decoder of this station holds now (port -> its run). Audit 2.1.48 V1: stop()
+# only tells the old decoder to end; the new one opened the same port at once, failed, and the picture came 0.6-2 s later.
+_PORTS: dict = {}
+_PORTS_FREE = threading.Condition()
 READ_TIMEOUT_S = 2.0  # no packet this long: the stream is gone, the station's recovery opens it again
 # FFmpeg's own buffers off: no probing beyond the first packets, no reordering queue, frames out at once.
 PLAYER_BUFFER_BYTES = 16 * 1024 * 1024
@@ -276,6 +282,8 @@ class LowLatencyPlayer(QObject):
         self._ts_base = frame_flush.TsBase()
         self._heals = False  # the decoder hands out frames FFmpeg calls corrupt (intra refresh heals them)
         self._presenter = None  # the pacing thread, while a live stream plays
+        self._reading = 0  # the generation whose decoder of a pushed stream runs now (keepsWaiting)
+        self._decoded_at = None  # when it decoded a frame last
         self._direct_sink = None
         self._decoder = ""  # "gpu" / "cpu": who decoded the last frame («Обладнання»)
         self._frameReady.connect(self._show)
@@ -395,6 +403,37 @@ class LowLatencyPlayer(QObject):
         self._set_state(STOPPED)
         self._set_transport("")
 
+    @Slot(result=bool)
+    def keepsWaiting(self):
+        """The main video is pushed to this PC and its decoder still listens: opening it again would bring nothing (the
+        picture is back with the first full frame), only lose time. False: open again — the decoder ended, or packets
+        have come for STUCK_S without a picture."""
+        if self._state != PLAYING or not self._reading or self._reading != self._generation:
+            return False
+        relay = self._relay() if self._primary else None
+        if relay is None or not hasattr(relay, "flowing_s"):
+            return False
+        if self._decoded_at is not None and time.monotonic() - self._decoded_at < 1.0:
+            return True
+        return relay.flowing_s() < STUCK_S
+
+    def _take_port(self, port, generation) -> bool:
+        """The decoder's thread: waits until the one before it let the port go. False: not wanted any more."""
+        until = time.monotonic() + PORT_WAIT_S
+        with _PORTS_FREE:
+            while port in _PORTS and time.monotonic() < until:
+                if generation != self._generation:
+                    return False
+                _PORTS_FREE.wait(0.05)
+            _PORTS[port] = (self, generation)  # one that hangs for good does not stop the next for ever
+        return generation == self._generation
+
+    def _give_port(self, port, generation):
+        with _PORTS_FREE:
+            if _PORTS.get(port) == (self, generation):
+                del _PORTS[port]
+            _PORTS_FREE.notify_all()
+
     # --- the decoder thread ---------------------------------------------------------------------------------
     @staticmethod
     def _open(source, transport=""):
@@ -419,10 +458,20 @@ class LowLatencyPlayer(QObject):
 
     def _run(self, generation, source):
         target, fmt = media_target(source)
-        if fmt == "sdp":
-            port = frame_flush.sdp_port(target)  # a disk read: never on the screen's thread
-            if generation == self._generation:
+        port = frame_flush.sdp_port(target) if fmt == "sdp" else 0  # a disk read: never on the screen's thread
+        if not port:
+            self._play_through(generation, source)
+            return
+        try:
+            if self._take_port(port, generation):
                 self._flush_port = port
+                self._reading = generation
+                self._decoded_at = None
+                self._play_through(generation, source, lambda: self._give_port(port, generation))
+        finally:
+            self._give_port(port, generation)
+
+    def _play_through(self, generation, source, ended=None):
         ways = transports_for(source)
         shown, error = False, ""
         if ways == [""]:
@@ -438,6 +487,10 @@ class LowLatencyPlayer(QObject):
         presenter = self._presenter
         if presenter is not None and generation == self._generation:
             presenter.flush()  # the last frame before the end is shown, then the end is reported
+        if self._reading == generation:
+            self._reading = 0
+        if ended is not None:
+            ended()  # the port is free before anybody hears of the end and opens the next
         self._ended.emit(generation, error, shown)
 
     def _start(self, generation, source, transport, cancel=None):
@@ -456,7 +509,10 @@ class LowLatencyPlayer(QObject):
             for packet in packets:
                 if generation != self._generation or (cancel is not None and cancel.is_set()):
                     raise _Cancelled()
-                for frame in packet.decode():
+                for frame in _decode(packet):
+                    self._decoded_at = time.monotonic()
+                    if relay is not None and hasattr(relay, "player_decodes"):
+                        relay.player_decodes()
                     return (container, packets, transport, frame), ""
             raise EOFError("Відеопотік закінчився.")
         except _Cancelled:
@@ -563,6 +619,8 @@ class LowLatencyPlayer(QObject):
                     self._heal_with(container)
                 began = time.perf_counter()
                 decoded = list(_decode(packet))
+                if decoded:
+                    self._decoded_at = time.monotonic()
                 if self._primary and decoded:
                     PRIMARY_STATS.decoded(time.perf_counter() - began, len(decoded))
                 for frame_out in decoded:
