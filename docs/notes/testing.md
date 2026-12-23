@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE: HOW IT IS TESTED (2026-12-23, only on a PC). Firmware repo, workflow `two-copies`: the real `uhupgrade` under
+  busybox, the real boot script under U-Boot v2015.01 (sandbox), a chip that is one file. `tools/test_two_copies.py` = the loader's sectors,
+  refusals, an older station; `python3 -m two_copies` = the power goes at every erase and every write, the table is in the job's summary.
+  Station: `src/app/test_camera_copies.py`; virtual camera, console «копії так | ні | вимк», «копії версія 0.0-virtual», «копії погана», e2e step
+  «two-copies» (part service): asked, updated, confirmed; a new image without video; a camera that cannot.
+  NOT verified anywhere but there: the kernel patch, the loader's defaults without `memlx`, real `sf write`, times. The list of the day on the
+  drone is with the coordinator (`bench-camera-ab.md`): from the least dangerous step, the programmer's steps marked.
 - CAMERA HANG (`mi_sys`): BENCH CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#82; props off, disarmed, a fan on the
   camera). The port must close many times while the main video plays. On the camera, in a loop: `/api/v1/zone?enabled=1`, then
   `/api/v1/zone?x=5120&y=4300`, 1 s, `/api/v1/zone?enabled=0`, 1 s (put `enabled` back as it was at the end). First 2.1.47, at

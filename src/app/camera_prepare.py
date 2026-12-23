@@ -44,6 +44,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_copies
 import camera_identity
 import camera_journal
 import camera_pass
@@ -110,6 +111,7 @@ class CameraPreparation(QObject):
     _stamped = Signal(str, "QVariantMap")
     _wg_synced = Signal(str, "QVariantMap")
     _rekeyed = Signal(str, "QVariantMap")
+    _copies_seen = Signal(str, "QVariantMap")
     # For «Додавання камери»: (device id, "checked" = the camera is trusted and preparation starts, "video").
     progress = Signal(str, str)
 
@@ -164,6 +166,10 @@ class CameraPreparation(QObject):
         self._updates = {}  # device id -> firmware_pin.update_for(...)
         self._newer = {}  # device id -> firmware_pin.newer_for(...): «оновіть станцію», never a flash
         self._seen_update = {}  # device id -> what the 5-minute check found (from its thread)
+        # camera_copies.CopiesWatch (or None): a camera on a trial start of a new firmware waits, one that went back to
+        # its previous firmware by itself flies on it.
+        self.copies = None
+        self._copies_seen.connect(lambda device_id, seen: self.copies is not None and self.copies.saw(device_id, seen))
         # «▶» needs a camera checked since it came back: presence(device id) = "online" / … (None = not known, nothing
         # waits for it), flying(device id) = its flight screen is open (then nothing here touches it).
         self._presence, self._flying = presence, flying
@@ -237,6 +243,9 @@ class CameraPreparation(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or not _private(self._host(item)):
             return {}
+        trial = self.copies.blockFor(device_id) if self.copies is not None else {}
+        if trial:
+            return trial
         if not self.needs(item):
             unchecked = self._unchecked(device_id, PREPARED_WAIT_S) if self._rechecks(item) else {}
             return unchecked if unchecked.get("state") else {}
@@ -248,6 +257,10 @@ class CameraPreparation(QObject):
             return {}
         update = self._updates.get(device_id)
         if update and device_id not in self._driven:
+            failed = self.copies.failedFor(device_id, update.get("to", "")) if self.copies is not None else ""
+            if failed:
+                # Tried, and the camera went back by itself: never «оновіть» again and again, the flight is free.
+                return {"unchecked": True, "text": failed, "problem": False, "update": dict(update)}
             # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
             text = f"Є нова прошивка {update.get('label', '')} · Оновити"
             return {"state": "update", "text": text, "problem": False, "update": dict(update)}
@@ -598,7 +611,11 @@ class CameraPreparation(QObject):
                     host,
                     self._logins(device_id, host),
                     self._shell,
-                    lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
+                    lambda session: {
+                        "state": "done",
+                        "release": session.run(firmware_pin.RELEASE_COMMAND)[1],
+                        "copies": self._look_at_copies(session, device_id),
+                    },
                 )
                 release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
                 if answer.get("state") != "done":
@@ -646,7 +663,17 @@ class CameraPreparation(QObject):
         # Which firmware: only Uhiles is prepared (owner, 2026-12-08).
         _, out = session.run(firmware_pin.RELEASE_COMMAND)
         info["release"] = str(out or "")
+        self._look_at_copies(session, device_id)
         return dict(info, state="done")
+
+    def _look_at_copies(self, session, device_id):
+        """Which copies of the firmware the camera has and how its last update ended (camera_copies; any thread)."""
+        if self.copies is None:
+            return
+        try:
+            self._copies_seen.emit(device_id, camera_copies.look(session))
+        except Exception:  # noqa: BLE001 - only said in «ПЗ камери»; the next look says it
+            pass
 
     def _flash_decision(self, device_id, host, first):
         """Step 0 of a camera that must carry a trusted mark: (trust info for the record, new mark to write) or

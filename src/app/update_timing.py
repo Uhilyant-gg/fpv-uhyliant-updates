@@ -24,6 +24,7 @@ DEFAULT_S = {
     "reboot": 90.0,  # the camera boots the new firmware and answers again
     "prepare": 40.0,  # key, agent, guard, id checked or put on the camera
     "video": 15.0,  # the camera's video looked at
+    "trial": 45.0,  # a new firmware in the second copy proves itself (camera_copies)
 }
 KEEP = 7  # measurements kept per step (the newest)
 MIN_S, MAX_S = 1.0, 1800.0  # a measurement outside this is no measurement (a hang, a clock jump)

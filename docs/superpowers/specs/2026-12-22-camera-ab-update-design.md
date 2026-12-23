@@ -1,13 +1,42 @@
 # Design: safe A/B update of the Uhiles camera (stage 4 before the first stable)
 
-Status: research + design only (2026-12-22). No firmware or station code yet; the code starts after the step-4
-firmware work (uhwg multi-peer) is merged. Owner approved A/B, then signed firmware, before the first stable release
+Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), waiting for its own day on the drone. Owner approved A/B, then signed firmware, before the first stable release
 (2026-12-22); this replaces «A/B — ідея на потім» in `docs/OWN_FIRMWARE_PLAN_UA.md` §3.
 
 **Коротко (для власника):** дві повні копії прошивки на камері. Нова пишеться в запасну копію, стара не чіпається;
 обірване живлення чи зв’язок під час запису нічого не ламає. Нова копія, що не запустилась, сама повертає стару
 після 3 спроб. Завантажувач камери (U-Boot) не міняємо — лише його налаштування, тож перехід на дві копії йде по
 мережі, без адаптера.
+
+## Built 2026-12 (drafts, not merged; nothing of it has run on a real camera)
+
+Firmware: `uhupgrade`, its hooks and `tools/two_copies` in fpv-uhyliant-firmware. Station: `src/app/camera_copies.py`. Where this
+section and the text below differ, this section is right.
+
+- **Sizes, v2.1.48:** kernel 2009.3 of 2048 KiB (38.7 left), squashfs 4941.3 of 5120 KiB (178.7 left). It fits. `rootfs_size` in the
+  released manifest counts the kernel's padding too; `check_image.py` measures the squashfs itself.
+- **Layout:** A 0x50000 / 0x250000, B 0x750000 / 0x950000 (2048 + 5120 KiB each), settings 0xE50000 (1536 KiB), `uh_copy` 0xFD0000
+  (a copy of the loader's settings), `uh_good` 0xFE0000 (which copy is proved), `uh_tries` 0xFF0000 (which one is on trial, and three
+  marks the loader programs by itself, without an erase).
+- **The loader's settings are written only** for the question, the change to two copies, a repair and the way back to one copy. An
+  ordinary update writes the other copy, `uh_tries` and, once confirmed, `uh_good` (the design wrote them twice an update).
+- **The kernel needs a patch:** OpenIPC's `split_layout.c` ignores `mtdparts=` and `root=` when it sees its own layout. With
+  `(kernel_alt)` in the command line it now takes the line as given.
+- **`/init` asks `uhupgrade guard` before it mounts:** it formats settings it cannot read, and with the loader's settings lost that part
+  would lie over copy B. The guard writes the lost settings back from `uh_copy`, or leaves the flash alone.
+- **Confirmation:** 45 s or more after the start, with the agent running, the first frame sent, a signed request of a station heard and a
+  station's note about the arm state. Else a restart after 10 minutes, three tries. Never a restart while «armed» or while the arm state is
+  unknown. No flight controller is needed for it.
+- **The trial needs a station.** The station helps by itself: it asks the agent of a camera on trial and writes the arm note once when there is
+  none. A camera updated and left without a station goes back to the previous firmware, as designed.
+- **A camera that cannot** (another layout, another start command, a loader that does not answer the question) says why; the station then does
+  today's one-copy update and says «без запасної». The question costs one restart, once.
+- **Before the change to two copies** the whole old flash is copied to the PC. A copy that fails does not stop the update.
+- **A failed update leaves the flight free:** «камера працює на попередній vX», with «Оновити» still there. ▶ and ARM wait only during the trial.
+- **Old station, new camera:** its `sysupgrade --archive=…` is taken over by `uhupgrade`: the other copy, a trial, the settings kept.
+  **New station, old camera or an image without `uhupgrade`:** exactly today's update.
+- **Signature (§4.7):** a camera with two copies updates with its OWN `uhupgrade`, a one-copy camera with the package's. So the check
+  belongs in `stage()` of `uhupgrade`: the program that is already trusted looks at the new image.
 
 ## 1. Goal and what «never bricks» means here
 

@@ -243,6 +243,7 @@ class CameraFeaturesRuntime(QObject):
         self._lock = threading.Lock()
         self._features: dict = {}
         self._device = getattr(devices, "activeId", "") or ""
+        self.copies_text = None  # camera_copies.CopiesWatch.textFor: «є запасна копія»
         self._read_at = -1e9
         self._cpu_high_since = None
         self._read.connect(self._apply)
@@ -265,7 +266,9 @@ class CameraFeaturesRuntime(QObject):
 
     @Property(str, notify=changed)
     def softwareText(self):
-        return software_text(self._features)
+        text = software_text(self._features)
+        copies = self.copies_text(self._device) if text and self.copies_text is not None else ""
+        return f"{text} · {copies}" if copies else text
 
     @Property(bool, notify=changed)
     def softwareUpdate(self):

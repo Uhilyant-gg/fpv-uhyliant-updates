@@ -520,7 +520,7 @@ def test_the_flashed_package_says_which_firmware_the_camera_gets():
     assert firmware.kind_of(b"not a package") == firmware.OFFICIAL
     assert firmware.PACKAGE_OWN != firmware.PACKAGE and firmware.build(firmware.OURS) == firmware.PACKAGE_OWN
     own = firmware.info(firmware.OURS)
-    assert own["path"] == "/vcam/firmware-uhyliant.tgz" and firmware.PACKAGES[own["path"]] == firmware.PACKAGE_OWN
+    assert own["path"] == "/vcam/firmware-uhyliant.tgz" and firmware.package(firmware.OURS) == firmware.PACKAGE_OWN
     assert firmware.info()["path"] == "/vcam/firmware.tgz"
     import sys as _sys
 
@@ -529,6 +529,87 @@ def test_the_flashed_package_says_which_firmware_the_camera_gets():
 
     kernel, _ = nor_layout.unpack_firmware(firmware.PACKAGE_OWN, "ssc30kq")
     assert b"Linux-virtual-uhyliant" in kernel[:64], "the station's own package check takes it"
+
+
+class _CopiesCamera:
+    """What camera.Copies needs of the virtual camera."""
+
+    def __init__(self, tmp_path):
+        self.state, self.root, self.firmware = tmp_path, tmp_path / "rootfs", "uhyliant"
+        self.booted_at, self.flashes, self.events, self.agent = 0.0, 0, [], 1
+        for folder in ("etc/vcam", "tmp"):
+            (self.root / folder).mkdir(parents=True)
+
+    def _agent_pid(self):
+        return self.agent
+
+    def _event(self, kind, text):
+        self.events.append(text)
+
+
+def test_two_copies_the_trial_is_confirmed_or_the_camera_goes_back(tmp_path):
+    import time
+
+    from virtual_camera import firmware
+    from virtual_camera.camera import Copies
+
+    camera = _CopiesCamera(tmp_path)
+    copies = Copies(camera)
+    said = camera.root / "etc/vcam/copies"
+    assert not copies.offered and firmware.has_copies(firmware.package(firmware.OURS, True))
+    copies.command("так")
+    copies.command("версія", "0.0-virtual")
+    assert (
+        "able=0" in said.read_text() and "UHYLIANT_VERSION=0.0-virtual" in (camera.root / "etc/os-release").read_text()
+    )
+    assert copies.take("probe") and copies.now["asked"] and not copies.take("reboot")
+    for bad in (False, True):
+        copies.set(version="0.0-virtual", bad=bad)
+        assert copies.take("copies /tmp/x.tgz") and copies.version == "", "the new image runs now"
+        camera.booted_at = time.time() - 30
+        assert copies.judge() is bad
+        if not bad:
+            assert "waits=station" in said.read_text(), "nobody noted the arm state yet"
+            (camera.root / "tmp/uh_station").write_text("at=5\narmed=0\n")
+            assert not copies.judge() and "state=ok" in said.read_text()
+    assert "state=failed" in said.read_text() and "why=video" in said.read_text() and copies.version == "0.0-virtual"
+    assert Copies(camera).now == copies.now, "kept over a restart of this program"
+    copies.command("ні")
+    assert "able=1" in said.read_text() and "layout=one" in said.read_text()
+
+
+@POSIX
+def test_uhupgrade_s_stand_in_says_the_real_one_s_words(tmp_path):
+    said, flag = tmp_path / "copies", tmp_path / "power"
+    script = rootfs.UHUPGRADE.replace(rootfs.COPIES, str(said)).replace(rootfs.POWER_FLAG, str(flag))
+    script = script.replace("/bin/busybox date", "date").replace("/proc/cmdline", str(tmp_path / "cmdline"))
+    script = script.replace("sleep 1", ":")
+    tool, package = tmp_path / "uhupgrade", tmp_path / "p.tgz"
+    tool.write_text(script)
+    from virtual_camera import firmware
+
+    package.write_bytes(firmware.PACKAGE_COPIES)
+
+    def run(*args):
+        flag.unlink(missing_ok=True)
+        done = subprocess.run(["sh", str(tool), *args], capture_output=True, text=True)
+        return done.returncode, done.stdout, flag.read_text().strip() if flag.exists() else ""
+
+    said.write_text("layout=one\nstarted=0\nable=1\nwhy=its loader\n")
+    (tmp_path / "cmdline").write_text("root=x\n")
+    assert "layout=one" in run("status")[1] and "up=" in run("status")[1]
+    assert run("install", str(package)) == (1, "uhu: error=cannot its loader; nothing was written\n", "")
+    said.write_text("layout=one\nstarted=0\nable=0\n")
+    assert run("install", str(package))[1:] == ("uhu: done=probe\n", "probe")
+    (tmp_path / "cmdline").write_text("root=x uhprobe=ok\n")
+    code, out, power = run("install", str(package))
+    assert code == 0 and "uhu: step=write percent=50" in out and out.endswith("uhu: done=reboot\n")
+    assert power == f"copies {package}"
+    said.write_text("layout=ab\nstate=ok\nstarted=0\n")
+    assert run("sysupgrade", f"--archive={package}", "-z")[2] == f"copies {package}", "an older station's update"
+    assert run("leave")[2] == "one-copy"
+    said.write_text("layout=ab\nstate=trial\nstarted=0\n")
+    assert run("install", str(package))[1].startswith("uhu: error=trial") and run("leave")[0] == 1
 
 
 def test_our_image_s_os_release_is_taken_only_from_a_virtual_camera():

@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE (A/B) (2026-12-23; two DRAFT PRs, NOT merged, NOT released, NOT run on any camera). Design and what was built:
+  `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
+  the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
+  In the station `camera_copies.py`: `Install` (called by `camera_reflash._with_copies`), `CopiesWatch` (the trial: ▶ and ARM wait, «Камера
+  перевіряє нову прошивку…»), `copies_text` for «ПЗ камери». It starts to work only with a firmware whose package holds `uhupgrade`: with
+  the pin of 2.1.48 nothing changes. Texts are all in `camera_copies.TEXT` / `ERRORS` / `MISSING`. The words of `uhupgrade` (`uhu: step=`,
+  `done=`, `error=`, `status`) are the contract of the two repositories: change both, and the virtual camera's stand-in (`rootfs.UHUPGRADE`).
 - THE CAMERA HUNG IN FLIGHT: A KERNEL BUG IN `mi_sys` (bench 2.1.47, 2026-12-22; fix fpv-uhyliant-firmware#82, its own PR, NOT
   released, NOT repeated or checked on the camera). Cause, read from the machine code of the driver in the flashed image (the
   same file as the SDK's): for each open VPE output port the video thread looks at the user depth (0 = skip the port), does

@@ -279,6 +279,18 @@ def build(rt):
             setup_check=route_discovery.setup_pending,
         )
 
+    # A camera with two copies of the firmware decides about a new one itself: followed until it has (camera_copies).
+    from camera_copies import CopiesWatch
+
+    camera_copies = CopiesWatch(
+        lambda device_id, host: camera_passwords.with_factory(host),
+        camera_shell,
+        connections.control_host,
+        armed=armed_or_unknown_in_flight,
+    )
+    camera_reflash.copies = camera_prepare.copies = camera_copies
+    camera_copies.changed.connect(camera_prepare.changed)
+
     camera_add = CameraAdd(
         d,
         camera_prepare,
@@ -297,6 +309,8 @@ def build(rt):
         log_path=DATA / 'camera-updates.log',
         times_path=DATA / 'camera-update-times.json',
     )
+    camera_add.copies = camera_copies
+    camera_copies.changed.connect(camera_add._update)
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     # The pilot's cloud account (owner 2026-12-21): the account, cameras and settings on every PC he signs in on.
@@ -547,6 +561,9 @@ def build(rt):
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
     connections.video_paused = camera_agent.video_paused
     camera_agent.pilot_name = lambda: account.displayName
+    camera_reflash.copies.follow = camera_agent.follow_trial
+    camera_features.copies_text = camera_reflash.copies.textFor
+    camera_reflash.copies.changed.connect(camera_features.changed)
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)
     from camera_lost import CameraLost

@@ -40,6 +40,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+import camera_copies
 import camera_refind
 import update_timing
 
@@ -49,6 +50,7 @@ STEPS = (
     ("claim", "Перше налаштування камери"),
     ("prepare", "Підготовка камери"),
     ("video", "Перевірка відео"),
+    ("trial", "Перевірка нової прошивки"),  # only a camera with two copies of the firmware (camera_copies)
     ("home", "Камера на головному екрані"),
 )
 QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Продовжити?"
@@ -103,6 +105,7 @@ STEP_LOG = {
     "backup": "копію флешки збережено",
     "checked": "відповіла",
     "video": "перевірка відео",
+    "trial": "камера перевіряє нову прошивку",
     "done": "готово",
 }
 FAIL = {
@@ -139,8 +142,16 @@ TITLES = {
     "reboot": ("Перезапуск камери", "Камера перезапускається…", "Камера перезапустилась"),
     "prepare": ("Підготовка камери", "Готую камеру…", "Камеру підготовлено"),
     "video": ("Перевірка відео", "Перевіряю відео…", "Відео перевірено"),
+    "trial": ("Перевірка нової прошивки", "Камера перевіряє нову прошивку…", "Нову прошивку підтверджено"),
 }
-TIMED = ("send", "write", "reboot", "prepare", "video")  # steps with a bar, a time left and the seconds they took
+TIMED = (
+    "send",
+    "write",
+    "reboot",
+    "prepare",
+    "video",
+    "trial",
+)  # steps with a bar, a time left and the seconds they took
 POWER = "⚠ Не вимикайте живлення камери"
 CLOSE_NOTE = {
     True: "Вікно можна закрити: оновлення продовжиться, станція сама все доробить.",
@@ -236,6 +247,9 @@ class CameraAdd(QObject):
         prepare.changed.connect(self._update)
         prepare.progress.connect(self._progress)
         reflash.changed.connect(self._update)
+        # camera_copies.CopiesWatch (or None); its «changed» is connected to _update where the station starts.
+        self.copies = None
+        self._on_trial = False  # the camera flashed last has two copies: its new firmware must prove itself
         devices.changed.connect(self._update)
         self.changed.connect(self._track)
         self._timer = QTimer(self)
@@ -293,7 +307,7 @@ class CameraAdd(QObject):
             if self._updating and not self._adapter_way:
                 return UPDATE_TEXT
             return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
-        if self._phase in ("check", "flash", "prepare", "video"):
+        if self._phase in ("check", "flash", "prepare", "video", "trial"):
             return ""  # the step itself says it (with its bar)
         if self._phase == "claim":
             return TEXT["claim"]
@@ -441,6 +455,7 @@ class CameraAdd(QObject):
             "reset": "claim",
             "prepare": "prepare",
             "video": "video",
+            "trial": "trial",
             "done": "home",
             "failed": self._failed_at or "check",
         }.get(self._phase, "check")
@@ -482,6 +497,8 @@ class CameraAdd(QObject):
                 continue  # the camera is known: the update starts at its question
             if key == "claim" and not self._claimed and current != "claim":
                 continue  # shown only when a first setup comes
+            if key == "trial" and not self._on_trial and current != "trial":
+                continue
             if key == "flash" and self._net_flash:
                 keys += FLASH_STEPS
                 continue
@@ -543,7 +560,7 @@ class CameraAdd(QObject):
     def closeNote(self):
         """The window can be closed: the flash runs in its own thread and the station's 3-s tick drives the rest
         whether the window is shown or not (close() only hides it in these phases)."""
-        if self._phase in ("flash", "reboot", "prepare", "video"):
+        if self._phase in ("flash", "reboot", "prepare", "video", "trial"):
             return CLOSE_NOTE[self._updating]
         return ""
 
@@ -799,6 +816,7 @@ class CameraAdd(QObject):
         self._flashed = False
         self._backup_failed = False
         self._net_flash, self._took = True, {}
+        self._on_trial = False
         self._found_host = ""
         self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
         self._set("flash")
@@ -899,6 +917,8 @@ class CameraAdd(QObject):
                 return
             self._id = item["id"]
             self._prepare.drive(self._id)
+        if self._copies_say():
+            return
         if self._added(item):
             self._prepare.release(self._id)
             self._set("done")
@@ -907,6 +927,7 @@ class CameraAdd(QObject):
             job = self._reflash.stateFor(self._id) or {}
             if job.get("state") == "done":
                 self._flashed = True
+                self._on_trial = bool(job.get("copies"))
                 if job.get("backupFolder"):
                     self._backup_folder = str(job["backupFolder"])
                     self._note("backup")
@@ -960,12 +981,31 @@ class CameraAdd(QObject):
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
         elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):
-            self._fail("prepare", NOT_BACK, "retry")  # never «зникла» silently: said, with one action
+            # never «зникла» silently: said, with one action
+            self._fail("prepare", camera_copies.TEXT["not-back"] if self._on_trial else NOT_BACK, "retry")
         elif state in ("failed", "needs-flash", "no-access") and late:
             if state == "failed":
                 self._fail("prepare", FAIL["failed"], "retry")
             else:
                 self._fail("flash", FAIL["not-flashed"], "adapter")
+
+    def _copies_say(self) -> bool:
+        """A camera with two copies of the firmware decides about the new one itself (camera_copies): prepared here
+        meanwhile, but «готово» only once it is confirmed; back on the previous one = said, one press tries again."""
+        if not self._on_trial or not self._flashed or self.copies is None:
+            return False
+        copies = self.copies.stateFor(self._id)
+        state = copies.get("state")
+        if state == "failed":
+            self._flashed = False  # nothing new on the camera: the retry writes it again
+            self._fail("reboot", copies["text"], "retry")
+        elif state == "undecided":
+            self._fail("trial", copies["text"], "close")
+        elif state in ("trial", "away") and self._phase != "trial" and self._added(self._item()):
+            self._prepare.release(self._id)
+            self._note("trial")
+            self._set("trial")
+        return state in ("failed", "undecided") or self._phase == "trial" and state in ("trial", "away")
 
     # --- the first setup (official OpenIPC 2026-12+) and the camera found again after a flash ----------------
     def _token(self) -> str:

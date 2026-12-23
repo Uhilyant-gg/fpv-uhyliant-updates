@@ -360,7 +360,7 @@ Popup {
    Layout.fillWidth: true
    spacing: 8
    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
-   readonly property bool pinned: block.state === "update"
+   readonly property bool pinned: block.state === "update" || !!block.update
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
    Text { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
