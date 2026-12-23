@@ -38,7 +38,15 @@ STALE_AFTER = {
 }
 GROUP_FIELDS = {
     "heartbeat": ("armed", "flightMode"),
-    "battery": ("batteryVoltage", "current", "batteryRemaining", "consumedMah", "cellCount", "cellVoltage"),
+    "battery": (
+        "batteryVoltage",
+        "current",
+        "batteryRemaining",
+        "consumedMah",
+        "cellCount",
+        "cellVoltage",
+        "rcReceiver",
+    ),
     "gps": ("gpsFix", "satellites", "hdop"),
     "position": (
         "altitude",
@@ -209,6 +217,7 @@ class MavlinkWorker(QThread):
                 if not field_fresh:
                     out[field] = None
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
+        out["armedAt"] = self._field_seen.get("armed")
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -336,6 +345,12 @@ class MavlinkWorker(QThread):
                 gpsPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x20),
                 # MAV_SYS_STATUS_SENSOR_3D_MAG (0x04): a compass.
                 magPresent=bool(int(getattr(msg, "onboard_control_sensors_present", 0) or 0) & 0x04),
+                # MAV_SYS_STATUS_SENSOR_RC_RECEIVER (0x10000): there and healthy (not in its radio failsafe).
+                rcReceiver=bool(
+                    int(getattr(msg, "onboard_control_sensors_present", 0) or 0)
+                    & int(getattr(msg, "onboard_control_sensors_health", 0) or 0)
+                    & 0x10000
+                ),
             )
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []
@@ -405,10 +420,12 @@ class MavlinkWorker(QThread):
                 "attitude", roll=math.degrees(msg.roll), pitch=math.degrees(msg.pitch), yaw=math.degrees(msg.yaw)
             )
         elif kind == "RADIO_STATUS":
+            # Beside a receiver's own RSSI (RC_CHANNELS) the telemetry radio's one is not taken.
+            rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
+            own = self._data.get("rssiSource") == "RC_CHANNELS" and self._data.get("rssi") is not None
             self._emit(
                 "radio",
-                rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None,
-                rssiSource="RADIO_STATUS",
+                **({} if own else {"rssi": rssi, "rssiSource": "RADIO_STATUS"}),
                 remoteRssi=int(msg.remrssi) if getattr(msg, "remrssi", 255) != 255 else None,
                 txBuffer=int(getattr(msg, "txbuf", 0)),
                 localNoise=int(getattr(msg, "noise", 0)),
@@ -417,10 +434,11 @@ class MavlinkWorker(QThread):
                 fixedErrors=int(getattr(msg, "fixed", 0)),
             )
         elif kind == "RC_CHANNELS":
+            rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
+            other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
             self._emit(
                 "radio",
-                rssi=int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None,
-                rssiSource="RC_CHANNELS",
+                **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
                 # What the autopilot takes as its channels (an override included): the station checks control over IP.
                 rcChannels=[
                     int(getattr(msg, f"chan{i}_raw", 0))

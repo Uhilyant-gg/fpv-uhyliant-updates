@@ -305,6 +305,8 @@ class FakeAgent:
         self.pilot = values["id"]
         self.offer = None
         self.changes = 0
+        self.started = clock()
+        self.heard = None  # /tmp/uhagent.heard: any station's last status request
         self.frames = {}  # id -> channels frames taken
 
     def add(self, ident, key, name):
@@ -330,6 +332,7 @@ class FakeAgent:
         elif kind == 1 and who == self.pilot:
             self.frames[who] = self.frames.get(who, 0) + 1
         elif kind == 2:
+            self.heard = now
             return status_bytes(seq, metrics=self._lines(now).encode(), key=slot["key"], fec=(0, 16, 0, 0, 0, 0))
         return None
 
@@ -389,9 +392,17 @@ class World:
         self.agent = None
         self.cut = {}
         self.session_file = ""
+        self.notes = {}  # station id -> its fresh note's «armed» (/tmp/uh_station.<id>)
 
     def clock(self):
         return self.now
+
+    def said(self, name):
+        """A line of the camera's session file."""
+        return next((x.split("=", 1)[1] for x in self.session_file.splitlines() if x.startswith(name + "=")), "")
+
+    def uptime(self, at):
+        return int(at - 995)
 
 
 class CamShell(Shell):
@@ -403,12 +414,39 @@ class CamShell(Shell):
 
     def run(self, command):
         self.ran.append(command)
+        world = self.world
         if command == ca.READ_SESSION:
-            return (0, self.world.session_file + "started=0\nnow=5\n" if self.world.session_file else "now=5\n")
+            text = ""
+            if world.session_file and world.agent is not None:
+                text = world.session_file + f"started={world.uptime(world.agent.started)}\n"
+                if world.agent.heard is not None:
+                    text += f"heard={world.uptime(world.agent.heard)}\n"
+            return (0, text + f"now={world.uptime(world.now)}\n")
+        if command == ca.PARK:
+            world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
+            return (0, "")
+        if command.startswith("uh_unpark="):
+            if world.said("owner") != shlex.split(command.split(";", 1)[0])[0].split("=", 1)[1]:
+                return (1, "")
+            world.session_file = re.sub(r"(?m)^control=0$", "control=2", world.session_file)
+            return (0, "")
+        if command.startswith("uh_me="):  # the guard before a start (its real text: test_agent_guard_shell.py)
+            said = dict(x.split("=", 1) for x in shlex.split(command.split(";", 1)[0]))
+            owner = world.said("owner")
+            if world.agent is not None and owner and owner != said["uh_me"] and said["uh_known"] != "*":
+                if owner != said["uh_left"] or world.said("control") != "0":
+                    return (ca.GUARD_REFUSED, "uh_refused=foreign\n")
+            if said["uh_ctl"] == "0" and any(a == "1" for who, a in world.notes.items() if who != said["uh_me"]):
+                return (ca.GUARD_REFUSED, "uh_refused=armed\n")
         if command.startswith(f"[ -d {ca.KEYS_DIR} ]"):
             text = shlex.split(command.split("printf %s ", 1)[1].split(" > ", 1)[0])[0]
             values = dict(line.split("=", 1) for line in text.splitlines())
             self.world.agent.add(values["id"], bytes.fromhex(values["key"]), values["name"])
+            return (0, "")
+        if command.startswith(f"[ -f {ca.SESSION} ] || exit 0; sed"):  # owner_command: the new pilot
+            kept = [x for x in world.session_file.splitlines() if not x.startswith(("owner=", "owner_name=", "wkey="))]
+            lines = shlex.split(command.split("printf %s ", 1)[1].split(" >> ", 1)[0])[0]
+            world.session_file = "\n".join(kept) + "\n" + lines
             return (0, "")
         if "start-stop-daemon" in command:
             conf = self.files[ca.CONF][0].decode()
@@ -647,8 +685,9 @@ def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
     """Audit 2.1.26 A1: the drone flies armed on A's radio; B's ARM switch is off. «Прийняти» would disarm it in the
     air: refused (and the hint says what to set) until B's ARM, mode and throttle are where the drone flies."""
     world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
-    flying = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
-    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5}
+    # Betaflight / INAV name their channels roll, pitch, yaw, throttle, whatever the radio's order is (here AETR).
+    flying = [1500, 1500, 1500, 1400, 1900, 1300, 1500, 1500]
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5, "provider": "MSP"}
     b._actions.channels = [1500, 1500, 1400, 1500, 1000, 1300, 1500, 1500]
     a.offerTo(ca.owner_of(b"b" * 32))
     b._ask_status()
@@ -662,7 +701,7 @@ def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
     b._ask_status()
     b._read_answers()
     assert "Газ" in b.handoverHint
-    b._actions.channels = list(flying)
+    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
     b._ask_status()
     b._read_answers()
     assert b.handoverHint == ""
@@ -671,12 +710,38 @@ def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
     assert b.controlRole == "pilot" and b.enabled
 
 
+@pytest.mark.parametrize(
+    "order, read",
+    [
+        # the radio's channel order (its throttle), the controller's read-back while it hovers at 1400, yaw centred
+        ({"газ": 2}, ("MSP", [1500, 1500, 1500, 1400, 1900, 1300])),  # AETR
+        ({"газ": 0}, ("MSP", [1500, 1500, 1500, 1400, 1900, 1300])),  # TAER: the drone's `map` knows it
+        ({"газ": 2}, ("MAVLink", [1500, 1500, 1400, 1500, 1900, 1300])),  # raw, in the radio's order
+        ({"газ": 0}, ("MAVLink", [1400, 1500, 1500, 1500, 1900, 1300])),
+    ],
+)
+def test_the_handover_compares_throttle_with_throttle(tmp_path, order, read):
+    """Audit 2.1.48 U1: with Betaflight / INAV the radio's throttle was compared with the drone's yaw."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    provider, flying = read
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5, "provider": provider}
+    b._actions.throttleChannel = lambda: order["газ"]
+
+    def hint(throttle):
+        sticks = [1500] * 4
+        sticks[order["газ"]] = throttle
+        b._actions.channels = sticks + [1900, 1300]
+        return b._ready_to_steer()
+
+    assert hint(1400) == "" and "менше" in hint(1000) and "більше" in hint(1600)
+
+
 def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_throttle(tmp_path):
     world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
     world.cut[id(link_a)] = True
     world.now += 12
-    flying = [1500, 1500, 1000, 1500, 1900, 1300]  # the failsafe's throttle
-    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5}
+    flying = [1500, 1500, 1500, 1000, 1900, 1300]  # the failsafe's throttle
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5, "provider": "MSP"}
     b._actions.channels = [1500, 1500, 1450, 1500, 1000, 1300]
     b._ask_status()
     b._read_answers()
@@ -738,13 +803,44 @@ def test_a_reader_starts_the_agent_when_the_drone_is_known_on_the_ground_or_the_
     assert world.agent is not None and any("start-stop-daemon" in c for c in shell_b.ran)
 
 
-def test_a_reader_on_the_known_ground_does_not_wait(tmp_path):
-    world, _a, (b, shell_b, _lb) = pilot_and_reader(tmp_path)
+def _looks(st, times=3):
+    for _ in range(times):
+        st._next_try = 0.0
+        st._ensure()
+        st._auto_next = 0.0
+        st._ask_status()
+        st._read_answers()
+
+
+def test_a_reader_on_the_known_ground_waits_for_the_pilot_too(tmp_path):
+    """Audit 2.1.48 F7: a camera restart on the ground made the reader the pilot, its controls on by themselves, while
+    the pilot's own station was still coming back."""
+    world, (a, _sa, _la), (b, shell_b, _lb) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": False}
+    _camera_restarts(world, b)  # B's timer looks first
+    _looks(b)
+    assert world.agent is None, "the pilot comes first"
+    _camera_restarts(world, a)
+    _looks(a)
+    _looks(b)
+    assert a.controlRole == "pilot" and a.enabled and b.controlRole == "reader" and not b.enabled
+
+
+def test_a_former_reader_gets_no_controls_by_itself(tmp_path):
+    """The pilot did not come back: the station starts the agent (the state is there again), but the drone is steered
+    from here only after the pilot opened the flight anew."""
+    world, _a, (b, _sb, link_b) = pilot_and_reader(tmp_path)
     b._telemetry.telemetry = {"armed": False}
     _camera_restarts(world, b)
     b._ensure()
-    b._next_try = 0.0
-    b._ensure()
-    b._next_try = 0.0
-    b._ensure()
-    assert world.agent is not None, "known disarmed: nothing to yield"
+    b._reader_left = (b._reader_left[0], time.monotonic() - ca.READER_GROUND_S - 1)
+    _looks(b, 5)
+    assert world.agent is not None and b.controlRole == "pilot"
+    assert not b.enabled and not [d for d in link_b.sent if d[3] == 1], "no channels"
+    assert "інша станція" in b.auto_reason() and b.control_off()["key"] == "reader", "never green"
+    b._devices.activeId = ""
+    b._active_changed()
+    b._devices.activeId = "cam"
+    b._active_changed()  # «Вийти», «▶»
+    _looks(b)
+    assert b.enabled, "a press of the pilot"

@@ -261,3 +261,38 @@ def test_recheck_forgets_the_pause_and_looks_at_once():
     CombinedSource(source).recheck()
     source.poll()
     assert source.poll(), "«Перевірити пульт»: read now"
+
+
+def test_a_frame_that_waited_while_the_radio_thread_stood_is_not_new():
+    """Audit 2.1.48 F12: after a stall of 0.9 s the frame from the USB buffer went out with the age 0."""
+    now = [0.0]
+    port = Port()
+    source = RadioSerialSource(ports=lambda: ["COM5"], open_port=lambda n: port, clock=lambda: now[0])
+    source.poll()
+    port.data = frame([-1024] * 8)
+    source.poll()
+    for stall in (0.25, 0.9, 5.0):
+        port.data = frame([1024] * 8)  # ARM up …
+        now[0] += stall  # … and lowered again while the thread stood
+        found = source.poll()
+        assert not found or now[0] - found[0]["frameAt"] >= stall, "an old frame is never new"
+        assert not port.closed, "the radio is still there: the next frame comes in 30 ms"
+        now[0] += 0.03
+        port.data = frame([-1024] * 8)
+        found = source.poll()[0]
+        assert found["channels"][0] == 988.0 and found["frameAt"] == now[0]
+
+
+def test_a_radio_unplugged_during_a_stall_is_gone():
+    now = [0.0]
+    port = Port()
+    source = RadioSerialSource(ports=lambda: ["COM5"], open_port=lambda n: port, clock=lambda: now[0])
+    source.poll()
+    port.data = frame([0] * 8)
+    source.poll()
+    now[0] += 0.9
+    source.poll()
+    now[0] += 0.35 / 2
+    source.poll()
+    now[0] += 0.35 / 2 + 0.01
+    assert source.poll() == [] and port.closed

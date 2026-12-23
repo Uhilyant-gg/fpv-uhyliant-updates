@@ -51,6 +51,7 @@ import flash_mark
 import nor_layout as nl
 import own_firmware
 import upgrade_progress
+from camera_touch import CameraTouch
 
 PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
 SENSOR = "imx335"
@@ -220,13 +221,15 @@ class CameraReflash(QObject):
         run_async=True,
         sleep=time.sleep,
         clock=time.monotonic,
+        touch=None,
     ):
         super().__init__()
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._acq, self._marks = acquisition, marks
-        self._forget_host, self._armed, self._host_for = forget_host, armed, host_for
+        self._forget_host, self._host_for = forget_host, host_for
         self._prepare_again = prepare_again
-        self._flying = flying  # someone in the group flies this camera now (group_runtime.flights)
+        # Never while this drone may be armed or somebody else flies the camera (camera_touch).
+        self._touch = touch or CameraTouch(armed=armed, flown_by=flying)
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._ssh_key = ssh_key  # the station's SSH key: our firmware takes keys only (own_firmware)
@@ -259,6 +262,13 @@ class CameraReflash(QObject):
         host = self._host_for(device_id) if self._host_for is not None else ""
         return host or str(item.get("host", "")).strip()
 
+    def _refuses(self, device_id) -> bool:
+        why = self._touch.why(device_id)
+        if why:
+            self._states[device_id] = {"state": "failed", "text": TEXT[why]}
+            self.changed.emit()
+        return bool(why)
+
     @Slot(str)
     @Slot(str, bool)
     @Slot(str, bool, bool)
@@ -270,9 +280,7 @@ class CameraReflash(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
             return
-        if self._armed() is True:
-            self._states[device_id] = {"state": "failed", "text": TEXT["armed"]}
-            self.changed.emit()
+        if self._refuses(device_id):
             return
         identity = item.get("openipcIdentity") or {}
         # No default (universality rule): a chip the search already learned and that is not ours stops here; an
@@ -329,9 +337,7 @@ class CameraReflash(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
             return
-        if self._armed() is True or self._flying(device_id):
-            self._states[device_id] = {"state": "failed", "text": TEXT["armed" if self._armed() is True else "flying"]}
-            self.changed.emit()
+        if self._refuses(device_id):
             return
         identity = item.get("openipcIdentity") or {}
         platform = str(identity.get("platform") or PLATFORM).strip().lower()
@@ -464,6 +470,9 @@ class CameraReflash(QObject):
     def _flash(
         self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None, stock=False
     ):
+        why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
+        if why:
+            return {"state": "failed", "text": TEXT[why]}
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
         _, out = session.run(CHIP_COMMAND)
         chip = chip_of(out)
@@ -516,6 +525,10 @@ class CameraReflash(QObject):
             if str(out).strip() != _md5(data):
                 session.run("rm -f " + " ".join(p for p, _ in sent))
                 return {"state": "failed", "text": TEXT["corrupt"]}
+        why = self._touch.now(device_id, session)  # they may have taken off while the firmware was on its way
+        if why:
+            session.run("rm -f " + " ".join(p for p, _ in sent))
+            return {"state": "failed", "text": TEXT[why]}
         try:
             self._old_bootargs = spell_out_layout(session)
         except LayoutError:

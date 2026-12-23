@@ -206,6 +206,9 @@ Item {
   var out = []
   var tips = typeof linkDoctor !== "undefined" && linkDoctor !== null ? (linkDoctor.cameraAdvice || []) : []
   for (var t = 0; t < tips.length; t++) out.push({k: "Порада щодо камери", v: tips[t], obj: "hardwareCameraAdvice"})
+  // The camera itself took no new settings (somebody flies it, no room): camera_prepare.REFUSAL.
+  var kept = typeof cameraPrepare !== "undefined" && cameraPrepare !== null && deviceId !== "" ? (cameraPrepare.states, cameraPrepare.preparedFor(deviceId)).note || "" : ""
+  if (kept !== "") out.push({k: "Налаштування", v: kept, obj: "hardwareCameraRefused", level: "warn"})
   if (fixText !== "") out.push({k: "Станція сама", v: fixText, obj: "hardwareAutoFix"})
   return out
  }

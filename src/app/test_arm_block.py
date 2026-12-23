@@ -49,6 +49,15 @@ def test_the_reason_is_known_only_on_the_flight_screen():
 ARM5 = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}]
 
 
+def test_a_hold_never_starts_when_the_drone_may_have_armed_meanwhile():
+    """Audit 2.1.48 F3: the last «disarmed» is older than the ARM that went out: a low now would stop the motors."""
+    hold = ab.ArmHold(lambda: "відео втрачено")
+    up = [1500, 1500, 1000, 1500, 2000]
+    assert hold.apply(up, False, ARM5, may_start=False) == up and not hold.holding
+    assert hold.apply(up, False, ARM5)[4] == ab.ARM_LOW
+    assert hold.apply(up, False, ARM5, may_start=False)[4] == ab.ARM_LOW, "begun on the ground: it goes on"
+
+
 def test_hold_keeps_the_switch_low_until_the_pilot_lowers_it_and_never_touches_an_armed_drone():
     reason = {"now": "відео втрачено"}
     hold = ab.ArmHold(lambda: reason["now"])

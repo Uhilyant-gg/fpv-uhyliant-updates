@@ -1735,6 +1735,17 @@ static int mav_param_frame(uint8_t *buf, int which) {
     return 12 + len;
 }
 
+/* The line's own time: until when what this agent wrote is still going out at the port's speed (0 = speed unknown).
+ * Kept here because not every UART driver tells its queue's length. */
+static int64_t rc_line_us = 0;
+
+static void rc_line_took(int bytes) {
+    if (rc_baud <= 0 || bytes <= 0) return;
+    int64_t now = now_us();
+    if (rc_line_us < now) rc_line_us = now;
+    rc_line_us += (int64_t)bytes * 10 * 1000000 / rc_baud;
+}
+
 /* The station's MSP questions: each id checked against the read-only list; the frame is built here, no payload. On a
  * MAVLink port: only the parameter reads above. */
 static void fc_ask(const uint8_t *values, int count, int64_t now) {
@@ -1749,14 +1760,18 @@ static void fc_ask(const uint8_t *values, int count, int64_t now) {
         if (mavlink) {
             uint8_t f[32];
             int n = mav_param_frame(f, cmd - MAV_PARAM_BASE);
-            if (write(fc_fd, f, (size_t)n) == (ssize_t)n) fc_asks++;
-            else fc_refused++;
+            if (write(fc_fd, f, (size_t)n) == (ssize_t)n) {
+                fc_asks++;
+                if (!strcmp(rc_path, port)) rc_line_took(n);
+            } else fc_refused++;
             fc_ask_in_window++;
             continue;
         }
         uint8_t f[6] = {'$', 'M', '<', 0, (uint8_t)cmd, (uint8_t)cmd};
-        if (write(fc_fd, f, sizeof f) == (ssize_t)sizeof f) fc_asks++;
-        else fc_refused++;
+        if (write(fc_fd, f, sizeof f) == (ssize_t)sizeof f) {
+            fc_asks++;
+            if (!strcmp(rc_path, port)) rc_line_took((int)sizeof f);
+        } else fc_refused++;
         fc_ask_in_window++;
     }
 }
@@ -1829,6 +1844,40 @@ static int rc_write(int fd, const uint16_t *c, int n) {
     if (rc_proto == RC_CRSF) return write_crsf(fd, c, n);
     if (rc_proto == RC_MAVLINK) return write_mavlink(fd, c, n);
     return write_msp(fd, c, n);
+}
+
+/* A port slower than 50 frames a second (audit 2.1.48, F6: at 9600 the ARM the pilot had lowered went on for 8 s, the
+ * frames for 7 s after the link was gone). A frame is written only when at most one is still on its way: the
+ * flight controller gets fewer frames, each of them the newest. A driver whose queue does not move for RC_STUCK_MS is emptied
+ * and written again: the channels never stop for good because of a wrong count. */
+#define RC_STUCK_MS 1000
+static int rc_frame_len = 0;        /* the last frame's length */
+static int rc_went = 0;             /* channels went out since the last stop */
+static int64_t rc_waits_ms = 0;     /* since when the driver's queue has been too long (0 = it is not) */
+
+static int rc_queue(int fd) {
+    int waiting = 0;
+    return ioctl(fd, TIOCOUTQ, &waiting) == 0 && waiting > 0 ? waiting : 0;
+}
+
+static int rc_line_free(int fd, int64_t now) {
+    if (rc_frame_len > 0 && rc_queue(fd) > 2 * rc_frame_len) {
+        if (!rc_waits_ms) rc_waits_ms = now;
+        if (now - rc_waits_ms < RC_STUCK_MS) return 0;
+        tcflush(fd, TCOFLUSH);
+        rc_line_us = 0;
+    }
+    rc_waits_ms = 0;
+    return rc_baud <= 0 || rc_line_us - now_us() <= (int64_t)rc_frame_len * 10 * 1000000 / rc_baud;
+}
+
+/* The channels stop (the controls off, the failsafe's end): what still waits in the queue does not go out. A port whose
+ * queue is empty (every usual speed) is not touched. */
+static void rc_stopped(void) {
+    int fd = rc_same() ? fc_fd : rc_fd;
+    rc_went = 0;
+    rc_waits_ms = 0;
+    if (fd >= 0 && rc_queue(fd) > 0) tcflush(fd, TCOFLUSH);
 }
 
 static int state_at(int64_t now) {
@@ -4269,10 +4318,15 @@ int main(int argc, char **argv) {
         if (st == ST_ACTIVE || st == ST_HOLD) { out = ch; n = ch_count; }
         else if (st == ST_FAILSAFE && failsafe == FS_VALUES && fs_count) { out = fs_ch; n = fs_count; }
         rc_drain();
-        if (!control || !out || !n) continue;  /* no control, idle or "stop": nothing to the flight controller */
+        if (!control || !out || !n) {  /* no control, idle or "stop": nothing to the flight controller */
+            if (rc_went) rc_stopped();
+            continue;
+        }
         int fd = rc_open(now);
         if (fd < 0 || rc_speed_bad) continue;  /* at another speed: nothing (never garbage on its receiver input) */
+        if (!rc_line_free(fd, now)) continue;  /* the frame before is still on its way: this one would be old */
         int w = rc_write(fd, out, n);
+        if (w > 0) { rc_frame_len = w; rc_went = 1; rc_line_took(w); }
         if (w < 0 && errno != EAGAIN) rc_close();
         else sent++;
     }

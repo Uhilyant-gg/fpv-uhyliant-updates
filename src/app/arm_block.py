@@ -273,7 +273,9 @@ class ArmHold:
     pilot's own switch was seen off again: lifting the block while the switch is on would arm the drone by itself. A
     hold also goes on while the arm state turns unknown (audit 2.1.26 A2: telemetry goes stale exactly when the link is
     bad or the video lost; releasing then would send the real «on»). An armed drone is never touched, and a drone not
-    known disarmed is never newly held. No ARM switch known (fc_switches): nothing is held (``unknown``)."""
+    known disarmed is never newly held, nor one that may have armed since it said «disarmed» (``may_start`` False, audit
+    2.1.48 F3: the answers stopped right at take-off, the last one was still «disarmed»).
+    No ARM switch known (fc_switches): nothing is held (``unknown``)."""
 
     def __init__(self, reason=lambda: ""):
         self._reason = reason
@@ -285,7 +287,7 @@ class ArmHold:
     def unknown(self) -> bool:
         return not self._targets
 
-    def apply(self, channels, armed, switches=None, rudder=None):
+    def apply(self, channels, armed, switches=None, rudder=None, may_start=True):
         """``rudder``: telemetry's rudderArm (None = not given now: the last one stands; {} = rudder arming off)."""
         channels = list(channels)
         if switches is not None:
@@ -300,7 +302,7 @@ class ArmHold:
         up = any(_in(channels[ch], r) for ch, r in targets)
         if yaw is not None:
             up = up or _rudder_out(channels[yaw[0]], yaw[1])
-        if bool(self._reason()) or (self.holding and up):
+        if (bool(self._reason()) and (self.holding or may_start)) or (self.holding and up):
             self.holding = True
             for ch, ranges in targets:
                 value = hold_value(ranges)
@@ -335,17 +337,29 @@ def _rudder_out(value, reversed_) -> bool:
     return value < RUDDER_CENTRE - RUDDER_HOLD_US if reversed_ else value > RUDDER_CENTRE + RUDDER_HOLD_US
 
 
-THROTTLE = 2  # AETR: channel 3 is the throttle (Betaflight / INAV default map, ArduPilot's RCMAP_THROTTLE 3)
+THROTTLE = 2  # AETR: channel 3 is the throttle, while the radio's own order is not learned (stick_order)
+# MSP_RC names the sticks in the controller's own order (roll, pitch, YAW, THROTTLE) whatever its channel map is; MAVLink
+# RC_CHANNELS gives them raw, in the radio's order. The AUX channels keep their place in both.
+MSP_THROTTLE = 3
+
+
+def drone_throttle(protocol, mine) -> int:
+    """Where the throttle is in the controller's read-back (rcChannels); ``mine``: the radio's own throttle channel."""
+    return MSP_THROTTLE if str(protocol or "").upper() == "MSP" else mine
+
+
 MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
 
 
-def handover_why(mine, flying, switches, armed, take=False) -> str:
+def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
     off), changes its mode or jumps the throttle. ``flying``: the channels the flight controller takes now (its RC
     read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
     керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
-    the throttle is not compared."""
+    the throttle is not compared. ``throttle`` / ``drone_throttle``: the throttle's channel on this radio and in the
+    controller's read-back (drone_throttle())."""
+    drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
     maybe_flying = armed is not False
@@ -383,8 +397,8 @@ def handover_why(mine, flying, switches, armed, take=False) -> str:
     for ch, name in modes:
         if 0 <= ch < min(len(mine), len(flying)) and abs(mine[ch] - flying[ch]) > MATCH_US:
             return f"Тумблер «{name}» (канал {ch + 1}) стоїть не так, як у дрона: поставте його як у пілота."
-    if maybe_flying and not take and THROTTLE < min(len(mine), len(flying)):
-        if abs(mine[THROTTLE] - flying[THROTTLE]) > MATCH_US:
-            more = "більше" if mine[THROTTLE] > flying[THROTTLE] else "менше"
+    if maybe_flying and not take and throttle < len(mine) and drone_throttle < len(flying):
+        if abs(mine[throttle] - flying[drone_throttle]) > MATCH_US:
+            more = "більше" if mine[throttle] > flying[drone_throttle] else "менше"
             return f"Газ на вашому пульті {more}, ніж у дрона: виставте його так само (±10 %), тоді «Прийняти»."
     return ""

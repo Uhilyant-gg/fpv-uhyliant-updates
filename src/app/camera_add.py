@@ -907,6 +907,9 @@ class CameraAdd(QObject):
         return "failed" if state == "offline" else state
 
     def _update(self):
+        if self._prep_state() == "flown" and self._phase in ("check", "prepare", "video"):
+            self._fail(self._phase, self._prepare.stateText(self._id), "retry")
+            return
         if self._phase == "reset" and self._id and not self._prepare.busy_with(self._id):
             state = self._prep_state()
             if state and state not in ("no-access", "failed"):
