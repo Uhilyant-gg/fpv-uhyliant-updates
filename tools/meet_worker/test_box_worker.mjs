@@ -218,7 +218,7 @@ assert.equal((await look(cam, { have: left })).gone, undefined);
 let g = await group(gid, owner);
 entry = g.cameras.find((c) => c.id === CAM);
 assert.deepEqual(entry.said.have, left);
-assert.ok(entry.said.at >= removedAt && g.version > versionBefore, "«доступ забрано ✓»: said after the removal");
+assert.ok(entry.said.after === removedAt && g.version > versionBefore, "«доступ забрано ✓»: said after the removal");
 // A list that keeps changing back and forth costs the group one write a minute, not one a look.
 const busy = g.version;
 for (let n = 0; n < 6; n += 1) await look(cam, { have: n % 2 ? left : [...left, stray].sort() });
@@ -328,7 +328,7 @@ later(5);
 assert.equal((await post(`/v1/group/${g4.id}/unstation`, { node: node(71), bar: true }, solo)).status, 200);
 seen = await look(cam4, { have: two, keys: two, fly: true });
 assert.equal(seen.gone, undefined);
-assert.deepEqual(await said4(), { have: two, keys: two, old: 0, fly: true, at: Math.floor(clock / 1000) });
+assert.deepEqual(await said4(), { have: two, keys: two, old: 0, fly: true, at: Math.floor(clock / 1000), after: Math.floor(clock / 1000) });
 // Landed: now it goes, though it is the only station line on the camera.
 later(5);
 assert.deepEqual((await look(cam4, { have: two, keys: two })).gone, [node(71)]);

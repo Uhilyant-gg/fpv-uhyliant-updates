@@ -310,6 +310,13 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   is not set and somebody with a tunnel end stays: the group's server counts, so the only member PC of a two-PC group can go.
 - Limits: changes are counted per account (300 an hour); reading (`access`, `GET`) is not; the owner's `remove`, `unstation`
   and `allow` are never refused.
+- `said.after` is the time of the latest removal the camera's word was heard after: the station's line for a removed PC
+  goes by it (`after >= removal.at`), not by the second of `at`.
+- A read the cloud refuses to a PC (403 `barred`) says where that PC stands: `barred` (the owner took its access: it only
+  says so and comes back by itself when the owner gives the access back), `held` (another PC of that account, not in the
+  group: it asks for its place by itself with `station`, no password), `waiting` (asked, the owner decides).
+- `access` answers `ownN`, the number of the asking station's direct address, so that two stations with the same key
+  number do not take one address on a camera.
 - A one-time word nobody said is deleted by its alarm a minute after its ten; a mailbox nobody looked into for 30 days is
   emptied, a camera's never.
 
