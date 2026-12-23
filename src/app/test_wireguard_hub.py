@@ -897,7 +897,7 @@ def test_a_new_key_is_made_only_when_the_pilot_presses_again_and_is_said(tmp_pat
             return 19
 
     backend = Unsure()
-    runtime = hub(tmp_path, backend)
+    runtime = hub(tmp_path, backend, download=lambda url, target: target.write_bytes(b"x"), verify=lambda path: True)
     runtime.install()
     assert backend.asked == [False] and runtime.state == "failed"
     assert runtime.message == wh.KEY_UNSURE_TEXT, "nothing changed; what the next press does is said"
