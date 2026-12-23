@@ -246,7 +246,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   kernel 3 MiB @0x50000, rootfs 10 MiB @0x350000; 8 MiB = 2/5 MiB @0x50000/0x250000), each part CRC32-checked
   in RAM and after read-back, then setenv bootargs (the camera's own LX_MEM / mma_heap kept — stops if
   missing) + bootcmd, saveenv, reset. Programmer (ch341a.py): WinUSB via pyusb+libusb-package or WCH's own
-  driver via CH341DLL (CH341StreamSPI4); JEDEC check, reads the whole chip twice and saves it, composes the
+  driver via CH341DLL (CH341StreamSPI4, at most 2048 + 4 bytes a call: 4096 + 4 are refused, tried on a CH341A
+  2026-12-23). `ch341a.windows_problem` asks Windows for the programmer's problem code (28 = no driver): the window says so
+  on the tile and at the step «Вставте програматор у USB» by itself and goes on by itself when the driver came (owner,
+  2026-12-23); before that pyusb's NotImplementedError ended in «Непередбачена помилка», with WCH's driver too. JEDEC check, reads the whole chip twice and saves it, composes the
   image (the camera's own boot loader kept, env rebuilt with CRC), writes only changed 64 KiB blocks and reads
   each back. Firmware: the official OpenIPC fpv package for ssc30kq/imx335 (acquisition.fetch_package, SHA-256).
   The owner's reference guide (R2D2 PDF): UART pads RX1/TX1 on the back near SPEAKER/MIC, CP2102 «USB TO TTL»,

@@ -12,6 +12,10 @@ from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickView, QQuickItem
 import camera_flash as cf
+import ch341a
+seen = [None]  # Windows' word about the programmer: a real one on this PC does not count
+ch341a.windows_problem = lambda: seen[0]
+sys.modules["usb"] = None
 app = QGuiApplication(sys.argv)
 ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
 wiz = cf.CameraFlash(None, Path(tempfile.mkdtemp()), run_async=False, ports=lambda: ports)
@@ -29,6 +33,9 @@ def find(item, name):
         if f is not None: return f
     return None
 assert find(v.rootObject(), "flashWay_uart") is not None
+seen[0] = 28
+wiz.refresh(); app.processEvents()
+assert "немає його драйвера" in find(v.rootObject(), "flashSeen_clip").property("text"), "said before the way is chosen"
 wiz.begin("clip")
 app.processEvents()
 assert find(v.rootObject(), "flashStep").property("visible")

@@ -101,7 +101,7 @@ Item {
     {way: "uart", title: "Через USB-UART адаптер", text: "Для більшості випадків: заводська прошивка, зламана система, забутий пароль. Адаптер коштує близько 100 грн.",
      seen: root.known && cameraFlash.adapters.length ? "Бачу адаптер: " + cameraFlash.adapters[0].label : "Адаптер ще не вставлено"},
     {way: "clip", title: "Програматором CH341A з прищепкою", text: "Останній спосіб — для камери, яка зовсім не запускається.",
-     seen: root.known && cameraFlash.programmerSeen ? "Бачу програматор CH341A" : "Програматор ще не вставлено"}
+     seen: root.known && cameraFlash.programmerSeen ? (cameraFlash.driverMissing ? "Програматор CH341A вставлено, але у Windows немає його драйвера" : "Бачу програматор CH341A") : "Програматор ще не вставлено"}
    ] : []
    Rectangle {
     required property var modelData
@@ -117,7 +117,7 @@ Item {
      anchors.fill: parent; anchors.margins: 12; spacing: 4
      PlainText { text: modelData.title + " ›"; color: theme.winText; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
      PlainText { text: modelData.text; color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
-     PlainText { text: modelData.seen; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+     PlainText { text: modelData.seen; objectName: "flashSeen_" + modelData.way; wrapMode: Text.Wrap; Layout.fillWidth: true; color: modelData.seen.indexOf("Бачу") === 0 ? theme.winOkText : (modelData.seen.indexOf("немає") > 0 ? theme.winWarnText : theme.winText2); font.family: theme.font; font.pixelSize: 13 }
     }
    }
   }

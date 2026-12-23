@@ -110,7 +110,7 @@ CLIP_STEPS = [
         "key": "driver",
         "title": "Вставте програматор у USB",
         "body": "Станція сама побачить програматор. Перший раз Windows потрібен драйвер: натисніть «Поставити "
-        "драйвер», завантажте CH341PAR від WCH, запустіть SETUP і натисніть INSTALL. Потім вийміть програматор "
+        "драйвер», завантажте CH341PAR від WCH, запустіть і натисніть INSTALL. Потім вийміть програматор "
         "з USB і вставте знову. Один раз на комп’ютер.",
         "check": "auto",
     },
@@ -229,6 +229,8 @@ class CameraFlash(QObject):
         self._log = ""
         self._ports = []
         self._clip_seen = False
+        self._no_driver = False  # the programmer is plugged in, Windows has no driver for it
+        self._driver_tried = False
         self._confirmed = False
         self._session = None
         self._port = None
@@ -285,6 +287,11 @@ class CameraFlash(QObject):
     def programmerSeen(self):
         return self._clip_seen
 
+    @Property(bool, notify=changed)
+    def driverMissing(self):
+        """The programmer is there, its Windows driver is not."""
+        return self._no_driver
+
     @Property(str, notify=changed)
     def backupPath(self):
         return self._backup_path
@@ -315,17 +322,34 @@ class CameraFlash(QObject):
             import ch341a
 
             clip = ch341a.present()
+            no_driver = clip and ch341a.driver_missing()
         except Exception:
-            clip = False
-        if ports != self._ports or clip != self._clip_seen:
-            self._ports, self._clip_seen = ports, clip
+            clip = no_driver = False
+        if (ports, clip, no_driver) != (self._ports, self._clip_seen, self._no_driver):
+            self._ports, self._clip_seen, self._no_driver = ports, clip, no_driver
+            self._driver_tried = False  # plugged in anew, or its driver came: worth another try
             self.changed.emit()
         if self._busy:
             return
         key = self._current_key()
         if key == "adapter" and self._ports:
             self._advance("Адаптер видно: " + self._ports[0]["label"])
-        elif key == "driver" and self._clip_seen:
+        elif key == "driver":
+            self._watch_driver()
+
+    def _watch_driver(self):
+        """«Вставте програматор у USB»: says by itself that the driver is missing and goes on by itself when it came.
+        One try for each plugging in: the text does not blink."""
+        from ch341a import NO_DRIVER
+
+        if self._no_driver:
+            if self._message != NO_DRIVER:
+                self._say(NO_DRIVER, False)
+        elif not self._clip_seen:
+            if not self._ok:
+                self._say("", True)
+        elif not self._driver_tried:
+            self._driver_tried = True
             self._run("driver", self._check_programmer)
 
     @Slot(str)
@@ -417,6 +441,7 @@ class CameraFlash(QObject):
     def _advance(self, text):
         if self._step < len(self.steps) - 1:
             self._step += 1
+        self._driver_tried = False
         self._progress = -1.0
         self._say(text, True)
 

@@ -4,6 +4,7 @@ against simulated hardware (nothing here is verified on a real camera yet)."""
 import io
 import socket
 import struct
+import sys
 import tarfile
 import zlib
 from pathlib import Path
@@ -264,14 +265,20 @@ class FakeCh341a:
                 i += 1
             elif op == ch341a.CMD_SPI_STREAM:
                 chunk = data[i + 1 : i + 32]
-                for b in ch341a.reverse(chunk):
-                    self.reply.append(ch341a.reverse(bytes([self._spi(b)]))[0])
+                if self.mosi[:1] == b"\x03" and len(self.mosi) >= 4:  # a long read: many bytes at once
+                    at = int.from_bytes(self.mosi[1:4], "big") + len(self.mosi) - 4
+                    self.mosi += chunk
+                    self.reply += ch341a.reverse(bytes(self.mem[at : at + len(chunk)]))
+                else:
+                    for b in ch341a.reverse(chunk):
+                        self.reply.append(ch341a.reverse(bytes([self._spi(b)]))[0])
                 i += 1 + len(chunk)
             else:
                 raise AssertionError(f"unknown command {op:#x}")
 
     def read(self, size):
-        out, self.reply = bytes(self.reply[:size]), self.reply[size:]
+        out = bytes(self.reply[:size])
+        del self.reply[:size]
         return out
 
     def close(self):
@@ -294,6 +301,113 @@ def test_an_unclipped_chip_is_refused():
     nor = ch341a.SpiNor(ch341a.Ch341aSpi(FakeCh341a(b"\xff" * MIB, jedec=0xFFFFFF)))
     with pytest.raises(FlashError, match="червоний провід"):
         nor.identify()
+
+
+# --- the programmer's Windows driver -----------------------------------------------------------------------------
+def usb_library(monkeypatch, error):
+    """pyusb with a CH341A plugged in, which answers set_configuration with this error."""
+    import types
+
+    class Device:
+        def set_configuration(self):
+            raise error
+
+    core = types.SimpleNamespace(find=lambda **_: Device(), USBError=type("USBError", (OSError,), {}))
+    usb = types.ModuleType("usb")
+    usb.core, usb.util = core, types.SimpleNamespace(dispose_resources=lambda dev: None)
+    for name, module in (("usb", usb), ("usb.core", core), ("usb.util", usb.util)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(ch341a, "windows_problem", lambda: None)
+
+
+class WchDll:
+    """WCH's CH341DLL with a chip behind it: over 4096 bytes in one call it refuses, as the real one did."""
+
+    def __init__(self, chip, opens=True):
+        self.chip, self.opens = FakeCh341a(chip), opens
+
+    def CH341OpenDevice(self, _index):
+        return 1 if self.opens else -1
+
+    def CH341SetStream(self, _index, _mode):
+        return 1
+
+    def CH341CloseDevice(self, _index):
+        pass
+
+    def CH341StreamSPI4(self, _index, _select, size, buffer):
+        if size > 4096:
+            return 0
+        self.chip.mosi = bytearray()
+        buffer.raw = bytes(self.chip._spi(b) for b in buffer.raw[:size])
+        self.chip._end()
+        return 1
+
+
+def wch_driver(monkeypatch, dll):
+    import ctypes
+
+    def load(name, *_args, **_kwargs):
+        if dll is None or "341" not in name:
+            raise OSError(name)
+        return dll
+
+    monkeypatch.setattr(ctypes, "WinDLL", load, raising=False)
+
+
+def test_a_programmer_without_a_driver_is_said_in_plain_words(monkeypatch):
+    usb_library(monkeypatch, NotImplementedError("Operation not supported or unimplemented on this platform"))
+    wch_driver(monkeypatch, None)
+    with pytest.raises(FlashError, match="не має для нього драйвера.*Поставити драйвер"):
+        ch341a.open_programmer()
+
+
+def test_wchs_driver_is_used_when_winusb_is_not_there_and_reads_the_chip(monkeypatch):
+    chip = factory_chip(8 * MIB)
+    usb_library(monkeypatch, NotImplementedError("Operation not supported or unimplemented on this platform"))
+    wch_driver(monkeypatch, WchDll(chip))
+    assert ch341a.SpiNor(ch341a.open_programmer()).read(0x3F000, 0x3000) == chip[0x3F000:0x42000]
+
+
+def test_a_driver_that_does_not_open_is_not_called_missing(monkeypatch):
+    usb_library(monkeypatch, NotImplementedError("no"))
+    wch_driver(monkeypatch, WchDll(b"", opens=False))
+    with pytest.raises(FlashError, match="Драйвер є, але програматор не відкривається"):
+        ch341a.open_programmer()
+
+
+def test_the_window_says_the_driver_is_missing_by_itself_and_goes_on_when_it_came(tmp_path, monkeypatch):
+    problem = [None]  # Windows' word: not plugged in; 28 = no driver; 0 = works
+    tries = []
+    monkeypatch.setattr(ch341a, "windows_problem", lambda: problem[0])
+    monkeypatch.setitem(sys.modules, "usb", None)
+
+    def programmer():
+        tries.append(1)
+        return ch341a.Ch341aSpi(FakeCh341a(factory_chip(8 * MIB)))
+
+    wiz = cf.CameraFlash(None, tmp_path, run_async=False, spi_open=programmer, ports=lambda: [])
+    wiz.begin("clip")
+    wiz.next()
+    wiz.confirmVoltage(True)
+    wiz.next()
+    wiz.refresh()
+    assert wiz.steps[wiz.step]["key"] == "driver" and not wiz.message, "nothing is plugged in yet"
+    problem[0] = 28
+    wiz.refresh()
+    said = []
+    wiz.changed.connect(lambda: said.append(wiz.message))
+    wiz.refresh()
+    assert wiz.driverMissing and wiz.message == ch341a.NO_DRIVER and not wiz.messageOk
+    assert not said and not tries, "said once: the text does not blink, the programmer is not opened in vain"
+    problem[0] = 0
+    wiz.refresh()
+    assert wiz.steps[wiz.step]["key"] == "clip" and len(tries) == 1, wiz.message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own device list")
+def test_windows_is_asked_without_an_error():
+    assert ch341a.windows_problem() is None or ch341a.windows_problem() >= 0
 
 
 # --- the wizard ---------------------------------------------------------------------------------------------------
