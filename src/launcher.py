@@ -270,6 +270,8 @@ def main():
             st['lastGoodPackageSha256'] = st.get('packageSha256')
             save_state(st)
             note('startup OK ' + str(st.get('current')))
+            # The files of a version that failed earlier are of no use once a newer one runs (never cleaned before).
+            shutil.rmtree(A / 'staging' / 'failed', ignore_errors=True)
             return p.wait()
         if verdict == 'other':
             # The update was cut off before its files were in place: the version that was there runs. Not a failure.

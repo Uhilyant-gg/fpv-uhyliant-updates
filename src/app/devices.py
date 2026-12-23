@@ -142,8 +142,9 @@ class Devices(QObject):
         self._db = DB
         self.storage, self._db = station_db.open_checked(DB, self._open)
         if self.storage == 'ok':
-            good = self._db
-            self._seen_writer.put(lambda: station_db.save_good(good))  # the last good copy, off the screen's thread
+            # The last good copy, made here at the start beside the read above (a few ms for this small file): in a
+            # thread it could meet the first write of the session.
+            station_db.save_good(self._db)
 
     def _open(self, path):
         self._db = path
@@ -895,6 +896,13 @@ class Devices(QObject):
             return address
         item = next((x for x in self._items if x.get('id') == did), {})
         return str(item.get('lastSeenAddress') or '')
+
+    def seenAll(self) -> dict:
+        """{camera id: when it answered last} for every camera, in one pass (seenAt walks the list for each one)."""
+        return {
+            x.get('id', ''): max(int(x.get('lastObservedAt') or 0), self._seen.get(x.get('id'), (0, ''))[0])
+            for x in self._items
+        }
 
     def seenAt(self, did) -> int:
         """When the camera answered last (time.time(), this run or stored); 0 = never."""

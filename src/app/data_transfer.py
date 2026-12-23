@@ -26,6 +26,7 @@ from station_backup import PERSONAL_FILES, SERVER_FILES, read_meta
 from json_store import read_json_dict, write_json_atomic
 
 KEEP = 7
+CLOCK_SLACK_S = 3600  # a copy this far «ahead» of the clock is still today's (a time zone or summer time change)
 DAY = 24 * 3600
 UNDO_DAYS = 7
 SUFFIX = '.fub'
@@ -334,7 +335,9 @@ class DataTransfer(QObject):
             made = False
         # The copy «Повернути як було» needs is kept for its 7 days anyway.
         undo = self._undo_copy()
-        extra = [c for c in self._copies() if c[2] != undo][KEEP - (1 if undo else 0) :]
+        # Newest first; copies dated after now (a clock set back) count as the oldest, so they never push out a new one.
+        ordered = sorted(self._copies(), key=lambda c: (c[0] <= stamp + CLOCK_SLACK_S, c[0]), reverse=True)
+        extra = [c for c in ordered if c[2] != undo][KEEP - (1 if undo else 0) :]
         for _s, _k, old in extra:
             try:
                 old.unlink()
@@ -345,8 +348,11 @@ class DataTransfer(QObject):
 
     @Slot()
     def dailyCheck(self):
-        copies = self._copies()
-        if copies and self._clock() - copies[0][0] < DAY:
+        # A copy «from the future» (the PC's clock was set back) does not count: it used to stop the daily copies
+        # until the clock caught up with it (audit 2.1.48, L11).
+        now = self._clock()
+        copies = [c for c in self._copies() if c[0] <= now + CLOCK_SLACK_S]
+        if copies and now - copies[0][0] < DAY:
             return
         if not self.background:
             self.make_automatic('daily')

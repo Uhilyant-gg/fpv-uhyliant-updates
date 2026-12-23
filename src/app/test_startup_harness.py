@@ -27,3 +27,28 @@ class Tests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FullDiskTests(unittest.TestCase):
+    """Audit 2.1.48, S16 and L13: a full disk or a held file never stops the start; the stages file stays small."""
+
+    def test_a_stage_that_cannot_be_written_does_not_stop_the_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            blocker = Path(folder) / 'Дані'
+            blocker.write_text('a file where the folder should be')
+            harness = StartupHarness(blocker / 'startup-stages.jsonl', '2.1.49')
+            self.assertEqual(harness.mark('main-entry')['stage'], 'main-entry')
+            good = StartupHarness(Path(folder) / 'ok' / 'startup-stages.jsonl', '2.1.49')
+            with patch('startup_harness.os.fsync', side_effect=OSError(28, 'No space left on device')):
+                self.assertEqual(good.mark('launch')['stage'], 'launch')
+
+    def test_the_stages_file_is_started_anew_when_it_grew_large(self):
+        import startup_harness
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'startup-stages.jsonl'
+            path.write_bytes(b'x' * (startup_harness.STAGES_LIMIT + 1))
+            harness = StartupHarness(path, '2.1.49')
+            harness.mark('main-entry')
+            self.assertLess(path.stat().st_size, 1000)
+            self.assertTrue(path.with_suffix('.old.jsonl').exists(), 'the previous part is kept once')

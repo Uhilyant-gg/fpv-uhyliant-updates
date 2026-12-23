@@ -70,3 +70,43 @@ stages are present and `ok`, the window is visible and appeared within 10 s (`wi
 fine), no raw technical text (traceback, errno, …) in a failed stage, no manual configuration. The packaged check in
 `.github/workflows/windows-first-run-acceptance.yml` checks the same (window visible, empty device list, network suppressed, no
 technical message). The old «one primary action / recovery action» rules went with the block.
+
+## Reliability fixes of the station audit 2.1.48 (2026-12-23, for 2.1.49)
+
+Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does now, and what is NOT done.
+
+- **Update and rollback (S1, S14, S15, L7).** `launcher.py`: a new version is given up after 45 s without a new start stage or
+  120 s in all (monotonic clock), the program and its children are ended and WAITED for, the renames are tried for 20 s;
+  «rollback wanted» is written first, so a power cut ends in the old version; `app/current` missing = the previous version is put
+  back and it is not «failed». A folder that stays held: one message, tried again at the next start. `update_switch.py` (used by
+  `update_helper.py`): «pending» is written BEFORE the renames, each rename tried 10 s, a folder in use leaves all as it was and
+  the helper says so once; the package stays ready and is not downloaded again (`updater_engine.ready_on_disk`). The installed
+  station changes its working folder to its data folder (`main.leave_program_folder`), so what it opens no longer holds
+  `app/current`.
+- **Local database (S2, S3).** `station_db.py`: `station.db` missing, empty or damaged = set aside as `station.db.damaged-<time>`
+  (3 kept), the last good copy `station.db.good` (made at every healthy start) takes its place, one message on the home screen.
+  The mark `station.db.unsynced` lives until the next cloud sync: `cloud_station.trusted_state` then forgets the sync's memory of
+  this server's cameras, so the cloud's cameras come back and nothing is deleted on other PCs. The same when 2+ known cameras are
+  all gone at once, and for a settings file that is missing or damaged (a damaged one is never sent).
+  Limit: a pilot who deletes ALL (2+) cameras while offline gets them back at the next sync; deleting one by one online works.
+- **Background jobs (S4-S6, S8, S9, S11).** `job_faults.note(job, error)`: black box event «job-fault» + `job-faults.log` in the
+  data folder (same fault at most once a minute). Group sync / join, WireGuard set-up and every `gui_offload.Worker` job tell it;
+  the MAVLink reader starts again by itself (2 s, doubled to 30 s).
+- **Recording (V5, V6, S17).** `dvr_runtime.py`: the chosen folder, else the system video folder, else `…\FPV-Uhyliant\recordings`
+  — at the start and when the disk fills or the file stops growing for 20 s while frames go in (new file opened first, the old one
+  finished); one message. An MP4 is written in parts of 5 min (`PART_S`, names `…_частина-2.mp4`): a power cut loses the last part
+  only; an MKV stays one file. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
+  and the summary window says so.
+- **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
+  it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ; `presence` is kept for one
+  burst of questions (50 ms or until `changed`), `devices.seenAll()` is one pass.
+- **Small (S13, S16, L11, L13, L16).** `json_store`: readers take the file's lock, a refused replace/read is tried 4 more times;
+  `startup_harness` and the logs never stop the start on a full disk; daily copies ignore copies «from the future»;
+  `startup-stages.jsonl` (2 MB), `updater.log` (512 KB), `snapshot-*.fub` (20) and `staging/failed` are cleaned; reports are read
+  in a thread at the start.
+- **NOT done, with the reason.** P4 (`sys.setswitchinterval`): changes the timing of every thread, the control one too — a bench
+  trial first. P5 (SQLite off the screen's thread): tried for the active camera, an existing test showed the ordering fault
+  (archive / delete / cloud merge write the same flag); needs ONE writer queue for all of `devices.py` (size M). S7 (`fc_link.py`)
+  is in another session's file. S10: decided with the direct tunnels. S12 (previous copy of settings files): a `.bak` would bring
+  back files the station deleted on purpose (an account, keys) — needs a list of who deletes what. S18, L17, L18 and L1-L10,
+  L12, L14, L15: not touched.

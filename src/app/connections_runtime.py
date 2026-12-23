@@ -61,6 +61,7 @@ PROBE_INTERVAL_MS = 5000
 # At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
 # (one at once, one 5 s later), within the 10 s search (owner D6).
 PRESENCE_WINDOW_S = 8.0
+PRESENCE_KEEP_S = 0.05  # `presence` is kept for one burst of the screen's questions (see there)
 UNSEEN_LONG_S = 24 * 3600  # not seen for a day longer than another camera: not «checking» at the start, «Не в мережі»
 PROBE_TIMEOUT_S = 1.5
 PUNCH_PORT = 9  # discard: the packet only opens the way, nothing answers it
@@ -238,9 +239,12 @@ class ConnectionsRuntime(QObject):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
         self._auto_timer.timeout.connect(self.auto_tick)
+        self._presence_kept = None  # (when, the answer) of `presence`, for one burst of the screen's questions
+        self.changed.connect(self._forget_presence)
         for name in ("changed", "streamsChanged"):
             signal = getattr(devices, name, None)
             if signal is not None:
+                signal.connect(self._forget_presence)
                 signal.connect(self._devices_changed)
         self._rebuild()
 
@@ -255,6 +259,11 @@ class ConnectionsRuntime(QObject):
         itself restarts or updates it and it is due back) / "offline"}. Only a real
         answer counts: its SSH or agent, or its video — never a router port proven open from outside. A camera not
         heard yet and long unseen is «offline» from the start: it never stands among the live ones."""
+        # The screen asks for this about 11 times per camera after every change; worked out once and kept for that
+        # burst (198 ms on the screen's thread with 30 saved cameras, audit 2.1.48, P3). Any `changed` forgets it.
+        kept = self._presence_kept
+        if kept is not None and 0 <= self._clock() - kept[0] < PRESENCE_KEEP_S:
+            return kept[1]
         out = {}
         unseen = self._long_unseen()
         for device_id in self._statuses:
@@ -269,7 +278,11 @@ class ConnectionsRuntime(QObject):
         if "restarting" in out.values() and not self._restart_timer.isActive():
             self._restart_told = dict(out)
             self._restart_timer.start()
+        self._presence_kept = (self._clock(), out)
         return out
+
+    def _forget_presence(self):
+        self._presence_kept = None
 
     def answerAge(self, device_id, kind) -> float:
         """Seconds since the last probe of this connection ended (it answered or not); inf when never probed. The
@@ -279,15 +292,21 @@ class ConnectionsRuntime(QObject):
     def _long_unseen(self) -> set:
         """The cameras last seen much earlier than the one seen last (or never, while others were): the retired camera
         stood first in the list for 8 s after every station start, before the live one (bench 2.1.46)."""
+        every = getattr(self._devices, "seenAll", None)
+        known = every() if callable(every) else None  # one pass over the cameras, not one per camera
         seen = {}
         for item in self._devices.homeItems:
             stamp = getattr(self._devices, "seenAt", None)
             device_id = item.get("id", "")
-            seen[device_id] = stamp(device_id) if callable(stamp) else int(item.get("lastObservedAt") or 0)
+            if known is not None:
+                seen[device_id] = known.get(device_id, 0)
+            else:
+                seen[device_id] = stamp(device_id) if callable(stamp) else int(item.get("lastObservedAt") or 0)
         newest = max(seen.values(), default=0)
         return {d for d, at in seen.items() if newest - at > UNSEEN_LONG_S}
 
     def _look_at_restarts(self):
+        self._forget_presence()  # the timer's own look: always worked out anew
         now = self.presence
         if "restarting" not in now.values():
             self._restart_timer.stop()

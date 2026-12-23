@@ -16,6 +16,7 @@ from snapshot_validation import validate_snapshot
 from station_backup import _b64, _json, _unb64
 
 SCHEMA = 'fpv-uhyliant-automatic-backup'
+KEEP_SNAPSHOTS = 20
 ERROR = 'Не вдалося створити або перевірити автоматичну копію. Зміни не застосовано. Перевірте доступ до диска та захищеного сховища Windows.'
 MISSING_KEY = 'Ключ автоматичних копій недоступний. Старі копії неможливо відновити без нього; новий ключ автоматично не створюється.'
 INVALID_STATE = 'Поточні дані пристроїв або OSD не пройшли перевірку копії. Зміни не застосовано.'
@@ -151,10 +152,21 @@ class AutomaticBackup:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(pointer, self.path / 'latest')
+            self._prune(path.name)
             return True
         except (OSError, SecretStoreUnavailable, ValueError, TypeError, KeyError, InvalidTag, UnicodeError):
             self.error = self.error or ERROR
             return False
+
+    def _prune(self, newest):
+        """Only the newest KEEP_SNAPSHOTS stay (never cleaned before: one file for every change of the cameras, for
+        years; audit 2.1.48, L13). The one just made and verified is never among the deleted."""
+        try:
+            old = sorted(p for p in self.path.glob('snapshot-*.fub') if p.name != newest)
+            for path in old[: max(0, len(old) - (KEEP_SNAPSHOTS - 1))]:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def latest(self):
         self.error = ''

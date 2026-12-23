@@ -1559,3 +1559,35 @@ def test_a_read_that_ends_after_the_station_closed_is_no_error(tmp_path, monkeyp
     for t in workers:
         t.join(10)
     assert {"prober", "inspect"} <= set(asked) and errors == [], errors
+
+
+def test_presence_is_worked_out_once_for_a_burst_of_questions_from_the_screen(push_runtime):
+    # Audit 2.1.48, P3: the screen asks about 11 times per camera after every change; each ask walked every camera
+    # (198 ms on the screen's thread with 30 saved cameras). Counted in walks, not milliseconds.
+    rt = push_runtime
+    rt.start()
+    walks = []
+    real = rt._long_unseen
+    rt._long_unseen = lambda: walks.append(1) or real()
+    rt._forget_presence()
+    first = rt.presence
+    for _ in range(40):
+        assert rt.presence == first
+    assert len(walks) == 1
+    rt.changed.emit()  # anything changed: worked out anew
+    assert rt.presence == first and len(walks) == 2
+    rt._devices.changed.emit()
+    assert rt.presence is not None and len(walks) == 3
+    rt.stop()
+
+
+def test_last_seen_of_all_cameras_is_read_in_one_pass():
+    import devices as devices_module
+
+    class Many:
+        seenAll = devices_module.Devices.seenAll
+        _items = [{'id': 'c%d' % i, 'lastObservedAt': i} for i in range(30)]
+        _seen = {'c3': (500, '10.0.0.3')}
+
+    seen = Many().seenAll()
+    assert len(seen) == 30 and seen['c3'] == 500 and seen['c7'] == 7

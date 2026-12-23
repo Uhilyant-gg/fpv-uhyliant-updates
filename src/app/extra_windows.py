@@ -182,6 +182,7 @@ class ExtraWindowsRuntime(QObject):
         self._camera = getattr(devices, "activeId", "")
         self.live = False  # the flight screen shows the windows (restoreSession … suspend)
         self._thermal = None  # camera_thermal.ThermalRuntime (attach_thermal)
+        self._thermal_shown = None  # what the screen was last told about camera 2 (_thermal_changed)
 
     # --- the thermal camera's own stream (camera_thermal) ---------------------------------------------
     def attach_thermal(self, thermal):
@@ -233,14 +234,18 @@ class ExtraWindowsRuntime(QObject):
         if not self._thermal_on():
             if index >= 0 and not self._demo:
                 self._close(index)  # unplugged (or another camera): the window goes, the pilot's choice stays
-            self._tell_shown()
-            return
-        if index < 0 and self.live and not self._usb_off():
+        elif index < 0 and self.live and not self._usb_off():
             # The camera tells of its USB device a moment after the flight screen is there (and again after a
             # reconnect): the window comes back as it was, not as a new one (owner, 2.1.32: its size was lost).
             self._reopen(THERMAL_ID, self.thermal_place(), as_left=True)
         self._tell_shown()
-        self.changed.emit()  # its tile: listed, sending or not, why
+        # Its tile: listed, sending or not, why. Only when what the screen shows really changed: the camera's answers
+        # come every 1-3 s, each came here twice (camera_thermal.changed is also passed on as camera_pip.changed),
+        # and every `changed` makes the screen read all the windows again (audit 2.1.48, P2).
+        shown = (self.windows, self.sources)
+        if shown != self._thermal_shown:
+            self._thermal_shown = shown
+            self.changed.emit()
 
     @staticmethod
     def _empty():
@@ -918,13 +923,16 @@ class ExtraWindowsRuntime(QObject):
         is in memory. Another writer of the file (the account's sync, a restore) is looked for every FILE_LOOK_S in a
         thread of its own: one slow look at the disk stood the screen for 397 ms at the flight's start (bench 2.1.44)
         and 56–150 ms in flight (2.1.45). `sure`: before a write the file is looked at now, so nobody's change is lost."""
+        self._fresh(sure)
+        return copy.deepcopy(self._kept[1])
+
+    def _fresh(self, sure=False):
         if sure or self._kept[0] is None:
             self._look_at_file()
         elif not self._looking and self._clock() - self._looked_at >= FILE_LOOK_S:
             self._looking = True
             self._looked_at = self._clock()
             self._in_background(self._look_later)
-        return copy.deepcopy(self._kept[1])
 
     @staticmethod
     def _in_background(work):
@@ -962,7 +970,15 @@ class ExtraWindowsRuntime(QObject):
             self._kept = (mark, copy.deepcopy(data))
 
     def _camera_data(self, data=None, sure=False) -> dict:
-        data = self._load(sure) if data is None else data
+        """This camera's entry. ``sure`` (before a write): a copy of the caller's own, read from the file now. Without
+        it the entry is only READ, so it is handed out as it is kept: every such read used to copy the settings of ALL
+        saved cameras, 38-76 times for one answer of camera 2 — 170-345 ms on the screen's thread with 40 cameras
+        (audit 2.1.48, P1). Whoever reads it this way must not change it."""
+        if data is None and not sure:
+            self._fresh()
+            data = self._kept[1]
+        elif data is None:
+            data = self._load(sure)
         entry = data.get(self._camera_key())
         return entry if isinstance(entry, dict) else {}
 

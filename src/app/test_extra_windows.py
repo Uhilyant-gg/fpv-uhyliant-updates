@@ -687,8 +687,52 @@ def test_showing_the_windows_does_not_read_the_disk_every_time(tmp_path, monkeyp
         assert rt.windows and rt.display("sub")["fill"] is False
     assert reads == [], "what was just written is known"
     rt.display("main")["fill"] = False
-    rt._camera_data()["display"]["main"]["fill"] = False
+    rt._camera_data(sure=True)["display"]["main"]["fill"] = False
     assert rt.mainDisplay["fill"] is True, "a caller's copy never changes what is kept"
+
+
+def test_reading_one_cameras_windows_never_copies_the_settings_of_all_cameras(tmp_path, monkeypatch):
+    # Audit 2.1.48, P1: every read deep-copied the whole file; one answer of camera 2 made 38-76 reads, 170-345 ms on
+    # the screen's thread with 40 saved cameras. Counted in copies, not milliseconds, so the test cannot flake.
+    import json
+
+    import extra_windows
+
+    rt, _ = make(tmp_path)
+    rt.setDisplay("main", "fill", True)
+    entry = {"display": {"main": {"fill": True}}, "session": [{"streamId": "sub", "x": 0.1, "y": 0.1, "w": 0.3}]}
+    data = json.loads(rt._path.read_text(encoding="utf-8"))
+    data.update({"camera-%d" % i: entry for i in range(40)})
+    rt._path.write_text(json.dumps(data), encoding="utf-8")
+    assert rt._camera_data(sure=True)["display"]["main"]["fill"] is True  # the file as it is now
+    copies = []
+    real = extra_windows.copy.deepcopy
+    monkeypatch.setattr(extra_windows.copy, "deepcopy", lambda value, *a: copies.append(1) or real(value, *a))
+    for _ in range(50):
+        assert rt.mainDisplay["fill"] is True and rt.mainZoom["f"] == 1.0
+        assert rt.windows is not None and rt.display("sub")["fill"] is False and rt.sources is not None
+    assert copies == []
+    rt.setDisplay("main", "fill", False)  # a write still works on a copy of its own
+    assert copies and rt.mainDisplay["fill"] is False
+
+
+def test_camera_2_answers_that_change_nothing_do_not_make_the_screen_read_everything_again(tmp_path):
+    # Audit 2.1.48, P2: each answer came twice (thermal.changed is passed on as pip.changed) and each was announced.
+    rt, _ = make(tmp_path)
+    pip = Pip()
+    pip.available = True
+    rt.attach_thermal(Thermal(pip))
+    told = []
+    rt.changed.connect(lambda: told.append(1))
+    pip.changed.emit()
+    first = len(told)
+    for _ in range(20):
+        pip.changed.emit()
+        rt._thermal.changed.emit()
+    assert len(told) == first, "the same answer again: nothing to redraw"
+    pip.available = False
+    pip.changed.emit()
+    assert len(told) > first, "a real change is told at once"
 
 
 def test_a_file_changed_by_the_accounts_sync_or_a_restore_is_read_again(tmp_path):
