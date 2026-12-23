@@ -332,6 +332,7 @@ assert.deepEqual(await said4(), { have: two, keys: two, old: 0, fly: true, at: M
 // Landed: now it goes, though it is the only station line on the camera.
 later(5);
 assert.deepEqual((await look(cam4, { have: two, keys: two })).gone, [node(71)]);
+assert.equal((await said4()).fly, false, "that it has landed is kept at once: the owner's line goes by it");
 // The tunnel end is off and the SSH key could not be removed: the camera says so, it is asked to go again.
 later(5);
 assert.deepEqual((await look(cam4, { have: [node(70)], keys: two })).gone, [node(71)]);
