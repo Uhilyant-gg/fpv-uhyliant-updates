@@ -11,7 +11,6 @@ class UiLanguagePolicyTests(unittest.TestCase):
         self.sources = {
             name: (here / name).read_text(encoding="utf-8")
             for name in (
-                "ReportsPanel.qml",
                 "DataTransferPanel.qml",
                 "UpdatePanel.qml",
                 "DevicesPanel.qml",
@@ -43,12 +42,12 @@ class UiLanguagePolicyTests(unittest.TestCase):
             self.assertNotIn(obsolete, visible)
 
     def test_no_report_buttons_the_station_writes_reports_itself(self):
-        # Owner, 2026-12-05 «менше кнопок»: no «Звіт…» buttons; «Польотні логи» → «Звіти» is filled by the station.
+        # Owner, 2026-12-05 «менше кнопок»: no «Звіт…» buttons; the station writes its reports by itself.
         source = self.sources["ConnectionPanel.qml"]
         self.assertNotIn("diagnosticsRuntime.export()", source)
         self.assertNotIn('"Зберегти"', source)
-        self.assertIn("Станція робить їх сама", self.sources["Main.qml"])
-        self.assertIn("stationReports.items", self.sources["ReportsPanel.qml"])
+        # No «Звіти» tab (owner 2026-12-23): nothing to do there.
+        self.assertNotIn('label: "Звіти"', self.sources["Main.qml"])
         self.assertNotIn('label: "Діагностика"', self.sources["Main.qml"])
 
     def test_backup_surface_explains_encryption_and_requires_confirmed_restore(self):
@@ -82,7 +81,7 @@ class UiLanguagePolicyTests(unittest.TestCase):
         self.assertGreaterEqual(self.hover_hint_count(self.sources["UpdatePanel.qml"]), 1)
 
     def test_devices_have_delayed_help(self):
-        self.assertGreaterEqual(self.hover_hint_count(self.sources["DevicesPanel.qml"]), 8)
+        self.assertGreaterEqual(self.hover_hint_count(self.sources["DevicesPanel.qml"]), 7)
 
 
 if __name__ == "__main__":

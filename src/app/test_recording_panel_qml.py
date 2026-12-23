@@ -53,6 +53,8 @@ assert "«● REC»" in child("recordingVerdictText").property("text")
 assert child("recordingFolderRow").property("visible")
 # Every setting of the page is still there, each value a segment or a box.
 for key, allowed in __import__("dvr_runtime").OPTIONS.items():
+    if key == "format":
+        continue  # always MP4: nothing to choose (owner 2026-12-23)
     if key in ("osd", "overlays", "sound"):
         child("dvrOption-" + key)
     else:
@@ -61,10 +63,8 @@ for key, allowed in __import__("dvr_runtime").OPTIONS.items():
 assert child("recordingFolderText").property("text") == str(tmp / "default") + "  (типова)"
 assert not child("resetRecordingFolder").property("visible")
 assert not child("recordingState").property("visible")
-assert child("dvrOption-format-mp4").property("enabled")
-child("dvrOption-format-mkv").clicked.emit()
-app.processEvents()
-assert runtime.options["format"] == "mkv"
+assert panel.findChild(QObject, "dvrOption-format-mp4") is None and panel.findChild(QObject, "dvrOption-format-mkv") is None
+assert runtime.options["format"] == "mp4"
 (tmp / "my").mkdir()
 (tmp / "my" / "FPV_x.mp4").write_bytes(b"x")
 assert runtime.setFolder(str(tmp / "my"))

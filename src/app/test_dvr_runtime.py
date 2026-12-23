@@ -151,7 +151,7 @@ def test_record_frames_from_the_sink_and_save(make, tmp_path):
     assert runtime.start()
     assert runtime.recording and not runtime.canStart
     pipeline = FakePipeline.instances[0]
-    assert pipeline.path == tmp_path / "Videos" / "FPV Uhyliant" / "FPV_Квадрик_2026-11-27_12-00-00.mkv"
+    assert pipeline.path == tmp_path / "Videos" / "FPV Uhyliant" / "FPV_Квадрик_2026-11-27_12-00-00.mp4"
     assert pipeline.started
 
     runtime.clock.value = 100.5
@@ -312,8 +312,8 @@ def test_second_recording_gets_a_new_file(make):
         runtime.stop()
         FakePipeline.instances[-1].finish()
     first, second = (p.path.name for p in FakePipeline.instances)
-    assert first == "FPV_2026-11-27_12-00-00.mkv"
-    assert second == "FPV_2026-11-27_12-00-00_2.mkv"
+    assert first == "FPV_2026-11-27_12-00-00.mp4"
+    assert second == "FPV_2026-11-27_12-00-00_2.mp4"
 
 
 def test_folder_checks_run_in_the_disk_worker_not_on_the_screen_thread(make, tmp_path):
@@ -489,7 +489,7 @@ def test_link_loss_leaves_a_gap_but_never_stops_the_recording(make):
 def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
     runtime = make()
     assert runtime.options == {
-        'format': 'mkv',
+        'format': 'mp4',
         'size': 'screen',
         'fps': 'source',
         'quality': 'high',
@@ -499,9 +499,11 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         'second': '0',  # owner decision C: the USB camera's own file only when chosen
         'sound': '1',  # the camera's sound in the file (owner 2026-12-16): on unless turned off
     }
-    assert runtime.setOption('format', 'mkv') and runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
-    assert not runtime.setOption('format', 'avi') and not runtime.setOption('colour', 'red')
-    assert make().options['format'] == 'mkv', 'kept in the settings'
+    assert runtime.setOption('fps', '30') and runtime.setOption('quality', 'low')
+    assert not runtime.setOption('format', 'mkv') and not runtime.setOption('colour', 'red'), 'always MP4'
+    runtime._settings.setValue('dvr/format', 'mkv')
+    assert make().options['format'] == 'mp4', 'a stored «mkv» of an older version is MP4 now'
+    assert make().options['fps'] == '30', 'the rest is kept in the settings'
     configured = []
     FakePipeline.configure = lambda self, options: configured.append(dict(options))
     try:
@@ -509,7 +511,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
         assert runtime.start()
         assert configured == [
             {
-                'format': 'mkv',
+                'format': 'mp4',
                 'size': 'screen',
                 'fps': '30',
                 'quality': 'low',
@@ -520,7 +522,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
                 'sound': '1',
             }
         ]
-        assert str(FakePipeline.instances[-1].path).endswith('.mkv')
+        assert str(FakePipeline.instances[-1].path).endswith('.mp4')
         assert not runtime.setOption('size', '720'), 'not changed while recording'
     finally:
         del FakePipeline.configure
@@ -596,13 +598,6 @@ def test_without_sound_the_recording_gets_no_sound_and_a_change_counts_from_the_
         assert sent and all(pipeline is FakePipeline.instances[-1] for pipeline, _ in sent)
     finally:
         del FakePipeline.send_audio
-
-
-def test_the_settings_know_that_mkv_with_sound_is_recorded_as_mp4(make):
-    """The format label in the settings must be honest (bench run 2.1.38): true exactly where container_options turns it."""
-    import dvr_runtime
-
-    assert make().mkvWithSoundIsMp4 is dvr_runtime.MATROSKA_WITH_SOUND_BROKEN
 
 
 def test_update_is_blocked_by_armed_broadcast_and_flight(tmp_path):

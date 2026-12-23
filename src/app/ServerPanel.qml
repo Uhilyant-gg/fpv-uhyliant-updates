@@ -30,7 +30,7 @@ Item {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   PlainText { text: "Налаштування сервера"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-  Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+  Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
  }
  Flickable {
   id: scroll
@@ -71,11 +71,11 @@ Item {
    spacing: 8
    PlainText { text: groupServer.role === "" ? ((account.servers.filter(function(x) { return x.active })[0] || {name: "Сервер"}).name) : "Група «" + (groupServer.serverName || (account.servers.filter(function(x) { return x.active })[0] || {name: ""}).name) + "»"; color: theme.text; font.pixelSize: 16; font.bold: true }
    PlainText {
-    visible: groupServer.role === ""
-    text: account.hasServer ? "Цей сервер локальний: пристрої й пресети лише на цій станції." : "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
+    visible: groupServer.role === "" && !account.hasServer
+    text: "У цього акаунта ще немає сервера. Додайте його у «Сервери»."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   // The local server: what it keeps, and making it the group server in place (cameras stay).
+   // The local server: making it the group server in place (cameras stay).
    ColumnLayout {
     id: local
     objectName: "localServer"
@@ -84,26 +84,14 @@ Item {
     spacing: 8
     property bool asking: false
     property string error: ""
-    readonly property var info: account.localSummary
     // The group's network is WireGuard (this PC is its hub): the station sets it up by itself.
     function create() {
      error = groupServer.makeGroup(groupName.text)
      if (error === "") asking = false
     }
-    PlainText { text: "Що на цьому сервері"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
-    PlainText {
-     objectName: "localSummary"
-     text: "Пристроїв: " + (local.info.cameras || 0) + (local.info.archived ? " (ще в архіві: " + local.info.archived + ")" : "")
-       + " · пресетів дрона: " + (local.info.dronePresets || 0)
-     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-    }
-    PlainText { text: "Дані: " + (local.info.folder || ""); color: theme.textDim; font.pixelSize: 12; elide: Text.ElideMiddle; Layout.fillWidth: true }
-    PlainText { text: "Резервна копія — у «Налаштування станції → Станція»."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 4 }
     RowLayout {
      visible: !local.asking
      Layout.fillWidth: true
-     PlainText { text: "Ця станція стане сервером групи: інші пілоти приєднаються за кодом, пристрої й пресети залишаться."; color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
      Button { objectName: "makeGroupStart"; text: "Зробити сервером групи"; enabled: !account.inFlight; Layout.preferredHeight: theme.target; onClicked: { local.error = ""; local.asking = true } }
     }
     GroupReach { objectName: "makeGroupReach"; visible: local.asking; Layout.fillWidth: true }

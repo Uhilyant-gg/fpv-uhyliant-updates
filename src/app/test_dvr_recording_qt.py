@@ -44,11 +44,7 @@ assert code == 0, "recording did not finish"
 files = list((tmp / "rec").glob("*.mkv")) + list((tmp / "rec").glob("*.mp4"))
 assert len(files) == 1, files
 data = files[0].read_bytes()
-import dvr_runtime
-if dvr_runtime.MATROSKA_WITH_SOUND_BROKEN:  # Windows records a file with sound as MP4 (container_options)
-    assert data[4:8] == b"ftyp", data[:16]
-else:
-    assert data[:4] == b"\x1a\x45\xdf\xa3", data[:16]  # Matroska (the default format)
+assert data[4:8] == b"ftyp", data[:16]  # MP4 (the one format)
 assert len(data) > 1000, len(data)
 assert runtime.statusLevel == "info", runtime.status
 assert runtime.lastFileName == files[0].name
@@ -124,7 +120,7 @@ timer = QTimer(); timer.timeout.connect(push); timer.start(20)
 QTimer.singleShot(30000, lambda: (print("timeout"), app.exit(2)))
 assert app.exec() == 0, "recording did not finish"
 import av
-path = next((tmp / "rec").glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4"))
+path = next((tmp / "rec").glob("*.mp4"))
 with av.open(str(path)) as c:
     kinds = sorted(s.type for s in c.streams)
     assert kinds == ["audio", "video"], kinds
@@ -167,7 +163,6 @@ NO_SOUND_SCRIPT = (
         "assert runtime.start(), runtime.status",
         "assert runtime.setOption('sound', '0')\nassert runtime.start(), runtime.status",
     )
-    .replace('glob("*.mkv" if not dvr_runtime.MATROSKA_WITH_SOUND_BROKEN else "*.mp4")', 'glob("*.mkv")')
     .replace(
         """    assert kinds == ["audio", "video"], kinds
     sound = np.concatenate([f.to_ndarray().reshape(-1) for f in c.decode(audio=0)])""",

@@ -239,8 +239,8 @@ def single_shot(delay, callback):
         assert names == ['Квадрик 7'], names
         assert one(window, 'cameraFly').property('enabled'), 'the renamed card is rebuilt; look it up again'
 
-        # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «В архів»,
-        # «Видалити»; the rest comes back by itself when the camera answers again, also while the window is open.
+        # The ⚙ of a camera that is not online (owner, 2026-12-05): when/where it was seen, the name, «Прибрати пристрій»;
+        # the rest comes back by itself when the camera answers again, also while the window is open.
         one(window, 'cameraSettings').clicked.emit()
         app.processEvents()
         visible = lambda name: window.findChild(QObject, name).property('visible')
@@ -253,10 +253,8 @@ def single_shot(delay, callback):
         state = window.findChild(QObject, 'cameraOfflineState').property('text')
         assert state.startswith('Не в мережі · востаннє бачили ') and ' за адресою ' in state, state
         assert visible('cameraOfflineActions') and visible('cameraNameField')
-        window.findChild(QObject, 'cameraDelete').clicked.emit()
-        app.processEvents()
-        assert visible('cameraDeleteRow') and not visible('cameraOfflineActions'), 'delete asks first'
-        dialog.setProperty('confirmDelete', False)
+        # Audit E1: one red button «Прибрати пристрій», no second «Видалити».
+        assert window.findChild(QObject, 'cameraDelete') is None and window.findChild(QObject, 'cameraDeleteRow') is None
         reachable.update(saved_reachable)
         runtime.refresh()
         app.processEvents()
@@ -307,7 +305,7 @@ def single_shot(delay, callback):
         archive.close()
         devices.setActive('c1')
         lost_dialog = window.findChild(QObject, 'lostConfirm')
-        assert lost_dialog.property('title') == 'Дрон втрачено?'
+        assert lost_dialog.property('heading') == 'Дрон втрачено?'
         lost_dialog.ask('c1', 'Кам')  # from «Підсумок польоту» (owner, 2026-12-08)
         app.processEvents()
         window.findChild(QObject, 'lostConfirmYes').clicked.emit()
@@ -366,7 +364,7 @@ def single_shot(delay, callback):
         lost_btn, close_btn = find_all(content, 'flightSummaryLost', [])[0], find_all(content, 'flightSummaryClose', [])[0]
         assert lost_btn.property('visible')
         x = lambda item: item.mapToItem(content, 0, 0).x()
-        assert x(lost_btn) < x(find_all(content, 'flightSummaryOpen', [])[0]) < x(close_btn), '«Втрачено» left, «Закрити» right'
+        assert x(lost_btn) < x(find_all(content, 'flightSummaryOpen', [])[0]) < x(close_btn), '«Втрачено» left, «✕» right'
         assert find_all(content, 'flightSummaryJournal', []), 'both log buttons stay'
         close_btn.clicked.emit()
         app.processEvents()

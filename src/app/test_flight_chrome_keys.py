@@ -46,13 +46,12 @@ def test_every_tile_hint_names_its_key():
         '"Захват цілі (T): "',
         '"Звук (S): "',
         '"OSD (O): "',
-        '"Розставити OSD (P): "',
         '"Імовірна зона приземлення (L): "',
         '" або U"',
         "F11 — на весь екран",
     ):
         assert part in side, part
-    assert 'iconKind: "move"' in side and 'iconKind: "hand"' not in side, "the arranging tile shows four arrows"
+    assert '"sideOsdArrange"' not in side, "arranging the OSD: key P and the button in its settings, no sidebar copy"
 
 
 def test_one_meaning_of_the_dots():

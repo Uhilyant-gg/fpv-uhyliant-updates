@@ -93,15 +93,6 @@ Canvas {
    ctx.lineTo(0.58 * s, 0.44 * s); ctx.lineTo(0.78 * s, 0.48 * s)
    ctx.quadraticCurveTo(0.86 * s, 0.5 * s, 0.84 * s, 0.6 * s); ctx.lineTo(0.78 * s, 0.9 * s)
    ctx.stroke()
-  } else if (kind === "move") {
-   // Arranging the OSD: four arrows from the middle.
-   ctx.beginPath()
-   ctx.moveTo(0.5 * s, 0.12 * s); ctx.lineTo(0.5 * s, 0.88 * s); ctx.moveTo(0.12 * s, 0.5 * s); ctx.lineTo(0.88 * s, 0.5 * s)
-   ctx.moveTo(0.4 * s, 0.22 * s); ctx.lineTo(0.5 * s, 0.12 * s); ctx.lineTo(0.6 * s, 0.22 * s)
-   ctx.moveTo(0.4 * s, 0.78 * s); ctx.lineTo(0.5 * s, 0.88 * s); ctx.lineTo(0.6 * s, 0.78 * s)
-   ctx.moveTo(0.22 * s, 0.4 * s); ctx.lineTo(0.12 * s, 0.5 * s); ctx.lineTo(0.22 * s, 0.6 * s)
-   ctx.moveTo(0.78 * s, 0.4 * s); ctx.lineTo(0.88 * s, 0.5 * s); ctx.lineTo(0.78 * s, 0.6 * s)
-   ctx.stroke()
   } else if (kind === "local") {
    // Local network: a router with two antennas.
    ctx.beginPath(); ctx.roundedRect(0.14 * s, 0.52 * s, 0.72 * s, 0.26 * s, 0.06 * s, 0.06 * s); ctx.stroke()

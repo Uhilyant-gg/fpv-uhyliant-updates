@@ -164,12 +164,12 @@ def test_link_prefs_are_kept_per_camera(tmp_path):
 def test_switch_texts():
     sw = la.Switch("local", "cloud", "auto", "better", 0, "udp://10.47.0.1:5600", "", 0.02)
     sw.sample(0.3)
-    assert sw.done_text(2) == "Авто: LAN → WireGuard без зупинки"
+    assert sw.done_text(2) == "Авто: Локальна → WireGuard без зупинки"
     sw.sample(2.6)
-    assert sw.done_text(3) == "Авто: LAN → WireGuard відео зупинялось 3 с"
+    assert sw.done_text(3) == "Авто: Локальна → WireGuard відео зупинялось 3 с"
     lost = la.Switch("local", "starlink", "manual", "manual", 0, "t", "", 6.0)
-    assert lost.done_text(1) == "Вручну: LAN → IPv6 відео зупинялось 6 с"
-    assert sw.failed_text(True) == "Авто: LAN → WireGuard: відео не пішло, повертаю LAN"
+    assert lost.done_text(1) == "Вручну: Локальна → IPv6 відео зупинялось 6 с"
+    assert sw.failed_text(True) == "Авто: Локальна → WireGuard: відео не пішло, повертаю локальну"
 
 
 def test_store_remembers_only_auto_off(tmp_path):
@@ -291,8 +291,8 @@ def test_auto_moves_to_a_clearly_faster_way_and_says_it_went_without_a_stop(rt):
     rt.relay.packet()
     rt.auto_tick()
     assert rt.switchingFor("c1") == ""
-    assert rt.pathEvents[-1] == {"time": "12:05", "text": "Авто: WireGuard → LAN без зупинки"}
-    assert rt.pathEvents[0]["text"].startswith("Вручну: LAN → WireGuard"), "the pilot's own click is there too"
+    assert rt.pathEvents[-1] == {"time": "12:05", "text": "Авто: WireGuard → Локальна без зупинки"}
+    assert rt.pathEvents[0]["text"].startswith("Вручну: Локальна → WireGuard"), "the pilot's own click is there too"
 
 
 def test_auto_fails_over_when_the_way_is_lost_and_counts_the_stop(rt):
@@ -309,7 +309,7 @@ def test_auto_fails_over_when_the_way_is_lost_and_counts_the_stop(rt):
     rt.clock.t += 1
     rt.relay.packet()
     rt.auto_tick()
-    assert rt.pathEvents[-1]["text"] == "Авто: LAN (зник) → WireGuard відео зупинялось 5 с"
+    assert rt.pathEvents[-1]["text"] == "Авто: Локальна (зник) → WireGuard відео зупинялось 5 с"
 
 
 def test_a_better_switch_without_video_goes_back_and_rests(rt):
@@ -321,7 +321,7 @@ def test_a_better_switch_without_video_goes_back_and_rests(rt):
         rt.clock.t += 1
         rt.auto_tick()
     assert rt.selected["c1"] == "cloud"
-    assert rt.pathEvents[-1]["text"] == "Авто: WireGuard → LAN: відео не пішло, повертаю WireGuard"
+    assert rt.pathEvents[-1]["text"] == "Авто: WireGuard → Локальна: відео не пішло, повертаю WireGuard"
     kinds = rt.availableKinds("c1")
     assert kinds["local"]["available"] and "Авто спробує знову" in kinds["local"]["reason"]
     rt.relay.packet()
@@ -372,7 +372,7 @@ def test_the_order_set_in_the_camera_window_is_what_auto_takes_first(rt):
 
 
 def test_path_events_are_this_flights(rt):
-    rt._path_event("Авто: LAN → WireGuard без зупинки")
+    rt._path_event("Авто: Локальна → WireGuard без зупинки")
     rt.pauseListening()
     assert rt.pathEvents == []
 

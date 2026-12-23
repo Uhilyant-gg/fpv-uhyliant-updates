@@ -34,7 +34,7 @@ Item {
     PlainText { text: "Зараз встановлено: " + updater.currentVersion; color: sub }
    }
    Item { Layout.fillWidth: true }
-   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+   Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
   PlainText {
    objectName: "updateState"

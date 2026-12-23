@@ -231,7 +231,7 @@ Item {
     }
    }
   }
-  WindowButton { objectName: "closeVideoPresets"; visible: !root.inHub; text: "Закрити"; onClicked: root.closeRequested() }
+  WindowButton { objectName: "closeVideoPresets"; visible: !root.inHub; text: "✕"; onClicked: root.closeRequested() }
  }
 
  ScrollView {

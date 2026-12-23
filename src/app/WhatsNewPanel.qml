@@ -14,7 +14,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "ЩО НОВОГО"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "whatsNewClose"; text: "Закрити"; flat: true; onClicked: root.closeRequested() }
+   Button { objectName: "whatsNewClose"; text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
   Rectangle {
    objectName: "whatsNewUpdate"

@@ -83,7 +83,7 @@ LOW_SPACE_BYTES = 5 * 1024**3
 
 # Recording options the pilot chooses in the Відео tab (kept in the account's settings).
 OPTIONS = {
-    'format': ('mp4', 'mkv'),
+    'format': ('mp4',),  # no choice (owner 2026-12-23): a stored «mkv» falls back to MP4
     'size': ('screen', '1080', '720', '480'),
     'fps': ('source', '60', '30'),
     'quality': ('high', 'normal', 'low'),
@@ -99,8 +99,7 @@ OPTIONS = {
     'sound': ('1', '0'),
 }
 DEFAULTS = {
-    # MKV by default (audit 2.1.37): an MP4 cut short by a power loss does not open at all, an MKV keeps what was written.
-    'format': 'mkv',
+    'format': 'mp4',
     'size': 'screen',
     'fps': 'source',
     'quality': 'high',
@@ -369,11 +368,6 @@ class DvrRuntime(QObject):
     @Property('QVariantMap', notify=changed)
     def options(self):
         return recording_options(lambda key: self._settings.value(key, ''))
-
-    @Property(bool, constant=True)
-    def mkvWithSoundIsMp4(self):
-        """True where «MKV» with sound is recorded as MP4 (Windows, container_options): the settings say so."""
-        return bool(MATROSKA_WITH_SOUND_BROKEN)
 
     @Slot(str, str, result=bool)
     def setOption(self, key, value):

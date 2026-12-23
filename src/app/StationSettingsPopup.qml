@@ -37,7 +37,7 @@ CenterPopup {
                     {
                         key: "recording",
                         label: "Запис відео",
-                        detail: dvrRuntime.options.format.toUpperCase() + " · " + ({
+                        detail: ({
                                 clean: "чисте відео",
                                 screen: "як на екрані",
                                 custom: "вибраний вміст"

@@ -20,7 +20,6 @@ Popup {
  property var camera: ({})
  property string error: ""
  property bool confirmReboot: false
- property bool confirmDelete: false
  property bool confirmArchive: false
  property bool confirmStock: false
  // What the cloud does with this camera then (camera_release.note_for): freed, kept its owner's, or nothing to say.
@@ -53,14 +52,14 @@ Popup {
  readonly property string videoKind: links.chosen && (links[links.chosen] || {}).ok ? links.chosen : ""
  readonly property string verdictText: {
   var parts = ["На зв’язку"]
-  if (videoKind) parts.push("відео через " + kindName(videoKind))
+  if (videoKind) parts.push("відео " + ({local: "по локальній мережі", cloud: "через WireGuard", starlink: "по IPv6", static: "на адресу станції"}[videoKind] || ("через " + videoKind)))
   else if (links.chosen) parts.push("вибрана мережа не працює")
   if (numbers.fps) parts.push(numbers.fps + " к/с")
   return parts.join(" · ")
  }
  readonly property string verdictLevel: !videoKind ? "warn" : ((numbers.heatLevel || 0) >= 2 ? "bad" : ((numbers.heatLevel || 0) === 1 ? "warn" : "ok"))
  readonly property bool anyOk: { for (var k in links) if (links[k] && links[k].ok) return true; return false }
- function kindName(kind) { return ({local: "Локальна мережа", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind] || kind }
+ function kindName(kind) { return ({local: "Локальна", cloud: "WireGuard", starlink: "IPv6", static: "Адреса станції"})[kind] || kind }
  // «Авто» (the station picks the way, ↑↓ is its order) or «Вручну» (one chosen way): the same switch as the backend's.
  readonly property bool autoKnown: ours && typeof connectionsRuntime.autoFor === "function"
  readonly property bool autoOn: autoKnown && (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.autoFor(deviceId))
@@ -154,7 +153,7 @@ Popup {
  // A click outside or Esc closes it (owner 2.1.14; the name is saved on close), not while «Перезавантажити / Видалити?»
  // waits: only its buttons then.
  focus: true
- closePolicy: confirmReboot || confirmDelete || confirmArchive ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+ closePolicy: confirmReboot || confirmArchive ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 13
  width: Math.min(540, parent ? parent.width - 40 : 540)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
@@ -166,9 +165,9 @@ Popup {
   deviceId = device.id
   camera = device
   nameField.text = device.name || ""
+  nameField.cursorPosition = 0  // a long name from its start (audit E16)
   error = ""
   confirmReboot = false
-  confirmDelete = false
   confirmArchive = false
   confirmAllow = ""; confirmBroken = ""
   openKinds = []
@@ -195,13 +194,6 @@ Popup {
  function showUpdate() {
   var y = firmwareRow.mapToItem(settingsColumn, 0, 0).y - 8
   settingsScroll.contentY = Math.max(0, Math.min(y, settingsScroll.contentHeight - settingsScroll.height))
- }
-
- function forget() {
-  confirmDelete = false
-  var pilot = typeof groupServer !== "undefined" && groupServer !== null ? (groupServer.flights[deviceId] || "") : ""
-  if (devicesModel.forgetDevice(deviceId)) close()
-  else error = pilot !== "" ? "Камеру зараз веде " + pilot + ". Видалити можна після польоту." : "Не вдалося видалити камеру."
  }
 
  // The name is kept when the window closes (owner 2026-12-10: no «Зберегти»); the station keeps every address itself.
@@ -388,10 +380,10 @@ Popup {
   }
   PlainText { objectName: "cameraOfflineError"; visible: !root.online && text !== ""; text: root.error; color: root.red; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
-  // Without the camera: to the archive or forgotten completely (owner, 2026-12-05).
+  // Without the camera: one button, to the archive (owner 2026-12-23); forgetting for ever is in the archive.
   RowLayout {
    objectName: "cameraOfflineActions"
-   visible: !root.online && !root.restarting && !root.confirmDelete && !root.confirmArchive
+   visible: !root.online && !root.restarting && !root.confirmArchive
    Layout.fillWidth: true
    spacing: 6
    WindowButton {
@@ -401,16 +393,9 @@ Popup {
     hint: "Камера зникне з головного екрана. Повернути або остаточно видалити її можна в архіві."
     onClicked: root.confirmArchive = true
    }
-   WindowButton {
-    objectName: "cameraDelete"
-    text: "Видалити"
-    danger: true
-    hint: "Станція повністю забуде камеру: назву, пароль, пресети, адреси. Знайдена знову, вона буде новою."
-    onClicked: root.confirmDelete = true
-   }
    Item { Layout.fillWidth: true }
   }
-  // «Прибрати пристрій» (online or not) asks once, as «Видалити» does (owner 2026-12-20).
+  // «Прибрати пристрій» (online or not) asks once (owner 2026-12-20).
   VerdictCard {
    objectName: "cameraArchiveRow"
    visible: root.confirmArchive
@@ -423,23 +408,6 @@ Popup {
     Item { Layout.fillWidth: true }
    }
   }
-  VerdictCard {
-   objectName: "cameraDeleteRow"
-   visible: !root.online && !root.restarting && root.confirmDelete
-   level: "warn"
-   // In a group: for everyone (the station that added it, the owner), or another pilot's camera only from this list.
-   readonly property string scope: visible && typeof groupServer !== "undefined" && groupServer !== null ? groupServer.deleteScope(root.deviceId) : ""
-   title: scope === "all" ? "Камеру буде видалено для всієї групи: назву, пароль, пресети, адреси. Видалити?"
-    : scope === "mine" ? "Камеру додав інший пілот: вона зникне лише з вашого списку. Видалити?"
-    : "Станція повністю забуде цю камеру: назву, пароль, пресети, адреси. Видалити?"
-   RowLayout {
-    spacing: 6
-    WindowButton { objectName: "cameraDeleteYes"; text: "Так, видалити"; primary: true; onClicked: root.forget() }
-    WindowButton { text: "Скасувати"; onClicked: root.confirmDelete = false }
-    Item { Layout.fillWidth: true }
-   }
-  }
-
   // Everything below needs the camera: shown only while it is online.
   ColumnLayout {
    id: onlineBox

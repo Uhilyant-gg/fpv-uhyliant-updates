@@ -19,11 +19,15 @@ Item {
  property var pages: ({})       // key -> Component
  // The tab chosen last time in this window (owner, 2026-12-08: the station remembers everything), else the first.
  readonly property var prefs: typeof uiPreferences !== "undefined" && uiPreferences ? uiPreferences : null
- property string currentKey: {
+ // Chosen once and again only when the tab goes: a binding on the saved tab would loop back through rememberTab.
+ property string currentKey: ""
+ function hasTab(key) { for (var i = 0; i < tabs.length; i++) if (tabs[i].key === key) return true; return false }
+ function savedOrFirst() {
   var saved = prefs && prefs.ui.hubTabs ? prefs.ui.hubTabs[title] : undefined
-  for (var i = 0; i < tabs.length; i++) if (tabs[i].key === saved) return saved
-  return tabs.length ? tabs[0].key : ""
+  return hasTab(saved) ? saved : (tabs.length ? tabs[0].key : "")
  }
+ Component.onCompleted: if (!hasTab(currentKey)) currentKey = savedOrFirst()
+ onTabsChanged: if (!hasTab(currentKey)) currentKey = savedOrFirst()
  onCurrentKeyChanged: if (prefs && title !== "" && currentKey !== "") prefs.rememberTab(title, currentKey)
  // A busy page keeps the window open: also against a click outside and Esc (CenterPopup.busy).
  readonly property bool closeBlocked: page.item !== null && page.item.closeBlocked === true
