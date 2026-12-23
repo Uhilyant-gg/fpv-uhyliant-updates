@@ -2,7 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.49 (2026-12-23): PREPARED 2.1.49, the fixes of the full audit of 2.1.48 and of its bench check (owner's answers «yes» to
+- 2.1.49 (2026-12-23): RELEASED 2.1.49 (run 51235704723, channel test; station commit d883c42a, release PR #902; published
+  test/release.json = 2.1.49, package sha256 18db3526…, 161553586 bytes; stable still has no release; uh-meet deployed version
+  6083dfa7-6d37-4582-982e-dc6be122c425; firmware run of the tag v2.1.49 green). The first run of the new pipeline (#895): the
+  release stopped BEFORE publishing on a speed assertion of `test_archive_dialog_qml.py` (search under 1 s) on a slow Windows
+  runner; «Re-run failed jobs» of the same run passed and published. Content: the fixes of the full audit of 2.1.48 and of its bench check (owner's answers «yes» to
   59 of 61 items of the page «Аудит 2.1.48»; his one-time word for this release: «після закінчень всіх сесій і злиттів, випускай
   версію сам»). Station PRs: #898 (flight safety: a second station never stops a flown agent, handover compares throttle with
   throttle, «Заборона арму» never starts after ARM went out, one «may this camera be touched» check, per-station armed notes),
