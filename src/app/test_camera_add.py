@@ -163,6 +163,29 @@ def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
 
 
+def test_an_added_camera_that_no_longer_lets_the_station_in_has_a_place_for_its_password():
+    """Audit 2.1.48, A1: «Введіть пароль камери в налаштуваннях» and no such field anywhere: the only way was the
+    adapter. An added camera the station cannot log in to gets the same «Введіть пароль камери» step."""
+    add, devices, prepare, reflash, now = make()
+    devices.prepared()
+    prepare.say("c1", "no-access")
+    add.start("c1")
+    assert add.shown and add.phase == "reset" and add.asksLogin and "Введіть пароль" in add.text
+    assert reflash.started == [], "nothing is flashed for asking"
+    add._checked.emit("login", {"device": "c1", "state": "ok"})  # «Увійти» with the right password
+    assert add.phase == "check" and prepare.driven == ["c1"], "the preparation runs again with that password"
+    prepare.say("c1", "no-access")
+    assert add.phase == "reset", "refused again: asked again, never «готово»"
+    add._checked.emit("login", {"device": "c1", "state": "ok"})
+    prepare.say("c1", "done")
+    assert add.phase == "done"
+    # an added camera that is fine is still «вже додано»
+    add2, devices2, prepare2, _reflash, _now = make()
+    devices2.prepared()
+    add2.start("c1")
+    assert add2.phase == "done" and prepare2.driven == []
+
+
 def test_only_uhiles_is_offered_and_try_again_flashes_it_again():
     """Owner, 2026-12-08: «залиш тільки нашу» — one question, no choice of firmware."""
     add, devices, prepare, reflash, now = make()

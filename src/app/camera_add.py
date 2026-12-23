@@ -209,6 +209,7 @@ class CameraAdd(QObject):
         self._copied = False
         self._looking = False  # a background look at the camera runs
         self._logging_in = False  # «Увійти»: the typed password is tried in the background
+        self._relogin = False  # an added camera that refused the station: its password is asked (start)
         self._login_error = ""
         self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
         self._looked_at = -1e9
@@ -563,6 +564,13 @@ class CameraAdd(QObject):
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
         self._backup_failed, self._backup_folder = False, ""
+        # An added camera the station can no longer log in to (another password on it: audit 2.1.48, A1) is not
+        # «вже додано»: the window asks for its password, as for a new camera («Введіть пароль камери»).
+        self._relogin = self._added(item) and self._prep_state() == "no-access"
+        if self._relogin:
+            self._claim_why, self._looked_at = "reset", self._clock()
+            self._set("reset")
+            return
         if self._added(item):
             self._set("done")
             return
@@ -899,7 +907,14 @@ class CameraAdd(QObject):
                 return
             self._id = item["id"]
             self._prepare.drive(self._id)
-        if self._added(item):
+        # After «Увійти» on an added camera: «готово» only when the preparation has answered with that password.
+        relogin_waits = (
+            self._relogin
+            and self._phase == "check"
+            and self._prep_state() in ("", "no-access")
+            and self._clock() < self._deadline
+        )
+        if self._added(item) and not relogin_waits:
             self._prepare.release(self._id)
             self._set("done")
             return
