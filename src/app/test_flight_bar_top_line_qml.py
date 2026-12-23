@@ -104,7 +104,7 @@ def part(name):
     return found
 def places():
     out = {}
-    for name in ('flightBarStreams', 'flightBarLink', 'flightBarHardware', 'dvrToggle',
+    for name in ('flightBarStreams', 'flightBarLink', 'flightBarLinkOpen', 'flightBarHardware', 'dvrToggle',
                  'broadcastToggle', 'flightBarLeave'):
         it = part(name)
         out[name] = (round(it.mapToScene(QPointF(0, 0)).x()), round(it.property('width')))
@@ -121,6 +121,11 @@ good()
 assert told() == 'Усе працює', told()
 assert (value('flightBarLinkControls'), value('flightBarLinkVideo')) == ('40 мс', '95 мс'), (value('flightBarLinkControls'), value('flightBarLinkVideo'), linked._v['state'])
 assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name()
+# The «Зв’язок» button (owner 2026-12-23): beside Starlink and «Обладнання», opens its window, never a second red.
+opened = []
+bar.openConnection.connect(lambda: opened.append(1))
+part('flightBarLinkOpen').clicked.emit()
+assert opened == [1] and part('flightBarLinkOpen').property('caption') == 'Зв’язок'
 # Every message is in the one slot (owner 2026-12-23): no ARM chip beside it.
 assert bar.findChild(QQuickItem, 'flightBarArmChip') is None
 calm = places()
@@ -147,6 +152,7 @@ assert told().startswith('Картинка стоїть 2 с') and told().endswi
 assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
+assert part('flightBarLinkOpen').property('level') != 'problem'
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'

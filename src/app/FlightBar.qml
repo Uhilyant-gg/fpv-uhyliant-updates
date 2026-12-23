@@ -290,6 +290,8 @@ Rectangle {
   property string caption: ""
   property string value: ""
   property string level: "unknown"
+  // A plain button, no state of its own: the icon in the text's colour and no sign.
+  property bool stateless: false
   implicitWidth: 36; implicitHeight: theme.target
   Layout.preferredWidth: 36; Layout.minimumWidth: 36; Layout.maximumWidth: 36
   flat: true
@@ -297,8 +299,8 @@ Rectangle {
   Accessible.name: caption + ": " + value
   background: Rectangle { radius: 7; color: stateButton.hovered ? theme.surface2 : "transparent"; border.color: stateButton.hovered ? theme.line : "transparent" }
   contentItem: Item {
-   Icon { anchors.centerIn: parent; name: stateButton.glyph; size: 22; color: theme.stateColor(stateButton.level) }
-   PlainText { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.rightMargin: 1; text: theme.stateIcon(stateButton.level); color: theme.stateColor(stateButton.level); font.pixelSize: 11; font.bold: true }
+   Icon { anchors.centerIn: parent; name: stateButton.glyph; size: 22; color: stateButton.stateless ? theme.text : theme.stateColor(stateButton.level) }
+   PlainText { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.rightMargin: 1; text: stateButton.stateless ? "" : theme.stateIcon(stateButton.level); color: theme.stateColor(stateButton.level); font.pixelSize: 11; font.bold: true }
   }
  }
 
@@ -646,6 +648,19 @@ Rectangle {
    calmText: root.judged && !root.sim ? "Усе працює" : ""
    onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
    items: root.lineItems()
+  }
+  // «Зв’язок» (owner 2026-12-23): its window's button. The link's state is in «Керування / Відео», the message and
+  // the line, so the icon itself is calm.
+  StateIcon {
+   objectName: "flightBarLinkOpen"
+   visible: !root.sim
+   glyph: "antenna-bars-5"
+   caption: "Зв’язок"
+   value: linkInfo.hint
+   level: "ready"
+   stateless: true
+   onClicked: root.openConnection()
+   HoverHint { text: linkInfo.hint }
   }
   Item {
    visible: !root.sim
