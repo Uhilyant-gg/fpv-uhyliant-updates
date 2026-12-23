@@ -382,6 +382,16 @@ def test_the_answer_of_the_time_before_the_restart_is_no_answer():
     assert w.watch.failedFor("c1", NEW) and not w.watch.failedFor("c1", "2.1.51"), "a newer version is offered again"
 
 
+def test_a_camera_that_never_restarted_is_said_to_run_the_previous_firmware():
+    """The link was lost while it wrote, and the write failed: it answers, but there is no restart to wait for."""
+    w = Watch(Camera("ab", version=OLD))
+    w.watch.watch("c1", NEW, OLD)
+    assert w.tick() == "away" and w.tick(camera_copies.WAIT_S - 10) == "away", "it may still be writing"
+    assert w.tick(10) == "failed"
+    assert "камера працює на попередній" in w.watch.stateFor("c1")["text"]
+    assert w.watch.blockFor("c1") == {}
+
+
 def test_a_camera_that_does_not_return_and_one_that_cannot_decide_are_said():
     camera = Camera("ab", version=NEW, state="trial", more={"waits": "video"})
     w = Watch(camera)

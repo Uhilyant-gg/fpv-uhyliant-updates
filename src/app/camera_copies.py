@@ -374,8 +374,10 @@ class CopiesWatch(QObject):
         if seen:
             job["heard"] = now
             self._last[device_id] = dict(seen)
-            # Up for longer than the update's restart is ago: the answer of the time before it.
-            if seen["state"] == "trial" or (seen["up"] or 0) <= now - job["since"] + 5:
+            # Up for longer than the update's restart is ago: the answer of the time before it. Not for ever: when the link
+            # was lost during a write that failed, there is no restart to wait for.
+            ago = now - job["since"]
+            if seen["state"] == "trial" or (seen["up"] or 0) <= ago + 5 or ago >= WAIT_S:
                 found = outcome(seen, job["to"], job["from"])
         state = found.get("state", "")
         if state == "trial":
