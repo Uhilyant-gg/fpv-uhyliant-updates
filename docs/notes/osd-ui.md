@@ -4,7 +4,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
 - FLIGHT SCREEN TOP BAR (owner approved 2026-12-23, «так, роби панель за макетом», for 2.1.50; mockup
   `docs/design/windows-concept/4-flight-top-bar.html`; CI and offscreen only, NOT checked by hand or in flight):
-  fixed places: preset · «Керування»/«Відео» (bar, ms, trend) · ONE message · «Графіки потоків» (plain) and «Зв’язок» (green while the link is well, else plain) (owner asked), Starlink and «Обладнання» icons · REC ·
+  fixed places: preset · «Керування»/«Відео» (bar, ms, trend) · ONE message · «Графіки потоків» (plain) and «Зв’язок» (green / yellow for a trouble that does not stop the flight / red critical) (owner asked), Starlink and «Обладнання» icons · REC ·
   LIVE · help · «Вийти»; a 4 px line under the bar = the worst of the two channels. ONE CAUSE, ONE RED PLACE: red only
   for no new frame (0,5 s) or commands not reaching the drone; what follows is grey or «—». ALL MESSAGES IN THE ONE SLOT
   (owner 2026-12-23): no ARM chip, «ARM заборонено: …» is a message; nothing more while its cause is already told. Model:

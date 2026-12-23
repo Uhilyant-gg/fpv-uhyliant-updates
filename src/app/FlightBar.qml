@@ -197,6 +197,14 @@ Rectangle {
     detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон вона не вимикає" : "Керування йде не через станцію: вона не може заборонити арм",
     action: "Обладнання ›"}]
  }
+ // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
+ // critical; "" while there is nothing to judge yet.
+ function linkButtonLevel() {
+  var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.panel.line] || "" : ""
+  if (level === "") return ""
+  if (connectionCheck.reasons.length) level = worse(level, "attention")
+  return root.preflightLink.length ? worse(level, problemsLevel(root.preflightLink)) : level
+ }
  // The delay to the drone over the chosen link (ms), -1 unknown.
  readonly property int droneMs: linkStatus.state === "available" && linkStatus.latencyMs !== null && linkStatus.latencyMs !== undefined ? Number(linkStatus.latencyMs)
    : (linkStatus.label && /^(\d+) мс/.test(linkStatus.label) ? Number(/^(\d+)/.exec(linkStatus.label)[1]) : -1)
@@ -680,16 +688,15 @@ Rectangle {
    onClicked: root.openCharts()
    HoverHint { text: "Графіки потоків: затримка, втрати, швидкість, кадри, Starlink і пінг." }
   }
-  // «Зв’язок» (owner 2026-12-23): its window's button, green while the link is well. A trouble is told by
-  // «Керування / Відео», the message and the line, so the icon is then plain, never a second red.
+  // «Зв’язок» (owner 2026-12-23): its window's button, coloured by linkButtonLevel().
   StateIcon {
    objectName: "flightBarLinkOpen"
    visible: !root.sim
    glyph: "antenna-bars-5"
    caption: "Зв’язок"
    value: linkInfo.hint
-   level: "ready"
-   stateless: !(root.judged && root.panel.line === "ok")
+   level: root.linkButtonLevel() || "unknown"
+   stateless: root.linkButtonLevel() === ""
    onClicked: root.openConnection()
    HoverHint { text: linkInfo.hint }
   }

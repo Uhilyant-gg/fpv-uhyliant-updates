@@ -131,7 +131,7 @@ charts = []
 bar.openCharts.connect(lambda: charts.append(1))
 part('flightBarChartsOpen').clicked.emit()
 assert charts == [1] and part('flightBarChartsOpen').property('caption') == 'Графіки потоків'
-# Green while all is well (owner 2026-12-23); with a trouble it is plain, the red is told once, elsewhere.
+# Green, yellow (a trouble that does not stop the flight) or red (critical): owner 2026-12-23.
 assert part('flightBarLinkOpen').property('stateless') is False and part('flightBarLinkOpen').property('level') == 'ready'
 # Every message is in the one slot (owner 2026-12-23): no ARM chip beside it.
 assert bar.findChild(QQuickItem, 'flightBarArmChip') is None
@@ -140,6 +140,10 @@ def lines():
     out = QMetaObject.invokeMethod(bar, 'lineItems', Q_RETURN_ARG('QVariant'))
     out = out.toVariant() if hasattr(out, 'toVariant') else out
     return [(m['level'], m['text']) for m in out]
+# The link window's button is yellow for a yellow link.
+linked._v['state'] = dict(linked._v['state'], line='warn'); linked.changed.emit(); settle()
+assert part('flightBarLinkOpen').property('level') == 'attention', (lines(), part('flightBarLinkOpen').property('level'))
+good()
 # A ban of its own (never a low battery: that one blocks nothing, owner 2026-12-21) is a message there: red while the station holds ARM.
 emit(props['armBlock'], reason='камера: ще не готова', zone='other')
 settle()
@@ -159,12 +163,11 @@ assert told().startswith('Картинка стоїть 2 с') and told().endswi
 assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
-assert part('flightBarLinkOpen').property('level') != 'problem' and part('flightBarLinkOpen').property('stateless') is True
+assert part('flightBarLinkOpen').property('level') == 'problem' and part('flightBarLinkOpen').property('stateless') is False
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(red_texts()) == sorted(['стоїть', told(), '✕', '● REC', '⏏']) or \
-    sorted(red_texts()) == sorted(['стоїть', told(), '● REC', '⏏']), red_texts()
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '● REC', '⏏']), red_texts()  # and the link button's antenna
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time
