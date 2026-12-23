@@ -432,13 +432,13 @@ for gone in ('flightBarPreflight', 'flightBarOsd', 'flightBarVideo', 'flightBarS
 assert bar.findChild(QObject, 'flightBarLowSpace') is None
 rec = child(bar, 'dvrToggle')
 assert rec.property('text') == '● REC'
-# Narrow buttons (owner 2026-12-23): REC grows only while it shows the recording's time; «Вийти» is its icon.
-assert rec.property('wide') == 64 and child(bar, 'broadcastToggle').property('wide') == 64, rec.property('wide')
+# Narrow buttons (owner 2026-12-23): one size always, the time under the word; «Вийти» is its icon.
+assert rec.property('width') == 64 and child(bar, 'broadcastToggle').property('width') == 64, rec.property('width')
 assert child(bar, 'flightBarLeave').property('text') == '⏏'
 props['dvrRuntime']._v.update(recording=True, elapsedText='12:34', lowSpace=True)
 props['dvrRuntime'].changed.emit(); app.processEvents()
-assert rec.property('text') == '● REC 12:34', rec.property('text')
-assert rec.property('wide') == 108, rec.property('wide')
+assert rec.property('text') == '● REC\n12:34', rec.property('text')
+assert rec.property('width') == 64, rec.property('width')
 assert not any('вільно' in str(o.property('text') or '') for o in rec.findChildren(QObject))
 props['dvrRuntime']._v.update(recording=False, elapsedText='')  # lowSpace stays: «ПК» in «Обладнання» stays open below
 props['dvrRuntime'].changed.emit(); app.processEvents()
@@ -460,7 +460,7 @@ assert live.property('enabled'), 'a started broadcast can always be stopped'
 props['broadcastRuntime']._v.update(streaming=True, elapsedText='00:42', status='Трансляція йде.', statusLevel='ok')
 props['broadcastRuntime'].changed.emit()
 app.processEvents()
-assert live.property('text') == '◉ LIVE 00:42'
+assert live.property('text') == '◉ LIVE\n00:42' and live.property('width') == 64, live.property('text')
 props['broadcastRuntime']._v.update(streaming=False, active=False, canStart=True, status='Не вдалося почати трансляцію', statusLevel='error')
 props['broadcastRuntime'].changed.emit()
 app.processEvents()

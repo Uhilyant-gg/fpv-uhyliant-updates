@@ -733,11 +733,12 @@ Rectangle {
   BarButton {
    objectName: "dvrToggle"
    visible: !root.sim
-   readonly property int wide: dvrRuntime.recording ? 108 : 64
-   Layout.preferredWidth: wide; Layout.minimumWidth: wide; Layout.maximumWidth: wide
+   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
    enabled: dvrRuntime.recording || dvrRuntime.canStart
-   text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
+   text: dvrRuntime.recording ? "● REC\n" + dvrRuntime.elapsedText : "● REC"
    font.bold: true
+   font.pixelSize: dvrRuntime.recording ? 11 : 14
+   padding: 0; topInset: 0; bottomInset: 0
    onClicked: dvrRuntime.toggle()
    contentItem: PlainText { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
@@ -746,14 +747,15 @@ Rectangle {
   BarButton {
    objectName: "broadcastToggle"
    visible: !root.sim
-   readonly property int wide: broadcastRuntime.streaming ? 108 : 64
-   Layout.preferredWidth: wide; Layout.minimumWidth: wide; Layout.maximumWidth: wide
+   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
    // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
    // or retrying; without an address it is grey and opens the broadcast settings.
    readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
    enabled: !ready || broadcastRuntime.active || broadcastRuntime.canStart
-   text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
+   text: broadcastRuntime.streaming ? "◉ LIVE\n" + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
+   font.pixelSize: broadcastRuntime.streaming ? 11 : 14
+   padding: 0; topInset: 0; bottomInset: 0
    onClicked: !ready ? root.openBroadcastSettings() : broadcastRuntime.toggle()
    contentItem: PlainText { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }

@@ -13,7 +13,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   not read by the station, so «commands lost» = the agent's hold/failsafe or no answer for ≈1,2 s. Tones: one on yellow,
   two on red (switch in «Звук з камери», or with the warnings on a camera without a microphone). The delay graph left the
   bar; «Графіки потоків» opens from «Зв’язок». NO ADVICE to the pilot in the messages (owner 2026-12-23): only what
-  happened; camera 2 that stopped sending is told in yellow («Камера 2 не шле відео», after 3 s); REC and LIVE are narrow (wider only while they show a time), «Вийти» is its icon; in «Чистий екран» the line stays at the top edge when the bar is hidden; an action is named only when something is to be pressed in the station. The ground warning of a low (not
+  happened; camera 2 that stopped sending is told in yellow («Камера 2 не шле відео», after 3 s); REC and LIVE are narrow and never change size (the time is under the word), «Вийти» is its icon; in «Чистий екран» the line stays at the top edge when the bar is hidden; an action is named only when something is to be pressed in the station. The ground warning of a low (not
   charged) battery is told only before the first arm of the flight; in flight the low voltage is told as before.
 - INTERFACE AUDIT OF 2.1.48 (owner «yes» to every item, 2026-12-23, for 2.1.49; CI and offscreen only, NOT checked by hand):
   one «Прибрати пристрій» offline; «Зв’язок» never green without video; every number once in «Обладнання»; camera passwords and

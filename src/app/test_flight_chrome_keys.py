@@ -90,5 +90,5 @@ def test_leave_asks_while_the_drone_may_be_armed():
 
 def test_rec_shows_its_time_and_no_free_space():
     bar = text("FlightBar.qml")
-    assert '"● REC " + dvrRuntime.elapsedText' in bar
+    assert '"● REC\\n" + dvrRuntime.elapsedText' in bar
     assert "freeSpaceText" not in bar and "flightBarLowSpace" not in bar
