@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -542,3 +543,46 @@ def test_elevated_bootstrap_parses(tmp_path):
         timeout=60,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_work_or_school_account_is_a_user_too():
+    # Audit 2.1.48, U13: Microsoft Entra accounts have S-1-12-1-…: «не вдалося визначити користувача Windows».
+    def whoami(sid):
+        return lambda *a, **kw: subprocess.CompletedProcess(a, 0, f'"azuread\\ivan","{sid}"\n', "")
+
+    entra = "S-1-12-1-1234567890-1234567890-1234567890-1234567890"
+    assert wh.current_user_sid(whoami(entra)) == entra
+    assert wh.current_user_sid(whoami("S-1-5-21-1-2-3-1001")) == "S-1-5-21-1-2-3-1001"
+    assert wh.current_user_sid(whoami("S-1-5-18")) == ""  # the system account is no person
+    assert "'^S-1-(5-21|12-1)-[0-9-]+$'" in wh.ELEVATED_SCRIPT
+
+
+@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
+def test_a_curly_apostrophe_in_the_user_name_does_not_break_the_command(tmp_path):
+    # U18: PowerShell closes '…' with ’ too; the folder of user «O’Brien» ended the string early.
+    import base64
+
+    folder = tmp_path / "O\u2019Brien \u2018x\u201a"
+    folder.mkdir()
+    script, apply = folder / "setup.ps1", folder / "apply.ps1"
+    script.write_text(wh.ELEVATED_SCRIPT, encoding="utf-8-sig")
+    apply.write_text(wh.APPLY_SCRIPT, encoding="utf-8-sig")
+    text = base64.b64decode(wh.elevated_arguments(script, apply, None, "S-1-5-21-1")[4]).decode("utf-16-le")
+    check = (
+        "$e = $null; $a = [System.Management.Automation.Language.Parser]::ParseInput($env:S, [ref]$null, [ref]$e);"
+        " if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 };"
+        " $a.FindAll({ $args[0] -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)"
+        " | ForEach-Object { $_.Value } | Where-Object { $_ -like '*setup.ps1' }"
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + check],
+        capture_output=True,
+        encoding="utf-8",
+        env=dict(os.environ, S=text),
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == str(script), "PowerShell reads back exactly this path"
+
+
+def test_every_powershell_quote_is_doubled():
+    assert wh._ps_quote("O\u2019Brien's \u2018a\u201a\u201b") == "'O\u2019\u2019Brien''s \u2018\u2018a\u201a\u201a\u201b\u201b'"

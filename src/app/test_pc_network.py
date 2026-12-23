@@ -73,3 +73,34 @@ def test_the_network_that_reached_the_camera_is_said_when_it_goes():
 def test_wifi_gone_is_named():
     line = describe([], "10.0.0.9", reached={"name": "Wi-Fi", "address": "10.0.0.5", "wifi": True})
     assert line["state"] == "problem" and line["text"] == "Wi-Fi ПК відключився (був 10.0.0.5)"
+
+
+def test_adapters_named_in_any_windows_language_are_seen(monkeypatch):
+    # Audit 2.1.48, U12: «Local Area Connection» was skipped by the prefix «lo» and «Мережа ПК» said «no network».
+    import socket
+    from types import SimpleNamespace as NS
+
+    import psutil
+
+    import pc_network
+
+    def addr(ip):
+        return [NS(family=socket.AF_INET, address=ip, netmask="255.255.255.0")]
+
+    names = {
+        "Local Area Connection": "192.168.1.10",
+        "Local Network 2": "192.168.2.10",
+        "Підключення по локальній мережі": "192.168.3.10",
+        "Беспроводная сеть": "192.168.4.10",
+        "Drahtlosnetzwerkverbindung": "192.168.5.10",
+        "lo": "10.9.9.9",
+        "lo0": "10.9.9.8",
+        "Loopback Pseudo-Interface 1": "10.9.9.7",
+        "vEthernet (WSL)": "172.20.0.1",
+    }
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {n: addr(ip) for n, ip in names.items()})
+    monkeypatch.setattr(psutil, "net_if_stats", lambda: {n: NS(isup=True, speed=100) for n in names})
+    seen = {a["name"]: a for a in pc_network.read_adapters()}
+    assert sorted(seen) == sorted(list(names)[:5])
+    assert seen["Беспроводная сеть"]["wifi"] and seen["Drahtlosnetzwerkverbindung"]["wifi"]
+    assert not seen["Local Area Connection"]["wifi"]
