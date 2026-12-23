@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import queue
 import threading
+
+import job_faults
 from typing import Callable
 
 
@@ -36,5 +38,5 @@ class Worker:
             job = self._jobs.get()
             try:
                 job()
-            except Exception:  # noqa: BLE001 - the next job still runs
-                pass
+            except Exception as error:  # noqa: BLE001 - the next job still runs; the reason is kept (job_faults)
+                job_faults.note(self._name, error)

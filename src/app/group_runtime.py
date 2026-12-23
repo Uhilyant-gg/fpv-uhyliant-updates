@@ -15,6 +15,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
 import gui_offload
+import job_faults
 import cloud_groups
 from group_client import WireGuardJoin, http_json
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
@@ -651,7 +652,13 @@ class GroupRuntime(QObject):
             self._report.emit(account_id, state, message, request_id)
 
         def work():
-            self._joined.emit(account_id, self._join.run(server['code'], profile, report, server.get('requestId', '')))
+            try:
+                result = self._join.run(server['code'], profile, report, server.get('requestId', ''))
+            except Exception as error:  # noqa: BLE001 - never left on «joining» for good (audit 2.1.48, S4)
+                job_faults.note('group-join', error)
+                report('failed', 'Не вдалося приєднатися до групи. Спробуйте ще раз.')
+                result = {}
+            self._joined.emit(account_id, result)
 
         self._work(work)
 
@@ -833,7 +840,8 @@ class GroupRuntime(QObject):
                 flash_out, outgoing = self._gather_outgoing()
                 own_key = self._own_ssh_key()
                 proposals = self._camera_proposals()
-            except (OSError, ValueError, KeyError):
+            except Exception as error:  # noqa: BLE001 - the sync still answers (audit 2.1.48, S4)
+                self._sync_fault(error)
                 flash_out, outgoing, own_key, proposals = None, [], '', {}
             result = {
                 'sent': [],
@@ -891,8 +899,9 @@ class GroupRuntime(QObject):
                         'name': str(body.get('serverName') or '')[:40],
                         'owner': str(body.get('serverOwner') or '')[:40],
                     }
-            except (OSError, ValueError, KeyError):
-                pass
+            except Exception as error:  # noqa: BLE001 - whatever happened, the result is sent: a sync that never
+                # answered stayed «busy» until the station was restarted and the flight lock ran out (audit 2.1.48, S4)
+                self._sync_fault(error)
             self._synced.emit(result)
 
         self._sync_run(work)
@@ -918,6 +927,12 @@ class GroupRuntime(QObject):
         ]
         return flash_out, outgoing
 
+    @staticmethod
+    def _sync_fault(error):
+        """A network or file error is the sync's everyday life; anything else is told to the black box."""
+        if not isinstance(error, (OSError, ValueError, KeyError)):
+            job_faults.note('group-sync', error)
+
     def _sync_run(self, fn):
         """Every 5 s: in ONE long-lived thread (gui_offload.Worker), never on the screen's thread. The group PC's own
         sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
@@ -932,7 +947,8 @@ class GroupRuntime(QObject):
         try:
             flash_out, outgoing = self._gather_outgoing()
             return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
-        except (OSError, ValueError, KeyError):
+        except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
+            self._sync_fault(error)
             return {
                 'sent': [],
                 'cameras': None,

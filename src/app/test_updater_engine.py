@@ -568,7 +568,9 @@ def test_a_package_that_is_already_downloaded_is_not_downloaded_again(monkeypatc
     w.done.connect(lambda ok, d: got.append((ok, d)))
     w.run()
     assert asked == [], 'nothing is fetched'
-    assert got == [(True, {'version': newer, 'package': str(tmp_path / 'station.zip'), 'sha256': pkg['sha256'].lower()})]
+    assert got == [
+        (True, {'version': newer, 'package': str(tmp_path / 'station.zip'), 'sha256': pkg['sha256'].lower()})
+    ]
     assert updater_engine.load_ready({'version': newer, 'package': pkg})['version'] == newer
     # a changed or cut file is fetched again
     (tmp_path / 'station.zip').write_bytes(body[:-1] + b'!')

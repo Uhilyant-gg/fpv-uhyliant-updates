@@ -67,7 +67,14 @@ class SwitchTests(unittest.TestCase):
             else:
                 with self.assertRaises(InUse):
                     switch_current(
-                        cur, old, new, state, PENDING, tries=3, wait=0, replace=lambda s, d: (_ for _ in ()).throw(OSError())
+                        cur,
+                        old,
+                        new,
+                        state,
+                        PENDING,
+                        tries=3,
+                        wait=0,
+                        replace=lambda s, d: (_ for _ in ()).throw(OSError()),
                     )
         finally:
             child.kill()

@@ -168,7 +168,12 @@ try:
         old,
         payload,
         state,
-        {'current': x.version, 'pendingStartup': True, 'packageSha256': x.sha256.lower(), 'updatedAt': int(time.time())},
+        {
+            'current': x.version,
+            'pendingStartup': True,
+            'packageSha256': x.sha256.lower(),
+            'updatedAt': int(time.time()),
+        },
     )
     for p in stage_root.iterdir():
         if p != stage and p.name != 'failed':

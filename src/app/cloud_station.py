@@ -119,7 +119,9 @@ class StationData:
         here = [k for k in local if k.startswith(prefix)]
         lost = bool(ui.get("devicesLost")) or (len(known) >= 2 and not here and observable(prefix))
         drop = {k for k in state if k.startswith(prefix)} if lost else set()
-        drop |= {k for k, e in state.items() if k.startswith("file:") and k not in local and e.get("h") and observable(k)}
+        drop |= {
+            k for k, e in state.items() if k.startswith("file:") and k not in local and e.get("h") and observable(k)
+        }
         return {k: v for k, v in state.items() if k not in drop} if drop else state
 
     def settled(self, ui) -> None:
