@@ -31,7 +31,8 @@ Item {
   for (var i = 0; i < home.length; i++) if (home[i].id === foundId) return "підготовлено, камера на головному екрані."
   return "готую камеру…"
  }
- readonly property bool searching: cur.key === "done" && foundName === "" && tries < maxTries
+ readonly property bool restored: known && cameraFlash.restored  // a saved copy went back: nothing to look for
+ readonly property bool searching: cur.key === "done" && !restored && foundName === "" && tries < maxTries
  function startSearch() {
   if (!devicesKnown) return
   var before = ({}); var items = devicesModel.items || []
@@ -56,7 +57,7 @@ Item {
   }
   return false
  }
- onCurChanged: if (cur.key === "done" && tries === 0 && foundName === "" && !searchTimer.running) startSearch()
+ onCurChanged: if (cur.key === "done" && !restored && tries === 0 && foundName === "" && !searchTimer.running) startSearch()
  Timer {
   id: searchTimer
   interval: 20000; repeat: true
@@ -170,6 +171,29 @@ Item {
      onToggled: cameraFlash.confirmVoltage(checked)
     }
     WindowButton { objectName: "flashDriver"; visible: root.cur.key === "driver"; text: "Поставити драйвер (CH341 від WCH)"; onClicked: cameraFlash.openDriverTool() }
+    // A saved copy of this very camera can go back instead of a new firmware.
+    PlainText {
+     visible: copiesFlow.visible
+     text: "Або поверніть збережену копію цієї камери, з її налаштуваннями й ключами:"
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
+    Flow {
+     id: copiesFlow
+     visible: root.cur.key === "flash" && cameraFlash.copies.length > 0
+     Layout.fillWidth: true
+     spacing: 8
+     Repeater {
+      model: copiesFlow.visible ? cameraFlash.copies : []
+      WindowButton {
+       required property string modelData
+       required property int index
+       objectName: "flashCopy_" + index
+       enabled: !cameraFlash.busy
+       text: "Повернути копію: " + modelData
+       onClicked: cameraFlash.restoreCopy(index)
+      }
+     }
+    }
     ProgressBar {
      visible: cameraFlash.busy
      Layout.fillWidth: true
@@ -185,7 +209,7 @@ Item {
     }
     PlainText {
      objectName: "flashSearch"
-     visible: root.cur.key === "done"
+     visible: root.cur.key === "done" && !root.restored
      text: root.foundName !== "" ? "✓ Камеру знайдено: " + root.foundName + " · " + root.prepText()
           : (root.searching ? "Шукаю камеру в мережі… (спроба " + (root.tries + 1) + " з " + root.maxTries + ")"
           : "Камеру не знайдено. Перевірте, що вона ввімкнена й у тій самій мережі, що й комп’ютер, і натисніть «Шукати ще раз».")
@@ -206,8 +230,8 @@ Item {
       objectName: "flashNext"
       primary: true
       enabled: !cameraFlash.busy && !root.searching
-      text: root.cur.key === "done" ? (root.foundName !== "" ? "Готово" : (root.searching ? "Шукаю…" : "Шукати ще раз")) : root.actionText(root.cur.key)
-      onClicked: root.cur.key === "done" ? (root.foundName !== "" ? root.closeRequested() : root.startSearch()) : cameraFlash.next()
+      text: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? "Готово" : (root.searching ? "Шукаю…" : "Шукати ще раз")) : root.actionText(root.cur.key)
+      onClicked: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? root.closeRequested() : root.startSearch()) : cameraFlash.next()
      }
     }
    }

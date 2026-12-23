@@ -136,6 +136,18 @@ def parse_env(blob: bytes) -> dict[str, str]:
     return out
 
 
+ENV_SIZES = (ENV_SIZE, 0x8000, 0x4000, 0x2000, 0x1000)  # U-Boot's CONFIG_ENV_SIZE differs by vendor
+
+
+def env_in(chip: bytes) -> dict[str, str]:
+    """The boot settings block at 0x40000 of a chip or of its saved boot area ({} when none has a matching CRC)."""
+    for size in ENV_SIZES:
+        env = parse_env(chip[ENV_ADDR : ENV_ADDR + size])
+        if env:
+            return env
+    return {}
+
+
 def build_env(values: dict[str, str], size: int = ENV_SIZE) -> bytes:
     body = b"".join(f"{k}={v}".encode("latin-1") + b"\0" for k, v in values.items()) + b"\0"
     if len(body) > size - 4:

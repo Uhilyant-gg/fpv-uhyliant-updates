@@ -386,6 +386,9 @@ def build(rt):
     cloud.on_invite = file_invite
     camera_reflash.licence = licences.use
     rt.camera_flash.licence = licences.use
+    rt.camera_flash.network_copies = lambda: camera_flash_backup.default_root(
+        getattr(getattr(rt, 'black_box', None), 'folder', None)
+    )
     # «Повернути стандартну прошивку» frees the camera in the cloud too (owner 2026-12-22): sent once the stock image is
     # really on it; no internet or no sign-in = kept here and sent at the next sign-in or start.
     from camera_release import CameraRelease

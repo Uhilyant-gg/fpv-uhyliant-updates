@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from nor_layout import FlashError
+from nor_layout import KERNEL_ADDR, FlashError
 
 VENDOR, PRODUCT = 0x1A86, 0x5512
 EP_OUT, EP_IN = 0x02, 0x82
@@ -321,8 +321,10 @@ class SpiNor:
         self._wait(0.1)
 
     def write_image(self, image: bytes, current: bytes, progress=None):
-        """Write only the 64 KiB blocks that differ from what the chip holds, then read each back."""
+        """Write only the 64 KiB blocks that differ from what the chip holds, and read each back. The boot loader and
+        its settings go last: a writing cut before its end leaves the camera's own ones."""
         changed = [a for a in range(0, len(image), BLOCK) if image[a : a + BLOCK] != current[a : a + BLOCK]]
+        changed.sort(key=lambda a: a < KERNEL_ADDR)
         for i, a in enumerate(changed):
             self.erase_block(a)
             block = image[a : a + BLOCK]
@@ -331,7 +333,8 @@ class SpiNor:
             if self.read(a, len(block)) != block:
                 raise FlashError(
                     f"Записане не збіглося з прочитаним (адреса {a:#x}). Прищепка могла зрушити: "
-                    "не торкайтеся її й запустіть запис ще раз — станція допише лише те, що не збіглося."
+                    "камеру не вмикайте, поправте прищепку й натисніть «Спробувати ще раз» — станція допише лише те, що "
+                    "не збіглося."
                 )
             if progress:
                 progress(i + 1, len(changed))

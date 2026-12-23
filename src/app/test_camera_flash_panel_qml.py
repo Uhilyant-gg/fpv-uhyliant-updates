@@ -40,6 +40,15 @@ wiz.begin("clip")
 app.processEvents()
 assert find(v.rootObject(), "flashStep").property("visible")
 assert "Що потрібно" in find(v.rootObject(), "flashStepTitle").property("text")
+import flash_copies
+wiz._copies = [flash_copies.SavedCopy(Path("x"), "23.12.2026 18:50 · E3822A")]
+wiz._step = 5; wiz.changed.emit()
+for _ in range(5): app.processEvents()
+assert find(v.rootObject(), "flashCopy_0").property("text") == "Повернути копію: 23.12.2026 18:50 · E3822A"
+wiz._step, wiz._restored = 6, True; wiz.changed.emit()
+for _ in range(5): app.processEvents()
+assert find(v.rootObject(), "flashNext").property("text") == "Готово" and find(v.rootObject(), "flashNext").property("enabled")
+assert not find(v.rootObject(), "flashSearch").property("visible"), "the camera is known: nothing to look for"
 print("ok")
 """
 
