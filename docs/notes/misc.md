@@ -98,9 +98,10 @@ Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does no
   — at the start and when the disk fills or the file stops growing for 20 s while frames go in (new file opened first, the old one
   finished); one message. The record (MP4 only since 2026-12-23) is written in parts of 60 s
   (`PART_S`, names `…_частина-2.mp4`): a power cut loses the last part only, a minute at most. NO frame is lost
-  between parts: the next part's encoder is started ahead and the record moves to it with the first frame it takes
-  (`_take_next`; checked with the real encoder, `test_dvr_recording_qt.py`); the sound may miss about 0.05 s at a
-  join. One file that survives a cut (fragmented MP4) is not possible through Qt's recorder. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
+  between parts: the next part's encoder is started ahead and gets the SAME frames as the part before until it took 5
+  in a row (Qt takes an encoder's first frame, then refuses frames until it runs: 8 frames on CI's Linux); only then
+  the part before is closed, so about half a second is in both files (`_offer_next`; checked with the real encoder on
+  Windows and Linux, `test_dvr_recording_qt.py`). Sound goes to both in that time too. One file that survives a cut (fragmented MP4) is not possible through Qt's recorder. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
   and the summary window says so.
 - **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
   it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ (and nothing else was told since); `devices.seenAll()` is one pass. A kept answer of `presence` was

@@ -58,11 +58,15 @@ GROW_S = 20.0
 GROW_FRAMES = 60
 # An MP4 cut by a power loss does not open at all (its index is written last), and Qt's recorder cannot write one
 # that does. So the record is written in parts of PART_S: a power cut loses the last part only (a minute at most),
-# every earlier one is a finished file (audit 2.1.48, V5). No frame is lost between parts: the next part's encoder is
-# started ahead (Qt's input refuses frames until its encoder runs, about a second with Media Foundation) and the
-# record moves to it with the first frame it takes; until then every frame goes on into the part before.
+# every earlier one is a finished file (audit 2.1.48, V5). No frame is lost between parts: Qt's input takes an
+# encoder's first frame and then refuses frames until the encoder runs (8 frames on the CI's Linux, up to a second
+# with Media Foundation), so the next part's encoder is started ahead and gets the SAME frames as the part before
+# until it took NEXT_STEADY of them in a row; only then the part before is closed. That half a second is in both
+# files. The frames keep their times: Qt counts a file's time from its first frame (measured: a first frame at 60 s
+# gives a 3 s file from 150 frames).
 PART_S = 60.0
-NEXT_WAIT_S = 15.0  # an encoder that took no frame for this long is given up; the part before goes on
+NEXT_STEADY = 5
+NEXT_WAIT_S = 15.0  # an encoder that is not steady after this long is given up; the part before goes on
 AUDIO_RATE = 48000  # camera_audio.RATE
 AUDIO_PIECE_US = 20_000  # one Opus frame: it came this long after its first sample
 AUDIO_LATE_US = 150_000  # the camera's sound is waited for this long, then silence stands in
@@ -306,7 +310,8 @@ class DvrRuntime(QObject):
         self._part_started = 0.0
         self._options = None
         self._moving = False
-        self._next = None  # the next part's encoder, started ahead: (pipeline, path, since)
+        self._next = None  # the next part's encoder, started ahead: [pipeline, path, since, taken in a row, sound from]
+        self._sound_from_us = 0  # where the current part's sound track begins on the record's own time
         self._seen_size = 0
         self._grew_at = 0.0
         self._grew_frames = 0
@@ -700,6 +705,7 @@ class DvrRuntime(QObject):
         self._composing = any(layers(options))
         self._last_sent_us = None
         self._audio_samples = 0
+        self._sound_from_us = 0
         self._sound = options['sound'] == '1'  # a change while recording counts from the next file
         self._recording = True
         self._started = self._clock()
@@ -748,6 +754,7 @@ class DvrRuntime(QObject):
             return False
         self._drop_next()
         self._take(pipeline, path)
+        self._sound_from_us = self._audio_samples * 1_000_000 // AUDIO_RATE
         return True
 
     def _take(self, pipeline, path):
@@ -755,9 +762,6 @@ class DvrRuntime(QObject):
         old, old_path = self._pipeline, self._path
         self._pipeline, self._path = pipeline, path
         self._parts += 1
-        self._first_frame_us = None
-        self._last_sent_us = None
-        self._audio_samples = 0
         self._watch_growth()
         self._close_later(old, old_path)
         self._look_free()
@@ -777,7 +781,7 @@ class DvrRuntime(QObject):
         which holds no picture, goes."""
         if self._next is None:
             return
-        pipeline, path, _ = self._next
+        pipeline, path = self._next[0], self._next[1]
         self._next = None
         self._unused.add(path)
         self._close_later(pipeline, path)
@@ -785,30 +789,27 @@ class DvrRuntime(QObject):
             self._unused.discard(path)
             self._disk(lambda: _remove_quietly(path))
 
-    def _take_next(self, frame, now_us):
-        """Offer the frame to the next part's encoder. True: it took it and the record goes on there, this frame its
-        first. False: not running yet, the frame belongs to the part before."""
-        pipeline, path, since = self._next
+    def _offer_next(self, frame, start_us):
+        """The frame the current part took goes to the next part's encoder too. Once that took NEXT_STEADY frames in a
+        row it runs: the record goes on there and the part before is closed."""
+        entry = self._next
         try:
-            frame.setStartTime(0)
-            frame.setEndTime(-1)
-        except AttributeError:
-            pass
-        try:
-            took = bool(pipeline.send(frame))
+            took = bool(entry[0].send(frame))
         except Exception:  # noqa: BLE001 - a broken encoder: the part before goes on
             took = None
         if took:
-            self._next = None
-            self._take(pipeline, path)
-            self._first_frame_us = now_us
-            self._last_sent_us = 0
-            self._frames += 1
-            return True
-        if took is None or self._clock() - since >= NEXT_WAIT_S:
+            if entry[4] is None:
+                entry[4] = start_us  # its sound track begins with its first picture
+            entry[3] += 1
+            if entry[3] >= NEXT_STEADY:
+                self._next = None
+                self._sound_from_us = entry[4]
+                self._take(entry[0], entry[1])
+            return
+        entry[3] = 0
+        if took is None or self._clock() - entry[2] >= NEXT_WAIT_S:
             self._drop_next()
             self._part_started = self._clock()  # tried again a part later
-        return False
 
     def _next_part(self):
         """Start the next part's encoder ahead (see PART_S); the record moves to it in _take_next."""
@@ -822,7 +823,7 @@ class DvrRuntime(QObject):
             if path is None or not self._recording or self._next is not None:
                 return
             try:
-                self._next = (self._open(path, self._options), path, self._clock())
+                self._next = [self._open(path, self._options), path, self._clock(), 0, None]
             except Exception:  # noqa: BLE001 - the recording goes on in the file it has
                 self._part_started = self._clock()
 
@@ -915,11 +916,6 @@ class DvrRuntime(QObject):
         if self._min_frame_us and self._last_sent_us is not None and start_us - self._last_sent_us < self._min_frame_us:
             return
         self._last_sent_us = start_us
-        if self._next is not None:
-            if self._take_next(frame, now_us):
-                return
-            if not self._recording or self._pipeline is None:
-                return
         try:
             frame.setStartTime(start_us)
             frame.setEndTime(-1)
@@ -931,6 +927,8 @@ class DvrRuntime(QObject):
         except Exception:
             self._stop("recorder-failed")
             return
+        if self._next is not None:
+            self._offer_next(frame, start_us)
         # The sound track never waits: silence where the camera's sound is late or missing.
         self._audio_silence_until((start_us - AUDIO_LATE_US) * AUDIO_RATE // 1_000_000)
 
@@ -969,9 +967,15 @@ class DvrRuntime(QObject):
         start_us = self._audio_samples * 1_000_000 // AUDIO_RATE
         self._audio_samples += len(pcm) // 2
         try:
-            self._pipeline.send_audio(pcm, start_us)
+            self._pipeline.send_audio(pcm, max(0, start_us - self._sound_from_us))
         except Exception:  # noqa: BLE001 - the sound never stops the video's recording
             pass
+        entry = self._next
+        if entry is not None and entry[4] is not None and start_us >= entry[4]:
+            try:  # the next part hears what it already sees
+                entry[0].send_audio(pcm, start_us - entry[4])
+            except Exception:  # noqa: BLE001
+                pass
 
     def _tick(self):
         if not self._recording:
