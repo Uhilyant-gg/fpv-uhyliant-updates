@@ -456,3 +456,131 @@ def test_the_sdp_file_is_read_in_the_decoders_thread_never_on_the_screens(monkey
     finally:
         gate.set()
         player.stop()
+
+
+# --- audit 2.1.48, V1/V2/V8: the picture back as soon as the link is ----------------------------------------------------
+
+
+def sdp(tmp_path, port=45678):
+    path = tmp_path / "cam.sdp"
+    path.write_text(f"v=0\nm=video {port} RTP/AVP 97\na=rtpmap:97 H265/90000\n")
+    return str(path)
+
+
+class Relay:
+    """What the player asks of the main video's relay."""
+
+    refresh_frames = None
+
+    def __init__(self):
+        self.age, self.flow, self.decoding = 5.0, 0.0, 0
+
+    def last_packet_age(self):
+        return self.age
+
+    def flowing_s(self):
+        return self.flow
+
+    def player_decodes(self):
+        self.decoding += 1
+
+
+def test_a_new_decoder_waits_until_the_old_one_let_the_port_go(tmp_path):
+    gate, opened, containers = threading.Event(), [], []
+
+    def opener(_source, _transport):
+        opened.append([c.closed for c in containers])  # what of the earlier ones was closed when this one opened
+        containers.append(FakeContainer([make_frame(0.0), make_frame(0.1)], gate=gate if not containers else None))
+        return containers[-1], None
+
+    player = llp.LowLatencyPlayer(opener=opener)
+    player.source = sdp(tmp_path)
+    player.play()
+    assert pump(lambda: opened)
+    player.stop()
+    player.play()
+    pump(lambda: False, timeout=0.2)
+    assert len(opened) == 1, "the old decoder still holds the port: opening now would only fail"
+    gate.set()
+    assert pump(lambda: len(opened) == 2) and opened[1] == [True]
+
+
+def test_a_decoder_that_never_lets_go_does_not_block_the_next_for_ever(tmp_path, monkeypatch):
+    monkeypatch.setattr(llp, "PORT_WAIT_S", 0.2)
+    gate, opened = threading.Event(), []
+
+    def opener(_source, _transport):
+        opened.append(1)
+        return FakeContainer([make_frame(0.0)], gate=gate), None
+
+    player = llp.LowLatencyPlayer(opener=opener)
+    player.source = sdp(tmp_path)
+    player.play()
+    assert pump(lambda: opened)
+    player.stop()
+    player.play()
+    assert pump(lambda: len(opened) == 2)
+    gate.set()
+
+
+def test_the_flight_video_is_not_opened_again_while_its_decoder_waits_for_the_link(tmp_path, monkeypatch):
+    relay, gate = Relay(), threading.Event()
+    monkeypatch.setitem(llp.HOLD, "relay", lambda: relay)
+    player = llp.LowLatencyPlayer(opener=lambda s, t: (FakeContainer([make_frame(0.0)], gate=gate), None))
+    player.primary = True
+    assert not player.keepsWaiting(), "nothing plays"
+    player.source = sdp(tmp_path)
+    player.play()
+    assert pump(lambda: player.keepsWaiting()), "nothing comes from the camera: a new decoder would wait for the same"
+    relay.age, relay.flow = 0.01, 0.5
+    assert player.keepsWaiting(), "the packets are back: the full frame is on its way"
+    relay.flow = llp.STUCK_S + 0.1
+    assert not player.keepsWaiting(), "packets and no picture: this decoder is stuck, a new one"
+    gate.set()
+    assert pump(lambda: player.playbackState == llp.STOPPED)
+    relay.age = 5.0
+    assert not player.keepsWaiting(), "the decoder ended: opened again"
+
+
+def test_a_pulled_stream_is_opened_again_as_before():
+    gate = threading.Event()
+    player = llp.LowLatencyPlayer(opener=lambda s, t: (FakeContainer([make_frame(0.0)], gate=gate), None))
+    player.source = "rtsp://camera/stream"
+    player.play()
+    assert not player.keepsWaiting()
+    player.stop()
+    gate.set()
+
+
+def test_the_relay_hears_that_the_player_really_decodes(tmp_path, monkeypatch):
+    relay = Relay()
+    monkeypatch.setitem(llp.HOLD, "relay", lambda: relay)
+    player = llp.LowLatencyPlayer(opener=lambda s, t: (FakeContainer([make_frame(0.0)]), None))
+    player.primary = True
+    player.source = sdp(tmp_path)
+    player.play()
+    assert pump(lambda: relay.decoding == 1)
+
+
+def test_a_video_card_that_fails_on_the_very_first_frame_is_given_up_too(monkeypatch):
+    monkeypatch.setitem(llp.HW_DECODE, "on", True)
+    monkeypatch.setitem(llp.HW_DECODE, "failed", False)
+
+    class Broken:
+        def demux(self, _stream):
+            class Packet:
+                def decode(self):
+                    raise ValueError("the card said no")
+
+            yield Packet()
+
+        def close(self):
+            pass
+
+    player = llp.LowLatencyPlayer(opener=lambda s, t: (Broken(), None))
+    errors = []
+    player.errorOccurred.connect(lambda code, text: errors.append(text))
+    player.source = "file:///flight.mp4"
+    player.play()
+    assert pump(lambda: errors)
+    assert llp.HW_DECODE["failed"]

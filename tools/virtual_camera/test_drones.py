@@ -69,3 +69,71 @@ def test_an_older_betaflight_and_inav_answer_who_they_are():
     asked = fakefc.msp_frame(2, b"")[:3].replace(b">", b"<") + bytes((0, 2, 2))
     assert bf.answer(asked) == fakefc.msp_frame(2, b"INAV")
     assert bf.state()["version"] == "7.1.0"
+
+
+def _mavlink_bytes():
+    """A resting ArduCopter as the virtual one sends it (fakefc.FakeFc.packets), without its pty."""
+    from virtual_camera import fakefc
+
+    cells = [4100] * 4 + [65535] * 6
+    frames = [
+        (0, (0, 2, 3, 1, 3, 3)),  # HEARTBEAT: quadrotor, ArduPilot, disarmed
+        (242, (int(50.0 * 1e7), int(30.0 * 1e7), 150000, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
+        (147, (120, -1, 2500, *cells, 210, 0, 0, 1, 95)),  # BATTERY_STATUS with the cells
+        (1, (0, 0, 0, 200, 16400, 210, 0, 0, 0, 0, 0, 0, 95)),  # SYS_STATUS
+        (33, (1000, int(50.0 * 1e7), int(30.0 * 1e7), 150000, 0, 0, 0, 0, 0)),  # GLOBAL_POSITION_INT
+    ]
+    return b"".join(fakefc.frame(msgid, values, seq) for seq, (msgid, values) in enumerate(frames))
+
+
+def _msp_bytes(bf):
+    from virtual_camera import fakefc
+
+    return (
+        fakefc.msp_frame(2, bf["variant"].encode())
+        + fakefc.msp_frame(3, bytes(bf["version"]))
+        + fakefc.msp_frame(1, bytes((0, *bf["api"])))
+    )
+
+
+@pytest.mark.parametrize("name", drones.OTHER)
+def test_what_the_station_shows_and_warns_about_for_each_other_drone(name):
+    """Audit 2.1.48: the other drones were checked for detection and data only. The same judgement drone_e2e.run_shows
+    makes in CI against the virtual camera, here over the bytes such a controller sends (runs anywhere)."""
+    pytest.importorskip("PySide6")
+    pytest.importorskip("pymavlink")
+    from virtual_camera import drone_e2e, e2e
+
+    sys.path.insert(0, str(e2e.APP))
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.instance() or QCoreApplication([])
+    profile = drones.PROFILES[name]
+    scan = {"status": "none", "found": []}
+    if profile["mavlink"]:
+        telemetry = drone_e2e.mavlink_telemetry(_mavlink_bytes())
+    elif profile["betaflight"]:
+        telemetry = drone_e2e.msp_telemetry(_msp_bytes(profile["betaflight"]))
+    else:
+        telemetry = {"connected": None}
+    checks = []
+    run = SimpleNamespace(
+        log=lambda *_: None, check=lambda text, ok, detail=None: checks.append((text, bool(ok), detail))
+    )
+    drone_e2e.run_shows(run, profile, scan, telemetry)
+    assert len(checks) == 5 and all(ok for _text, ok, _detail in checks), [c for c in checks if not c[1]]
+    view = drone_e2e.station_view(telemetry, scan)
+    want = profile["shows"]
+    assert (view["fc"], view["cells"], view["cannot"]) == (want["fc"], want["cells"], sorted(want["cannot"]))
+    # an alert is never both offered as working and unable to fire: the battery one fires exactly when it is not marked
+    assert view["batteryWarns"] is (bool(want["fc"]) and "showCellVoltage" not in want["cannot"])
+
+
+def test_every_other_drone_says_what_the_station_must_show_and_leaves_control_to_its_hook():
+    from virtual_camera import drone_e2e
+
+    for name in drones.OTHER:
+        shows = drones.PROFILES[name]["shows"]
+        assert set(shows) == {"fc", "cells", "cannot"}, name
+        assert "control" in drones.PROFILES[name], "the hook of the control checks (drone_e2e.run_control)"
+    assert drone_e2e.run_control(None, None, None, None, drones.PROFILES["inav"]) is None

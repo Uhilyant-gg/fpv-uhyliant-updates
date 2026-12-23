@@ -40,6 +40,7 @@
 // caller address and one for all letters, for the limits.
 
 import { DurableObject } from "cloudflare:workers";
+import { restore, snapshot } from "./backup.js";
 import { inviteLetsIn, othersOff } from "./group.js";
 import { isDeveloper } from "./licence.js";
 import { readText } from "./limits.js";
@@ -96,6 +97,15 @@ function credentials(body) {
 }
 
 export class Account extends DurableObject {
+  // The cloud's copy (backup.js).
+  async snapshot() {
+    return snapshot(this.ctx, "account");
+  }
+
+  async restore(data) {
+    return restore(this.ctx, "account", data);
+  }
+
   async now() {
     return Math.floor(Date.now() / 1000);
   }
@@ -426,6 +436,25 @@ async function sendMail(env, to, code, kind) {
     }),
   });
   return response.ok;
+}
+
+// A letter to the developer about the service itself (backup.js). Nothing without Brevo or DEVELOPER_EMAILS.
+export async function tellDevelopers(env, subject, text) {
+  const to = String(env.DEVELOPER_EMAILS || "")
+    .toLowerCase()
+    .split(/[\s,;]+/)
+    .filter((e) => EMAIL.test(e))
+    .slice(0, 3);
+  if (!to.length || !env.BREVO_API_KEY || !env.MAIL_FROM) return false;
+  for (const email of to) {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ sender: { name: "FPV Uhyliant", email: env.MAIL_FROM }, to: [{ email }], subject, textContent: text }),
+    });
+    if (!response.ok) console.error("letter to the developer: " + response.status);
+  }
+  return true;
 }
 
 // Tells the account's owner what was done with it (LETTER changed, deleted). Never stops what was done.

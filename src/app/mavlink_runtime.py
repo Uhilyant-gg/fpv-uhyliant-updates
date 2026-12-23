@@ -15,6 +15,7 @@ from fc_switches import (  # noqa: E402
     ardupilot_switches_known,
     is_switch_param,
 )
+from fc_advice import QUIET_ADVICE, QUIET_AFTER_S  # noqa: E402
 from ground_height import GroundHeight  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
@@ -144,11 +145,13 @@ class MavlinkWorker(QThread):
         self._window = deque()
         self._last_packet = 0.0
         self._vehicle = None
+        self._vehicle_since = 0.0  # its first heartbeat: «only heartbeats since then» = it sends no data (fc_advice)
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
         self._vehicle = None
+        self._vehicle_since = 0.0
         self._switch_params = {}
         for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
             self._data.pop(field, None)
@@ -169,6 +172,11 @@ class MavlinkWorker(QThread):
             self._window.popleft()
         total = self._received + self._lost
         loss = (100.0 * self._lost / total) if total else 0.0
+        quiet = bool(
+            self._vehicle_since
+            and now - self._vehicle_since >= QUIET_AFTER_S
+            and not any(at >= self._vehicle_since for group, at in self._seen.items() if group != "heartbeat")
+        )
         return {
             "messagesReceived": self._received,
             "packetsLost": self._lost,
@@ -184,6 +192,11 @@ class MavlinkWorker(QThread):
             "localNoise": self._data.get("localNoise"),
             "remoteNoise": self._data.get("remoteNoise"),
             "remoteRssi": self._data.get("remoteRssi"),
+            # Any controller (audit 2.1.48): its own system number (the camera sends the controls to one number), and
+            # «there, but sends nothing but heartbeats» (its telemetry rates are 0): fc_advice says what to set.
+            "systemId": self._vehicle[0] if self._vehicle else None,
+            "onlyHeartbeat": quiet,
+            "quietAdvice": QUIET_ADVICE if quiet else "",  # «Обладнання» shows it on the controller's line
         }
 
     def _snapshot(self):
@@ -241,6 +254,7 @@ class MavlinkWorker(QThread):
         autopilot = getattr(msg, "autopilot", mavutil.mavlink.MAV_AUTOPILOT_INVALID)
         if self._vehicle is None and autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID:
             self._vehicle = (sysid, compid)
+            self._vehicle_since = time.monotonic()
         return self._vehicle == (sysid, compid)
 
     def _account(self, msg):

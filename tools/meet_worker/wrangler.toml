@@ -7,9 +7,10 @@ main = "worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
-# Mondays 04:17 UTC: the Brevo key stays in use (account.js keepMailKey).
+# Mondays 04:17 UTC: the Brevo key stays in use (account.js keepMailKey). Daily 05:43 UTC: a letter to the developer
+# when the cloud's copy is off (Mondays) or has stopped coming (backup.js backupWatch).
 [triggers]
-crons = ["17 4 * * MON"]
+crons = ["17 4 * * MON", "43 5 * * *"]
 
 # One Durable Object per id; SQLite-backed (the kind the free plan has).
 [[durable_objects.bindings]]
@@ -46,3 +47,12 @@ class_name = "Groups"
 [[migrations]]
 tag = "v4"
 new_sqlite_classes = ["Groups"]
+
+# The cloud's daily copy (backup.js): one object. Off until the owner sets its secrets (README_UA.md).
+[[durable_objects.bindings]]
+name = "BACKUP"
+class_name = "Backup"
+
+[[migrations]]
+tag = "v5"
+new_sqlite_classes = ["Backup"]

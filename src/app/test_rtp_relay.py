@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from rtp_relay import RtpRelay, RtpStats, parse_rtp
+from rtp_relay import SEQ_JUMP, FrameGate, RtpRelay, RtpStats, parse_rtp
 
 import frame_flush
 
@@ -1093,3 +1093,120 @@ def test_the_pacer_sleeps_precisely_instead_of_a_tick_rounded_wait():
         assert sent == [b"1"] and naps and naps[0] == pytest.approx(0.012)
     finally:
         pacer.stop()
+
+
+# --- audit 2.1.48: V2, V4, V7 ------------------------------------------------------------------------------------------
+
+
+def test_a_full_frame_the_player_missed_is_asked_for_again():
+    """V2: the asked full frame passed while FFmpeg was still opening; nobody asked again, no picture for seconds."""
+    for wave in (None, 5):
+        gate = FrameGate("h265")
+        gate.set_refresh(wave, 0.0)
+        seq, now, asks = 0, 0.0, []
+
+        def one(key=False):
+            nonlocal seq, now
+            now += 1 / 30
+            packets = frame(seq, seq * 100, key=key)
+            seq += len(packets)
+            hidden = False
+            for p in packets:
+                hidden = gate.feed(p, now, now)[1] or hidden
+            if hidden:
+                asks.append(round(now, 2))
+
+        one(key=True)
+        gate.join(now, player=True)
+        asks.clear()
+        one(key=True)  # …and the player got nothing of it
+        for _ in range(60):
+            one()
+        assert len(asks) >= 3, "still asked every half second"
+        gate.player_decodes(now)
+        asks.clear()
+        one(key=True)
+        for _ in range(60):
+            one()
+        assert asks == [], "the player has its picture: never asked for nothing"
+
+
+def test_a_player_that_decodes_the_first_full_frame_costs_no_second_one():
+    gate = FrameGate("h265")
+    gate.join(0.0, player=True)
+    asked = [gate.feed(p, 0.1, 0.1)[1] for p in frame(0, 0, key=True)]
+    gate.player_decodes(0.2)
+    for n in range(1, 60):
+        asked += [gate.feed(p, 0.1 + n / 30, 0.1 + n / 30)[1] for p in frame(n * 4, n * 3000)][1:]
+    assert not any(asked[4:])
+
+
+def test_a_second_and_a_half_of_lost_packets_is_loss_not_a_restarted_camera():
+    """V4: 600 packets (1.4 s at 4 Mbit/s) counted as «the camera restarted» and the player was opened again."""
+    gate = FrameGate("h265")
+    for p in frame(0, 0, key=True):
+        gate.feed(p, 0.0, 0.0)
+    hidden = [gate.feed(p, 1.5, 1.5)[1] for p in frame(604, 135000)]
+    assert gate.restarts == 0 and any(hidden), "a loss: the camera is asked for a full frame"
+    for p in frame(604 + 4 + SEQ_JUMP, 270000):
+        gate.feed(p, 9.0, 9.0)
+    assert gate.restarts == 1, "a real jump is a new stream"
+    for p in frame(100, 280000):  # the count far back: a stream started again, never waited for
+        gate.feed(p, 9.1, 9.1)
+    assert gate.restarts == 2
+
+
+def test_the_relay_says_how_long_the_packets_flow_again():
+    clock = [10.0]
+    relay = RtpRelay(free_udp_port(), free_udp_port(), clock=lambda: clock[0])
+    assert relay.flowing_s() == 0.0
+    relay._note_flow(10.0)
+    clock[0] = 11.0
+    relay._note_flow(11.0)  # a second of silence before it
+    clock[0] = 11.3
+    relay._note_flow(11.3)
+    assert abs(relay.flowing_s() - 0.3) < 1e-6
+    clock[0] = 12.5
+    assert relay.flowing_s() == 0.0, "nothing comes now"
+
+
+class _FailingSocket:
+    """Real packets after some network errors (Windows: the adapter went to sleep, WSAENETDOWN 10050)."""
+
+    family = socket.AF_INET
+
+    def __init__(self, real, errors):
+        self.real, self.errors = real, errors
+
+    def recvfrom(self, size):
+        if self.errors:
+            self.errors -= 1
+            raise OSError(10050, "network is down")
+        return self.real.recvfrom(size)
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+def test_a_network_error_never_ends_the_video(monkeypatch):
+    """V7: any error but «connection reset» ended the relay's thread for good, and a reopen did not start another."""
+    listen, forward = free_udp_port(), free_udp_port()
+    real = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    real.bind(("127.0.0.1", listen))
+    player = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    player.bind(("127.0.0.1", forward))
+    player.settimeout(3)
+    relay = RtpRelay(listen, forward, smoothing=False)
+    monkeypatch.setattr(relay, "_bind", lambda port=None: _FailingSocket(real, 3) if port is None else None)
+    assert relay.start()
+    try:
+        camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for p in frame(0, 0, key=True):
+            camera.sendto(p, ("127.0.0.1", listen))
+        assert player.recv(2000)
+        assert relay.alive() and relay.errors >= 3
+        camera.close()
+    finally:
+        relay.stop()
+        player.close()
+    assert not relay.alive(), "…and stop() still ends it"

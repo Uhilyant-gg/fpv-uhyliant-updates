@@ -64,6 +64,9 @@ QtObject {
   // `streams` judges the frames (closed by the pilot = off); amber only when the device is there and camera 2 is not
   // offered at all while the main video plays.
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
+  // Plugged in and silent after the camera's restart: not listed as camera 2 at all, so it is said here (bench 2.1.48).
+  var trouble = typeof cameraPip !== "undefined" && cameraPip !== null ? (cameraPip.usbTrouble || "") : ""
+  if (trouble !== "" && !rebooting && !setup) return line("warn", trouble, trouble, cameraPip.usbTroubleTodo)
   if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
   // …nor one the camera had when it was read once: it says itself that nothing is plugged in (a device being swapped)
   if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.noDevice === true) return line("off")
@@ -113,6 +116,8 @@ QtObject {
  }
  readonly property var fc: {
   if (setup) return line("off")
+  // There (heartbeats) and sending nothing else: its telemetry rates are 0 (audit 2.1.48; mavlink_runtime, fc_advice).
+  if (fcLive && telemetry.link && telemetry.link.quietAdvice) return line("warn", "польотник на зв’язку, але не надсилає свої дані", "польотник: без даних", telemetry.link.quietAdvice)
   if (fcLive) return line("ok")
   // Silent on purpose, back with the camera: still checking until its data come, never green (bench 2.1.46: «усе працює»
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).

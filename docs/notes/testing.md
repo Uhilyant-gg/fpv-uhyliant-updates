@@ -105,6 +105,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   camera's own FC scan + the station's reading of it, FC data through the agent, camera 2 present/absent. verify.yml
   job `virtual-camera-drones` (matrix from `changes`): a PR runs ONE profile in turn (PR number), main/nightly/manual
   run all; ~2 min each, in parallel, below the longest jobs, so no extra wall time.
+- OTHER DRONES IN CI: WHAT THE STATION SHOWS AND WARNS (2026-12-23, audit 2.1.48): each other profile has "shows" in
+  drones.py (the controller's line, where the cell count comes from, which warning switches must be marked «не
+  спрацює») and drone_e2e.run_shows checks it with the station's own readers (mavlink_runtime / msp_runtime over the
+  bytes that came through the agent, flight_alerts.unavailable / evaluate_alerts, fc_link.scan_reason); the same
+  judgement runs without the camera in test_drones.py. The virtual MSP controllers answer only who they are (no
+  voltage, mode, position), so for them all three data warnings are «не спрацює» — true for that fake, not for a
+  real Betaflight. NOT there yet: control, ARM, switches, arm hold, channels, failsafe on the other profiles —
+  the hook is drone_e2e.run_control + profile["control"] (None), filled by the control session.
 
 - TESTING (owner, 2026-12-05: «ти сам проводитимеш всі тести»; «день тестів я призначу сам»): the owner gives
   access to his PC (Remote Control: Claude app → Settings → Claude Code → Remote Control, a folder there; then

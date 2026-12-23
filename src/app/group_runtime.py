@@ -36,6 +36,8 @@ STATE_TEXT = {
     'declined': 'Власник сервера відхилив запит',
     'failed': 'Не вдалося',
 }
+RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
+RETRY_NOTE = 'Станція спробує ще раз сама.'
 ERRORS = {
     'password': 'Неправильний пароль для цієї пошти.',
     'password-short': 'Пароль має бути щонайменше з 8 символів.',
@@ -149,6 +151,12 @@ class GroupRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
+        # A join that found nobody there (the owner's station is off, no internet): tried again by itself, each miss
+        # after a longer wait (audit 2.1.48, A2). Never for a refusal: a wrong or old code stays «failed».
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_join)
+        self._retry_step = 0
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(5000)
         self._sync_timer.timeout.connect(self.syncNow)
@@ -567,7 +575,7 @@ class GroupRuntime(QObject):
             elif self._status not in ('creating', 'failed'):
                 self._status, self._message = (
                     'failed',
-                    'Сервер групи ще не створено. Введіть пароль і спробуйте ще раз.',
+                    'Сервер групи ще не створено. Натисніть «Спробувати ще».',
                 )
         elif mode == 'member':
             server = self._account.server_info()
@@ -587,7 +595,7 @@ class GroupRuntime(QObject):
                 # A server that came back with a copy: the station joins it by itself, once.
                 self._start_join(self._account.activeId, server, self._account.server_key())
             elif self._join is None and self._status not in ('waiting', 'joining', 'failed', 'declined'):
-                self._status, self._message = 'failed', 'Запит ще не надіслано. Введіть пароль і спробуйте ще раз.'
+                self._status, self._message = 'failed', 'Запит ще не надіслано. Натисніть «Спробувати ще».'
         self.changed.emit()
 
     # --- setting up an account's group (wizard) ------------------------------------------------
@@ -696,6 +704,7 @@ class GroupRuntime(QObject):
         if cloud_groups.is_cloud_code(server['code']):
             if self.cloud is None or not self.cloud.available:
                 self._status, self._message = 'failed', cloud_groups.TEXT['offline']
+                self._retry_later()  # no cloud right now: asked again by itself
                 self.changed.emit()
                 return
             self._join = self.cloud.joiner(self.wireguard_hub)
@@ -742,10 +751,31 @@ class GroupRuntime(QObject):
             self._account.update_server_for(account_id, status='declined')
         elif result.get('error') in ERRORS:
             self._status, self._message = 'failed', ERRORS[result['error']]
+        if result.get('error') == 'offline' and result.get('status') != 'approved':
+            self._retry_later()
+        else:
+            self._retry_timer.stop()
         self.changed.emit()
+
+    def _retry_later(self):
+        """Nobody answered: the same request again after RETRY_S[step] seconds, said in the message."""
+        wait = RETRY_S[min(self._retry_step, len(RETRY_S) - 1)]
+        self._retry_step += 1
+        if RETRY_NOTE not in self._message:
+            self._message = (self._message.rstrip() + ' ' + RETRY_NOTE).strip()
+        self._status = 'failed'
+        self._retry_timer.start(wait * 1000)
+
+    def _retry_join(self):
+        server = self._account.server_info() if self._account.mode == 'member' else {}
+        if self._join is not None or not server.get('code') or server.get('status') == 'approved':
+            return
+        self._start_join(self._account.activeId, server, self._account.server_key())
 
     @Slot(str)
     def retryJoin(self, password):
+        self._retry_timer.stop()
+        self._retry_step = 0
         if self._account.mode == 'member' and self._join is None:
             server = self._account.server_info()
             if server.get('status') != 'approved':

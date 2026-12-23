@@ -69,6 +69,7 @@ from pathlib import Path
 import arm_block
 import camera_journal
 import camera_pace
+import fc_advice
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import fine_timer
 import fc_link as fc_link_mod
@@ -1418,7 +1419,8 @@ class CameraAgent(QObject):
             return ""
         rc = rc_of(self._running_link()) or {}
         if rc.get("protocol") == "MAVLink":
-            return "ArduPilot: перевірте SYSID_MYGCS = 255 і що RC_OVERRIDE_TIME не 0."
+            # Its own system number when that is why (audit 2.1.48, U14), else the usual two parameters.
+            return fc_advice.mavlink_control_hint(getattr(self._telemetry, "telemetry", None))
         if rc.get("protocol") == "CRSF":
             port = str(rc.get("port", "")).replace("/dev/", "")
             return (

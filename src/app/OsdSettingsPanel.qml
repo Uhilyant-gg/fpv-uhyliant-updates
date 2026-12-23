@@ -537,6 +537,12 @@ Item {
        readonly property bool lqShown: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.linkQualitySeen
        readonly property var sources: station.alertSources
        readonly property var fcValues: station.fcAlertValues
+       readonly property var cells: typeof flightAlerts !== "undefined" && flightAlerts && flightAlerts.cells ? flightAlerts.cells : ({count: 0, source: ""})
+       // «Банок в акумуляторі» (the owner removed the field 2026-12-09: the controller tells it) is shown ONLY when the
+       // controller gives no cell count AND the low-voltage warning is on; 0 = «сама» (the count the voltage shows).
+       readonly property bool cellsAsked: fcValues.cellCount === undefined && cells.source !== "fc" && station.alertThresholds.cellVoltageMin > 0
+       // {switch key: why this drone cannot raise that warning}: said under the switch, never a dead one in silence.
+       readonly property var notes: typeof flightAlerts !== "undefined" && flightAlerts && flightAlerts.notes ? flightAlerts.notes : ({})
        KeyValueGrid {
         visible: alertsCard.fcValues.cellCount !== undefined
         rows: alertsCard.fcValues.cellCount !== undefined ? [{k: "Акумулятор", v: alertsCard.fcValues.cellCount + "S · з польотника", obj: "alertCells"}] : []
@@ -554,6 +560,19 @@ Item {
          onValueModified: station.setAlertThreshold("linkQualityMin", value)
         }
         Item { visible: alertsCard.lqShown; width: 1 }
+        // Any controller (audit 2.1.48): asked only when the controller gives no cell count; until typed, the
+        // station takes the count the voltage shows, and says so.
+        PlainText { visible: alertsCard.cellsAsked; text: "Банок в акумуляторі"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        WinSpin {
+         objectName: "alertCellCount"
+         visible: alertsCard.cellsAsked
+         from: 0; to: 16; stepSize: 1; editable: true
+         value: station.alertThresholds.cellCount
+         textFromValue: function(v) { return v > 0 ? v + "S" : "сама" }
+         valueFromText: function(text) { return parseInt(String(text).replace(/\D/g, "")) || 0 }
+         onValueModified: station.setAlertThreshold("cellCount", value)
+        }
+        Item { visible: alertsCard.cellsAsked; width: 1 }
         PlainText { text: "Напруга на банку нижче, В"; color: theme.winText; Layout.fillWidth: true; wrapMode: Text.WordWrap }
         WinSpin {
          objectName: "alertCellVoltageMin"
@@ -576,6 +595,14 @@ Item {
          onValueModified: station.setAlertThreshold("homeDistanceMax", value)
         }
         Item { width: 1 }
+       }
+       PlainText {
+        objectName: "alertCellsNote"
+        visible: text !== ""
+        text: alertsCard.cells.source === "guess" ? "Польотник не передає кількість банок. Станція бачить за напругою: " + alertsCard.cells.count + "S. Якщо банок інакше, впишіть вище."
+          : alertsCard.cells.source === "pack" ? "Польотник не передає кількість банок: станція попереджає за його власним порогом для всього акумулятора."
+          : ""
+        color: theme.winText2; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
        PlainText {
         objectName: "alertNoFc"
@@ -604,10 +631,22 @@ Item {
            checked: station.alertThresholds[modelData.key] !== 0
            onToggled: station.setAlertThreshold(modelData.key, checked ? 1 : 0)
           }
-          PlainText {
-           text: modelData.label; color: alertSwitch.checked ? theme.winText : theme.winText2
-           wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14
-           MouseArea { anchors.fill: parent; onClicked: alertSwitch.toggle(), alertSwitch.toggled() }
+          ColumnLayout {
+           Layout.fillWidth: true
+           spacing: 0
+           PlainText {
+            text: modelData.label; color: alertSwitch.checked ? theme.winText : theme.winText2
+            wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 14
+            MouseArea { anchors.fill: parent; onClicked: alertSwitch.toggle(), alertSwitch.toggled() }
+           }
+           PlainText {
+            objectName: "alertNote-" + modelData.key
+            readonly property string why: alertsCard.notes[modelData.key] || ""
+            visible: why !== ""
+            text: "Не спрацює: " + why
+            color: theme.winWarnText
+            wrapMode: Text.WordWrap; Layout.fillWidth: true; font.pixelSize: 12
+           }
           }
          }
         }

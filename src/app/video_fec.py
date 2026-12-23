@@ -35,7 +35,11 @@ WAIT_S = 0.015  # the longest a packet waits behind a gap for its frame's spares
 REORDER_S = 0.010  # without spares: the longest a packet waits behind a gap for a late (reordered) one
 ACTIVE_S = 2.0  # spares seen this recently: gaps are held WAIT_S for them, else REORDER_S
 KEEP = 1024  # recent data packets kept for rebuilding (by sequence number)
-JUMP = 512  # a jump of the sequence this big: the stream started again, nothing is held for it
+# A jump of the sequence this big: the stream started again, nothing is held for it. Forward only a jump no real loss
+# makes (rtp_relay.SEQ_JUMP; 512 packets are 1.4 s of 4 Mbit/s: a plain outage, audit 2.1.48 V4); back sooner: a camera
+# that counts from its start again must never be taken for late packets.
+JUMP = 3000
+JUMP_BACK = 512
 BURST_RUN = 3  # this many packets lost in a row and more = a break (the spares do not cover it)
 
 # --- GF(256), x^8 + x^4 + x^3 + x^2 + 1 (0x11D) --------------------------------------------------------------
@@ -283,7 +287,7 @@ class FecReceiver:
                 c["lost"] += run
                 c["burst" if run >= BURST_RUN else "scattered"] += run
             self._max_seq = seq
-        elif d >= JUMP or d <= -JUMP:
+        elif d >= JUMP or d <= -JUMP_BACK:
             self._max_seq = seq
             c["expected"] += 1
         else:  # late (reordered) or a duplicate: it was counted as lost, it was not
@@ -314,7 +318,7 @@ class FecReceiver:
                 self._progress_at = now
             return [(packet, arrival)] + self._release_run()
         if d < 0:
-            if d <= -JUMP:  # the camera's stream started again
+            if d <= -JUMP_BACK:  # the camera's stream started again
                 return self._restart(seq, packet, arrival)
             return []  # already skipped: a late packet never goes back into the picture
         if d >= JUMP:

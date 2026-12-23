@@ -8,6 +8,16 @@ import firmware_pin
 import own_firmware
 
 MAX_SWEEP_HOSTS = 254
+# A network larger than /24 (audit 2.1.48, U5: a /23…/16 home or office network, the camera in another /24 was never
+# found): this PC's own /24 is asked in full as before, the rest is only knocked on (one TCP connect each, so this PC
+# learns who is alive) and only the live addresses are asked who they are. Bounded: at most this many addresses a
+# search, the nearest to this PC first (about half a minute at KNOCK_WORKERS; a /20 in full), the rest is counted and
+# said, never swept.
+MAX_WIDE_HOSTS = 4094
+MIN_WIDE_PREFIX = 8
+KNOCK_WORKERS = 64
+KNOCK_TIMEOUT = 0.3
+KNOCK_PORT = 22  # the camera's SSH (Uhiles has only that; OpenIPC has it too)
 # Never through the Windows system proxy: the cameras are on the local network, and an Authorization header
 # must not leave for a proxy.
 _DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -54,6 +64,60 @@ def route_is_sweepable(network, interface=""):
     )
 
 
+def route_is_wide(network, interface=""):
+    """A private network larger than /24 on a real adapter: searched in part (plan_search)."""
+    try:
+        net = ipaddress.ip_network(network, strict=False)
+    except ValueError:
+        return False
+    return (
+        net.version == 4
+        and MIN_WIDE_PREFIX <= net.prefixlen < 24
+        and _private_ipv4(net.network_address)
+        and not any(h in interface.lower() for h in VIRTUAL_HINTS)
+    )
+
+
+def _wide_hosts(net, own, limit):
+    """(this PC's own /24 inside ``net``, up to ``limit`` other addresses nearest to it first, how many were left)."""
+    first, last = int(net.network_address) + 1, int(net.broadcast_address) - 1
+    home = int(own) & ~0xFF
+    mine = [str(ipaddress.IPv4Address(a)) for a in range(max(first, home + 1), min(last, home + 254) + 1)]
+    rest, step = [], 0
+    low_block, high_block = int(net.network_address) & ~0xFF, int(net.broadcast_address) & ~0xFF
+    while len(rest) < limit:
+        blocks = [home] if step == 0 else [home - step * 256, home + step * 256]
+        blocks = [b for b in blocks if low_block <= b <= high_block]
+        if not blocks and home - step * 256 < low_block and home + step * 256 > high_block:
+            break
+        for block in blocks:
+            edge = (block, block + 255) if step == 0 else range(block, block + 256)  # the own block: only its ends
+            for a in edge:
+                if first <= a <= last and len(rest) < limit:
+                    rest.append(str(ipaddress.IPv4Address(a)))
+        step += 1
+    return mine, rest, max(0, last - first + 1 - len(mine) - len(rest))
+
+
+def hosts_around(host, networks, limit=MAX_WIDE_HOSTS) -> list:
+    """The other addresses of ``host``'s network, its own /24 first, then the rest of a larger network of this PC
+    (``networks``: this PC's own, with their real masks) nearest first, at most ``limit`` of them. Private only."""
+    try:
+        own = ipaddress.IPv4Address(str(host))
+    except ValueError:
+        return []
+    if not _private_ipv4(str(own)):
+        return []
+    block = ipaddress.IPv4Network(f"{own}/24", strict=False)
+    out = [str(h) for h in block.hosts() if h != own]
+    for network in networks or ():
+        if route_is_wide(network) and own in ipaddress.ip_network(network, strict=False):
+            _mine, rest, _left = _wide_hosts(ipaddress.ip_network(network, strict=False), own, limit)
+            out.extend(rest)
+            break
+    return out
+
+
 def adapter_names() -> dict:
     """{this PC's IPv4 address: its adapter's name} («Wi-Fi», «vEthernet (WSL (Hyper-V firewall))»…), {} when unknown.
     Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, WireGuard, VPN) would be
@@ -71,21 +135,100 @@ def adapter_names() -> dict:
         return {}
 
 
-def plan_targets(interfaces, routes, known_hosts=(), names=None):
+def plan_search(interfaces, routes, known_hosts=(), names=None, wide_limit=MAX_WIDE_HOSTS) -> dict:
+    """{"targets": addresses asked in full (known hosts, every network up to /24, this PC's own /24 of a larger one),
+    "wide": the other addresses of the larger networks, nearest first, at most ``wide_limit`` (alive_hosts picks the
+    live ones), "skipped": how many addresses of those networks were left out}."""
     direct = {str(ipaddress.ip_address(h)) for h in known_hosts if _private_ipv4(h)}
     names = adapter_names() if names is None else names
-    networks = {}
+    networks, large = {}, {}
     for item in list(interfaces) + list(routes):
         network = item.get("network", "")
         name = item.get("name", item.get("interface", ""))
+        address = item.get("address") or item.get("interface") or ""
         name = names.get(item.get("interface") or item.get("address") or name, name)
         if route_is_sweepable(network, name):
             p = ipaddress.ip_network(network, strict=False)
             networks[str(p)] = p
+        elif route_is_wide(network, name):
+            p = ipaddress.ip_network(network, strict=False)
+            try:
+                own = ipaddress.ip_address(address)
+            except ValueError:
+                continue  # a larger network this PC has no address in (a route through a gateway): never swept
+            if own in p:
+                large[str(p)] = (p, own)
     targets = sorted(direct, key=lambda h: int(ipaddress.ip_address(h)))
+    seen = set(targets)
+
+    def add(into, hosts):
+        for host in hosts:
+            if host not in seen:
+                seen.add(host)
+                into.append(host)
+
     for net in sorted(networks.values(), key=lambda n: (int(n.network_address), n.prefixlen)):
-        targets.extend(str(h) for h in net.hosts() if str(h) not in direct)
-    return targets
+        add(targets, (str(h) for h in net.hosts()))
+    wide, skipped = [], 0
+    for net, own in sorted(large.values(), key=lambda n: (int(n[0].network_address), n[0].prefixlen)):
+        mine, rest, left = _wide_hosts(net, own, max(0, wide_limit - len(wide)))
+        add(targets, mine)
+        add(wide, rest)
+        skipped += left
+    return {"targets": targets, "wide": wide, "skipped": skipped}
+
+
+def plan_targets(interfaces, routes, known_hosts=(), names=None):
+    return plan_search(interfaces, routes, known_hosts, names)["targets"]
+
+
+def wide_note(plan) -> str:
+    """What a search of a network larger than this PC's /24 covered, in words ("" for an ordinary network)."""
+    wide, skipped = len(plan.get("wide") or ()), int(plan.get("skipped") or 0)
+    if not wide:
+        return ""
+    if not skipped:
+        return f"Мережа велика: перевірено й інші її частини ({wide} адрес)."
+    return (
+        f"Мережа дуже велика: перевірено найближчі {wide} адрес, ще {skipped} — ні. "
+        "Якщо камери немає у списку, впишіть її адресу вручну."
+    )
+
+
+def knock(host, port=KNOCK_PORT, timeout=KNOCK_TIMEOUT):
+    """One TCP connect: True when the port answered; a refusal still tells this PC the address's MAC. Never raises."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def alive_hosts(hosts, cancel, knock=knock, neighbours=None, progress=None) -> list:
+    """The addresses among ``hosts`` that are there: their SSH answered, or this PC learnt their network card address
+    while knocking (its neighbour table). One connect an address, KNOCK_WORKERS at a time; [] when cancelled."""
+    hosts = list(dict.fromkeys(hosts))
+    if not hosts or cancel.is_set():
+        return []
+    answered, done = set(), 0
+
+    def one(host):
+        return host, (not cancel.is_set() and bool(knock(host)))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=KNOCK_WORKERS, thread_name_prefix="knock") as pool:
+        for host, ok in pool.map(one, hosts):
+            done += 1
+            if ok:
+                answered.add(host)
+            if progress and (done % KNOCK_WORKERS == 0 or done == len(hosts)):
+                progress(done, len(hosts))
+    if cancel.is_set():
+        return []
+    try:
+        table = (neighbours or camera_identity.neighbour_macs)() or {}
+    except Exception:  # noqa: BLE001 - no table: only the addresses that answered
+        table = {}
+    return [h for h in hosts if h in answered or h in table]
 
 
 def system_routes():
@@ -95,12 +238,16 @@ def system_routes():
             text = subprocess.run(
                 ["route", "print", "-4"],
                 capture_output=True,
-                text=True,
+                # Windows prints it in the OEM code page (cp866 on a Ukrainian PC): read as ANSI (text=True), a byte
+                # ANSI has not left stdout None and every search failed (audit 2.1.48, U11).
+                encoding="oem",
+                errors="replace",
                 timeout=3,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ).stdout
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError, LookupError):
             return routes
+        text = text or ""
         pattern = re.compile(r"^\s*(\d+\.\d+\.\d+\.\d+)\s+(\d+\.\d+\.\d+\.\d+)\s+\S+\s+(\d+\.\d+\.\d+\.\d+)\s+\d+\s*$")
         for line in text.splitlines():
             match = pattern.match(line)

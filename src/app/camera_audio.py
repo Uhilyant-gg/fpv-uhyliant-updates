@@ -59,7 +59,8 @@ LEVEL_EVERY_S = 0.1  # the meter moves at most 10×/s
 # Real sound brings the tile back at once. Found from the decoded sound, whether the speakers are muted or not.
 SILENCE_S = 10.0
 SILENT_PEAK = 130  # ≈ −48 dBFS
-SILENT_TEXT = "камера шле тишу — мабуть, немає мікрофона"
+# A quiet room looks the same (bench 2.1.48, bug 6: «немає мікрофона» with a working one): only the silence is said.
+SILENT_TEXT = "зараз тихо: камера шле тишу"
 # The tile shows only once REAL sound came (2.1.5 on the owner's drone, 2026-12-10: no microphone on the board, the tile
 # flashed for the first SILENCE_S of every flight, until «no microphone» was proven): this many pieces in a row louder
 # than SILENT_PEAK (2 × 20 ms; one odd sample of the board's noise is no sound).
@@ -864,7 +865,7 @@ class AudioRuntime(QObject):
             return "off"
         if self._heard_at is not None and now - self._heard_at < PLAYING_S:
             if self._silence_from is not None and now - self._silence_from >= SILENCE_S:
-                return "silent"  # only zeros for SILENCE_S: no microphone on the board
+                return "silent"  # nothing but silence for SILENCE_S: a quiet room, or no microphone on the board
             return "no-output" if self._no_output and not self._muted else "playing"
         if self._device in self._heard:
             return "waiting"  # it sent sound before: a dropout
@@ -946,7 +947,7 @@ class AudioRuntime(QObject):
         if state == "silent":
             if self._quiet_top:
                 db = round(level_db(b"", self._quiet_top))
-                return f"камера шле лише шум ({db} дБ) — мабуть, немає мікрофона".replace("-", "−")
+                return f"зараз тихо: лише слабкий шум ({db} дБ)".replace("-", "−")
             return SILENT_TEXT
         if state == "no-output":
             return "на цьому ПК немає виходу звуку"
