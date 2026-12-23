@@ -10,7 +10,7 @@ ColumnLayout {
  property bool copied: false
  // Extra controls right next to the copy button (ServerPanel: «Новий код»).
  default property alias extra: copyRow.data
- Text { text: "Код запрошення для інших пілотів"; color: theme.textDim; font.pixelSize: 13 }
+ PlainText { text: "Код запрошення для інших пілотів"; color: theme.textDim; font.pixelSize: 13 }
  // The code is never shown, only copied (owner, 2026-12-07: a WireGuard code is too long).
  RowLayout {
   id: copyRow
@@ -21,9 +21,9 @@ ColumnLayout {
    Layout.preferredHeight: 44
    Accessible.name: "Копіювати код запрошення"
    onClicked: { groupServer.copyInviteCode(); root.copied = true; copiedTimer.restart() }
-   contentItem: Text { text: root.copied ? "✓ Скопійовано" : "⧉ Копіювати код запрошення"; leftPadding: 12; rightPadding: 12; color: root.copied ? theme.ok : theme.text; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: root.copied ? "✓ Скопійовано" : "⧉ Копіювати код запрошення"; leftPadding: 12; rightPadding: 12; color: root.copied ? theme.ok : theme.text; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    Timer { id: copiedTimer; interval: 2000; onTriggered: root.copied = false }
   }
  }
- Text { text: "Надішліть код пілоту. Він вставить його в «Доєднатися до сервера», а вам прийде запит на погодження."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+ PlainText { text: "Надішліть код пілоту. Він вставить його в «Доєднатися до сервера», а вам прийде запит на погодження."; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 }

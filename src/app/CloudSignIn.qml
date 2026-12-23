@@ -8,8 +8,8 @@ ColumnLayout {
  Theme { id: theme }
  property bool forgotten: false
  spacing: 10
- Text { text: root.forgotten ? "Новий пароль" : "Вхід в акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
- Text {
+ PlainText { text: root.forgotten ? "Новий пароль" : "Вхід в акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+ PlainText {
   visible: !root.forgotten
   text: "Акаунт, сервери, пристрої, паролі камер і налаштування прийдуть з хмари самі."
   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -17,19 +17,19 @@ ColumnLayout {
  GridLayout {
   columns: 2; columnSpacing: 12; rowSpacing: 8
   Layout.fillWidth: true
-  Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
+  PlainText { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
   TextField { id: email; objectName: "cloudEmail"; placeholderText: "name@example.com"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
-  Text { visible: root.forgotten && cloudAccount.codeSent; text: "Код із листа"; color: theme.text; font.pixelSize: 14 }
+  PlainText { visible: root.forgotten && cloudAccount.codeSent; text: "Код із листа"; color: theme.text; font.pixelSize: 14 }
   TextField { id: letter; visible: root.forgotten && cloudAccount.codeSent; objectName: "cloudLetterCode"; maximumLength: 20; Layout.fillWidth: true }
-  Text { visible: password.visible; text: root.forgotten ? "Новий пароль" : "Пароль"; color: theme.text; font.pixelSize: 14 }
+  PlainText { visible: password.visible; text: root.forgotten ? "Новий пароль" : "Пароль"; color: theme.text; font.pixelSize: 14 }
   TextField { id: password; visible: !root.forgotten || cloudAccount.codeSent; objectName: "cloudPassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
  }
- Text {
+ PlainText {
   visible: root.forgotten
   text: cloudAccount.codeSent ? "Введіть код із листа й новий пароль — усі дані акаунта лишаться." : "Надішлемо на пошту код, щоб задати новий пароль. Дані акаунта не зникнуть."
   color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
  }
- Text {
+ PlainText {
   objectName: "cloudSignInMessage"
   visible: text !== ""
   text: cloudAccount.busy ? "Зачекайте…" : cloudAccount.message

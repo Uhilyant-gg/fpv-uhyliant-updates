@@ -18,6 +18,8 @@
 // Storage: the rendezvous' own Durable Object class (worker.js Where) under the name «cam:<id>» — no new class, no
 // migration: {th: sha256(pass), rec: {removed: […]}}. A rendezvous id is 32 hex, so «cam:…» never meets one.
 
+import { network, readText } from "./limits.js";
+
 const ID = /^[0-9a-f]{32}$/;
 const KEY = /^[A-Za-z0-9+/]{43}=$/;
 const PASS = /^[A-Za-z0-9_-]{32,128}$/;
@@ -64,8 +66,8 @@ export async function setRemoved(env, id, keys) {
 }
 
 async function readBody(request) {
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  const text = await readText(request, MAX_BODY);
+  if (text === null) return null;
   if (!text) return {};
   try {
     const body = JSON.parse(text);
@@ -81,7 +83,7 @@ export async function cameraRequest(request, env, url, ip) {
   const [, id, what] = match;
   const pass = bearer(request);
   if (!PASS.test(pass)) return json({ error: "token" }, 401);
-  const hits = env.WHERE.get(env.WHERE.idFromName("cam-ip:" + ip));
+  const hits = env.WHERE.get(env.WHERE.idFromName("cam-ip:" + network(ip)));
   if (!(await hits.hit(PER_HOUR))) return json({ error: "too many" }, 429);
   const where = slot(env, id);
   const th = await sha256hex(pass);

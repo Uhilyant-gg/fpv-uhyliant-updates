@@ -13,8 +13,9 @@
 //   writes only into an object that holds nothing.
 //
 // What is copied: accounts (without their sessions) and their data, groups, the cameras' records, licences, camera
-// passes and the token pins of the rendezvous ids. Not copied: sessions, one-time codes, rate-limit counters, the made-up
-// salts of unknown e-mails, IP addresses and the rendezvous records themselves (stations rewrite them in minutes).
+// passes and the token pins of the rendezvous ids. Not copied: sessions, one-time codes, rate-limit counters («hits:*»,
+// whose names hold the caller's network, limits.js), the made-up salts of unknown e-mails, IP addresses and the
+// rendezvous records themselves (stations rewrite them in minutes).
 //
 // Names: an object is reached by the name it was made with, and an id belongs to its namespace, so a restore into
 // another Cloudflare account needs the names. Those of accounts, groups, cameras and codes are worked out from the data
@@ -22,6 +23,7 @@
 // own name from their next use (worker.js Where.keepName).
 
 import { DurableObject } from "cloudflare:workers";
+import { readText } from "./limits.js";
 
 export const VERSION = 1;
 export const KINDS = { where: "WHERE", account: "ACCOUNT", licences: "LICENCES_DB", groups: "GROUPS" };
@@ -342,8 +344,8 @@ export async function backupRequest(request, env, url) {
   const given = (request.headers.get("authorization") || "").replace(/^Bearer /, "");
   if (!same(await sha256hex(given), await sha256hex(String(secret)))) return json({ error: "token" }, 403);
   if (request.method !== "POST") return json({ error: "method" }, 405);
-  const text = await request.text();
-  if (text.length > (what === "copy" ? MAX_ASK : MAX_GIVEN)) return json({ error: "too big" }, 413);
+  const text = await readText(request, what === "copy" ? MAX_ASK : MAX_GIVEN);
+  if (text === null) return json({ error: "too big" }, 413);
   const result = await theCopy(env)[what](text);
   return json(result.body, result.status);
 }

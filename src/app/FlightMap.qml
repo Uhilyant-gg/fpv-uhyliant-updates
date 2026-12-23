@@ -357,12 +357,12 @@ Item {
       objectName: "weatherWind"
       visible: root.overlays.showWind
       anchors.centerIn: parent
-      Text {
+      PlainText {
        anchors.horizontalCenter: parent.horizontalCenter
        text: "↑"; color: "white"; font.pixelSize: 26; font.bold: true; style: Text.Outline; styleColor: "#102030"
        rotation: modelData.dir + 180  // the wind comes FROM dir: the arrow shows where it blows to
       }
-      Text {
+      PlainText {
        anchors.horizontalCenter: parent.horizontalCenter
        text: Math.round(modelData.wind) + " м/с"; color: "white"; font.pixelSize: 11; font.bold: true; style: Text.Outline; styleColor: "#102030"
       }
@@ -409,7 +409,7 @@ Item {
       width: parent.width; height: 22; radius: 6
       readonly property bool lit: modelData.index === root.hoveredMark
       color: lit ? "#ffd93a4e" : "#e6ff6678"; border.color: lit ? "#ffd84d" : "white"; border.width: lit ? 2.5 : 1.5
-      Text { id: label; anchors.centerIn: parent; text: parent.lit ? modelData.name + " ✕" : modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
+      PlainText { id: label; anchors.centerIn: parent; text: parent.lit ? modelData.name + " ✕" : modelData.name; color: "white"; font.bold: true; font.pixelSize: 12 }
      }
      Rectangle { anchors.horizontalCenter: parent.horizontalCenter; y: 22; width: 2; height: 12; color: "white" }
     }
@@ -426,7 +426,7 @@ Item {
     id: homeMark
     width: 22; height: 22; radius: 11
     color: "#e627d59a"; border.color: "white"; border.width: 2
-    Text { anchors.centerIn: parent; text: "H"; color: "#06130d"; font.bold: true; font.pixelSize: 12 }
+    PlainText { anchors.centerIn: parent; text: "H"; color: "#06130d"; font.bold: true; font.pixelSize: 12 }
    }
   }
   MapQuickItem {
@@ -470,7 +470,7 @@ Item {
    sourceItem: Rectangle {
     width: lostText.implicitWidth + 8; height: lostText.implicitHeight + 4; radius: 4
     color: "#cc0b1420"
-    Text { id: lostText; anchors.centerIn: parent; text: root.lostSeconds + " с"; color: "#d5dde5"; font.pixelSize: 11; font.bold: true }
+    PlainText { id: lostText; anchors.centerIn: parent; text: root.lostSeconds + " с"; color: "#d5dde5"; font.pixelSize: 11; font.bold: true }
    }
   }
  }
@@ -594,7 +594,7 @@ Item {
    width: 34; height: 30; padding: 0
    font.pixelSize: 14
    background: Rectangle { radius: 6; color: parent.on ? "#e01d3a2f" : (parent.hovered ? "#e040566e" : "#cc132235"); border.color: parent.on ? "#27d59a" : "#5f7f9e" }
-   contentItem: Text { text: parent.text; font: parent.font; color: "#f4f7fb"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: parent.text; font: parent.font; color: "#f4f7fb"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
   }
   MapButton {
    objectName: "flightMapFollow"
@@ -656,7 +656,7 @@ Item {
     }
     Button { id: addButton; objectName: "flightMapMgrsAdd"; text: "＋"; width: 34; onClicked: if (mapMarks.addMgrs(mgrsField.text, "")) { mgrsField.text = ""; root.showLastMark(); root.logLastMark() } }
    }
-   Text { id: marksMessage; visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
+   PlainText { id: marksMessage; visible: root.marksAvailable && mapMarks.message !== ""; text: root.marksAvailable ? mapMarks.message : ""; color: "#b7c8da"; font.pixelSize: 11; wrapMode: Text.Wrap; width: marksColumn.width }
    // The list scrolls; «Прибрати всі» under it is always in sight.
    Flickable {
     id: marksList
@@ -678,7 +678,7 @@ Item {
      Button {
       width: marksColumn.width - 34
       height: 26; padding: 2
-      contentItem: Text { text: modelData.name + "   " + modelData.mgrs; color: "#f4f7fb"; font.pixelSize: 12; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
+      contentItem: PlainText { text: modelData.name + "   " + modelData.mgrs; color: "#f4f7fb"; font.pixelSize: 12; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: 4; color: parent.hovered ? "#22364b" : "transparent" }
       // A click shows the point and copies its MGRS; the right button copies latitude, longitude.
       onClicked: { root.showPoint(modelData.lat, modelData.lon); root.copy(modelData.mgrs) }
@@ -709,7 +709,7 @@ Item {
      visible: root.clearAsked
      width: parent.width
      spacing: 4
-     Text { text: "Прибрати всі " + clearArea.count + " точок з мапи?"; color: "#f4f7fb"; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap; width: parent.width }
+     PlainText { text: "Прибрати всі " + clearArea.count + " точок з мапи?"; color: "#f4f7fb"; font.pixelSize: 12; font.bold: true; wrapMode: Text.Wrap; width: parent.width }
      Row {
       spacing: 6
       Button { objectName: "flightMapMarksClearYes"; text: "Так"; width: 70; height: 28; onClicked: { root.clearAsked = false; mapMarks.clear() } }
@@ -741,14 +741,14 @@ Item {
    id: windRow
    anchors.centerIn: parent
    spacing: 6
-   Text {
+   PlainText {
     id: windArrow
     text: "➜"
     color: "#7fd3ff"; font.pixelSize: 16; font.bold: true
     // Where the wind blows to, turned with the map.
     rotation: parent.parent.windAvailable ? windRuntime.wind.fromDeg + 180 - 90 - view.map.bearing : 0
    }
-   Text {
+   PlainText {
     id: windText
     width: Math.min(implicitWidth, root.width - 70 - windArrow.width)
     elide: Text.ElideRight
@@ -769,7 +769,7 @@ Item {
   width: Math.min(droneMgrs.implicitWidth + 10, root.width - 26); height: droneMgrs.implicitHeight + 4
   color: "#99000000"
   readonly property string mgrs: root.marksAvailable && root.hasDrone ? mapMarks.mgrsOf(root.drone.latitude, root.drone.longitude) : ""
-  Text { id: droneMgrs; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 10); elide: Text.ElideRight; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs + (root.fromStarlink ? " · джерело: Starlink" : "") : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
+  PlainText { id: droneMgrs; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 10); elide: Text.ElideRight; text: parent.mgrs !== "" ? "Дрон: " + parent.mgrs + (root.fromStarlink ? " · джерело: Starlink" : "") : ""; color: "#f4f7fb"; font.pixelSize: 11; font.bold: true }
   // A click copies the coordinates as written (MGRS); the right button copies latitude, longitude.
   MouseArea {
    anchors.fill: parent
@@ -787,7 +787,7 @@ Item {
   anchors.bottomMargin: crowded ? droneMgrsBox.height + 2 : 0
   width: Math.min(credit.implicitWidth + 8, root.width - 4); height: credit.implicitHeight + 2
   color: "#99000000"
-  Text { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: (root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics") + (root.overlays && root.overlays.showObstacles ? ", перешкоди © OpenStreetMap contributors" : "") + (root.overlays && root.overlays.anyWeather ? ", погода Open-Meteo.com" : ""); color: "#dddddd"; font.pixelSize: 9 }
+  PlainText { id: credit; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 8); elide: Text.ElideRight; text: (root.lookKnown ? mapTiles.credit : "© Esri, Maxar, Earthstar Geographics") + (root.overlays && root.overlays.showObstacles ? ", перешкоди © OpenStreetMap contributors" : "") + (root.overlays && root.overlays.anyWeather ? ", погода Open-Meteo.com" : ""); color: "#dddddd"; font.pixelSize: 9 }
  }
 
  // One line of the map's messages: as wide as its words, wrapped when the map is narrow.
@@ -797,7 +797,7 @@ Item {
   anchors.horizontalCenter: parent.horizontalCenter
   width: Math.min(noteText.implicitWidth + 16, root.width - 12); height: noteText.height + 8; radius: 6
   color: "#cc0b1420"
-  Text { id: noteText; anchors.centerIn: parent; width: parent.width - 16; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#dddddd"; font.pixelSize: 11 }
+  PlainText { id: noteText; anchors.centerIn: parent; width: parent.width - 16; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: "#dddddd"; font.pixelSize: 11 }
  }
  // The passing messages, stacked above the bottom line (credit and coordinates): they never cover one another.
  Column {
@@ -818,7 +818,7 @@ Item {
     id: undoRow
     anchors.centerIn: parent
     spacing: 10
-    Text { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, root.width - 130); elide: Text.ElideRight; text: root.marksAvailable ? mapMarks.undoText : ""; color: "#f4f7fb"; font.pixelSize: 12 }
+    PlainText { anchors.verticalCenter: parent.verticalCenter; width: Math.min(implicitWidth, root.width - 130); elide: Text.ElideRight; text: root.marksAvailable ? mapMarks.undoText : ""; color: "#f4f7fb"; font.pixelSize: 12 }
     Button { objectName: "flightMapUndoButton"; text: "Скасувати"; height: 26; font.pixelSize: 12; onClicked: { undoTimer.stop(); mapMarks.undoRemove() } }
    }
   }

@@ -38,7 +38,7 @@ Popup {
         spacing: 10
         RowLayout {
             Layout.fillWidth: true
-            Text {
+            PlainText {
                 text: "Підсумок польоту"
                 color: theme.text
                 font.pixelSize: 20
@@ -47,7 +47,7 @@ Popup {
             Item {
                 Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 text: (blackBox.lastSummary.camera || "") + (blackBox.lastSummary.started ? " · " + blackBox.lastSummary.started : "")
                 color: theme.textDim
                 font.pixelSize: 13
@@ -61,7 +61,7 @@ Popup {
             radius: 9
             color: flightSummaryPopup.level === "bad" ? theme.badTint : flightSummaryPopup.level === "ok" ? theme.okTint : theme.warnTint
             border.color: flightSummaryPopup.levelColor
-            Text {
+            PlainText {
                 id: verdictText
                 anchors.verticalCenter: parent.verticalCenter
                 x: 14
@@ -89,20 +89,20 @@ Popup {
                         id: tileColumn
                         anchors.centerIn: parent
                         spacing: 2
-                        Text {
+                        PlainText {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: modelData.label
                             color: theme.textDim
                             font.pixelSize: 12
                         }
-                        Text {
+                        PlainText {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: modelData.value
                             color: theme.text
                             font.pixelSize: 18
                             font.bold: true
                         }
-                        Text {
+                        PlainText {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: modelData.hint || " "  // a blank line keeps the tiles the same height
                             color: theme.textFaint
@@ -113,7 +113,7 @@ Popup {
             }
         }
         // 3. Every time the link went: how fast video, telemetry and control came back by themselves (owner 2026-12-11).
-        Text {
+        PlainText {
             objectName: "flightSummaryRecovery"
             visible: text !== ""
             text: (blackBox.lastVerdict.recovery || {}).text || ""
@@ -126,7 +126,7 @@ Popup {
         }
         Repeater {
             model: ((blackBox.lastVerdict.recovery || {}).lines || []).slice(0, 6)
-            delegate: Text {
+            delegate: PlainText {
                 required property var modelData
                 objectName: "flightSummaryRecoveryLine"
                 text: modelData
@@ -138,7 +138,7 @@ Popup {
             }
         }
         // 2. What went wrong: one line per real cause, with its time.
-        Text {
+        PlainText {
             visible: (blackBox.lastVerdict.causes || []).length > 0
             text: "Що сталося"
             color: theme.textDim
@@ -161,7 +161,7 @@ Popup {
                     radius: 4
                     color: modelData.level === "bad" ? theme.bad : theme.warn
                 }
-                Text {
+                PlainText {
                     text: modelData.text
                     color: theme.text
                     font.pixelSize: 15
@@ -170,7 +170,7 @@ Popup {
                 }
             }
         }
-        Text {
+        PlainText {
             objectName: "flightSummaryNote"
             text: flightSummaryPopup.shortVisit ? "Політ коротший за 20 с без арму: у польотні логи не записано." : "Усі деталі польоту записано в польотні логи."
             color: theme.textDim
@@ -191,7 +191,7 @@ Popup {
                     flightSummaryPopup.close();
                     lostConfirm.ask(cameraId, blackBox.lastSummary.camera || "");
                 }
-                contentItem: Text {
+                contentItem: PlainText {
                     text: parent.text
                     font: parent.font
                     color: "white"
@@ -220,7 +220,7 @@ Popup {
                     flightSummaryPopup.reconnect(cameraId);
                 }
                 // Green (owner 2026-12-15), as «⚠ Втрачено» is red.
-                contentItem: Text {
+                contentItem: PlainText {
                     text: parent.text
                     font: parent.font
                     color: "white"

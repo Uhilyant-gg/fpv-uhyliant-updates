@@ -12,6 +12,7 @@
 //   needs no token, so the id is what keeps a record from strangers; the older hub id (sha256 of the hub's public
 //   key, which every invitation code carries) is written only while one of its cameras still holds it.
 // GET /v1/where/<id>   → {"rec": {...}, "ip": "<writer's public IP>", "at": <unix s>, "you": "<caller's IP>"}  or 404
+//   (at most READS_PER_MINUTE a minute from one network, limits.js)
 // GET /v1/ip           → {"ip": "<caller's public IP>"}
 // DELETE /v1/where/<id> Authorization: Bearer <MEET_ADMIN secret>  → the id is free again (the owner's escape when a
 //   hub lost its token; audit 2026-12-15, B10).
@@ -41,6 +42,7 @@ import { backupRequest, backupWatch, restore, snapshot } from "./backup.js";
 import { licenceRequest } from "./licence.js";
 import { deleteAccount, groupRequest } from "./group.js";
 import { cameraRequest } from "./camera.js";
+import { network, readsTooOften, readText } from "./limits.js";
 
 export { Account } from "./account.js";
 export { Licences } from "./licence.js";
@@ -170,11 +172,11 @@ async function turnCredentials(request, env, id, ip) {
   // Not the owner's hub = no key here (the station says «ключ TURN не поставлено», never relays on his bill).
   if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN || !allowedHubs(env).has(id)) return json({ error: "no turn" }, 501);
   if (!(await where.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
-  const caller = env.WHERE.get(env.WHERE.idFromName("turn-ip:" + ip));
+  const caller = env.WHERE.get(env.WHERE.idFromName("turn-ip:" + network(ip)));
   if (!(await caller.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
   let ttl = 600;
   try {
-    const asked = JSON.parse((await request.text()) || "{}");
+    const asked = JSON.parse((await readText(request, MAX_BODY)) || "{}");
     if (asked && Number.isInteger(asked.ttl)) ttl = Math.min(MAX_TTL, Math.max(60, asked.ttl));
   } catch {
     // no body or not JSON: the default
@@ -205,20 +207,21 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const ip = request.headers.get("cf-connecting-ip") || "";
+    const net = network(ip); // what the limits count by
     if (url.pathname === "/v1/ip") return json({ ip });
     if (url.pathname.startsWith("/v1/backup/")) return backupRequest(request, env, url);
     if (url.pathname === "/v1/account/delete") {
-      if (await limited(env, ip, "delete", 20)) return json({ error: "too many" }, 429);
+      if (await limited(env, net, "delete", 20)) return json({ error: "too many" }, 429);
       return deleteAccount(request, env);
     }
     if (url.pathname.startsWith("/v1/group/")) {
-      if (await limited(env, ip, "group", 1200)) return json({ error: "too many" }, 429);
-      return groupRequest(request, env, url, ip);
+      if (await limited(env, net, "group", 1200)) return json({ error: "too many" }, 429);
+      return groupRequest(request, env, url, net);
     }
     if (url.pathname === "/v1/data" || url.pathname.startsWith("/v1/account/"))
-      return accountRequest(request, env, url, ip);
+      return accountRequest(request, env, url, net);
     if (url.pathname.startsWith("/v1/licence/")) {
-      if (await limited(env, ip, "licence", 600)) return json({ error: "too many" }, 429);
+      if (await limited(env, net, "licence", 600)) return json({ error: "too many" }, 429);
       return licenceRequest(request, env, url, (r) => sessionEmail(r, env));
     }
     if (url.pathname.startsWith("/v1/cam/")) return cameraRequest(request, env, url, ip);
@@ -229,6 +232,7 @@ export default {
     const where = env.WHERE.get(env.WHERE.idFromName(match[1]));
 
     if (request.method === "GET") {
+      if (readsTooOften(net)) return json({ error: "too many" }, 429);
       const stored = await where.get();
       if (!stored) return json({ error: "unknown" }, 404);
       return json({ rec: stored.rec, ip: stored.ip, at: stored.at, you: ip });
@@ -237,8 +241,8 @@ export default {
     if (request.method === "PUT") {
       const token = bearer(request);
       if (token.length < 20 || token.length > 200) return json({ error: "token" }, 401);
-      const body = await request.text();
-      if (body.length > MAX_BODY) return json({ error: "too big" }, 413);
+      const body = await readText(request, MAX_BODY);
+      if (body === null) return json({ error: "too big" }, 413);
       let rec;
       try {
         rec = JSON.parse(body);

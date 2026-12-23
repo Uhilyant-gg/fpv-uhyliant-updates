@@ -120,7 +120,7 @@ assert box is not None and box.property('visible'), 'the block is there for a ca
 assert 'c1' in asked and '5f0c-stream-uuid' not in asked, asked
 assert 'watch:c1' in asked, asked
 def texts(item, out):
-    drawn = item.metaObject().className().startswith('QQuickText')  # a HoverHint's text is no line on screen
+    drawn = item.inherits('QQuickText')  # a HoverHint's text is no line on screen
     if drawn and item.property('visible') and item.property('text'):
         out.append(str(item.property('text')))
     for child in item.childItems():

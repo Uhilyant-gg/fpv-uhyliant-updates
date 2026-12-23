@@ -27,6 +27,7 @@
 // All of the ledger is one Durable Object (one at a time: a balance is never spent twice).
 
 import { DurableObject } from "cloudflare:workers";
+import { readText } from "./limits.js";
 import { provider } from "./payments.js";
 import { restore, snapshot } from "./backup.js";
 
@@ -187,8 +188,8 @@ const on = (env) => String(env.LICENCES || "").trim().toLowerCase() === "on";
 const ledgerObject = (env) => env.LICENCES_DB.get(env.LICENCES_DB.idFromName("ledger"));
 
 async function body(request) {
-  const text = await request.text();
-  if (text.length > 16384) return null;
+  const text = await readText(request, 16384);
+  if (text === null) return null;
   try {
     const value = JSON.parse(text);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;

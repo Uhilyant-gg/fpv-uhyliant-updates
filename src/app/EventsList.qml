@@ -21,8 +21,8 @@ ColumnLayout {
             objectName: row.obj || events.rowName
             Layout.fillWidth: true
             spacing: 6
-            Text { text: String(row.time || "").slice(0, events.timeLength); color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.minimumWidth: 36; Layout.alignment: Qt.AlignTop }
-            Text {
+            PlainText { text: String(row.time || "").slice(0, events.timeLength); color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.minimumWidth: 36; Layout.alignment: Qt.AlignTop }
+            PlainText {
                 text: row.text || ""
                 color: row.level === "bad" || row.level === "warn" ? theme.winTextOf(row.level) : theme.winText2
                 font.family: theme.font; font.pixelSize: 13
@@ -31,7 +31,7 @@ ColumnLayout {
             }
         }
     }
-    Text {
+    PlainText {
         objectName: events.moreName
         visible: events.rows.length > events.limit
         text: "і ще " + (events.rows.length - events.limit) + " раніше"

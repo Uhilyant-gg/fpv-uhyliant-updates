@@ -31,7 +31,7 @@ const source = database(mod, { ...mail, BACKUP_KEY: workerKey(key), BACKUP_TOKEN
 const here = await listen(mod, source);
 
 async function call(server, method, path, body, token) {
-  const headers = { "x-uh-api": "2", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await real(server.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...(await response.json()) };
 }
@@ -49,11 +49,11 @@ async function account(email, n, server = here) {
 }
 const camera = (name) => createHash("sha256").update("uh-device\n" + name).digest("hex");
 const wg = (n) => Buffer.alloc(32, n).toString("base64");
-const node = (n) => String(n).repeat(10);
+const node = (n) => createHash("sha256").update(wg(n)).digest("hex").slice(0, 10); // group.js nodeOf
 
 // --- a cloud with something of every kind ------------------------------------------------------------------
 const owner = await account("owner@example.com", 1);
-const admin = await account("admin@example.com", 2);
+let admin = await account("admin@example.com", 2);
 const pilot = await account("pilot@example.com", 3);
 const developer = await account(DEVELOPER, 4);
 const document = {
@@ -83,6 +83,23 @@ assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("chip-2"), 
 assert.equal((await post("/v1/licence/admin/grant", { email: "pilot@example.com", n: 5 }, developer)).balance, 5);
 assert.equal((await post("/v1/licence/use", { device: camera("chip-2"), label: "Дрон 2" }, pilot)).spent, 1);
 
+// «Вийти на всіх інших ПК» (the admin's station leaves, the password generation goes up) and the group's server says it
+// has applied it: the new fields of 2.1.49, and the counters and codes that hold the caller's network.
+const left = await post("/v1/account/password", { salt: salt(8), authKey: password(8), current: password(2), keep: "" }, admin);
+assert.equal(left.status, 200, left.error);
+assert.equal(left.groups.length, 1);
+admin = left.session;
+const gen = left.groups[0].gen;
+assert.ok(gen > 0);
+assert.equal((await post(`/v1/group/${gid}/hub`, { node: node(9), key: wg(9), endpoints: ["1.2.3.4:51847"], applied: gen }, owner)).status, 200);
+assert.equal((await post("/v1/account/login", { email: "owner@example.com", authKey: password(0) })).status, 403);
+assert.equal((await post("/v1/account/forgot", { email: "owner@example.com" })).status, 200);
+const holds = (env) => [...env.ACCOUNT.entries()].map(([, object]) => object);
+const keys = [];
+for (const object of holds(source)) keys.push(...(await object.ctx.storage.list()).keys());
+assert.ok(keys.some((k) => k.startsWith("hits:") && k.includes("127.0.0.1")), "a counter with the network is there");
+assert.ok(keys.includes("code:reset"), "a one-time code is there");
+
 const CAM = "c".repeat(32);
 const PASS = "camera-pass-".padEnd(40, "p");
 assert.equal((await put(`/v1/cam/${CAM}/pass`, {}, PASS)).status, 200);
@@ -110,6 +127,7 @@ assert.equal((await post("/v1/backup/copy", {}, "x".repeat(64))).status, 403);
 assert.equal((await post("/v1/backup/copy", {}, "")).status, 403);
 assert.equal((await post("/v1/backup/restore", {}, TOKEN)).status, 404, "no restore without RESTORE_TOKEN");
 assert.equal((await get("/v1/backup/copy", TOKEN)).status, 405);
+assert.equal((await post("/v1/backup/copy", { step: "dump", more: "x".repeat(20000) }, TOKEN)).status, 413);
 assert.equal((await post("/v1/backup/copy", { step: "dump", run: "0".repeat(32), n: 0, objects: [["account", "nonsense"]] }, TOKEN)).status, 400);
 
 // --- the copy, by the script of the private repository ------------------------------------------------------
@@ -151,6 +169,8 @@ assert.ok(!second.counts.unnamed_where);
 // --- restore into an empty database and compare record by record -------------------------------------------
 const copyText = readFileSync(join(folder, second.name + ".uhb"), "utf8");
 const copy = openCopy(copyText, key);
+assert.ok(!JSON.stringify(copy.objects).includes("127.0.0.1"), "no network address is copied");
+assert.ok(!copy.objects.some((o) => Object.keys(o.data).some((k) => /^(hits|code|writes|fake)/.test(k))), "no counters, no codes");
 const fresh = () => database(mod, { ...mail, RESTORE_TOKEN: RESTORE });
 const stored = (env) => Object.values(env).flatMap((s) => (s?.listed ? s.listed() : [])).filter((o) => o.hasStoredData).length;
 const cloudflare = (server) => ({ base: server.url + "/client/v4", token: "read-only", account: "local" });
@@ -192,6 +212,10 @@ assert.deepEqual(group.members.map((m) => m.role).sort(), ["admin", "owner", "pi
 assert.equal(group.cameras.length, 2);
 assert.equal(group.code, code);
 assert.equal(group.hub.key, wg(9));
+assert.equal(group.hub.applied, gen, "what the group's server had applied");
+assert.equal(group.passwordGen, gen);
+assert.deepEqual(group.members.flatMap((m) => m.stations.map((s) => s.node)), [node(3)], "the station taken off stays off");
+assert.equal((await post("/v1/account/login", { email: "admin@example.com", authKey: password(8) }, undefined, there)).status, 200);
 const pilotAgain = await post("/v1/account/login", { email: "pilot@example.com", authKey: password(3) }, undefined, there);
 assert.equal((await get("/v1/licence/me", pilotAgain.session, there)).balance, 4);
 assert.equal((await get("/v1/licence/device?d=" + camera("chip-2"), undefined, there)).bound, true);
@@ -292,7 +316,7 @@ console.log("  refused with nothing written: not empty, another key, cut, change
 
 // --- failed, empty and suddenly smaller copies; old ones ------------------------------------------------------
 assert.equal((await post("/v1/account/delete", { authKey: password(1) }, owner)).status, 200);
-assert.equal((await post("/v1/account/delete", { authKey: password(2) }, admin)).status, 200);
+assert.equal((await post("/v1/account/delete", { authKey: password(8) }, admin)).status, 200);
 assert.equal((await post("/v1/account/delete", { authKey: password(3) }, pilot)).status, 200);
 await assert.rejects(backup(noon + DAY), /much SMALLER/);
 let kept = await store.list();

@@ -17,6 +17,6 @@ CheckBox {
   border.color: cb.checked ? theme.winAccentFill : theme.winBorderStrong
   Icon { anchors.centerIn: parent; visible: cb.checked; name: "check"; size: 14; color: "#ffffff" }
  }
- contentItem: Text { leftPadding: cb.indicator.width + 6; text: cb.text; font: cb.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
+ contentItem: PlainText { leftPadding: cb.indicator.width + 6; text: cb.text; font: cb.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
  HoverHint { text: cb.hint }
 }
