@@ -11,8 +11,9 @@
 // GET /v1/cam/<id>/removed   Authorization: Bearer <the pass>   → {"removed": [<station WireGuard key>, …]}
 //   The camera asks this every 2 minutes while on the ground; 403 for any other pass.
 // PUT /v1/cam/<id>/removed   Authorization: Bearer <the pass>   body {"removed": [<key>, …]} (≤ 64)
-//   A station that holds the pass (its owner's) writes the list; the group in the cloud (step 3/5) calls
-//   setRemoved() below for every camera of a group a station was removed from.
+//   A station that holds the pass (its owner's) writes the list.
+// These calls stay for one release for the stations and cameras of 2.1.49 and older: a camera with the direct tunnels
+// asks «who has to go» in its look (box.js `have` → `gone`), which needs no second list and never lapses.
 // <id> = the camera's id in the rendezvous (sha256 of its WireGuard public key, first 32 hex; meet.py camera_id).
 //
 // Storage: the rendezvous' own Durable Object class (worker.js Where) under the name «cam:<id>» — no new class, no
@@ -51,18 +52,6 @@ export function cleanRemoved(list) {
   if (!Array.isArray(list)) return null;
   const out = [...new Set(list.filter((k) => typeof k === "string" && KEY.test(k)))].sort();
   return out.length <= MAX_REMOVED ? out : null;
-}
-
-// The group in the cloud (step 3/5): a station removed from a group → every camera of that group (server side, no pass).
-export async function setRemoved(env, id, keys) {
-  if (!ID.test(id)) return false;
-  const removed = cleanRemoved(keys);
-  if (!removed) return false;
-  const where = slot(env, id);
-  const stored = await where.raw();
-  if (!stored || !stored.th) return false; // a camera with no pass yet cannot ask anyway
-  await where.put(stored.th, { removed }, "cloud");
-  return true;
 }
 
 async function readBody(request) {

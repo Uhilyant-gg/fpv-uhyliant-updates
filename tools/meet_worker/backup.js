@@ -13,7 +13,8 @@
 //   writes only into an object that holds nothing.
 //
 // What is copied: accounts (without their sessions) and their data, groups, the cameras' records, licences, camera
-// passes and the token pins of the rendezvous ids. Not copied: sessions, one-time codes, rate-limit counters («hits:*»,
+// passes, the token pins of the rendezvous ids and which camera a mailbox is (box.js «cam»). Not copied: letters and
+// what a mailbox wants, one-time words, sessions, one-time codes, rate-limit counters («hits:*»,
 // whose names hold the caller's network, limits.js), the made-up salts of unknown e-mails, IP addresses and the
 // rendezvous records themselves (stations rewrite them in minutes).
 //
@@ -75,6 +76,7 @@ export function durable(kind, entries) {
       const rec = value.rec && Array.isArray(value.rec.removed) ? { removed: value.rec.removed } : null;
       data.w = { th: value.th, rec, ip: "", at: value.at };
     }
+    if (kind === "where" && key === "cam") data.cam = value;
     if (kind === "account" && key === "a") data.a = { ...value, sessions: [] };
     if (kind === "account" && key === "data") data.data = value;
     if (kind === "licences") data[key] = value;
@@ -173,7 +175,8 @@ function counted(counts, kind, data, name) {
   if (data.a) add("accounts");
   if (data.g) add("groups");
   if (data.c) add("cameras");
-  if (kind === "where") add(data.w.rec ? "passes" : "places");
+  if (kind === "where" && data.w) add(data.w.rec ? "passes" : "places");
+  if (kind === "where" && data.cam) add("boxes");
   if (kind === "licences") add("licences", Object.keys(data).filter((k) => k.startsWith("acct:")).length);
   if (!name) add("unnamed_" + kind);
 }

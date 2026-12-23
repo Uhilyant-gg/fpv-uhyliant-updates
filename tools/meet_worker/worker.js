@@ -1,7 +1,8 @@
 // «Довідник» (rendezvous) for FPV Uhyliant: where a station / camera is now.
 // The same worker keeps the stations' cloud accounts: /v1/account/* and /v1/data, see account.js; and the firmware
 // licences: /v1/licence/*, see licence.js; the groups: /v1/group/* and /v1/account/delete, see group.js; and the
-// cameras' own passes and removed stations: /v1/cam/*, see camera.js.
+// cameras' own passes and removed stations: /v1/cam/*, see camera.js; and the mailbox of the direct tunnels:
+// /v1/look/*, see box.js.
 // Owner's choice 2026-12-07 («2 зараз, 1 потім»): no relay, only addresses, so a camera finds its group PC after the
 // PC changed network (and both punch through NAT at once).
 //
@@ -26,6 +27,8 @@
 //   Only the owner's hubs (audit 2026-12-15, B5): the worker secret TURN_HUBS lists their ids (comma-separated,
 //   tools/meet_hub_id.py prints this PC's); any other id gets 501 like a worker without a key, so nobody else relays
 //   on the owner's bill. At most TURN_PER_HOUR answers per hub id and per caller address an hour.
+//   Also (direct tunnels, PR 1) Authorization: Bearer <account id>.<session> of an account that is in a group: every
+//   station then has its own tunnel end and no hub to relay for it. <id> is that station's own id; counted per account.
 //
 // Storage (owner, 2026-12-08: video back in under 10 s after the PC changed network): one Durable Object per id,
 // SQLite-backed (the kind the free plan has). A new record is seen by the next read wherever it comes from; Workers
@@ -40,8 +43,9 @@ import { DurableObject } from "cloudflare:workers";
 import { accountRequest, keepMailKey, limited, sessionEmail, tellDevelopers } from "./account.js";
 import { backupRequest, backupWatch, restore, snapshot } from "./backup.js";
 import { licenceRequest } from "./licence.js";
-import { deleteAccount, groupRequest } from "./group.js";
+import { deleteAccount, groupRequest, inGroup } from "./group.js";
 import { cameraRequest } from "./camera.js";
+import { boxCamera, boxLetter, boxLook, boxRefused, lookRequest } from "./box.js";
 import { network, readsTooOften, readText } from "./limits.js";
 
 export { Account } from "./account.js";
@@ -55,6 +59,7 @@ const TURN_PER_HOUR = 30;
 const MAX_BODY = 2048;
 const ID = /^[0-9a-f]{32}$/;
 const DAILY = "43 5 * * *"; // the same text as in wrangler.toml
+const SESSION = /^([0-9a-f]{32})\.[0-9a-f]{64}$/;
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -146,6 +151,23 @@ export class Where extends DurableObject {
   async alarm() {
     await this.read(); // the record goes after TTL_S without a write; its writer keeps the id
   }
+
+  // A device's mailbox («box:<id>», box.js).
+  async boxLook(asked) {
+    return boxLook(this, asked);
+  }
+
+  async boxLetter(from, rec, ip) {
+    return boxLetter(this, from, rec, ip);
+  }
+
+  async boxRefused(ids) {
+    return boxRefused(this, ids);
+  }
+
+  async boxCamera(id, keep) {
+    return boxCamera(this, id, keep);
+  }
 }
 
 function bearer(request) {
@@ -167,11 +189,21 @@ async function turnCredentials(request, env, id, ip) {
   if (!ID.test(id)) return json({ error: "not found" }, 404);
   const token = bearer(request);
   if (token.length < 20 || token.length > 200) return json({ error: "token" }, 401);
-  const where = env.WHERE.get(env.WHERE.idFromName(id));
-  if (!(await where.owns(await sha256hex(token)))) return json({ error: "taken" }, 403);
-  // Not the owner's hub = no key here (the station says «ключ TURN не поставлено», never relays on his bill).
-  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN || !allowedHubs(env).has(id)) return json({ error: "no turn" }, 501);
-  if (!(await where.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
+  const session = token.match(SESSION);
+  if (session) {
+    // A signed-in station of a group: its own tunnel end, counted per account.
+    if (!(await sessionEmail(request, env))) return json({ error: "session" }, 401);
+    if (!(await inGroup(env, session[1]))) return json({ error: "taken" }, 403);
+    if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "no turn" }, 501);
+    const account = env.WHERE.get(env.WHERE.idFromName("turn-account:" + session[1]));
+    if (!(await account.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
+  } else {
+    const where = env.WHERE.get(env.WHERE.idFromName(id));
+    if (!(await where.owns(await sha256hex(token)))) return json({ error: "taken" }, 403);
+    // Not the owner's hub = no key here (the station says «ключ TURN не поставлено», never relays on his bill).
+    if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN || !allowedHubs(env).has(id)) return json({ error: "no turn" }, 501);
+    if (!(await where.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
+  }
   const caller = env.WHERE.get(env.WHERE.idFromName("turn-ip:" + network(ip)));
   if (!(await caller.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
   let ttl = 600;
@@ -225,6 +257,8 @@ export default {
       return licenceRequest(request, env, url, (r) => sessionEmail(r, env));
     }
     if (url.pathname.startsWith("/v1/cam/")) return cameraRequest(request, env, url, ip);
+    const look = url.pathname.match(/^\/v1\/look\/([^/]+)$/);
+    if (look) return lookRequest(request, env, look[1], ip);
     const turn = url.pathname.match(/^\/v1\/turn\/([^/]+)$/);
     if (turn) return turnCredentials(request, env, turn[1], ip);
     const match = url.pathname.match(/^\/v1\/where\/([^/]+)$/);

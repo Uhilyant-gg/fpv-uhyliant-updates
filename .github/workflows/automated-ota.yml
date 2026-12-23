@@ -333,6 +333,7 @@ jobs:
           node tools/meet_worker/test_invite_worker.mjs
           node tools/meet_worker/test_release_worker.mjs
           node tools/meet_worker/test_camera_worker.mjs
+          node tools/meet_worker/test_box_worker.mjs
       - name: Deploy uh-meet (wrangler deploy)
         working-directory: tools/meet_worker
         env:

@@ -33,6 +33,12 @@
 //   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?}   the hub's account (or the owner)
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
+//            {…, bind: true}           (direct tunnels, PR 1) → also {word}: a one-time word (10 min) the station writes
+//                                      on the camera over the camera's own link; the camera sends it in its next look
+//                                      (box.js) and only then does its entry get the camera's own id and key (meet,
+//                                      wg). A camera that is not in this group yet is NOT put into it before that:
+//                                      {version, pending: true, word}, so a claim no camera confirmed blocks nobody
+//                                      and lapses with its word. Nobody can set meet and wg in any other way.
 //   uncamera {camera}                  the camera's owner, owner, admin
 // POST /v1/group/release {cameras: [key…]}  the camera's own account: out of its group, free for anyone (stock firmware)
 //   service  {url}                     owner: the group's own service address (reserved for «свій сервер»; unused yet)
@@ -42,13 +48,18 @@
 // (passwordGen) and the station goes into «removed»; the hub station takes its peer off and the cameras get a new
 // password — both on the ground only.
 //
+// A camera that was bound (meet, wg) tells in its look which stations it keeps; the answer is those no longer in its
+// group (whoGoes below), and what it said last is kept with its entry (`said`: {have, at}) for the station's «доступ
+// забрано ✓». When it leaves a group its box keeps the stations of its own account (`kept`, box.js cameraLeft).
+//
 // One Durable Object per group ("g:<id>"), per account ("a:<account id>": its groups), per camera ("c:<hash>": its
-// account and group) and per invitation code ("i:<sha256 of the code>").
+// account and group), per invitation code ("i:<sha256 of the code>") and per one-time word ("w:<sha256 of the word>").
 
 import { DurableObject } from "cloudflare:workers";
 import { limited, sessionEmail, tellOwner } from "./account.js";
 import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
+import { cameraLeft } from "./box.js";
 
 const ROLES = ["owner", "admin", "pilot"];
 const MAX = { members: 50, stations: 10, cameras: 100, requests: 20, groups: 20, removed: 50, log: 100 };
@@ -66,6 +77,8 @@ const MAX_BODY = 16 * 1024;
 const CODE_LIFE_S = 14 * 24 * 3600;
 const CODE_REGISTRATIONS = 20;
 const WRITES_PER_HOUR = 600;
+const WORD_LIFE_S = 600;
+const SAID_AGAIN_S = 24 * 3600;
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -123,6 +136,15 @@ function taken(group, me, st) {
   return Object.entries(group.members).some(
     ([id, m]) => id !== me && Object.entries(m.stations || {}).some(([node, s]) => node === st.node || s.wgKey === st.wgKey),
   );
+}
+
+// The places («node») of the stations in the group, of one account or of all: its members' stations and its server.
+function nodesOf(group, account = "") {
+  const nodes = [];
+  for (const [id, m] of Object.entries(group.members))
+    if (!account || id === account) nodes.push(...Object.keys(m.stations || {}));
+  if (group.hub && (!account || group.hub.account === account)) nodes.push(group.hub.node);
+  return [...new Set(nodes)].sort();
 }
 
 // What a member of the group sees of it: requests, the code and the log only the owner and admins; the others' e-mails
@@ -263,14 +285,17 @@ export class Groups extends DurableObject {
     group.out = Object.fromEntries(Object.entries(out).slice(-200));
   }
 
-  // A member's stations and cameras leave with him: his stations into «removed», a new camera password.
-  dropMember(group, id, cameras) {
+  // A member's stations and cameras leave with him: his stations into «removed», a new camera password. His own
+  // stations stay on his cameras (kept).
+  dropMember(group, id, cameras, kept = {}) {
     const member = group.members[id];
+    const own = nodesOf(group, id);
     for (const node of Object.keys(member.stations || {}))
       group.removed = [...group.removed, { node, account: id, at: now() }].slice(-MAX.removed);
     for (const [cam, c] of Object.entries(group.cameras))
       if (c.owner === id) {
         cameras.push(cam);
+        kept[cam] = own;
         delete group.cameras[cam];
       }
     delete group.members[id];
@@ -318,7 +343,8 @@ export class Groups extends DurableObject {
     const target = String(body.account || "");
     const other = group.members[target];
     const freed = []; // cameras that left the group (their registry is updated by the caller)
-    const done = async (extra = {}) => answer({ version: await this.save(group, me, action, target), freed, ...extra });
+    const kept = {}; // camera → the stations of its own account at that moment: they stay on it
+    const done = async (extra = {}) => answer({ version: await this.save(group, me, action, target), freed, kept, ...extra });
 
     switch (action) {
       case "decide": {
@@ -343,7 +369,7 @@ export class Groups extends DurableObject {
         if (!other || target === me) return fail("unknown", 404);
         if (other.role === "owner") return fail("role", 403);
         if (!(role === "owner" || (role === "admin" && other.role === "pilot"))) return fail("role", 403);
-        this.dropMember(group, target, freed);
+        this.dropMember(group, target, freed, kept);
         this.mark(group, target, "removed");
         return done({ left: target, ...this.freshCode(group) }); // the code he has lets nobody in any more
       }
@@ -368,12 +394,13 @@ export class Groups extends DurableObject {
         if (everyone || !heir) {
           const members = Object.keys(group.members);
           const cameras = Object.keys(group.cameras);
+          for (const cam of cameras) kept[cam] = nodesOf(group, group.cameras[cam].owner);
           await this.ctx.storage.deleteAll();
-          return answer({ ok: true, gone: true, members, freed: cameras, code: group.code });
+          return answer({ ok: true, gone: true, members, freed: cameras, kept, code: group.code });
         }
-        this.dropMember(group, me, freed);
+        this.dropMember(group, me, freed, kept);
         if (role === "owner") heir[1].role = "owner";
-        return answer({ version: await this.save(group, me, "leave", role === "owner" ? heir[0] : ""), freed, left: me });
+        return answer({ version: await this.save(group, me, "leave", role === "owner" ? heir[0] : ""), freed, kept, left: me });
       }
       case "code": {
         if (!manager) return fail("role", 403);
@@ -442,7 +469,7 @@ export class Groups extends DurableObject {
         if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
         const name = clean(body.name);
         if (there && there.name === name) return answer({ version: group.version, freed });
-        group.cameras[camera] = { owner: me, name, at: now() };
+        group.cameras[camera] = { ...(there || {}), owner: me, name, at: now() };
         return done();
       }
       case "uncamera": {
@@ -450,6 +477,7 @@ export class Groups extends DurableObject {
         const there = group.cameras[camera];
         if (!there) return fail("unknown", 404);
         if (there.owner !== me && !manager) return fail("role", 403);
+        kept[camera] = nodesOf(group, there.owner);
         delete group.cameras[camera];
         freed.push(camera);
         return done();
@@ -466,29 +494,62 @@ export class Groups extends DurableObject {
     }
   }
 
+  // The camera itself confirmed its word (bindCamera below): its entry gets the camera's own id and key. Not an action
+  // of `act`: no request can name these two.
+  async bind(me, camera, name, meet, wg) {
+    const group = await this.group();
+    if (!group || !group.members[me]) return fail("not found", 404);
+    if (!(await this.writeAllowed())) return fail("too many", 429);
+    const there = group.cameras[camera];
+    if (there && there.owner !== me) return fail("owned", 409);
+    if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
+    const { said, ...entry } = there || { name: "", at: now() };
+    group.cameras[camera] = { ...entry, owner: me, name: clean(name) || entry.name, meet, wg };
+    return answer({ version: await this.save(group, me, "camera", "") });
+  }
+
+  // A bound camera says which stations it keeps: → the places that are in the group now, or null when this is not
+  // that camera's group. What it said is kept with its entry when it changed, after a removal, and once a day: the
+  // station shows «доступ забрано ✓» by it.
+  async heard(camera, meet, have) {
+    const group = await this.group();
+    const entry = group && group.cameras[camera];
+    if (!entry || !entry.meet || entry.meet !== meet) return null;
+    const t = now();
+    const said = entry.said;
+    const removal = Math.max(0, ...group.removed.map((r) => r.at));
+    if (!said || JSON.stringify(said.have) !== JSON.stringify(have) || said.at <= removal || t - said.at > SAID_AGAIN_S) {
+      entry.said = { have, at: t };
+      group.version += 1;
+      await this.ctx.storage.put("g", group);
+    }
+    return nodesOf(group);
+  }
+
   // The account is deleted: the group goes on without him (an admin, else the oldest member, becomes the owner), or
   // is deleted when nobody else is in it. → {mine: his cameras, freed: the others' cameras now in no group, code}
   async drop(me) {
     const group = await this.group();
-    if (!group) return { mine: [], freed: [], code: "" };
+    if (!group) return { mine: [], freed: [], code: "", kept: {} };
     delete group.requests[me];
     if (!group.members[me]) {
       await this.ctx.storage.put("g", group);
-      return { mine: [], freed: [], code: "" };
+      return { mine: [], freed: [], code: "", kept: {} };
     }
     const mine = [];
+    const kept = {};
     const wasOwner = group.members[me].role === "owner";
     const heir = this.heir(group, me);
-    this.dropMember(group, me, mine);
+    this.dropMember(group, me, mine, kept);
     if (!heir) {
       const code = group.code;
       const freed = Object.keys(group.cameras);
       await this.ctx.storage.deleteAll();
-      return { mine, freed, code };
+      return { mine, freed, code, kept };
     }
     if (wasOwner) heir[1].role = "owner";
     await this.save(group, me, "account-deleted", me);
-    return { mine, freed: [], code: "" };
+    return { mine, freed: [], code: "", kept };
   }
 
   // May this invitation code let a new person register (fresh, not used up)? spend: count one registration.
@@ -564,6 +625,18 @@ export class Groups extends DurableObject {
   async point(id) {
     await this.ctx.storage.put("i", id);
   }
+
+  // --- a one-time word ("w:<hash>"): {account, group, hashes, name, at} ---------------------------------------
+  async putWord(pending) {
+    await this.ctx.storage.put("p", pending);
+  }
+
+  // Once, and only while it is fresh.
+  async takeWord() {
+    const pending = await this.ctx.storage.get("p");
+    await this.ctx.storage.deleteAll();
+    return pending && now() - pending.at <= WORD_LIFE_S ? pending : null;
+  }
 }
 
 const object = (env, name) => env.GROUPS.get(env.GROUPS.idFromName(name));
@@ -604,32 +677,74 @@ async function cameraRecords(env, hashes) {
 }
 
 // The camera (by all its keys) is this account's and goes into `group`: "" or the refusal; its one id in `out.id`.
-async function claimCamera(env, me, group, hashes, out) {
+// bound: {meet, wg} the camera itself confirmed (bindCamera); what it confirmed before stays otherwise.
+async function claimCamera(env, me, group, hashes, out, bound = null) {
   const { records, keys } = await cameraRecords(env, hashes);
   if (records.some(([, r]) => r.account !== me)) return "owned";
   if (records.some(([, r]) => r.group && r.group !== group)) return "in group";
   const id = records.length ? records[0][1].id : hashes[0];
-  for (const key of keys) await object(env, "c:" + key).write({ account: me, group, id, keys });
+  const before = records.map(([, r]) => r).find((r) => r.meet);
+  const own = bound || (before ? { meet: before.meet, wg: before.wg } : {});
+  for (const key of keys) await object(env, "c:" + key).write({ account: me, group, id, keys, ...own });
   for (const key of keys) await object(env, "a:" + me).own(key);
   out.id = id;
   return "";
 }
 
-// A camera left a group: every key of it says so.
-async function unclaimCamera(env, group, camera) {
-  const { keys } = await cameraRecords(env, [camera]);
+// A camera left a group: every key of it says so. keep: the stations that stay on it (its own account's), told to
+// the camera's own box; not given = it never was in the group.
+async function unclaimCamera(env, group, camera, keep) {
+  const { records, keys } = await cameraRecords(env, [camera]);
   for (const key of keys) await object(env, "c:" + key).unclaim(group);
+  const bound = records.map(([, r]) => r).find((r) => r.meet && r.group === group);
+  if (keep && bound) await cameraLeft(env, bound.meet, bound.id, keep);
+}
+
+// A station of an account that is in a group (worker.js: the relay's credentials).
+export async function inGroup(env, account) {
+  return Boolean(env.GROUPS) && (await object(env, "a:" + account).list()).length > 0;
+}
+
+// box.js: a camera sent the one-time word of «camera {bind}» → its one id in groups, "" when the word is unknown,
+// spent or old, or the camera is another account's by now.
+export async function bindCamera(env, meet, wg, word) {
+  const pending = await object(env, "w:" + (await sha256hex(word))).takeWord();
+  if (!pending) return "";
+  const group = object(env, "g:" + pending.group);
+  if ((await group.read(pending.account, -1)).status !== 200) return "";
+  const claimed = {};
+  if (await claimCamera(env, pending.account, pending.group, pending.hashes, claimed, { meet, wg })) return "";
+  const done = await group.bind(pending.account, claimed.id, pending.name, meet, wg);
+  if (done.status === 200) return claimed.id;
+  const read = await group.read(pending.account, -1);
+  if (read.status !== 200 || !read.body.group.cameras.some((c) => c.id === claimed.id))
+    await unclaimCamera(env, pending.group, claimed.id);
+  return "";
+}
+
+// box.js: a bound camera keeps the stations `have` → those that have to go, or null: nobody (also when it cannot be
+// told, and when it would be all of them). cam = {id, keep?} from the camera's own box.
+export async function whoGoes(env, meet, cam, have) {
+  const record = await object(env, "c:" + cam.id).camera();
+  let allowed = null;
+  if (record && record.group) {
+    if (record.meet !== meet) return null;
+    allowed = await object(env, "g:" + record.group).heard(record.id || cam.id, meet, have);
+  } else if ((!record || record.meet === meet) && Array.isArray(cam.keep)) allowed = cam.keep;
+  if (!allowed) return null;
+  const gone = have.filter((node) => !allowed.includes(node));
+  return gone.length && gone.length < have.length ? gone : null;
 }
 
 // After a change: the accounts' lists and the cameras' registry follow the group.
 async function follow(env, id, result) {
-  for (const camera of result.freed || []) await unclaimCamera(env, id, camera);
+  for (const camera of result.freed || []) await unclaimCamera(env, id, camera, (result.kept || {})[camera] || []);
   if (result.joined) await object(env, "a:" + result.joined).add(id);
   if (result.left) await object(env, "a:" + result.left).take(id);
 }
 
 const out = (result) => {
-  const { freed, joined, left, old, members, ...body } = result.body;
+  const { freed, kept, joined, left, old, members, ...body } = result.body;
   return json(body, result.status);
 };
 
@@ -689,6 +804,7 @@ export async function groupRequest(request, env, url, net) {
   }
   if (request.method !== "POST") return json({ error: "method" }, 405);
 
+  let word = "";
   if (action === "camera") {
     // {camera, aliases?}: the camera's keys (the chip serial first, then its MACs; licences.camera_hashes).
     const camera = String(body.camera || "");
@@ -696,8 +812,18 @@ export async function groupRequest(request, env, url, net) {
     const aliases = (Array.isArray(body.aliases) ? body.aliases : []).map(String).filter((k) => CAMERA.test(k));
     const read = await group.read(me, -1);
     if (read.status !== 200) return json(read.body, read.status);
+    const hashes = [...new Set([camera, ...aliases])].slice(0, 8);
+    if (body.bind === true) {
+      const { records } = await cameraRecords(env, hashes);
+      if (records.some(([, r]) => r.account !== me)) return json({ error: "owned" }, 409);
+      if (records.some(([, r]) => r.group && r.group !== id)) return json({ error: "in group" }, 409);
+      word = hex(random(16));
+      await object(env, "w:" + (await sha256hex(word))).putWord({ account: me, group: id, hashes, name: clean(body.name), at: now() });
+      // Not in this group yet: it comes in when the camera itself says the word.
+      if (!records.some(([, r]) => r.group === id)) return json({ version: read.body.version, pending: true, word });
+    }
     const claimed = {};
-    const refused = await claimCamera(env, me, id, [...new Set([camera, ...aliases])].slice(0, 8), claimed);
+    const refused = await claimCamera(env, me, id, hashes, claimed);
     if (refused) return json({ error: refused }, 409);
     body.camera = claimed.id;
   }
@@ -721,6 +847,7 @@ export async function groupRequest(request, env, url, net) {
     return out(result);
   }
   if (action === "camera") result.body.id = body.camera; // the id the group's list knows it by
+  if (word) result.body.word = word;
   await follow(env, id, result.body);
   if (result.body.old) {
     await (await codeObject(env, result.body.code)).point(id);
@@ -788,8 +915,12 @@ export async function deleteAccount(request, env) {
   const me = match[1];
   for (const id of await object(env, "a:" + me).list()) {
     const result = await object(env, "g:" + id).drop(me);
-    for (const camera of result.mine) await object(env, "c:" + camera).forget();
-    for (const camera of result.freed) await unclaimCamera(env, id, camera);
+    for (const camera of result.mine) {
+      const c = await object(env, "c:" + camera).camera();
+      if (c && c.meet) await cameraLeft(env, c.meet, c.id || camera, result.kept[camera] || []);
+      await object(env, "c:" + camera).forget();
+    }
+    for (const camera of result.freed) await unclaimCamera(env, id, camera, result.kept[camera] || []);
     if (result.code) await (await codeObject(env, result.code)).point("");
   }
   for (const camera of await object(env, "a:" + me).owned()) {
