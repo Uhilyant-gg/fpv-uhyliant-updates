@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent / 'meet_worker'
         ('test_camera_worker.mjs', 'camera worker: ok'),
         ('test_backup_worker.mjs', 'backup worker: ok'),
         ('test_box_worker.mjs', 'box worker: ok'),
+        ('test_address_worker.mjs', 'address worker: ok'),
     ],
 )
 def test_the_worker(script, said):
