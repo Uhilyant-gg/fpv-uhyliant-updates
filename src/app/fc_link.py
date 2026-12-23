@@ -42,6 +42,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
 from fc_switches import MAV_PARAM_NAMES
+import fc_advice
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
@@ -698,7 +699,7 @@ def scan_reason(scan: dict, streams=None) -> str:
     text = "на портах камери нічого не відповідає; підключіть польотник і перезапустіть камеру"
     names = [p.replace("/dev/", "") for p in streams or scan.get("unknown") or []]
     if names:
-        text = f"на {', '.join(names)} невідомий потік, а камера його не розпізнала"
+        text = fc_advice.unknown_stream(names)  # which speeds the camera tries and what to set (audit 2.1.48, U15)
     if hung:
         port, _, speed = hung.partition(" ")
         text += f" (камера колись зависла на {port.replace('/dev/', '')} {speed} — цю швидкість пропущено)"

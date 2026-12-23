@@ -6,6 +6,7 @@ station adds one inbound rule for itself only, UDP, from the local subnet only: 
 («Так»). Elsewhere (Linux, macOS) nothing is needed.
 """
 
+import base64
 import json
 import os
 import subprocess
@@ -64,7 +65,40 @@ def rule_state(program, run=subprocess.run, name=RULE):
         return None
     if result.returncode != 0:
         return None
-    return str(program).lower() in str(result.stdout or "").lower()
+    if str(program).lower() in str(result.stdout or "").lower():
+        return True
+    if str(program).isascii():
+        return False
+    # netsh prints in the OEM code page: a path with letters it has not (a Windows user «Іван» on cp866, any name
+    # on cp437) comes back as «?», the rule looked missing, the video said «Windows не дала дозволу» and the pilot
+    # was asked again at every start (audit 2.1.48, U10). Windows itself is asked for the rule's program, as bytes.
+    return str(program).lower() in [p.lower() for p in rule_programs(name, run)]
+
+
+PROGRAMS_SCRIPT = (
+    "$p = @(Get-NetFirewallRule -DisplayName $env:FPV_FW_RULE -ErrorAction Stop | "
+    "Get-NetFirewallApplicationFilter | ForEach-Object { $_.Program }); "
+    "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($p -join [char]10)))"
+)
+
+
+def rule_programs(name, run=subprocess.run) -> list:
+    """The programs the rules of this name allow, exactly as Windows keeps them (any letters: the answer travels as
+    base64, no code page in the way). No administrator rights needed. [] when unknown."""
+    try:
+        result = run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", PROGRAMS_SCRIPT],
+            capture_output=True,
+            timeout=30,
+            **_quiet(),
+            env={**os.environ, "FPV_FW_RULE": name},
+        )
+        if result.returncode != 0:
+            return []
+        text = base64.b64decode(str(result.stdout or "").strip(), validate=True).decode("utf-8")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def add_rule_elevated(program, run=subprocess.run, update=False, name=RULE, remote="localsubnet"):

@@ -402,3 +402,99 @@ class FactorySensorTests(unittest.TestCase):
         r = fingerprint("192.168.1.50", threading.Event())
         self.assertEqual(r["identity"]["sensor"], "")
         self.assertTrue(r["authRequired"])
+
+
+class LargeNetworkTests(unittest.TestCase):
+    """Audit 2.1.48, U5: on a network larger than 254 addresses the camera in another /24 was never looked for."""
+
+    PC = [{"name": "192.168.5.20", "address": "192.168.5.20", "network": "192.168.4.0/22"}]
+
+    def test_own_slash_24_first_then_the_rest_of_the_real_network(self):
+        from route_discovery import plan_search
+
+        plan = plan_search(self.PC, [], names={"192.168.5.20": "Ethernet"})
+        self.assertEqual(len(plan["targets"]), 254)
+        self.assertTrue(all(h.startswith("192.168.5.") for h in plan["targets"]))
+        self.assertEqual(len(plan["wide"]), 1022 - 254)
+        self.assertIn("192.168.7.254", plan["wide"])
+        self.assertNotIn("192.168.4.0", plan["wide"])  # the network's own address is no host
+        self.assertLess(plan["wide"].index("192.168.6.9"), plan["wide"].index("192.168.7.9"))  # nearest blocks first
+        self.assertEqual(len(set(plan["wide"])), len(plan["wide"]))
+        self.assertEqual(plan["skipped"], 0)
+        self.assertEqual(plan_targets(self.PC, [], names={}), plan["targets"])
+
+    def test_a_huge_network_is_bounded_and_says_how_much_was_left(self):
+        from route_discovery import MAX_WIDE_HOSTS, plan_search
+
+        pc = [{"name": "10.20.30.40", "address": "10.20.30.40", "network": "10.0.0.0/8"}]
+        plan = plan_search(pc, [], names={})
+        self.assertEqual(len(plan["targets"]), 254)
+        self.assertEqual(len(plan["wide"]), MAX_WIDE_HOSTS)
+        self.assertEqual(plan["skipped"], 2**24 - 2 - 254 - MAX_WIDE_HOSTS)
+        blocks = {h.rsplit(".", 1)[0] for h in plan["wide"]}
+        self.assertIn("10.20.29", blocks)
+        self.assertIn("10.20.31", blocks)
+        self.assertNotIn("10.99.0", blocks)  # nearest to this PC first, never the whole /8
+
+    def test_windows_on_link_route_with_the_real_mask(self):
+        from route_discovery import plan_search
+
+        # `route print` names the PC's address as the interface; a virtual adapter of that size is still skipped.
+        routes = [
+            {"network": "172.16.0.0/20", "interface": "172.16.3.7", "name": "172.16.3.7"},
+            {"network": "172.30.0.0/20", "interface": "172.30.0.1", "name": "172.30.0.1"},
+        ]
+        plan = plan_search([], routes, names={"172.30.0.1": "vEthernet (WSL)", "172.16.3.7": "Wi-Fi"})
+        self.assertEqual(plan["targets"][0], "172.16.3.1")
+        self.assertEqual(len(plan["targets"]) + len(plan["wide"]), 4094)
+        self.assertFalse([h for h in plan["targets"] + plan["wide"] if h.startswith("172.30.")])
+
+    def test_only_the_addresses_that_are_alive_are_asked_who_they_are(self):
+        from route_discovery import alive_hosts
+
+        knocked = []
+
+        def knock(host):
+            knocked.append(host)
+            return host == "192.168.6.9"  # its SSH answered (also a camera behind a router)
+
+        table = {"192.168.7.200": "00:11:22:33:44:55", "192.168.1.1": "aa:bb:cc:dd:ee:ff"}
+        wide = ["192.168.6.9", "192.168.6.10", "192.168.7.200"]
+        alive = alive_hosts(wide, threading.Event(), knock=knock, neighbours=lambda: table)
+        self.assertEqual(sorted(knocked), sorted(wide))
+        self.assertEqual(alive, ["192.168.6.9", "192.168.7.200"])  # answered, or this PC learnt its MAC
+        cancel = threading.Event()
+        cancel.set()
+        self.assertEqual(alive_hosts(wide, cancel, knock=knock, neighbours=lambda: table), [])
+
+    def test_route_print_is_read_in_the_oem_code_page(self):
+        # U11: text=True read the OEM text as ANSI and stdout became None on a byte ANSI has not: every search failed.
+        import route_discovery
+
+        seen = {}
+
+        class Done:
+            stdout = (
+                "          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.20     25\n"
+                "      192.168.0.0    255.255.252.0         On-link      192.168.1.20    281\n"
+            )
+
+        def run(*a, **kw):
+            seen.update(kw)
+            return Done()
+
+        with patch.object(route_discovery.os, "name", "nt"), patch.object(route_discovery.subprocess, "run", run):
+            routes = route_discovery.system_routes()
+        self.assertEqual(seen.get("encoding"), "oem")
+        self.assertEqual(seen.get("errors"), "replace")
+        self.assertNotIn("text", seen)
+        self.assertIn({"network": "192.168.0.0/22", "interface": "192.168.1.20", "name": "192.168.1.20"}, routes)
+
+        class Broken:
+            stdout = None
+
+        with (
+            patch.object(route_discovery.os, "name", "nt"),
+            patch.object(route_discovery.subprocess, "run", lambda *a, **kw: Broken()),
+        ):
+            self.assertEqual(route_discovery.system_routes(), [])

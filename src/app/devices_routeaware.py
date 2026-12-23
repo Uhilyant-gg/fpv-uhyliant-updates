@@ -5,7 +5,15 @@ from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
 from camera_identity import chip_of, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
-from route_discovery import attach_macs, discover_targets, fingerprint, plan_targets, system_routes
+from route_discovery import (
+    alive_hosts,
+    attach_macs,
+    discover_targets,
+    fingerprint,
+    plan_search,
+    system_routes,
+    wide_note,
+)
 
 DISCOVERY_ERROR_MESSAGE = "Не вдалося завершити пошук камер. Перевірте мережу та спробуйте ще раз."
 MANUAL_CHECK_ERROR_MESSAGE = "Не вдалося перевірити камеру. Перевірте її адресу, живлення та мережеве з’єднання."
@@ -39,11 +47,13 @@ class DiscoveryWorker(QThread):
     live = Signal(object)
     found_one = Signal(object)  # each camera the moment it answers
     done = Signal(object, bool, str)
+    WIDE_STAGE = "Пошук в інших частинах мережі"
 
     def __init__(self, targets, plan=None):
         super().__init__()
         self.targets = targets
         self.plan = plan  # targets worked out here, off the screen's thread (`route print` takes 0.4-2.5 s)
+        self.note = ""  # what a search of a large network covered (route_discovery.wide_note)
         self.cancel = threading.Event()
 
     def stop(self):
@@ -52,14 +62,34 @@ class DiscoveryWorker(QThread):
 
     def run(self):
         try:
+            wide = []
             if self.plan is not None:
-                self.targets = self.plan()
+                plan = self.plan()
+                if isinstance(plan, dict):  # route_discovery.plan_search: a network larger than /24 comes in two parts
+                    self.targets, wide, self.note = plan["targets"], plan["wide"], wide_note(plan)
+                else:
+                    self.targets = plan
             self.progress.emit("Перевірка маршрутів", 0, len(self.targets), 0)
 
             def update(done, total, found):
                 self.progress.emit("Пошук камер", done, total, found)
 
             items = discover_targets(self.targets, self.cancel, update, self.found_one.emit)
+            if wide and not self.cancel.is_set():
+                # The rest of a large network: who is there at all (one knock each), then only those are asked.
+                near = len(items)
+                self.progress.emit(self.WIDE_STAGE, 0, len(wide), near)
+                alive = alive_hosts(
+                    wide, self.cancel, progress=lambda d, t: self.progress.emit(self.WIDE_STAGE, d, t, near)
+                )
+                alive = [h for h in alive if h not in set(self.targets)]
+                more = discover_targets(
+                    alive,
+                    self.cancel,
+                    lambda d, t, f: self.progress.emit(self.WIDE_STAGE, len(wide), len(wide), near + f),
+                    self.found_one.emit,
+                )
+                items = sorted(items + more, key=lambda item: int(ipaddress.ip_address(item["host"])))
             self.live.emit(items)
             self.done.emit(items, self.cancel.is_set(), "")
         except Exception:
@@ -189,6 +219,11 @@ class RouteAwareDevices(LegacyDevices):
     def scanStatus(self):
         return self._status
 
+    @Property(str, notify=scanStateChanged)
+    def scanNote(self):
+        """What the last search of a network larger than this PC's /24 covered ("" for an ordinary network)."""
+        return getattr(self, "_scan_note", "")
+
     @Property(int, notify=scanStateChanged)
     def scanDone(self):
         return self._pd
@@ -210,8 +245,9 @@ class RouteAwareDevices(LegacyDevices):
         self._pt = 0
         self._found = 0
         self._status = "Скануються лише безпечні приватні маршрути"
+        self._scan_note = ""
         self.discoveryChanged.emit()
-        worker = DiscoveryWorker([], plan=lambda: plan_targets(interfaces(), system_routes(), self._known_hosts()))
+        worker = DiscoveryWorker([], plan=lambda: plan_search(interfaces(), system_routes(), self._known_hosts()))
         self._worker = worker
         worker.progress.connect(self._on_progress)
         worker.live.connect(self._on_live)
@@ -279,11 +315,14 @@ class RouteAwareDevices(LegacyDevices):
         for item in items:
             did = self._take(item)
             firmware_device = firmware_device or did
+        note = getattr(self._worker, "note", "")
         self._discovered = items
         self._scanning = False
         self._worker = None
         self._stage = "Скасовано" if cancelled else ("Помилка" if error else "Готово")
         self._status = DISCOVERY_ERROR_MESSAGE if error else ("Пошук скасовано" if cancelled else "Пошук завершено")
+        # A large network: what was and was not checked, said as it is («Пристрої» shows it under the search line).
+        self._scan_note = "" if error or cancelled else str(note or "")
         self._pd = self._pt
         self._found = len(items)
         self.discoveryChanged.emit()

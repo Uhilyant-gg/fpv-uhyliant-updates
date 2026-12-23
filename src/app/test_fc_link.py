@@ -874,10 +874,11 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     rt._active = True
     rt._search("cam", "10.0.0.9")
     assert not rt.hasFcFor("cam") and touched(camera) == []
-    assert rt.lineFor("cam") == {
-        "text": "не знайдено: на ttyS2 невідомий потік, а камера його не розпізнала",
-        "ok": False,
-    }
+    line = rt.lineFor("cam")
+    assert line["ok"] is False
+    # …with the speeds the camera tries and what to set in the controller (audit 2.1.48, U15: a port at 460800/921600)
+    assert line["text"].startswith("не знайдено: на ttyS2 невідомий потік, а камера його не розпізнала. ")
+    assert "921600" in line["text"] and "115200" in line["text"] and "перезапустіть камеру" in line["text"]
     rt._store["cam"]["scan"] = {"status": "none", "hung": "/dev/ttyS3 57600", "found": []}
     rt._store["cam"]["streams"] = []
     assert "зависла на ttyS3 57600" in rt.lineFor("cam")["text"]

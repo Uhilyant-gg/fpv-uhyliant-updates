@@ -90,9 +90,28 @@ def valid_host(v):
 
 
 def interfaces():
+    """This PC's IPv4 addresses with their real networks (the adapter's own mask: audit 2.1.48, U5 — every network was
+    taken for a /24, so on a /23…/16 a camera in another part was never looked for). No mask known → /24."""
     import socket, ipaddress
 
     out = []
+    try:
+        import psutil
+
+        up = {name for name, stat in psutil.net_if_stats().items() if stat.isup}
+        for name, addrs in psutil.net_if_addrs().items():
+            for a in addrs:
+                if a.family != socket.AF_INET or name not in up or not valid_host(a.address):
+                    continue
+                try:
+                    network = ipaddress.ip_network(f"{a.address}/{a.netmask or 24}", strict=False)
+                except ValueError:
+                    network = ipaddress.ip_network(a.address + '/24', strict=False)
+                out.append({'name': a.address, 'address': a.address, 'network': str(network)})
+    except Exception:  # noqa: BLE001 - no adapter list: the addresses the host name gives, as before
+        out = []
+    if out:
+        return out
     try:
         for _, _, _, _, sa in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = sa[0]

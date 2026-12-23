@@ -163,6 +163,29 @@ def test_a_camera_with_an_unknown_password_asks_for_a_reset_or_the_adapter():
     assert add.phase == "prepare" and devices.items[0]["onboardingState"] == "adding"
 
 
+def test_an_added_camera_that_no_longer_lets_the_station_in_has_a_place_for_its_password():
+    """Audit 2.1.48, A1: «Введіть пароль камери в налаштуваннях» and no such field anywhere: the only way was the
+    adapter. An added camera the station cannot log in to gets the same «Введіть пароль камери» step."""
+    add, devices, prepare, reflash, now = make()
+    devices.prepared()
+    prepare.say("c1", "no-access")
+    add.start("c1")
+    assert add.shown and add.phase == "reset" and add.asksLogin and "Введіть пароль" in add.text
+    assert reflash.started == [], "nothing is flashed for asking"
+    add._checked.emit("login", {"device": "c1", "state": "ok"})  # «Увійти» with the right password
+    assert add.phase == "check" and prepare.driven == ["c1"], "the preparation runs again with that password"
+    prepare.say("c1", "no-access")
+    assert add.phase == "reset", "refused again: asked again, never «готово»"
+    add._checked.emit("login", {"device": "c1", "state": "ok"})
+    prepare.say("c1", "done")
+    assert add.phase == "done"
+    # an added camera that is fine is still «вже додано»
+    add2, devices2, prepare2, _reflash, _now = make()
+    devices2.prepared()
+    add2.start("c1")
+    assert add2.phase == "done" and prepare2.driven == []
+
+
 def test_only_uhiles_is_offered_and_try_again_flashes_it_again():
     """Owner, 2026-12-08: «залиш тільки нашу» — one question, no choice of firmware."""
     add, devices, prepare, reflash, now = make()
@@ -735,3 +758,28 @@ def test_a_camera_on_a_newer_uhiles_is_not_asked_to_be_flashed():
     prepare.say("c1", "station-old")
     assert add.phase == "failed" and not add.asking and reflash.started == []
     assert "новіша прошивка" in add.text and add.action == "close"
+
+
+def test_camera_silent_at_the_first_look_is_looked_at_again_by_itself():
+    """Audit 2.1.48, A6: a camera still starting (or its cable just plugged in) answered nothing at the first, read-only
+    look and the window stopped at «Камера не відповідає» until a click. Now the station looks again by itself while
+    the window is open; nothing is flashed for it and a closed window does nothing."""
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.say("c1", "failed")
+    assert add.phase == "failed" and add.action == "retry" and add._reason == camera_add.FAIL["unreachable"]
+    add.tick()
+    assert add.phase == "failed" and prepare.driven == ["c1"], "not at once"
+    now[0] += camera_add.LOOK_AGAIN_S
+    add.tick()
+    assert add.phase == "check" and prepare.driven == ["c1", "c1"] and reflash.started == []
+    prepare.say("c1", "needs-flash")
+    assert add.asking, "it answered: the window goes on as usual"
+    # a closed window looks at nothing
+    add2, _d, prepare2, _r, now2 = make()
+    add2.start("c1")
+    prepare2.say("c1", "failed")
+    add2.close()
+    now2[0] += 10 * camera_add.LOOK_AGAIN_S
+    add2.tick()
+    assert prepare2.driven == ["c1"]

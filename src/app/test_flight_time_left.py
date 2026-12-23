@@ -150,3 +150,12 @@ class FormulaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BigPackTests(unittest.TestCase):
+    def test_a_full_big_pack_is_not_guessed_one_cell_larger(self):
+        # Audit 2.1.48, U6: volts / 3.9 rounded made a full 7S / 8S / 12S pack into 8 / 9 / 13 cells.
+        for cells in (7, 8, 12):
+            est = TimeLeftEstimator()
+            est.feed({"connected": True, "armed": True, "freshness": {}, "batteryVoltage": cells * 4.2}, 0.0)
+            self.assertEqual(est._cells_guess, cells)

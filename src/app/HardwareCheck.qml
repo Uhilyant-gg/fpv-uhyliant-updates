@@ -116,6 +116,8 @@ QtObject {
  }
  readonly property var fc: {
   if (setup) return line("off")
+  // There (heartbeats) and sending nothing else: its telemetry rates are 0 (audit 2.1.48; mavlink_runtime, fc_advice).
+  if (fcLive && telemetry.link && telemetry.link.quietAdvice) return line("warn", "польотник на зв’язку, але не надсилає свої дані", "польотник: без даних", telemetry.link.quietAdvice)
   if (fcLive) return line("ok")
   // Silent on purpose, back with the camera: still checking until its data come, never green (bench 2.1.46: «усе працює»
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
