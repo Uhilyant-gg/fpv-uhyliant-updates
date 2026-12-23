@@ -174,6 +174,26 @@ def test_one_copy_becomes_two(tmp_path, asked):
         assert TEXT["ask-loader"] in reflash.said
 
 
+def test_the_question_s_restart_without_its_last_word_is_not_taken_for_a_finished_update(tmp_path):
+    """uhupgrade restarts the camera right after «done=probe», the log is read every 3 s: the word is easily missed."""
+    camera = Camera(asked=False)
+
+    def came_back(cam):
+        cam.asked = True
+
+    def second_copy(cam):
+        cam.layout, cam.version, cam.state = "ab", NEW, "trial"
+
+    camera.starts = [came_back, second_copy]
+    camera.logs = [ConnectionError, "uhu: step=write percent=50", ConnectionError]
+    reflash, _ = reflash_of(tmp_path, camera)
+    reflash.start("c1", keep=True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "done" and state["copies"] == {"to": NEW, "from": OLD}, state
+    assert len([x for x in camera.ran if f"{camera_copies.SENT_TOOL} install" in x]) == 2, "asked, then written"
+    assert camera.layout == "ab"
+
+
 def test_a_failed_copy_of_the_flash_does_not_stop_the_change_to_two_copies(tmp_path):
     camera = Camera("")
     camera.logs = [ConnectionError]

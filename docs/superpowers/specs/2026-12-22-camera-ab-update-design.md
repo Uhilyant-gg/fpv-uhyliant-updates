@@ -24,6 +24,8 @@ section and the text below differ, this section is right.
   `(kernel_alt)` in the command line it now takes the line as given.
 - **`/init` asks `uhupgrade guard` before it mounts:** it formats settings it cannot read, and with the loader's settings lost that part
   would lie over copy B. The guard writes the lost settings back from `uh_copy`, or leaves the flash alone.
+- **A refused copy stops being one that starts before its tries are cleared.** The power-cut table found it: an erase of `uh_tries` cut
+  halfway gave the used tries back and left the record, and the loader started the refused image again.
 - **Confirmation:** 45 s or more after the start, with the agent running, the first frame sent, a signed request of a station heard and a
   station's note about the arm state. Else a restart after 10 minutes, three tries. Never a restart while «armed» or while the arm state is
   unknown. No flight controller is needed for it.

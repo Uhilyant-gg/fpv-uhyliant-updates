@@ -198,6 +198,7 @@ class Install:
         self._session, self.seen, self._new = session, seen, tool
         self._live, self._sleep, self._clock = live, sleep, clock
         self.two = seen.get("layout") == "ab"
+        self._answered = None  # asked(), as it was before this visit's step
 
     def able(self) -> bool:
         """May this camera have two copies? Read-only; a camera that cannot is told so («one-copy»)."""
@@ -209,12 +210,16 @@ class Install:
 
     def asked(self) -> bool:
         """The boot loader answered already that it can pick a copy (it is asked with one restart)."""
-        return self.two or self._session.run(ASKED)[0] == 0
+        self._answered = self.two or self._session.run(ASKED)[0] == 0
+        return self._answered
 
     def step(self, package) -> dict | None:
+        answered = self.asked() if self._answered is None else self._answered
         tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
         said = run(self._session, f"{tool} install {package}", self._live, self._sleep, self._clock)
-        if said.get("done") == "probe":
+        # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
+        # only restart there is is the question's.
+        if said.get("done") == "probe" or said.get("gone") and not answered:
             return {"state": "again", "text": TEXT["ask"]}
         if said.get("done") or said.get("gone"):
             return {"state": "rebooting", "copies": {"to": self._new["version"], "from": self.seen.get("version", "")}}
