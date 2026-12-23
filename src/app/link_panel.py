@@ -261,7 +261,7 @@ class LinkPanel:
         if state == "hold":
             held = s.get("holdS")
             up_to = f" до {held:g} с".replace(".", ",") if held else ""
-            return f"камера тримає останні команди{up_to}, далі failsafe польотника"
+            return f"камера тримає{up_to}, далі failsafe"
         if state == "failsafe":
             return "працює failsafe польотника"
         return "камера не відповідає"

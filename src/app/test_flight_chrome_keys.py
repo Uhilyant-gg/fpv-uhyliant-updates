@@ -66,6 +66,9 @@ def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video()
     main = text("Main.qml")
     assert 'sequence: "H"' in main and "w.flightBarHidden = !w.flightBarHidden" in main
     assert "readonly property bool chromeShown: !flightBarHidden || chromePeek" in main
+    # The signal line stays when the bar is hidden (owner 2026-12-23): at the top edge, in the line's own colour.
+    line = main[main.index('objectName: "cleanScreenLine"') :][:400]
+    assert "visible: !flightBar.visible && flightBar.signalLevel !==" in line and "color: flightBar.signalColor" in line
     assert (
         main.count("visible: w.chromeShown") == 2
         and "visible: w.chromeShown && extraWindows.sources.length > 0" in main

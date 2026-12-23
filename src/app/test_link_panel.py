@@ -112,7 +112,7 @@ def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run = Run()
     run.feed(15)
     state = run.feed(1, agentState="hold", holdS=3.0)
-    assert "камера тримає останні команди до 3 с, далі failsafe польотника" in state["message"]["text"]
+    assert "камера тримає до 3 с, далі failsafe" in state["message"]["text"]
     run = Run()
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
@@ -268,4 +268,4 @@ def test_an_unknown_hold_time_is_not_said_as_zero():
     run = Run()
     run.feed(15)
     text = run.feed(1, agentState="hold")["message"]["text"]
-    assert "камера тримає останні команди, далі failsafe польотника" in text and " 0 с" not in text
+    assert "камера тримає, далі failsafe" in text and " 0 с" not in text

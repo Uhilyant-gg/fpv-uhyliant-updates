@@ -304,6 +304,10 @@ Rectangle {
   }
  }
 
+ // For the line Main.qml draws when the bar itself is hidden («Чистий екран»).
+ readonly property alias signalLevel: signalLine.level
+ readonly property alias signalColor: signalLine.color
+
  // The pilot's peripheral signal: the worst of the two channels, over the whole width.
  Rectangle {
   id: signalLine
