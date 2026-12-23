@@ -25,13 +25,13 @@ Popup {
  background: Rectangle { color: theme.glass; radius: 14; border.color: theme.lineStrong }
  contentItem: ColumnLayout {
   spacing: 12
-  Text {
+  PlainText {
    objectName: "askHeading"
    text: ask.heading
    color: theme.text; font.pixelSize: 22; font.bold: true
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
-  Text {
+  PlainText {
    objectName: ask.textName
    text: ask.message
    color: ask.warning ? theme.bad : theme.textDim; font.pixelSize: 14

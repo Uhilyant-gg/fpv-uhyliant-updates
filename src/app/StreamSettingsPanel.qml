@@ -83,7 +83,7 @@ Item {
      onToggled: { extraWindows.setDisplay(root.stream.id || "", "antifog", checked); root.revision++ }
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }
     }
-    Text {
+    PlainText {
      objectName: "antifogLabel"
      text: "Антитуман"; color: root.fg; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true
      HoverHint { text: "Прибирає білу пелену туману й серпанку: глибше чорне, живіші кольори. Робить відеокарта цього ПК, камера не змінюється."; delay: 600 }

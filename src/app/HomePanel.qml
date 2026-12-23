@@ -198,10 +198,10 @@ Item {
    }
    ColumnLayout {
     spacing: 0
-    Text { objectName: "homeStationName"; text: "FPV Uhyliant"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
+    PlainText { objectName: "homeStationName"; text: "FPV Uhyliant"; color: theme.text; font.pixelSize: 20; font.bold: true; font.letterSpacing: 1 }
     // «Станція (розробка)»: the window has no system title bar, so the header says which code runs.
     readonly property string devStation: typeof appDevStation !== "undefined" ? appDevStation : ""
-    Text { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? theme.warn : theme.textDim; font.pixelSize: 12 }
+    PlainText { text: "НАЗЕМНА СТАНЦІЯ  ·  " + (parent.devStation ? "(розробка) " + parent.devStation : "v" + updater.currentVersion); color: parent.devStation ? theme.warn : theme.textDim; font.pixelSize: 12 }
    }
    // A new version downloads by itself, never in flight (owner 2026-12-10): the progress, then one button
    // «Перезапустити й оновити» + «Що нового». The bar under the words (owner, 2026-12-04).
@@ -211,7 +211,7 @@ Item {
     spacing: 4
     // Long words never push the buttons off a 1024 px window: the line shrinks and is cut with «…» (audit 2.9).
     Layout.fillWidth: true; Layout.maximumWidth: 360; Layout.minimumWidth: 0
-    Text {
+    PlainText {
      id: updateProgressText
      Layout.fillWidth: true; elide: Text.ElideRight
      text: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion + " · завантажу після польоту"
@@ -232,7 +232,7 @@ Item {
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
      background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.lighter(theme.ok, 1.15) : theme.ok; border.color: theme.text; border.width: parent.visualFocus ? 3 : 0 }
-     contentItem: Text { text: parent.text; font: parent.font; elide: Text.ElideRight; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; font: parent.font; elide: Text.ElideRight; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
     Button {
@@ -248,7 +248,7 @@ Item {
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
     Layout.maximumWidth: 360; Layout.minimumWidth: 0
-    Text { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
+    PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -265,8 +265,8 @@ Item {
     contentItem: RowLayout {
      spacing: 8
      SidebarIcon { Layout.preferredWidth: 18; Layout.preferredHeight: 18; kind: "pilot"; color: theme.text }
-     Text { text: account.callsign || "Акаунт"; color: theme.text; font: accountsButton.font; elide: Text.ElideRight; Layout.maximumWidth: 140 }
-     Text { text: accountsPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
+     PlainText { text: account.callsign || "Акаунт"; color: theme.text; font: accountsButton.font; elide: Text.ElideRight; Layout.maximumWidth: 140 }
+     PlainText { text: accountsPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
     }
     HoverHint { text: account.inFlight ? "Спершу завершіть політ." : "Акаунти станції: перехід (з паролем), налаштування, новий акаунт." }
 
@@ -316,15 +316,15 @@ Item {
          ColumnLayout {
           Layout.fillWidth: true
           spacing: 1
-          Text { text: accountRow.modelData.callsign; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-          Text {
+          PlainText { text: accountRow.modelData.callsign; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+          PlainText {
            text: (accountRow.modelData.email ? accountRow.modelData.email + " · " : "") + root.serverCountText(accountRow.modelData.serverCount)
                  + (accountRow.modelData.hasPassword ? "" : " · без пароля")
            color: accountRow.modelData.hasPassword ? theme.textDim : theme.warn
            font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true
           }
          }
-         Text { visible: accountRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true }
+         PlainText { visible: accountRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true }
          Button {
           objectName: "accountSettings"
           flat: true
@@ -348,7 +348,7 @@ Item {
        Layout.preferredHeight: theme.target
        flat: true
        onClicked: { accountsPopup.close(); root.addAccount() }
-       contentItem: Text { text: "＋  Додати акаунт"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+       contentItem: PlainText { text: "＋  Додати акаунт"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
        HoverHint { text: "Новий пілот на цій станції: позивний, пошта, пароль. Сервери додаються потім." }
       }
      }
@@ -369,14 +369,14 @@ Item {
     contentItem: RowLayout {
      spacing: 8
      SidebarIcon { Layout.preferredWidth: 18; Layout.preferredHeight: 18; kind: serversButton.current && serversButton.current.mode === "local" ? "local" : "cloud"; color: theme.text }
-     Text { text: "Сервери"; color: theme.text; font: serversButton.font }
-     Text {
+     PlainText { text: "Сервери"; color: theme.text; font: serversButton.font }
+     PlainText {
       visible: text !== ""
       // The local one's long name never fits the pill: one word of it (audit E10).
       text: serversButton.current ? "· " + (serversButton.current.mode === "local" ? "Локально" : serversButton.current.name) : ""
       color: theme.textDim; font.pixelSize: 13; elide: Text.ElideRight; Layout.maximumWidth: 150
      }
-     Text { text: serversPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
+     PlainText { text: serversPopup.opened ? "▴" : "▾"; color: theme.textDim; font.pixelSize: 12 }
     }
     HoverHint { text: account.inFlight ? "Спершу завершіть політ." : "Сервери груп і локальна робота: перехід між ними, налаштування, новий сервер." }
 
@@ -443,8 +443,8 @@ Item {
           Layout.fillWidth: true
           Layout.alignment: Qt.AlignTop; Layout.topMargin: 8
           spacing: 1
-          Text { text: serverRow.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-          Text {
+          PlainText { text: serverRow.modelData.name; color: theme.text; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+          PlainText {
            objectName: "serverDetails"
            text: (serverRow.modelData.owner ? "власник: " + serverRow.modelData.owner + (serverRow.modelData.mine && serverRow.modelData.mode !== "local" ? " (ви)" : "") + " · " : "")
                  + root.cameraCountText(serverRow.modelData.deviceCount)
@@ -466,7 +466,7 @@ Item {
            Timer { id: inviteCopied; interval: 2000; onTriggered: inviteRow.copied = false }
           }
          }
-         Text { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: 14 }
+         PlainText { visible: serverRow.modelData.active; text: "✓"; color: theme.accent; font.pixelSize: 16; font.bold: true; Layout.alignment: Qt.AlignTop; Layout.topMargin: 14 }
          Button {
           objectName: "serverSettings"
           flat: true
@@ -489,7 +489,7 @@ Item {
           Layout.alignment: Qt.AlignTop; Layout.topMargin: 10
           Accessible.name: serverRow.modelData.mode === "member" ? "Вийти з групи" : "Видалити сервер"
           onClicked: serverRemove.ask(serverRow.modelData)
-          contentItem: Text { text: "✕"; color: parent.hovered ? theme.bad : theme.textDim; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+          contentItem: PlainText { text: "✕"; color: parent.hovered ? theme.bad : theme.textDim; font.pixelSize: 15; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
           HoverHint { text: serverRow.modelData.mode === "member" ? "Вийти з цієї групи — без переходу на неї" : "Видалити цей сервер — без переходу на нього" }
          }
         }
@@ -503,7 +503,7 @@ Item {
        Layout.preferredHeight: theme.target
        flat: true
        onClicked: { serversPopup.close(); root.addServer() }
-       contentItem: Text { text: "＋  Додати сервер"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
+       contentItem: PlainText { text: "＋  Додати сервер"; color: theme.accent; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignLeft; verticalAlignment: Text.AlignVCenter; leftPadding: 8 }
        HoverHint { text: "Створити власний сервер групи, приєднатися за кодом запрошення або додати локальний акаунт." }
       }
      }
@@ -549,7 +549,7 @@ Item {
       Layout.preferredWidth: theme.target; Layout.preferredHeight: theme.target
       flat: true
       Accessible.name: modelData.hint
-      ToolTip.visible: hovered; ToolTip.delay: 500; ToolTip.text: modelData.hint
+      HoverHint { delay: 500; text: modelData.hint; below: true }
       onClicked: {
        root.menuOpen = false
        if (modelData.icon === "minimize") root.minimizeRequested()
@@ -593,7 +593,7 @@ Item {
      border.color: theme.line
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { text: parent.parent.note; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      PlainText { text: parent.parent.note; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
       Button { objectName: "homeCloudOpen"; text: "Відкрити «Акаунт»"; flat: true; onClicked: root.openAccount() }
      }
     }
@@ -610,7 +610,7 @@ Item {
      border.color: theme.warn
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { text: "Нові паролі камер ще не в копії даних."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+      PlainText { text: "Нові паролі камер ще не в копії даних."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
       Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
      }
     }
@@ -629,7 +629,7 @@ Item {
      border.color: theme.line
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      Text { objectName: "homeSecondCameraText"; text: secondGone.first ? "«" + secondGone.first.displayName + "». " + secondGone.lines[secondGone.first.id] : ""; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+      PlainText { objectName: "homeSecondCameraText"; text: secondGone.first ? "«" + secondGone.first.displayName + "». " + secondGone.lines[secondGone.first.id] : ""; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
       Button { objectName: "homeSecondCameraForget"; text: "Камери 2 більше немає"; flat: true; onClicked: secondCamera.forget(secondGone.first.id)
        HoverHint { text: "Станція більше не нагадуватиме. Підключите камеру 2 знову — вона з’явиться сама." } }
      }
@@ -644,7 +644,7 @@ Item {
      radius: 10
      color: theme.warnTint
      border.color: theme.warn
-     Text {
+     PlainText {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14
       verticalAlignment: Text.AlignVCenter
       text: "⚠ " + (parent.visible ? pcPower.pendingText : "")
@@ -664,7 +664,7 @@ Item {
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
       spacing: 8
-      Text {
+      PlainText {
        text: "Запит на приєднання до групи: " + (parent.parent.first.callsign || "") + (parent.parent.first.email ? " (" + parent.parent.first.email + ")" : "") + (groupServer.requests.length > 1 ? " · ще " + (groupServer.requests.length - 1) : "")
        color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
       }
@@ -676,8 +676,8 @@ Item {
      Layout.fillWidth: true
      Layout.preferredHeight: theme.target
      spacing: 8
-     Text { text: "МОЇ ПРИСТРОЇ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
-     Text { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
+     PlainText { text: "МОЇ ПРИСТРОЇ"; color: theme.text; font.bold: true; font.pixelSize: 15; font.letterSpacing: 1 }
+     PlainText { visible: devicesModel.homeItems.length > 0; text: devicesModel.homeItems.length; color: theme.textDim; font.pixelSize: 15; font.bold: true }
      Item { Layout.fillWidth: true }
      Button {
       objectName: "homeAddCamera"
@@ -686,7 +686,7 @@ Item {
       font.pixelSize: 15; font.bold: true
       Layout.preferredHeight: theme.target
       onClicked: root.openDevices()
-      contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+      contentItem: PlainText { text: parent.text; font: parent.font; color: theme.accent; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
       background: Rectangle { radius: theme.radius; color: parent.hovered ? theme.hover : "transparent"; border.color: parent.visualFocus ? theme.text : theme.accent; border.width: parent.visualFocus ? 3 : 2 }
       HoverHint { text: "Станція сама знайде пристрій у мережі, запропонує прошити й перевірить його." }
      }
@@ -705,7 +705,7 @@ Item {
         width: Math.max(16, archiveCount.implicitWidth + 8); height: 16; radius: 8
         color: theme.surface2
         border.color: theme.line
-        Text { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 10; font.bold: true }
+        PlainText { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 10; font.bold: true }
        }
       }
       HoverHint { text: devicesModel.archivedItems.length ? "Архів пристроїв: в архіві — " + devicesModel.archivedItems.length : "Архів пристроїв: порожній" }
@@ -723,7 +723,7 @@ Item {
       id: noServerRow
       anchors.fill: parent; anchors.margins: 14
       spacing: 12
-      Text { text: "У акаунта «" + account.displayName + "» ще немає сервера. Камери належать серверу: додайте сервер — локальний, свій або групи."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      PlainText { text: "У акаунта «" + account.displayName + "» ще немає сервера. Камери належать серверу: додайте сервер — локальний, свій або групи."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
       Button { objectName: "homeNoServerAdd"; text: "＋  Додати сервер"; font.bold: true; Layout.preferredHeight: theme.target; onClicked: root.addServer() }
      }
     }
@@ -751,7 +751,7 @@ Item {
        Layout.fillWidth: true
        Repeater { model: root.onlineCameras; delegate: cameraCard }
       }
-      Text {
+      PlainText {
        visible: root.onlineCameras.length === 0
        text: "Жоден пристрій зараз не відповідає. Увімкніть пристрій — він з’явиться тут сам."
        color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap
@@ -766,7 +766,7 @@ Item {
        Layout.preferredHeight: 32
        topPadding: 0; bottomPadding: 0
        onClicked: root.showOffline = !root.showOffline
-       contentItem: Text { text: parent.text; font: parent.font; color: theme.textDim; verticalAlignment: Text.AlignVCenter }
+       contentItem: PlainText { text: parent.text; font: parent.font; color: theme.textDim; verticalAlignment: Text.AlignVCenter }
        HoverHint { text: "Пристрої, які зараз не відповідають. Щойно пристрій з’явиться в мережі, він сам повернеться нагору." }
       }
       Flow {
@@ -825,7 +825,7 @@ Item {
           spacing: 0
           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 5
-          Text { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter
+          PlainText { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter
            Accessible.description: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId)
            HoverHint { text: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId) } }
           // Under the name one line of one height, one message at a time: who flies it now, else the camera's
@@ -845,7 +845,7 @@ Item {
            readonly property bool restarting: !flying && !prepare && cameraCell.restarting && !root.updatingNow(cameraCell.cameraId)
            readonly property bool udp: !flying && !prepare && !restarting && typeof videoFirewall !== "undefined" && videoFirewall !== null && typeof udpCheck !== "undefined" && udpCheck !== null
                                        && cameraCell.cameraId === devicesModel.activeId && (videoFirewall.state === "blocked" || videoFirewall.state === "blocked-again" || (videoFirewall.state === "busy" && udpCheck.state === "blocked"))
-           Text {
+           PlainText {
             objectName: "cameraCodeLine"
             readonly property string firmware: (connectionsRuntime.cameraFacts[cameraCell.cameraId] || {}).firmware || ""
             anchors.fill: parent
@@ -858,7 +858,7 @@ Item {
             elide: Text.ElideRight
            }
            // Group cameras: who flies it now (then it is locked for the others).
-           Text {
+           PlainText {
             objectName: "cameraFlyingBy"
             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             visible: statusSlot.flying
@@ -883,12 +883,12 @@ Item {
              Layout.maximumWidth: statusSlot.width
              onClicked: videoFirewall.allow()
              Accessible.description: "Windows блокує відео"
-             contentItem: Text { text: parent.text; font: parent.font; color: parent.enabled ? theme.bad : theme.textDim; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+             contentItem: PlainText { text: parent.text; font: parent.font; color: parent.enabled ? theme.bad : theme.textDim; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
              HoverHint { text: "Windows блокує відео від камери (UDP). " + (parent.parent.known && videoFirewall.text ? videoFirewall.text + " " : "") + "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
             }
            }
            // The restart the station itself ordered (bench 2.1.44): calm, until the camera is back.
-           Text {
+           PlainText {
             objectName: "cameraRestarting"
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
@@ -899,7 +899,7 @@ Item {
             elide: Text.ElideRight
            }
            // «Підготовка камери» before the flight: «Готую камеру…» or, in red, why it did not work.
-           Text {
+           PlainText {
             objectName: "cameraPrepareState"
             anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
             readonly property var block: statusSlot.block
@@ -940,8 +940,7 @@ Item {
            readonly property bool allowedHere: (connectionsRuntime.linkPrefsFor(cameraCell.cameraId).allowed || ({}))[modelData.key] !== false
            readonly property bool selectable: answers && allowedHere
            onClicked: if (selectable && !chosen) connectionsRuntime.select(cameraCell.cameraId, modelData.key)
-           ToolTip.visible: hovered; ToolTip.delay: 400
-           ToolTip.text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (selectable ? " · натисніть, щоб вибрати" : (answers ? " · не дозволено для цієї камери (⚙)" : " · зараз не працює: не вибрано"))) + (modelData.hint ? "\n" + modelData.hint : "")
+           HoverHint { delay: 400; text: chip.label + (status.label ? ": " + status.label : "") + (chosen ? " — вибрано для польоту" : (selectable ? " · натисніть, щоб вибрати" : (answers ? " · не дозволено для цієї камери (⚙)" : " · зараз не працює: не вибрано"))) + (modelData.hint ? "\n" + modelData.hint : "") }
            background: Rectangle {
             radius: 8
             color: chip.answers ? theme.okTint : (chip.hovered ? theme.hover : "transparent")
@@ -983,7 +982,7 @@ Item {
           visible: !updatingSpinner.visible
           onClicked: cameraSettings.show(cameraCell.modelData, updatePending ? "update" : "")
           Accessible.name: "Налаштування камери"
-          ToolTip.visible: hovered; ToolTip.delay: 400; ToolTip.text: updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери"
+          HoverHint { delay: 400; text: gearButton.updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери" }
           background: Rectangle { radius: 8; color: "transparent"; border.color: theme.text; border.width: gearButton.visualFocus ? 2 : 0 }
           contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
          }
@@ -1022,7 +1021,7 @@ Item {
            border.color: mainButton.visualFocus ? theme.text : (mainButton.enabled && !mainButton.waitsUpdate ? "transparent" : theme.line)
            border.width: mainButton.visualFocus ? 3 : 1
           }
-          contentItem: Text {
+          contentItem: PlainText {
            text: mainButton.mode === "update" ? "↻" : "▶"
            font: mainButton.font
            color: !mainButton.enabled || mainButton.waitsUpdate ? theme.textFaint : (mainButton.mode === "update" ? (theme.dark ? "#101418" : "white") : (theme.dark ? "#06200f" : "white"))
@@ -1053,13 +1052,13 @@ Item {
        anchors.fill: parent
        anchors.margins: 28
        spacing: 12
-       Text { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
-       Text {
+       PlainText { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
+       PlainText {
         Layout.alignment: Qt.AlignHCenter
         text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
         color: theme.text; font.pixelSize: 21; font.bold: true
        }
-       Text {
+       PlainText {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
          ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
@@ -1111,7 +1110,7 @@ Item {
     id: drawerContent
     width: drawerScroll.width - theme.scrollGutter
     spacing: 2
-    Text { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
+    PlainText { text: "МЕНЮ"; color: theme.textDim; font.pixelSize: 12; font.bold: true; font.letterSpacing: 1; Layout.bottomMargin: 2 }
     Repeater {
      model: root.menuItems
      delegate: Button {
@@ -1134,16 +1133,16 @@ Item {
        ColumnLayout {
         Layout.fillWidth: true
         spacing: 1
-        Text { text: modelData.label; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-        Text { objectName: "menuDetail-" + modelData.action; text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        PlainText { text: modelData.label; color: theme.text; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+        PlainText { objectName: "menuDetail-" + modelData.action; text: modelData.detail; color: theme.textDim; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
        }
        Rectangle {
         objectName: "menuBadge-" + modelData.action
         visible: modelData.badge === true
         implicitWidth: badgeWord.implicitWidth + 12; implicitHeight: 18; radius: 9; color: theme.ok
-        Text { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: theme.dark ? "#06200f" : "white"; font.pixelSize: 11; font.bold: true }
+        PlainText { id: badgeWord; anchors.centerIn: parent; text: "нове"; color: theme.dark ? "#06200f" : "white"; font.pixelSize: 11; font.bold: true }
        }
-       Text { text: "›"; color: theme.textDim; font.pixelSize: 22 }
+       PlainText { text: "›"; color: theme.textDim; font.pixelSize: 22 }
       }
      }
     }
@@ -1180,8 +1179,8 @@ Item {
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
   contentItem: ColumnLayout {
    spacing: 12
-   Text { text: "Перейти на «" + (serverSwitch.target.name || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text {
+   PlainText { text: "Перейти на «" + (serverSwitch.target.name || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText {
     text: (serverSwitch.forSettings ? "Налаштування сервера відкриваються на ньому самому. " : "")
           + "Станція перезапуститься з пристроями й налаштуваннями цього сервера (акаунт «" + (serverSwitch.target.callsign || "") + "»)."
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -1229,18 +1228,18 @@ Item {
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
   contentItem: ColumnLayout {
    spacing: 12
-   Text {
+   PlainText {
     text: (serverRemove.leaves ? "Вийти з групи «" : (serverRemove.mode !== "local" ? "Видалити групу «" : "Видалити сервер «")) + (serverRemove.target.name || "") + "»?"
     color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     objectName: "serverRemoveText"
     text: (serverRemove.mode === "local" ? "Пристрої й налаштування цього сервера станція прибере." : (serverRemove.info.text || ""))
           + (serverRemove.mode === "owner" ? " Пристрої й налаштування цього сервера станція прибере." : "")
           + (serverRemove.info.action ? " Ви лишаєтесь на поточному сервері." : "")
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text { visible: serverRemove.error !== ""; text: serverRemove.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: serverRemove.error !== ""; text: serverRemove.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
@@ -1257,7 +1256,7 @@ Item {
       else { serverRemove.going = false; serverRemove.error = "Не вдалося. Під час польоту сервери не видаляються; спробуйте ще раз." }
      }
      background: Rectangle { radius: theme.radius; color: parent.hovered ? Qt.darker(theme.bad, 1.1) : theme.bad; border.color: theme.text; border.width: parent.visualFocus ? 3 : 0 }
-     contentItem: Text { text: parent.text; font.bold: true; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; font.bold: true; color: theme.dark ? "#06200f" : "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
   }
@@ -1289,8 +1288,8 @@ Item {
   background: Rectangle { color: theme.surface; border.color: theme.lineStrong; radius: theme.radius }
   contentItem: ColumnLayout {
    spacing: 12
-   Text { text: "Перейти на акаунт «" + (accountSwitch.target.callsign || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text {
+   PlainText { text: "Перейти на акаунт «" + (accountSwitch.target.callsign || "") + "»?"; color: theme.text; font.bold: true; font.pixelSize: 17; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText {
     text: (accountSwitch.forSettings ? "Налаштування акаунта відкриваються в ньому самому. " : "")
           + "Станція перезапуститься з його серверами й налаштуваннями."
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -1305,7 +1304,7 @@ Item {
     Layout.fillWidth: true
     onAccepted: accountSwitch.go()
    }
-   Text { visible: accountSwitch.error !== ""; text: accountSwitch.error; color: theme.bad; font.pixelSize: 13 }
+   PlainText { visible: accountSwitch.error !== ""; text: accountSwitch.error; color: theme.bad; font.pixelSize: 13 }
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8

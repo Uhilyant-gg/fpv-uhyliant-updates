@@ -1299,7 +1299,7 @@ ApplicationWindow {
                     height: setupNoteText.implicitHeight + 8
                     radius: 6
                     color: "#99000000"
-                    Text {
+                    PlainText {
                         id: setupNoteText
                         anchors.centerIn: parent
                         text: "Налаштування екрана — дрона немає"
@@ -1571,7 +1571,7 @@ ApplicationWindow {
                     visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
-                    Text {
+                    PlainText {
                         objectName: "videoStartText"
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: videoRuntime.state === "stopped" || videoRuntime.state === "" ? "Відео не запущено" : (videoRuntime.state === "reconnecting" || videoRuntime.state === "stalled" ? "Відновлюю відео…" : "Підключаю відео…")
@@ -1598,7 +1598,7 @@ ApplicationWindow {
                     visible: primaryDetached
                     anchors.centerIn: parent
                     spacing: 8
-                    Text {
+                    PlainText {
                         text: "Основний потік відкрито в окремому вікні"
                         color: theme.overlayText
                         font.pixelSize: 18
@@ -1718,7 +1718,20 @@ ApplicationWindow {
                                 w.osdMoveStart = station.osdElements;
                                 w.osdUndo = [];
                             }
-                            contentItem: Text {
+                            delegate: ItemDelegate {
+                                id: presetChoice
+                                required property var modelData
+                                required property int index
+                                width: ListView.view ? ListView.view.width : implicitWidth
+                                highlighted: presetBox.highlightedIndex === index
+                                contentItem: PlainText {
+                                    text: presetChoice.modelData
+                                    font: presetBox.font
+                                    color: presetChoice.highlighted ? presetChoice.palette.highlightedText : presetChoice.palette.text
+                                    elide: Text.ElideRight
+                                }
+                            }
+                            contentItem: PlainText {
                                 leftPadding: 8
                                 rightPadding: 22
                                 text: presetBox.displayText
@@ -1727,7 +1740,7 @@ ApplicationWindow {
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
                             }
-                            indicator: Text {
+                            indicator: PlainText {
                                 x: presetBox.width - width - 8
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "▾"
@@ -1806,7 +1819,7 @@ ApplicationWindow {
                     radius: 10
                     color: theme.overlay
                     border.color: w.dvrNoticeWarn ? theme.warn : (dvrRuntime.statusLevel === "error" ? theme.overlayBad : theme.overlayOk)
-                    Text {
+                    PlainText {
                         id: dvrNotice
                         anchors.centerIn: parent
                         width: Math.min(implicitWidth, parent.parent.width - 64)
@@ -1838,7 +1851,7 @@ ApplicationWindow {
         property bool primary: false
         implicitHeight: 28
         font.pixelSize: 12
-        contentItem: Text {
+        contentItem: PlainText {
             text: bb.text
             font: bb.font
             color: bb.primary ? "#06130d" : (bb.enabled ? theme.overlayText : "#6f8092")

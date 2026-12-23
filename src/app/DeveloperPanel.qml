@@ -45,7 +45,7 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Панель розробника"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "Панель розробника"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
   }
 
@@ -67,11 +67,11 @@ Item {
    Button { objectName: "developerFreeOn"; text: "Безкоштовно (тестувальник)"; enabled: emailField.text.indexOf("@") > 0 && !licences.adminBusy; onClicked: licences.adminFree(emailField.text.trim(), true) }
    Button { objectName: "developerFreeOff"; text: "Звичайний акаунт"; flat: true; enabled: emailField.text.indexOf("@") > 0 && !licences.adminBusy; onClicked: licences.adminFree(emailField.text.trim(), false) }
    Item { Layout.fillWidth: true }
-   Text { objectName: "developerMessage"; text: root.known ? (licences.adminBusy ? "Зачекайте…" : licences.adminMessage) : ""; color: theme.textDim; font.pixelSize: 13 }
+   PlainText { objectName: "developerMessage"; text: root.known ? (licences.adminBusy ? "Зачекайте…" : licences.adminMessage) : ""; color: theme.textDim; font.pixelSize: 13 }
   }
 
   // Every account with licences: click one for its history.
-  Text { text: "Акаунти"; color: theme.text; font.pixelSize: 15; font.bold: true }
+  PlainText { text: "Акаунти"; color: theme.text; font.pixelSize: 15; font.bold: true }
   Rectangle {
    Layout.fillWidth: true
    Layout.preferredHeight: Math.min(170, Math.max(40, accountList.contentHeight + 8))
@@ -88,19 +88,19 @@ Item {
      color: modelData.email === root.chosen ? theme.busyTint : (rowMouse.containsMouse ? theme.hover : "transparent")
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-      Text { text: modelData.email; color: theme.text; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
-      Text { text: modelData.free ? "безкоштовно" : ""; color: theme.ok; font.pixelSize: 12 }
-      Text { text: "залишок " + modelData.balance; color: theme.text; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 95 }
-      Text { text: "витрачено " + modelData.spent; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 95 }
-      Text { text: "камер " + modelData.devices; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 65 }
+      PlainText { text: modelData.email; color: theme.text; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+      PlainText { text: modelData.free ? "безкоштовно" : ""; color: theme.ok; font.pixelSize: 12 }
+      PlainText { text: "залишок " + modelData.balance; color: theme.text; font.pixelSize: 13; font.bold: true; Layout.preferredWidth: 95 }
+      PlainText { text: "витрачено " + modelData.spent; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 95 }
+      PlainText { text: "камер " + modelData.devices; color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 65 }
      }
      MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; onClicked: licences.adminShow(modelData.email) }
     }
-    Text { anchors.centerIn: parent; visible: accountList.count === 0; text: "Ще нікому не видано."; color: theme.textFaint; font.pixelSize: 13 }
+    PlainText { anchors.centerIn: parent; visible: accountList.count === 0; text: "Ще нікому не видано."; color: theme.textFaint; font.pixelSize: 13 }
    }
   }
 
-  Text { text: root.chosen === "" ? "Історія (оберіть акаунт)" : "Історія: " + root.chosen; color: theme.text; font.pixelSize: 15; font.bold: true }
+  PlainText { text: root.chosen === "" ? "Історія (оберіть акаунт)" : "Історія: " + root.chosen; color: theme.text; font.pixelSize: 15; font.bold: true }
   Rectangle {
    Layout.fillWidth: true
    Layout.fillHeight: true
@@ -115,9 +115,9 @@ Item {
     delegate: RowLayout {
      required property var modelData
      width: historyList.width
-     Text { text: root.when(modelData.at); color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 120 }
-     Text { text: root.kindText(modelData); color: theme.text; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
-     Text { text: "залишок " + modelData.balance; color: theme.textDim; font.pixelSize: 12 }
+     PlainText { text: root.when(modelData.at); color: theme.textDim; font.pixelSize: 12; Layout.preferredWidth: 120 }
+     PlainText { text: root.kindText(modelData); color: theme.text; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true }
+     PlainText { text: "залишок " + modelData.balance; color: theme.textDim; font.pixelSize: 12 }
     }
    }
   }
@@ -126,10 +126,10 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Пакети й ціни"; color: theme.text; font.pixelSize: 15; font.bold: true }
+   PlainText { text: "Пакети й ціни"; color: theme.text; font.pixelSize: 15; font.bold: true }
    TextField { id: currencyField; text: root.known ? licences.currency : "UAH"; maximumLength: 3; Layout.preferredWidth: 60; onTextEdited: root.pricesEdited = true }
    Item { Layout.fillWidth: true }
-   Text { text: root.known ? licences.paymentText : ""; color: theme.textFaint; font.pixelSize: 12 }
+   PlainText { text: root.known ? licences.paymentText : ""; color: theme.textFaint; font.pixelSize: 12 }
   }
   Flow {
    Layout.fillWidth: true
@@ -145,7 +145,7 @@ Item {
       onTextEdited: { root.packRows[index].licences = parseInt(text) || 0; root.pricesEdited = true }
       validator: IntValidator { bottom: 1; top: 1000 }
      }
-     Text { text: "шт ="; color: theme.textDim; font.pixelSize: 13 }
+     PlainText { text: "шт ="; color: theme.textDim; font.pixelSize: 13 }
      TextField { text: modelData.price; placeholderText: "ціна"; Layout.preferredWidth: 80; onTextEdited: { root.packRows[index].price = text; root.pricesEdited = true } }
     }
    }

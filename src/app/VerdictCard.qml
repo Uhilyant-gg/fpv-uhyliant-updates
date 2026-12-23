@@ -23,7 +23,7 @@ Rectangle {
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.leftMargin: 11; anchors.rightMargin: 11; anchors.topMargin: 8
         spacing: 2
-        Text {
+        PlainText {
             objectName: card.titleName
             text: card.title
             color: card.tone
@@ -31,7 +31,7 @@ Rectangle {
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
-        Text {
+        PlainText {
             objectName: card.textName
             visible: text !== ""
             text: card.text

@@ -248,18 +248,18 @@ Rectangle {
   background: Rectangle { radius: 7; color: info.hovered ? theme.surface2 : "transparent"; border.color: info.hovered ? theme.line : "transparent" }
   contentItem: RowLayout {
    spacing: 5
-   Text { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 14; font.bold: true }
+   PlainText { visible: info.level !== ""; text: theme.stateIcon(info.level); color: theme.stateColor(info.level); font.pixelSize: 14; font.bold: true }
    ColumnLayout {
     spacing: 0
     Layout.fillWidth: true
-    Text { id: captionText; visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+    PlainText { id: captionText; visible: !root.compact; text: info.caption; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
     RowLayout {
      spacing: 0
      Layout.fillWidth: true
-     Text { id: valueText; objectName: "infoValue"; text: info.shown; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(valueFull.advanceWidth) + 1 }
+     PlainText { id: valueText; objectName: "infoValue"; text: info.shown; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(valueFull.advanceWidth) + 1 }
      // The value's whole width (a Text's own implicit width follows its elided width): «(+N)» right after it.
      TextMetrics { id: valueFull; font: valueText.font; text: valueText.text }
-     Text { objectName: "infoTail"; visible: text !== "" && info.shown === info.parts[0]; text: info.parts[1]; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 } }
+     PlainText { objectName: "infoTail"; visible: text !== "" && info.shown === info.parts[0]; text: info.parts[1]; color: root.fg; font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 } }
      Item { Layout.fillWidth: true }
     }
    }
@@ -341,13 +341,13 @@ Rectangle {
        // Camera 1 keeps its green, camera 2 is blue (owner 2026-12-16): the same colour as its chart lines.
        color: row.second ? theme.cam2Tint : (modelData.main ? theme.cam1Tint : theme.hover)
        border.color: row.second ? theme.cam2Line : "transparent"
-       Text { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
+       PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
       }
-      Text { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
-      Text { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
-      Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
+      PlainText { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.maximumWidth: 150 }
+      PlainText { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      PlainText { objectName: "flightBarStreamFps" + modelData.number; text: modelData.fps > 0 ? modelData.fps + " к/с" : "— к/с"; color: row.lostNow ? root.red : (row.fpsOff || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 } }
+      PlainText { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      PlainText { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.red : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
         text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : "Відео зараз не доходить")
@@ -356,8 +356,8 @@ Rectangle {
        }
       }
       // Its own delay now (owner 2026-12-16): «30 к/с · 4,3 Мбіт/с · 45 мс», amber / red by the chain's thresholds.
-      Text { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
-      Text {
+      PlainText { text: "·"; color: root.sub; font.pixelSize: root.rowFont }
+      PlainText {
        objectName: "flightBarStreamDelay" + modelData.number
        readonly property string level: row.delayLevel
        text: row.lostNow ? "обрив" : (row.delayMs === null ? "— мс" : Math.round(row.delayMs) + " мс")
@@ -366,7 +366,7 @@ Rectangle {
        HoverHint { delay: 400; text: "Пінг до дрона для цього потоку" + (row.second ? " (той самий шлях + його власна нерівність)" : "") + ": ≤100 мс зелений · ≤200 жовтий · вище червоний." }
       }
       // Its losses only when they are a problem (≥3 % amber, ≥10 % red).
-      Text {
+      PlainText {
        objectName: "flightBarStreamLoss" + modelData.number
        readonly property string level: row.lossLevel
        visible: level === "warn" || level === "bad"
@@ -375,7 +375,7 @@ Rectangle {
        font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
       }
       // Video always over UDP; «TCP» only when UDP does not get through and the spare way plays (owner, 2026-12-04).
-      Text {
+      PlainText {
        objectName: "flightBarTcp" + modelData.number
        visible: modelData.transport === "tcp"
        text: "TCP"; color: theme.warn; font.pixelSize: root.rowFont; font.bold: true; font.family: theme.mono
@@ -426,15 +426,15 @@ Rectangle {
      implicitWidth: 24; implicitHeight: 24; radius: 6
      color: prow.chosen ? prow.camLine : theme.winTile
      border.width: 1; border.color: prow.chosen ? prow.camLine : theme.winBorderStrong
-     Text { anchors.centerIn: parent; text: prow.key; color: prow.chosen ? "#ffffff" : theme.winText2; font.family: theme.mono; font.pixelSize: 13; font.bold: true }
+     PlainText { anchors.centerIn: parent; text: prow.key; color: prow.chosen ? "#ffffff" : theme.winText2; font.family: theme.mono; font.pixelSize: 13; font.bold: true }
     }
-    Text {
+    PlainText {
      text: prow.title
      Layout.preferredWidth: 112
      color: prow.off ? theme.winMuted : theme.winText
      font.family: theme.font; font.pixelSize: 14; font.weight: prow.chosen ? Font.DemiBold : Font.Normal
     }
-    Text {
+    PlainText {
      objectName: "flightBarPresetDetails" + prow.key
      text: prow.details
      Layout.fillWidth: true
@@ -443,11 +443,11 @@ Rectangle {
      color: prow.off ? theme.winMuted : theme.winText2
      font.family: theme.font; font.pixelSize: 13; font.features: { "tnum": 1 }
     }
-    Text {
+    PlainText {
      visible: prow.off || prow.heavy
      text: "⚠"; color: prow.off ? theme.caution : theme.winWarnText; font.pixelSize: 13
     }
-    Text {
+    PlainText {
      Layout.preferredWidth: 14
      text: prow.chosen ? "✓" : ""; color: prow.camLine; font.pixelSize: 15; font.bold: true
      horizontalAlignment: Text.AlignHCenter
@@ -503,15 +503,15 @@ Rectangle {
       implicitWidth: 22; implicitHeight: 22; radius: 6
       color: presetMenu.second ? theme.cam2Tint : theme.cam1Tint
       border.color: theme.camLine(presetMenu.second ? 2 : 1)
-      Text { anchors.centerIn: parent; text: presetMenu.second ? "2" : "1"; color: presetMenu.second ? theme.cam2Text : theme.winText; font.pixelSize: 12; font.bold: true }
+      PlainText { anchors.centerIn: parent; text: presetMenu.second ? "2" : "1"; color: presetMenu.second ? theme.cam2Text : theme.winText; font.pixelSize: 12; font.bold: true }
      }
-     Text {
+     PlainText {
       objectName: "flightBarPresetTitle"
       text: presetMenu.channel < 0 ? "Якість потоку" : (presetMenu.second ? "Камера 2 · USB" : "Камера 1")
       color: presetMenu.second ? theme.cam2Text : theme.winText
       font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold
      }
-     Text { text: presetMenu.channel >= 0 ? "пресет відео" : ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true }
+     PlainText { text: presetMenu.channel >= 0 ? "пресет відео" : ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true }
     }
    }
    PresetRow {
@@ -571,9 +571,9 @@ Rectangle {
     background: Rectangle { implicitHeight: 36; radius: 8; color: presetSettings.highlighted ? theme.winTile : "transparent" }
     contentItem: RowLayout {
      spacing: 10
-     Text { Layout.preferredWidth: 24; horizontalAlignment: Text.AlignHCenter; text: "⚙"; color: theme.winText2; font.pixelSize: 15 }
-     Text { text: presetSettings.text; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
-     Text { text: "›"; color: theme.winMuted; font.pixelSize: 16 }
+     PlainText { Layout.preferredWidth: 24; horizontalAlignment: Text.AlignHCenter; text: "⚙"; color: theme.winText2; font.pixelSize: 15 }
+     PlainText { text: presetSettings.text; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.fillWidth: true }
+     PlainText { text: "›"; color: theme.winMuted; font.pixelSize: 16 }
     }
     onTriggered: root.openPresets(presetMenu.second ? 2 : 1, presetMenu.streamName)
    }
@@ -648,7 +648,7 @@ Rectangle {
    Layout.preferredHeight: 26
    Layout.alignment: Qt.AlignVCenter
    Rectangle { anchors.fill: parent; radius: 13; color: theme.stateTint(armChip.level); border.color: theme.stateColor(armChip.level) }
-   Text { id: armChipText; anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + " ARM заборонено"; color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
+   PlainText { id: armChipText; anchors.centerIn: parent; text: theme.stateIcon(armChip.level) + " ARM заборонено"; color: theme.stateColor(armChip.level); font.pixelSize: 12; font.bold: true }
    MouseArea { anchors.fill: parent; onClicked: root.armByDishOnly ? root.openStarlink() : root.openHardware() }
    HoverHint { text: root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") }
   }
@@ -672,7 +672,7 @@ Rectangle {
    text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
    onClicked: dvrRuntime.toggle()
-   contentItem: Text { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
    HoverHint { text: dvrRuntime.recording ? "Іде запис відео: " + dvrRuntime.elapsedText + ". Клік, R або F9 — зупинити." : "Почати запис відео (R або F9)." }
   }
@@ -686,11 +686,11 @@ Rectangle {
    text: broadcastRuntime.streaming ? "◉ LIVE " + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
    font.bold: true
    onClicked: !ready ? root.openBroadcastSettings() : broadcastRuntime.toggle()
-   contentItem: Text { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
    HoverHint { text: !parent.ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
   }
-  Text {
+  PlainText {
    objectName: "broadcastNotice"
    visible: !root.sim && !root.compact && broadcastRuntime.status !== "" && !broadcastRuntime.streaming && (broadcastRuntime.statusLevel === "error" || broadcastRuntime.active)
    text: broadcastRuntime.status
@@ -723,7 +723,7 @@ Rectangle {
    objectName: "flightBarLeave"
    text: root.compact ? "⏏" : "⏏ Вийти"
    onClicked: root.leaveFlight()
-   contentItem: Text { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
   }
   BarButton {

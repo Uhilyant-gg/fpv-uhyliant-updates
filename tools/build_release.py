@@ -1,6 +1,7 @@
 import argparse, hashlib, json, shutil
 from pathlib import Path
 
+import release_channels as rc
 from release_policy import VERSION_RE, validate_min_version
 
 
@@ -22,11 +23,17 @@ ap.add_argument('--notes', nargs='*', default=[])
 ap.add_argument('--no-copy', action='store_true')
 # Stations older than this must update before flying (owner, 2026-12-03); signed with the manifest.
 ap.add_argument('--min-version', default='')
+# A checkout of the public releases repository: the manifest carries its withdrawn list on (audit 2.1.48, R2).
+ap.add_argument('--releases-repo', default='')
+ap.add_argument('--public-key', default=str(rc.PUBLIC_KEY))
 a = ap.parse_args()
 if not VERSION_RE.fullmatch(a.version):
     raise SystemExit('invalid release version')
 try:
     validate_min_version(a.min_version, a.version)
+    withdrawn = rc.known_withdrawn(a.releases_repo, Path(a.public_key).read_bytes()) if a.releases_repo else set()
+    if a.version in withdrawn:
+        raise ValueError(f'{a.version} is withdrawn: it is never published again')
 except ValueError as error:
     raise SystemExit(str(error)) from None
 root = Path(__file__).resolve().parents[1]
@@ -54,6 +61,9 @@ obj = {
     },
     'releaseNotes': a.notes,
 }
+if withdrawn:
+    obj['withdrawn'] = sorted(withdrawn, key=rc.key)
 out = ch / 'release.unsigned.json'
+out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')
 print(out)

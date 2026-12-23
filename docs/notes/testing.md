@@ -87,6 +87,18 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
+- RELEASE PIPELINE (audit 2.1.48 part 7, 2026-12-23; none of it has run in a real release yet: the next one is the first).
+  `release_channels.py release-check` (before the build and again before publishing): refuses a withdrawn or already
+  published version, one not newer than the channel's, or a tag on another commit; a tag on the SAME commit is accepted,
+  so a release that failed after the tag is run again with «Re-run failed jobs» (a new dispatch only while main has not
+  moved). The withdrawn list: `releases/withdrawn.json` in the releases repository, carried into every new manifest.
+  `check_release_pin.py --published` downloads the pinned image and its manifest.json and compares sha256, size, agent
+  md5 (release, short path, linux-tests 1/3). Any completed red verify run of the commit (nightly and manual too; not a
+  cancelled one) stops the release: re-run its failed jobs. `version.py` / `firmware_pin.py` take the short path only when
+  just assigned literal values and comments changed. `automated-ota.yml`: one release at a time; only its publishing job
+  shares `release-channel` with promote/withdraw (GitHub keeps ONE waiting job per group: a second dispatch cancels the
+  first waiting one). `release-channel.yml` input `dry_run` = everything but the push. Before the first promote to stable
+  the owner turns on «Отримувати тестові версії» in «Оновлення», or his station stops getting test releases.
 - OTHER DRONES IN CI (owner plan 2026-12-17, universality): tools/virtual_camera/drones.py profiles (bench, no-fc,
   ardupilot, betaflight-old-uvc = Betaflight 4.3.2 + CRSF + USB camera 2, inav); the camera's console «дрон <профіль>»
   / `--drone`. drone_e2e.py: add → Uhiles → prepare (bring_up_ours, shared with e2e.py), then video, agent, the

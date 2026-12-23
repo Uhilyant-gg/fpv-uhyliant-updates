@@ -39,7 +39,7 @@ Item {
     text: dvrRuntime.recording ? "Поки йде запис, налаштування змінити не можна. Записи — у «Польотні логи» → «Відео»." : root.verdictText()
     titleName: "recordingVerdictTitle"
     textName: "recordingVerdictText"
-    Text {
+    PlainText {
      objectName: "recordingState"
      visible: !dvrRuntime.recording && dvrRuntime.status !== ""
      text: dvrRuntime.status
@@ -127,8 +127,8 @@ Item {
      objectName: "recordingFolderRow"
      Layout.fillWidth: true
      spacing: 8
-     Text { text: "Папка відео"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 122 }
-     Text {
+     PlainText { text: "Папка відео"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 122 }
+     PlainText {
       objectName: "recordingFolderText"
       text: dvrRuntime.folder + (dvrRuntime.folderIsDefault ? "  (типова)" : "")
       color: theme.winText2; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true

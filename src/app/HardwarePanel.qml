@@ -537,12 +537,12 @@ Item {
   background: Rectangle { color: theme.winBg; border.color: root.mayBeInAir ? theme.winBadText : theme.winBorderStrong; border.width: root.mayBeInAir ? 2 : 1; radius: 14 }
   contentItem: ColumnLayout {
    spacing: 10
-   Text {
+   PlainText {
     text: "Перезавантажити камеру?"
     color: theme.winText; font.family: theme.font; font.pixelSize: 18; font.weight: Font.DemiBold
     Layout.fillWidth: true; wrapMode: Text.WordWrap
    }
-   Text {
+   PlainText {
     objectName: "hardwareRebootText"
     text: root.mayBeInAir
      ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезавантажується."

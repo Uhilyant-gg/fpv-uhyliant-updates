@@ -1034,7 +1034,7 @@ for width in (1600, 1000):
         assert hint and hint[0].endswith('Повністю: Обладнання — ' + hard.property('value') + '.'), 'the whole text in the hint'
     for t in tiles():
         assert min(o.property('font').pixelSize() for o in t.findChildren(QObject)
-                   if o.metaObject().className() == 'QQuickText' and o.property('visible')) >= 12, 'no font under 12 px (#677)'
+                   if o.inherits('QQuickText') and o.property('visible')) >= 12, 'no font under 12 px (#677)'
     dish.setProperty('visible', False)
     assert sizes() == {(w, h)}, 'no Starlink: the others keep their size'
     dish.setProperty('visible', True)

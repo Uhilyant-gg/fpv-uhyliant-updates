@@ -54,11 +54,23 @@ def compare_status(sha: str) -> str:
 
 
 def changed(base: str, head: str) -> list[str]:
-    """Every path that differs. A moved file counts by its old name too: code moved into docs/ is a change of code."""
+    """Every path that differs. A moved file counts by its old name too: code moved into docs/ is a change of code. A
+    Python release file that changed more than its literal values also counts as code (release_policy.CODE_CHANGED)."""
     out = subprocess.run(
         ["git", "diff", "--name-only", "--no-renames", "-z", base, head], check=True, capture_output=True
     )
-    return [p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    paths = [p for p in out.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+    return paths + [
+        p + rp.CODE_CHANGED
+        for p in paths
+        if p in rp.RELEASE_CODE_FILES and not rp.literals_only(_content(base, p), _content(head, p))
+    ]
+
+
+def _content(sha: str, path: str) -> str:
+    """A file of a commit; a missing one (added, removed, moved) is not Python, so it never passes as «values only»."""
+    out = subprocess.run(["git", "show", f"{sha}:{path}"], capture_output=True)
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else "("
 
 
 def full_sha(ref: str) -> str:
@@ -123,7 +135,10 @@ def classify(head: str, wait_minutes: float, runs=None, diff=None, under=None, s
             print("a commit under this one: its verify.yml is still running, waiting", flush=True)
             sleep(30)
             continue
-        why = {"code": "the change touches more than the release files and the notes"}
+        why = {
+            "code": "the change touches more than the release files and the notes",
+            "red": "a verify.yml run under this commit is red",
+        }
         _output(light="false", reason=f"full: {why.get(state, 'no green full verify.yml under this commit')}")
         return False
 

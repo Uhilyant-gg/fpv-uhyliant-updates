@@ -32,7 +32,7 @@ Item {
  function cameraLike(item) { return !!(item.openipc || item.authRequired) }
  readonly property var newCameras: newFound.filter(function(item) { return root.cameraLike(item) })
  readonly property int cameraCount: newCameras.length + foundCameras.length
- component LinkText: Text {
+ component LinkText: PlainText {
   signal clicked()
   property alias hint: linkHint.text
   color: root.blue; font.pixelSize: 13; font.underline: linkArea.containsMouse
@@ -83,7 +83,7 @@ Item {
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true }
+   PlainText { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true }
    Item { Layout.fillWidth: true }
    Button { text: "✕"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
@@ -99,7 +99,7 @@ Item {
     spacing: 8
     RowLayout {
      Layout.fillWidth: true; spacing: 10
-     Text {
+     PlainText {
       objectName: "devicesSearchText"
       Layout.fillWidth: true; color: devicesModel.scanning || root.cameraCount > 0 ? fg : muted; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight
       text: devicesModel.scanning ? "Шукаю… " + devicesModel.scanDone + " з " + Math.max(devicesModel.scanTotal, devicesModel.scanDone) : (root.cameraCount > 0 ? "Знайдено камер: " + root.cameraCount : "Камер не знайдено") + " · шукаю знову сам"
@@ -135,7 +135,7 @@ Item {
       radius: theme.radius
       color: theme.badTint
       border.color: theme.bad
-      Text {
+      PlainText {
        id: lostText
        anchors.fill: parent; anchors.margins: 10
        text: "⚠ Втрачена камера «" + (modelData.displayName || modelData.name) + "» знову в мережі (" + modelData.host + "). Станція до неї не підключається. Якщо камеру повернули, перепрошийте її («Прошити через адаптер») і лише тоді поверніть з архіву."
@@ -154,10 +154,10 @@ Item {
       Layout.fillWidth: true; implicitHeight: foundColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
-       Text { text: "◉"; color: blue; font.pixelSize: 22 }
+       PlainText { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: foundColumn; Layout.fillWidth: true; spacing: 2
-        Text { text: "Знайдено нову камеру · " + modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { objectName: "foundCameraPlan"; text: root.foundPlan; color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
+        PlainText { text: "Знайдено нову камеру · " + modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        PlainText { objectName: "foundCameraPlan"; text: root.foundPlan; color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton {
         objectName: "foundCameraAdd"
         big: false
@@ -169,7 +169,7 @@ Item {
      }
     }
     // Cameras the search recognised: each with its own button, nothing to select first.
-    Text { visible: devicesModel.scanning && root.cameraCount === 0; text: "Знайдені камери з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    PlainText { visible: devicesModel.scanning && root.cameraCount === 0; text: "Знайдені камери з’являться тут одразу, щойно відповідатимуть."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
     Repeater {
      model: root.newCameras
      delegate: Rectangle {
@@ -178,15 +178,15 @@ Item {
       Layout.fillWidth: true; implicitHeight: newColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
-       Text { text: "◉"; color: blue; font.pixelSize: 22 }
+       PlainText { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: newColumn; Layout.fillWidth: true; spacing: 2
-        Text { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        Text { objectName: "foundCardPlan"; text: root.newPlan(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
+        PlainText { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        PlainText { objectName: "foundCardPlan"; text: root.newPlan(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
       }
      }
     }
-    Text { objectName: "devicesNotFound"; visible: !devicesModel.scanning && root.cameraCount === 0; text: "Нова камера із заводською прошивкою в мережі не видна: прошийте її через адаптер (посилання внизу)."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+    PlainText { objectName: "devicesNotFound"; visible: !devicesModel.scanning && root.cameraCount === 0; text: "Нова камера із заводською прошивкою в мережі не видна: прошийте її через адаптер (посилання внизу)."; color: muted; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
 
     Item { implicitHeight: 6 }
    }
@@ -235,22 +235,22 @@ Item {
    width: parent.width; spacing: 13
    RowLayout {
     Layout.fillWidth: true
-    Text { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true; Layout.fillWidth: true }
+    PlainText { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true; Layout.fillWidth: true }
     Button { visible: manualPopup.step !== "done"; text: "✕"; flat: true; onClicked: manualPopup.close() }
    }
-   Text { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; readOnly: manualPopup.step === "busy" || manualPopup.step === "done"; onTextEdited: manualPopup.invalidateEvidence(text); onAccepted: manualPopup.primary(); HoverHint { text: "Приватна IPv4-адреса пристрою. Enter — те саме, що кнопка нижче." } }
    Connections { target: devicesModel; function onManualChanged() { if (devicesModel.manualStatus === "verified") manualPopup.verifiedHost = devicesModel.manualResult.host || ""; if (devicesModel.manualStatus === "added") manualPopup.addedHost = devicesModel.manualResult.host || "" } }
-   Text { visible: manualPopup.step === "busy"; text: "Перевіряю…"; color: blue; font.bold: true }
+   PlainText { visible: manualPopup.step === "busy"; text: "Перевіряю…"; color: blue; font.bold: true }
    // The check's result, shown once.
-   Rectangle { visible: manualPopup.step === "ready"; Layout.fillWidth: true; implicitHeight: readyText.implicitHeight + 20; radius: 12; color: theme.okTint; Text { id: readyText; anchors.fill: parent; anchors.margins: 10; text: manualPopup.identityLine(); color: accent; font.bold: true; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter } }
+   Rectangle { visible: manualPopup.step === "ready"; Layout.fillWidth: true; implicitHeight: readyText.implicitHeight + 20; radius: 12; color: theme.okTint; PlainText { id: readyText; anchors.fill: parent; anchors.margins: 10; text: manualPopup.identityLine(); color: accent; font.bold: true; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter } }
    // The add's result, shown once; «Підготовка камери» starts by itself afterwards.
    Rectangle { visible: manualPopup.step === "done"; Layout.fillWidth: true; implicitHeight: doneColumn.implicitHeight + 20; radius: 12; color: devicesModel.manualStatus === "added" ? theme.okTint : theme.surface2
     Column { id: doneColumn; anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 10; spacing: 4
-     Text { width: parent.width; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" ? accent : amber; font.bold: true; wrapMode: Text.WordWrap }
-     Text { visible: devicesModel.manualStatus === "added"; width: parent.width; text: "Станція сама підготує камеру до польоту."; color: muted; wrapMode: Text.WordWrap } } }
-   Text { visible: manualPopup.step === "auth" || (manualPopup.step === "retry" && devicesModel.manualStatus === "candidate"); text: devicesModel.manualMessage; color: amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
-   Text { visible: manualPopup.step === "retry" && devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
+     PlainText { width: parent.width; text: devicesModel.manualMessage; color: devicesModel.manualStatus === "added" ? accent : amber; font.bold: true; wrapMode: Text.WordWrap }
+     PlainText { visible: devicesModel.manualStatus === "added"; width: parent.width; text: "Станція сама підготує камеру до польоту."; color: muted; wrapMode: Text.WordWrap } } }
+   PlainText { visible: manualPopup.step === "auth" || (manualPopup.step === "retry" && devicesModel.manualStatus === "candidate"); text: devicesModel.manualMessage; color: amber; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
+   PlainText { visible: manualPopup.step === "retry" && devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true; font.bold: true }
    RowLayout {
     Layout.fillWidth: true
     Button {
@@ -274,11 +274,11 @@ Item {
   background: Rectangle { color: theme.surface; radius: 18; border.color: theme.lineStrong }
   ColumnLayout {
    width: parent.width; spacing: 12
-   Text { text: "Доступ до пристрою"; color: fg; font.pixelSize: 22; font.bold: true }
-   Text { text: root.authHost; color: muted }
+   PlainText { text: "Доступ до пристрою"; color: fg; font.pixelSize: 22; font.bold: true }
+   PlainText { text: root.authHost; color: muted }
    // Only the password: the camera's login is always root (owner 2026-12-10).
    TextField { id: authPassword; Layout.fillWidth: true; placeholderText: "Пароль"; echoMode: TextInput.Password }
-   Text { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { visible: devicesModel.manualError !== ""; text: devicesModel.manualError; color: danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     Layout.fillWidth: true
     Button {

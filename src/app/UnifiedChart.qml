@@ -78,10 +78,10 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Text { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-            Text { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? chart.label1 + " " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
-            Text { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + (chart.silentNow(chart.values2) ? "—" : theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals)); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
-            Text { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            PlainText { text: chart.title; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+            PlainText { objectName: "chartNow"; visible: chart.showNow; text: (chart.hasSecond ? chart.label1 + " " : "") + chart.nowText; color: theme.winText; font.family: theme.font; font.pixelSize: chart.hasSecond ? 15 : 17; font.weight: Font.DemiBold }
+            PlainText { objectName: "chartNow2"; visible: chart.showNow && chart.hasSecond; text: chart.label2 + " " + (chart.silentNow(chart.values2) ? "—" : theme.winNum(chart.numbers2[chart.numbers2.length - 1], chart.decimals)); color: chart.color2; font.family: theme.font; font.pixelSize: 15; font.weight: Font.DemiBold }
+            PlainText { text: chart.showNow ? (chart.unit !== "" ? chart.unit + " " : "") + "зараз" : chart.unit; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
         Canvas {
             id: canvas
@@ -224,8 +224,8 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 4
             spacing: 6
-            Text { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-            Text {
+            PlainText { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            PlainText {
                 objectName: "chartStats"
                 // The first line's own figures (the second line has its value now in the title).
                 text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
@@ -235,7 +235,7 @@ Rectangle {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
-            Text { text: chart.endText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            PlainText { text: chart.endText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
         }
     }
 }

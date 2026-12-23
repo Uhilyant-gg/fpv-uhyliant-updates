@@ -95,6 +95,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "UnifiedChart.qml",
                 "ListRow.qml",
                 "KeyValueGrid.qml",
+                "PlainText.qml",
                 "EventsList.qml",
                 "FoldSection.qml",
                 "ChipSwitcher.qml",

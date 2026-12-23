@@ -32,14 +32,14 @@ Item {
             id: row
             anchors.centerIn: parent
             spacing: 10
-            Text {
+            PlainText {
                 objectName: "controlWho"
                 color: theme.overlayText
                 font.pixelSize: 14
                 font.bold: true
                 text: root.role === "pilot" ? (root.offering ? "Ви керуєте · чекаю відповіді станції «" + root.offer.station + "»… " + root.offer.leftS + " с" : "Ви керуєте") : "Лише перегляд · керує " + (root.agent ? root.agent.pilotLabel : "")
             }
-            Text {
+            PlainText {
                 objectName: "controlSilent"
                 visible: root.role === "reader" && root.agent && root.agent.pilotSilentS >= 3
                 color: theme.overlayWarn
@@ -76,10 +76,10 @@ Item {
         contentItem: ColumnLayout {
             spacing: 10
             RowLayout {
-                Text { text: "Передати керування"; color: theme.text; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
+                PlainText { text: "Передати керування"; color: theme.text; font.pixelSize: 18; font.bold: true; Layout.fillWidth: true }
                 Button { objectName: "handOverClose"; text: "✕"; flat: true; onClicked: pickPopup.close() }
             }
-            Text {
+            PlainText {
                 text: "Дрон перейде до вибраної станції, коли там натиснуть «Прийняти». Поки ні — керуєте ви; без відповіді 15 с усе лишається як є."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
@@ -92,7 +92,7 @@ Item {
                     onClicked: { root.agent.offerTo(modelData.id); pickPopup.close() }
                 }
             }
-            Text { visible: root.stations.length === 0; text: "Інших станцій групи на цій камері зараз немає."; color: theme.textDim; font.pixelSize: 13 }
+            PlainText { visible: root.stations.length === 0; text: "Інших станцій групи на цій камері зараз немає."; color: theme.textDim; font.pixelSize: 13 }
             Item { Layout.fillHeight: true }
         }
     }
@@ -108,23 +108,23 @@ Item {
         onClosed: if (from !== "" && root.agent) root.agent.declineOffer()
         contentItem: ColumnLayout {
             spacing: 12
-            Text {
+            PlainText {
                 objectName: "offerText"
                 text: (offerPopup.from.charAt(0).toUpperCase() + offerPopup.from.slice(1)) + " передає вам дрон — прийняти?"
                 color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 text: "Після «Прийняти» дрон слухатиме ваш пульт одразу. Пульт має бути увімкнений і в руках."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 // audit 2.1.26 A1: the radio must match the drone (ARM, modes, throttle) before «Прийняти» is allowed.
                 objectName: "offerMatch"
                 visible: text !== ""
                 text: root.agent ? (root.agent.handoverHint || "") : ""
                 color: theme.bad; font.pixelSize: 13; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 objectName: "offerMessage"
                 visible: text !== ""
                 text: root.agent ? root.agent.message : ""
@@ -147,16 +147,16 @@ Item {
         maxHeight: 250
         contentItem: ColumnLayout {
             spacing: 12
-            Text {
+            PlainText {
                 objectName: "takeOverText"
                 text: root.agent ? (root.agent.pilotLabel.charAt(0).toUpperCase() + root.agent.pilotLabel.slice(1)) + " мовчить " + root.agent.pilotSilentS + " с. Забрати керування?" : ""
                 color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 text: "Дрон слухатиме ваш пульт. Та станція, коли повернеться, лише бачитиме: «Керування забрала …»."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
-            Text {
+            PlainText {
                 objectName: "takeOverMatch"
                 visible: text !== ""
                 text: root.agent ? (root.agent.handoverHint || "") : ""

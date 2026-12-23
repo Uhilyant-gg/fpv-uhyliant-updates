@@ -655,7 +655,7 @@ Item {
     fillMode: Image.Stretch
     source: root.fontTiles && root.fontTilesReady && tile.osdText !== "" ? "image://osdtext/" + root.osdInk(tile.modelData.name) + "/" + root.fcOutline + "/" + Math.round(root.osdCellPx) + "/" + root.fcFont + "/" + encodeURIComponent(tile.osdText) : ""
    }
-   Text {
+   PlainText {
     id: label
     visible: !root.fontTiles
     anchors.left: parent.left
@@ -737,14 +737,14 @@ Item {
    spacing: 3 * root.scaleFactor
    RowLayout {
     Layout.fillWidth: true
-    Text {
+    PlainText {
      text: "Зона приземлення"
      color: root.foreground
      font.pixelSize: 12 * root.scaleFactor
      font.bold: true
      Layout.fillWidth: true
     }
-    Text {
+    PlainText {
      objectName: "osdLandingConfidence"
      visible: root.landingPrediction.available === true  // else the line below says it once
      text: root.landingPrediction.confidenceText || ""
@@ -752,7 +752,7 @@ Item {
      font.pixelSize: 10 * root.scaleFactor
     }
    }
-   Text {
+   PlainText {
     objectName: "osdLandingReason"
     visible: root.landingPrediction.available !== true
     text: "Прогноз недоступний: " + (root.landingPrediction.reasonText || "немає даних")
@@ -805,7 +805,7 @@ Item {
      ctx.fillText(prediction.frame === "body" ? "Ніс" : "Пн", 3 * root.scaleFactor, 10 * root.scaleFactor)
     }
    }
-   Text {
+   PlainText {
     objectName: "osdLandingSummary"
     visible: root.landingPrediction.available === true
     text: (root.landingPrediction.distanceText || "") + " · " + (root.landingPrediction.bearingText || "")
@@ -814,7 +814,7 @@ Item {
     font.bold: true
     Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     objectName: "osdLandingUncertainty"
     visible: root.landingPrediction.available === true
     text: (root.landingPrediction.uncertaintyText || "") + " · " + (root.landingPrediction.timeText || "")
@@ -822,7 +822,7 @@ Item {
     font.pixelSize: 10 * root.scaleFactor
     Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     objectName: "osdLandingWind"
     visible: root.landingPrediction.available === true
     text: root.landingPrediction.windText || ""
@@ -974,7 +974,7 @@ Item {
     markPainter.rollPointer(ctx, width / 2, height / 2, horizon.half, horizon.ink)
    }
   }
-  Text {
+  PlainText {
    objectName: "osd-horizon-unavailable"
    x: horizon.cx - width / 2; y: horizon.cy + 8
    visible: !horizon.known
@@ -1112,7 +1112,7 @@ Item {
    radius: 3 * compass.k
    color: "#a6000000"
    border.width: Math.max(1, compass.k); border.color: compass.grey ? "#a9b4bf" : root.textColor
-   Text {
+   PlainText {
     id: headingText
     objectName: "osd-compass-heading"
     anchors.centerIn: parent
@@ -1171,7 +1171,7 @@ Item {
    y: Math.max(0, (compass.boxHeight - height) / 2)
    width: Math.max(0, (compass.width - compassBox.width) / 2 - 4 * compass.k)
    spacing: -2 * compass.k
-   Text {
+   PlainText {
     id: windSpeed
     width: parent.width; elide: Text.ElideRight
     text: root.compassWind.speedMs !== undefined ? "вітер " + Math.round(Number(root.compassWind.speedMs)) + " м/с" : ""
@@ -1179,7 +1179,7 @@ Item {
     style: Text.Outline; styleColor: "#cc000000"
     font.pixelSize: 10 * compass.k; font.bold: true
    }
-   Text {
+   PlainText {
     id: windKind
     visible: text !== ""
     width: parent.width; elide: Text.ElideRight
@@ -1191,7 +1191,7 @@ Item {
   }
   // A few words at the box's right, never under it: «позиція: Starlink» (where the position comes from without GPS,
   // not a warning), «немає позиції», «немає напрямку».
-  Text {
+  PlainText {
    objectName: "osd-compass-note"
    readonly property string words: !compass.hasHeading ? "немає напрямку" : root.compassNote
    visible: words !== ""
@@ -1249,7 +1249,7 @@ Item {
       ctx.lineWidth = 1.2; ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.stroke()
      }
     }
-    Text {
+    PlainText {
      objectName: "osd-compass-label"
      text: (mark.home ? "Дім" : mark.modelData.name) + " · " + mark.modelData.distanceText
      x: mark.edge > 0 ? -width + 6 * compass.k : (mark.edge < 0 ? -6 * compass.k : -width / 2)

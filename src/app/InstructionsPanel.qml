@@ -90,7 +90,7 @@ Item {
    Layout.preferredWidth: 30; Layout.preferredHeight: 30; radius: step.manual ? 6 : 15
    color: step.done ? theme.ok : (step.current ? theme.accent : theme.surface2)
    border.color: step.current || step.focused ? theme.accent : theme.line; border.width: step.current || step.focused ? 2 : 1
-   Text {
+   PlainText {
     anchors.centerIn: parent
     text: step.done ? "✓" : (step.manual ? "" : step.number)
     color: step.done || step.current ? theme.onAccent : theme.text; font.pixelSize: 15; font.bold: true
@@ -103,7 +103,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     spacing: 8
-    Text { text: step.title; color: step.done ? theme.textDim : theme.text; font.pixelSize: 15; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: step.title; color: step.done ? theme.textDim : theme.text; font.pixelSize: 15; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Button {
      visible: step.hint !== ""
      text: "?"
@@ -122,7 +122,7 @@ Item {
     text: step.goText !== "" ? step.goText : "Відкрити інструкцію ›"
     flat: true
     font.pixelSize: 14
-    contentItem: Text { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter }
+    contentItem: PlainText { text: parent.text; font: parent.font; color: theme.accent; verticalAlignment: Text.AlignVCenter }
     onClicked: root.openGuide(step.goKey, step.goStep)
    }
   }
@@ -149,10 +149,10 @@ Item {
     ColumnLayout {
      spacing: 2
      Layout.fillWidth: true
-     Text { text: guide.title; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-     Text { visible: text !== ""; text: guide.summary; color: guide.summaryColor; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     PlainText { text: guide.title; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     PlainText { visible: text !== ""; text: guide.summary; color: guide.summaryColor; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
-    Text { text: guide.open ? "▾" : "›"; color: theme.textDim; font.pixelSize: 18 }
+    PlainText { text: guide.open ? "▾" : "›"; color: theme.textDim; font.pixelSize: 18 }
    }
    padding: 12
   }
@@ -185,7 +185,7 @@ Item {
 
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ІНСТРУКЦІЇ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "ІНСТРУКЦІЇ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { text: "✕"; onClicked: root.closeRequested() }
   }
 
@@ -200,7 +200,7 @@ Item {
     width: scroll.availableWidth - theme.scrollGutter
     spacing: 14
 
-    Text { text: "Натисніть на інструкцію, щоб її розгорнути. Галочка ✓ — станція сама це перевірила; «?» — подробиці."; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { text: "Натисніть на інструкцію, щоб її розгорнути. Галочка ✓ — станція сама це перевірила; «?» — подробиці."; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
     // ── Перед польотом: the most important one ──
     Guide {
@@ -219,7 +219,7 @@ Item {
     Step { objectName: "preflightPower"; number: 8; live: true; done: root.powerOk; title: "Батарея заряджена"; hint: "Станція бачить напругу з польотника: нижче 3,5 В на банку або 20 % — не ✓." }
     Step { objectName: "preflightRecording"; number: 9; live: true; done: root.recordingOk; title: "Запис польоту йде"; hint: "Кнопка запису на верхній панелі. Мало місця на диску — станція попередить." }
     Step { objectName: "preflightPc"; number: 10; live: true; done: root.pcOk; title: "ПК не засне під час польоту"; hint: "Станція забороняє Windows сон на час польоту. На головному екрані це ще не ввімкнено — ✓ з’явиться на екрані польоту." }
-    Text { text: "Це перевіряєте ви:"; color: theme.text; font.pixelSize: 15; font.bold: true }
+    PlainText { text: "Це перевіряєте ви:"; color: theme.text; font.pixelSize: 15; font.bold: true }
     Step { number: 11; manual: true; title: "Пропелери цілі й стоять правильно" }
     Step { number: 12; manual: true; title: "Акумулятор і антена Starlink надійно закріплені" }
     Step { number: 13; manual: true; title: "Failsafe перевірено (без пропелерів)"; hint: "Вимкніть пульт або Starlink на столі: дрон має зробити те, що ви вибрали у «Пульт» → «Якщо зв’язок зник» («Без сигналу» чи «Тримати»)." }
@@ -296,7 +296,7 @@ Item {
      title: "Підключіть пульт USB-кабелем і виберіть на пульті «USB Storage (SD)»"
      pic: "usb"
      hint: "Станція сама знайде пульт і запише на нього скрипт."
-     Text {
+     PlainText {
       objectName: "instructionsCard"
       text: !root.known ? "" : (radioSetup.installed ? "✓ Скрипт уже на пульті (" + radioSetup.card + ")"
             : (radioSetup.card !== "" ? "Пульт знайдено: " + radioSetup.card : "Пульт як флешку поки не видно…"))
@@ -348,7 +348,7 @@ Item {
      done: root.transport === "udp"
      title: "Перевірте, як іде відео зараз"
      hint: "Польотна панель: біля «Кам 1» немає жовтого «TCP» — усе добре. Або «Зв’язок» → «Спосіб відео»."
-     Text {
+     PlainText {
       objectName: "instructionsUdpNow"
       text: root.transport === "udp" ? "✓ Зараз: UDP" : (root.transport === "tcp" ? "Зараз: TCP (запасний) — UDP не доходить" : "Зараз відео немає — перевірте після підключення до камери")
       color: root.transport === "udp" ? theme.ok : (root.transport === "tcp" ? theme.warn : theme.textDim)
@@ -363,7 +363,7 @@ Item {
      done: fwKnown && videoFirewall.state === "ok"
      title: "Дозвольте станції UDP у брандмауері Windows: кнопка нижче"
      hint: "Станція сама додасть правило (Windows один раз спитає дозвіл — «Так»). Вручну: Пуск → «Брандмауер Захисника Windows» → «Дозволити взаємодію з програмою» → «Змінити параметри» → FPV-Uhyliant → обидві галочки («Приватні» й «Загальнодоступні»). Антивірус зі своїм брандмауером: так само дозвольте FPV-Uhyliant.exe."
-     Text {
+     PlainText {
       objectName: "instructionsUdpFirewall"
       visible: parent.parent.fwKnown && text !== ""
       text: parent.parent.fwKnown ? videoFirewall.text : ""
@@ -393,7 +393,7 @@ Item {
     }
     }
 
-    Text { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
  }

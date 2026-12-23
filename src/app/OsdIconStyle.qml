@@ -153,7 +153,7 @@ Item {
  }
 
  // ---------------------------------------------------------------- building blocks
- component Figure: Text {
+ component Figure: PlainText {
   property bool small: false
   // (fallbacks: while the style is being switched off, the layer's values are gone before its texts)
   property color tint: layer.ink || "white"

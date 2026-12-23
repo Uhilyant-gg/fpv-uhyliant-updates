@@ -63,9 +63,9 @@ Popup {
    width: 18; height: 18; radius: 4
    color: tick.checked ? theme.accent : theme.surface
    border.color: tick.checked ? theme.accent : theme.lineStrong
-   Text { anchors.centerIn: parent; visible: tick.checked; text: "✓"; color: theme.onAccent; font.pixelSize: 13; font.bold: true }
+   PlainText { anchors.centerIn: parent; visible: tick.checked; text: "✓"; color: theme.onAccent; font.pixelSize: 13; font.bold: true }
   }
-  contentItem: Text { leftPadding: tick.text ? 18 + tick.spacing : 18; text: tick.text; color: theme.text; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter }
+  contentItem: PlainText { leftPadding: tick.text ? 18 + tick.spacing : 18; text: tick.text; color: theme.text; font.pixelSize: 13; verticalAlignment: Text.AlignVCenter }
  }
  onFilterChanged: { bulk = ""; if (typeof uiPreferences !== "undefined" && uiPreferences) uiPreferences.remember("archiveFilter", filter) }
  onQueryChanged: bulk = ""
@@ -127,11 +127,11 @@ Popup {
   RowLayout {
    Layout.fillWidth: true
    spacing: 12
-   Text { text: "Архів пристроїв"; color: root.fg; font.pixelSize: 18; font.bold: true }
-   Text { objectName: "archiveCount"; text: "У архіві: " + root.allItems.length; color: root.sub; font.pixelSize: 14; Layout.fillWidth: true }
+   PlainText { text: "Архів пристроїв"; color: root.fg; font.pixelSize: 18; font.bold: true }
+   PlainText { objectName: "archiveCount"; text: "У архіві: " + root.allItems.length; color: root.sub; font.pixelSize: 14; Layout.fillWidth: true }
    Button { objectName: "archiveClose"; text: "✕"; flat: true; onClicked: root.close() }
   }
-  Text {
+  PlainText {
    Layout.fillWidth: true
    wrapMode: Text.WordWrap
    color: root.sub
@@ -165,7 +165,7 @@ Popup {
      readonly property bool on: root.filter === modelData.key
      implicitHeight: 34
      onClicked: root.filter = modelData.key
-     contentItem: Text { text: parent.text; color: parent.on ? theme.onAccent : theme.text; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.on ? theme.onAccent : theme.text; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      background: Rectangle { radius: 7; color: parent.on ? theme.accent : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.on ? theme.accent : theme.line }
     }
    }
@@ -206,7 +206,7 @@ Popup {
     id: bulkRow
     anchors.fill: parent
     anchors.margins: 8
-    Text {
+    PlainText {
      Layout.fillWidth: true
      wrapMode: Text.WordWrap
      color: root.bulk === "delete" ? root.red : root.fg
@@ -224,7 +224,7 @@ Popup {
     }
    }
   }
-  Text {
+  PlainText {
    objectName: "archiveEmpty"
    visible: root.shown.length === 0
    text: root.allItems.length === 0 ? "Архів порожній." : "Нічого не знайдено."
@@ -278,10 +278,10 @@ Popup {
         checked: !!root.selected[row.modelData.id]
         onClicked: root.toggle(row.modelData.id)
        }
-       Text { text: row.modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 120 }
-       Text { text: row.modelData.code; color: root.sub; font.family: theme.mono; font.pixelSize: 13; Layout.preferredWidth: 62 }
-       Text { text: root.shortWhen(row.modelData); color: root.sub; font.pixelSize: 12; Layout.preferredWidth: 96 }
-       Text {
+       PlainText { text: row.modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 120 }
+       PlainText { text: row.modelData.code; color: root.sub; font.family: theme.mono; font.pixelSize: 13; Layout.preferredWidth: 62 }
+       PlainText { text: root.shortWhen(row.modelData); color: root.sub; font.pixelSize: 12; Layout.preferredWidth: 96 }
+       PlainText {
         objectName: "archiveWhy"
         text: row.modelData.lost ? "⚠ втрачено" : "прибрано"
         color: row.modelData.lost ? root.red : root.sub
@@ -289,8 +289,8 @@ Popup {
         font.pixelSize: 12
         Layout.preferredWidth: 82
        }
-       Text { text: (row.modelData.archiveInfo || {}).by || ""; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.preferredWidth: 110 }
-       Text { text: row.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
+       PlainText { text: (row.modelData.archiveInfo || {}).by || ""; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.preferredWidth: 110 }
+       PlainText { text: row.open ? "▾" : "▸"; color: root.sub; font.pixelSize: 13 }
       }
      }
      // The details, only when unfolded.
@@ -301,9 +301,9 @@ Popup {
       Layout.rightMargin: 8
       Layout.bottomMargin: 6
       spacing: 4
-      Text { objectName: "archiveWho"; text: root.whoText(row.modelData); color: row.modelData.lost ? root.red : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-      Text { text: "Адреса: " + row.modelData.host + " · ID " + row.modelData.code; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-      Text {
+      PlainText { objectName: "archiveWho"; text: root.whoText(row.modelData); color: row.modelData.lost ? root.red : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+      PlainText { text: "Адреса: " + row.modelData.host + " · ID " + row.modelData.code; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+      PlainText {
        objectName: "archivePosition"
        visible: text !== ""
        text: row.open ? root.positionText(row.modelData) : ""
@@ -319,7 +319,7 @@ Popup {
       RowLayout {
        Layout.fillWidth: true
        visible: archiveAccess.text !== ""
-       Text { id: archiveAccess; objectName: "archiveAccess"; text: row.open ? root.accessText(row.modelData) : ""; color: text.indexOf("не вдалося") >= 0 || text.indexOf("вручну") >= 0 ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       PlainText { id: archiveAccess; objectName: "archiveAccess"; text: row.open ? root.accessText(row.modelData) : ""; color: text.indexOf("не вдалося") >= 0 || text.indexOf("вручну") >= 0 ? theme.warn : root.sub; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
        Button {
         objectName: "archiveCloseAccess"
         visible: archiveAccess.text.indexOf("не вдалося") >= 0
@@ -337,7 +337,7 @@ Popup {
       RowLayout {
        visible: root.restoreId === row.modelData.id
        Layout.fillWidth: true
-       Text { text: "Камеру було втрачено: її могли змінити чужі люди. Перш ніж літати, перепрошийте її («Пристрої» → «Прошити через адаптер»). Повернути на головний екран?"; color: theme.warn; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+       PlainText { text: "Камеру було втрачено: її могли змінити чужі люди. Перш ніж літати, перепрошийте її («Пристрої» → «Прошити через адаптер»). Повернути на головний екран?"; color: theme.warn; wrapMode: Text.WordWrap; Layout.fillWidth: true }
        Button { text: "Ні"; onClicked: root.restoreId = "" }
        Button { objectName: "archiveRestoreLostConfirm"; text: "Так, повернути"; onClicked: { var id = row.modelData.id; devicesModel.restoreDevice(id); if (typeof cameraPasswords !== "undefined" && cameraPasswords !== null) cameraPasswords.rotate(id); root.restoreId = "" } }
       }
@@ -345,7 +345,7 @@ Popup {
        visible: root.confirmId === row.modelData.id
        Layout.fillWidth: true
        // In a group: for everyone (the station that added it, the owner), or another pilot's camera only from this list.
-       Text {
+       PlainText {
         objectName: "archiveDeleteQuestion"
         readonly property string scope: visible && typeof groupServer !== "undefined" && groupServer !== null && typeof groupServer.deleteScope === "function" ? groupServer.deleteScope(row.modelData.id) : ""
         text: scope === "all" ? "Видалити «" + row.modelData.displayName + "» назавжди для всієї групи? Повернути не вийде."
@@ -358,7 +358,7 @@ Popup {
         objectName: "archiveDeleteConfirm"
         text: "Так, видалити"
         onClicked: { devicesModel.deleteArchived(row.modelData.id); root.confirmId = "" }
-        contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        contentItem: PlainText { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { radius: 7; color: theme.bad }
        }
       }

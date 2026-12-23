@@ -33,8 +33,8 @@ Item {
    Layout.fillWidth: true
    ColumnLayout {
     spacing: 2
-    Text { text: root.known && cameraAdd.updating ? "Оновлення прошивки камери" : "Додавання камери"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
-    Text { text: root.known ? cameraAdd.name + (cameraAdd.host ? " · " + cameraAdd.host : "") : ""; color: theme.textDim; font.pixelSize: 13 }
+    PlainText { text: root.known && cameraAdd.updating ? "Оновлення прошивки камери" : "Додавання камери"; color: theme.text; font.pixelSize: theme.title; font.bold: true }
+    PlainText { text: root.known ? cameraAdd.name + (cameraAdd.host ? " · " + cameraAdd.host : "") : ""; color: theme.textDim; font.pixelSize: 13 }
    }
    Item { Layout.fillWidth: true }
    Button {
@@ -66,8 +66,8 @@ Item {
       spacing: 6
       Row {
        spacing: 12
-       Text { width: 22; horizontalAlignment: Text.AlignHCenter; text: root.icon(modelData.state); color: root.tone(modelData.state); font.pixelSize: 17; font.bold: true }
-       Text {
+       PlainText { width: 22; horizontalAlignment: Text.AlignHCenter; text: root.icon(modelData.state); color: root.tone(modelData.state); font.pixelSize: 17; font.bold: true }
+       PlainText {
         width: stepsColumn.width - 34
         wrapMode: Text.WordWrap
         text: modelData.title + (modelData.state === "skip" && modelData.note ? " — " + modelData.note : "")
@@ -91,10 +91,10 @@ Item {
          Behavior on width { NumberAnimation { duration: 900 } }
         }
        }
-       Text { objectName: "cameraAddLeft"; text: modelData.left; color: theme.text; font.pixelSize: 14; font.bold: true }
+       PlainText { objectName: "cameraAddLeft"; text: modelData.left; color: theme.text; font.pixelSize: 14; font.bold: true }
       }
       // What the camera does inside the step, in Ukrainian («Стираю місце під прошивку»).
-      Text {
+      PlainText {
        visible: text !== ""
        x: 34; width: stepsColumn.width - 34
        text: modelData.sub
@@ -112,8 +112,8 @@ Item {
    visible: !root.adapter && root.known && cameraAdd.powerWarning
    Layout.fillWidth: true
    spacing: 4
-   Text { text: root.known ? cameraAdd.powerText : ""; color: theme.warn; font.pixelSize: 15; font.bold: true }
-   Text {
+   PlainText { text: root.known ? cameraAdd.powerText : ""; color: theme.warn; font.pixelSize: 15; font.bold: true }
+   PlainText {
     objectName: "cameraAddCloseNote"
     visible: text !== ""
     width: parent.width
@@ -124,7 +124,7 @@ Item {
   }
 
   // What happens now when it is more than a step (why it stopped, the camera late or looked for elsewhere).
-  Text {
+  PlainText {
    objectName: "cameraAddText"
    visible: !root.adapter && text !== ""
    Layout.fillWidth: true
@@ -133,7 +133,7 @@ Item {
    font.pixelSize: 15; font.bold: root.phase === "failed" || root.phase === "done"
    wrapMode: Text.WordWrap
   }
-  Text {
+  PlainText {
    objectName: "cameraAddDetail"
    visible: !root.adapter && text !== ""
    Layout.fillWidth: true
@@ -154,10 +154,10 @@ Item {
     id: questionColumn
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
     spacing: 12
-    Text { Layout.fillWidth: true; text: root.known ? cameraAdd.question : ""; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap }
+    PlainText { Layout.fillWidth: true; text: root.known ? cameraAdd.question : ""; color: theme.text; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap }
     // Firmware licences (licences.py): «Прошивка використає 1 ліцензію (залишиться N−1)», or why a new camera cannot
     // be flashed now. An update asks nothing.
-    Text {
+    PlainText {
      objectName: "cameraAddLicence"
      visible: text !== ""
      Layout.fillWidth: true
@@ -193,7 +193,7 @@ Item {
     id: claimColumn
     anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.margins: 14
     spacing: 10
-    Text { text: "Пароль станції для цієї камери"; color: theme.textDim; font.pixelSize: 13 }
+    PlainText { text: "Пароль станції для цієї камери"; color: theme.textDim; font.pixelSize: 13 }
     RowLayout {
      spacing: 12
      TextEdit {
@@ -212,12 +212,12 @@ Item {
     RowLayout {
      spacing: 12
      PrimaryButton { objectName: "cameraAddOpenPage"; big: false; text: "Відкрити сторінку камери"; onClicked: cameraAdd.openPage() }
-     Text { text: root.known ? cameraAdd.pageHost : ""; color: theme.textDim; font.pixelSize: 13 }
+     PlainText { text: root.known ? cameraAdd.pageHost : ""; color: theme.textDim; font.pixelSize: 13 }
     }
     RowLayout {
      spacing: 8
      BusyIndicator { running: root.phase === "claim"; Layout.preferredHeight: 22; Layout.preferredWidth: 22 }
-     Text { text: "Чекаю, поки на сторінці камери буде збережено пароль…"; color: theme.textDim; font.pixelSize: 13 }
+     PlainText { text: "Чекаю, поки на сторінці камери буде збережено пароль…"; color: theme.textDim; font.pixelSize: 13 }
     }
    }
   }
@@ -256,7 +256,7 @@ Item {
      onClicked: cameraAdd.login(loginField.text)
     }
    }
-   Text {
+   PlainText {
     objectName: "cameraAddLoginError"
     visible: text !== ""
     text: root.known ? cameraAdd.loginError : ""
@@ -300,7 +300,7 @@ Item {
    visible: !root.adapter && root.known && cameraAdd.backupFolder !== ""
    Layout.fillWidth: true
    spacing: 8
-   Text {
+   PlainText {
     objectName: "cameraAddBackupText"
     Layout.fillWidth: true
     text: root.known ? cameraAdd.backupText : ""

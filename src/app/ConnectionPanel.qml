@@ -257,16 +257,16 @@ Item {
     textName: "connectionVerdictLine"
     Repeater {
      model: root.advice.slice(0, 1).filter(function() { return !check.setup })
-     Text { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     PlainText { objectName: "connectionAdviceLine"; text: root.shortAdvice(modelData); color: verdict.tone; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
-    Text {
+    PlainText {
      objectName: "connectionAdminNotice"
      visible: root.fixKnown && linkAutoFix.notice !== ""
      text: root.fixKnown ? linkAutoFix.notice : ""
      color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
     // Another area's problem (#657): one small link, never the verdict or its colour.
-    Text {
+    PlainText {
      objectName: "connectionOtherArea"
      visible: !!check.otherArea.text
      text: (check.otherArea.text || "") + " → Обладнання ›"
@@ -294,7 +294,7 @@ Item {
       + (typeof armBlock !== "undefined" && armBlock !== null && armBlock.reason !== "" ? " Доти ARM заборонено." : "")
     Repeater {
      model: root.preflightLink
-     Text { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
+     PlainText { objectName: "connectionPreflightLine"; text: modelData.label + ": " + modelData.text + (modelData.detail ? " — " + modelData.detail : ""); color: theme.winBadText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true }
     }
    }
    // The video path: Авто or one way by hand; a dimmed chip says on hover why it cannot be used now.

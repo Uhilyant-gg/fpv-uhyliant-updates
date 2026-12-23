@@ -65,11 +65,11 @@ Item {
   RowLayout {
    visible: !root.inHub
    Layout.fillWidth: true
-   Text { text: "Польоти"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "Польоти"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "✕"; onClicked: root.closeRequested() }
   }
-  Text { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-  Text {
+  PlainText { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText {
    visible: blackBox.flights.length === 0
    text: "Польотів ще немає. Кожен політ записується сам, коли відкривається екран польоту."
    color: root.sub; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -98,7 +98,7 @@ Item {
      model: blackBox.flights
      ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
      section.property: "day"
-     section.delegate: Text {
+     section.delegate: PlainText {
       required property string section
       text: section
       color: theme.winText2; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
@@ -120,21 +120,21 @@ Item {
       contentItem: RowLayout {
        id: rowLine
        spacing: 9
-       Text { text: row.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+       PlainText { text: row.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
        ColumnLayout {
         spacing: 2
         Layout.fillWidth: true
         RowLayout {
          Layout.fillWidth: true
          spacing: 6
-         Text { text: row.modelData.camera || "Камера"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+         PlainText { text: row.modelData.camera || "Камера"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
          Rectangle { // the breaks at a glance: the same count the details show
           visible: row.modelData.finished
           radius: 6
           implicitWidth: badge.implicitWidth + 12
           implicitHeight: badge.implicitHeight + 4
           color: row.modelData.breaks > 0 ? theme.winWarnBg : theme.winOkBg
-          Text {
+          PlainText {
            id: badge
            objectName: "flightLogBadge"
            anchors.centerIn: parent
@@ -144,7 +144,7 @@ Item {
           }
          }
         }
-        Text {
+        PlainText {
          objectName: "flightLogItemLine"
          text: row.modelData.finished ? [row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ") : "станцію закрито під час польоту"
          color: row.modelData.finished ? theme.winText2 : theme.winWarnText
@@ -175,7 +175,7 @@ Item {
       id: column
       width: scroll.width - theme.scrollGutter
       spacing: 8
-      Text {
+      PlainText {
        objectName: "flightLogTitle"
        text: [root.details.camera, root.details.started, root.details.link].filter(function(x) { return !!x }).join(" · ")
        color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
@@ -189,7 +189,7 @@ Item {
        text: (root.details.card || {}).text || ""
       }
       MetricTiles { objectName: "flightLogTiles"; items: root.details.tiles || [] }
-      Text {
+      PlainText {
        objectName: "flightLogRecovery"
        visible: text !== ""
        text: root.details.recovery || ""
@@ -209,7 +209,7 @@ Item {
         values: (root.details.loss || {}).values || []; lost: (root.details.loss || {}).lost || []
        }
       }
-      Text { visible: (root.details.events || []).length > 0; text: "Події"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 2 }
+      PlainText { visible: (root.details.events || []).length > 0; text: "Події"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.topMargin: 2 }
       EventsList { objectName: "flightLogEvents"; rowName: "flightLogEvent"; rows: root.details.events || []; limit: 200; timeLength: 8 }
      }
     }
@@ -226,7 +226,7 @@ Item {
      }
      WindowButton { objectName: "flightLogOpen"; visible: !root.confirmDelete; text: "Папка польоту"; onClicked: blackBox.openFlight(root.selected) }
      Item { Layout.fillWidth: true }
-     Text { visible: root.confirmDelete; text: "Видалити цей політ назавжди?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
+     PlainText { visible: root.confirmDelete; text: "Видалити цей політ назавжди?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
      WindowButton { objectName: "flightLogDeleteCancel"; visible: root.confirmDelete; text: "Ні, залишити"; onClicked: root.confirmDelete = false }
      WindowButton {
       objectName: "flightLogDelete"
@@ -244,8 +244,8 @@ Item {
    objectName: "flightLogFolderRow"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Папка журналу:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-   Text {
+   PlainText { text: "Папка журналу:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+   PlainText {
     objectName: "blackBoxFolderText"
     text: blackBox.folder + (blackBox.folderIsDefault ? "  (типова)" : "")
     color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true
@@ -266,7 +266,7 @@ Item {
    Layout.fillWidth: true
    implicitHeight: keptText.implicitHeight + 20
    radius: theme.radius; color: theme.surface2; border.color: theme.line
-   Text {
+   PlainText {
     id: keptText
     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
     wrapMode: Text.WordWrap; color: root.fg; font.pixelSize: 13; textFormat: Text.PlainText
