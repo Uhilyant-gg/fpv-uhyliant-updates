@@ -289,6 +289,30 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   members). Group: `settings` (`presets.json`, `video-presets.json`), `passwords` (per camera; readable by the server, scheme
   «Б», the same as the account's copy today) and `flight` (advisory). Members read them through the existing `GET /v1/group/<id>?since=`.
 
+**As built (additions to the text above; `group.js` and `box.js` headers are the reference):**
+
+- `access` answers `{ver, stations, hub: {node, ssh} | null}`: the group server's PC is the hub's end on a camera, never a
+  station line, so its SSH key comes apart. The `hub` action takes `ssh`, `meet`, `v` and `saw` (the password generation the
+  server has *seen*; `applied` stays the one it has *reached*) and refuses a key or place that is another member's station.
+- `removed` entries carry `name`, `callsign`, `gen`; `barred` entries carry `name`, `callsign` (owner's view) and keep what the
+  PC was, so `allow {approve: true}` on a barred PC puts it back as it was, with nothing asked of that PC. `allow
+  {approve: false}` on a waiting PC bars it. `unstation` bars only with `bar: true` (an older station's call only removes).
+  `station {known: true}` only says a station again and never puts one back.
+- **Which PC calls.** A station sends `X-Uh-Station: <node>.<its mailbox secret>` with every group call; the cloud checks it
+  against the `meet` that station said. `access`, `data` and reading `group.data` need it. An account one of whose PCs was
+  barred reads the group only with it (any other PC of it: 403 `barred` with `state`).
+- **`group.direct = {ready, waits}`** is worked out by the cloud: the direct tunnels are in use only while no station of an
+  older kind is at work in the group. A read with no `X-Uh-Station` is an older station's (stamped on its account, 14 days);
+  a station that knew and stays silent while such reads go on for two hours was put back to an older version. A station (or a
+  group server) that never said it knows them and is silent for 14 days is not waited for.
+- **The camera's look** carries `have` (who has a tunnel end: stations and the group's server, by key), `keys` (whose SSH key
+  it holds by name), `old` (SSH keys with no name) and `fly`. The cloud keeps it as `said` and answers `gone` only when `fly`
+  is not set and somebody with a tunnel end stays: the group's server counts, so the only member PC of a two-PC group can go.
+- Limits: changes are counted per account (300 an hour); reading (`access`, `GET`) is not; the owner's `remove`, `unstation`
+  and `allow` are never refused.
+- A one-time word nobody said is deleted by its alarm a minute after its ten; a mailbox nobody looked into for 30 days is
+  emptied, a camera's never.
+
 ### PR 7 — Station: the list on the camera, the direct path in use
 `camera_prepare.py` (`_peers_step` takes over `_keys_step` and `_pass_step`), `camera_pass.py` (mostly deleted),
 `cloud_groups.py`, `cloud_cameras.py`, `meet.py`, `connections_runtime.py`, `key_rotation.py`, `camera_lost.py`; the tests of each.
