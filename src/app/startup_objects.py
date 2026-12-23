@@ -196,6 +196,11 @@ def build(rt):
     telemetry.changed.connect(lambda: controller_actions.noteFcTelemetry(telemetry.telemetry or {}))
     flight_alerts = FlightAlertsRuntime(telemetry, s)
     dvr_runtime = DvrRuntime()
+    # A record left in parts (a crash or a power cut in flight, a join that was interrupted) becomes one file by itself,
+    # a moment after the start so the start is not slowed.
+    from PySide6.QtCore import QTimer
+
+    QTimer.singleShot(8000, dvr_runtime, dvr_runtime.joinLeftovers)
     from broadcast_runtime import BroadcastRuntime
 
     # The broadcast address may carry a password or a stream key: it lives in Credential Manager.

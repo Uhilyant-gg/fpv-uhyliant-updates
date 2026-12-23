@@ -62,3 +62,29 @@ def test_the_disk_estimate_follows_the_recording_quality():
     assert not high["low"] and high["filled"] == 0.5
     full = vl.disk_estimate(2 * gb, 3 * gb, 200 * gb, "high")
     assert full["low"] and full["text"].endswith("~35 хв запису")
+
+
+def test_a_record_still_in_parts_is_one_line_with_a_plain_note(tmp_path):
+    """Owner 2026-12-23: parts while flying, one file after. Until it is joined the list has one calm line for it."""
+    import dvr_join
+
+    videos, box = tmp_path / "videos", tmp_path / "box"
+    box.mkdir()
+    made = {}
+    for stamp in ("2026-12-16_10-46-00", "2026-12-16_09-00-00", "2026-12-16_08-00-00"):
+        directory = videos / f"FPV_CDA2F2_{stamp}.parts"
+        directory.mkdir(parents=True)
+        for number in (1, 2, 3):
+            dvr_join.part_file(directory, number).write_bytes(b"x" * 1000)
+        made[stamp] = directory
+    states = {
+        os.path.normcase(str(made["2026-12-16_10-46-00"])): "recording",
+        os.path.normcase(str(made["2026-12-16_09-00-00"])): "joining",
+    }
+    items, used = vl.scan(str(videos), str(box), date(2026, 12, 16), states=states)
+    assert sorted(((i["time"], i["note"], i["path"]) for i in items), reverse=True) == [
+        ("09:00", "запис збирається…", str(made["2026-12-16_09-00-00"])),
+        ("08:00", "запис у 3 частинах", str(made["2026-12-16_08-00-00"])),
+    ], "the record being written now is not listed"
+    assert used == 9000, "the parts take room on the disk too"
+    assert vl.scan(str(videos), str(box), date(2026, 12, 16))[0][0]["note"] == "запис у 3 частинах"
