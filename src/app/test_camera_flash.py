@@ -504,3 +504,59 @@ def test_the_console_stops_when_u_boot_names_another_chip():
     for other in ("ssc338q", "gk7205v300"):
         with pytest.raises(FlashError, match=other.upper()):
             cf.check_chip({"soc": other})
+
+
+@pytest.mark.parametrize(
+    "named, said",
+    [
+        ({"soc": "ssc338q"}, "SSC338Q"),
+        ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
+        ({"sensor": "gc4653"}, "GC4653"),
+    ],
+)
+def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
+    """Audit 2.1.48, U2 and U3: only the console asked for the chip, and nobody for the sensor."""
+    chip = bytearray(factory_chip(8 * MIB))
+    chip[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE] = nl.build_env({**ENV, **named})
+    fake = FakeCh341a(bytes(chip), jedec=0xC84017)
+    wiz = cf.CameraFlash(
+        Acq(tmp_path),
+        tmp_path / "backups",
+        ssh_key=Key(),
+        run_async=False,
+        spi_open=lambda: ch341a.Ch341aSpi(fake),
+        ports=lambda: [],
+    )
+    wiz.begin("clip")
+    wiz.next()
+    wiz.confirmVoltage(True)
+    for _ in range(6):
+        wiz.next()
+    assert said in wiz.message and not wiz.messageOk
+    assert wiz.steps[wiz.step]["key"] == "backup"
+    assert bytes(fake.mem) == bytes(chip), "nothing written"
+    wiz._original = bytes(chip)  # and the writing itself asks again
+    with pytest.raises(FlashError, match=said):
+        wiz._clip_flash()
+    assert bytes(fake.mem) == bytes(chip)
+
+
+def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
+    cam = FakeUboot(env={**ENV, "soc": "ssc30kq", "sensor": "imx415"})
+    ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
+    wiz = cf.CameraFlash(
+        Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, serial_open=lambda name: cam, ports=lambda: ports
+    )
+    wiz.open()
+    wiz.begin("uart")
+    wiz.next()
+    wiz.refresh()
+    wiz.next()
+    wiz.next()
+    assert "IMX415" in wiz.message and not wiz.messageOk
+    wiz.close()
+
+
+def test_a_sensor_that_is_ours_or_not_named_is_no_reason_to_refuse():
+    for sensor in ("imx335", "IMX335_fpv", "", "auto", "unknown"):
+        cf.check_chip({"soc": "ssc30kq", "sensor": sensor})
