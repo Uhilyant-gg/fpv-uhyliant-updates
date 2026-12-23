@@ -159,6 +159,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     BOOT_KEY_DAYS,
     BOOT_LOOK,
     BOOT_PROBE_S,
+    HELLO_AFTER_S,
+    HELLO_KEPT,
     BINARY,
     FAILSAFE_MODES,
     STATION_FAILSAFES,
@@ -209,6 +211,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     build_claim,
     CONTROLS_KIND,
     build_take,
+    start_key,
     take_key,
     take_text,
     TAKE_EVERY_MS,
@@ -521,6 +524,9 @@ class CameraAgent(QObject):
         self._feeds = []  # who takes the camera's health from the agent (attach)
         self._busy = False
         self._key = b""
+        # A key of its own per start of the agent (start_key): (the key it was made from, the agent's number, the key).
+        self._start = None
+        self._hello_seqs = []  # requests tagged with the key itself, whose answer may name a new start
         self._host = ""
         self._device = ""  # the camera the agent runs on: its address is followed, not another camera's
         self._seq = 0
@@ -1882,6 +1888,7 @@ class CameraAgent(QObject):
             hold_ms=self.hold_ms(),
             owner_id=self._me(),
             name=self._slot_name(),
+            start=True,
         )
         session = session_text(conf, key, self._resume_secret(), self._station_name)
         boot = self._boot_for(device, link)
@@ -2221,6 +2228,36 @@ class CameraAgent(QObject):
 
         self._run(work)
 
+    def _wire(self) -> bytes:
+        """The key this station's packets are tagged with now: the agent's start's own (start_key) once the agent named
+        its start, else the key itself (an older agent, or before its first answer)."""
+        start, key = getattr(self, "_start", None), self._key
+        return start[2] if start and start[0] == key else key
+
+    def _start_from(self, status, seq, asked):
+        """An answer tagged with the key itself names the agent's start: from here its own key is used. Only the answer
+        to a request of ours (an old answer, recorded, names an old start)."""
+        nonce = status.get("start") or ""
+        start, key = getattr(self, "_start", None), self._key
+        if not nonce or not key or (start and start[0] == key and start[1] == nonce):
+            return
+        if not asked and seq not in getattr(self, "_hello_seqs", ()):
+            return
+        self._start = (key, nonce, start_key(key, nonce))
+
+    def _hello(self, video):
+        """The agent in use is silent though it had named its start: maybe it started again (the camera restarted) and
+        made a new number. A status request tagged with the key itself is answered by any start, and changes nothing."""
+        start = getattr(self, "_start", None)
+        if not start or start[0] != self._key or self._sock is None or self._silent_for() < HELLO_AFTER_S:
+            return
+        seq = self._next_seq()
+        self._hello_seqs = (self._hello_seqs + [seq])[-HELLO_KEPT:]
+        try:
+            self._sock.sendto(build_status_request(seq, 0, self._key, fc_data=self._fc_on), (self._host, UDP_PORT))
+        except OSError:
+            pass
+
     def _new_key(self, key, seq):
         """The running agent's key from now on and the number its packets count on from. The numbers first: the control
         thread reads the key, then takes a number. An old, large one under the new key would make the agent refuse all
@@ -2549,7 +2586,7 @@ class CameraAgent(QObject):
     def _send_frame(self):
         """The radio's channels as they are; nothing is sent without them (the agent's failsafe then). Runs in the
         control thread (ControlLoop): it never waits for the screen."""
-        sock, host, key = self._sock, self._host, self._key
+        sock, host, key = self._sock, self._host, self._wire()
         if sock is None or self._hold_frames or (self._reader and not self._claim):
             # reopened: no frame before that camera's flight screen is shown (the drone's failsafe goes on); another
             # station steers: none of this one's channels go out
@@ -2666,12 +2703,14 @@ class CameraAgent(QObject):
         seq = self._next_seq()
         self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
         if self._reader:  # the agent takes only a reader's wish for the flight controller's data (it sees the flight)
-            request = build_status_request(seq, 0, self._key, fc_data=self._fc_on, control=self._enabled and self._live)
+            request = build_status_request(
+                seq, 0, self._wire(), fc_data=self._fc_on, control=self._enabled and self._live
+            )
         else:
             request = build_status_request(
                 seq,
                 self._fec_pct,
-                self._key,
+                self._wire(),
                 fc_data=self._fc_on,
                 control=self._enabled and self._live,
                 video=video,
@@ -2683,12 +2722,15 @@ class CameraAgent(QObject):
             self._sock.sendto(request, (self._host, UDP_PORT))
         except OSError:
             pass
+        self._hello(video)
         self._boot_probe = self._boot_probe_key()
         if self._boot_probe:
             # The camera may have restarted: its own boot agent is asked too (numbers from the boot key's own clock).
             key, record = self._boot_probe
+            probe_seq = boot_seq(float(record["made"]), self._wall())
+            self._hello_seqs = (self._hello_seqs + [probe_seq])[-HELLO_KEPT:]
             probe = build_status_request(
-                boot_seq(float(record["made"]), self._wall()),
+                probe_seq,
                 self._fec_pct,
                 key,
                 fc_data=self._fc_on,
@@ -2731,19 +2773,19 @@ class CameraAgent(QObject):
                 data, source = self._recv()
             except (BlockingIOError, OSError):
                 break
-            hello = parse_hello(data, self._key)
+            hello = parse_hello(data, self._wire())
             if hello is not None:
                 self._heard_hello(source, hello)
                 continue
-            piece = parse_fc_data(data, self._key)
+            piece = parse_fc_data(data, self._wire())
             if piece is not None:
                 self._fc_take(*piece)
                 continue
-            target = parse_camera_target(data, self._key)
+            target = parse_camera_target(data, self._wire())
             if target is not None:
                 self.cameraTarget.emit(target)
                 continue
-            answer = parse_encoder_answer(data, self._key)
+            answer = parse_encoder_answer(data, self._wire())
             if answer is not None:
                 self._enc_answer(answer)
                 continue
@@ -2751,7 +2793,14 @@ class CameraAgent(QObject):
             taken = take is not None and parse_status(data, take["key"]) is not None
             if taken:
                 self._take_taken()
-            status = parse_status(data, self._key)
+            wire = self._wire()
+            status = parse_status(data, wire)
+            plain = status is None and wire != self._key
+            if plain:
+                # tagged with the key itself: the agent's answer to a «hello» (it started again, or this is the first)
+                status = parse_status(data, self._key)
+                if status is not None and status["seq"] not in getattr(self, "_hello_seqs", ()):
+                    continue
             if status is None:
                 probe = self._boot_probe
                 status = parse_status(data, probe[0]) if probe else None
@@ -2759,6 +2808,7 @@ class CameraAgent(QObject):
                     continue
                 self._take_boot_agent(*probe, status)
             asked = self._pings.pop(status["seq"], None)
+            self._start_from(status, status["seq"], asked is not None)
             if asked is not None:
                 at, sent, path = asked
                 rtt = round((time.perf_counter() - at) * 1000)  # perf_counter: monotonic steps 15.6 ms on Windows
@@ -2899,13 +2949,13 @@ class CameraAgent(QObject):
             self._pings[seq] = (time.perf_counter(), self._sent_count, host)
             if self._reader:  # as on the path in use: only the wish for the flight controller's data
                 request = build_status_request(
-                    seq, 0, self._key, fc_data=self._fc_on, control=self._enabled and self._live
+                    seq, 0, self._wire(), fc_data=self._fc_on, control=self._enabled and self._live
                 )
             else:
                 request = build_status_request(
                     seq,
                     self._fec_pct,
-                    self._key,
+                    self._wire(),
                     fc_data=self._fc_on,
                     control=self._enabled and self._live,
                     video=video,
@@ -3020,7 +3070,7 @@ class CameraAgent(QObject):
             return False
         self._zone_seq += 1
         try:
-            frame = build_zone_target(self._zone_seq, x, y, vx, vy, self._key, off, flags, age_ms)
+            frame = build_zone_target(self._zone_seq, x, y, vx, vy, self._wire(), off, flags, age_ms)
             self._sock.sendto(frame, (self._host, UDP_PORT))
         except (OSError, ValueError, struct.error):
             return False
@@ -3067,7 +3117,7 @@ class CameraAgent(QObject):
             return False
         seq = self._next_seq()
         try:
-            self._sock.sendto(build_encoder_request(seq, item["path"], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_encoder_request(seq, item["path"], self._wire()), (self._host, UDP_PORT))
         except (OSError, ValueError):
             self._enc_finish(item, 0)
             return False
@@ -3236,7 +3286,7 @@ class CameraAgent(QObject):
         """A full frame asked from the agent at this address straight from this (worker) thread: no queue on the
         station's own thread, no wait for the answer (it is read and dropped there). False when no agent session of
         ours runs at this address (then the usual way)."""
-        sock, key, at = self._sock, self._key, self._host
+        sock, key, at = self._sock, self._wire(), self._host
         if not (self._session and not self._reader and sock is not None and key and host and host == at):
             return False
         if not self._runs_ours(self._device):
@@ -3356,7 +3406,7 @@ class CameraAgent(QObject):
             return False  # the agent takes MSP questions from the pilot only; a reader hears the answers to the pilot's
         seq = self._next_seq()
         try:
-            self._sock.sendto(build_msp_ask(seq, [command], self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_msp_ask(seq, [command], self._wire()), (self._host, UDP_PORT))
             return True
         except (OSError, ValueError):
             return False
@@ -3367,7 +3417,7 @@ class CameraAgent(QObject):
         if not self._fc_on or self._sock is None or not self._key or self._reader:
             return False
         try:
-            self._sock.sendto(build_param_ask(self._next_seq(), indexes, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_param_ask(self._next_seq(), indexes, self._wire()), (self._host, UDP_PORT))
             return True
         except (OSError, ValueError):
             return False
@@ -3467,7 +3517,7 @@ class CameraAgent(QObject):
         self._table_sent_at = time.monotonic()
         seq = self._next_seq()
         try:
-            self._sock.sendto(build_presets_table(seq, text, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_presets_table(seq, text, self._wire()), (self._host, UDP_PORT))
         except (OSError, ValueError):
             pass
 
@@ -3555,7 +3605,7 @@ class CameraAgent(QObject):
         def work():
             try:
                 with self._shell_for(host) as shell:
-                    code, _out = shell.run(join_command(me, key, name))
+                    code, _out = shell.run(join_command(me, key, name, start=True))
                 ok = code == 0
                 record["oldAgent"] = code == 3
             except Exception:  # noqa: BLE001 - the camera does not answer now: tried again later
@@ -3743,7 +3793,7 @@ class CameraAgent(QObject):
             return
         self._offer_sent_at = now
         try:
-            self._sock.sendto(build_offer(self._next_seq(), target, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_offer(self._next_seq(), target, self._wire()), (self._host, UDP_PORT))
         except OSError:
             pass
 
@@ -3807,7 +3857,7 @@ class CameraAgent(QObject):
         self._control_on(live=True)
         self._send_frame()
         try:
-            self._sock.sendto(build_claim(self._next_seq(), kind, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_claim(self._next_seq(), kind, self._wire()), (self._host, UDP_PORT))
         except OSError:
             pass
         self._ask_status()
@@ -3896,7 +3946,7 @@ class CameraAgent(QObject):
         self._offer_cancel_until = 0.0
         self._offer_sent_at = time.monotonic()
         try:
-            self._sock.sendto(build_offer(self._next_seq(), station_id, self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_offer(self._next_seq(), station_id, self._wire()), (self._host, UDP_PORT))
         except OSError:
             pass
         self._message = ""
@@ -3910,7 +3960,7 @@ class CameraAgent(QObject):
         self._offer_cancel_until = time.monotonic() + OFFER_RESEND_S
         self._offer_sent_at = time.monotonic()
         try:
-            self._sock.sendto(build_offer(self._next_seq(), "", self._key), (self._host, UDP_PORT))
+            self._sock.sendto(build_offer(self._next_seq(), "", self._wire()), (self._host, UDP_PORT))
         except OSError:
             pass
         self.changed.emit()
@@ -4084,11 +4134,14 @@ class CameraAgent(QObject):
     def _may_take(self, link) -> bool:
         """The controls are on and the camera's own agent, started at boot, can be asked to take them now."""
         nonce = self._status.get("take") or ""
+        # An agent that named its start takes the request only with that start's key: asked once it is in use.
+        named = self._status.get("start") or ""
         return bool(
             self._enabled
             and self._boot_agent
             and not self._take
             and nonce
+            and (not named or self._wire() != self._key)
             and nonce != self._take_asked
             and self._sock is not None
             and rc_of(fc_conf(link)) is not None
@@ -4116,12 +4169,14 @@ class CameraAgent(QObject):
             return False
         if not nonce or nonce == self._take_asked:
             return False
+        if self._status.get("start") and self._wire() == self._key:
+            return False  # its start's key is not in use yet: asked with the next answer
         salt = self._random(16)
-        key = take_key(self._key, nonce, salt)
+        key = take_key(self._wire(), nonce, salt)
         seq = self._next_seq()
         try:
             text = take_text(nonce, salt, link, self._failsafe, self.hold_ms(), wrap_key(secret, key))
-            packet = build_take(seq, text, self._key)
+            packet = build_take(seq, text, self._wire())
         except ValueError:
             return False
         self._take_asked = nonce

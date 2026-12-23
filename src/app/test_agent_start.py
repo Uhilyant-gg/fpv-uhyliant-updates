@@ -1,0 +1,457 @@
+"""The agent for the direct tunnels (plan PR 3), the real program (Linux, compiled here): a key of its own per start,
+what the flight controller says about «armed», and a station that is forgotten."""
+
+import os
+import socket
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+import camera_agent as ca
+from test_camera_agent import open_pty, wait_until
+from udp_ports import free_udp_port, wait_listening
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "src" / "agent" / "uhagent.c"
+KEY, READER_KEY = bytes(range(16)), bytes(range(16, 32))
+PILOT_ID, READER_ID = "aaaa0000aa", "bbbb0000bb"
+
+
+@pytest.fixture(scope="module")
+def agent_binary(tmp_path_factory, agent_cc):
+    out = tmp_path_factory.mktemp("agent") / "uhagent"
+    subprocess.run([agent_cc, "-Wall", "-Werror", "-O2", "-pthread", "-o", str(out), str(SOURCE)], check=True)
+    return out
+
+
+class Camera:
+    """One agent on a pty that plays the flight controller."""
+
+    def __init__(self, tmp_path, binary, protocol="MSP", start=True, control=False):
+        self.tmp, self.binary = tmp_path, binary
+        import termios  # Linux only, as the agent itself
+
+        self.master, self.slave, path = open_pty(termios.B115200)
+        self.port = free_udp_port()
+        self.keys = tmp_path / "keys"
+        self.armed = tmp_path / "armed"
+        self.heard = tmp_path / "heard"
+        link = {"port": path, "baud": 115200, "protocol": protocol}
+        conf = ca.config_text(
+            link, KEY, "stop", [], control=control, switchable=True, owner_id=PILOT_ID, name="pilot", start=start
+        )
+        conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={self.port}")
+        conf += f"keys={self.keys}\narmed={self.armed}\nheard={self.heard}\ntakeover_ms=1000\n"
+        self.conf = tmp_path / "conf"
+        self.conf.write_text(conf)
+        self.addr = ("127.0.0.1", self.port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.settimeout(0.5)
+        self.seq = 0
+        self.proc = None
+        self.run()
+
+    def run(self):
+        self.proc = subprocess.Popen([str(self.binary), str(self.conf)])
+        wait_listening(self.port, self.proc)
+        time.sleep(0.2)
+
+    def stop(self):
+        self.proc.terminate()
+        self.proc.wait(5)
+
+    def close(self):
+        self.stop()
+        self.sock.close()
+        os.close(self.master)
+        os.close(self.slave)
+
+    def ask(self, key, packet=None, fc_data=False, fec=0, control=False):
+        """One status request tagged with `key`: the answer read with the same key, or None (not answered)."""
+        self.seq += 1
+        request = packet or ca.build_status_request(self.seq, fec, key, fc_data=fc_data, control=control)
+        while True:  # what an earlier request left in the socket is not this one's answer
+            try:
+                self.sock.recv(4096, socket.MSG_DONTWAIT)
+            except OSError:
+                break
+        self.sock.sendto(request, self.addr)
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            try:
+                status = ca.parse_status(self.sock.recv(4096), key)
+            except OSError:
+                return None
+            if status is not None:
+                return status
+        return None
+
+    def session(self, key=KEY):
+        """This start's own key of a station, from the agent's answer to its «hello»."""
+        hello = self.ask(key)
+        assert hello and hello["start"], "the agent names its start to a station that said start=1"
+        return ca.start_key(key, hello["start"])
+
+    def join(self, station=READER_ID, key=READER_KEY, start=True):
+        self.keys.mkdir(exist_ok=True)
+        text = f"id={station}\nkey={key.hex()}\nname=reader\n" + ("start=1\n" if start else "")
+        (self.keys / (station + ".tmp")).write_text(text)
+        os.replace(self.keys / (station + ".tmp"), self.keys / station)
+        assert wait_until(lambda: not (self.keys / station).exists(), 3), "the agent took the key file"
+
+    def forget(self, station):
+        self.keys.mkdir(exist_ok=True)
+        (self.keys / ("gone-" + station + ".tmp")).write_text(f"gone={station}\n")
+        os.replace(self.keys / ("gone-" + station + ".tmp"), self.keys / ("gone-" + station))
+
+    def fc_says(self, data):
+        os.write(self.master, data)
+
+    def note(self):
+        try:
+            return dict(line.split("=", 1) for line in self.armed.read_text().split())
+        except (OSError, ValueError):
+            return {}
+
+
+@pytest.fixture
+def camera(tmp_path, agent_binary):
+    made = []
+
+    def make(**options):
+        made.append(Camera(tmp_path, agent_binary, **options))
+        return made[-1]
+
+    yield make
+    for one in made:
+        one.close()
+
+
+def msp_status(armed, command=101):
+    payload = struct.pack("<HHHI", 250, 0, 0x0B, 1 if armed else 0) + b"\x00"
+    body = bytes([len(payload), command]) + payload
+    check = 0
+    for b in body:
+        check ^= b
+    return b"$M>" + body + bytes([check])
+
+
+# --- a key of its own per start ------------------------------------------------------------------------------------
+def test_the_hello_is_answered_and_changes_nothing(camera):
+    cam = camera()
+    hello = cam.ask(KEY, fec=30, fc_data=True, control=True)
+    assert hello is not None and len(hello["start"]) == 32
+    assert hello["fec"]["pct"] == 0 and not hello["control"] and not hello["fc"]["reading"], "nothing of it is taken"
+    assert not cam.heard.exists(), "a hello is not «the station is there»"
+    # Everything else tagged with the key itself is refused: channels, questions, a claim.
+    before = hello["rejected"]
+    cam.sock.sendto(ca.build_frame(50, [1500] * 8, KEY), cam.addr)
+    cam.sock.sendto(ca.build_claim(51, ca.TAKE_KIND, KEY), cam.addr)
+    # The same hello again (recorded, played back): answered again, still nothing taken.
+    again = cam.ask(KEY, fec=30)
+    assert again["start"] == hello["start"] and again["fec"]["pct"] == 0 and again["rejected"] == before + 2
+    # With the start's own key everything works as before.
+    mine = ca.start_key(KEY, hello["start"])
+    status = cam.ask(mine, fec=30, fc_data=True)
+    assert status["fec"]["pct"] == 30 and status["start"] == hello["start"]
+    assert wait_until(cam.heard.exists, 3)
+
+
+def test_what_was_recorded_before_a_restart_is_worth_nothing_after_it(camera):
+    cam = camera(control=False)
+    mine = cam.session()
+    recorded = ca.build_status_request(900, 40, mine, control=True)
+    assert cam.ask(mine, packet=recorded)["fec"]["pct"] == 40
+    frame = ca.build_frame(901, [1500] * 8, mine)
+    cam.stop()
+    cam.run()  # the camera restarted: the same key in the config, the numbers begin from zero
+    # Before any station has spoken to this start: the old packets change nothing and are not answered.
+    assert cam.ask(mine, packet=recorded) is None
+    cam.sock.sendto(frame, cam.addr)
+    hello = cam.ask(KEY)
+    assert hello["fec"]["pct"] == 0 and hello["frames"] == 0 and hello["rejected"] >= 2
+    again = ca.start_key(KEY, hello["start"])
+    assert again != mine, "every start has a number of its own"
+    assert cam.ask(again, packet=ca.build_status_request(1, 10, again))["fec"]["pct"] == 10, "numbers from 1 again"
+
+
+def test_a_station_of_2_1_49_keeps_its_key_as_it_is(camera):
+    cam = camera(start=False)
+    status = cam.ask(KEY, fec=20)
+    assert status["fec"]["pct"] == 20 and status["start"] == "", "no number is named: it would go on with its key"
+    # …also as a reader beside a pilot that has its start's key.
+    cam.join(start=False)
+    assert cam.ask(READER_KEY)["start"] == ""
+    assert cam.ask(READER_KEY)["slots"]["readers"][0]["id"] == READER_ID
+
+
+def test_a_reader_has_its_own_key_of_the_start_too(camera):
+    cam = camera()
+    pilot = cam.session()
+    cam.join()
+    reader = cam.session(READER_KEY)
+    assert reader != pilot
+    status = cam.ask(reader)
+    assert status["slots"]["pilot"]["id"] == PILOT_ID and status["slots"]["readers"][0]["id"] == READER_ID
+    # A reader's hello does not make it «heard»: it could keep nobody from taking a silent pilot's place.
+    assert cam.ask(pilot)["slots"]["readers"][0]["id"] == READER_ID
+
+
+# --- what the flight controller says ---------------------------------------------------------------------------------
+def test_armed_is_read_from_the_msp_status_the_agent_carries(camera):
+    cam = camera()
+    mine = cam.session()
+    assert cam.ask(mine, fc_data=True)["fcArmed"] is None, "nothing heard yet: unknown"
+    assert wait_until(lambda: cam.note().get("armed") == "u", 3)
+    cam.fc_says(b"\x00garbage$M" + msp_status(True))
+    assert wait_until(lambda: (cam.ask(mine, fc_data=True) or {}).get("fcArmed") is True, 3)
+    assert wait_until(lambda: cam.note().get("armed") == "1" and int(cam.note().get("at", -1)) >= 0, 3)
+    half = msp_status(False, command=150)  # INAV's and Betaflight's STATUS_EX, in two pieces
+    cam.fc_says(half[:7])
+    time.sleep(0.1)
+    cam.fc_says(half[7:])
+    assert wait_until(lambda: (cam.ask(mine, fc_data=True) or {}).get("fcArmed") is False, 3)
+    assert wait_until(lambda: cam.note().get("armed") == "0", 3)
+    # A frame with a wrong checksum says nothing.
+    broken = bytearray(msp_status(True))
+    broken[-1] ^= 0x55
+    cam.fc_says(bytes(broken))
+    time.sleep(0.3)
+    assert cam.ask(mine, fc_data=True)["fcArmed"] is False
+    # Nothing new for 3 s: unknown again, never «disarmed» from an old answer.
+    assert wait_until(lambda: (cam.ask(mine, fc_data=True) or {}).get("fcArmed") is None, 5, every=0.3)
+    assert wait_until(lambda: cam.note().get("armed") == "u", 3)
+
+
+def mav_heartbeat(armed, system=1, component=1, autopilot=3, kind=2, old=False):
+    """A MAVLink HEARTBEAT as a flight controller sends it (2 by default, 1 with old): type, autopilot, base_mode."""
+    payload = struct.pack("<IBBBBB", 0, kind, autopilot, (0x80 if armed else 0) | 1, 4, 3)
+    if old:
+        head = bytes([len(payload), 7, system, component, 0])
+        start = b"\xfe"
+    else:
+        head = bytes([len(payload), 0, 0, 7, system, component, 0, 0, 0])
+        start = b"\xfd"
+    crc = 0xFFFF
+    for b in head + payload + bytes([50]):  # 50: HEARTBEAT's own extra byte
+        t = b ^ (crc & 0xFF)
+        t = (t ^ (t << 4)) & 0xFF
+        crc = ((crc >> 8) ^ (t << 8) ^ (t << 3) ^ (t >> 4)) & 0xFFFF
+    return start + head + payload + struct.pack("<H", crc)
+
+
+def test_armed_is_read_from_the_vehicle_s_mavlink_heartbeat(camera):
+    cam = camera(protocol="MAVLink")
+    mine = cam.session()
+    cam.ask(mine, fc_data=True)
+    # A ground station's heartbeat (autopilot 8 «invalid», type 6) is nobody's word about the drone.
+    cam.fc_says(mav_heartbeat(True, system=255, autopilot=8, kind=6))
+    time.sleep(0.3)
+    assert cam.ask(mine, fc_data=True)["fcArmed"] is None
+    cam.fc_says(b"\xfd\x01")  # a byte that only looks like a start: the stream goes on and the next frames are read
+
+    def armed_after_a_beat():
+        cam.fc_says(mav_heartbeat(True))
+        return (cam.ask(mine, fc_data=True) or {}).get("fcArmed") is True
+
+    assert wait_until(armed_after_a_beat, 3)
+    cam.fc_says(mav_heartbeat(False, system=255, autopilot=8, kind=6))
+    time.sleep(0.3)
+    assert cam.ask(mine, fc_data=True)["fcArmed"] is True, "still the vehicle's word"
+    cam.fc_says(mav_heartbeat(False, old=True))  # MAVLink 1 from the same vehicle
+    assert wait_until(lambda: (cam.ask(mine, fc_data=True) or {}).get("fcArmed") is False, 3)
+
+
+def test_the_test_s_heartbeat_is_a_real_one():
+    mavlink = pytest.importorskip("pymavlink.dialects.v20.ardupilotmega")
+    link = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+    link.seq = 7
+    real = link.heartbeat_encode(2, 3, 0x81, 0, 4).pack(link)
+    assert real == mav_heartbeat(True)
+
+
+def test_a_crsf_port_says_nothing_about_armed(camera):
+    cam = camera(protocol="CRSF")
+    mine = cam.session()
+    cam.ask(mine, fc_data=True)
+    cam.fc_says(msp_status(True))
+    time.sleep(0.3)
+    assert cam.ask(mine, fc_data=True)["fcArmed"] is None
+    assert cam.note().get("armed") == "u"
+
+
+# --- a station is forgotten ----------------------------------------------------------------------------------------------
+def test_a_forgotten_reader_is_refused_from_its_next_packet(camera):
+    cam = camera()
+    pilot = cam.session()
+    cam.join()
+    reader = cam.session(READER_KEY)
+    assert cam.ask(reader) is not None
+    cam.forget(READER_ID)
+    assert wait_until(lambda: not (cam.keys / ("gone-" + READER_ID)).exists(), 3)
+    assert cam.ask(reader) is None and cam.ask(READER_KEY) is None, "neither its start's key nor a hello"
+    status = cam.ask(pilot)
+    assert status["slots"]["pilot"]["id"] == PILOT_ID and status["slots"]["readers"] == []
+    # Forgetting somebody the agent never knew is nothing.
+    cam.forget("cccc0000cc")
+    assert wait_until(lambda: not (cam.keys / "gone-cccc0000cc").exists(), 3)
+    assert cam.ask(pilot) is not None
+
+
+def test_the_pilot_is_forgotten_on_the_ground_and_a_reader_may_take_the_drone_at_once(camera):
+    cam = camera()
+    pilot = cam.session()
+    cam.join()
+    reader = cam.session(READER_KEY)
+    cam.ask(pilot, fc_data=True, control=True)
+    cam.fc_says(msp_status(False))
+    assert wait_until(lambda: (cam.ask(pilot, fc_data=True, control=True) or {}).get("fcArmed") is False, 3)
+    cam.forget(PILOT_ID)
+    assert wait_until(lambda: cam.ask(pilot) is None, 3)
+    assert cam.ask(KEY) is None, "slot 0 too: the key of the config is worth nothing now"
+    status = cam.ask(reader)
+    assert status["slots"]["pilot"]["id"] == "0" and not status["control"], "no pilot, the controls off"
+    cam.seq += 1
+    cam.sock.sendto(ca.build_claim(cam.seq, ca.TAKE_KIND, reader), cam.addr)
+    assert wait_until(lambda: (cam.ask(reader) or {}).get("slots", {}).get("pilot", {}).get("id") == READER_ID, 3)
+
+
+def test_the_pilot_is_never_forgotten_while_the_drone_is_armed(camera):
+    cam = camera()
+    pilot = cam.session()
+    cam.ask(pilot, fc_data=True)  # the port is read from here on
+    cam.fc_says(msp_status(True))
+    assert wait_until(lambda: (cam.ask(pilot, fc_data=True) or {}).get("fcArmed") is True, 3)
+    cam.forget(PILOT_ID)
+    for _ in range(8):  # two seconds of flight: asked again every second, refused every time
+        cam.fc_says(msp_status(True))
+        assert cam.ask(pilot, fc_data=True) is not None
+        time.sleep(0.25)
+    assert (cam.keys / ("gone-" + PILOT_ID)).exists(), "kept for after the landing"
+    cam.fc_says(msp_status(False))
+    assert wait_until(lambda: cam.ask(pilot, fc_data=True) is None, 4)
+    assert not (cam.keys / ("gone-" + PILOT_ID)).exists()
+
+
+# --- the station's side --------------------------------------------------------------------------------------------------
+def test_the_station_says_start_in_every_config_it_writes():
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    assert "start=1" not in ca.config_text(link, KEY, "stop", []), "only when asked: the wire tests talk plainly"
+    assert "start=1\n" in ca.config_text(link, KEY, "stop", [], start=True)
+    assert "\nstart=1\n" in ca.boot_text(link, KEY, None, "ПК")
+    assert "start=1" in ca.join_command(READER_ID, READER_KEY, "ПК", start=True)
+    assert ca.start_key(KEY, "ab" * 16) != ca.start_key(KEY, "cd" * 16) != KEY
+
+
+class Answers:
+    """The station's socket: what it sent, and the answers put for it."""
+
+    def __init__(self):
+        self.sent, self.inbox = [], []
+
+    def sendto(self, data, addr):
+        self.sent.append((data, addr))
+
+    def recvfrom(self, n):
+        if not self.inbox:
+            raise BlockingIOError
+        return self.inbox.pop(0), ("10.1.1.2", ca.UDP_PORT)
+
+    def recv(self, n):
+        return self.recvfrom(n)[0]
+
+    def close(self):
+        pass
+
+
+def station(tmp_path):
+    from test_camera_agent import make
+
+    agent, shell, sock, *_ = make(tmp_path)
+    box = Answers()
+    box.sent = sock.sent
+    agent._socket_factory = lambda h: box
+    agent._ensure()
+    agent._sock = box
+    return agent, box
+
+
+def answer(seq, key, start=""):
+    from test_camera_agent import status_bytes
+
+    return status_bytes(seq, key=key, metrics=(f"uh_start {start}\n" if start else "uh_x 1\n").encode())
+
+
+def last_request(box):
+    data = next(d for d, _a in reversed(box.sent) if d[3] == 2)
+    return data, struct.unpack_from("<I", data, 4)[0]
+
+
+def test_the_station_uses_the_start_s_key_from_the_agent_s_first_answer(tmp_path):
+    agent, box = station(tmp_path)
+    key = agent._key
+    agent._ask_status()
+    data, seq = last_request(box)
+    assert data[-ca.MAC_LEN :] == ca.mac(key, data[: -ca.MAC_LEN]), "the first request is the hello"
+    box.inbox.append(answer(seq, key, "ab" * 16))
+    agent._read_answers()
+    mine = ca.start_key(key, "ab" * 16)
+    assert agent._wire() == mine and agent._key == key, "the key kept for this camera is the same"
+    agent._ask_status()
+    data, seq = last_request(box)
+    assert data[-ca.MAC_LEN :] == ca.mac(mine, data[: -ca.MAC_LEN])
+    agent._send()
+    frame = next(d for d, _a in reversed(box.sent) if d[3] == 1)
+    assert frame[-ca.MAC_LEN :] == ca.mac(mine, frame[: -ca.MAC_LEN]), "the channels too"
+    # An agent that names no start (2.1.49's): the key as it is, as before.
+    (tmp_path / "old").mkdir()
+    old, box2 = station(tmp_path / "old")
+    old._ask_status()
+    data, seq = last_request(box2)
+    box2.inbox.append(answer(seq, old._key))
+    old._read_answers()
+    assert old._wire() == old._key and old._status
+
+
+def test_an_answer_to_nothing_the_station_asked_names_no_start(tmp_path):
+    agent, box = station(tmp_path)
+    key = agent._key
+    agent._ask_status()
+    _data, seq = last_request(box)
+    box.inbox.append(answer(seq, key, "ab" * 16))
+    agent._read_answers()
+    mine = agent._wire()
+    # A recorded answer of another start, tagged with the key itself: a number this station never sent.
+    box.inbox.append(answer(seq + 500, key, "cd" * 16))
+    box.inbox.append(answer(seq, key, "cd" * 16))  # …and the one it did send, already answered and long forgotten
+    agent._hello_seqs = []
+    agent._read_answers()
+    assert agent._wire() == mine
+
+
+def test_a_silent_agent_is_asked_with_the_key_itself_and_its_new_start_is_taken(tmp_path):
+    agent, box = station(tmp_path)
+    key = agent._key
+    agent._ask_status()
+    _data, seq = last_request(box)
+    box.inbox.append(answer(seq, key, "ab" * 16))
+    agent._read_answers()
+    first = agent._wire()
+    count = len(box.sent)
+    agent._ask_status()
+    assert len([d for d, _a in box.sent[count:] if d[3] == 2]) == 1, "heard just now: no hello beside the request"
+    # The camera restarted: nothing answers the old start's key.
+    agent._status_at = agent._started_at = time.monotonic() - 2
+    count = len(box.sent)
+    agent._ask_status()
+    asked = [d for d, _a in box.sent[count:] if d[3] == 2]
+    assert len(asked) == 2
+    assert asked[0][-ca.MAC_LEN :] == ca.mac(first, asked[0][: -ca.MAC_LEN])
+    hello = asked[1]
+    assert hello[-ca.MAC_LEN :] == ca.mac(key, hello[: -ca.MAC_LEN])
+    box.inbox.append(answer(struct.unpack_from("<I", hello, 4)[0], key, "cd" * 16))
+    agent._read_answers()
+    assert agent._wire() == ca.start_key(key, "cd" * 16) != first
