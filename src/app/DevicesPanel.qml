@@ -126,6 +126,8 @@ Item {
      onTriggered: devicesModel.discoverOpenIPC()
     }
     ProgressBar { visible: devicesModel.scanning; Layout.fillWidth: true; from: 0; to: Math.max(1, devicesModel.scanTotal); value: devicesModel.scanDone }
+    // A network larger than this PC's own part (audit 2.1.48): what the search covered and what it did not.
+    Text { objectName: "scanNote"; visible: text !== "" && !devicesModel.scanning; text: devicesModel.scanNote || ""; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
 

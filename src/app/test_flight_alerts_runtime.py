@@ -90,6 +90,59 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         telemetry.set(connected=False)
         self.assertEqual(runtime.text, "Телеметрію втрачено")
 
+    def test_battery_alert_without_a_cell_count_from_anybody(self):
+        # Audit 2.1.48, U6: CRSF, old MSP and ArduPilot's default give the pack voltage only: no alert at any voltage.
+        now = [0.0]
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()), clock=lambda: now[0])
+        telemetry.set(connected=True, armed=False, batteryVoltage=25.0)
+        self.assertEqual(runtime.cells, {"count": 6, "source": "guess"})
+        self.assertFalse(runtime.active)
+        now[0] = 5.0
+        telemetry.set(connected=True, armed=True, batteryVoltage=20.4)
+        self.assertIn("3.40 В на банку (6S за напругою)", runtime.text)
+        self.assertEqual(runtime.level, "critical")
+
+    def test_cells_typed_or_from_the_controller_are_not_a_guess(self):
+        telemetry = Telemetry()
+        station = Station(Settings())
+        runtime = FlightAlertsRuntime(telemetry, station)
+        telemetry.set(connected=True, batteryVoltage=21.5)
+        self.assertEqual(runtime.cells, {"count": 5, "source": "guess"})
+        station.setAlertThreshold("cellCount", 6)
+        self.assertEqual(runtime.cells, {"count": 6, "source": "manual"})
+        telemetry.set(connected=True, batteryVoltage=21.5, cellCount=6)
+        station.setAlertThreshold("cellCount", 0)
+        self.assertEqual(runtime.cells, {"count": 6, "source": "fc"})
+        # ArduPilot: its own threshold for the whole pack
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        telemetry.set(connected=True, batteryVoltage=21.5, fcLowVolt=21.6)
+        self.assertEqual(runtime.cells, {"count": 0, "source": "pack"})
+        self.assertIn("поріг польотника 21,6 В", runtime.text)
+
+    def test_far_from_home_on_a_controller_that_gives_only_the_position(self):
+        # U7: Betaflight / INAV over MSP: no «homeDistance», the alert could never fire.
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        here = dict(connected=True, provider="MSP", gpsFix=3, latitude=50.0, longitude=30.0)
+        telemetry.set(**here, armed=False)
+        telemetry.set(**here, armed=True)
+        self.assertFalse(runtime.active)
+        telemetry.set(**{**here, "latitude": 50.03}, armed=True)  # 3.3 km
+        self.assertEqual(runtime.text, "Далеко від дому: 3,3 км")
+
+    def test_what_this_drone_cannot_warn_about_is_said_next_to_the_switch(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        self.assertEqual(runtime.notes, {})
+        telemetry.set(connected=True, provider="MSP", batteryVoltage=16.0, flightMode=None)
+        self.assertEqual(sorted(runtime.notes), ["showFailsafe", "showFarFromHome"])
+        telemetry.set(connected=True, provider="MSP", batteryVoltage=16.0, latitude=50.0, longitude=30.0, gpsFix=3)
+        telemetry.set(connected=True, provider="MSP", batteryVoltage=16.0, gpsFix=0)  # the fix is lost: still a GPS
+        self.assertEqual(sorted(runtime.notes), ["showFailsafe"])
+        telemetry.set(connected=False)
+        self.assertEqual(runtime.notes, {}, "no controller data: nothing is claimed")
+
     def test_no_lost_banner_for_telemetry_that_never_came(self):
         telemetry = Telemetry()
         runtime = FlightAlertsRuntime(telemetry, Station(Settings()))

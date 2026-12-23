@@ -149,3 +149,89 @@ def test_low_space_is_said_once_at_the_flight_start_never_on_the_osd():
     body = main[main.index("function sayLowSpaceOnce()") :][:400]
     assert "if (!dvrRuntime.lowSpace)" in body and "return;" in body
     assert "disk-low" not in Path(__file__).with_name("flight_alerts.py").read_text(encoding="utf-8")
+
+
+class AnyControllerTests(unittest.TestCase):
+    """Audit 2.1.48, U6 and U7: an alert either works from what this controller really gives, or says it cannot."""
+
+    def test_pack_threshold_of_the_controller_works_without_a_cell_count(self):
+        # ArduPilot's default: the pack voltage and BATT_LOW_VOLT only, no cells.
+        telemetry = {"connected": True, "batteryVoltage": 21.0, "fcLowVolt": 21.6}
+        alerts = evaluate_alerts(telemetry, {})
+        self.assertEqual(codes(alerts), ["cell-voltage-low"])
+        self.assertIn("21,0 В", alerts[0]["text"])
+        self.assertIn("21,6 В", alerts[0]["text"])
+        self.assertEqual(evaluate_alerts({**telemetry, "batteryVoltage": 22.4}, {}), [])
+        # the pilot's own «0» still switches the battery alert off
+        self.assertEqual(evaluate_alerts(telemetry, {"cellVoltageMin": 0}), [])
+
+    def test_the_cell_count_seen_from_the_voltage_is_used_when_nobody_gives_one(self):
+        telemetry = {"connected": True, "batteryVoltage": 20.4}  # CRSF, old MSP: only the pack voltage
+        self.assertEqual(evaluate_alerts(telemetry, {}), [])
+        alerts = evaluate_alerts(telemetry, {}, {"cellsGuess": 6})
+        self.assertEqual(codes(alerts), ["cell-voltage-low"])
+        self.assertIn("3.40 В на банку", alerts[0]["text"])
+        self.assertIn("6S за напругою", alerts[0]["text"])
+        # a count from the controller or typed by the pilot outranks the guess, and is not called a guess
+        typed = evaluate_alerts(telemetry, {"cellCount": 5}, {"cellsGuess": 6})
+        self.assertEqual(typed, [])
+
+    def test_cells_from_voltage(self):
+        from flight_alerts import CellGuess, cells_from_voltage
+
+        # Full packs of every size, LiPo and LiHV: round(V / 3.9) made 7S/8S/12S into 8/9/13.
+        for cells in (1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14):
+            self.assertEqual(cells_from_voltage(cells * 4.2), cells, cells)
+            self.assertEqual(cells_from_voltage(cells * 4.35), cells, cells)
+        self.assertEqual(cells_from_voltage(0), 0)
+        self.assertEqual(cells_from_voltage(None), 0)
+        guess = CellGuess()
+        self.assertEqual(guess.feed(25.0, now=0), 6)
+        self.assertEqual(guess.feed(20.5, now=10), 6)  # a pack that sags or landed empty is not a smaller, full one
+        self.assertEqual(guess.feed(16.6, now=20), 4)  # under 3 V a cell: a smaller battery was put in
+        self.assertEqual(guess.feed(None, now=21), 4)
+        self.assertEqual(guess.feed(0, now=30), 4)
+        self.assertEqual(guess.feed(12.5, now=40), 3)  # no voltage for a while (the drone was off): seen afresh
+
+    def test_far_from_home_from_the_position_when_the_controller_gives_no_distance(self):
+        # Betaflight / INAV over MSP, CRSF: a position, never «homeDistance».
+        telemetry = {"connected": True, "latitude": 50.0, "longitude": 30.0, "gpsFix": 3}
+        self.assertEqual(
+            evaluate_alerts(telemetry, {}, {"homeDistanceM": 2500.0}),
+            [{"code": "far-from-home", "level": "warning", "text": "Далеко від дому: 2,5 км"}],
+        )
+        self.assertEqual(evaluate_alerts(telemetry, {}, {"homeDistanceM": 150.0}), [])
+        # the controller's own distance counts first
+        self.assertEqual(evaluate_alerts({**telemetry, "homeDistance": 100}, {}, {"homeDistanceM": 2500.0}), [])
+
+    def test_home_watch_keeps_the_point_the_drone_was_armed_at(self):
+        from flight_alerts import HomeWatch
+
+        watch = HomeWatch()
+        here = {"connected": True, "latitude": 50.0, "longitude": 30.0, "gpsFix": 3, "armed": False}
+        self.assertIsNone(watch.feed(here))  # on the ground: no home yet
+        self.assertEqual(watch.feed({**here, "armed": True}), 0.0)
+        far = watch.feed({**here, "armed": True, "latitude": 50.01})
+        self.assertAlmostEqual(far, 1112, delta=5)
+        # no fix or a stale position: nothing is claimed, the home stays
+        self.assertIsNone(watch.feed({**here, "armed": True, "latitude": 50.01, "gpsFix": 1}))
+        self.assertIsNone(watch.feed({**here, "armed": True, "latitude": None}))
+        self.assertAlmostEqual(watch.feed({**here, "armed": True, "latitude": 50.01}), 1112, delta=5)
+        watch.feed(here)  # landed and disarmed: the next arming sets a new home
+        self.assertEqual(watch.feed({**here, "armed": True, "latitude": 50.01}), 0.0)
+
+    def test_what_this_drone_cannot_warn_about_is_said(self):
+        from flight_alerts import unavailable
+
+        # No controller data yet: nothing is known, nothing is said.
+        self.assertEqual(unavailable({"connected": None}, {}), {})
+        betaflight = {"connected": True, "provider": "MSP", "batteryVoltage": 16.0, "flightMode": None}
+        notes = unavailable(betaflight, {})
+        self.assertIn("режим польоту", notes["showFailsafe"])
+        self.assertIn("позиці", notes["showFarFromHome"])
+        self.assertNotIn("showCellVoltage", notes)
+        ardupilot = {"connected": True, "flightMode": "LOITER", "homeDistance": 3.0, "batteryVoltage": 22.0}
+        self.assertEqual(unavailable(ardupilot, {"modeSeen": True, "positionSeen": True}), {})
+        # seen once in this flight = the drone has it (a GPS that lost its fix is not «no GPS»)
+        self.assertEqual(unavailable(betaflight, {"modeSeen": True, "positionSeen": True}), {})
+        self.assertIn("напруг", unavailable({"connected": True, "flightMode": "ACRO"}, {})["showCellVoltage"])
