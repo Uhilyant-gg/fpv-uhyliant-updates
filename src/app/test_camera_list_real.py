@@ -25,7 +25,7 @@ import direct_address
 import meet
 import pytest
 from camera_agent_wire import STATION_NOTE
-from cloud_groups import GroupClient
+from cloud_groups import GroupClient, taken_lines
 from PySide6.QtCore import QCoreApplication
 from test_camera_prepare import Passwords, make
 from test_cloud_api import new_account
@@ -249,6 +249,10 @@ def world(local_cloud, tmp_path):
     world.mate = Pc(world, 'pilot', tmp_path / 'mate')
     world.take_off = lambda: client.act(sessions['owner'], gid, 'unstation', {'node': MATE, 'bar': True})
     world.said = lambda: (world.owner.group().get('cameras') or [{}])[0].get('said') or {}
+    # the owner's «Доступ забрано», the line of this camera
+    world.line = lambda: [
+        x for row in taken_lines(world.owner.group()) for x in row['lines'] if x['text'][:4] == 'Ніс:'
+    ]
     return world
 
 
@@ -298,12 +302,14 @@ def test_the_only_member_pc_is_taken_off_by_the_camera_itself(world):
     camera = world.camera
     bound(world)
     world.take_off()
+    assert world.line() == [{'text': 'Ніс: камера ще не вмикалась', 'done': False}], 'nothing heard since'
     camera.look()
     assert camera.peers() == set(), 'its tunnel end is gone'
     assert camera.logins() == [HUB], 'and its SSH key'
     camera.turn(3)
     said = world.said()
     assert (said['have'], said['keys'], said['old'], said['fly']) == ([HUB], [HUB], 0, False)
+    assert world.line() == [{'text': 'Ніс: доступ забрано ✓', 'done': True}]
     assert camera.status()['renew'] == 'yes', 'its mailbox secret is made anew at the next preparation'
     # the group's PC looks at it again: an empty station list is what it should hold; a new word, a new mailbox id
     before = camera.status()['box']
@@ -334,6 +340,7 @@ def test_taken_off_while_the_drone_is_flown_goes_after_the_landing(world):
     camera.turn(3)
     said = world.said()
     assert said['fly'] is True and sorted(said['have']) == sorted([HUB, MATE]), 'said, and nobody is taken away'
+    assert world.line() == [{'text': 'Ніс: забере після посадки', 'done': False}]
     assert camera.peers() == {WG['pilot']} and camera.logins() == sorted([HUB, MATE])
     # nothing is written onto it either
     assert world.owner.write(camera)['state'] == 'armed'
@@ -342,6 +349,33 @@ def test_taken_off_while_the_drone_is_flown_goes_after_the_landing(world):
     assert camera.peers() == set() and camera.logins() == [HUB], 'within seconds of the landing'
     camera.turn(3)
     assert world.said()['fly'] is False and world.said()['have'] == [HUB]
+    assert world.line() == [{'text': 'Ніс: доступ забрано ✓', 'done': True}]
+
+
+def test_a_key_the_camera_could_not_remove_is_not_said_done(world):
+    """The tunnel end goes, the SSH key stays (its file cannot be written at that moment): no «✓» until it is gone."""
+    camera = world.camera
+    bound(world)
+    world.take_off()
+    keys = camera.root / 'etc/uhyliant'
+    real = camera.fw.UHKEYS
+    broken = camera.root / 'bin/uhkeys-broken'
+    broken.write_text('#!/bin/sh\n[ "$1" = remove ] && exit 1\nexec sh ' + str(real) + ' "$@"\n', newline='\n')
+    broken.chmod(0o755)
+    camera.fw.UHKEYS = broken
+    try:
+        camera.look()
+        camera.turn(3)
+        assert camera.peers() == set() and MATE in camera.logins() and keys.exists()
+        assert world.said()['keys'] == sorted([HUB, MATE])
+        assert world.line() == [{'text': 'Ніс: забирає', 'done': False}]
+    finally:
+        camera.fw.UHKEYS = real
+    camera.jump(125)
+    camera.turn(3)
+    assert camera.logins() == [HUB]
+    camera.turn(3)
+    assert world.line() == [{'text': 'Ніс: доступ забрано ✓', 'done': True}]
 
 
 def test_a_list_its_writer_could_not_confirm_comes_back_and_is_written_again(world):

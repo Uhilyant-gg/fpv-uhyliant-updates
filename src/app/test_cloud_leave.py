@@ -72,12 +72,12 @@ class Station:
     def _restarted(self):
         self.restarts += 1
 
-    def _transport(self, method, url, body=None, token='', timeout=10):
+    def _transport(self, method, url, body=None, token='', timeout=10, headers=None):
         if not self.online:
             raise cloud_api.Offline()
         if method == 'POST':
             self.sent.append(url.rsplit('/', 1)[1])
-        return cloud_api.http(method, url, body, token, timeout)
+        return cloud_api.http(method, url, body, token, timeout, headers)
 
     @property
     def me(self):
@@ -357,3 +357,45 @@ def test_a_server_without_a_cloud_group_is_as_before():
         'Вийти з сервера',
         'Видалити локальний сервер',
     ]
+
+
+def test_the_owner_takes_a_pcs_access_away_and_gives_it_back_with_nothing_typed_there(world):
+    from group_server import wg_node
+
+    a = world.owner()
+    b = world.member(a, 'b', 'Орел', 3)
+    node = wg_node(b.hub.key)
+    a.look()
+    a.group.removeMember(node)
+    a.look()
+    group = world.group_of(a, a.gid)
+    assert [x['node'] for x in group['barred']] == [node], 'another person\'s PC: taken off for good'
+    assert [(r['node'], r['barred']) for r in a.group.accessTaken] == [(node, True)]
+    b.look()
+    assert b.group.cloud.message.startswith('Власник групи забрав доступ у цього ПК')
+    sent = len(b.sent)
+    # that PC's program is started again: it says the same and asks nothing
+    again = CloudGroup(
+        '',
+        lambda: b.session,
+        b.world.folder / 'b' / 'cloud-group.json',
+        run_async=False,
+        client=GroupClient(world.url, b._transport),
+    )
+    again.this_station = b.group._this_station
+    again.link(b.gid)
+    assert again.message.startswith('Власник групи забрав доступ у цього ПК') and len(b.sent) == sent
+    # «Повернути доступ»: back in the group as it was, nothing typed on that PC
+    a.group.allowStation(node, True)
+    a.look()
+    b.look()
+    again.refresh()
+    assert b.group.cloud.message == '' and again.message == '' and len(b.sent) == sent
+    group = world.group_of(a, a.gid)
+    assert group['barred'] == [] and node in [s['node'] for m in group['members'] for s in m['stations']]
+    assert a.group.accessTaken == []
+    # a member disconnecting a PC of his own only leaves: nothing for the owner to give back
+    b.group.removeMember(node)
+    a.look()
+    group = world.group_of(a, a.gid)
+    assert group['barred'] == [] and node not in [s['node'] for m in group['members'] for s in m['stations']]

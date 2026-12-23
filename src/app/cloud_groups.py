@@ -22,6 +22,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+import camera_peers
 import cloud_api
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
@@ -45,6 +46,7 @@ TEXT = {
     'taken': 'Ця станція вже є в групі під іншим акаунтом.',
     'barred': 'Власник групи забрав доступ у цього ПК. Повернути його може лише власник («Сервер групи»).',
     'held': 'Цей ПК чекає дозволу власника групи: він побачить запит у вікні «Сервер групи».',
+    'asks': 'Власник групи забрав доступ в одного з ваших ПК: цей ПК попросить у нього дозволу сам.',
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
 }
@@ -194,14 +196,21 @@ def heir(group) -> dict:
 def taken_lines(group, now=None) -> list:
     """The owner's «Доступ забрано»: every PC taken out of the group lately and where it is still let in.
 
-    [{node, title, lines: [{text, done}], barred}] — a line per camera of the group that asks the cloud itself (it took
-    the PC off: «доступ забрано ✓»; it has not been heard since: «камера ще не вмикалась»; it is on and still has the
-    PC, so it is flown: «забере після посадки») and one for the group's own PC while it has not taken the PC off its
-    network. A removal with nothing left to wait for is not listed, unless the owner can still let that PC back
-    (barred)."""
+    [{node, title, lines: [{text, done}], barred}] — a line per camera of the group that asks the cloud itself, by what
+    the camera said it holds after the removal (``said``: who has a tunnel end, whose SSH key, whether it is flown):
+
+    * nothing heard since: «камера ще не вмикалась»;
+    * it still holds the PC and is flown: «забере після посадки»; on the ground: «забирає» (its next look, minutes);
+    * the PC's tunnel end and key are gone, but it holds SSH keys with no name on them (written the older way, nobody
+      can tell whose): «забере, коли камеру підготує станція групи» — never «✓» while the PC may still log in;
+    * the tunnel end and the key are gone: «доступ забрано ✓».
+
+    One more line for the group's own PC while it has not taken the PC off its network: it has seen the removal and
+    waits for a landing, or it has not been on since. A removal with nothing left to wait for is not listed, unless
+    the owner can still let that PC back (barred): a barred PC always has its row, with «Повернути доступ»."""
     group = group or {}
     now = time.time() if now is None else now
-    barred = {str(b.get('node')) for b in group.get('barred') or []}
+    bars = {str(b.get('node')): b for b in group.get('barred') or [] if b.get('node')}
     hub = group.get('hub') or {}
     cameras = [c for c in group.get('cameras') or [] if c.get('meet')]
     rows, seen = [], set()
@@ -213,22 +222,31 @@ def taken_lines(group, now=None) -> list:
         lines = []
         for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
             said = camera.get('said') or {}
-            heard = int(said.get('at') or 0) > at
             name = str(camera.get('name') or 'камера')
-            if heard and node not in (said.get('have') or []):
-                lines.append({'text': name + ': доступ забрано ✓', 'done': True})
-            elif heard:
-                lines.append({'text': name + ': забере після посадки', 'done': False})
-            else:
+            if int(said.get('at') or 0) <= at:
                 lines.append({'text': name + ': камера ще не вмикалась', 'done': False})
+            elif node in (said.get('have') or []) or node in (said.get('keys') or []):
+                wait = 'забере після посадки' if said.get('fly') else 'забирає'
+                lines.append({'text': f'{name}: {wait}', 'done': False})
+            elif int(said.get('old') or 0) > 0:
+                lines.append({'text': name + ': забере, коли камеру підготує станція групи', 'done': False})
+            else:
+                lines.append({'text': name + ': доступ забрано ✓', 'done': True})
         gen = int(removal.get('gen') or group.get('passwordGen') or 0)
         if hub.get('node') and int(hub.get('applied') or 0) < gen:
-            lines.append({'text': 'ПК групи ще не вмикався', 'done': False})
+            seen_it = int(hub.get('saw') or 0) >= gen
+            lines.append(
+                {'text': 'ПК групи: забере після посадки' if seen_it else 'ПК групи ще не вмикався', 'done': False}
+            )
         waits = any(not line['done'] for line in lines)
-        if node not in barred and (not waits or now - at > TAKEN_SHOWN_S):
+        if node not in bars and (not waits or now - at > TAKEN_SHOWN_S):
             continue
         title = ' · '.join(x for x in (str(removal.get('callsign') or ''), str(removal.get('name') or '')) if x)
-        rows.append({'node': node, 'title': title or 'ПК ' + node, 'lines': lines, 'barred': node in barred})
+        rows.append({'node': node, 'title': title or 'ПК ' + node, 'lines': lines, 'barred': node in bars})
+    for node, bar in bars.items():
+        if node not in seen:  # taken off long ago (its removal is not in the list any more): still his to let back
+            title = ' · '.join(x for x in (str(bar.get('callsign') or ''), str(bar.get('name') or '')) if x)
+            rows.append({'node': node, 'title': title or 'ПК ' + node, 'lines': [], 'barred': True})
     return rows
 
 
@@ -408,7 +426,9 @@ class CloudGroup(QObject):
         self._seen = {}  # groups of servers this station is not on, read for the question about leaving them
         self._done.connect(lambda finish: finish())
         self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
-        self._held = ''  # this PC waits for the owner ('wait') or was taken off by him ('barred')
+        # this PC waits for the owner ('wait'), was taken off by him ('barred'), or is to ask him ('asks'): the cloud's
+        # word, kept on the disk with the group's copy, so it is said after a restart too
+        self._held = ''
         self.this_station = None  # GroupRuntime: () -> {node, wgKey, name} of this PC, in the worker thread
         self.proof = None  # GroupRuntime: () -> «<node>.<mailbox secret>» of this PC (GroupClient.station)
         if isinstance(self._client, GroupClient):
@@ -432,6 +452,7 @@ class CloudGroup(QObject):
         if gid != self._gid:
             self._gid = gid
             self._message = ''
+            self._held = str(self._entry().get('held') or '')
             self.changed.emit()
         self._timer.setInterval(HUB_EVERY_MS if hub is not None else MEMBER_EVERY_MS)
         if gid and self.available:
@@ -472,6 +493,10 @@ class CloudGroup(QObject):
             except OSError:
                 pass  # only a copy: the cloud is asked again
 
+    def _hold(self, gid, held):
+        self._held = held
+        self._store(gid, held=held)
+
     def _session(self):
         try:
             return self._session_of() if self._client is not None else None
@@ -510,8 +535,21 @@ class CloudGroup(QObject):
         again = self.this_station if self._cache.get('again') and idle and hub is None else None
         say = self.this_station if idle and hub is None else None
 
+        held_before = self._held
+        asks = self.this_station if idle and hub is None else None
+
         def job():
-            version, group = self._client.read(session, gid, since)
+            try:
+                version, group = self._client.read(session, gid, since)
+            except cloud_api.CloudError as error:
+                told = dict(getattr(error, 'answer', None) or {})
+                station = asks() if error.code == 'barred' and told.get('state') == 'held' and asks is not None else {}
+                if station.get('node'):
+                    # a PC of an account one of whose PCs the owner took off: it asks for its place by itself (the
+                    # owner sees the request and decides); nothing is typed here
+                    self._client.act(session, gid, 'station', station)
+                    error.answer = dict(told, state='waiting')
+                raise
             group = group if group is not None else self.group
             if again is not None:
                 version, group = self._put_back(session, gid, version, group, again())
@@ -525,6 +563,9 @@ class CloudGroup(QObject):
             if isinstance(outcome, cloud_api.CloudError):
                 self._offline = outcome.code == 'offline'
                 state = (getattr(outcome, 'answer', None) or {}).get('state', '')
+                if outcome.code == 'barred' and gid == self._gid:
+                    # the cloud tells this PC nothing of the group: the owner took its access, or has to allow it
+                    self._hold(gid, {'barred': 'barred', 'waiting': 'wait'}.get(state, 'asks'))
                 if outcome.code == 'not found' and state in ('removed', 'none') and gid == self._gid:
                     self._store(gid, out=state)
                     self._message = 'Вас вилучено з групи.' if state == 'removed' else TEXT['not found']
@@ -534,7 +575,9 @@ class CloudGroup(QObject):
                 return
             version, group, followed = outcome
             self._offline = False
-            values = {'version': version, 'group': group, 'out': ''}
+            if held_before in ('barred', 'asks') and self._held == held_before:
+                self._held = ''  # the group is read again: the owner gave the access back, nothing was typed here
+            values = {'version': version, 'group': group, 'out': '', 'held': self._held}
             if again is not None:
                 self._cache['again'] = False  # kept on the disk by _store
             if followed is not None:
@@ -724,7 +767,7 @@ class CloudGroup(QObject):
 
     @property
     def message(self) -> str:
-        held = {'wait': TEXT['held'], 'barred': TEXT['barred']}.get(self._held, '')
+        held = {'wait': TEXT['held'], 'barred': TEXT['barred'], 'asks': TEXT['asks']}.get(self._held, '')
         return self._message or held or (TEXT['offline'] if self._offline and self._gid else '')
 
     def taken(self):
@@ -778,10 +821,28 @@ class CloudGroup(QObject):
             )
         return rows
 
+    def direct_note(self) -> str:
+        """Why the group's cameras are still reached the way before: which PCs are to be updated ('' = nothing)."""
+        group = self.group
+        waits = set(camera_peers.direct_waits(group))
+        if not waits or not self._gid:
+            return ''
+        hub = group.get('hub') or {}
+        names = [
+            str(s.get('name') or '') or 'ПК ' + str(s.get('node'))
+            for m in group.get('members') or []
+            for s in m.get('stations') or []
+            if s.get('node') in waits and s.get('node') != hub.get('node')
+        ]
+        if hub.get('node') in waits or len(names) < len(waits):
+            names.insert(0, 'ПК групи')
+        return 'Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: ' + ', '.join(names) + '.'
+
     def stations(self):
         group = self.group
         me, role = group.get('me', ''), group.get('role', '')
         hub = group.get('hub') or {}
+        waits = set(camera_peers.direct_waits(group))
         rows = []
         for m in group.get('members') or []:
             for s in m.get('stations') or []:
@@ -793,6 +854,8 @@ class CloudGroup(QObject):
                         'role': 'owner' if s.get('node') == hub.get('node') else 'pilot',
                         'own': m.get('id') == me,
                         'removable': m.get('id') == me or role == 'owner',
+                        # the direct tunnels wait for this PC: it works on a version from before them
+                        'old': s.get('node', '') in waits,
                     }
                 )
         return rows

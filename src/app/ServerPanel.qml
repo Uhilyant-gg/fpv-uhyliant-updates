@@ -318,12 +318,14 @@ Item {
     delegate: RowLayout {
      required property var modelData
      Layout.fillWidth: true
-     PlainText { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : ""); color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
+     PlainText { objectName: "memberStation"; text: (modelData.stationName || "Станція без назви") + (modelData.callsign ? " · " + modelData.callsign : "") + (modelData.role === "owner" ? " · сервер" : "") + (modelData.old ? " · стара версія" : ""); color: modelData.old ? theme.warn : theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
      // One button: the owner takes any PC's access away; a member can only disconnect a PC of his own.
      Button { objectName: "stationRemove"; visible: groupServer.inCloud ? (modelData.role !== "owner" && !!modelData.removable) : modelData.role !== "owner"; text: groupServer.inCloud && !!modelData.own ? "Відключити станцію" : "Забрати доступ"; flat: true; onClicked: groupServer.removeMember(modelData.nodeId)
       ToolTip.visible: hovered; ToolTip.text: "Цей ПК виходить із групи одразу (наприклад, якщо ноутбук загублено). Кожна камера сама забере в нього доступ на землі" }
     }
    }
+   // The cameras are reached the way before until every PC that works in the group is updated: which ones.
+   PlainText { objectName: "directNote"; visible: !!groupServer.directNote; text: groupServer.directNote || ""; color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    // A new PC of a member whose PC the owner took off waits for the owner's word once.
    PlainText { visible: (groupServer.waitingStations || []).length > 0; text: "Нові ПК чекають дозволу"; color: theme.text; font.pixelSize: 14; font.bold: true; Layout.topMargin: 4 }
    Repeater {
@@ -332,7 +334,8 @@ Item {
      required property var modelData
      Layout.fillWidth: true
      PlainText { objectName: "waitingStation"; text: modelData.title || "ПК без назви"; color: theme.text; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
-     Button { objectName: "waitingDecline"; text: "Відхилити"; flat: true; onClicked: groupServer.allowStation(modelData.node, false) }
+     Button { objectName: "waitingDecline"; text: "Відхилити"; flat: true; onClicked: groupServer.allowStation(modelData.node, false)
+      ToolTip.visible: hovered; ToolTip.text: "Цей ПК не увійде в групу, доки ви не повернете йому доступ («Доступ забрано»)" }
      Button { objectName: "waitingAllow"; text: "Дозволити"; onClicked: groupServer.allowStation(modelData.node, true) }
     }
    }
@@ -349,7 +352,7 @@ Item {
       Layout.fillWidth: true
       PlainText { objectName: "takenStation"; text: takenRow.modelData.title; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideRight }
       Button { objectName: "takenReturn"; visible: !!takenRow.modelData.barred; text: "Повернути доступ"; flat: true; onClicked: groupServer.allowStation(takenRow.modelData.node, true)
-       ToolTip.visible: hovered; ToolTip.text: "Цей ПК знову зможе увійти в групу" }
+       ToolTip.visible: hovered; ToolTip.text: "Цей ПК повернеться в групу сам, на ньому нічого вводити не треба" }
      }
      Repeater {
       model: takenRow.modelData.lines

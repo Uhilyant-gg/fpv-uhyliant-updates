@@ -492,45 +492,140 @@ def test_a_station_says_which_pc_it_is_with_every_call_about_its_group():
 
 
 def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
-    """«Доступ забрано»: a line per camera that asks the cloud itself, one for the group's own PC, until all is done."""
+    """«Доступ забрано»: a line per camera that asks the cloud itself, one for the group's own PC, until all is done.
+    A line is «✓» only when the camera said, after the removal, that it holds neither the PC's tunnel end nor a key
+    that may be its."""
     from cloud_groups import taken_lines
 
-    node = 'a' * 10
+    node, other = 'a' * 10, 'b' * 10
     group = a_group()
     group['passwordGen'] = 3
     group['hub']['applied'] = 2
     group['removed'] = [{'node': node, 'account': '0' * 32, 'at': 1000, 'gen': 3, 'name': 'Ноут', 'callsign': 'Грім'}]
+
+    def said(have, keys, at=1500, **more):
+        return {'have': have, 'keys': keys, 'old': 0, 'fly': False, 'at': at, **more}
+
     group['cameras'] = [
-        {'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': ['b' * 10], 'at': 1500}},
-        {'id': 'c2', 'name': 'Хвіст', 'meet': 'n' * 32, 'said': {'have': [node], 'at': 900}},
-        {'id': 'c3', 'name': 'Крило', 'meet': 'o' * 32, 'said': {'have': [node, 'b' * 10], 'at': 1500}},
+        {'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': said([other], [other])},
+        {'id': 'c2', 'name': 'Хвіст', 'meet': 'n' * 32, 'said': said([node], [node], at=900)},
+        {'id': 'c3', 'name': 'Крило', 'meet': 'o' * 32, 'said': said([node, other], [node, other], fly=True)},
         {'id': 'c4', 'name': 'Стара', 'owner': 'x'},  # never asked the cloud itself: nothing can be said of it
+        {'id': 'c5', 'name': 'Гак', 'meet': 'p' * 32, 'said': said([node, other], [node, other])},
+        {'id': 'c6', 'name': 'Дзьоб', 'meet': 'q' * 32, 'said': said([other], [node, other])},
+        {'id': 'c7', 'name': 'Жало', 'meet': 'r' * 32, 'said': said([other], [other], old=2)},
     ]
     (row,) = taken_lines(group, now=2000)
     assert (row['node'], row['title'], row['barred']) == (node, 'Грім · Ноут', False)
     assert row['lines'] == [
+        {'text': 'Гак: забирає', 'done': False},
+        {'text': 'Дзьоб: забирає', 'done': False},  # the tunnel end is gone, the SSH key is not: not «✓»
+        {'text': 'Жало: забере, коли камеру підготує станція групи', 'done': False},  # keys nobody can tell whose
         {'text': 'Крило: забере після посадки', 'done': False},
         {'text': 'Ніс: доступ забрано ✓', 'done': True},
         {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
         {'text': 'ПК групи ще не вмикався', 'done': False},
     ]
+    # the group's PC has seen the removal and waits for a landing: said so, not «it was not on»
+    group['hub']['saw'] = 3
+    assert taken_lines(group, now=2000)[0]['lines'][-1] == {'text': 'ПК групи: забере після посадки', 'done': False}
     # every camera and the group's PC are done: the removal is not listed any more
-    for camera in group['cameras'][:3]:
-        camera['said'] = {'have': [], 'at': 1600}
+    for camera in group['cameras']:
+        if camera.get('meet'):
+            camera['said'] = said([other], [other], at=1600)
     group['hub']['applied'] = 3
     assert taken_lines(group, now=2000) == []
     # … unless the owner can still let that PC back
     group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1000}]
     (row,) = taken_lines(group, now=2000)
     assert row['barred'] and all(line['done'] for line in row['lines'])
+    # a PC taken off so long ago that its removal is not listed any more still has its row and its button
+    group['barred'].append({'node': 'c' * 10, 'account': '0' * 32, 'at': 5, 'name': 'Старий ноут', 'callsign': 'Грім'})
+    rows = taken_lines(group, now=2000)
+    assert [(r['title'], r['barred'], r['lines']) for r in rows][1] == ('Грім · Старий ноут', True, [])
     # a camera that is never switched on again does not keep the line for ever
     group['barred'] = []
-    group['cameras'][1]['said'] = {'have': [node], 'at': 900}
+    group['cameras'][1]['said'] = said([node], [node], at=900)
     assert len(taken_lines(group, now=2000)) == 1 and taken_lines(group, now=1000 + 31 * 86400) == []
     # the PC came back and was taken off again: one row, the latest removal
     group['removed'].append(dict(group['removed'][0], at=1700))
     (row,) = taken_lines(group, now=2000)
-    assert [line['done'] for line in row['lines']] == [False, False, False], 'said before the second removal'
+    assert not any(line['done'] for line in row['lines']), 'said before the second removal'
+    # a camera on a firmware that says only its tunnel ends: as it was
+    group['cameras'] = [{'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': [other], 'at': 1800}}]
+    group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1700}]
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+
+
+def test_a_pc_whose_access_was_taken_says_so_after_a_restart_and_comes_back_by_itself(tmp_path):
+    """The cloud tells such a PC nothing of the group (403 «barred» and where it stands)."""
+    one = station(1)
+    client = FakeClient(a_group(one))
+    mine = cloud(tmp_path, client)
+    mine.this_station = lambda: dict(one)
+    mine.link('g' * 32)
+    assert mine.message == ''
+
+    def refuses(state):
+        def read(session, gid, since=-1):
+            client.calls.append(('read', gid))
+            error = cloud_api.CloudError('barred')
+            error.answer = {'error': 'barred', 'state': state}
+            raise error
+
+        return read
+
+    plain = client.read
+    client.read = refuses('barred')
+    mine.refresh()
+    assert mine.message.startswith('Власник групи забрав доступ у цього ПК')
+    assert mine.group.get('name'), 'the copy on this PC stays'
+    # the program is started again: it still says so (nothing was typed, nothing is asked of the cloud for it)
+    again = cloud(tmp_path, client)
+    again.this_station = lambda: dict(one)
+    again.link('g' * 32)
+    assert again.message.startswith('Власник групи забрав доступ у цього ПК')
+    assert not [c for c in client.calls if c[0] == 'station'], 'a PC that was taken off never asks by itself'
+    # «Повернути доступ»: the cloud lets it read again, and that is all it takes
+    client.read = plain
+    again.refresh()
+    assert again.message == '' and not [c for c in client.calls if c[0] == 'station']
+    # another PC of that account, not in the group: it asks for its place by itself and waits for the owner
+    client.read = refuses('held')
+    again.refresh()
+    asked = [c[1] for c in client.calls if c[0] == 'station']
+    assert len(asked) == 1 and asked[0]['node'] == one['node'] and 'known' not in asked[0]
+    assert again.message.startswith('Цей ПК чекає дозволу власника групи')
+    client.read = refuses('waiting')
+    again.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1, 'asked once'
+    assert again.message.startswith('Цей ПК чекає дозволу власника групи')
+    # … in flight nothing is asked: said only
+    client.read = refuses('held')
+    flying = cloud(tmp_path / 'f', client, idle=lambda: False)
+    flying.this_station = lambda: dict(one)
+    flying.link('g' * 32)
+    assert len([c for c in client.calls if c[0] == 'station']) == 1
+    assert flying.message.startswith('Власник групи забрав доступ в одного з ваших ПК')
+
+
+def test_the_pcs_the_direct_tunnels_wait_for_are_named(tmp_path):
+    one, two = station(1), station(2)
+    group = a_group(one, two)
+    client = FakeClient(group)
+    mine = cloud(tmp_path, client)
+    mine.link('g' * 32)
+    assert mine.direct_note() == '' and not any(s['old'] for s in mine.stations())
+    group['direct'] = {'ready': False, 'waits': [two['node']]}
+    mine.refresh()
+    assert [s['old'] for s in mine.stations()] == [False, True]
+    assert mine.direct_note() == 'Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: ' + two['name'] + '.'
+    group['direct'] = {'ready': False, 'waits': [group['hub']['node']]}
+    mine.refresh()
+    assert mine.direct_note().endswith('на: ПК групи.')
+    group['direct'] = {'ready': True, 'waits': []}
+    mine.refresh()
+    assert mine.direct_note() == ''
 
 
 def test_only_the_owner_is_told_and_a_waiting_pc_is_said_on_both_sides(tmp_path):

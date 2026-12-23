@@ -1348,6 +1348,11 @@ class GroupRuntime(QObject):
         """«Доступ забрано»: the PCs taken out of the group and where each is still let in (cloud_groups.taken_lines)."""
         return plain(self.cloud.taken()) if self._cloud_on() else []
 
+    @Property(str, notify=changed)
+    def directNote(self):
+        """Which PCs are to be updated before the group's cameras take the direct tunnels ('' = nothing waits)."""
+        return self.cloud.direct_note() if self._cloud_on() else ''
+
     @Property('QVariantList', notify=changed)
     def waitingStations(self):
         """New PCs of members that wait for the owner's word."""
@@ -1459,7 +1464,10 @@ class GroupRuntime(QObject):
         """«Забрати доступ» of one PC (the owner) or «Відключити станцію» (one's own): at once in the cloud, also while
         somebody flies; each camera takes the PC off by itself on the ground, the group's PC at its next look."""
         if self._cloud_on():
-            self.cloud.act('unstation', {'node': node})
+            # the owner takes another person's PC off for good (it comes back only by his «Повернути доступ»); one's
+            # own PC only leaves
+            own = any(s.get('nodeId') == node and s.get('own') for s in self.cloud.stations())
+            self.cloud.act('unstation', {'node': node} if own else {'node': node, 'bar': True})
             return
         if not self._others_fly(node=node):
             self._state.remove(node)
