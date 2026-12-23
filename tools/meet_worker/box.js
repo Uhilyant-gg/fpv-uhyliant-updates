@@ -2,7 +2,7 @@
 // tick, whatever the number of its peers. Beside the older /v1/where and /v1/cam calls, which stay for one release.
 //
 // POST /v1/look/<id>   Authorization: Bearer <the device's secret>
-//   body {key, rec?, want?: [id ≤ 32], word?, have?: [node ≤ 64]}
+//   body {key, rec?, want?: [id ≤ 32], word?, have?: [node ≤ 64], keys?: [node ≤ 64], old?: n, fly?: true}
 //   → {ip, letters: [{from, rec, ip, at}], gone?: [node], bound?: true | false}
 //   <id> = sha256("uh-meet-hub-2\n" + secret + "\n" + key), first 32 hex (the hub's rule since 2.1.38, src/app/meet.py
 //   hub_id_for), now for every station and every camera: the id proves itself, so nothing is pinned and nobody takes a
@@ -15,14 +15,18 @@
 //   or when the other end wrote and has no letter of ours yet (it was switched on after us).
 //   word   (a camera) the one-time word its station got from «camera» (group.js) and wrote on it over the camera's own
 //          link: the camera's entry in its group gets this id and key. → bound.
-//   have   (a camera) the stations it keeps (their places in the group, «node»). → gone: those that are no longer in
-//          its group at this moment. Never all of them, and nothing when the group cannot be read: a fault here must
-//          not empty a camera. A camera that left its group keeps the stations of its own account (`keep`).
+//   have   (a camera) who has a tunnel end on it: its stations and the group's server (their places in the group,
+//          «node»); keys: whose SSH key it holds by name; old: how many SSH keys with no name; fly: it is flown, or
+//          cannot tell. → gone: those of have and keys that are no longer in its group at this moment. Never while
+//          `fly` (what it said is only noted), never when nobody with a tunnel end would be left, and nothing when the
+//          group cannot be read: a fault here must not empty a camera. A camera that left its group keeps the stations
+//          of its own account (`keep`).
 //
 // Storage: the rendezvous' own Durable Object class (worker.js Where) under the name «box:<id>» — no new class, no
 // migration. «b» {want, sent: {id: {h, at, no?}}}, «l:<from>» one letter, «cam» {id, keep?}: the camera this box is
 // (the only part the cloud's copy takes, backup.js). The limit is counted in the object's memory, per device and not
 // per network: several cameras behind one router do not lock each other out.
+// A box nobody looked into for BOX_IDLE_S is emptied by its alarm, unless it is a camera's («cam»).
 
 import { network, readText } from "./limits.js";
 import { bindCamera, whoGoes } from "./group.js";
@@ -41,6 +45,8 @@ const REFUSED_AGAIN_S = 600;
 const LETTERS_A_LOOK = 16; // the rest go with the next look (the free plan's 50 subrequests a request)
 const LOOKS_A_MINUTE = 60; // a searching station looks every 2 s
 const NET_A_MINUTE = 1200; // before any object is touched; room for a whole group behind one address
+const BOX_IDLE_S = 30 * 24 * 3600;
+const ALARM_AGAIN_S = 24 * 3600; // the alarm is moved at most this often
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -104,11 +110,32 @@ export async function boxLook(self, { want, print, write }) {
       changed = true;
     } else if (last) sent[id] = last;
   }
+  let al = stored.al || 0;
+  if (now - al >= ALARM_AGAIN_S) {
+    al = now;
+    changed = true;
+    await self.ctx.storage.setAlarm((now + BOX_IDLE_S) * 1000);
+  }
   if (changed) {
-    await self.ctx.storage.put("b", { want, sent });
+    await self.ctx.storage.put("b", { want, sent, al });
     await self.keepName();
   }
   return { letters, push, cam: (await self.ctx.storage.get("cam")) || null };
+}
+
+// The box's alarm (worker.js Where.alarm): → true when this object is a box. One nobody looked into for BOX_IDLE_S is
+// emptied; a camera's stays (what the cloud knows of it is here).
+export async function boxAlarm(self) {
+  const stored = await self.ctx.storage.get("b");
+  if (!stored) return false;
+  if (await self.ctx.storage.get("cam")) return true;
+  const left = (stored.al || 0) + BOX_IDLE_S - seconds();
+  if (left > 0) await self.ctx.storage.setAlarm((seconds() + left) * 1000);
+  else {
+    await self.ctx.storage.deleteAll();
+    self.named = false;
+  }
+  return true;
 }
 
 // A letter from `from`: taken only when this box's owner wants it.
@@ -178,8 +205,11 @@ export async function lookRequest(request, env, id, ip) {
     return json({ error: "bad request" }, 400);
   const want = body.want === undefined ? undefined : list(body.want, ID, MAX_WANT);
   const have = body.have === undefined ? null : list(body.have, NODE, MAX_HAVE);
+  const keys = body.keys === undefined ? [] : list(body.keys, NODE, MAX_HAVE);
+  const old = body.old === undefined ? 0 : body.old;
   const word = body.word === undefined ? "" : String(body.word);
-  if (want === null || (body.have !== undefined && !have) || (word && !WORD.test(word))) return json({ error: "bad request" }, 400);
+  if (want === null || (body.have !== undefined && !have) || !keys || (word && !WORD.test(word))) return json({ error: "bad request" }, 400);
+  if (!Number.isInteger(old) || old < 0 || old > MAX_HAVE || (body.fly !== undefined && typeof body.fly !== "boolean")) return json({ error: "bad request" }, 400);
 
   // A look with a word writes no letters (they go with the next one): binding a camera takes its own share of the
   // requests one call may make.
@@ -201,10 +231,10 @@ export async function lookRequest(request, env, id, ip) {
       cam = { id: camera };
     }
   }
-  if (have && have.length && cam && env.GROUPS) {
+  if (have && (have.length || keys.length) && cam && env.GROUPS) {
     let gone = null;
     try {
-      gone = await whoGoes(env, id, cam, have);
+      gone = await whoGoes(env, id, cam, { have, keys, old, fly: body.fly === true });
     } catch {
       gone = null; // the group cannot be read: nobody goes
     }

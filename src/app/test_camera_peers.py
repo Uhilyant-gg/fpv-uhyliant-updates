@@ -32,7 +32,10 @@ def own(n):
 
 def test_what_the_camera_says_is_read():
     status = camera_peers.parse_status('pub=x\napi=2\nbox=' + 'a' * 32 + '\npending=yes\nflying=no\nstate=up\n')
-    assert status == {'api': 2, 'box': 'a' * 32, 'pending': True, 'flying': False}
+    assert status == {'api': 2, 'box': 'a' * 32, 'pending': True, 'flying': False, 'renew': False, 'looked': -1}
+    said = camera_peers.parse_status('api=2\nrenew=yes\nlooked=17\nbound=yes\n')
+    assert said['renew'] and said['looked'] == 17
+    assert camera_peers.parse_status('api=2\nlooked=soon\n')['looked'] == -1
     assert camera_peers.parse_status('pub=x\nstate=up\n')['api'] == 0, 'a firmware before the direct tunnels'
     assert camera_peers.parse_status('api=2\nflying=unsaved\n')['flying']
     peers = camera_peers.parse_peers(
@@ -102,17 +105,11 @@ def test_the_command_is_one_and_refuses_what_is_not_a_list():
     assert camera_peers.kept_command(wg_node(key(1))) == f'/usr/bin/uhwg kept {wg_node(key(1))}'
 
 
-def test_direct_mode_waits_for_every_station_that_was_on_lately():
-    now = 20000 * 86400
-    old = {'node': 'a' * 10, 'wgKey': key(3), 'at': now - 3 * 86400}
-    group = {'members': [{'stations': [station(1, seen=20000), old]}], 'hub': {'node': 'c' * 10, 'ssh': ssh(9)}}
-    assert not camera_peers.direct_ready(group, now), 'a station on 3 days ago does not know it'
-    old['at'] = now - 15 * 86400
-    assert camera_peers.direct_ready(group, now), 'silent for more than 14 days: not waited for'
-    old['seen'] = 20000
-    assert not camera_peers.direct_ready(group, now)
-    group['members'][0]['stations'][1] = {'node': 'c' * 10, 'wgKey': key(4), 'seen': 20000}
-    assert camera_peers.direct_ready(group, now), 'the group server\'s own PC is not asked'
-    assert not camera_peers.direct_ready({'members': [{'stations': []}]}, now)
-    del group['hub']['ssh']
-    assert not camera_peers.direct_ready(group, now), 'the group server\'s PC is older: its login would go'
+def test_direct_mode_is_the_clouds_word():
+    """Who is at work in the group, and on what version, only the cloud sees (group.js ``directOf``)."""
+    assert camera_peers.direct_ready({'direct': {'ready': True, 'waits': []}})
+    waits = {'direct': {'ready': False, 'waits': ['a' * 10, 'not a node']}}
+    assert not camera_peers.direct_ready(waits) and camera_peers.direct_waits(waits) == ['a' * 10]
+    for said in ({}, None, {'direct': None}, {'direct': {'ready': 'yes'}}, {'direct': {}}, {'members': [{}]}):
+        assert not camera_peers.direct_ready(said), 'a cloud that does not say it: nothing is written'
+        assert camera_peers.direct_waits(said) == []

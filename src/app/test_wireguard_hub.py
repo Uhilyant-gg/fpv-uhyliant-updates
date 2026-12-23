@@ -1215,8 +1215,22 @@ def test_one_connection_two_hosts_direct_while_it_answers_else_the_hub(tmp_path)
     member._direct._ever = True
     member.waysTick()
     assert member.way_of("cam-m") == "direct" and moved == ["cam-m"]
-    # the camera answers through the hub: the way changes at once, and back only when the hub's falls silent
+    # the camera answers through the hub: the way changes once the direct one has been silent for a moment (a few
+    # lost packets on a poor link are not a dead path), and back only when the hub's falls silent
+    clock = [100.0]
+    member._way_clock = lambda: clock[0]
+    member._way_down.clear()
     heard.add(on_hub)
+    member.waysTick()
+    assert member.way_of("cam-m") == "direct", "silent just now: not moved yet"
+    clock[0] += 1.0
+    heard.add(direct)
+    member.waysTick()
+    heard.discard(direct)
+    clock[0] += 1.5
+    member.waysTick()
+    assert member.way_of("cam-m") == "direct", "it answered in between: the silence counts from anew"
+    clock[0] += 2.1
     member.waysTick()
     assert member.way_of("cam-m") == "hub" and moved == ["cam-m"] * 2 and member.camera_host("cam-m") == on_hub
     heard.add(direct)

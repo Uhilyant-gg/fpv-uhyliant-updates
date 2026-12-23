@@ -1,7 +1,7 @@
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
-from cloud_groups import CloudGroup, CloudJoin, hub_plan, member_wg, norm_code
+from cloud_groups import CloudGroup, CloudJoin, GroupClient, hub_plan, member_wg, norm_code
 from group_server import wg_node
 from test_group_server import wg_group
 
@@ -406,6 +406,7 @@ def test_a_station_says_what_a_direct_tunnel_needs_of_it_once_and_only_when_it_i
     group.refresh()
     said = [c[1] for c in client.calls if c[0] == 'station']
     assert len(said) == 1 and (said[0]['v'], said[0]['ssh'], said[0]['meet']) == ('2.2.0', ssh, 'a' * 32)
+    assert said[0]['known'] is True, 'only said again: the cloud never puts a PC into the group by this'
     client.group = a_group(dict(one, v='2.2.0', ssh=ssh, meet='a' * 32))
     group.refresh()
     group.refresh()
@@ -435,6 +436,59 @@ def test_the_group_server_says_its_own_ssh_key_with_the_hub(tmp_path, monkeypatc
     count = len(said)
     group.refresh()
     assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'
+    assert 'meet' not in said[-1] and 'v' not in said[-1], 'nothing a direct tunnel needs is there yet'
+    # its mailbox and version, once it has them: by them the cloud tells this PC knows the direct tunnels
+    own = {'node': 'f' * 10, 'wgKey': hub.hub_key(), 'name': 'ПК', 'ssh': ssh, 'meet': 'c' * 32, 'v': '2.2.0'}
+    group.this_station = lambda: dict(own)
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert len(said) == count + 1 and (said[-1]['meet'], said[-1]['v']) == ('c' * 32, '2.2.0')
+    client.group['hub'].update(meet='c' * 32, v='2.2.0')
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count + 1
+
+
+def test_the_group_server_says_the_removal_it_has_seen_while_it_waits_for_a_landing(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1)
+    client = FakeClient(a_group(one, hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот0', 'until': 10**12}
+    client.group = a_group(hub_node=state.node_id, gen=2)
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert (said[-1]['saw'], said[-1]['applied']) == (2, 1), 'seen, not reached: that station is in flight'
+    count = len(said)
+    # (a cloud that does not keep it is not told again and again)
+    client.group['hub'].update(key=hub.hub_key(), endpoints=said[-1]['endpoints'], applied=1)
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'
+
+
+def test_a_station_says_which_pc_it_is_with_every_call_about_its_group():
+    asked = []
+
+    def transport(method, url, body=None, token='', headers=None):
+        asked.append((url.rsplit('/', 1)[1].split('?')[0], headers))
+        return 200, {'version': 3, 'group': {'name': 'Альфа'}}
+
+    client = GroupClient('https://cloud.example', transport)
+    session = type('S', (), {'token': 't' * 40})()
+    client.read(session, 'g' * 32)
+    assert asked[-1][1] is None, 'a PC with no tunnel end of its own says nothing'
+    proof = 'ab12cd34ef.' + '5' * 48
+    client.station = lambda: proof
+    client.read(session, 'g' * 32, 2)
+    client.act(session, 'g' * 32, 'access', {'camera': 'c' * 64})
+    assert [h for _, h in asked[-2:]] == [{'X-Uh-Station': proof}] * 2
+    for bad in ('', 'no', 'ab12cd34ef.short', 'ab12cd34ef.' + 'я' * 30, None):
+        client.station = lambda bad=bad: bad
+        client.read(session, 'g' * 32)
+        assert asked[-1][1] is None, bad
+    client.station = lambda: (_ for _ in ()).throw(OSError('no key store'))
+    client.read(session, 'g' * 32)
+    assert asked[-1][1] is None
 
 
 def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():

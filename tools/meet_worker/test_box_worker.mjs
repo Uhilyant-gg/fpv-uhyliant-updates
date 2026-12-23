@@ -308,6 +308,84 @@ assert.deepEqual(Object.keys(snap.data), ["cam"]);
 assert.equal(snap.name, "box:" + cam.id);
 assert.equal(await env.WHERE.get("box:" + B.id).snapshot(), null, "a station's mailbox holds nothing to copy");
 
+// --- the group's server PC and ONE member PC (the smallest group there is) ----------------------------------------
+// On a camera the server is the hub's end, never a station line: the camera names it by its key, whatever place the
+// server has in the group. It counts as «somebody stays», so the one member PC can go.
+const solo = await account("solo@example.com", 6);
+const mate = await account("mate@example.com", 7);
+const g4 = await post("/v1/group/create", { name: "Двоє", callsign: "Сам" }, solo);
+assert.equal((await post(`/v1/group/${g4.id}/hub`, { node: node(72), key: key(70), endpoints: ["1.2.3.4:51847"] }, solo)).status, 200);
+await post("/v1/group/join", { code: g4.code, callsign: "Друг", station: { node: node(71), wgKey: key(71), name: "Ноут" } }, mate);
+assert.equal((await post(`/v1/group/${g4.id}/decide`, { account: idOf(mate), approve: true }, solo)).status, 200);
+const cam4 = device(63);
+put = await post(`/v1/group/${g4.id}/camera`, { camera: hash("camera-4"), name: "Двох", bind: true }, solo);
+assert.equal((await look(cam4, { word: put.word })).bound, true);
+const said4 = async () => (await group(g4.id, solo)).cameras[0].said;
+const two = [node(70), node(71)].sort();
+assert.equal((await look(cam4, { have: two, keys: two })).gone, undefined);
+// Taken off while the drone is flown: the camera says what it has and that it flies; nobody goes, the cloud notes it.
+later(5);
+assert.equal((await post(`/v1/group/${g4.id}/unstation`, { node: node(71), bar: true }, solo)).status, 200);
+seen = await look(cam4, { have: two, keys: two, fly: true });
+assert.equal(seen.gone, undefined);
+assert.deepEqual(await said4(), { have: two, keys: two, old: 0, fly: true, at: Math.floor(clock / 1000) });
+// Landed: now it goes, though it is the only station line on the camera.
+later(5);
+assert.deepEqual((await look(cam4, { have: two, keys: two })).gone, [node(71)]);
+// The tunnel end is off and the SSH key could not be removed: the camera says so, it is asked to go again.
+later(5);
+assert.deepEqual((await look(cam4, { have: [node(70)], keys: two })).gone, [node(71)]);
+assert.deepEqual((await said4()).keys, two);
+// All of it gone, and the list empty: the camera goes on saying what it holds.
+later(5);
+assert.equal((await look(cam4, { have: [node(70)], keys: [node(70)] })).gone, undefined);
+assert.deepEqual([(await said4()).have, (await said4()).keys, (await said4()).fly], [[node(70)], [node(70)], false]);
+// SSH keys with no name on them (written the older way) are counted: nobody can tell whose they are.
+later(61);
+await look(cam4, { have: [node(70)], keys: [], old: 2 });
+assert.equal((await said4()).old, 2);
+assert.equal((await look(cam4, { have: [node(70)], old: 65 })).status, 400);
+assert.equal((await look(cam4, { have: [node(70)], fly: "yes" })).status, 400);
+// A camera with no server and one station: that one never goes (nobody could come in any more).
+const g5 = await post("/v1/group/create", { name: "Без сервера", callsign: "Сам" }, solo);
+await post("/v1/group/join", { code: g5.code, callsign: "Друг", station: { node: node(71), wgKey: key(71), name: "Ноут" } }, mate);
+await post(`/v1/group/${g5.id}/decide`, { account: idOf(mate), approve: true }, solo);
+const cam5 = device(64);
+put = await post(`/v1/group/${g5.id}/camera`, { camera: hash("camera-5"), name: "Одна", bind: true }, solo);
+assert.equal((await look(cam5, { word: put.word })).bound, true);
+await post(`/v1/group/${g5.id}/unstation`, { node: node(71), bar: true }, solo);
+assert.equal((await look(cam5, { have: [node(71)], keys: [node(71)] })).gone, undefined);
+
+// --- what nobody uses goes by itself ------------------------------------------------------------------------------
+// A one-time word nobody said: gone a minute after its ten.
+const wordless = await post(`/v1/group/${g4.id}/camera`, { camera: hash("camera-never"), name: "Ні", bind: true }, solo);
+const wordName = "w:" + sha(wordless.word);
+assert.equal(env.GROUPS.stored(wordName).size, 1);
+later(9 * 60);
+await env.GROUPS.ring(clock);
+assert.equal(env.GROUPS.stored(wordName).size, 1, "still good");
+later(3 * 60);
+await env.GROUPS.ring(clock);
+assert.equal(env.GROUPS.stored(wordName).size, 0);
+assert.equal((await look(device(65), { word: wordless.word })).bound, false);
+assert.equal((await group(g4.id, solo)).cameras.length, 1, "and its group is as it was");
+// A mailbox nobody looked into for 30 days is emptied; one that is looked into stays; a camera's stays whatever.
+const idle = device(66);
+const busyBox = device(67);
+await look(idle, { rec: { v: 1, port: 1 }, want: [busyBox.id] });
+await look(busyBox, { rec: { v: 1, port: 2 }, want: [idle.id] });
+assert.ok(env.WHERE.stored("box:" + idle.id).size > 0);
+for (let day = 0; day < 31; day += 1) {
+  later(24 * 3600);
+  await look(busyBox);
+  await env.WHERE.ring(clock);
+}
+assert.equal(env.WHERE.stored("box:" + idle.id).size, 0);
+assert.ok(env.WHERE.stored("box:" + busyBox.id).size > 0);
+assert.ok(env.WHERE.stored("box:" + cam4.id).has("cam"), "the camera was off all that time");
+assert.equal((await look(cam4, { have: [node(70)], keys: [node(70)] })).status, 200);
+assert.equal((await look(idle, { rec: { v: 1, port: 1 }, want: [busyBox.id] })).status, 200, "it simply starts again");
+
 // --- the relay's credentials for a signed-in station of a group --------------------------------------------------
 caller = "8.8.8.8";
 assert.equal((await post("/v1/turn/" + A.id, {}, owner)).status, 501, "no TURN key: as before");

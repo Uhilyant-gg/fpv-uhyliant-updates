@@ -47,7 +47,7 @@ import { backupRequest, backupWatch, restore, snapshot } from "./backup.js";
 import { licenceRequest } from "./licence.js";
 import { deleteAccount, groupRequest, inGroup } from "./group.js";
 import { cameraRequest } from "./camera.js";
-import { boxCamera, boxLetter, boxLook, boxRefused, lookRequest } from "./box.js";
+import { boxAlarm, boxCamera, boxLetter, boxLook, boxRefused, lookRequest } from "./box.js";
 import { network, readsTooOften, readText } from "./limits.js";
 
 export { Account } from "./account.js";
@@ -151,6 +151,7 @@ export class Where extends DurableObject {
   }
 
   async alarm() {
+    if (await boxAlarm(this)) return; // a mailbox nobody uses any more
     await this.read(); // the record goes after TTL_S without a write; its writer keeps the id
   }
 

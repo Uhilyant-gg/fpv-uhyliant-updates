@@ -37,16 +37,29 @@
 //                                      (box.js); the answer and the entry carry `address`: its direct tunnel address
 //                                      (address.js), the first one nobody in the group has. `seen`: the day of its
 //                                      last word.
-//   unstation {node}                   the station's member, or the owner («Забрати доступ»): then the PC stays off
-//   allow    {node, approve}           owner: a PC that waits gets its place (or not); a PC taken off may come again
-//   access   {camera}                  any member, a camera of this group → {ver, stations: [{node, wgKey, ssh, meet,
+//   unstation {node, bar?}             the station's member, or the owner; the owner's with bar: true («Забрати
+//                                      доступ»): the PC stays off (`barred`) and its account's next new PC waits
+//   allow    {node, approve}           owner: a PC that waits gets its place, or (approve false, «Відхилити») is taken
+//                                      off like any other; a PC taken off has its place again as it was («Повернути
+//                                      доступ»), with nothing asked of it
+//   access   {camera}                  a station of the group, a camera of this group → {ver, stations: [{node, wgKey, ssh, meet,
 //                                      address}], hub: {node, ssh} | null}: the list a station writes onto that
 //                                      camera. No names, no e-mails; only stations that said all of it. The group
 //                                      server's own key is never a station here (it is the hub's peer on the camera):
 //                                      `hub` gives its SSH key alone
-//   data     {kind, value}             any member: settings | passwords | flight, an object of up to 12 KB each, read
-//                                      back as group.data[kind] = {value, at, by}
-//   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?, ssh?}   the hub's account (or the owner)
+//   data     {kind, value}             a station of the group: settings | passwords | flight, an object of up to 12 KB
+//                                      each, read back as group.data[kind] = {value, at, by} (by such a station only)
+//   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?, ssh?, meet?, v?, saw?}
+//                                      the hub's account (or the owner). saw: the password generation it has seen
+//                                      (applied: the one it has reached); 409 taken: a place or key of another member
+//
+// Which PC calls: «X-Uh-Station: <node>.<that station's mailbox secret>» (a station that knows the direct tunnels sends
+// it with every call). It is checked against the `meet` the station said (box.js idFor). `access`, `data` and reading
+// `group.data` need it. An account one of whose PCs the owner took off reads the group only with it: any other PC of
+// it gets 403 {error: "barred", state: "barred" | "waiting" | "held"}.
+// group.direct = {ready, waits: [node]}: are the direct tunnels in use (directOf below).
+// Changes are counted per account (WRITES_PER_HOUR); reading is not; the owner's remove, unstation and allow are
+// never refused.
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
 //            {…, bind: true}           (direct tunnels, PR 1) → also {word}: a one-time word (10 min) the station writes
@@ -75,7 +88,7 @@ import { DurableObject } from "cloudflare:workers";
 import { limited, sessionEmail, tellOwner } from "./account.js";
 import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
-import { cameraLeft } from "./box.js";
+import { cameraLeft, idFor } from "./box.js";
 import { firstFree } from "./address.js";
 
 const DATA_KINDS = ["settings", "passwords", "flight"];
@@ -97,8 +110,12 @@ const MAX_BODY = 16 * 1024;
 // fresh and not used up; joining the group with it is not limited by this (the owner or an admin approves anyway).
 const CODE_LIFE_S = 14 * 24 * 3600;
 const CODE_REGISTRATIONS = 20;
-const WRITES_PER_HOUR = 600;
+const WRITES_PER_HOUR = 300; // changes of one account in one group
 const WORD_LIFE_S = 600;
+const OLD_S = 14 * 24 * 3600; // an older station that was last heard this long ago is not waited for
+const STAMP_S = 3600; // «was here» is written at most this often
+const BEHIND_S = 2 * 3600;
+const WAITING_EACH = 3;
 const SAID_AGAIN_S = 24 * 3600;
 const SAID_GAP_S = 60; // a list that grew or differs otherwise is written at most this often (one that only lost somebody: at once)
 
@@ -185,6 +202,9 @@ async function entryOf(group, st, old) {
   const entry = { wgKey: st.wgKey, name: st.name, wgAddress: same ? same.wgAddress : "", at: same ? same.at : now() };
   for (const k of ["v", "ssh", "meet"]) if (st[k] || (same && same[k])) entry[k] = st[k] || same[k];
   entry.seen = today();
+  // the last time it was here as a station that knows the direct tunnels (also stamped by its reads, `stamp`)
+  if (same && same.fresh) entry.fresh = same.fresh;
+  if (st.ssh && st.meet && now() - (entry.fresh || 0) >= STAMP_S) entry.fresh = now();
   entry.address = (same && same.address) || (await firstFree(st.wgKey, "station", addressesBut(group, st.wgKey))).address;
   return entry;
 }
@@ -206,9 +226,38 @@ function nodesOf(group, account = "") {
   return [...new Set(nodes)].sort();
 }
 
+// Are the direct tunnels in use in this group? Only when no station of an older kind is at work in it: such a one
+// writes its own, shorter list onto a camera and would lose its login by the new one. → {ready, waits: [node]}.
+// A station knows the direct tunnels when it said its SSH key and mailbox (the group's server: its SSH key). An
+// account's older station is at work while that account's reads come without a station's word (`old`, 14 days); a
+// station that knew and is silent while such reads go on for BEHIND_S was put back to an older version.
+function directOf(group) {
+  const t = now();
+  const waits = [];
+  let knows = 0;
+  const oldOf = (id) => {
+    const at = (group.members[id] || {}).old || 0;
+    return t - at <= OLD_S ? at : 0;
+  };
+  const one = (node, s, old, said) => {
+    if (!said) {
+      if (old) waits.push(node);
+    } else if (old && old - (s.fresh || 0) > BEHIND_S) waits.push(node);
+    else knows += 1;
+  };
+  for (const [id, m] of Object.entries(group.members))
+    for (const [node, s] of Object.entries(m.stations || {})) {
+      if (group.hub && group.hub.key === s.wgKey) continue;
+      one(node, s, oldOf(id), Boolean(s.ssh && s.meet && s.address));
+    }
+  if (group.hub) one(group.hub.node, group.hub, oldOf(group.hub.account), Boolean(group.hub.ssh));
+  return { ready: !waits.length && knows > 0, waits: [...new Set(waits)].sort() };
+}
+
 // What a member of the group sees of it: requests, the code, the PCs that wait and the log only the owner; the others'
 // e-mails and station keys only he and the account of the group's server, which puts the stations on it.
-function view(group, me) {
+// `station`: the call came from a station that is in the group (Groups.proven); only such a one reads `data`.
+function view(group, me, station = false) {
   const role = group.members[me] ? told(group.members[me].role) : "";
   const manager = role === "owner";
   const all = manager || (group.hub && group.hub.account === me);
@@ -244,8 +293,11 @@ function view(group, me) {
     waiting: manager
       ? Object.entries(group.waiting || {}).map(([node, w]) => ({ node, account: w.account, name: clean(w.name), at: w.at }))
       : [],
-    barred: manager ? Object.entries(group.barred || {}).map(([node, b]) => ({ node, account: b.account, at: b.at })) : [],
-    data: group.data || {},
+    barred: manager
+      ? Object.entries(group.barred || {}).map(([node, b]) => ({ node, account: b.account, at: b.at, name: clean(b.name), callsign: clean(b.callsign) }))
+      : [],
+    data: station ? group.data || {} : {},
+    direct: directOf(group),
     cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c, name: clean(c.name) })),
     hub: group.hub,
     service: group.service || "",
@@ -278,13 +330,55 @@ export class Groups extends DurableObject {
     return group.version;
   }
 
-  async writeAllowed() {
+  // Changes are counted per account, in the object's memory: one member's cannot use up another's.
+  written(me, count = false) {
     const t = Date.now();
-    const recent = ((await this.ctx.storage.get("writes")) || []).filter((x) => t - x < 3600 * 1000);
-    if (recent.length >= WRITES_PER_HOUR) return false;
-    recent.push(t);
-    await this.ctx.storage.put("writes", recent);
-    return true;
+    this.writes = this.writes || new Map();
+    const recent = (this.writes.get(me) || []).filter((x) => t - x < 3600 * 1000);
+    if (count) recent.push(t);
+    this.writes.set(me, recent);
+    return recent.length;
+  }
+
+  // Is this call from a station that is in the group? who = {node, secret}: the station's place and its mailbox secret
+  // (box.js: the id it said as `meet` is made from that secret and its key). → "station", "hub" or "".
+  async proven(group, me, who) {
+    if (!who) return "";
+    const s = (group.members[me].stations || {})[who.node];
+    if (s && s.meet && (await idFor(who.secret, s.wgKey)) === s.meet) return "station";
+    const hub = group.hub;
+    if (!hub || hub.account !== me || !hub.meet) return "";
+    if (hub.node !== who.node && (await nodeOf(hub.key)) !== who.node) return "";
+    return (await idFor(who.secret, hub.key)) === hub.meet ? "hub" : "";
+  }
+
+  // An account one of whose PCs the owner took off: a call that does not prove its station is told nothing.
+  // → "" or what that PC is told: "barred", "waiting" or "held" (it may ask for its place).
+  shut(group, me, who) {
+    const node = who ? who.node : "";
+    const bars = Object.entries(group.barred || {}).filter(([, b]) => b.account === me);
+    if (!group.members[me].hold && !bars.length) return "";
+    if (bars.some(([n]) => n === node)) return "barred";
+    if ((group.waiting || {})[node]) return "waiting";
+    return node ? "held" : "barred";
+  }
+
+  // «Was here»: a read with no station's word is an older station's (`old` of its account); a proven one is that
+  // station's (`fresh`). At most once STAMP_S each. → true when something was written.
+  stamp(group, me, who, kind) {
+    const t = now();
+    const due = (o, k) => {
+      if (!o || t - (o[k] || 0) < STAMP_S) return false;
+      o[k] = t;
+      return true;
+    };
+    if (!who) return due(group.members[me], "old");
+    if (!kind) return false;
+    const s = kind === "station" ? group.members[me].stations[who.node] : null;
+    const hub = group.hub && group.hub.account === me && (!s || s.wgKey === group.hub.key) ? group.hub : null;
+    const a = due(s, "fresh");
+    const b = due(hub, "fresh");
+    return a || b;
   }
 
   async make(id, name, me, email, callsign, code) {
@@ -310,12 +404,23 @@ export class Groups extends DurableObject {
     return answer({ id, code, version });
   }
 
-  async read(me, since) {
+  // who: the station's word of the call (groupRequest), undefined for the Worker's own reads: those are not refused
+  // and leave no trace.
+  async read(me, since, who) {
     const group = await this.group();
     // Not a member: only where his own request stands (a waiting station asks this; strangers learn nothing).
     if (!group || !group.members[me])
       return answer({ error: "not found", state: group ? (group.requests[me] ? "pending" : (group.out || {})[me] || "none") : "none" }, 404);
-    return answer({ version: group.version, group: since === group.version ? null : view(group, me) });
+    if (who === undefined) return answer({ version: group.version, group: since === group.version ? null : view(group, me, true) });
+    const kind = await this.proven(group, me, who);
+    const shut = kind ? "" : this.shut(group, me, who);
+    if (shut) return answer({ error: "barred", state: shut }, 403);
+    const before = JSON.stringify(directOf(group));
+    if (this.stamp(group, me, who, kind)) {
+      if (JSON.stringify(directOf(group)) !== before) group.version += 1;
+      await this.ctx.storage.put("g", group);
+    }
+    return answer({ version: group.version, group: since === group.version ? null : view(group, me, Boolean(kind)) });
   }
 
   async ask(me, email, callsign, st, code) {
@@ -328,7 +433,7 @@ export class Groups extends DurableObject {
       if (st && !member.stations[st.node]) {
         const held = this.held(group, me, st);
         if (held === "barred") return fail("barred", 403);
-        if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
+        if (held === "full" || Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
         if (held === "wait") await this.save(group, me, "waiting", st.node);
         else {
           member.stations[st.node] = await entryOf(group, st, null);
@@ -353,8 +458,12 @@ export class Groups extends DurableObject {
     if (!group.members[me].hold) return "";
     const waiting = { ...(group.waiting || {}) };
     const { node, ...rest } = st;
+    // an account's own oldest gives way; nobody's request pushes out another account's
+    const mine = Object.keys(waiting).filter((n) => waiting[n].account === me && n !== node);
+    if (mine.length >= WAITING_EACH) delete waiting[mine[0]];
+    if (!waiting[node] && Object.keys(waiting).length >= MAX.requests) return "full";
     waiting[node] = { account: me, ...rest, at: now() };
-    group.waiting = Object.fromEntries(Object.entries(waiting).slice(-MAX.requests));
+    group.waiting = waiting;
     return "wait";
   }
 
@@ -416,17 +525,32 @@ export class Groups extends DurableObject {
     return Object.entries(group.members).filter(([id]) => id !== owner).sort((a, b) => a[1].since - b[1].since)[0];
   }
 
-  async act(me, action, body) {
+  async act(me, action, body, who = null) {
     const group = await this.group();
     if (!group || !group.members[me]) return fail("not found", 404);
-    if (!(await this.writeAllowed())) return fail("too many", 429);
     const role = told(group.members[me].role);
     const manager = role === "owner";
+    const proved = Boolean(await this.proven(group, me, who));
+    // Reading is not counted; what the owner does to take access away or give it back is never refused.
+    const free = action === "access" || (manager && ["remove", "unstation", "allow"].includes(action));
+    if (!free && this.written(me) >= WRITES_PER_HOUR) return fail("too many", 429);
     const target = String(body.account || "");
     const other = group.members[target];
     const freed = []; // cameras that left the group (their registry is updated by the caller)
     const kept = {}; // camera → the stations of its own account at that moment: they stay on it
-    const done = async (extra = {}) => answer({ version: await this.save(group, me, action, target), freed, kept, ...extra });
+    const done = async (extra = {}) => {
+      this.written(me, true);
+      return answer({ version: await this.save(group, me, action, target), freed, kept, ...extra });
+    };
+    // what a PC that was taken off is remembered by: «Повернути доступ» puts it back as it was
+    const bar = (node, account, st) => {
+      const barred = { ...(group.barred || {}) };
+      delete barred[node];
+      const { wgKey, name, v, ssh, meet } = st || {};
+      barred[node] = { account, at: now(), name: clean(name), callsign: clean((group.members[account] || {}).callsign), st: { wgKey, name: clean(name), v, ssh, meet } };
+      group.barred = Object.fromEntries(Object.entries(barred).slice(-MAX.removed));
+      if (group.members[account]) group.members[account].hold = true;
+    };
 
     switch (action) {
       case "decide": {
@@ -497,9 +621,10 @@ export class Groups extends DurableObject {
         const mine = group.members[me].stations;
         const old = mine[st.node];
         if (!old) {
+          if (body.known === true) return fail("unknown", 404); // only said again: a PC that left is not put back by it
           const held = this.held(group, me, st);
           if (held === "barred") return fail("barred", 403);
-          if (Object.keys(mine).length >= MAX.stations) return fail("full", 409);
+          if (held === "full" || Object.keys(mine).length >= MAX.stations) return fail("full", 409);
           if (held === "wait") return done({ pending: true });
         }
         const entry = await entryOf(group, st, old);
@@ -516,15 +641,10 @@ export class Groups extends DurableObject {
         if (!owner) return fail("unknown", 404);
         const [id, m] = owner;
         if (id !== me && !manager) return fail("role", 403);
-        if (id !== me) {
-          // taken off by the owner: this PC stays off, the account's next new PC waits for him once
-          const barred = { ...(group.barred || {}) };
-          delete barred[node];
-          barred[node] = { account: id, at: now() };
-          group.barred = Object.fromEntries(Object.entries(barred).slice(-MAX.removed));
-          m.hold = true;
-        }
         const st = m.stations[node];
+        // «Забрати доступ» (bar): this PC stays off, the account's next new PC waits for the owner once. Without it
+        // (a station before the direct tunnels) the PC only leaves, as it always did.
+        if (id !== me && body.bar === true) bar(node, id, st);
         delete m.stations[node];
         group.removed = [...group.removed, gone(group, node, id, m, st)].slice(-MAX.removed);
         group.passwordGen += 1;
@@ -534,23 +654,33 @@ export class Groups extends DurableObject {
         if (!manager) return fail("role", 403);
         const node = String(body.node || "");
         const waits = (group.waiting || {})[node];
-        const bar = (group.barred || {})[node];
-        if (!waits && !bar) return fail("unknown", 404);
-        if (waits) delete group.waiting[node];
-        const member = group.members[(waits || bar).account];
-        if (body.approve !== true) return done();
-        if (bar) delete group.barred[node];
-        if (member) delete member.hold;
-        if (waits && member) {
-          const { account, at, ...st } = waits;
+        const was = (group.barred || {})[node];
+        if (!waits && !was) return fail("unknown", 404);
+        const account = (waits || was).account;
+        const member = group.members[account];
+        if (body.approve !== true) {
+          // «Відхилити»: for good, until the owner gives it back («Повернути доступ»)
+          if (!waits) return answer({ version: group.version, freed });
+          const { account: _a, at: _t, ...st } = waits;
+          delete group.waiting[node];
+          bar(node, account, st);
+          return done();
+        }
+        // the PC as it waits now, or as it was when it was taken off: it has its place again without asking
+        const st = waits ? (({ account: _a, at: _t, ...rest }) => rest)(waits) : was.st && was.st.wgKey ? was.st : null;
+        if (st && member && !member.stations[node]) {
           if (taken(group, account, { node, ...st })) return fail("taken", 409);
           if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
           member.stations[node] = await entryOf(group, { node, ...st }, null);
           group.removed = group.removed.filter((r) => r.node !== node);
         }
+        if (waits) delete group.waiting[node];
+        if (was) delete group.barred[node];
+        if (member) delete member.hold;
         return done();
       }
       case "access": {
+        if (!proved) return fail("station", 403);
         const camera = String(body.camera || "");
         if (!group.cameras[camera]) return fail("unknown", 404);
         const stations = [];
@@ -564,6 +694,7 @@ export class Groups extends DurableObject {
         return answer({ ver: group.version, stations, hub });
       }
       case "data": {
+        if (!proved) return fail("station", 403); // only a station that is in the group
         const kind = String(body.kind || "");
         const value = body.value;
         if (!DATA_KINDS.includes(kind) || !value || typeof value !== "object" || Array.isArray(value)) return fail("bad request", 400);
@@ -579,6 +710,10 @@ export class Groups extends DurableObject {
         const key = String(body.key || "");
         const node = String(body.node || "");
         if (!WG_KEY.test(key) || !NODE.test(node)) return fail("bad request", 400);
+        // never a place or a key that is another member's station
+        const mineHub = group.hub ? group.hub.account : me;
+        if (Object.entries(group.members).some(([id, m]) => id !== mineHub && Object.entries(m.stations || {}).some(([n, s]) => n === node || s.wgKey === key)))
+          return fail("taken", 409);
         const endpoints = (Array.isArray(body.endpoints) ? body.endpoints : []).map(String).filter((e) => ENDPOINT.test(e)).slice(0, 8);
         const addresses = body.addresses && typeof body.addresses === "object" ? body.addresses : {};
         let changed = !group.hub || group.hub.key !== key || group.hub.node !== node || JSON.stringify(group.hub.endpoints) !== JSON.stringify(endpoints);
@@ -591,7 +726,16 @@ export class Groups extends DurableObject {
         const said = String(body.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
         const ssh = SSH_KEY.test(said) ? said : (group.hub && group.hub.key === key && group.hub.ssh) || "";
         if (ssh !== ((group.hub && group.hub.ssh) || "")) changed = true;
-        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied, ...(ssh ? { ssh } : {}) };
+        // its mailbox id (a call of its own proves itself by it), its version, and the generation it has SEEN: on, and
+        // waiting for a landing, is not «not switched on yet»
+        const same = group.hub && group.hub.key === key ? group.hub : {};
+        const meet = BOX_ID.test(String(body.meet || "")) ? String(body.meet) : same.meet || "";
+        const v = VERSION.test(String(body.v || "")) ? String(body.v) : same.v || "";
+        const saw = Number.isInteger(body.saw) ? Math.min(Math.max(body.saw, 0), group.passwordGen) : same.saw || 0;
+        if (meet !== (same.meet || "") || v !== (same.v || "") || saw !== (same.saw || 0)) changed = true;
+        const fresh = ssh && meet && body.meet && now() - (same.fresh || 0) >= STAMP_S ? now() : same.fresh || 0;
+        const more = { ...(ssh ? { ssh } : {}), ...(meet ? { meet } : {}), ...(v ? { v } : {}), ...(saw ? { saw } : {}), ...(fresh ? { fresh } : {}) };
+        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied, ...more };
         for (const m of Object.values(group.members))
           for (const [n, s] of Object.entries(m.stations || {})) {
             const address = String(addresses[n] ?? s.wgAddress);
@@ -645,7 +789,8 @@ export class Groups extends DurableObject {
   async bind(me, camera, name, meet, wg) {
     const group = await this.group();
     if (!group || !group.members[me]) return fail("not found", 404);
-    if (!(await this.writeAllowed())) return fail("too many", 429);
+    if (this.written(me) >= WRITES_PER_HOUR) return fail("too many", 429);
+    this.written(me, true);
     const there = group.cameras[camera];
     if (there && there.owner !== me) return fail("owned", 409);
     if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
@@ -658,22 +803,28 @@ export class Groups extends DurableObject {
   // A bound camera says which stations it keeps: → the places that are in the group now, or null when this is not
   // that camera's group. What it said is kept with its entry when it changed, after a removal, and once a day: the
   // station shows «доступ забрано ✓» by it.
-  async heard(camera, meet, have) {
+  // now = {have: who has a tunnel end on it (the group's server too), keys: whose SSH key it holds by name, old: how
+  // many SSH keys with no name, fly: it is flown or cannot tell}.
+  async heard(camera, meet, said) {
     const group = await this.group();
     const entry = group && group.cameras[camera];
     if (!entry || !entry.meet || entry.meet !== meet) return null;
     const t = now();
-    const said = entry.said;
-    const removal = Math.max(0, ...group.removed.map((r) => r.at));
-    const same = said && JSON.stringify(said.have) === JSON.stringify(have);
-    const less = said && !same && have.every((node) => said.have.includes(node));
-    const changed = said && !same && (less || t - said.at >= SAID_GAP_S);
-    if (!said || changed || said.at <= removal || t - said.at > SAID_AGAIN_S) {
-      entry.said = { have, at: t };
+    const was = entry.said;
+    const holds = (x) => [...new Set([...(x.have || []), ...(x.keys || [])])];
+    const print = (x) => JSON.stringify([x.have || [], x.keys || [], x.old || 0, Boolean(x.fly)]);
+    const removal = Math.max(0, ...group.removed.map((r) => r.at), ...Object.values(group.barred || {}).map((b) => b.at));
+    const same = was && print(was) === print(said);
+    const less = was && !same && Boolean(was.fly) === Boolean(said.fly) && (said.old || 0) <= (was.old || 0) && holds(said).every((node) => holds(was).includes(node));
+    const changed = was && !same && (less || t - was.at >= SAID_GAP_S);
+    if (!was || changed || was.at <= removal || t - was.at > SAID_AGAIN_S) {
+      entry.said = { have: said.have, keys: said.keys, old: said.old, fly: said.fly, at: t };
       group.version += 1;
       await this.ctx.storage.put("g", group);
     }
-    return nodesOf(group);
+    const allowed = nodesOf(group);
+    if (group.hub) allowed.push(await nodeOf(group.hub.key)); // the group's server as a camera names it: by its key
+    return allowed;
   }
 
   // The account is deleted: the group goes on without him (an admin, else the oldest member, becomes the owner), or
@@ -779,6 +930,12 @@ export class Groups extends DurableObject {
   // --- a one-time word ("w:<hash>"): {account, group, hashes, name, at} ---------------------------------------
   async putWord(pending) {
     await this.ctx.storage.put("p", pending);
+    await this.ctx.storage.setAlarm(Date.now() + (WORD_LIFE_S + 60) * 1000); // a word nobody said goes by itself
+  }
+
+  // Only an object that holds a word ever sets an alarm.
+  async alarm() {
+    if (await this.ctx.storage.get("p")) await this.ctx.storage.deleteAll();
   }
 
   // Once, and only while it is fresh.
@@ -874,16 +1031,18 @@ export async function bindCamera(env, meet, wg, word) {
 
 // box.js: a bound camera keeps the stations `have` → those that have to go, or null: nobody (also when it cannot be
 // told, and when it would be all of them). cam = {id, keep?} from the camera's own box.
-export async function whoGoes(env, meet, cam, have) {
+// said = {have, keys, old, fly} (Groups.heard). Never while the camera is flown or cannot tell (it is only noted
+// then); never when no way in would be left: one of those with a tunnel end on it (the group's server counts) stays.
+export async function whoGoes(env, meet, cam, said) {
   const record = await object(env, "c:" + cam.id).camera();
   let allowed = null;
   if (record && record.group) {
     if (record.meet !== meet) return null;
-    allowed = await object(env, "g:" + record.group).heard(record.id || cam.id, meet, have);
+    allowed = await object(env, "g:" + record.group).heard(record.id || cam.id, meet, said);
   } else if ((!record || record.meet === meet) && Array.isArray(cam.keep)) allowed = cam.keep;
-  if (!allowed) return null;
-  const gone = have.filter((node) => !allowed.includes(node));
-  return gone.length && gone.length < have.length ? gone : null;
+  if (!allowed || said.fly) return null;
+  const gone = [...new Set([...said.have, ...said.keys])].filter((node) => !allowed.includes(node));
+  return gone.length && said.have.some((node) => allowed.includes(node)) ? gone.sort() : null;
 }
 
 // After a change: the accounts' lists and the cameras' registry follow the group.
@@ -905,6 +1064,10 @@ export async function groupRequest(request, env, url, net) {
   if (body === null) return json({ error: "bad request" }, 400);
   const me = who.account;
   const path = url.pathname.slice("/v1/group/".length);
+  // «X-Uh-Station: <node>.<the station's mailbox secret>»: which PC of the account calls (Groups.proven). null: a
+  // station from before the direct tunnels.
+  const named = (request.headers.get("x-uh-station") || "").match(/^([0-9a-f]{10})\.([\x21-\x7e]{20,200})$/);
+  const pc = named ? { node: named[1], secret: named[2] } : null;
 
   if (path === "mine" && request.method === "GET") {
     const groups = [];
@@ -949,7 +1112,7 @@ export async function groupRequest(request, env, url, net) {
   if (!action) {
     if (request.method !== "GET") return json({ error: "method" }, 405);
     const since = Number(url.searchParams.get("since") ?? -1);
-    const read = await group.read(me, Number.isInteger(since) ? since : -1);
+    const read = await group.read(me, Number.isInteger(since) ? since : -1, pc);
     return json(read.body, read.status);
   }
   if (request.method !== "POST") return json({ error: "method" }, 405);
@@ -985,7 +1148,7 @@ export async function groupRequest(request, env, url, net) {
     if (!ACCOUNT_ID.test(String(body.account || ""))) return json({ error: "bad request" }, 400);
   }
 
-  const result = await group.act(me, action, body);
+  const result = await group.act(me, action, body, pc);
   if (result.status !== 200) {
     // The camera was claimed for this group above, but the group did not take it (full, too many writes): its record
     // must not say it is here, or no other group could ever have it.
