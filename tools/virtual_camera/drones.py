@@ -11,6 +11,14 @@ from __future__ import annotations
 # mavlink: ArduCopter on ttyS2 (115200); betaflight: an MSP flight controller on ttyS3 (57600), its identity, or None;
 # crsf: its receiver input on ttyS4; usb: what is plugged into the camera's USB ("" = no camera 2).
 BENCH_BETAFLIGHT = {"variant": "BTFL", "version": (4, 5, 1), "api": (1, 46), "board": "S7X2"}
+# "shows": what the station must SHOW and WARN ABOUT for this drone (drone_e2e.station_view; audit 2.1.48, U6 and U7:
+# a warning this controller gives no data for is said so, never offered in silence): "fc" — the controller's line
+# ("" = «не знайдено», with the reason), "cells" — where the battery's cell count comes from ("fc" / "" = no voltage),
+# "cannot" — the warning switches the station must mark «не спрацює» (the virtual MSP controllers answer only who
+# they are: no voltage, no flight mode, no position).
+# "control": what the controls and ARM must do on this drone. NOT written here: the control session («fix-flight»)
+# fills it and drone_e2e.run_control checks it; None = nothing asserted yet.
+NO_DATA = ["showCellVoltage", "showFailsafe", "showFarFromHome"]
 PROFILES: dict[str, dict] = {
     "bench": {
         "text": "стенд власника: ArduPilot (MAVLink) + тихий Betaflight 4.5.1, без камери 2",
@@ -25,6 +33,8 @@ PROFILES: dict[str, dict] = {
         "betaflight": None,
         "crsf": False,
         "usb": "",
+        "shows": {"fc": "", "cells": "", "cannot": []},
+        "control": None,
     },
     "ardupilot": {
         "text": "лише ArduPilot (MAVLink на ttyS2), без камери 2",
@@ -32,6 +42,8 @@ PROFILES: dict[str, dict] = {
         "betaflight": None,
         "crsf": False,
         "usb": "",
+        "shows": {"fc": "ArduPilot", "cells": "fc", "cannot": []},
+        "control": None,
     },
     "betaflight-old-uvc": {
         "text": "старіший Betaflight 4.3.2 (MSP API 1.44) з приймачем CRSF, USB-камера 2",
@@ -39,6 +51,8 @@ PROFILES: dict[str, dict] = {
         "betaflight": {"variant": "BTFL", "version": (4, 3, 2), "api": (1, 44), "board": "MTKS"},
         "crsf": True,
         "usb": "yuyv",
+        "shows": {"fc": "Betaflight 4.3.2", "cells": "", "cannot": NO_DATA},
+        "control": None,
     },
     "inav": {
         "text": "INAV 7.1 (MSP) без приймача на камері, камера 2 лише з MJPG (тепловізор)",
@@ -46,6 +60,8 @@ PROFILES: dict[str, dict] = {
         "betaflight": {"variant": "INAV", "version": (7, 1, 0), "api": (2, 5), "board": "SPRF"},
         "crsf": False,
         "usb": "mjpg",
+        "shows": {"fc": "INAV 7.1.0", "cells": "", "cannot": NO_DATA},
+        "control": None,
     },
 }
 # What CI runs besides the bench drone's full e2e: every push to main all of them, a pull request one (drone_e2e.py).

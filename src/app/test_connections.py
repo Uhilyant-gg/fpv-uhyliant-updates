@@ -1559,3 +1559,44 @@ def test_a_read_that_ends_after_the_station_closed_is_no_error(tmp_path, monkeyp
     for t in workers:
         t.join(10)
     assert {"prober", "inspect"} <= set(asked) and errors == [], errors
+
+
+def test_in_flight_the_delay_is_fresh_or_not_shown(tmp_path):
+    """Bench 2.1.48, bug 4: the agent answered another way, the chosen one was knocked once in 5 minutes: 34 ms stood on
+    the bar while the truth was 1-3 ms."""
+    import camera_journal
+
+    camera_journal.clear()
+    clock, prober = Clock(), Prober()
+    prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 34}
+    devices = FakeDevices()
+    devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True}}
+    rt = ConnectionsRuntime(
+        devices,
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+
+    def look(times):
+        for _ in range(times):
+            camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+            rt.refresh()
+            clock.now += 5
+        return rt.statuses["c1"]["cloud"]
+
+    look(1)
+    rt._selected["c1"] = "cloud"
+    rt.pauseListening()
+    assert look(2)["latencyMs"] == 34
+    old = look(8)
+    assert old["state"] == "available" and old["latencyMs"] is None, "an old number is no number"
+    rt.agent_path_ms = lambda device, host: 2 if (device, host) == ("c1", "10.47.1.0") else None
+    sent = rt._knocks.sent
+    assert look(1)["latencyMs"] == 2 and look(20)["latencyMs"] == 2
+    assert rt._knocks.sent == sent, "the agent's own measure, no knock"
+    camera_journal.clear()

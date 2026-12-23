@@ -687,3 +687,16 @@ def test_a_device_that_gives_no_picture_yet_is_not_sent_away():
     plugged(agent, CORE, error="usb-stream", stream={**agent.st["stream"], "wanted": True, "on": False})
     pip.refresh()
     assert "пробує знову" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy
+
+
+def test_a_usb_camera_that_does_not_answer_after_a_restart_is_said():
+    """Bench 2.1.48, bug 2: the thermal camera gone after a restart, the top bar said «усе працює»."""
+    from camera_pip import USB_STUCK_TEXT, problem_text
+
+    pip, _ = make()
+    assert pip.usbTrouble == ""
+    pip._state = state(error="no-usb", usb={"present": False})
+    assert pip.usbTrouble == "" and problem_text(pip._state) == "", "nothing plugged in is no trouble"
+    pip._state = state(error="usb-stuck", usb={"present": False})
+    assert pip.usbTrouble == USB_STUCK_TEXT == problem_text(pip._state)
+    assert len(pip.usbTrouble) <= 26 and "живлення" in pip.usbTroubleTodo

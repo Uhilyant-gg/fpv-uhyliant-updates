@@ -440,3 +440,48 @@ def test_sync_now_reads_no_disk_or_key_on_the_calling_thread(tmp_path, monkeypat
         time.sleep(0.01)
     assert set(where) == {'marks', 'ssh', 'files'}
     assert all(t != gui for t in where.values()), 'nothing blocking on the calling (screen) thread'
+
+
+def test_a_join_that_found_nobody_there_is_tried_again_by_itself(tmp_path):
+    """Audit 2.1.48, A2: the owner's station or the cloud did not answer (it is switched off, no internet for a minute):
+    the pilot had to come back and press «Спробувати ще». A refusal (a wrong or old code) is never repeated."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code.lower()) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    started = []
+    group._start_join = lambda account_id, server, password: started.append(server.get('code'))
+    group._join = None
+    group._on_report(account.activeId, 'failed', 'Сервер групи не відповідає.', '')
+    group._on_joined(account.activeId, {'status': 'failed', 'error': 'offline'})
+    assert group.status == 'failed' and 'спробує ще раз сама' in group.message
+    assert 'Сервер групи не відповідає.' in group.message and group.message.count('спробує') == 1
+    assert group._retry_timer.isActive() and group._retry_timer.interval() == 15000
+    group._retry_join()
+    assert started == [code], 'the same request again, nobody asked'
+    # each miss waits longer, up to five minutes
+    waits = []
+    for _ in range(8):
+        group._on_report(account.activeId, 'failed', 'Сервер групи не відповідає.', '')
+        group._on_joined(account.activeId, {'status': 'failed', 'error': 'offline'})
+        waits.append(group._retry_timer.interval() // 1000)
+    assert waits == [30, 60, 120, 240, 300, 300, 300, 300]
+    # the pilot's own «Спробувати ще» starts at once and the waits start over
+    group.retryJoin('')
+    assert len(started) == 2 and not group._retry_timer.isActive() and group._retry_step == 0
+    # a refusal is final: not repeated
+    group._on_report(account.activeId, 'failed', 'Код запрошення застарів. Попросіть у власника новий.', '')
+    group._on_joined(account.activeId, {'status': 'failed'})
+    assert not group._retry_timer.isActive() and 'сама' not in group.message
+    # accepted meanwhile (or the account left the group): a waiting retry does nothing
+    group._on_joined(account.activeId, {'status': 'failed', 'error': 'offline'})
+    account.update_server(status='approved')
+    group._retry_join()
+    assert len(started) == 2
+
+
+def test_no_text_asks_for_a_password_where_there_is_no_field(tmp_path):
+    import group_runtime
+
+    source = open(group_runtime.__file__, encoding='utf-8').read()
+    assert 'Введіть пароль і спробуйте ще раз' not in source

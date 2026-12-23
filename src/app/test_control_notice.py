@@ -1,7 +1,7 @@
 """The message line's words when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»). A mock agent:
 nothing is ever sent to a drone."""
 
-from control_notice import NOTE_S, RESTART_GRACE_S, ControlNotice
+from control_notice import BACK_STEADY_S, NOTE_S, RESTART_GRACE_S, ControlNotice
 
 
 class Agent:
@@ -122,8 +122,14 @@ def test_a_restart_the_station_ordered_is_told_calmly_and_one_that_never_ends_is
     agent.health = ("lost", "камера перезапустилась")
     until(48)
     assert notice.message["level"] == "info", "still on its way"
+    # Bench 2.1.48, bug 7: the old agent answers once more before the camera goes down.
     agent.health = ("ok", "")
+    until(48.5)
+    agent.health = ("lost", "камера не відповідає")
     until(49)
+    assert "відновлено" not in str(events), "not back yet"
+    agent.health = ("ok", "")
+    until(49 + BACK_STEADY_S + 0.5)
     assert notice.message == {"level": "info", "text": "Керування з пульта відновлено"}
     assert not [e for e in events if e[0] != "info"], events
     # the camera does not come back: the calm time of the restart runs out, the real alarm is said

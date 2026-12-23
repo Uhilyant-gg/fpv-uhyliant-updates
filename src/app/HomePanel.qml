@@ -910,11 +910,14 @@ Item {
             visible: statusSlot.prepare
             // «brief»: a short line that fits the card whole; the whole text is in the hint and in the camera's ⚙.
             readonly property string full: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
-            text: !failed && block.brief ? block.brief : full
+            // The station cannot log in to an added camera (another password on it): a place to type it (audit 2.1.48, A1).
+            readonly property bool asksPassword: !failed && block.state === "no-access" && root.addKnown
+            text: asksPassword ? "Не впускає станцію · Ввести пароль ›" : (!failed && block.brief ? block.brief : full)
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 12
             elide: Text.ElideRight
             HoverHint { text: parent.full }
+            TapHandler { enabled: parent.asksPassword; cursorShape: Qt.PointingHandCursor; onTapped: cameraAdd.start(cameraCell.cameraId) }
            }
           }
          }

@@ -152,7 +152,7 @@ def parameter_sets(payload: bytes, codec: str) -> dict:
     return found
 
 
-SEQ_JUMP = 3000  # packets: ≈6 s of 4 Mbit/s video at once is no loss but a stream started again
+SEQ_JUMP = video_fec.JUMP  # packets: ≈6 s of 4 Mbit/s video at once is no loss but a stream started again
 # The camera's RTP clock against real time («Тести 2.1.2», «Мінімум» 10 к/с: «Відео приходить нерівно» at 54–57 ms
 # though the frames came every 100 ms). Waybeam steps its RTP time by the SENSOR's frame (3000 ticks at 30 fps) for
 # every frame it sends, so at 10 frames a second its clock runs at a third of real time and RFC 3550's jitter counts the
@@ -327,6 +327,11 @@ FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the p
 CORRUPT_HIDE_MAX_S = 3.0
 # A held picture is a pause only while packets come: none for this long = the link is lost (RtpRelay.paused).
 PAUSE_NEEDS_PACKETS_S = 1.0
+FLOW_GAP_S = 0.5  # no packet this long: the flow broke (flowing_s)
+# A network error on the relay's socket (the adapter asleep, the network changed; audit 2.1.48 V7) never ends the video:
+# it goes on after a moment, and after so many in a row the port is taken anew.
+ERROR_PAUSE_S = 0.05
+ERRORS_REBIND = 20
 # Who wants to know that a frame was hidden (main.py: ask the active camera for a key frame); called with the
 # relay, from the relay's thread.
 DAMAGE = {"listener": None}
@@ -371,6 +376,9 @@ class FrameGate:
         self._held = collections.deque()
         self._held_set = set()
         self._clean = False  # a whole key frame reached the decoder since it opened (join) or the stream began
+        # The player asked for this full frame and has not decoded anything yet: the frame may have passed while FFmpeg was
+        # still opening (audit 2.1.48 V2), so the camera is asked until player_decodes().
+        self._player_waits = False
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
         self._corrupt_since = None  # the decoder hands out only «corrupt» frames since then (decoder_frame)
         self._corrupt_counted = 0.0  # up to when that pause is in counts["frozenMs"]
@@ -445,7 +453,8 @@ class FrameGate:
         header = parse_rtp(packet)
         seq, ts, ssrc, _ = header
         out, hidden = [], False
-        if ssrc != self._ssrc or (self._last_seq is not None and abs(_seq_after(seq, self._last_seq)) >= 512):
+        step = 0 if self._last_seq is None else _seq_after(seq, self._last_seq)
+        if ssrc != self._ssrc or step >= SEQ_JUMP or step <= -video_fec.JUMP_BACK:
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
             if self._ssrc is None and self._key_wanted is None and not self._clean:
                 # The very first packets: no decoder has had a full frame yet, and our firmware sends one only when
@@ -479,18 +488,25 @@ class FrameGate:
             hidden = hidden or h
         return out, hidden
 
-    def join(self, now):
+    def join(self, now, player=False):
         """A new decoder starts in the middle of the stream (the player opened again). It needs a full frame: the
         camera is asked for one at once and every KEY_ASK_S (feed's «hidden» answer; the first request may come
         before the player listens). With intra refresh the screen waits for it (the wave never cleans a decoder)
         and shows the decoder's pictures only when none came in JOIN_MAX_S: never stuck."""
         self._join_until = now + JOIN_MAX_S
         self._key_wanted, self._key_asked = now, None
+        self._player_waits = self._player_waits or player
         self._clean = False
         self._corrupt_since = None  # a new decoder: its own corrupt frames start their own pause
         if self.refresh_frames and self.frozen_since is None:
             self.frozen_since = now
             self.counts["freezes"] += 1
+
+    def player_decodes(self, now):
+        """The player that joined has its first decoded frame: the full frame that passed did reach it."""
+        self._player_waits = False
+        if self._clean:
+            self._key_wanted = self._key_asked = None
 
     def set_refresh(self, frames, now):
         """The camera's intra refresh became known (camera_refresh asks the agent, often seconds after the player
@@ -526,8 +542,12 @@ class FrameGate:
         if key and not bad:
             if not self._clean:
                 _note_first_key(self._key_wanted, now)
-            self._key_wanted = self._key_asked = self._join_until = None
+            self._join_until = None
             self._clean = True
+            if self._player_waits and self._key_wanted is not None:
+                self._key_asked = now  # it passed; whether the player got it is known in a moment
+            else:
+                self._key_wanted = self._key_asked = None
             return False
         if self._join_until is not None and now > self._join_until:
             self._join_until = None
@@ -780,6 +800,8 @@ class RtpRelay:
         self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
         self._sets: dict = {}  # the stream's newest VPS/SPS/PPS (a decoder opened mid-stream needs them)
         self._lock = threading.Lock()
+        self._rebinding = threading.Lock()  # the socket changes hands (_rebind against stop)
+        self._flow_from = self._flow_last = None  # the packets' flow without a break (flowing_s)
         self._sock = None
         self._out = None
         self._thread = None
@@ -856,6 +878,18 @@ class RtpRelay:
                     return None  # another one holds the port (never taken over IPv4 beside it)
         return None
 
+    def _rebind(self, sock):
+        """The relay's port taken anew after errors in a row (the relay's thread); the old socket while it cannot be."""
+        with self._rebinding:
+            if self._sock is not sock:
+                return sock  # stop() meanwhile: the thread sees it at its next look
+            sock.close()
+            fresh = self._bind()
+            if fresh is None:
+                return sock
+            self._sock = fresh
+            return fresh
+
     def alive(self) -> bool:
         """The relay's thread still forwards (False: never started or ended, e.g. its socket closed under it)."""
         return self._thread is not None and self._thread.is_alive()
@@ -885,7 +919,11 @@ class RtpRelay:
             except ConnectionResetError:
                 continue  # Windows: an ICMP «port unreachable» answer to our own punch, not a closed socket
             except OSError:
-                return
+                if self._side is not sock:
+                    return  # stop()
+                self.errors += 1
+                time.sleep(ERROR_PAUSE_S)
+                continue
             if sender is None:
                 return  # Linux: the socket was shut down under us (stop)
             ip = plain_ip(sender[0])
@@ -923,6 +961,7 @@ class RtpRelay:
         last_at = 0.0
         last_sender = None
         fec = self._fec
+        failed = 0  # network errors in a row
         try:
             while True:
                 deadline = fec.next_deadline(self._clock())
@@ -945,10 +984,18 @@ class RtpRelay:
                     self.resets += 1
                     continue
                 except OSError:
-                    break
+                    if self._sock is not sock:
+                        break  # stop()
+                    self.errors += 1
+                    failed += 1
+                    time.sleep(ERROR_PAUSE_S)
+                    if failed % ERRORS_REBIND == 0:
+                        sock = self._rebind(sock)
+                    continue
                 except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): a sender check's error never ends the video
                     self.errors += 1
                     continue
+                failed = 0
                 now = self._clock()
                 try:
                     last_at = self._take(data, now, fec, pacer, send, last_at)
@@ -983,6 +1030,7 @@ class RtpRelay:
                     udp_probes.note_probe(data)
                 return last_at  # the port is open to the internet: only RTP video goes on to the player
             else:
+                self._note_flow(now)
                 ready = fec.feed(data, now)
             passed, hidden = [], False
             for packet, arrival in ready:
@@ -1036,7 +1084,12 @@ class RtpRelay:
     def joined(self):
         """The player opens the video again (a new decoder in the middle of the stream): see FrameGate.join."""
         with self._lock:
-            self._gate.join(self._clock())
+            self._gate.join(self._clock(), player=True)
+
+    def player_decodes(self):
+        """The player opened again shows its first decoded frame (FrameGate.player_decodes)."""
+        with self._lock:
+            self._gate.player_decodes(self._clock())
 
     def set_refresh(self, frames):
         """The camera's intra refresh: frames one wave takes (None/0: it sends full frames, the old way)."""
@@ -1097,6 +1150,20 @@ class RtpRelay:
             last = self._stats._last_at
             return None if last is None else self._clock() - last
 
+    def _note_flow(self, now):
+        """The camera's video packet came; after FLOW_GAP_S without any the flow counts from here."""
+        if self._flow_last is None or now - self._flow_last > FLOW_GAP_S:
+            self._flow_from = now
+        self._flow_last = now
+
+    def flowing_s(self) -> float:
+        """How long the camera's packets come without a break (0: none now). The player waits for its full frame this
+        long before it counts as stuck (low_latency_player.keepsWaiting)."""
+        now = self._clock()
+        if self._flow_last is None or now - self._flow_last > FLOW_GAP_S:
+            return 0.0
+        return now - self._flow_from
+
     def paused(self, recent_s: float = 1.0) -> tuple[bool, bool]:
         """(the picture is held now, held now or within recent_s): for the link monitor and the mark.
 
@@ -1143,7 +1210,8 @@ class RtpRelay:
             if self._side_thread is not None:
                 self._side_thread.join(timeout=1)
                 self._side_thread = None
-        sock, self._sock = self._sock, None
+        with self._rebinding:
+            sock, self._sock = self._sock, None
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)

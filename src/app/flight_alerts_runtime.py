@@ -7,7 +7,7 @@ import time
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import camera_journal
-from flight_alerts import SWITCHES, DisarmWatch, evaluate_alerts
+from flight_alerts import SWITCHES, CellGuess, DisarmWatch, HomeWatch, evaluate_alerts, unavailable
 
 DISARM_SHOWN_S = 15  # «Мотори вимкнено» stays this long after the motors stop in the air
 
@@ -30,6 +30,14 @@ class FlightAlertsRuntime(QObject):
         self._disarmed_at = None
         self._disarm_watch = DisarmWatch()
         self._disarmed_where = ("", None)
+        # Any controller (audit 2.1.48): the cells the voltage shows, the distance from the arming point, and what
+        # this drone has ever given (flight mode, position, voltage) for «цей дрон цього не передає» in the settings.
+        self._cell_guess = CellGuess()
+        self._home_watch = HomeWatch()
+        self._home_m = None
+        self._given: dict[str, bool] = {}
+        self._cells: dict = {"count": 0, "source": ""}
+        self._notes: dict[str, str] = {}
         # «Мотори вимкнено» goes away by itself: one look a second is enough.
         self._expiry = QTimer(self)
         self._expiry.setInterval(1000)
@@ -60,6 +68,38 @@ class FlightAlertsRuntime(QObject):
             state["cameraTempC"] = health.get("tempC")
             state["cameraHeatLevel"] = health.get("heatLevel")
         return state
+
+    def _follow_drone(self, telemetry):
+        """Cells, home and «what this drone gives» from the data as they come; True when the settings must redraw."""
+        connected = telemetry.get("connected") is True
+        self._home_m = self._home_watch.feed(telemetry) if connected else None
+        if connected:
+            volts = telemetry.get("batteryVoltage")
+            fresh = (telemetry.get("freshness") or {}).get("batteryVoltage") is not False
+            self._cell_guess.feed(volts if fresh else None, self._clock())
+            number = lambda name: isinstance(telemetry.get(name), (int, float))  # noqa: E731
+            for key, has in (
+                ("modeSeen", bool(str(telemetry.get("flightMode") or "").strip())),
+                ("positionSeen", number("homeDistance") or number("latitude")),
+                ("voltageSeen", number("batteryVoltage") and telemetry["batteryVoltage"] > 0),
+            ):
+                self._given[key] = self._given.get(key, False) or bool(has)
+        limits = self._station.alertThresholds
+        typed = int(limits.get("cellCount") or 0)
+        from_fc = telemetry.get("cellCount") if connected else None
+        if isinstance(from_fc, (int, float)) and not isinstance(from_fc, bool) and from_fc > 0:
+            cells = {"count": int(from_fc), "source": "fc"}
+        elif typed:
+            source = (getattr(self._station, "alertSources", None) or {}).get("cellCount", "manual")
+            cells = {"count": typed, "source": "fc" if source == "fc" else "manual"}
+        elif connected and isinstance(telemetry.get("fcLowVolt"), (int, float)) and telemetry["fcLowVolt"] > 0:
+            cells = {"count": 0, "source": "pack"}
+        else:
+            cells = {"count": self._cell_guess.cells, "source": "guess" if self._cell_guess.cells else ""}
+        notes = unavailable(telemetry, self._given)
+        changed = cells != self._cells or notes != self._notes
+        self._cells, self._notes = cells, notes
+        return changed
 
     def _follow_session(self, telemetry):
         if telemetry.get("connected") is not True:
@@ -96,6 +136,7 @@ class FlightAlertsRuntime(QObject):
             self._seen_connected = True
             self.changed.emit()
         self._follow_session(telemetry)
+        redraw = self._follow_drone(telemetry)
         recent = self._disarmed_at is not None and self._clock() - self._disarmed_at < DISARM_SHOWN_S
         if self._disarmed_at is not None and not recent:
             self._disarmed_at = None
@@ -110,13 +151,15 @@ class FlightAlertsRuntime(QObject):
             "gpsQuiet": quiet,
             "disarmedRecently": (where or True) if recent else False,
             "disarmedAtM": height,
+            "cellsGuess": self._cell_guess.cells,
+            "homeDistanceM": self._home_m,
         }
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
         if not self._seen_connected or self._camera_restarting():
             # The station's own camera reboot: the FC's data come through the camera and are back with it (bench
             # 2.1.36 row 16: a critical «Телеметрію втрачено» for the reboot the pilot asked for).
             alerts = [a for a in alerts if a["code"] not in ("telemetry-lost", "telemetry-stale")]
-        if alerts != self._alerts:
+        if alerts != self._alerts or redraw:
             self._alerts = alerts
             self.changed.emit()
 
@@ -146,6 +189,18 @@ class FlightAlertsRuntime(QObject):
     def switches(self):
         """The «показувати» switches of the OSD preset: [{key, label}]."""
         return [{"key": key, "label": label} for key, label in SWITCHES]
+
+    @Property("QVariantMap", notify=changed)
+    def cells(self):
+        """The battery's cells for the voltage warning: {count, source}: "fc" (the controller says), "manual" (typed),
+        "guess" (seen from the voltage: the pilot can type the real one), "pack" (count 0: the controller has its own
+        threshold for the whole pack), "" (no voltage yet)."""
+        return dict(self._cells)
+
+    @Property("QVariantMap", notify=changed)
+    def notes(self):
+        """{switch key: why this drone cannot raise that warning}: said next to the switch, empty when it can."""
+        return dict(self._notes)
 
     @Property(bool, notify=changed)
     def linkQualitySeen(self):

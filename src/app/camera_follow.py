@@ -11,7 +11,6 @@ video goes on there (video.VideoRuntime follows a new host). No login, nothing i
 
 from __future__ import annotations
 
-import ipaddress
 import socket
 import threading
 import time
@@ -39,16 +38,24 @@ def knock(host, port=SWEEP_PORT, timeout=SWEEP_TIMEOUT_S):
         return False
 
 
-def sweep(old_host, knock_fn=knock, workers=64):
-    """Knock on every other address of the old address's /24 (private networks only)."""
+def _pc_networks():
     try:
-        old = ipaddress.IPv4Address(old_host)
-    except ValueError:
+        from devices import interfaces
+
+        return [item["network"] for item in interfaces()]
+    except Exception:  # noqa: BLE001 - unknown: the old address's /24 only
+        return []
+
+
+def sweep(old_host, knock_fn=knock, workers=64, networks=None):
+    """Knock on every other address of the old address's /24, then on the rest of this PC's network when it is larger
+    (its real mask; bounded, nearest first: route_discovery.hosts_around — audit 2.1.48, U5: on a /23…/16 the camera
+    that came back in another /24 was never found). Private networks only."""
+    import route_discovery
+
+    hosts = route_discovery.hosts_around(old_host, _pc_networks() if networks is None else networks)
+    if not hosts:
         return
-    if not old.is_private:
-        return
-    net = ipaddress.IPv4Network(f"{old}/24", strict=False)
-    hosts = [str(h) for h in net.hosts() if h != old]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(knock_fn, hosts))
 

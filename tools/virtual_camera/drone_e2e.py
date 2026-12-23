@@ -20,7 +20,7 @@ if __package__ in (None, ""):
 
 from virtual_camera import drones, e2e
 
-MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION = 1, 2, 3
+MSP_FC_VARIANT, MSP_FC_VERSION = 2, 3
 
 
 def run(host, drone, log=print) -> bool:
@@ -109,6 +109,7 @@ def run_drone(t, host, drone, profile):
     t.log("Польотник: камера шукає сама при ввімкненні, станція бере її результат")
     scan, conf = e2e.scan_now(host, shell, login)
     link = fc_link.scan_link(scan)
+    telemetry = {"connected": None}  # what the station's own readers make of the controller's bytes (run_fc_data)
     found = {(f["port"], f["baud"], f["protocol"], f["detail"]) for f in scan.get("found") or []}
     bf = profile["betaflight"]
     if profile["mavlink"]:
@@ -147,7 +148,9 @@ def run_drone(t, host, drone, profile):
         )
         t.check("польотник збережено на камері для швидкого наступного старту", f"protocol={expected}" in conf, conf)
         fc.link = {k: link[k] for k in ("port", "baud", "protocol")}
-        run_fc_data(t, agent, fc, ask_status, profile)
+        telemetry = run_fc_data(t, agent, fc, ask_status, profile)
+        run_control(t, agent, fc, ask_status, profile)
+    run_shows(t, profile, scan, telemetry)
 
     t.log("Камера 2")
     bridge = e2e.AgentBridge(agent)
@@ -193,7 +196,9 @@ def run_fc_data(t, agent, fc, ask_status, profile):
                 parser = mavlink.MAVLink(None)
                 parser.robust_parsing = True
                 seen = {m.get_type() for m in parser.parse_buffer(bytes(got)) or []}
-                return {"HEARTBEAT", "ATTITUDE", "SYS_STATUS"} <= seen and seen
+                # the battery's cells and home come once a second: awaited too, the station's line needs them
+                need = {"HEARTBEAT", "ATTITUDE", "SYS_STATUS", "BATTERY_STATUS", "HOME_POSITION", "GLOBAL_POSITION_INT"}
+                return need <= seen and seen
 
             t.check("телеметрія ArduPilot приходить через агента", t.wait(kinds, 10, 0.3), len(got))
         else:
@@ -210,9 +215,117 @@ def run_fc_data(t, agent, fc, ask_status, profile):
                 t.wait(version, 10, 0.3),
                 bytes(got)[:80],
             )
+
+            def variant():  # who it is, for the station's own line (run_shows)
+                agent.fc_ask(MSP_FC_VARIANT)
+                ask_status()
+                return (b"$M>" + bytes((4, MSP_FC_VARIANT))) in bytes(got)
+
+            t.wait(variant, 5, 0.3)
     finally:
         agent.fc_stop()
         ask_status()
+    return mavlink_telemetry(bytes(got)) if fc.link["protocol"] == "MAVLink" else msp_telemetry(bytes(got))
+
+
+def mavlink_telemetry(data: bytes) -> dict:
+    """The station's own MAVLink reader (mavlink_runtime) over these bytes: the telemetry the screens get."""
+    import mavlink_runtime
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    worker = mavlink_runtime.MavlinkWorker("udpin:127.0.0.1:0", 115200)
+    parser = mavlink.MAVLink(None)
+    parser.robust_parsing = True
+    for message in parser.parse_buffer(data) or []:
+        worker._handle(message)
+    return dict(worker._snapshot(), provider="MAVLink")
+
+
+def msp_telemetry(data: bytes) -> dict:
+    """The station's own MSP reader (msp_runtime) over these bytes."""
+    import msp_runtime
+
+    runtime = msp_runtime.MspRuntime()
+    runtime.feed(data)
+    return dict(runtime.telemetry, provider="MSP")
+
+
+def station_view(telemetry, scan) -> dict:
+    """What the pilot is shown for this drone, from the station's own code: the controller's line, where the cell
+    count comes from, which warnings are marked «не спрацює» (flight_alerts.unavailable), which light up now and
+    whether the battery warning can light up at all from this drone's data."""
+    import fc_link
+    import flight_alerts
+
+    telemetry = telemetry or {}
+    link = telemetry.get("link") or {}
+    there = telemetry.get("connected") is True
+    name = ""
+    if there and telemetry.get("provider") == "MSP":
+        variant = fc_link.VARIANTS.get(link.get("fcVariant") or "", link.get("fcVariant") or "MSP")
+        name = f"{variant} {link.get('fcVersion') or ''}".strip()
+    elif there:
+        kind = str(telemetry.get("autopilotType") or "")
+        name = "ArduPilot" if "ARDUPILOT" in kind.upper() else (kind or "MAVLink")
+    volts = telemetry.get("batteryVoltage")
+    guess = flight_alerts.cells_from_voltage(volts) if there else 0
+    from_fc = isinstance(telemetry.get("cellCount"), (int, float)) and telemetry["cellCount"] > 0
+    session = {"cellsGuess": guess}
+    # The same drone with its battery at 70 % of the voltage (under 3 V a cell): the warning must light up.
+    sagged = dict(telemetry, batteryVoltage=volts * 0.7) if isinstance(volts, (int, float)) else telemetry
+    low = flight_alerts.evaluate_alerts(sagged, {}, session)
+    return {
+        "fc": name,
+        "reason": "" if there else fc_link.scan_reason(scan or {}, []),
+        "cells": "fc" if there and from_fc else ("guess" if guess else ""),
+        "cannot": sorted(flight_alerts.unavailable(telemetry, {})),
+        "alerts": [a["code"] for a in flight_alerts.evaluate_alerts(telemetry, {}, session)],
+        "batteryWarns": "cell-voltage-low" in [a["code"] for a in low],
+    }
+
+
+def run_shows(t, profile, scan, telemetry):
+    """Audit 2.1.48 («what CI plays»): the other drones were checked for detection and data only. Here: what the
+    station SHOWS and WARNS ABOUT for this drone, against drones.PROFILES[…]["shows"]."""
+    want = profile.get("shows")
+    if want is None:
+        return
+    t.log("Що станція показує й про що попереджає на цьому дроні")
+    view = station_view(telemetry, scan)
+    if want["fc"]:
+        t.check(f"рядок польотника: {want['fc']}", view["fc"] == want["fc"], view)
+    else:
+        t.check(
+            "польотника немає: станція каже чому простими словами й нічого не вигадує",
+            view["fc"] == "" and bool(view["reason"]) and "Traceback" not in view["reason"],
+            view,
+        )
+    t.check(
+        "попередження, для яких цей дрон не дає даних, позначено «не спрацює»: "
+        + (", ".join(want["cannot"]) or "таких немає"),
+        view["cannot"] == sorted(want["cannot"]),
+        view,
+    )
+    t.check("на справному дроні жодне попередження не світиться", view["alerts"] == [], view)
+    t.check(
+        "кількість банок: " + {"fc": "з польотника", "guess": "за напругою", "": "напруги немає"}[want["cells"]],
+        view["cells"] == want["cells"],
+        view,
+    )
+    can = "showCellVoltage" not in want["cannot"] and bool(want["fc"])
+    t.check(
+        "попередження про напругу " + ("спрацьовує з даних цього польотника" if can else "чесно мовчить: даних немає"),
+        view["batteryWarns"] is can,
+        view,
+    )
+
+
+def run_control(t, agent, fc, ask_status, profile):
+    """HOOK for the control session («fix-flight», audit 2.1.48: no other-drone profile asserts control, ARM, the
+    switches, the arm hold, the channels or the failsafe). Called for every profile with a flight controller, after its
+    data came through the agent; ``profile["control"]`` (drones.py) is where its expectations go. Nothing is asserted
+    here on purpose: this file's owner of the «shows» checks does not write the control ones."""
+    return None
 
 
 def main(argv=None) -> int:

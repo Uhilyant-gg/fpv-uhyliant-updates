@@ -1,9 +1,13 @@
 """In-flight alerts from fresh telemetry against operator-configured thresholds.
 
 Only fresh, known values can raise an alert; stale or missing values never do
-(lost telemetry is its own alert). A threshold of 0 disables that alert. The
-per-cell voltage alert needs the cell count from the operator or from the flight
-controller: it is never guessed from the pack voltage.
+(lost telemetry is its own alert). A threshold of 0 disables that alert.
+
+Any flight controller (audit 2.1.48, U6 and U7): the battery alert takes the cell count from the controller, else the
+one the pilot typed, else the controller's own pack threshold (ArduPilot's BATT_LOW_VOLT), else the count the voltage
+itself shows (CellGuess: said so in the alert and in the settings, where the pilot can type the real one). «Далеко від
+дому» takes the controller's distance, else the one from the point the drone was armed at (HomeWatch). What a drone
+gives no data for is said next to its switch (unavailable), never offered as if it worked.
 
 Owner, 2.0.43 tests: every warning the simulation's scenarios show is a real station
 warning too, and each one has its own «показувати» switch in the OSD preset (the
@@ -22,11 +26,15 @@ from collections import deque
 from typing import Any, Mapping
 import camera_temp
 
+MAX_CELLS = 16  # only a sanity limit (14S packs fly); nothing is sized by it
+FULL_CELL_V = 4.35  # no cell is over this (LiHV full): the fewest cells a pack voltage can be
+EMPTY_CELL_V = 3.0  # no flying pack is under this a cell
+CELLS_FORGET_S = 15.0  # no voltage for this long = the drone was off: maybe another battery
 # name -> (default, minimum, maximum, integer)
 THRESHOLD_SPEC = {
     "linkQualityMin": (50, 0, 100, True),
     "cellVoltageMin": (3.5, 0.0, 4.2, False),
-    "cellCount": (0, 0, 12, True),
+    "cellCount": (0, 0, MAX_CELLS, True),
     "homeDistanceMax": (2000, 0, 50000, True),
 }
 # The «показувати» switches: (switch name, label in the OSD preset). 1 = shown, 0 = hidden.
@@ -80,7 +88,7 @@ def fc_thresholds(telemetry: Mapping[str, Any] | None) -> dict[str, int | float]
             pass
 
     cells = _number(telemetry.get("cellCount"))
-    cells = int(cells) if cells is not None and cells == int(cells) and 0 < cells <= 12 else 0
+    cells = int(cells) if cells is not None and cells == int(cells) and 0 < cells <= MAX_CELLS else 0
     if cells:
         take("cellCount", cells)
     warn = _number(telemetry.get("fcWarnCellVoltage"))
@@ -219,22 +227,15 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
             {"code": "link-quality-low", "level": "critical", "text": f"Слабкий радіолінк: LQ {quality:.0f}%"}
         )
 
-    voltage = _fresh(telemetry, "batteryVoltage")
-    cells = int(_number(telemetry.get("cellCount")) or 0) or limits["cellCount"]  # the controller's own count first
-    if limits["cellVoltageMin"] and 0 < cells <= 12 and voltage is not None:
-        per_cell = voltage / cells
-        if per_cell < limits["cellVoltageMin"]:
-            # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
-            level = "warning" if telemetry.get("armed") is False else "critical"
-            alerts.append(
-                {"code": "cell-voltage-low", "level": level, "text": f"Низька напруга: {per_cell:.2f} В на банку"}
-            )
+    alerts.extend(_battery_alert(telemetry, limits, session))
 
     fix = _fresh(telemetry, "gpsFix")
     if session.get("gpsSeen") and not session.get("gpsQuiet") and fix is not None and fix < 3:
         alerts.append({"code": "gps-lost", "level": "warning", "text": "GPS втрачено: немає позиції на мапі"})
 
     distance = _fresh(telemetry, "homeDistance")
+    if distance is None:  # MSP, CRSF: no distance from the controller, the station's own from the arming point
+        distance = _number(session.get("homeDistanceM"))
     if limits["homeDistanceMax"] and distance is not None and distance > limits["homeDistanceMax"]:
         alerts.append({"code": "far-from-home", "level": "warning", "text": f"Далеко від дому: {_km(distance)}"})
 
@@ -245,6 +246,114 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     elif session.get("disarmedRecently"):
         alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено (disarm)"})
     return alerts
+
+
+def _volts(value: float) -> str:
+    return f"{value:.1f} В".replace(".", ",")
+
+
+def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
+    voltage = _fresh(telemetry, "batteryVoltage")
+    if not limits["cellVoltageMin"] or voltage is None or voltage <= 0:
+        return []
+    # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
+    level = "warning" if telemetry.get("armed") is False else "critical"
+    cells = int(_number(telemetry.get("cellCount")) or 0) or limits["cellCount"]  # the controller's own count first
+    guessed = ""
+    if not 0 < cells <= MAX_CELLS:
+        pack = _number(telemetry.get("fcLowVolt"))
+        if pack is not None and pack > 0:  # the controller's own threshold for the whole pack: no cells needed
+            if voltage >= pack:
+                return []
+            text = f"Низька напруга: {_volts(voltage)} (поріг польотника {_volts(pack)})"
+            return [{"code": "cell-voltage-low", "level": level, "text": text}]
+        cells = int(_number(session.get("cellsGuess")) or 0)
+        guessed = f" ({cells}S за напругою)"
+    if not 0 < cells <= MAX_CELLS or voltage / cells >= limits["cellVoltageMin"]:
+        return []
+    text = f"Низька напруга: {voltage / cells:.2f} В на банку{guessed}"
+    return [{"code": "cell-voltage-low", "level": level, "text": text}]
+
+
+def cells_from_voltage(volts) -> int:
+    """The fewest cells this pack voltage can be (a cell is never over 4.35 V): right for a charged pack of any size,
+    LiPo or LiHV. A pack plugged in half empty reads one cell short, which is why CellGuess keeps the most it saw and
+    the settings show the count for the pilot to correct."""
+    volts = _number(volts)
+    return math.ceil(round(volts / FULL_CELL_V, 3)) if volts is not None and volts > 0 else 0
+
+
+class CellGuess:
+    """The cell count of a battery whose controller gives none: the most the voltage ever showed for this battery
+    (a pack that sags is not a smaller, full one: audit 2.1.37; a landed, empty one neither). Started over when
+    another battery may be in: no voltage for a while (the drone was off), or under 3 V a cell."""
+
+    def __init__(self):
+        self.cells = 0
+        self._fed_at = None
+
+    def reset(self):
+        self.cells, self._fed_at = 0, None
+
+    def feed(self, volts, now: float) -> int:
+        volts = _number(volts)
+        if volts is None or volts <= 0:
+            return self.cells
+        if self._fed_at is not None and now - self._fed_at > CELLS_FORGET_S:
+            self.cells = 0
+        self._fed_at = now
+        seen = cells_from_voltage(volts)
+        if self.cells and volts / self.cells < EMPTY_CELL_V:
+            self.cells = 0  # no flying pack is that low: a smaller battery was put in
+        self.cells = max(self.cells, seen)
+        return self.cells
+
+
+def distance_m(a, b) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 6371000.0 * 2 * math.atan2(math.sqrt(h), math.sqrt(max(0.0, 1.0 - h)))
+
+
+class HomeWatch:
+    """How far the drone is from where it was armed, for a controller that gives a position and no distance
+    (Betaflight / INAV over MSP, CRSF). None while it is not armed, has no 3D fix, or the position is stale."""
+
+    def __init__(self):
+        self._home = None
+
+    def reset(self):
+        self._home = None
+
+    def feed(self, telemetry: Mapping[str, Any]) -> float | None:
+        if telemetry.get("armed") is not True:
+            if telemetry.get("armed") is False:
+                self._home = None
+            return None
+        fix, lat, lon = (_fresh(telemetry, k) for k in ("gpsFix", "latitude", "longitude"))
+        if fix is None or fix < 3 or lat is None or lon is None or not (lat or lon):
+            return None
+        if self._home is None:
+            self._home = (lat, lon)
+        return round(distance_m(self._home, (lat, lon)), 1)
+
+
+def unavailable(telemetry: Mapping[str, Any] | None, seen: Mapping[str, Any] | None) -> dict[str, str]:
+    """{switch name: why this drone cannot raise that alert}, for the settings: only while the controller's data come
+    and it has never given what the alert needs (``seen``: modeSeen, positionSeen, voltageSeen since the station sees
+    this drone). Nothing is said before the controller is heard: unknown is not «cannot»."""
+    if not isinstance(telemetry, Mapping) or telemetry.get("connected") is not True:
+        return {}
+    seen = seen or {}
+    notes = {}
+    if not (seen.get("modeSeen") or str(telemetry.get("flightMode") or "").strip()):
+        notes["showFailsafe"] = "цей польотник не передає станції режим польоту: про failsafe вона не дізнається"
+    position = _number(telemetry.get("homeDistance")) is not None or _number(telemetry.get("latitude")) is not None
+    if not (seen.get("positionSeen") or position):
+        notes["showFarFromHome"] = "позиції дрона ще немає (GPS без фіксу або його немає): відстань не рахується"
+    if not (seen.get("voltageSeen") or (_number(telemetry.get("batteryVoltage")) or 0) > 0):
+        notes["showCellVoltage"] = "польотник не передає напругу батареї"
+    return notes
 
 
 class DisarmWatch:

@@ -58,6 +58,7 @@ PUBLIC_EVERY_S = 60.0
 NOTE_KEEP_S = 600.0
 
 PROBE_INTERVAL_MS = 5000
+DELAY_OLD_S = 35.0  # the flight bar shows a delay at most this old, then none (a camera without our agent: 30 s)
 # At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
 # (one at once, one 5 s later), within the 10 s search (owner D6).
 PRESENCE_WINDOW_S = 8.0
@@ -207,6 +208,8 @@ class ConnectionsRuntime(QObject):
         self._statuses: dict[str, dict[str, dict]] = {}
         # device -> clock() until which it may still be «checking»; -inf once it was heard (its silence = offline).
         self._unheard_until: dict[str, float] = {}
+        # (device, host) -> the agent's own fresh delay by that way (ms) or None (startup_cameras)
+        self.agent_path_ms = lambda device_id, host: None
         self._probed_at: dict[tuple, float] = {}  # (device, kind) -> clock() of its last probe's result
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
@@ -1858,7 +1861,21 @@ class ConnectionsRuntime(QObject):
             rtt = camera_journal.last_state(host).get("rttMs")
             self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
             return
+        rtt = self.agent_path_ms(device_id, host)
+        if rtt is not None:
+            self._apply_probe(device_id, kind, host, max(1, int(rtt)))
+            return
         if not force and not self._knocks.needed(host, device_id, flying=self._listening_paused):
+            entry = self._statuses[device_id][kind]
+            if (
+                self._listening_paused
+                and kind == self._selected.get(device_id)
+                and entry.get("latencyMs") is not None
+                and self._clock() - self._probed_at.get((device_id, kind), float("-inf")) > DELAY_OLD_S
+            ):
+                # In flight an old number is no number (bench 2.1.48, bug 4: 34 ms for minutes, 1-3 ms in truth).
+                self._statuses[device_id][kind] = cp.status_entry(entry["state"], None, None)
+                self.changed.emit()
             # Answered a knock less than KNOCK_KEEP_S ago, or the camera's agent answers at its other address (its
             # WireGuard / IPv6 address is then knocked only every OTHER_KNOCK_S): its status stays.
             return

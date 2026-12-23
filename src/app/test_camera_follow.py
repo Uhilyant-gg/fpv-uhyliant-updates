@@ -32,7 +32,7 @@ def test_the_old_address_is_not_the_new_one():
 
 def test_sweep_knocks_the_private_slash_24_only():
     knocked = []
-    cf.sweep("192.168.7.10", knock_fn=knocked.append, workers=4)
+    cf.sweep("192.168.7.10", knock_fn=knocked.append, workers=4, networks=["192.168.7.0/24"])
     assert len(knocked) == 253 and "192.168.7.10" not in knocked and "192.168.7.1" in knocked
     knocked.clear()
     cf.sweep("93.170.12.5", knock_fn=knocked.append)
@@ -141,3 +141,15 @@ def test_only_the_local_way_and_a_known_mac():
     clock.now += 6
     runtime.check()
     assert asked == []
+
+
+def test_sweep_covers_the_rest_of_a_larger_network_of_this_pc():
+    # Audit 2.1.48, U5: on a /22 the camera that came back in another /24 was never knocked on.
+    knocked = []
+    cf.sweep("10.1.2.10", knock_fn=knocked.append, workers=1, networks=["192.168.1.0/24", "10.1.0.0/22"])
+    assert len(knocked) == 1022 - 1 and "10.1.2.10" not in knocked and len(set(knocked)) == len(knocked)
+    assert {"10.1.0.1", "10.1.1.77", "10.1.3.254"} <= set(knocked)
+    assert all(h.startswith("10.1.2.") for h in knocked[:253])  # its own /24 first
+    knocked.clear()
+    cf.sweep("10.1.2.10", knock_fn=knocked.append, workers=4, networks=[])  # the mask is not known: the /24 only
+    assert len(knocked) == 253
