@@ -351,6 +351,15 @@ props['preflightCheck'].changed.emit(); app.processEvents()
 assert (hw.property('level'), ln.property('hint')) == before, 'cleared: the blocks show their own state again'
 # The Starlink block's hint reads the block's own «safety» (2.1.2: «ReferenceError: safety is not defined»).
 _sl_block = child(bar, 'flightBarStarlinkStatus')
+# No dish seen and the link is not Starlink: the icon keeps its place, grey, no warning (owner 2026-12-23).
+_sl_was = dict(props['starlinkDish']._v)
+props['starlinkDish']._v['available'] = False; props['starlinkDish']._v['safety'] = {}
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert _sl_block.property('visible') is True and _sl_block.property('level') == 'unknown', (
+    _sl_block.property('visible'), _sl_block.property('level'))
+assert 'антена не відповідає' in _sl_block.property('value'), _sl_block.property('value')
+props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_sl_was)
+props['starlinkDish'].changed.emit(); app.processEvents()
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')

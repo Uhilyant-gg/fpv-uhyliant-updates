@@ -710,7 +710,7 @@ Rectangle {
     anchors.fill: parent
     readonly property bool known: typeof starlinkDish !== "undefined" && starlinkDish !== null
     readonly property var safety: known ? (starlinkDish.safety || ({})) : ({})
-    visible: known && (root.dishShown || starlinkDish.available || safety.blocked === true)
+    // Always in its place (owner 2026-12-23: the icons do not move when the dish comes and goes): grey while no dish is seen.
     glyph: "satellite"
     caption: "Starlink"
     value: safety.blocked === true ? (safety["short"] || safety.text)
