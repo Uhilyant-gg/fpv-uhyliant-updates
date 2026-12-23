@@ -37,7 +37,7 @@ ColumnLayout {
    border.color: option.chosen ? theme.cam2Line : theme.winBorder
    opacity: option.enabled ? 1 : 0.5
   }
-  contentItem: Text {
+  contentItem: PlainText {
    text: option.text
    color: option.chosen ? "#ffffff" : box.fg
    font.family: theme.font; font.pixelSize: 13
@@ -55,7 +55,7 @@ ColumnLayout {
   implicitHeight: state.implicitHeight + 16
   radius: 8
   color: box.known && cameraPip.sending ? theme.winAccentBg : theme.winWarnBg
-  Text {
+  PlainText {
    id: state
    objectName: "usbSending"
    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 10 }
@@ -67,7 +67,7 @@ ColumnLayout {
  }
 
  // No «Назва» here (owner 2026-12-17: «назва теж не потрібна»).
- Text { // the device and its format; the size and frame rate are in the status line
+ PlainText { // the device and its format; the size and frame rate are in the status line
   objectName: "usbDevice"
   text: box.known ? [cameraPip.usbName, cameraPip.usbInfo.split(" · ").pop()].filter(function (t) { return t !== "" }).join(" · ") : ""
   color: box.sub; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideRight; Layout.fillWidth: true
@@ -81,7 +81,7 @@ ColumnLayout {
   visible: box.many
   Layout.fillWidth: true
   spacing: 4
-  Text { text: "Пристрій"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+  PlainText { text: "Пристрій"; color: box.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
   Repeater {
    model: box.many ? cameraPip.devices : []
    delegate: ColumnLayout {
@@ -97,7 +97,7 @@ ColumnLayout {
      hint: devRow.modelData.active ? "Цей пристрій зараз використовується." : "Використовувати цей пристрій (одночасно — один)."
      onClicked: cameraPip.setDevice(devRow.modelData.id)
     }
-    Text {
+    PlainText {
      visible: devRow.modelData.why !== ""
      text: devRow.modelData.why
      color: theme.winWarnText; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -105,7 +105,7 @@ ColumnLayout {
    }
   }
  }
- Text {
+ PlainText {
   objectName: "usbMessage"
   visible: text !== ""
   text: box.known ? cameraPip.message : ""

@@ -17,7 +17,7 @@
 //                                                | 404 {state: "pending" | "declined" | "removed" | "none"} for non-members
 // POST /v1/group/<id>/<action>  body below     → {version} (and what the action gives)
 //   decide   {account, approve}        owner, admin: a join request
-//   remove   {account}                 owner: anyone but himself; admin: pilots only
+//   remove   {account}                 owner: anyone but himself; admin: pilots only → {code}: a new invitation code
 //   role     {account, role}           owner: admin | pilot
 //   owner    {account}                 owner: hands the group over, becomes an admin
 //   leave    {}                        any member; the group goes on: an owner's goes to an admin, else to the member who
@@ -27,9 +27,10 @@
 //                                      there it was sent by «Вийти з сервера» after a hand-over
 //   code     {}                        owner, admin → {code}  (the old one stops working)
 //   me       {callsign}                any member
-//   station  {node, wgKey, name}       any member: this account's station (its WireGuard key)
+//   station  {node, wgKey, name}       any member: this account's station (its WireGuard key); node is made from the
+//                                      key (nodeOf) | 409 taken: another member has it (also in join and decide)
 //   unstation {node}                   the station's member, owner, admin («Відключити станцію»)
-//   hub      {node, key, endpoints, addresses: {node: wgAddress}}   the hub's account (or the owner)
+//   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?}   the hub's account (or the owner)
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
 //   uncamera {camera}                  the camera's owner, owner, admin
@@ -45,7 +46,8 @@
 // account and group) and per invitation code ("i:<sha256 of the code>").
 
 import { DurableObject } from "cloudflare:workers";
-import { limited, sessionEmail } from "./account.js";
+import { limited, sessionEmail, tellOwner } from "./account.js";
+import { readText } from "./limits.js";
 
 const ROLES = ["owner", "admin", "pilot"];
 const MAX = { members: 50, stations: 10, cameras: 100, requests: 20, groups: 20, removed: 50, log: 100 };
@@ -79,9 +81,11 @@ async function sha256hex(text) {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
 }
 
+// A name as plain words: no markup signs, no control signs, no signs that turn the direction of the text (the station's
+// own rule: src/app/plain_names.py).
 function clean(value, limit = 40) {
   return String(value ?? "")
-    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .replace(/[\u0000-\u001f\u007f-\u009f<>\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, "")
     .trim()
     .slice(0, limit);
 }
@@ -98,37 +102,64 @@ export function normCode(code) {
   return /^[2-9A-HJ-NP-Z]{12}$/.test(body) ? "UH-" + body.slice(0, 4) + "-" + body.slice(4, 8) + "-" + body.slice(8) : "";
 }
 
-function station(value) {
+// A station's id in the group comes from its WireGuard key (src/app/group_server.py wg_node), so its place is its key's.
+async function nodeOf(wgKey) {
+  const node = (await sha256hex(wgKey)).slice(0, 10);
+  return node === "0".repeat(10) ? "0000000001" : node;
+}
+
+async function station(value) {
   if (!value || typeof value !== "object") return null;
   const node = String(value.node || "");
   const wgKey = String(value.wgKey || "");
-  if (!NODE.test(node) || !WG_KEY.test(wgKey)) return null;
+  if (!NODE.test(node) || !WG_KEY.test(wgKey) || node !== (await nodeOf(wgKey))) return null;
   return { node, wgKey, name: clean(value.name) };
 }
 
-// What a member of the group sees of it (requests, the code and the log only the owner and admins).
+// Has another member this station's place or its key (the group's server counts as its account's)?
+function taken(group, me, st) {
+  if (group.hub && group.hub.account !== me && (group.hub.node === st.node || group.hub.key === st.wgKey)) return true;
+  return Object.entries(group.members).some(
+    ([id, m]) => id !== me && Object.entries(m.stations || {}).some(([node, s]) => node === st.node || s.wgKey === st.wgKey),
+  );
+}
+
+// What a member of the group sees of it: requests, the code and the log only the owner and admins; the others' e-mails
+// and station keys only they and the account of the group's server, which puts the stations on it.
 function view(group, me) {
   const role = group.members[me]?.role || "";
   const manager = role === "owner" || role === "admin";
+  const all = manager || (group.hub && group.hub.account === me);
   return {
     id: group.id,
-    name: group.name,
+    name: clean(group.name),
     version: group.version,
     role,
     me,
     members: Object.entries(group.members).map(([id, m]) => ({
       id,
-      email: m.email,
-      callsign: m.callsign,
+      email: all || id === me ? m.email : "",
+      callsign: clean(m.callsign),
       role: m.role,
       since: m.since,
-      stations: Object.entries(m.stations || {}).map(([node, s]) => ({ node, ...s })),
+      stations: Object.entries(m.stations || {}).map(([node, { wgKey, ...s }]) => ({
+        node,
+        ...s,
+        name: clean(s.name),
+        ...(all || id === me ? { wgKey } : {}),
+      })),
     })),
     requests: manager
-      ? Object.entries(group.requests).map(([id, r]) => ({ id, email: r.email, callsign: r.callsign, station: r.station, at: r.at }))
+      ? Object.entries(group.requests).map(([id, r]) => ({
+          id,
+          email: r.email,
+          callsign: clean(r.callsign),
+          station: r.station && { ...r.station, name: clean(r.station.name) },
+          at: r.at,
+        }))
       : [],
     code: manager ? group.code : "",
-    cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c })),
+    cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c, name: clean(c.name) })),
     hub: group.hub,
     service: group.service || "",
     passwordGen: group.passwordGen,
@@ -195,6 +226,7 @@ export class Groups extends DurableObject {
     const group = await this.group();
     if (!group || group.code !== code) return fail("code", 403);
     const member = group.members[me];
+    if (st && taken(group, me, st)) return fail("taken", 409);
     if (member) {
       // A new PC of a member: no approval, the account is already in (spec stage 1, «Новий ПК того самого акаунта»).
       if (st && !member.stations[st.node]) {
@@ -202,7 +234,7 @@ export class Groups extends DurableObject {
         member.stations[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: "", at: now() };
         await this.save(group, me, "station", st.node);
       }
-      return answer({ id: group.id, name: group.name, state: "member" });
+      return answer({ id: group.id, name: clean(group.name), state: "member" });
     }
     if (!group.requests[me] && Object.keys(group.requests).length >= MAX.requests) return fail("full", 409);
     if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
@@ -210,7 +242,7 @@ export class Groups extends DurableObject {
     if (group.out) delete group.out[me];
     group.requests[me] = { email, callsign: clean(callsign) || (before ? before.callsign : ""), station: st || (before ? before.station : null), at: now() };
     await this.save(group, me, "request");
-    return answer({ id: group.id, name: group.name, state: "pending" });
+    return answer({ id: group.id, name: clean(group.name), state: "pending" });
   }
 
   // What a former member or a declined station is told when it asks (at most 200 remembered).
@@ -233,6 +265,31 @@ export class Groups extends DurableObject {
       }
     delete group.members[id];
     group.passwordGen += 1;
+  }
+
+  freshCode(group) {
+    const old = group.code;
+    group.code = newCode();
+    group.codeAt = now();
+    group.codeUses = 0;
+    return { code: group.code, old };
+  }
+
+  // This account's stations but one (`keep`) leave the group: {name, gen: the password generation the group's server
+  // has to reach, mine: the server is this account's, here: it is the station that stays}; null when there were none.
+  async dropOthers(me, keep) {
+    const group = await this.group();
+    const stations = (group && group.members[me] && group.members[me].stations) || {};
+    const others = Object.keys(stations).filter((node) => node !== keep);
+    if (!others.length) return null;
+    for (const node of others) {
+      delete stations[node];
+      group.removed = [...group.removed, { node, account: me, at: now() }].slice(-MAX.removed);
+    }
+    group.passwordGen += 1;
+    await this.save(group, me, "others", me);
+    const hub = group.hub || {};
+    return { name: clean(group.name), gen: group.passwordGen, mine: hub.account === me, here: Boolean(keep) && hub.node === keep };
   }
 
   // Who gets the group when its owner goes: an admin, else the member who is in it the longest; undefined: nobody is left.
@@ -258,6 +315,7 @@ export class Groups extends DurableObject {
         if (!manager) return fail("role", 403);
         const request = group.requests[target];
         if (!request) return fail("unknown", 404);
+        if (body.approve === true && request.station && taken(group, target, request.station)) return fail("taken", 409);
         delete group.requests[target];
         if (body.approve === true) {
           if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
@@ -277,7 +335,7 @@ export class Groups extends DurableObject {
         if (!(role === "owner" || (role === "admin" && other.role === "pilot"))) return fail("role", 403);
         this.dropMember(group, target, freed);
         this.mark(group, target, "removed");
-        return done({ left: target });
+        return done({ left: target, ...this.freshCode(group) }); // the code he has lets nobody in any more
       }
       case "role": {
         if (role !== "owner") return fail("role", 403);
@@ -309,25 +367,18 @@ export class Groups extends DurableObject {
       }
       case "code": {
         if (!manager) return fail("role", 403);
-        const old = group.code;
-        group.code = newCode();
-        group.codeAt = now();
-        group.codeUses = 0;
-        return done({ code: group.code, old });
+        return done(this.freshCode(group));
       }
       case "me": {
         group.members[me].callsign = clean(body.callsign) || group.members[me].callsign;
         return done();
       }
       case "station": {
-        const st = station(body);
+        const st = await station(body);
         if (!st) return fail("bad request", 400);
+        if (taken(group, me, st)) return fail("taken", 409);
         const mine = group.members[me].stations;
         if (!mine[st.node] && Object.keys(mine).length >= MAX.stations) return fail("full", 409);
-        // A key already used by another station of the group is refused: one key, one station.
-        for (const m of Object.values(group.members))
-          for (const [node, s] of Object.entries(m.stations || {}))
-            if (s.wgKey === st.wgKey && node !== st.node) return fail("taken", 409);
         const old = mine[st.node];
         if (old && old.wgKey === st.wgKey && old.name === st.name) return answer({ version: group.version, freed });
         mine[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: old && old.wgKey === st.wgKey ? old.wgAddress : "", at: now() };
@@ -354,7 +405,12 @@ export class Groups extends DurableObject {
         const endpoints = (Array.isArray(body.endpoints) ? body.endpoints : []).map(String).filter((e) => ENDPOINT.test(e)).slice(0, 8);
         const addresses = body.addresses && typeof body.addresses === "object" ? body.addresses : {};
         let changed = !group.hub || group.hub.key !== key || group.hub.node !== node || JSON.stringify(group.hub.endpoints) !== JSON.stringify(endpoints);
-        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints };
+        // applied: the password generation the server has reached (every station removed until then is off it); a
+        // station before 2.1.49 does not say it.
+        const before = (group.hub && group.hub.applied) || 0;
+        const applied = Number.isInteger(body.applied) ? Math.min(Math.max(body.applied, 0), group.passwordGen) : before;
+        if (applied !== before) changed = true;
+        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied };
         for (const m of Object.values(group.members))
           for (const [n, s] of Object.entries(m.stations || {})) {
             const address = String(addresses[n] ?? s.wgAddress);
@@ -505,8 +561,8 @@ const codeObject = async (env, code) => object(env, "i:" + (await sha256hex(code
 
 async function readBody(request) {
   if (request.method !== "POST") return {};
-  const text = await request.text();
-  if (text.length > MAX_BODY) return null;
+  const text = await readText(request, MAX_BODY);
+  if (text === null) return null;
   if (!text) return {};
   try {
     const body = JSON.parse(text);
@@ -567,7 +623,7 @@ const out = (result) => {
   return json(body, result.status);
 };
 
-export async function groupRequest(request, env, url, ip) {
+export async function groupRequest(request, env, url, net) {
   const who = await caller(request, env);
   if (!who) return json({ error: "session" }, 401);
   const body = await readBody(request);
@@ -588,7 +644,7 @@ export async function groupRequest(request, env, url, ip) {
   if (path === "release" && request.method === "POST") return releaseCamera(env, me, body);
 
   if (path === "create" && request.method === "POST") {
-    if (await limited(env, ip, "group-create", 20)) return json({ error: "too many" }, 429);
+    if (await limited(env, net, "group-create", 20)) return json({ error: "too many" }, 429);
     const id = hex(random(16));
     if (!(await object(env, "a:" + me).add(id))) return json({ error: "full" }, 409);
     const code = newCode();
@@ -598,13 +654,13 @@ export async function groupRequest(request, env, url, ip) {
   }
 
   if (path === "join" && request.method === "POST") {
-    // An invitation code is 60 random bits; tries are counted per caller address too.
-    if (await limited(env, ip, "group-join", 30)) return json({ error: "too many" }, 429);
+    // An invitation code is 60 random bits; tries are counted per caller network too.
+    if (await limited(env, net, "group-join", 30)) return json({ error: "too many" }, 429);
     const code = normCode(body.code);
     if (!code) return json({ error: "code" }, 403);
     const id = await (await codeObject(env, code)).target();
     if (!GROUP_ID.test(id)) return json({ error: "code" }, 403);
-    const st = body.station === undefined ? null : station(body.station);
+    const st = body.station === undefined ? null : await station(body.station);
     if (body.station !== undefined && !st) return json({ error: "bad request" }, 400);
     const asked = await object(env, "g:" + id).ask(me, who.email, body.callsign, st, code);
     if (asked.status === 200 && asked.body.state === "member") await object(env, "a:" + me).add(id);
@@ -656,7 +712,7 @@ export async function groupRequest(request, env, url, ip) {
   }
   if (action === "camera") result.body.id = body.camera; // the id the group's list knows it by
   await follow(env, id, result.body);
-  if (action === "code") {
+  if (result.body.old) {
     await (await codeObject(env, result.body.code)).point(id);
     await (await codeObject(env, result.body.old)).point("");
   }
@@ -666,6 +722,17 @@ export async function groupRequest(request, env, url, ip) {
     return json({ ok: true });
   }
   return out(result);
+}
+
+// «Вийти на всіх інших ПК», a new password by a letter's code (account.js): this account's other stations leave every
+// group; `keep` is the asking station's place ("" none). → [{id, …dropOthers}] of the groups that changed.
+export async function othersOff(env, me, keep) {
+  const changed = [];
+  for (const id of await object(env, "a:" + me).list()) {
+    const left = await object(env, "g:" + id).dropOthers(me, keep);
+    if (left) changed.push({ id, ...left });
+  }
+  return changed;
 }
 
 // A new account by a group's invitation code (account.js): true when the code is live; spend: count one registration.
@@ -721,5 +788,6 @@ export async function deleteAccount(request, env) {
   }
   await object(env, "a:" + me).forget();
   await account.erase();
+  await tellOwner(env, checked.body.email, "deleted");
   return json({ ok: true });
 }

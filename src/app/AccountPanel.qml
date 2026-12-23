@@ -72,7 +72,7 @@ Item {
  RowLayout {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-  Text { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
+  PlainText { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
   Button { text: "Закрити"; flat: true; onClicked: root.closeRequested() }
  }
  Flickable {
@@ -90,16 +90,16 @@ Item {
   GridLayout {
    columns: 2; columnSpacing: 12; rowSpacing: 10
    Layout.fillWidth: true
-   Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
+   PlainText { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
    TextField { id: callsignField; objectName: "accountCallsign"; text: account.callsign; maximumLength: 40; Layout.fillWidth: true; Layout.preferredHeight: theme.target
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
-   Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
+   PlainText { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
    TextField { id: emailField; objectName: "accountEmail"; text: account.email; readOnly: root.inCloud || root.forgotten; placeholderText: "name@example.com"; maximumLength: 120; Layout.fillWidth: true; Layout.preferredHeight: theme.target
     onTextEdited: { root.message = ""; typingTimer.restart() }
     onEditingFinished: { typingTimer.stop(); root.saveProfile() } }
    Item { width: 1; height: 1 }
-   Text {
+   PlainText {
     objectName: "accountEmailHint"
     text: root.message !== "" ? root.message
       : (emailField.text.trim() === "" ? "Без пошти не вийде створити групу й відновити пароль." : "Для відновлення пароля й входу в групи. Зміни зберігаються самі.")
@@ -117,20 +117,20 @@ Item {
   RowLayout {
    visible: !root.changingPassword && !root.forgotten
    Layout.fillWidth: true
-   Text { objectName: "accountPasswordSet"; text: "Пароль задано ✓"; color: theme.text; font.pixelSize: 14; Layout.fillWidth: true }
-   Text { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: theme.ok; font.pixelSize: 13 }
+   PlainText { objectName: "accountPasswordSet"; text: "Пароль задано ✓"; color: theme.text; font.pixelSize: 14; Layout.fillWidth: true }
+   PlainText { visible: root.passwordMessage !== ""; text: root.passwordMessage; color: theme.ok; font.pixelSize: 13 }
    ForgotButton { objectName: "accountForgotPassword" }
    Button { objectName: "accountPasswordChange"; text: "Змінити пароль"; Layout.preferredHeight: theme.target; onClicked: { root.passwordMessage = ""; root.changingPassword = true } }
   }
-  Text { visible: root.changingPassword && !root.forgotten; text: account.hasPassword ? "Новий пароль" : "Задайте пароль"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
+  PlainText { visible: root.changingPassword && !root.forgotten; text: account.hasPassword ? "Новий пароль" : "Задайте пароль"; color: account.hasPassword ? theme.text : theme.warn; font.pixelSize: 16; font.bold: true }
   GridLayout {
    objectName: "accountPassword"
    visible: root.changingPassword && !root.forgotten
    columns: 2; columnSpacing: 12; rowSpacing: 8
    Layout.fillWidth: true
-   Text { visible: account.hasPassword; text: "Поточний"; color: theme.text; font.pixelSize: 14 }
+   PlainText { visible: account.hasPassword; text: "Поточний"; color: theme.text; font.pixelSize: 14 }
    TextField { id: oldField; visible: account.hasPassword; objectName: "accountOldPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
-   Text { text: "Новий"; color: theme.text; font.pixelSize: 14 }
+   PlainText { text: "Новий"; color: theme.text; font.pixelSize: 14 }
    RowLayout {
     Layout.fillWidth: true
     spacing: 6
@@ -143,13 +143,13 @@ Item {
      contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
     }
    }
-   Text { text: "Ще раз"; color: theme.text; font.pixelSize: 14 }
+   PlainText { text: "Ще раз"; color: theme.text; font.pixelSize: 14 }
    TextField { id: repeatField; objectName: "accountRepeatPassword"; echoMode: root.showPassword ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
   }
   RowLayout {
    visible: root.changingPassword && !root.forgotten
    Layout.fillWidth: true
-   Text { text: root.passwordMessage; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { text: root.passwordMessage; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    ForgotButton { objectName: "accountForgotCurrent" }
    Button {
     visible: account.hasPassword
@@ -191,7 +191,7 @@ Item {
     visible: !others.asking
     Layout.fillWidth: true
     spacing: 10
-    Text {
+    PlainText {
      text: "Загубили ПК або продали його? Інші ПК вийдуть з акаунта, а ключі станції й пароль камер зміняться."
      color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
@@ -203,7 +203,7 @@ Item {
      onClicked: { others.error = ""; others.asking = true }
     }
    }
-   Text {
+   PlainText {
     visible: !others.asking && account.inFlight
     text: "Під час польоту недоступно."
     color: theme.textFaint; font.pixelSize: 12
@@ -212,9 +212,9 @@ Item {
     visible: others.asking
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
-    Text { text: "Поточний пароль"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Поточний пароль"; color: theme.text; font.pixelSize: 14 }
     TextField { id: othersOld; objectName: "accountLogoutOld"; echoMode: others.show ? TextInput.Normal : TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
-    Text { text: "Новий пароль"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Новий пароль"; color: theme.text; font.pixelSize: 14 }
     RowLayout {
      Layout.fillWidth: true
      spacing: 6
@@ -231,7 +231,7 @@ Item {
    RowLayout {
     visible: others.asking
     Layout.fillWidth: true
-    Text { objectName: "accountLogoutError"; text: others.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { objectName: "accountLogoutError"; text: others.error; color: theme.bad; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     Button { text: "Скасувати"; flat: true; onClicked: { othersOld.text = ""; othersNew.text = ""; others.show = false; others.error = ""; others.asking = false } }
     Button {
      objectName: "accountLogoutConfirm"
@@ -247,7 +247,13 @@ Item {
      }
     }
    }
-   Text {
+   PlainText {
+    objectName: "accountRotationWaits"
+    visible: text !== ""
+    text: others.rotation.waits || ""
+    color: theme.warn; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
+   PlainText {
     objectName: "accountRotationState"
     visible: (others.rotation.at || 0) > 0
     text: (others.rotation.left || []).length === 0
@@ -265,8 +271,8 @@ Item {
    visible: typeof cameraPasswords !== "undefined" && cameraPasswords !== null
    Layout.fillWidth: true
    spacing: 4
-   Text { text: "Паролі камер"; color: theme.text; font.pixelSize: 16; font.bold: true }
-   Text {
+   PlainText { text: "Паролі камер"; color: theme.text; font.pixelSize: 16; font.bold: true }
+   PlainText {
     objectName: "accountCameraPasswordState"
     readonly property var cover: cameraPassword.visible ? (cameraPasswords.coverage || ({})) : ({})
     text: "Паролі камер — окремі для кожної камери, керує станція."
@@ -286,7 +292,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     spacing: 10
-    Text {
+    PlainText {
      objectName: "accountCopyState"
      text: "Копія даних: " + (!copyRow.info.when ? "немає"
        : (copyRow.info.needed ? "стара (" + copyRow.info.when + "), нового пароля в ній немає" : "зроблено ✓ (" + copyRow.info.when + ")"))
@@ -300,7 +306,7 @@ Item {
      onClicked: root.copyAgain()
     }
    }
-   Text {
+   PlainText {
     objectName: "accountCopyHint"
     visible: copyRow.info.needed === true || root.copyMessage !== ""
     text: root.copyMessage !== "" ? root.copyMessage
@@ -330,12 +336,12 @@ Item {
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: danger.asking = true
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
-    Text { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
+    PlainText { text: account.inFlight ? "Під час польоту недоступно." : "Спершу спитаю підтвердження."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
-   Text { visible: danger.asking; text: (root.inCloud ? "Прибрати з цього ПК акаунт «" : "Видалити акаунт «") + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
-   Text {
+   PlainText { visible: danger.asking; text: (root.inCloud ? "Прибрати з цього ПК акаунт «" : "Видалити акаунт «") + account.displayName + "»?"; color: theme.bad; font.pixelSize: 16; font.bold: true }
+   PlainText {
     visible: danger.asking
     text: "Акаунт, його сервери й налаштування зникнуть з цієї станції (дані відкладуться окремою папкою на диску). Станція перезапуститься."
       + (root.inCloud ? " У хмарі акаунт лишається: увійти в нього можна знову на будь-якому ПК." : "")
@@ -344,19 +350,19 @@ Item {
    RowLayout {
     visible: danger.asking && account.hasPassword
     Layout.fillWidth: true
-    Text { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
     TextField { id: removePassword; objectName: "accountRemovePassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
    }
    RowLayout {
     visible: danger.asking
     Layout.alignment: Qt.AlignRight
-    Text { id: dangerError; color: theme.bad; font.pixelSize: 13 }
+    PlainText { id: dangerError; color: theme.bad; font.pixelSize: 13 }
     Button { text: "Скасувати"; flat: true; onClicked: { danger.asking = false; removePassword.text = ""; dangerError.text = "" } }
     Button {
      objectName: "accountDangerConfirm"
      text: root.inCloud ? "Прибрати з цього ПК" : "Видалити акаунт"
      onClicked: { dangerError.text = account.removePerson(account.personId, removePassword.text); removePassword.text = "" }
-     contentItem: Text { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: theme.bad; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
   }
@@ -382,12 +388,12 @@ Item {
      enabled: !account.inFlight
      Layout.preferredHeight: theme.target
      onClicked: forever.asking = true
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
-    Text { text: account.inFlight ? "Під час польоту недоступно." : "І з хмари, без повернення."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
+    PlainText { text: account.inFlight ? "Під час польоту недоступно." : "І з хмари, без повернення."; color: theme.textFaint; font.pixelSize: 12; Layout.fillWidth: true }
    }
-   Text { visible: forever.asking; text: "Видалити акаунт «" + account.displayName + "» назавжди?"; color: theme.bad; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-   Text {
+   PlainText { visible: forever.asking; text: "Видалити акаунт «" + account.displayName + "» назавжди?"; color: theme.bad; font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText {
     objectName: "accountForeverWhat"
     visible: forever.asking
     text: "З хмари зникнуть без повернення:\n"
@@ -400,13 +406,13 @@ Item {
    RowLayout {
     visible: forever.asking
     Layout.fillWidth: true
-    Text { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Пароль акаунта"; color: theme.text; font.pixelSize: 14 }
     TextField { id: foreverPassword; objectName: "accountForeverPassword"; echoMode: TextInput.Password; maximumLength: 128; Layout.fillWidth: true }
    }
    RowLayout {
     visible: forever.asking
     Layout.fillWidth: true
-    Text {
+    PlainText {
      objectName: "accountForeverError"
      text: forever.error !== "" ? forever.error : (!forever.started || !root.cloudKnown ? "" : (cloudAccount.busy ? "Видаляю…" : cloudAccount.message))
      color: forever.error === "" && forever.started && root.cloudKnown && cloudAccount.busy ? theme.textDim : theme.bad
@@ -422,7 +428,7 @@ Item {
       forever.started = forever.error === ""
       foreverPassword.text = ""
      }
-     contentItem: Text { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; color: parent.enabled ? theme.bad : theme.textFaint; font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
     }
    }
   }

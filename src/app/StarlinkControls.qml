@@ -82,7 +82,7 @@ Rectangle {
    Layout.fillWidth: true
    spacing: 6
    Icon { name: "settings"; size: 18; color: theme.winText2 }
-   Text { text: "Керування антеною"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true }
+   PlainText { text: "Керування антеною"; color: theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true }
   }
   KeyValueGrid {
    rows: [{k: "Команди йдуть на", v: root.ctl ? root.ctl.targetText : "", obj: "starlinkTargetCaption"},
@@ -90,7 +90,7 @@ Rectangle {
   }
   // The drone dish asks for a reboot to finish its update (owner 2026-12-16): arming is held until then. The station never
   // reboots it by itself: «Перезавантажити» below, on the ground, asks first.
-  Text {
+  PlainText {
    objectName: "starlinkRebootAsk"
    readonly property var safety: typeof starlinkDish !== "undefined" && starlinkDish ? (starlinkDish.safety || ({})) : ({})
    visible: root.mode === "main" && safety.blocked === true && (safety.rebootRequired === true || safety.updating === true)
@@ -151,7 +151,7 @@ Rectangle {
       readonly property bool on: row.modelData.value === true
       onClicked: root.ask(row.modelData.key, !on)
      }
-     Text {
+     PlainText {
       visible: row.modelData.kind === "choice"
       text: root.label(row.modelData) + ":"
       color: theme.winText2; font.family: theme.font; font.pixelSize: 13
@@ -181,8 +181,8 @@ Rectangle {
     visible: note !== ""
     Layout.fillWidth: true
     spacing: 4
-    Text { objectName: "starlinkActionNoteLabel-" + noteRow.modelData.key; text: root.noteLabel(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
-    Text {
+    PlainText { objectName: "starlinkActionNoteLabel-" + noteRow.modelData.key; text: root.noteLabel(noteRow.modelData) + ":"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.alignment: Qt.AlignTop }
+    PlainText {
      objectName: "starlinkActionNote-" + noteRow.modelData.key
      text: noteRow.note
      color: noteRow.modelData.busy ? theme.winText2 : (noteRow.modelData.result ? (noteRow.modelData.ok ? theme.winOkText : theme.winBadText) : theme.winText2)
@@ -192,14 +192,14 @@ Rectangle {
    }
   }
   // Settings the dish keeps behind a Starlink account stay in sight with their values, greyed (owner 2026-12-16).
-  Text {
+  PlainText {
    objectName: "starlinkControlsLocked"
    visible: root.mode === "main" && !!root.ctl && root.ctl.actions.some(function (a) { return a.locked === true })
    text: "Неактивні налаштування: щоб змінити, потрібен доступ до акаунта Starlink."
    color: theme.winText2; font.family: theme.font; font.pixelSize: 13
    wrapMode: Text.Wrap; Layout.fillWidth: true
   }
-  Text {
+  PlainText {
    objectName: "starlinkControlsAir"
    text: "У повітрі команди — лише після підтвердження"
    color: root.mayBeArmed ? theme.winWarnText : theme.winText2
@@ -224,7 +224,7 @@ Rectangle {
   width: Math.min(460, Overlay.overlay ? Overlay.overlay.width - 40 : 460)
   padding: 20
   background: Rectangle { color: theme.glass; border.color: confirm.q.risky ? theme.bad : theme.accent; radius: 12 }
-  header: Text {
+  header: PlainText {
    text: confirm.title
    color: theme.text; font.pixelSize: 20; font.bold: true
    wrapMode: Text.Wrap
@@ -232,13 +232,13 @@ Rectangle {
   }
   contentItem: ColumnLayout {
    spacing: 14
-   Text {
+   PlainText {
     objectName: "starlinkConfirmArmed"
     visible: root.mayBeArmed && (confirm.q.risky === true || confirm.q.airOnly === true)
     text: root.armedKnown ? "ДРОН У ПОВІТРІ!" : "Дрон може бути в повітрі!"
     color: theme.bad; font.pixelSize: 22; font.bold: true
    }
-   Text {
+   PlainText {
     objectName: "starlinkConfirmText"
     text: confirm.q.text || ""
     color: theme.text; font.pixelSize: 18; wrapMode: Text.Wrap; Layout.fillWidth: true
@@ -259,7 +259,7 @@ Rectangle {
      Layout.preferredHeight: theme.target
      Layout.minimumWidth: 90
      onClicked: { confirm.close(); root.ctl.run(confirm.key, confirm.value) }
-     contentItem: Text { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+     contentItem: PlainText { text: parent.text; font: parent.font; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
      background: Rectangle { radius: 7; color: confirm.q.risky ? theme.bad : theme.accent }
     }
    }

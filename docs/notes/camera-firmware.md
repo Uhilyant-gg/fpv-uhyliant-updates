@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FLASH BY UART OR PROGRAMMER REFUSES ANOTHER CHIP OR SENSOR (audit 2.1.48, U2 and U3, 2026-12-23; NOT verified on
+  hardware): `camera_flash.check_chip` reads `soc` and `sensor` of the camera's own U-Boot settings on both ways (the
+  programmer: from the copy just read, before it is saved and again before the writing) and stops with a plain text when
+  they name another whole chip or another sensor. A missing name, a family («ssc33x») or «auto» still passes: a camera with
+  the vendor's firmware often names nothing. The network way: `camera_reflash` checks the chip but still not the sensor
+  itself (the search refuses such a camera before it).
 - THE CAMERA HUNG IN FLIGHT: A KERNEL BUG IN `mi_sys` (bench 2.1.47, 2026-12-22; fix fpv-uhyliant-firmware#82, its own PR, NOT
   released, NOT repeated or checked on the camera). Cause, read from the machine code of the driver in the flashed image (the
   same file as the SDK's): for each open VPE output port the video thread looks at the user depth (0 = skip the port), does

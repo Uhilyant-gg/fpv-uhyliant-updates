@@ -25,6 +25,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 import cloud_api
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
+from plain_names import plain_texts
 
 HUB_EVERY_MS = 20_000  # the hub station: approvals reach the hub within ~20 s
 MEMBER_EVERY_MS = 60_000  # another station of the group: roles, requests (an admin), «вилучено»
@@ -77,7 +78,7 @@ def leave_text(code) -> str:
 
 class GroupClient(cloud_api.CloudClient):
     def mine(self, session) -> list:
-        return list(self._call('GET', '/v1/group/mine', token=session.token).get('groups') or [])
+        return plain_texts(list(self._call('GET', '/v1/group/mine', token=session.token).get('groups') or []))
 
     def create(self, session, name, callsign) -> dict:
         return self._call('POST', '/v1/group/create', {'name': name, 'callsign': callsign}, session.token)
@@ -92,7 +93,7 @@ class GroupClient(cloud_api.CloudClient):
         """(version, group view or None when nothing is newer). CloudError 'not found' with ``.answer['state']``."""
         answer = self._call('GET', '/v1/group/%s?since=%d' % (gid, since), token=session.token)
         group = answer.get('group')
-        return int(answer.get('version') or 0), group if isinstance(group, dict) else None
+        return int(answer.get('version') or 0), plain_texts(group) if isinstance(group, dict) else None
 
     def act(self, session, gid, action, body=None) -> dict:
         return self._call('POST', '/v1/group/%s/%s' % (gid, action), body or {}, session.token)
@@ -104,28 +105,39 @@ def hub_plan(group, on_hub, flying=(), applied_gen=0):
 
     group: the cloud's view; on_hub: {node: member} of the hub now (group_server.station_nodes); flying: the stations
     that hold a camera for a flight now. → {'add': [(node, wgKey, pilot, name)], 'remove': [node], 'wait': [node],
-    'rotate': bool}: a station in flight is never removed (it waits), and the cameras get a new password when the
-    cloud's passwordGen went up without a removal here (a member without a station on this hub left)."""
+    'rotate': bool}: a station in flight is never removed and never gets another key (it waits), and the cameras get a
+    new password when the cloud's passwordGen went up without a removal here (a member without a station on this hub
+    left). A station's place belongs to its key: one whose node is not its key's is not taken, and of two members with
+    the same station the one who has it on this hub keeps it."""
+    from group_server import wg_node
+
     hub_node = str(((group or {}).get('hub') or {}).get('node') or '')
     wanted = {}
     for member in (group or {}).get('members') or []:
         pilot = {'callsign': str(member.get('callsign') or ''), 'email': str(member.get('email') or '')}
         for station in member.get('stations') or []:
-            node = str(station.get('node') or '')
-            if node and node != hub_node and station.get('wgKey'):
-                wanted[node] = (node, str(station['wgKey']), pilot, str(station.get('name') or ''))
+            node, key = str(station.get('node') or ''), str(station.get('wgKey') or '')
+            if not node or node == hub_node or wg_node(key) != node:
+                continue
+            if node in wanted and (on_hub.get(node) or {}).get('email') != pilot['email']:
+                continue
+            wanted[node] = (node, key, pilot, str(station.get('name') or ''))
     flying = set(flying or ())
+    held = [n for n in sorted(wanted) if n in flying and n in on_hub and on_hub[n].get('wgKey') != wanted[n][1]]
     add = [
         wanted[n]
         for n in sorted(wanted)
-        if n not in on_hub
-        or on_hub[n].get('wgKey') != wanted[n][1]
-        or not on_hub[n].get('wgAddress')
-        or on_hub[n].get('callsign') != wanted[n][2]['callsign']
+        if n not in held
+        and (
+            n not in on_hub
+            or on_hub[n].get('wgKey') != wanted[n][1]
+            or not on_hub[n].get('wgAddress')
+            or on_hub[n].get('callsign') != wanted[n][2]['callsign']
+        )
     ]
     gone = sorted(n for n in on_hub if n not in wanted)
     remove = [n for n in gone if n not in flying]
-    wait = [n for n in gone if n in flying]
+    wait = held + [n for n in gone if n in flying]
     gen = int((group or {}).get('passwordGen') or 0)
     return {
         'add': add,
@@ -343,6 +355,8 @@ class CloudGroup(QObject):
         self._seen = {}  # groups of servers this station is not on, read for the question about leaving them
         self._done.connect(lambda finish: finish())
         self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
+        self.this_station = None  # GroupRuntime: () -> {node, wgKey, name} of this PC, in the worker thread
+        self._applied_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
         self._timer = QTimer(self)
         self._timer.setInterval(MEMBER_EVERY_MS)
@@ -435,10 +449,13 @@ class CloudGroup(QObject):
         hub = self.hub
         idle = bool(self._idle())
         applied = int(self._entry().get('appliedGen') or 0)
+        again = self.this_station if self._cache.get('again') and idle and hub is None else None
 
         def job():
             version, group = self._client.read(session, gid, since)
             group = group if group is not None else self.group
+            if again is not None:
+                version, group = self._put_back(session, gid, version, group, again())
             followed = self._follow(session, gid, group, hub, applied) if hub is not None and idle else None
             return version, group, followed
 
@@ -457,12 +474,58 @@ class CloudGroup(QObject):
             version, group, followed = outcome
             self._offline = False
             values = {'version': version, 'group': group, 'out': ''}
+            if again is not None:
+                self._cache['again'] = False  # kept on the disk by _store
             if followed is not None:
                 values['appliedGen'] = followed
             self._store(gid, **values)
             self.changed.emit()
 
         self._background(job, finish)
+
+    def signed_in(self):
+        """The account's password was typed on this PC: if its station had to leave the group («Вийти на всіх інших ПК»
+        on another one), it comes back by itself. Only then: a station taken off by the owner stays off."""
+        self._cache['again'] = bool(self._gid) and self.hub is None
+        self.refresh()
+
+    def _put_back(self, session, gid, version, group, station):
+        """This PC's station in the group again when it is not there (worker thread)."""
+        if not station.get('node') or not (group or {}).get('members') or my_station(group, station['node']):
+            return version, group
+        try:
+            self._client.act(session, gid, 'station', station)
+        except cloud_api.CloudError as error:
+            if error.code == 'offline':
+                raise  # asked again with the next read
+            return version, group
+        again = self._client.read(session, gid)
+        return again if again[1] is not None else (version, group)
+
+    def settled(self, groups, done):
+        """Which of these groups ([{id, gen}], «Вийти на всіх інших ПК») still wait for their server to take the
+        account's other stations off: done([…]) on the screen's thread. A group that is gone or has no server waits for
+        nothing."""
+        session = self._session()
+        if session is None:
+            done(groups)
+            return
+        if any(g['id'] == self._gid for g in groups):
+            self.refresh()  # this PC may be the server itself
+
+        def job():
+            left = []
+            for group in groups:
+                try:
+                    hub = (self._client.read(session, group['id'])[1] or {}).get('hub') or {}
+                    if hub.get('node') and int(hub.get('applied') or 0) < group['gen']:
+                        left.append(group)
+                except cloud_api.CloudError as error:
+                    if error.code != 'not found':
+                        left.append(group)
+            return left
+
+        self._background(job, lambda left: done(groups if isinstance(left, cloud_api.CloudError) else left))
 
     def look_at(self, gid):
         """The question about leaving a group is opened: whose it is now, also of a server this station is not on."""
@@ -520,6 +583,9 @@ class CloudGroup(QObject):
             state.rotate_cameras()
         addresses = {n: str(m.get('wgAddress') or '') for n, m in state.station_nodes().items()}
         hub_info = (group or {}).get('hub') or {}
+        gen = int(group.get('passwordGen') or 0)
+        # A station still in flight keeps the old generation «not applied»: the password changes after it lands.
+        applied = applied_gen if plan['wait'] or any(n in addresses for n in plan['remove']) else gen
         body = {'node': state.node_id, 'key': wg.hub_key(), 'endpoints': list(wg.endpoints() or [])[:8]}
         known = {
             s.get('node'): s.get('wgAddress', '') for m in group.get('members') or [] for s in m.get('stations') or []
@@ -529,11 +595,11 @@ class CloudGroup(QObject):
             or hub_info.get('node') != body['node']
             or list(hub_info.get('endpoints') or []) != body['endpoints']
             or any(known.get(n, a) != a for n, a in addresses.items())
+            or (applied > int(hub_info.get('applied') or 0) and self._applied_said != (applied, gid))
         ):
-            self._client.act(session, gid, 'hub', dict(body, addresses=addresses))
-        gen = int(group.get('passwordGen') or 0)
-        # A station still in flight keeps the old generation «not applied»: the password changes after it lands.
-        return applied_gen if plan['wait'] else gen
+            self._client.act(session, gid, 'hub', dict(body, addresses=addresses, applied=applied))
+            self._applied_said = (applied, gid)  # once: a cloud before 2.1.49 does not keep it
+        return applied
 
     # --- what GroupRuntime shows ------------------------------------------------------------------------------
     @property

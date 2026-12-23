@@ -80,14 +80,14 @@ Button {
     contentItem: RowLayout {
         spacing: 6
         visible: root.first !== null
-        Text {
+        PlainText {
             objectName: "messageLineIcon"
             text: root.first ? root.levelIcon(root.first.level) : ""
             color: root.first ? root.levelColor(root.first.level) : theme.text
             font.pixelSize: 14
             font.bold: true
         }
-        Text {
+        PlainText {
             objectName: "messageLineText"
             text: root.first ? root.first.text : ""
             color: root.first ? root.levelColor(root.first.level) : theme.text
@@ -105,7 +105,7 @@ Button {
             radius: 10
             color: theme.surface2
             border.color: theme.line
-            Text { id: moreText; anchors.centerIn: parent; text: "+" + root.more; color: theme.text; font.pixelSize: 12; font.bold: true }
+            PlainText { id: moreText; anchors.centerIn: parent; text: "+" + root.more; color: theme.text; font.pixelSize: 12; font.bold: true }
         }
     }
     HoverHint {
@@ -132,9 +132,9 @@ Button {
                     objectName: "messageListRow"
                     width: list.availableWidth
                     spacing: 8
-                    Text { text: root.levelIcon(modelData.level); color: root.levelColor(modelData.level); font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop }
-                    Text { text: root.clock(modelData.since); color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 }; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
-                    Text {
+                    PlainText { text: root.levelIcon(modelData.level); color: root.levelColor(modelData.level); font.pixelSize: 14; font.bold: true; horizontalAlignment: Text.AlignHCenter; Layout.preferredWidth: 14; Layout.alignment: Qt.AlignTop }
+                    PlainText { text: root.clock(modelData.since); color: theme.textDim; font.pixelSize: 12; font.features: { "tnum": 1 }; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+                    PlainText {
                         text: modelData.text + (modelData.detail ? "\n" + modelData.detail : "")
                         color: root.levelColor(modelData.level)
                         font.pixelSize: 13

@@ -250,9 +250,9 @@ Item {
   Layout.fillWidth: true
   spacing: 6
   Icon { name: title.icon; size: 18; color: ct.winText2 }
-  Text { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 14; font.weight: Font.DemiBold }
+  PlainText { text: title.title; color: ct.winText; font.family: ct.font; font.pixelSize: 14; font.weight: Font.DemiBold }
   Item { Layout.fillWidth: true }
-  Text { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 13 }
+  PlainText { visible: title.state !== ""; text: title.state; color: ct.winTextOf(title.stateLevel); font.family: ct.font; font.pixelSize: 13 }
  }
  component Card: Rectangle {
   id: card
@@ -454,7 +454,7 @@ Item {
         radius: 4; color: theme.winTile; opacity: 0.92
         x: Math.max(0, Math.min(skyMapView.width - width, flat ? tipX - width / 2 : (Math.sin(rad) >= -0.01 ? tipX + 10 : tipX - width - 10)))
         y: Math.max(0, Math.min(skyMapView.height - height, flat ? tipY - height - 9 : tipY - height / 2))
-        Text {
+        PlainText {
          id: dishLabelText
          objectName: "starlinkDishLabel"
          anchors.centerIn: parent
@@ -464,11 +464,11 @@ Item {
         }
        }
        // «ніс» right above the nose; the sides at the map's edges.
-       Text { objectName: "starlinkSkyNose"; text: "ніс"; x: skyMapView.cx - width / 2; y: 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-       Text { objectName: "starlinkSkyLeft"; text: "ліво"; x: skyMapView.cx - 100; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-       Text { objectName: "starlinkSkyRight"; text: "право"; x: skyMapView.cx + 100 - width; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+       PlainText { objectName: "starlinkSkyNose"; text: "ніс"; x: skyMapView.cx - width / 2; y: 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+       PlainText { objectName: "starlinkSkyLeft"; text: "ліво"; x: skyMapView.cx - 100; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+       PlainText { objectName: "starlinkSkyRight"; text: "право"; x: skyMapView.cx + 100 - width; y: skyMapView.cy + 6; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
       }
-      Text {
+      PlainText {
        objectName: "starlinkDishWords"
        text: root.mountWords
        Layout.fillWidth: true
@@ -500,13 +500,13 @@ Item {
           id: angleRow
           anchors.centerIn: parent
           spacing: 6
-          Text {
+          PlainText {
            objectName: "starlinkMountMinus"; text: "−"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 359) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
           }
-          Text { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
-          Text {
+          PlainText { text: root.mount.angle >= 0 ? root.mount.angle + "°" : "—°"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold }
+          PlainText {
            objectName: "starlinkMountPlus"; text: "+"; color: theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
            TapHandler { onTapped: starlinkDish.setMountAngle((angleBox.value + 1) % 360) }
            HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -526,7 +526,7 @@ Item {
       }
      }
      // After «Скинути»: the old map is gone at once; the dish refills it, or is told to still send the old one.
-     Text {
+     PlainText {
       objectName: "starlinkSkyResetText"
       visible: (skyCard.reset.state || "") !== ""
       text: skyCard.reset.text || ""
@@ -542,7 +542,7 @@ Item {
         required property var modelData
         spacing: 3
         Rectangle { width: 8; height: 8; radius: 4; color: theme[modelData[0]]; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+        PlainText { text: modelData[1]; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
        }
       }
      }
@@ -587,7 +587,7 @@ Item {
       Layout.preferredWidth: -1
       icon: "list"; title: "Події"
       EventsList { objectName: "starlinkEventList"; rowName: "starlinkEventRow"; rows: root.eventRows; limit: 8; visible: root.eventRows.length > 0 }
-      Text { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+      PlainText { visible: root.eventRows.length === 0; text: root.dishUp ? "Антена обривів не повідомляла." : "Антена не відповідає."; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
      }
     }
 

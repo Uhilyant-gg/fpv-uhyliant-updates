@@ -86,7 +86,7 @@ Rectangle {
   anchors.margins: 10
   spacing: 7
   KeyValueGrid { rows: box.rows }
-  Text {
+  PlainText {
    objectName: "cameraLinkWhy-" + box.kind
    visible: text !== ""
    text: box.why
@@ -96,7 +96,7 @@ Rectangle {
    Layout.fillWidth: true
   }
   // Relay off until the owner adds the Cloudflare TURN key (tools/meet_worker/README_UA.md).
-  Text {
+  PlainText {
    objectName: "cameraWgRelayOff"
    visible: box.turnMissing
    text: "Ретранслятор вимкнено: немає ключа Cloudflare TURN. Без нього WireGuard працює лише напряму."
@@ -113,7 +113,7 @@ Rectangle {
    spacing: 3
    Repeater {
     model: box.kind === "static" ? (box.link.steps || []) : []
-    Text {
+    PlainText {
      required property var modelData
      required property int index
      text: (index + 1) + ". " + modelData
@@ -142,7 +142,7 @@ Rectangle {
      border.color: allowedSwitch.checked ? theme.winAccentFill : theme.winBorderStrong
      Rectangle { x: allowedSwitch.checked ? parent.width - width - 2 : 2; y: 2; width: 14; height: 14; radius: 7; color: "#ffffff" }
     }
-    contentItem: Text { leftPadding: allowedSwitch.indicator.width + 7; text: allowedSwitch.text; font: allowedSwitch.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
+    contentItem: PlainText { leftPadding: allowedSwitch.indicator.width + 7; text: allowedSwitch.text; font: allowedSwitch.font; color: theme.winText; verticalAlignment: Text.AlignVCenter }
     HoverHint { text: allowedSwitch.checked ? "Вимкніть, щоб «Авто» ніколи не вибирало цей шлях для цієї камери." : "«Авто» не вибирає цей шлях для цієї камери." }
    }
    Item { Layout.fillWidth: true }

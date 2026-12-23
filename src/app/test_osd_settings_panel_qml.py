@@ -351,6 +351,14 @@ item(panel, "alertCellCount").setProperty("value", 5)
 item(panel, "alertCellCount").valueModified.emit()
 app.processEvents()
 assert station.alertThresholds["cellCount"] == 5 and station.alertSources["cellCount"] == "manual"
+was = station.alertThresholds["cellVoltageMin"]
+station.setAlertThreshold("cellVoltageMin", 0)
+app.processEvents()
+assert item(panel, "alertCellCount").property("visible") is False, "the low-voltage warning is off: nothing to ask"
+station.setAlertThreshold("cellVoltageMin", was)
+station.useFcAlert("cellVoltageMin")
+app.processEvents()
+assert item(panel, "alertCellCount").property("visible") is True
 station.setAlertThreshold("cellCount", 0)
 station.useFcAlert("cellCount")
 alerts.drone_cells = {"count": 0, "source": ""}
