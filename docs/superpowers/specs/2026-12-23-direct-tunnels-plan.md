@@ -115,7 +115,10 @@ learns the same call).
   since 2.1.38 (`meet.hub_id_for`), now for every station and every camera. The device sends its secret and its public
   key; the Worker works the id out and refuses any other. Nobody can take a record by knowing its id, and a WireGuard key
   no longer tells where its owner is.
-- **The camera makes its secret itself** (`meet.token`, exists) and never gives it away. The second secret, the pass that a
+- **The camera makes its secret itself** and never gives it away: a file of its own, `box.token` (as built, PR 2;
+  accepted 2026-12-23). `meet.token` stays untouched for the older `/v1/where` calls, where the Worker keeps the first token
+  it saw for an id: a new secret there would lock the camera out of its own old record, which the hub path of release A
+  still needs. `meet.token` goes together with those calls in PR 11. The second secret, the pass that a
   station makes and puts on the camera (`cloud.token`, `camera_pass.py`), is dropped: one thing less, and nothing for the
   first caller to pin.
 - **The camera's entry in a group is bound to the real camera.** `camera` answers with a one-time word (10 min). The
@@ -169,8 +172,9 @@ May be split in two: 2a = tunnels, 2b = access.
   older firmware reads them after a rollback.
 - **Taking away is one act:** tunnel peer, SSH key with its open sessions, control slot (PR 3), its note, and
   `/etc/uhagent.boot` when that station wrote it. Then the camera looks again at once, so the ✓ comes in seconds. The
-  camera makes a new secret at the next preparation (the removed person could have read the old one), and the camera's
-  password changes as now.
+  camera makes a new secret (`box.token`) at the next preparation (the removed person could have read the old one), and
+  the camera's password changes as now. dropbear does not tell whose session is whose, so after a removal **every** open
+  SSH session is closed (the other stations log in again by themselves); on the ground only, like the removal itself.
 - **At power-on the camera asks before it admits.** The question runs beside the rest of the start. Until the door opens there
   are no station peers in the tunnel, no SSH and no agent slot. The door opens at the first of:
   - the cloud answered and `gone` was carried out;
@@ -184,7 +188,9 @@ May be split in two: 2a = tunnels, 2b = access.
   controller's own word goes before the notes *for taking away only*; for every change made by a station any fresh
   `armed=1` still refuses. Armed while the cloud was answering: nothing is done, asked again after landing.
 - Is the start slower? The agent starts late in the boot anyway, so with internet the door should be open by then **[U]**:
-  bench items 16 and 17.
+  bench items 16, 17 and 18. As built: SSH and the boot agent wait for the door, also on a camera whose station list was
+  written by 2.1.48/2.1.49 (`uhwg peer set`); a camera with no list waits for nothing. The init scripts open the door
+  themselves after 30 s, whatever the watch does.
 - Tests: the firmware repo's `uhwg` tests plus the bench of PR 5 run with `--uhwg PATH`.
 
 Dependency on «camera-ab»: its design keeps `/etc` in the part shared by both copies, so an older firmware must be able
@@ -353,7 +359,7 @@ to take away, the camera's own question to the Worker, signed with the camera's 
 | **One PC removed** | the same for that `node` only; the person's other PCs go on | the same |
 | **…and the camera is off** | «камера ще не вмикалась», without a time limit | camera on with internet: gone **before** anybody is let in. Without internet: it opens by its old list and asks every 10 s; first answer on the ground = gone |
 | **Camera to another group** | old group's cloud entry gone | next look: stations of *other* accounts go, the owner's PCs stay. The new group's are written at the next preparation. Its address stays unless it clashes |
-| **«Втрачено»** | every station drops the camera at once (today only the hub had to); cloud entry marked lost; password rotated | on next contact the camera wipes `wg.key`, `meet.token`, config, peers, as now |
+| **«Втрачено»** | every station drops the camera at once (today only the hub had to); cloud entry marked lost; password rotated | on next contact the camera wipes `wg.key`, `meet.token`, `box.token`, config, peers, as now |
 | **Stock restore** | tunnel and list go with the firmware; station clears the camera's `wg`, `meet`, `address` in the cloud, others drop the peer | Uhiles again = new key, new secret, new address, normal preparation |
 | **Member leaves / group deleted** | as «removed», for all their PCs / all other accounts | |
 
@@ -469,6 +475,11 @@ PC 1 = the present group PC. PC 2 = a second account in the group. Two different
 15. Let PC 2 back in: approval by the owner, then as item 2. Black box and journal of both PCs saved.
 16. Armed: power the **camera** off and on. Seconds to video and sticks, against 2.1.48: not slower.
 17. Time from power-on to «▶ possible»: with internet, with the router's internet off, without a router; against 2.1.48.
+18. The door, measured on the camera (`logread`, the lines of `uhwg`): seconds from power-on until SSH answers and until
+    the agent answers, in four cases, each against 2.1.49 on the same camera. Expected: with internet 1–3 s after the
+    network is up; the cloud blocked on the router: 10 s; no route at all (cable straight into the PC): 5 s; restarted
+    armed: at once. Never more than 30 s. Also: the camera's clock at power-on (a wrong clock fails the cloud's
+    certificate, which must end as «the cloud is silent», 10 s).
 
 Repeat 1, 3 and 5 on the ArduPilot drone. After release B: 1, 3, 5, 7, 10, 16.
 
