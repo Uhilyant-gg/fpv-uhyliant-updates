@@ -29,6 +29,8 @@
 //   on the owner's bill. At most TURN_PER_HOUR answers per hub id and per caller address an hour.
 //   Also (direct tunnels, PR 1) Authorization: Bearer <account id>.<session> of an account that is in a group: every
 //   station then has its own tunnel end and no hub to relay for it. <id> is that station's own id; counted per account.
+//   Only the accounts the owner names: the worker secret TURN_ACCOUNTS lists their e-mails (comma-separated); any
+//   other account gets 501 like a worker without a key, as a hub that is not in TURN_HUBS does.
 //
 // Storage (owner, 2026-12-08: video back in under 10 s after the PC changed network): one Durable Object per id,
 // SQLite-backed (the kind the free plan has). A new record is seen by the next read wherever it comes from; Workers
@@ -184,6 +186,15 @@ function allowedHubs(env) {
   );
 }
 
+function allowedAccounts(env) {
+  return new Set(
+    String(env.TURN_ACCOUNTS || "")
+      .split(/[\s,]+/)
+      .map((v) => v.trim().toLowerCase())
+      .filter((v) => v.includes("@")),
+  );
+}
+
 async function turnCredentials(request, env, id, ip) {
   if (request.method !== "POST") return json({ error: "method" }, 405);
   if (!ID.test(id)) return json({ error: "not found" }, 404);
@@ -192,9 +203,11 @@ async function turnCredentials(request, env, id, ip) {
   const session = token.match(SESSION);
   if (session) {
     // A signed-in station of a group: its own tunnel end, counted per account.
-    if (!(await sessionEmail(request, env))) return json({ error: "session" }, 401);
+    const email = await sessionEmail(request, env);
+    if (!email) return json({ error: "session" }, 401);
     if (!(await inGroup(env, session[1]))) return json({ error: "taken" }, 403);
-    if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return json({ error: "no turn" }, 501);
+    if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN || !allowedAccounts(env).has(String(email).toLowerCase()))
+      return json({ error: "no turn" }, 501);
     const account = env.WHERE.get(env.WHERE.idFromName("turn-account:" + session[1]));
     if (!(await account.hit(TURN_PER_HOUR))) return json({ error: "too many" }, 429);
   } else {

@@ -64,7 +64,7 @@
  *                             uhguard counts the station as there while it comes; empty = not written)
  *   start=1                   (direct tunnels, PR 3: this station knows «a key of its own per start»: see struct slot.
  *                              Also a line of a station's key file. Without it: the key as it is, as before)
- *   armed=/tmp/uhagent.armed  (what the flight controller itself says, «armed=1|0|u» and «at=<uptime s>», for Uhiles'
+ *   armed=/tmp/uhagent.armed  (what the flight controller itself says, «armed=1|0|u», «at=<uptime s>», «fly=1|0», for Uhiles'
  *                              uhwg: see «Is the drone armed?»; empty = not written)
  *   take=1                    (the agent the image starts at boot, S97uhagent: status only, but the station whose key it
  *                              has may give it the controls, type 11: see «the controls after a restart in flight»)
@@ -856,8 +856,8 @@ static long uptime_whole(void) {
  *            mavlink_runtime.py): base_mode bit 7, MAV_MODE_FLAG_SAFETY_ARMED (ArduPilot, PX4);
  *   CRSF     nothing says it: unknown.
  * Unknown is a normal answer: no flight controller, CRSF only, no station asking for the data (the port is read only
- * then), or nothing heard for ARMED_FRESH_MS. The camera's own scripts (Uhiles uhwg) read the note: «armed=1|0|u»
- * and «at=<uptime s>», written whole at every change and every ARMED_EVERY_MS while something is known. */
+ * then), or nothing heard for ARMED_FRESH_MS. The camera's own scripts (Uhiles uhwg) read the note: «armed=1|0|u»,
+ * «at=<uptime s>» and «fly=1|0», written whole at every change and every ARMED_EVERY_MS. */
 #define ARMED_FRESH_MS 3000
 #define ARMED_EVERY_MS 1000
 static int armed_last = -1;  /* 1 armed, 0 disarmed, -1 never heard */
@@ -938,17 +938,20 @@ static void armed_feed(const uint8_t *p, int n, int64_t now) {
 
 static void armed_note(int64_t now) {
     static int64_t last = 0;
-    static int said = -2;
+    static int said = -2, said_fly = -1;
     int a = armed_now(now);
-    if (!armed_path[0] || (a == said && (a < 0 || now - last < ARMED_EVERY_MS))) return;
+    /* «fly»: armed cannot be asked here and a pilot holds the controls with his channels going out, so the drone may
+     * be flying (the very rule that keeps the pilot's slot, slot_forget). It stays while his link is silent. */
+    int fly = a < 0 && control && last_frame_ms >= 0;
+    if (!armed_path[0] || (a == said && fly == said_fly && now - last < ARMED_EVERY_MS)) return;
     long up = uptime_whole();
     if (up < 0) return;
     char tmp[160];
     snprintf(tmp, sizeof tmp, "%s.new", armed_path);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "armed=%s\nat=%ld\n", a < 0 ? "u" : a ? "1" : "0", up);
-    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) { last = now; said = a; }
+    fprintf(f, "armed=%s\nat=%ld\nfly=%d\n", a < 0 ? "u" : a ? "1" : "0", up, fly);
+    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) { last = now; said = a; said_fly = fly; }
 }
 
 /* A signed status request came (from any station): its time for uhguard, «at=<uptime s>», written whole (a new file
