@@ -40,12 +40,13 @@
 //   unstation {node}                   the station's member, or the owner («Забрати доступ»): then the PC stays off
 //   allow    {node, approve}           owner: a PC that waits gets its place (or not); a PC taken off may come again
 //   access   {camera}                  any member, a camera of this group → {ver, stations: [{node, wgKey, ssh, meet,
-//                                      address}]}: the list a station writes onto that camera. No names, no e-mails;
-//                                      only stations that said all of it; never the group server's own key (it is the
-//                                      hub's peer on the camera)
+//                                      address}], hub: {node, ssh} | null}: the list a station writes onto that
+//                                      camera. No names, no e-mails; only stations that said all of it. The group
+//                                      server's own key is never a station here (it is the hub's peer on the camera):
+//                                      `hub` gives its SSH key alone
 //   data     {kind, value}             any member: settings | passwords | flight, an object of up to 12 KB each, read
 //                                      back as group.data[kind] = {value, at, by}
-//   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?}   the hub's account (or the owner)
+//   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?, ssh?}   the hub's account (or the owner)
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
 //            {…, bind: true}           (direct tunnels, PR 1) → also {word}: a one-time word (10 min) the station writes
@@ -549,7 +550,8 @@ export class Groups extends DurableObject {
             if (s.ssh && s.meet && s.address) stations.push({ node, wgKey: s.wgKey, ssh: `${s.ssh} uh-${node}`, meet: s.meet, address: s.address });
           }
         stations.sort((a, b) => (a.node < b.node ? -1 : 1));
-        return answer({ ver: group.version, stations });
+        const hub = group.hub && group.hub.ssh ? { node: group.hub.node, ssh: `${group.hub.ssh} uh-${group.hub.node}` } : null;
+        return answer({ ver: group.version, stations, hub });
       }
       case "data": {
         const kind = String(body.kind || "");
@@ -575,7 +577,11 @@ export class Groups extends DurableObject {
         const before = (group.hub && group.hub.applied) || 0;
         const applied = Number.isInteger(body.applied) ? Math.min(Math.max(body.applied, 0), group.passwordGen) : before;
         if (applied !== before) changed = true;
-        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied };
+        // the server PC's own SSH key: the cameras' list of logins needs it (access); kept while it is not said
+        const said = String(body.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
+        const ssh = SSH_KEY.test(said) ? said : (group.hub && group.hub.key === key && group.hub.ssh) || "";
+        if (ssh !== ((group.hub && group.hub.ssh) || "")) changed = true;
+        group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied, ...(ssh ? { ssh } : {}) };
         for (const m of Object.values(group.members))
           for (const [n, s] of Object.entries(m.stations || {})) {
             const address = String(addresses[n] ?? s.wgAddress);
