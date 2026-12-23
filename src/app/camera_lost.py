@@ -180,8 +180,12 @@ class CameraLost(QObject):
             wg = "no-group"
             wipe = self._wipe(device_id)
             try:
+                direct = getattr(self._wireguard, "direct_of", lambda _id: "")
                 if self._wireguard is not None and self._wireguard.address_of(device_id):
                     wg = "closed" if self._wireguard.remove(device_id) else "failed"
+                elif self._wireguard is not None and direct(device_id):
+                    self._wireguard.remove(device_id)  # only this station's own peer: it goes with the camera
+                    wg = "closed"
                 elif self._ours(device_id) and hasattr(self._group, "remove_camera_wireguard"):
                     wg = self._group.remove_camera_wireguard(device_id)  # a member: the hub is the server's PC
             except Exception:  # noqa: BLE001 - said on the archive card, tried again from there

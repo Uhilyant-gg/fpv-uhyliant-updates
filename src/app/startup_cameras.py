@@ -131,6 +131,7 @@ def build(rt):
     )
     # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
     wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
+    wireguard_hub.wayChanged.connect(connections.wgWayChanged)
 
     group.attach(d, connections)
     # Nothing deletes a camera that is flown now, by this station or by another pilot of the group.
@@ -259,7 +260,12 @@ def build(rt):
         presence=lambda device_id: connections.presence.get(device_id, 'offline'),
         flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
         touch=camera_touch,
+        access=lambda device_id, key, box: group.camera_access(device_id, key, box),
+        access_sig=lambda device_id: group.camera_access_sig(device_id),
     )
+    group.access_notes = camera_prepare.access_notes
+    camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
+    group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).

@@ -357,6 +357,7 @@ def build(rt):
             record = next((x for x in d.items if x.get('id') == device_id), {})
             return camera_logs.candidates(
                 connections.control_host(device_id),
+                wireguard_hub.direct_of(device_id),
                 wireguard_hub.address_of(device_id),
                 record.get('host'),
                 d.last_seen_address(device_id),

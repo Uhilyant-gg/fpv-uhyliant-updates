@@ -488,8 +488,30 @@ class GroupRuntime(QObject):
 
     def _this_station(self) -> dict:
         """This PC's station as its cloud group knows it (a worker thread reads the key); {} without WireGuard."""
-        key = self.wireguard_hub.own_key() if self.wireguard_hub is not None else ''
-        return {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]} if key else {}
+        hub = self.wireguard_hub
+        key = hub.own_key() if hub is not None else ''
+        if not key:
+            return {}
+        out = {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]}
+        # what a direct tunnel needs of this PC: said only when all of it is there (cloud_groups._say_station)
+        box = getattr(hub, 'direct_box', lambda: '')()
+        ssh = ' '.join(self._own_ssh_key().split()[:2])
+        if box and ssh:
+            from version import VERSION
+
+            out.update(v=str(VERSION), ssh=ssh, meet=box)
+        return out
+
+    def camera_access(self, device_id, camera_key, box) -> dict:
+        """The stations a camera lets in, for camera_prepare (a worker thread)."""
+        cameras = getattr(self, 'cloud_cameras', None)
+        if cameras is None or not self._cloud_on():
+            return {'state': 'alone'}
+        return cameras.access_for(device_id, camera_key, box)
+
+    def camera_access_sig(self, device_id) -> str:
+        cameras = getattr(self, 'cloud_cameras', None)
+        return cameras.access_sig(device_id) if cameras is not None and self._cloud_on() else 'alone'
 
     def this_node(self) -> str:
         return self._this_station().get('node', '')
@@ -1360,7 +1382,9 @@ class GroupRuntime(QObject):
     @Property('QVariantList', notify=changed)
     def cameraNotes(self):
         """The cameras the cloud did not take into the group, and why."""
-        return plain(self.cloud_cameras.notes()) if self._cloud_on() and self.cloud_cameras is not None else []
+        notes = self.cloud_cameras.notes() if self._cloud_on() and self.cloud_cameras is not None else []
+        added = getattr(self, 'access_notes', None)  # camera_prepare: «нова станція отримала доступ»
+        return plain(list(notes) + (list(added()) if callable(added) else []))
 
     @Property('QVariantMap', notify=changed)
     def flights(self):

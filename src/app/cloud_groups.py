@@ -43,6 +43,7 @@ TEXT = {
     'owned': 'Ця камера належить іншому акаунту.',
     'in group': 'Ця камера вже в іншій групі.',
     'taken': 'Ця станція вже є в групі під іншим акаунтом.',
+    'barred': 'Власник групи забрав доступ у цього ПК. Повернути його може лише власник («Сервер групи»).',
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
 }
@@ -450,12 +451,15 @@ class CloudGroup(QObject):
         idle = bool(self._idle())
         applied = int(self._entry().get('appliedGen') or 0)
         again = self.this_station if self._cache.get('again') and idle and hub is None else None
+        say = self.this_station if idle and hub is None else None
 
         def job():
             version, group = self._client.read(session, gid, since)
             group = group if group is not None else self.group
             if again is not None:
                 version, group = self._put_back(session, gid, version, group, again())
+            elif say is not None:
+                version, group = self._say_station(session, gid, version, group, say())
             followed = self._follow(session, gid, group, hub, applied) if hub is not None and idle else None
             return version, group, followed
 
@@ -488,6 +492,38 @@ class CloudGroup(QObject):
         on another one), it comes back by itself. Only then: a station taken off by the owner stays off."""
         self._cache['again'] = bool(self._gid) and self.hub is None
         self.refresh()
+
+    def _say_station(self, session, gid, version, group, station):
+        """This PC's station tells the group what a direct tunnel needs of it (its version, SSH key, mailbox), when the
+        group does not have it yet (worker thread, on the ground). A PC that is not in the group is not put into it
+        here (``_put_back`` does that, only after the password was typed)."""
+        mine = my_station(group, station.get('node', ''))
+        said = {k: station.get(k) for k in ('v', 'ssh', 'meet') if station.get(k)}
+        if not mine or not said or all(mine.get(k) == v for k, v in said.items()):
+            return version, group
+        try:
+            answer = self._client.act(session, gid, 'station', station)
+        except cloud_api.CloudError as error:
+            if error.code == 'offline':
+                raise
+            return version, group
+        if int(answer.get('version') or 0) <= version:
+            return version, group
+        return self._client.read(session, gid, -1)
+
+    def call_now(self, action, body, gid=None):
+        """One call about the group, waited for (a worker thread; camera_prepare while it holds a camera's session).
+        → (error code or '', answer)."""
+        gid = gid or self._gid
+        session = self._session()
+        if not gid or session is None:
+            return 'session', {}
+        try:
+            return '', dict(self._client.act(session, gid, action, body) or {})
+        except cloud_api.CloudError as error:
+            return error.code, {}
+        except Exception:  # noqa: BLE001 - said as no answer
+            return 'offline', {}
 
     def _put_back(self, session, gid, version, group, station):
         """This PC's station in the group again when it is not there (worker thread)."""
@@ -587,6 +623,8 @@ class CloudGroup(QObject):
         # A station still in flight keeps the old generation «not applied»: the password changes after it lands.
         applied = applied_gen if plan['wait'] or any(n in addresses for n in plan['remove']) else gen
         body = {'node': state.node_id, 'key': wg.hub_key(), 'endpoints': list(wg.endpoints() or [])[:8]}
+        # the server PC's own SSH key: a member's station writes it onto the group's cameras with the others (access)
+        ssh = ' '.join(str((self.this_station() if self.this_station else {}).get('ssh') or '').split()[:2])
         known = {
             s.get('node'): s.get('wgAddress', '') for m in group.get('members') or [] for s in m.get('stations') or []
         }
@@ -595,9 +633,11 @@ class CloudGroup(QObject):
             or hub_info.get('node') != body['node']
             or list(hub_info.get('endpoints') or []) != body['endpoints']
             or any(known.get(n, a) != a for n, a in addresses.items())
+            or (ssh and hub_info.get('ssh') != ssh)
             or (applied > int(hub_info.get('applied') or 0) and self._applied_said != (applied, gid))
         ):
-            self._client.act(session, gid, 'hub', dict(body, addresses=addresses, applied=applied))
+            said = dict(body, addresses=addresses, applied=applied, **({'ssh': ssh} if ssh else {}))
+            self._client.act(session, gid, 'hub', said)
             self._applied_said = (applied, gid)  # once: a cloud before 2.1.49 does not keep it
         return applied
 

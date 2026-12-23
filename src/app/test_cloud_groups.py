@@ -389,3 +389,48 @@ def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     assert joined == ['10.47.0.9'] and account.server_info()['wg']['address'] == '10.47.0.9'
     runtime.cloud.refresh()
     assert len(joined) == 1
+
+
+def test_a_station_says_what_a_direct_tunnel_needs_of_it_once_and_only_when_it_is_in_the_group(tmp_path):
+    one = station(1)
+    ssh = 'ssh-ed25519 ' + 'A' * 68
+    mine = dict(one, v='2.2.0', ssh=ssh, meet='a' * 32)
+    client = FakeClient(a_group(one))
+    ground = {'idle': False}
+    group = cloud(tmp_path, client, idle=lambda: ground['idle'])
+    group.this_station = lambda: dict(mine)
+    group.link('g' * 32)
+    assert not [c for c in client.calls if c[0] == 'station'], 'not in flight'
+    ground['idle'] = True
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'station']
+    assert len(said) == 1 and (said[0]['v'], said[0]['ssh'], said[0]['meet']) == ('2.2.0', ssh, 'a' * 32)
+    client.group = a_group(dict(one, v='2.2.0', ssh=ssh, meet='a' * 32))
+    group.refresh()
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1, 'the group has it: nothing is sent'
+    # a PC the owner took off is never put back by this
+    client.group = a_group()
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1
+    # one call waited for (camera_prepare): the answer, or the reason
+    assert group.call_now('access', {'camera': 'c' * 64}) == ('', {'version': 8, 'code': 'UH-2222-3333-4444'})
+    client.act = lambda *a: (_ for _ in ()).throw(cloud_api.CloudError('offline'))
+    assert group.call_now('access', {'camera': 'c' * 64}) == ('offline', {})
+
+
+def test_the_group_server_says_its_own_ssh_key_with_the_hub(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    client = FakeClient(a_group(hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    ssh = 'ssh-ed25519 ' + 'B' * 68
+    group.this_station = lambda: {'node': 'f' * 10, 'wgKey': twh.key(3), 'name': 'ПК', 'ssh': ssh + ' uhyliant-station'}
+    group.link('g' * 32, (state, hub))
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert said[-1]['ssh'] == ssh, 'the key alone, no comment'
+    assert not [c for c in client.calls if c[0] == 'station'], 'the server PC is never a station of the list'
+    client.group = a_group(hub_node=state.node_id)
+    client.group['hub'].update(ssh=ssh, key=hub.hub_key(), endpoints=said[-1]['endpoints'], applied=said[-1]['applied'])
+    count = len(said)
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'

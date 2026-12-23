@@ -416,3 +416,22 @@ def test_the_cloud_client_asks_the_mailbox(monkeypatch):
     assert client.look("not-an-id", "s", {}) == (404, None) and len(calls) == 1
     monkeypatch.setattr(client, "_call", lambda *a, **kw: (403, {}))
     assert client.look(BOX1, "s", {}) == (403, None)
+
+
+def test_the_host_of_a_camera_is_picked_by_one_rule():
+    pick = dt.pick
+    assert pick("", False, False, False, False, False) == ""
+    assert (
+        pick("", True, False, False, False, True) == "direct"
+        and pick("direct", False, False, True, False, True) == "hub"
+    )
+    # on the ground: direct whenever it answers
+    assert (
+        pick("hub", True, True, True, True, False) == "direct"
+        and pick("direct", True, False, True, False, False) == "hub"
+    )
+    # in flight: only away from a silent host to one that answers
+    assert pick("direct", True, False, True, False, True) == "direct"
+    assert pick("direct", True, False, True, True, True) == "hub"
+    assert pick("hub", True, True, True, True, True) == "hub" and pick("hub", True, True, True, False, True) == "direct"
+    assert pick("", True, True, True, True, True) == "direct", "nothing chosen yet: as on the ground"

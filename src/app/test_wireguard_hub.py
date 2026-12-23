@@ -1186,3 +1186,60 @@ def test_a_member_finds_a_hub_that_moved_to_an_address_it_was_never_told(tmp_pat
     applied = len(backend.requests)
     member.checkReach()
     assert len(backend.requests) == applied, "the same place: nothing applied again"
+
+
+def test_one_connection_two_hosts_direct_while_it_answers_else_the_hub(tmp_path):
+    """«Через WireGuard» of a member's camera: its direct address while it answers there, its place on the group's hub
+    when it does not; while a drone is flown nothing is moved unless the present host is silent and the other answers."""
+    (tmp_path / "o").mkdir()
+    owner = hub(tmp_path / "o", FakeBackend())
+    owner.checkReach()
+    member = hub(tmp_path, MemberBackend(), member=True, server=Server(owner))
+    member.checkReach()
+    member.camera_config("cam-m", key(7))
+    on_hub = member.address_of("cam-m")
+    assert member.way_of("cam-m") == "hub" and member.camera_host("cam-m") == on_hub
+    assert member.own_address_for("cam-m") == member.own_address()
+    direct = member.direct_camera("cam-m", key(7), BOX)
+    heard, flying, moved = {direct}, [False], []
+    member._agent_alive = lambda ip: ip in heard
+    member.flying = lambda: flying[0]
+    member.wayChanged.connect(moved.append)
+    member.waysTick()
+    assert member.way_of("cam-m") == "direct" and moved == ["cam-m"]
+    assert (member.camera_host("cam-m"), member.own_address_for("cam-m")) == (direct, member.direct_address())
+    # in flight: the direct path went silent, the hub's is not known to answer → nothing moves
+    flying[0] = True
+    heard.clear()
+    member._direct.silent.add("cam-m")
+    member._direct._ever = True
+    member.waysTick()
+    assert member.way_of("cam-m") == "direct" and moved == ["cam-m"]
+    # the camera answers through the hub: the way changes at once, and back only when the hub's falls silent
+    heard.add(on_hub)
+    member.waysTick()
+    assert member.way_of("cam-m") == "hub" and moved == ["cam-m"] * 2 and member.camera_host("cam-m") == on_hub
+    heard.add(direct)
+    member._direct.silent.clear()
+    member.waysTick()
+    assert member.way_of("cam-m") == "hub", "a flight that works is not moved"
+    flying[0] = False
+    member.waysTick()
+    assert member.way_of("cam-m") == "direct", "on the ground: the direct path whenever it answers"
+    # the camera is taken off: no way is kept for it
+    member.remove("cam-m")
+    member.waysTick()
+    assert member.way_of("cam-m") == "" and member.camera_host("cam-m") == ""
+
+
+def test_the_hub_pc_talks_to_its_own_camera_through_the_hub_only(tmp_path):
+    runtime = hub(tmp_path, FakeBackend())
+    runtime.checkReach()
+    runtime.camera_config("cam-1", key(1))
+    runtime.direct_camera("cam-1", key(1), BOX)
+    runtime._agent_alive = lambda ip: True
+    runtime.waysTick()
+    assert runtime.way_of("cam-1") == "hub" and runtime.camera_host("cam-1") == runtime.address_of("cam-1")
+    # a camera that is only this station's own peer (no hub place): direct, there is nothing else
+    runtime.direct_camera("cam-2", key(2), BOX)
+    assert runtime.way_of("cam-2") == "direct" and runtime.camera_host("cam-2") == runtime.direct_of("cam-2")

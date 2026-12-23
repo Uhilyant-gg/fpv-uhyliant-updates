@@ -347,3 +347,14 @@ def test_a_camera_not_ours_is_never_logged_into_at_lost(devices):
     )
     assert runtime.markLost(did)
     assert called == [] and "wipe" not in item(devices, did)["archiveInfo"]
+
+
+def test_a_lost_camera_that_is_only_this_stations_own_peer_leaves_the_tunnel_too(devices):
+    """Direct tunnels: a camera with no place on a hub is still this station's peer; «Втрачено» takes it off."""
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    hub = Hub(address="", ok=False)  # not a camera of the hub: remove() says so, the direct peer goes all the same
+    hub.direct_of = lambda device_id: "10.72.0.9"
+    runtime = CameraLost(devices, Connections(), Group(), Agent(), None, None, run_async=False, wireguard=hub)
+    assert runtime.markLost(did)
+    assert hub.removed == [did]
+    assert item(devices, did)["archiveInfo"]["access"].startswith("closed")

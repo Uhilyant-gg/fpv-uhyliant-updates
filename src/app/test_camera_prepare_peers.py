@@ -1,0 +1,257 @@
+"""camera_prepare writes the stations a camera lets in (camera_peers; plan «прямі тунелі», PR 7): once, whole, on the
+ground, confirmed in the same session; a camera or a group that is not ready keeps the way before."""
+
+import camera_peers
+import station_ssh_key
+import wireguard_hub
+from group_server import wg_node
+from test_camera_peers import key, ssh, station
+from test_camera_prepare import Camera, Passwords, camera_item, make
+
+CAMERA_KEY = 'Z' * 43 + '='
+BOX = 'b' * 32
+HUB_CONFIG = 'address=10.47.1.0/16\nallowed=10.47.0.0/16\nhub_key=' + 'H' * 43 + '=\nendpoint=192.168.1.2:51847\n'
+
+
+class Hub:
+    """wireguard_hub.WireGuardHub as camera_prepare uses it; n: which station of the tests this PC is."""
+
+    def __init__(self, n=1, member=True):
+        self.n, self.member, self.direct = n, member, []
+
+    def ready(self):
+        return True
+
+    def settled(self):
+        return True
+
+    def signature(self):
+        return 'sig'
+
+    def address_of(self, camera_id):
+        return '10.47.1.0'
+
+    def camera_config(self, camera_id, camera_key, has=None):
+        return HUB_CONFIG
+
+    def own_key(self):
+        return key(self.n)
+
+    def direct_address(self):
+        return f'10.64.0.{self.n + 2}'
+
+    def direct_box(self):
+        return f'{self.n:032x}'
+
+    def member_now(self):
+        return self.member
+
+    def direct_camera(self, camera_id, camera_key, box=None, n=None):
+        self.direct.append((camera_id, camera_key, box))
+        return '10.72.0.9'
+
+
+class KeyStore(Passwords):
+    def __init__(self, n=1):
+        super().__init__()
+        self.ssh_key = type('K', (), {'public_line': lambda _self: ssh(n) + ' uhyliant-station'})()
+
+
+class Uhwg(Camera):
+    """A camera with the direct tunnels (``api``: what its uhwg says)."""
+
+    def __init__(self, api=2, armed=False, **kw):
+        super().__init__(**kw)
+        self.api, self.armed = api, armed
+        self.conf, self.peers, self.keys, self.pending, self.applied, self.kept, self.refuse_code = (
+            '',
+            [],
+            '',
+            '',
+            [],
+            [],
+            0,
+        )
+
+    def shell(self, host, user, password):
+        session = super().shell(host, user, password)
+        camera, run = self, session.run
+
+        def answer(command):
+            if command == camera_peers.STATUS_COMMAND:
+                api = f'api={camera.api}\nbox={BOX}\n' if camera.api else ''
+                return 0, f'pub={CAMERA_KEY}\n{api}pending={"yes" if camera.pending else "no"}\nflying=no\nstate=up\n'
+            if command == wireguard_hub.PUBKEY_COMMAND:
+                return 0, CAMERA_KEY + '\n'
+            if command == camera_peers.PEER_LIST_COMMAND:
+                return 0, ''.join(
+                    f'peer={k} allowed={a}/32 meet={b or "-"} endpoint=- handshake=-1\n' for k, a, b in camera.peers
+                )
+            if command == f'cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null':
+                return 0, camera.conf
+            if command == station_ssh_key.READ_CAMERA_KEYS:
+                return 0, camera.keys
+            if command.endswith('| /usr/bin/uhwg apply'):
+                if camera.refuse_code:
+                    return camera.refuse_code, ''
+                text = command[len("printf '%s' '") : -len("' | /usr/bin/uhwg apply")]
+                lines = text.splitlines()
+                camera.applied.append(lines)
+                camera.conf = ''.join(
+                    x + '\n' for x in lines if x.split('=')[0] in ('address', 'allowed', 'hub_key', 'endpoint')
+                )
+                camera.peers = sorted(
+                    (p[0], p[1].split('/')[0], '' if p[2] == '-' else p[2])
+                    for p in (x[len('peer=') :].split() for x in lines if x.startswith('peer='))
+                )
+                if any(x.startswith('sshkey=') for x in lines):
+                    camera.keys = ''.join(x[len('sshkey=') :] + '\n' for x in lines if x.startswith('sshkey='))
+                camera.pending = next(x[3:] for x in lines if x.startswith('by='))
+                return 0, ''
+            if command.startswith('/usr/bin/uhwg kept '):
+                node = command.split()[-1]
+                camera.kept.append(node)
+                if camera.pending != node:
+                    return 2, ''
+                camera.pending = ''
+                return 0, ''
+            if '| /usr/bin/uhwg set' in command:
+                camera.conf = ''.join(x + '\n' for x in command.split("'")[3::2] if '=' in x)
+                return 0, ''
+            if 'uhagent.armed' in command or 'armed' in command and camera.armed:
+                return 0, 'armed=1'
+            return run(command)
+
+        session.run = answer
+        return session
+
+
+def group_access(*stations, word='', hub=None, names=None):
+    return lambda device_id, camera_key, box: {
+        'state': 'ok',
+        'stations': [station(n) for n in stations],
+        'hub': hub,
+        'word': word,
+        'address': '',
+        'names': names or {},
+    }
+
+
+def prepared(devices):
+    """The camera is on the home screen as it was just prepared."""
+    item = devices.items[0]
+    item['openipcIdentity'] = {'prepared': devices.prepared['c1']}
+    item['onboardingState'] = 'ready'
+    return item
+
+
+def test_the_group_s_stations_are_written_once_whole_and_confirmed():
+    camera, hub = Uhwg(), Hub(1)
+    names = {wg_node(key(2)): 'Грім · ПК 2'}
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=hub, access=group_access(1, 2, names=names), access_sig=lambda d: 's1'
+    )
+    said = []
+    prep.stationAdded.connect(lambda device_id, who: said.append((device_id, who)))
+    prep.check()
+    noted = devices.prepared['c1']['peers']
+    assert noted == {'state': 'ok', 'stations': 2, 'kept': True, 'word': False, 'sig': 's1'}
+    assert len(camera.applied) == 1 and camera.kept == [wg_node(key(1))], 'kept in the same session'
+    lines = camera.applied[0]
+    assert lines[-1] == f'by={wg_node(key(1))}' and sum(x.startswith('peer=') for x in lines) == 2
+    assert [x for x in lines if x.startswith('address=')][-1].startswith('address=10.7'), 'its direct address too'
+    assert camera.keys.splitlines() == [f'{ssh(n)} uh-{wg_node(key(n))}' for n in (1, 2)]
+    assert hub.direct == [('c1', CAMERA_KEY, BOX)], 'the camera is this station\'s own peer from now'
+    assert said == [('c1', 'Грім · ПК 2')] and 'Грім · ПК 2' in prep.access_notes()[0], 'the pilot is told who got in'
+    assert devices.prepared['c1']['cloudPass'] == {'state': 'direct'}, 'the pass of the way before is not put there'
+    # nothing changed: looked at when due, nothing written, no flash wear
+    prepared(devices)
+    prep._wg_next.clear()
+    prep.check()
+    assert len(camera.applied) == 1 and camera.kept == [wg_node(key(1))]
+    # the group got a third station: the list changes → written again, whole
+    prep._access, prep._access_sig = group_access(1, 2, 3), lambda d: 's2'
+    prep.check()
+    assert len(camera.applied) == 2 and len(camera.peers) == 3 and devices.prepared['c1']['peers']['sig'] == 's2'
+    # a station taken out: it is not in what is written
+    prepared(devices)
+    prep._access, prep._access_sig = group_access(1, 3), lambda d: 's3'
+    prep._wg_next.clear()
+    prep.check()
+    assert [p[0] for p in camera.peers] == sorted([key(1), key(3)])
+    assert f'uh-{wg_node(key(2))}' not in camera.keys
+
+
+def test_a_firmware_before_it_and_a_group_not_ready_keep_the_way_before():
+    for camera, access in ((Uhwg(api=0), group_access(1, 2)), (Uhwg(), lambda *a: {'state': 'wait'})):
+        prep, devices = make(camera, passwords=KeyStore(1), wireguard=Hub(1), access=access, access_sig=lambda d: 's')
+        prep.check()
+        assert camera.applied == [] and camera.kept == []
+        assert devices.prepared['c1']['peers']['state'] in ('old', 'wait')
+        assert devices.prepared['c1']['cloudPass'].get('state') != 'direct', 'the camera\'s pass as before'
+
+
+def test_a_station_outside_the_list_writes_nothing():
+    camera = Uhwg()
+    prep, devices = make(
+        camera, passwords=KeyStore(4), wireguard=Hub(4), access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    assert camera.applied == [] and devices.prepared['c1']['peers']['state'] == 'not-listed'
+
+
+def test_the_group_server_s_pc_writes_the_list_and_is_never_in_it():
+    camera, hub = Uhwg(), Hub(9, member=False)
+    prep, devices = make(
+        camera, passwords=KeyStore(9), wireguard=hub, access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    assert [p[0] for p in camera.peers] == sorted([key(1), key(2)]), 'its key is the hub\'s peer already'
+    assert camera.keys.splitlines()[-1] == f'{ssh(9)} uh-{wg_node(key(9))}' and camera.kept == [wg_node(key(9))]
+    assert hub.direct == [], 'it talks to the camera through its hub'
+    # a PC that is the hub of its own cameras, in no group: nothing to write
+    camera, hub = Uhwg(), Hub(9, member=False)
+    prep, devices = make(
+        camera, passwords=KeyStore(9), wireguard=hub, access=lambda *a: {'state': 'alone'}, access_sig=lambda d: 'alone'
+    )
+    prep.check()
+    assert camera.applied == [] and devices.prepared['c1']['peers']['state'] == 'hub'
+
+
+def test_a_camera_in_no_group_gets_this_station_beside_what_it_has():
+    camera, hub = Uhwg(), Hub(1)
+    camera.peers = [(key(5), '10.64.0.7', '')]
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=hub, access=lambda *a: {'state': 'alone'}, access_sig=lambda d: 'alone'
+    )
+    prep.check()
+    assert [p[0] for p in camera.peers] == sorted([key(1), key(5)]) and camera.keys == '', 'the logins are not touched'
+    assert hub.direct == [('c1', CAMERA_KEY, BOX)]
+
+
+def test_the_cloud_s_word_goes_with_the_list_and_what_was_not_confirmed_is_confirmed_first():
+    camera = Uhwg()
+    camera.pending = wg_node(key(1))  # written before, the link went away before «kept»
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, word='c' * 32), access_sig=lambda d: 's'
+    )
+    prep.check()
+    assert camera.kept == [wg_node(key(1))] * 2, 'the earlier one first'
+    assert 'word=' + 'c' * 32 in camera.applied[0] and devices.prepared['c1']['peers']['word'] is True
+    prepared(devices)
+    assert prep._peers_due('c1', devices.prepared['c1']), 'looked at again until the camera said the word itself'
+
+
+def test_the_camera_refuses_and_nothing_is_said_done():
+    for code, state in ((3, 'armed'), (4, 'full'), (2, 'failed')):
+        camera = Uhwg()
+        camera.refuse_code = code
+        hub = Hub(1)
+        prep, devices = make(
+            camera, passwords=KeyStore(1), wireguard=hub, access=group_access(1, 2), access_sig=lambda d: 's'
+        )
+        prep.check()
+        assert devices.prepared['c1']['peers']['state'] == state and camera.kept == [] and hub.direct == []
+        prepared(devices)
+        assert prep._peers_due('c1', devices.prepared['c1']), 'tried again'
+    assert camera_item()  # fixtures of test_camera_prepare stay as they are

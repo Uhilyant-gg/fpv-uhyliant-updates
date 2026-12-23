@@ -446,3 +446,69 @@ def test_a_deleted_camera_leaves_the_cloud_once_and_is_not_registered_again(worl
     assert one.shown() == {'Два': 'Сокіл'} and one.take_sent() == ['uncamera']
     two.look()
     assert two.shown() == {'Два': 'Сокіл'} and two.take_sent() == ['camera'], 'nor does its own station put it back'
+
+
+# --- the stations a camera lets in (direct tunnels, PR 7) -------------------------------------------------------
+def says(side, n):
+    """This PC's station as group_runtime gives it once WireGuard and the SSH key are there."""
+    who = {'owner': 'A', 'pilot': 'B'}[side.who]
+    ssh = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + who * 43
+    station = {'node': NODES[side.who], 'wgKey': WG[side.who], 'name': f'ПК {n}', 'v': '2.2.0', 'ssh': ssh}
+    side.group.this_station = lambda: dict(station, meet=f'{n:032x}')
+    return ssh
+
+
+def camera_says(url, secret, wg, word):
+    """The camera's own look into its mailbox with the one-time word (uhwg, fpv-uhyliant-firmware)."""
+    import meet
+
+    box = meet.hub_id_for(wg, secret)
+    status, answer = cloud_api.http('POST', f'{url}/v1/look/{box}', {'key': wg, 'word': word}, secret)
+    assert status == 200, answer
+    return box
+
+
+def test_the_stations_of_a_camera_come_from_the_cloud_once_every_station_knows_the_direct_tunnels(world):
+    one, two = world.side('owner'), world.side('pilot')
+    one.items = [camera('c1', mac(1), 'Ніс')]
+    one.look()
+    two.look()
+    wg, secret = 'C' * 43 + '=', 's' * 40
+    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'no station said it knows them yet'
+    first_sig = one.cameras.access_sig('c1')
+    ssh_one = says(one, 1)
+    one.look()
+    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'the other PC was on lately and is older'
+    ssh_two = says(two, 2)
+    two.look()
+    one.look()
+    assert one.cameras.access_sig('c1') != first_sig, 'the cameras are looked at again'
+    # the cloud has not heard from the camera itself: a one-time word goes onto it with the list
+    box = __import__('meet').hub_id_for(wg, secret)
+    got = one.cameras.access_for('c1', wg, box)
+    assert got['state'] == 'ok' and len(got['word']) == 32 and got['address'] == ''
+    assert {s['node']: s['ssh'] for s in got['stations']} == {
+        NODES['owner']: f'{ssh_one} uh-{NODES["owner"]}',
+        NODES['pilot']: f'{ssh_two} uh-{NODES["pilot"]}',
+    }
+    assert got['names'][NODES['pilot']] == 'Грім · ПК 2'
+    # another member's station gets the same list and never a word for a camera that is not its account's
+    two.items = [camera('c1', mac(1), 'Ніс', identity={'groupAddedBy': 'x'})]
+    theirs = two.cameras.access_for('c1', wg, box)
+    assert theirs['state'] == 'ok' and theirs['word'] == '' and len(theirs['stations']) == 2
+    # the camera said the word itself: its key and mailbox are in the group, no word any more, its address is the group's
+    assert camera_says(world.url, secret, wg, got['word']) == box
+    one.look()
+    again = one.cameras.access_for('c1', wg, box)
+    assert again['word'] == '' and again['address'].startswith('10.7')
+    assert one.cameras.access_sig('c1') != first_sig
+    # offline: nothing is given, nothing is written
+    one.online = False
+    assert one.cameras.access_for('c1', wg, box)['state'] == 'wait'
+
+
+def test_a_station_in_no_group_is_alone_on_its_camera(world, tmp_path):
+    lone = world.side('owner', group='', folder='lone')
+    lone.items = [camera('c1', mac(1), 'Ніс')]
+    assert lone.cameras.access_for('c1', 'C' * 43 + '=', 'd' * 32) == {'state': 'alone'}
+    assert lone.cameras.access_sig('c1') == 'alone'

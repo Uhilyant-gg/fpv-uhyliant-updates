@@ -100,6 +100,21 @@ def endpoints_of(letter, ipv6_here: bool, lan: str = "", public: str = "") -> li
     return out[:6]
 
 
+def pick(way: str, direct: bool, direct_alive: bool, hub: bool, hub_alive: bool, flying: bool) -> str:
+    """Which of its two hosts a camera is talked to at over WireGuard: "direct", "hub" or "" (neither).
+
+    ``direct`` / ``hub``: the camera has that address at all; ``*_alive``: it answers there. On the ground the direct
+    one whenever it answers. While a drone is flown the present host is left only when it is silent and the other one
+    answers (the rule link_auto has for the video's path): nothing is moved under a flight that works."""
+    if not direct or not hub:
+        return "direct" if direct else ("hub" if hub else "")
+    if flying and way in ("direct", "hub"):
+        other = "hub" if way == "direct" else "direct"
+        here, there = (direct_alive, hub_alive) if way == "direct" else (hub_alive, direct_alive)
+        return other if not here and there else way
+    return "direct" if direct_alive else "hub"
+
+
 class Book:
     """camera id -> {key, ip, n, box}, kept in a small JSON file (public data only)."""
 
@@ -211,6 +226,7 @@ class Direct:
         self.state = ""  # "", "ok", "refused" (the cloud does not take this station's id), "unreachable"
         self.public_ip = ""
         self._since = clock()
+        self._ever = False
         self._looked = -1e18
         self._calm = False
         self._knocked: dict[str, tuple[float, bool]] = {}
@@ -240,6 +256,10 @@ class Direct:
         """This PC moved, a camera went silent or the pilot asked: the fast pace again, a look at once."""
         self._since = self._clock()
         self._looked = -1e18
+
+    def looked(self) -> bool:
+        """At least one look was made in this run: «silent» says something."""
+        return self._ever
 
     def due(self) -> bool:
         if not self._client or not self.book.items():
@@ -297,6 +317,7 @@ class Direct:
             self._since = now  # a camera that was there went silent: the fast pace from now
         self.silent, self._calm = silent, not silent
         self._looked = now
+        self._ever = True
         lan, v6 = self._gather()
         want = sorted({one["box"] for one in cameras.values() if one["box"]})
         rec = meet.hub_record(self._port(), [v6] if v6 else [], [lan] if lan else [], inside=LISTEN_PORT)

@@ -1036,6 +1036,7 @@ class WireGuardHub(QObject):
     _netLooked = Signal(object)
     # This PC changed network (another Wi-Fi / Starlink / SIM): the station's other parts follow it at once.
     networkChanged = Signal()
+    wayChanged = Signal(str)  # a camera is talked to at its other WireGuard host from now (camera id)
 
     def __init__(
         self,
@@ -1119,6 +1120,10 @@ class WireGuardHub(QObject):
         self._renew = False  # the setup said the key cannot be relied on: the next press may make a new one
         self._direct_busy = False
         self._direct_worker = gui_offload.Worker("wireguard-direct")
+        self._ways: dict[str, str] = {}  # camera id -> "direct" | "hub": the host it is talked to at now
+        self._way_heard: set[str] = set()  # cameras whose agent was answering on the direct path a second ago
+        self._hub_knock: dict[str, bool] = {}  # a member's own knock at a camera's hub address (the direct one silent)
+        self._agent_alive = _agent_alive
         self._net_note = ""  # this PC's own network sits on the drones' addresses (said in «Зв’язок»)
         self._clash_seen, self._clash_note = None, ""
         self._direct = direct
@@ -1239,6 +1244,10 @@ class WireGuardHub(QObject):
         if self._member():
             return bool(self._joined.get("endpoints"))
         return bool(self._reach) and self._reach.get("state") != "checking"
+
+    def member_now(self) -> bool:
+        """This PC is a member's station (the group's hub is another PC), not the group's server."""
+        return bool(self._member())
 
     def own_address(self) -> str:
         """This station's tunnel address: where our cameras send their video over WireGuard."""
@@ -1443,8 +1452,81 @@ class WireGuardHub(QObject):
         return port if isinstance(port, int) and 0 < port < 65536 else PORT
 
     @Slot()
+    # --- «Через WireGuard»: one connection, two hosts (the camera's direct address and its place on the hub) --------
+    def way_of(self, camera_id) -> str:
+        """ "direct", "hub" or "" (the camera has no tunnel address here)."""
+        camera_id = str(camera_id)
+        if camera_id not in self._ways:
+            self._pick_way(camera_id)
+        return self._ways.get(camera_id, "")
+
+    def camera_host(self, camera_id) -> str:
+        """Where the camera is talked to over WireGuard now."""
+        if self.way_of(camera_id) == "direct":
+            return self.direct_of(camera_id)
+        return self.address_of(camera_id)
+
+    def own_address_for(self, camera_id) -> str:
+        """This station's own address on the same network: where that camera sends its video."""
+        if self.way_of(camera_id) == "direct":
+            return self.direct_address()
+        return self.own_address()
+
+    def _pick_way(self, camera_id) -> bool:
+        import direct_tunnels
+
+        direct, hub = self.direct_of(camera_id) if self.direct_address() else "", self.address_of(camera_id)
+        if hub and not self._member():
+            direct = ""  # the hub PC's own camera: one key is one peer, its place on the hub is the direct line
+        heard = bool(direct) and bool(self._agent_alive(direct))
+        direct_alive = heard or (bool(direct) and self._direct.looked() and camera_id not in self._direct.silent)
+        if self._member():
+            hub_alive = bool(hub) and (bool(self._agent_alive(hub)) or self._hub_knock.get(camera_id, False))
+        else:
+            hub_alive = bool(hub) and (bool(self._agent_alive(hub)) or camera_id not in self._silent)
+        if heard:
+            self._way_heard.add(camera_id)
+        elif camera_id in self._way_heard:
+            # it was answering there a second ago: looked at now, not at the mailbox's calm pace
+            self._way_heard.discard(camera_id)
+            self._direct.hurry()
+        was = self._ways.get(camera_id, "")
+        now = direct_tunnels.pick(was, bool(direct), direct_alive, bool(hub), hub_alive, bool(self.flying()))
+        if now == was:
+            return False
+        if now:
+            self._ways[camera_id] = now
+        else:
+            self._ways.pop(camera_id, None)
+        return bool(was) or now == "direct"
+
+    def waysTick(self):
+        """Every second: the host of each camera (nothing is sent; what the looks already know)."""
+        known = set(self._direct.book.items()) | {
+            c for c in (self._group_book if self._member() else self._book).items() if not c.startswith(STATION_PREFIX)
+        }
+        for gone in set(self._ways) - known:
+            self._ways.pop(gone, None)
+        for camera_id in known:
+            if self._pick_way(camera_id):
+                self.wayChanged.emit(camera_id)
+
+    def _knock_hub(self):
+        """A member station: is a camera that is silent on the direct path there through the hub? (worker thread)"""
+        if not self._member():
+            self._hub_knock = {}
+            return
+        found = {}
+        for camera_id in self._direct.silent:
+            ip = self._group_book.address_of(camera_id)
+            if ip:
+                found[camera_id] = bool(self._alive(ip))
+        self._hub_knock = found
+
+    @Slot()
     def directTick(self):
         """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
+        self.waysTick()
         if self._direct_busy or self._backend is None or self._state == "installing":
             return
         again = self._held and not self.flying()  # a list that waited for the landing
@@ -1459,8 +1541,11 @@ class WireGuardHub(QObject):
                 if again:
                     self._held = False
                     self._apply()
-                if self._direct.due() and self._direct.tick():
-                    self._apply()
+                if self._direct.due():
+                    moved = self._direct.tick()
+                    self._knock_hub()
+                    if moved:
+                        self._apply()
             except Exception as error:  # noqa: BLE001 - looked at again at the next pace
                 job_faults.note("direct-tunnels", error)
             finally:

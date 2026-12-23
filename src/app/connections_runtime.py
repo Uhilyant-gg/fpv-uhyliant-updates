@@ -28,7 +28,8 @@ LOCAL_DETAIL_S = 10.0  # the camera ⚙ «Локальна мережа»: this 
 # The path the camera's agent answered on last (camera_agent, owner 2026-12-11 «завжди відновлюватись»): the station's
 # other work (settings, SSH) goes that way while it is this fresh.
 AGENT_PATH_FRESH_S = 3.0
-WG_NETWORK = "10.47.0.0/16"  # wireguard_hub.NETWORK: the group's tunnel addresses
+# wireguard_hub.NETWORK and DIRECT_NET: the group's tunnel addresses and the direct ones (one connection, two hosts)
+WG_NETWORKS = (ipaddress.ip_network("10.47.0.0/16"), ipaddress.ip_network("10.64.0.0/12"))
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0
@@ -544,7 +545,7 @@ class ConnectionsRuntime(QObject):
             address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
         except ValueError:
             return 0
-        tunnel = address.version == 4 and address in ipaddress.ip_network(WG_NETWORK)
+        tunnel = address.version == 4 and any(address in network for network in WG_NETWORKS)
         if selected == "cloud":
             return port if tunnel and self._wg(device_id) else 0
         if selected == "starlink":
@@ -602,6 +603,14 @@ class ConnectionsRuntime(QObject):
         self._public_at = -1e9
         self._urgent.update(self._statuses)
         self.refresh()
+
+    @Slot(str)
+    def wgWayChanged(self, device_id):
+        """«Через WireGuard» of this camera goes through its other host now (direct ↔ the group's hub): it is looked at
+        there at once and its video is pointed at this station's address on that network."""
+        if device_id in self._statuses:
+            self._urgent.add(device_id)
+            self.refresh()
 
     @Slot(str, str, result=bool)
     def select(self, device_id, kind):
@@ -1209,7 +1218,9 @@ class ConnectionsRuntime(QObject):
         if kind in cp.ADDRESS_TYPES:
             return self._addresses.get(device_id, {}).get(kind, "")
         if kind == "cloud" and self._wg(device_id):
-            return self._wireguard.address_of(device_id)
+            # direct while the camera answers there, else its place on the group's hub (wireguard_hub.way_of)
+            host = getattr(self._wireguard, "camera_host", None)
+            return host(device_id) if callable(host) else self._wireguard.address_of(device_id)
         return ""
 
     def _wg_hint(self) -> str:
@@ -1719,7 +1730,10 @@ class ConnectionsRuntime(QObject):
             # A public address not read again yet after the PC changed network is never written (_apply_public).
             return ("" if self._public_busy else addresses.get("static")), self._external_port(port)
         if self._selected.get(device_id) == "cloud":
-            return (self._wireguard.own_address() if self._wg(device_id) else ""), port
+            if not self._wg(device_id):
+                return "", port
+            own = getattr(self._wireguard, "own_address_for", None)  # this station's address on the camera's network
+            return (own(device_id) if callable(own) else self._wireguard.own_address()), port
         if self._selected.get(device_id) == "starlink":
             return self._pc_ipv6(), port
         camera = self._host(device_id, "local")
