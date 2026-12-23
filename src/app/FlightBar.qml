@@ -790,11 +790,11 @@ Rectangle {
   BarButton {
    id: leaveButton
    objectName: "flightBarLeave"
-   text: "⏏"
+   // A house (owner 2026-12-23): to the home screen. Drawn, so no new glyph in the icon font.
    Layout.preferredWidth: 34
-   Accessible.name: "Вийти"
+   Accessible.name: "Вийти на головний"
    onClicked: root.leaveFlight()
-   contentItem: PlainText { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: Item { SidebarIcon { objectName: "flightBarLeaveIcon"; anchors.centerIn: parent; width: 20; height: 20; kind: "home"; color: theme.bad } }
    HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
   }
   BarButton {

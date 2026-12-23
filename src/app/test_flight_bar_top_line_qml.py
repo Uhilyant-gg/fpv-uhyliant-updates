@@ -156,7 +156,7 @@ emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
-assert red_texts() == ['● REC', '⏏'], red_texts()  # buttons' own red, always
+assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
@@ -167,7 +167,7 @@ assert part('flightBarLinkOpen').property('level') == 'problem' and part('flight
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '● REC', '⏏']), red_texts()  # and the link button's antenna
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '● REC']), red_texts()  # and the link button's antenna
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time

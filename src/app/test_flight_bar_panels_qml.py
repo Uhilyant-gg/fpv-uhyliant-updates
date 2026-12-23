@@ -434,7 +434,7 @@ rec = child(bar, 'dvrToggle')
 assert rec.property('text') == '● REC'
 # Narrow buttons (owner 2026-12-23): one size always, the time under the word; «Вийти» is its icon.
 assert rec.property('width') == 64 and child(bar, 'broadcastToggle').property('width') == 64, rec.property('width')
-assert child(bar, 'flightBarLeave').property('text') == '⏏'
+assert child(bar, 'flightBarLeaveIcon').property('kind') == 'home'
 props['dvrRuntime']._v.update(recording=True, elapsedText='12:34', lowSpace=True)
 props['dvrRuntime'].changed.emit(); app.processEvents()
 assert rec.property('text') == '● REC\n12:34', rec.property('text')
@@ -586,7 +586,7 @@ app.processEvents()
 assert 'немає відео 4 с' in link.property('hint'), link.property('hint')
 # Owner (2026-12-02): no flight-screen menu; leaving is one button on the bar.
 assert bar.findChild(QObject, 'flightMenuToggle') is None, 'no ☰ menu'
-assert child(bar, 'flightBarLeave').property('text').startswith('⏏')
+assert child(bar, 'flightBarLeaveIcon').property('kind') == 'home' and child(bar, 'flightBarLeave').property('text') == ''
 # Owner (2026-12-08): «⚠ Втрачено» left the flight bar for «Підсумок польоту».
 assert bar.findChild(QObject, 'flightBarLost') is None
 # Owner (2026-12-06): the window moves to another display from the flight screen too, only with two displays.
