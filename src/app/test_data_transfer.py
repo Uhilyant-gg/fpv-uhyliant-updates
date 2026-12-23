@@ -428,3 +428,23 @@ def test_the_account_window_shows_the_copy_and_makes_one_on_request(tmp_path):
     copy = transfer.lockedCopy
     assert not copy['needed'] and copy['at'] and copy['when']
     assert list((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*автокопія.fub'))
+
+
+def test_a_clock_set_back_does_not_stop_the_daily_copies(tmp_path):
+    # Audit 2.1.48, L11: copies dated «in the future» stopped the daily copy until the clock caught up with them.
+    transfer, _, server, _, clock = make(tmp_path)
+    folder = server / 'automatic-backups' / 'full'
+    for _ in range(7):
+        transfer.dailyCheck()
+        clock.now += 24 * 3600
+    assert len(list(folder.glob('*.fub'))) == 7
+    clock.now -= 30 * 24 * 3600  # the PC's battery died: the clock is a month back
+    stamp = int(clock.now)
+    transfer.dailyCheck()
+    assert (folder / ('auto-%d-daily.fub' % stamp)).exists(), 'a copy is made today'
+    transfer.dailyCheck()
+    assert len(list(folder.glob('*.fub'))) == 7, 'once a day, the last seven kept'
+    clock.now += 24 * 3600
+    transfer.dailyCheck()
+    assert (folder / ('auto-%d-daily.fub' % stamp)).exists(), 'and the new ones are not the first to go'
+    assert (folder / ('auto-%d-daily.fub' % int(clock.now))).exists()

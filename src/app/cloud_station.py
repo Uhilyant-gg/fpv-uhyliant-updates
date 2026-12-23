@@ -75,6 +75,8 @@ class StationData:
             "devices": [dict(x) for x in getattr(self.devices, "items", [])],
             "streams": [dict(x) for x in self.devices.exportSnapshot()["streams"]],
             "osd": self.station.exportSettings() if self.station is not None and entry else None,
+            # The list of cameras was new, restored or emptied at this start (station_db): see trusted_state.
+            "devicesLost": bool(getattr(self.devices, "cloud_unsynced", lambda: False)()),
         }
 
     def _server_value(self, entry):
@@ -98,6 +100,35 @@ class StationData:
         except (OSError, UnicodeDecodeError):
             return None
 
+    def _read_whole(self, path, name):
+        """The file's text, or None when it is missing, unreadable or damaged (cut by a power loss, emptied): a
+        damaged settings file is never told to the cloud as this PC's change (audit 2.1.48, S2)."""
+        text = self._read(path)
+        return text if text is not None and valid_content(name, text) else None
+
+    def trusted_state(self, ui, local, state, observable) -> dict:
+        """The sync's memory without what this PC can no longer vouch for (audit 2.1.48, S2).
+
+        The cloud takes «the PC had it and now has not» as the pilot's deletion. That holds only while the local files
+        are the ones the last sync saw. Forgotten here, so the cloud's records come back instead of being deleted:
+        - every camera of the server, when the database was new, restored from a copy or emptied at this start, or
+          when two or more cameras known to the cloud are all gone at once (a file replaced by an empty one);
+        - a settings file that was agreed with the cloud and is now missing or damaged."""
+        prefix = "device:%s:" % ui["active"]
+        known = [k for k, e in state.items() if k.startswith(prefix) and e.get("h")]
+        here = [k for k in local if k.startswith(prefix)]
+        lost = bool(ui.get("devicesLost")) or (len(known) >= 2 and not here and observable(prefix))
+        drop = {k for k in state if k.startswith(prefix)} if lost else set()
+        drop |= {
+            k for k, e in state.items() if k.startswith("file:") and k not in local and e.get("h") and observable(k)
+        }
+        return {k: v for k, v in state.items() if k not in drop} if drop else state
+
+    def settled(self, ui) -> None:
+        """A sync that began with ``ui`` is saved: the database's «new / restored» mark has been honoured."""
+        if ui.get("devicesLost"):
+            getattr(self.devices, "cloud_synced", lambda: None)()
+
     def _device_value(self, item, ui, links) -> dict:
         value = {k: item.get(k) for k in DEVICE_KEYS}
         identity = item.get("openipcIdentity") or {}
@@ -119,14 +150,14 @@ class StationData:
                 local["server:" + entry["id"]] = value
         personal = self._folders[1](ui["person"])
         for name in PERSONAL:
-            text = self._read(personal / name)
+            text = self._read_whole(personal / name, name)
             if text is not None:
                 local["file:me:" + name] = text
         sid = ui["active"]
         if ui["mode"] in ("local", "owner"):
             folder = self._folders[0](sid)
             for name in SERVER:
-                text = self._read(folder / name)
+                text = self._read_whole(folder / name, name)
                 if text is not None:
                     local["file:%s:%s" % (sid, name)] = text
         if ui["osd"] is not None:

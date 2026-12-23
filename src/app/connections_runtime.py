@@ -62,6 +62,7 @@ DELAY_OLD_S = 35.0  # the flight bar shows a delay at most this old, then none (
 # At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
 # (one at once, one 5 s later), within the 10 s search (owner D6).
 PRESENCE_WINDOW_S = 8.0
+
 UNSEEN_LONG_S = 24 * 3600  # not seen for a day longer than another camera: not «checking» at the start, «Не в мережі»
 PROBE_TIMEOUT_S = 1.5
 PUNCH_PORT = 9  # discard: the packet only opens the way, nothing answers it
@@ -282,11 +283,16 @@ class ConnectionsRuntime(QObject):
     def _long_unseen(self) -> set:
         """The cameras last seen much earlier than the one seen last (or never, while others were): the retired camera
         stood first in the list for 8 s after every station start, before the live one (bench 2.1.46)."""
+        every = getattr(self._devices, "seenAll", None)
+        known = every() if callable(every) else None  # one pass over the cameras, not one per camera
         seen = {}
         for item in self._devices.homeItems:
             stamp = getattr(self._devices, "seenAt", None)
             device_id = item.get("id", "")
-            seen[device_id] = stamp(device_id) if callable(stamp) else int(item.get("lastObservedAt") or 0)
+            if known is not None:
+                seen[device_id] = known.get(device_id, 0)
+            else:
+                seen[device_id] = stamp(device_id) if callable(stamp) else int(item.get("lastObservedAt") or 0)
         newest = max(seen.values(), default=0)
         return {d for d, at in seen.items() if newest - at > UNSEEN_LONG_S}
 

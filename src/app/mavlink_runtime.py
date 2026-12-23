@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from PySide6.QtCore import QCoreApplication, QObject, Property, QThread, QTimer, Signal, Slot
 from pymavlink import mavutil
 
+import job_faults
+
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
@@ -115,6 +117,11 @@ def _version(value):
     if value in (None, 0):
         return ""
     return f"{(value >> 24) & 255}.{(value >> 16) & 255}.{(value >> 8) & 255}"
+
+
+# The reader that ended by itself is started again after this long, doubled up to the maximum while it keeps failing.
+RESTART_FIRST_MS = 2000
+RESTART_MAX_MS = 30000
 
 
 class MavlinkWorker(QThread):
@@ -509,6 +516,11 @@ class MavlinkRuntime(QObject):
         self._emit_timer.setSingleShot(True)
         self._emit_timer.setInterval(50)
         self._emit_timer.timeout.connect(self.changed)
+        self._restart_timer = QTimer(self)
+        self._restart_timer.setSingleShot(True)
+        self._restart_timer.timeout.connect(self._restart_after_fault)
+        self._restart_delay_ms = RESTART_FIRST_MS
+        self._restart_generation = -1
         if auto_start and self._enabled:
             self.start()
 
@@ -590,6 +602,7 @@ class MavlinkRuntime(QObject):
         self._generation += 1
         generation = self._generation
         self._error = ""
+        self._restart_timer.stop()
         worker = MavlinkWorker(self._endpoint, self._baud, self._target_system, self._target_component)
         self._worker = worker
         worker.telemetry.connect(lambda values, g=generation: self._on_telemetry(g, values))
@@ -608,9 +621,15 @@ class MavlinkRuntime(QObject):
         """The controller named all its switches (fc_link asks once more for the ones that got lost)."""
         return self._telemetry.get("fcSwitchesKnown") is True
 
+    def _restart_after_fault(self):
+        if self._restart_generation == self._generation and self._worker is None and self._enabled:
+            self.start()
+
     @Slot()
     def stop(self):
         self._generation += 1
+        self._restart_timer.stop()
+        self._restart_delay_ms = RESTART_FIRST_MS
         worker = self._worker
         self._worker = None
         if worker is not None:
@@ -624,6 +643,7 @@ class MavlinkRuntime(QObject):
     def _on_telemetry(self, generation, values):
         if generation != self._generation:
             return
+        self._restart_delay_ms = RESTART_FIRST_MS  # it reads again: the next fault is retried quickly
         self._telemetry = dict(values)
         # A MAVLink stream brings tens of messages a second: the screen hears of them at most 20 times a second.
         if QCoreApplication.instance() is None:
@@ -642,6 +662,14 @@ class MavlinkRuntime(QObject):
         if generation == self._generation and worker is self._worker:
             self._worker = None
             self._telemetry = {"connected": False, "heartbeat": False, "health": "disconnected", "link": {}}
+            # The reader ended by itself (an error in the port, in a message): nobody started another, and an ArduPilot
+            # drone had no data until the station was restarted (audit 2.1.48, S6). It is started again by itself,
+            # a little later each time while it keeps failing; stop() and a new address end the waiting.
+            if self._enabled:
+                job_faults.note("mavlink-reader", RuntimeError(self._error or "the reader ended"))
+                self._restart_generation = generation
+                self._restart_timer.start(self._restart_delay_ms)
+                self._restart_delay_ms = min(self._restart_delay_ms * 2, RESTART_MAX_MS)
         self._stopping.discard(worker)
         worker.deleteLater()
         self.changed.emit()

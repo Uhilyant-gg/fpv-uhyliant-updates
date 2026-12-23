@@ -204,27 +204,38 @@ def test_the_manifest_address_changes_each_time_so_caches_do_not_hide_a_release(
 def test_the_public_releases_source_is_preferred_on_a_version_tie():
     import updater_engine as ue
 
-    # The station reads the public releases repository first; the old source repository is a fall-back.
-    assert ue.SOURCES[0] == ue.PUBLIC_DEFAULT and ue.DEFAULT in ue.SOURCES
+    # The station reads the page of the public releases repository first, then the same file from its repository.
+    assert ue.SOURCES == (ue.PUBLIC_DEFAULT, ue.PUBLIC_MIRROR)
     manifests = {
         ue.PUBLIC_DEFAULT: {"version": "2.0.31", "package": {"url": "https://public/pkg.zip"}},
-        ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}},
+        ue.PUBLIC_MIRROR: {"version": "2.0.31", "package": {"url": "https://mirror/pkg.zip"}},
     }
     best = ue.newest_manifest(
         list(ue.SOURCES),
-        fetch=lambda u: dict(manifests[u]) if u in manifests else (_ for _ in ()).throw(OSError("404")),
+        fetch=lambda u: dict(manifests[u]),
         check=lambda o: None,
     )
-    assert best["package"]["url"] == "https://public/pkg.zip", "same version: the public copy wins"
+    assert best["package"]["url"] == "https://public/pkg.zip", "same version: the page wins"
 
-    # Before the public repo carries a release it 404s; the station still updates from the old source.
-    only_old = {ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}}}
-    best = ue.newest_manifest(
-        list(ue.SOURCES),
-        fetch=lambda u: dict(only_old[u]) if u in only_old else (_ for _ in ()).throw(OSError("404")),
-        check=lambda o: None,
-    )
-    assert best["package"]["url"] == "https://old/pkg.zip"
+
+def test_updates_come_only_from_the_releases_repository():
+    import updater_engine as ue
+
+    # The source repository no longer publishes a manifest (its old page still serves a stale one): never asked.
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        raise OSError("404")
+
+    try:
+        ue.channel_offer(ue.TEST, fetch=fetch, check=lambda o: None)
+    except Exception:
+        pass
+    assert asked and all("/fpv-uhyliant-releases/" in u for u in asked), asked
+    assert all("/fpv-uhyliant-releases/" in u for u in ue.SOURCES + ue.STABLE_SOURCES)
+    assert "fpv-uhyliant-updates" not in Path(ue.__file__).read_text(encoding="utf-8")
+    assert not hasattr(ue, "DEFAULT") and not hasattr(ue, "MIRROR")
 
 
 class Settings:
@@ -541,3 +552,39 @@ def test_old_packages_are_pruned_but_the_ready_and_the_installed_one_stay(tmp_pa
         'ready.json',
     ]
     assert updater_engine.prune_updates(tmp_path / 'missing', now=now) == []
+
+
+def test_a_package_that_is_already_downloaded_is_not_downloaded_again(monkeypatch, tmp_path):
+    """Audit 2.1.48, S15: a ready update came down again at every start (mobile or Starlink traffic)."""
+    import hashlib
+    from version import VERSION
+
+    major, minor, patch = (int(x) for x in VERSION.split('-')[0].split('.'))
+    newer = f'{major}.{minor}.{patch + 1}'
+    monkeypatch.setattr(updater_engine, 'UP', tmp_path)
+    monkeypatch.setattr(updater_engine, 'verify', lambda o: None)
+    body = b'package' * 100
+    (tmp_path / 'station.zip').write_bytes(body)
+    pkg = {'url': 'https://x/station.zip', 'file': 'station.zip', 'sha256': hashlib.sha256(body).hexdigest().upper()}
+    pkg['size'] = len(body)
+    asked = []
+
+    def urlopen(*a, **k):
+        asked.append(a)
+        raise OSError('no network')
+
+    monkeypatch.setattr(updater_engine.urllib.request, 'urlopen', urlopen)
+    got = []
+    w = updater_engine.W('download', {'m': {'version': newer, 'package': pkg}})
+    w.done.connect(lambda ok, d: got.append((ok, d)))
+    w.run()
+    assert asked == [], 'nothing is fetched'
+    assert got == [
+        (True, {'version': newer, 'package': str(tmp_path / 'station.zip'), 'sha256': pkg['sha256'].lower()})
+    ]
+    assert updater_engine.load_ready({'version': newer, 'package': pkg})['version'] == newer
+    # a changed or cut file is fetched again
+    (tmp_path / 'station.zip').write_bytes(body[:-1] + b'!')
+    got.clear()
+    w.run()
+    assert len(asked) == 1 and got[0][0] is False

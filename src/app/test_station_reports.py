@@ -222,3 +222,40 @@ def test_a_refresh_reads_only_new_or_changed_reports(tmp_path, monkeypatch):
     reports.write("camera-restart", "друга")
     assert len(reads) == 1 and reads[0] != first
     assert [r["detail"] for r in reports.items].count("перша") == 1
+
+
+def test_at_the_start_the_reports_are_read_off_the_screens_thread(tmp_path):
+    # Audit 2.1.48, L16: 150 reports read before the window appeared took 2.9 s on a cold disk.
+    import json
+    import threading
+    import time
+
+    import station_reports
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    for i in range(5):
+        (folder / f"r{i}.json").write_text(
+            json.dumps({"kind": "link", "time": "2026-12-23 10:0%d:00" % i}), encoding="utf-8"
+        )
+    readers = []
+    real = station_reports._read_json
+
+    def spy(path):
+        readers.append(threading.get_ident())
+        return real(path)
+
+    station_reports._read_json = spy
+    try:
+        reports = StationReports(folder, tmp_path / "crash", background=True)
+        assert reports.items == [], "the constructor does not wait for the disk"
+        deadline = time.monotonic() + 5
+        while len(reports.items) < 5 and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+    finally:
+        station_reports._read_json = real
+    assert len(reports.items) == 5
+    assert readers and threading.get_ident() not in readers, "every file was read in the background thread"

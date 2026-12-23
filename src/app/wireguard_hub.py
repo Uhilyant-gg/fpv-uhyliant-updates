@@ -39,6 +39,7 @@ import time
 from pathlib import Path
 
 import gui_offload
+import job_faults
 from PySide6.QtCore import Property, QMetaObject, QObject, Qt, QTimer, Signal, Slot
 from json_store import read_json, write_json_atomic
 
@@ -1427,6 +1428,9 @@ class WireGuardHub(QObject):
                 if code == 0 and self._book.items() and not self._member():
                     self._apply()
                 self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
+            except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
+                job_faults.note("wireguard-setup", error)
+                self._done.emit(*SETUP_RESULTS[None])
             finally:
                 if target is not None:
                     Path(target).unlink(missing_ok=True)
@@ -1893,7 +1897,10 @@ class WireGuardHub(QObject):
             every = int(_meet.FAST_EVERY_S * 1000)
         if self._relay_wanted:  # a silent camera that may need the relay: decided within seconds, not a minute
             every = min(every, RELAY_LOOK_MS)
-        self._meet_timer.setInterval(every)
+        if self._meet_timer.interval() != every:
+            # Only when it changes: setInterval starts a running timer over, and the every-second look for a lost
+            # camera kept putting off the minute's publish of this hub's own address (audit 2.1.48, S8).
+            self._meet_timer.setInterval(every)
         if moved:  # this PC's place changed: the cameras' configs get the new addresses (camera_prepare resyncs)
             self.checkReach()
         self.changed.emit()

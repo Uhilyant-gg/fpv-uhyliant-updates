@@ -44,6 +44,19 @@ def log_startup():
         pass
 
 
+def leave_program_folder(frozen=None, chdir=os.chdir, target=None):
+    """The installed station does not sit in its own program folder (audit 2.1.48, S14): whatever it opens (Explorer,
+    an encoder, an installer) inherits the working folder, and Windows then refuses to rename app/current, so the next
+    update or rollback failed. Its data folder is used instead; nothing in the station reads a relative path."""
+    if not (getattr(sys, 'frozen', False) if frozen is None else frozen):
+        return False
+    try:
+        chdir(str(target or DATA))
+        return True
+    except OSError:
+        return False
+
+
 def compile_qml_smoke(here):
     from PySide6.QtQml import QQmlComponent, QQmlEngine
 
@@ -398,6 +411,7 @@ def main():
     code = run_check_mode(x, harness, here)
     if code is not None:
         return code
+    leave_program_folder()
     import fine_timer
 
     fine_timer.enable()  # Windows' 1-ms timer: even control frames and video pacing (code audit 2.1.26, D1/D2)

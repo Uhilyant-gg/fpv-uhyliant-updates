@@ -3,6 +3,7 @@
 import base64
 import json
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -864,3 +865,91 @@ def test_forgotten_after_the_cloud_lost_the_account_makes_it_again(pcs):
     one.cloud.newPassword(pcs.cloud.mail_code(), NEW)
     one.sync()
     assert one.cloud.state == "on" and one.account.password_ok(NEW) and one.names() == ["Ніс"]
+
+
+# --- a lost or damaged local file is never the pilot's deletion (audit 2.1.48, S2) ------------------------------
+def two_pcs(pcs):
+    one = first_pc(pcs)
+    one.camera("Хвіст", "192.168.1.11")
+    one.sync()
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс", "Хвіст"]
+    return one, two
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "garbage", "replaced by an empty database"])
+def test_a_lost_database_never_deletes_the_cameras_on_the_other_pc(pcs, damage):
+    import sqlite3
+
+    one, two = two_pcs(pcs)
+    db = one.root / "station.db"
+    Path(str(db) + ".good").unlink(missing_ok=True)  # the worst case: no good copy either
+    if damage == "missing":
+        db.unlink()
+    elif damage == "empty":
+        db.write_bytes(b"")
+    elif damage == "garbage":
+        db.write_bytes(b"not a database" * 300)
+    else:  # a healthy file with no cameras, as a tool or a hand could leave it: only the sudden drop gives it away
+        with sqlite3.connect(db) as d:
+            d.execute("DELETE FROM streams")
+            d.execute("DELETE FROM devices")
+        d.close()
+    one.boot()
+    assert one.names() == []
+    one.sync()
+    two.sync()
+    assert two.names() == ["Ніс", "Хвіст"], "the other PC keeps its cameras"
+    assert one.names() == ["Ніс", "Хвіст"], "and they come back here from the cloud"
+    assert not one.devices.cloud_unsynced()
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс", "Хвіст"]
+
+
+def test_a_database_put_back_from_an_old_copy_takes_the_clouds_newer_state(pcs):
+    import station_db
+
+    one, two = two_pcs(pcs)
+    db = one.root / "station.db"
+    assert station_db.save_good(db)  # the copy: Ніс, Хвіст
+    two.camera("Крило", "192.168.1.12")
+    gone = camera_id(two, "Хвіст")
+    assert two.devices.archive(gone) and two.devices.deleteArchived(gone)
+    two.sync()
+    one.sync()
+    assert one.names() == ["Крило", "Ніс"]
+    db.write_bytes(b"damaged" * 400)
+    one.boot()
+    assert one.devices.storage == "restored" and one.names() == ["Ніс", "Хвіст"]
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Крило", "Ніс"], "the old copy never undoes what the pilot did since"
+
+
+def test_the_pilots_own_deletion_still_reaches_the_other_pc(pcs):
+    one, two = two_pcs(pcs)
+    gone = camera_id(one, "Хвіст")
+    assert one.devices.archive(gone) and one.devices.deleteArchived(gone)
+    one.sync()
+    two.sync()
+    assert one.names() == two.names() == ["Ніс"]
+
+
+@pytest.mark.parametrize("text", ["", "[{\"name\": \"Ба", "\x00" * 40, "{}"])
+def test_a_damaged_settings_file_is_not_sent_and_the_clouds_copy_comes_back(pcs, text):
+    one, two = two_pcs(pcs)
+    one.marks().write_text(text, encoding="utf-8")
+    one.sync()
+    two.sync()
+    assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    one.marks().unlink()
+    one.sync()
+    two.sync()
+    assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+    assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]

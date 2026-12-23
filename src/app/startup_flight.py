@@ -457,7 +457,9 @@ def build(rt):
     from preflight_check import PreflightCheck
     from station_reports import StationReports
 
-    station_reports = StationReports(DATA / 'reports', DATA / 'crash-reports', diagnostics=diag, version=VERSION)
+    station_reports = StationReports(
+        DATA / 'reports', DATA / 'crash-reports', diagnostics=diag, version=VERSION, background=True
+    )
     station_reports.watch_camera_flash(camera_flash)
     station_reports.watch_flight(black_box, link_doctor)
     group.reports = station_reports  # a failed group creation leaves its real reason there

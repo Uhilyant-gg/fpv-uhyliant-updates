@@ -285,3 +285,64 @@ def test_overhead_is_negligible(tmp_path):
     assert put_s / 6000 < 0.0002, "the GUI thread only queues a dict"
     assert stats["bytes"] < 1_500_000, stats
     assert stats["writerCpuS"] < 6, stats
+
+
+# --- audit 2.1.48, S17: a full or vanished disk must not end the record silently -----------------------------------
+class _FullDisk:
+    """The recorder's file once the disk is full: every write fails, as Windows does."""
+
+    def write(self, text):
+        raise OSError(28, "No space left on device")
+
+    def flush(self):
+        raise OSError(28, "No space left on device")
+
+    def close(self):
+        pass
+
+
+def test_a_full_disk_moves_the_record_to_the_spare_folder_and_says_so(tmp_path):
+    spare = tmp_path / "Запасна" / "flight-1"
+    rec = fr.Recorder(tmp_path / "logs", {"flight": {"camera": "K"}}, flush_s=0.02, spare=spare)
+    rec.sample({"fps": 30})
+    time.sleep(0.1)
+    rec._file = _FullDisk()
+    for fps in (29, 28, 27):
+        rec.sample({"fps": fps})
+    rec.event("camera-lost", "Камера зникла")
+    result = rec.close()
+    assert result["movedTo"] == str(spare) and "No space left" in result["error"]
+    header, rows, events = fr.load(spare / fr.FILE)
+    assert header["movedFrom"] == str(tmp_path / "logs") and header["flight"] == {"camera": "K"}
+    assert [r["fps"] for r in rows] == [29, 28, 27], "nothing after the failure is lost"
+    assert [e["ev"] for e in events] == ["camera-lost"]
+    _, before, _ = fr.load(tmp_path / "logs" / fr.FILE)
+    assert [r["fps"] for r in before] == [30], "what was written before stays readable"
+
+
+def test_a_folder_that_cannot_be_written_at_the_start_uses_the_spare_one(tmp_path):
+    blocker = tmp_path / "logs"
+    blocker.write_text("a file where the folder should be")
+    rec = fr.Recorder(blocker / "flight-1", spare=tmp_path / "spare")
+    rec.sample({"fps": 30})
+    assert rec.close()["movedTo"] == str(tmp_path / "spare")
+    assert [r["fps"] for r in fr.load(tmp_path / "spare" / fr.FILE)[1]] == [30]
+
+
+def test_without_a_spare_folder_the_error_is_reported_not_swallowed(tmp_path):
+    rec = fr.Recorder(tmp_path, flush_s=0.02)
+    rec._file = _FullDisk()
+    rec.sample({"fps": 30})
+    result = rec.close()
+    assert "No space left" in result["error"] and "movedTo" not in result
+
+
+def test_the_pilot_is_told_after_the_flight(tmp_path):
+    import flight_log
+
+    text = flight_log.recorder_trouble_text({"movedTo": str(tmp_path / "Запасна")})
+    assert str(tmp_path / "Запасна") in text and text.endswith(".") and "OSError" not in text
+    assert "обірвався" in flight_log.recorder_trouble_text({"error": "OSError: [Errno 28]"})
+    source = Path(flight_log.__file__).read_text(encoding="utf-8")
+    at = source.index('if recorded.get("movedTo") or recorded.get("error"):')
+    assert 'verdict["causes"]' in source[at : at + 600], "it goes into the window that opens after every flight"

@@ -4,6 +4,7 @@ from app.tool_refresh import LAUNCHER, refresh_tool
 from app.update_package import extract_verified_zip, verify_package
 from updater_handoff import valid_handoff
 from process_wait import alive, terminate, wait_exit
+from update_switch import IN_USE_TEXT, InUse, switch_current
 
 a = argparse.ArgumentParser()
 a.add_argument('--root', required=True)
@@ -22,13 +23,19 @@ stage_root = app / 'staging'
 stage = stage_root / x.version
 state = app / 'launcher-state.json'
 data = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'FPV-Uhyliant'
-data.mkdir(parents=True, exist_ok=True)
+try:
+    data.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
 log = data / 'updater.log'
 
 
 def note(msg):
-    with log.open('a', encoding='utf-8') as f:
-        f.write(time.strftime('%Y-%m-%d %H:%M:%S') + ' update ' + msg + '\n')
+    try:  # a full disk or a locked log only loses the line, never the update or the restart
+        with log.open('a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S') + ' update ' + msg + '\n')
+    except OSError:
+        pass
 
 
 def fail(msg):
@@ -105,12 +112,6 @@ def start_station():
     return 'station'
 
 
-def save_state(v):
-    tmp = state.with_suffix('.tmp')
-    tmp.write_text(json.dumps(v), encoding='utf-8')
-    os.replace(tmp, state)
-
-
 try:
     note('begin version=' + x.version)
     if not wait_exit(x.wait_pid, timeout=30.0):
@@ -161,15 +162,18 @@ try:
     if not cur.exists():
         fail('current application directory missing')
     note('validated package; switching current')
-    os.replace(cur, old)
-    try:
-        os.replace(payload, cur)
-    except Exception:
-        if old.exists() and not cur.exists():
-            os.replace(old, cur)
-        raise
-    save_state(
-        {'current': x.version, 'pendingStartup': True, 'packageSha256': x.sha256.lower(), 'updatedAt': int(time.time())}
+    # «Pending» first, then the two renames, each tried for 10 s; a folder that stays in use leaves all as it was.
+    switch_current(
+        cur,
+        old,
+        payload,
+        state,
+        {
+            'current': x.version,
+            'pendingStartup': True,
+            'packageSha256': x.sha256.lower(),
+            'updatedAt': int(time.time()),
+        },
     )
     for p in stage_root.iterdir():
         if p != stage and p.name != 'failed':
@@ -188,7 +192,10 @@ except Exception as e:
     note('failed ' + repr(e))
     try:
         if not alive(x.wait_pid):
-            start_station()
+            started = start_station()
+            if started and isinstance(e, InUse):
+                # Said once, here: the package stays ready, so the station does not download it again (S15).
+                message(IN_USE_TEXT)
     except Exception as e2:  # noqa: BLE001 - nothing more can be done here; the log says why
         note('restart failed ' + repr(e2))
     sys.exit(1)

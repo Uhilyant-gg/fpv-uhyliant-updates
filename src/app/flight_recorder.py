@@ -166,10 +166,16 @@ def _round(value):
 class Recorder:
     """One flight's recorder: ``sample()``/``event()`` from anywhere, the writer thread does the rest."""
 
-    def __init__(self, folder, header: dict | None = None, clock=time.monotonic, wall=time.time, flush_s=FLUSH_S):
+    def __init__(
+        self, folder, header: dict | None = None, clock=time.monotonic, wall=time.time, flush_s=FLUSH_S, spare=None
+    ):
         self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
-        self.path = self.folder / FILE
+        # Where the recording goes on when its own folder cannot be written any more (the disk filled up or was
+        # unplugged): before, one failed write ended the writer and the pilot learnt after the flight that there was
+        # no record (audit 2.1.48, S17). ``moved`` names that folder once it is used ('' = never needed).
+        self._spare = Path(spare) if spare else None
+        self.moved = ""
+        self._full_next = False
         self._clock = clock
         self._start = clock()
         self._flush_s = flush_s
@@ -178,7 +184,14 @@ class Recorder:
         self.lines = 0
         self.writer_cpu_s = 0.0
         self.error = ""
-        self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self.path = self.folder / FILE
+            self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        except OSError as error:
+            if self._spare is None:
+                raise
+            self._open_spare(error)
         head = {
             "format": FORMAT,
             "version": VERSION,
@@ -192,9 +205,50 @@ class Recorder:
             "fields": FIELDS,
             **(header or {}),
         }
-        self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
+        self._head = head
+        self._write(json.dumps(head, ensure_ascii=False) + "\n")
         self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
         self._thread.start()
+
+    def _open_spare(self, error):
+        """Open the file in the spare folder (raises OSError when that cannot be written either)."""
+        self._spare.mkdir(parents=True, exist_ok=True)
+        self.error = f"{type(error).__name__}: {error}"
+        self.path = self._spare / FILE
+        self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        self.moved = str(self._spare)
+
+    def _move(self, error) -> bool:
+        """The folder stopped taking writes: go on in the spare one, with a header of its own and a note why."""
+        if self._spare is None or self.moved:
+            return False
+        try:
+            self._file.close()
+        except Exception:  # noqa: BLE001 - the disk is gone: nothing to finish there
+            pass
+        try:
+            self._open_spare(error)
+            head = dict(self._head, movedFrom=str(self.folder), movedAt=round(self.elapsed(), 2), movedWhy=self.error)
+            self._file.write(json.dumps(head, ensure_ascii=False) + "\n")
+        except OSError:
+            return False
+        self._full_next = True  # the new file starts with a whole sample
+        return True
+
+    def _write(self, text):
+        try:
+            self._file.write(text)
+        except (OSError, ValueError, EOFError) as error:
+            if not self._move(error):
+                raise
+            self._file.write(text)
+
+    def _flush(self):
+        try:
+            self._file.flush()
+        except (OSError, ValueError, EOFError) as error:
+            if not self._move(error):
+                raise
 
     def elapsed(self) -> float:
         return self._clock() - self._start
@@ -214,7 +268,12 @@ class Recorder:
     def close(self, timeout: float = 5.0) -> dict:
         self._queue.put(None)
         self._thread.join(timeout)
-        return {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+        result = {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+        if self.moved:
+            result["movedTo"] = self.moved
+        if self.error:
+            result["error"] = self.error
+        return result
 
     def size(self) -> int:
         try:
@@ -240,6 +299,8 @@ class Recorder:
                     break
                 if item:
                     kind, t, payload = item
+                    if self._full_next:
+                        self._full_next, full_at, last = False, -1e9, {}
                     if kind == "s":
                         now = {k: _round(v) for k, v in payload.items() if v is not None and v != ""}
                         if t - full_at >= FULL_EVERY_S:
@@ -262,10 +323,10 @@ class Recorder:
                         if text:
                             line["text"] = _sanitize(text)
                         line.update({(k if k not in line else f"_{k}"): v for k, v in clean.items()})
-                    self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
+                    self._write(json.dumps(line, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
                     self.lines += 1
                 if time.monotonic() - flushed >= self._flush_s:
-                    self._file.flush()  # Z_SYNC_FLUSH: everything so far can be read back after a power cut
+                    self._flush()  # Z_SYNC_FLUSH: everything so far can be read back after a power cut
                     flushed = time.monotonic()
         except Exception as error:  # noqa: BLE001 - the recorder must never take the station down
             self.error = f"{type(error).__name__}: {error}"

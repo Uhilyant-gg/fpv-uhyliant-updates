@@ -46,6 +46,17 @@ class AutomaticBackupTests(unittest.TestCase):
         gc.collect()
         self.temp.cleanup()
 
+    def test_only_the_newest_snapshots_are_kept(self):
+        # Audit 2.1.48, L13: one file for every change of the cameras, never cleaned.
+        import automatic_backup
+
+        for i in range(automatic_backup.KEEP_SNAPSHOTS + 6):
+            self.assertTrue(self.devices.updateDevice(self.did, 'Name %d' % i, '192.168.1.41', 81, ''))
+        files = sorted(p.name for p in self.auto.path.glob('snapshot-*.fub'))
+        self.assertEqual(len(files), automatic_backup.KEEP_SNAPSHOTS)
+        self.assertEqual((self.auto.path / 'latest').read_text(encoding='ascii'), files[-1])
+        self.assertIsNotNone(self.auto.latest(), 'the newest still opens')
+
     def test_update_snapshot_is_encrypted_and_captures_prechange_osd(self):
         self.station.setOSDStyle(0.7, 1.2)
         self.station.setOSDPosition('bottom-right')

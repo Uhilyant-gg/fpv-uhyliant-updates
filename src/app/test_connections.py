@@ -1600,3 +1600,16 @@ def test_in_flight_the_delay_is_fresh_or_not_shown(tmp_path):
     assert look(1)["latencyMs"] == 2 and look(20)["latencyMs"] == 2
     assert rt._knocks.sent == sent, "the agent's own measure, no knock"
     camera_journal.clear()
+
+
+def test_last_seen_of_all_cameras_is_read_in_one_pass():
+    # Audit 2.1.48, P3: `presence` asked the time of each camera one by one, at every question of the screen.
+    import devices as devices_module
+
+    class Many:
+        seenAll = devices_module.Devices.seenAll
+        _items = [{'id': 'c%d' % i, 'lastObservedAt': i} for i in range(30)]
+        _seen = {'c3': (500, '10.0.0.3')}
+
+    seen = Many().seenAll()
+    assert len(seen) == 30 and seen['c3'] == 500 and seen['c7'] == 7
