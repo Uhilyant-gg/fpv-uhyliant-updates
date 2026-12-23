@@ -47,6 +47,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { limited, sessionEmail, tellOwner } from "./account.js";
+import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
 
 const ROLES = ["owner", "admin", "pilot"];
@@ -170,6 +171,15 @@ function view(group, me) {
 
 // One object for each name: a group, an account's list of groups, a camera, an invitation code.
 export class Groups extends DurableObject {
+  // The cloud's copy (backup.js).
+  async snapshot() {
+    return snapshot(this.ctx, "groups");
+  }
+
+  async restore(data) {
+    return restore(this.ctx, "groups", data);
+  }
+
   // --- a group ("g:<id>") ---------------------------------------------------------------------------------
   async group() {
     return (await this.ctx.storage.get("g")) || null;
