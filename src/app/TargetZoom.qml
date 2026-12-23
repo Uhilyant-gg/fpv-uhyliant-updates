@@ -379,7 +379,7 @@ Item {
   anchors.margins: 6
   width: factorText.implicitWidth + 12; height: 20; radius: 10
   color: theme.overlay
-  Text {
+  PlainText {
    id: factorText
    anchors.centerIn: parent
    text: "×" + (Math.round(root.factorWanted * 10) / 10).toString().replace(".", ",")
@@ -477,7 +477,7 @@ Item {
   Tool {
    objectName: "targetZoomClose"
    text: "✕"; font.pixelSize: 13
-   contentItem: Text { text: parent.text; color: "#f4f7fb"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+   contentItem: PlainText { text: parent.text; color: "#f4f7fb"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    onClicked: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
    HoverHint { text: "Закрити вікно: відпустити ціль." }
   }

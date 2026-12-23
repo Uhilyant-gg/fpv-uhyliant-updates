@@ -10,9 +10,15 @@ in place. The manifest format and the key do not change: «withdrawn» is one mo
     withdraw --version X   X goes to the signed «withdrawn» list of every channel; a channel that offered X goes back
                            to its newest good version
     seal                   after signing: verify and move release.unsigned.json -> release.json
+    release-check --version X --source-sha S   the release pipeline: may X of commit S be published (or published again
+                           after a run that failed half way)?
+
+The withdrawn versions are kept in ``releases/withdrawn.json`` of the releases repository: a new release writes a fresh
+manifest, so the channel manifests alone would forget them (audit 2.1.48, R2). The release, the withdrawal and the
+promotion all read the file together with every signed list.
 """
 
-import argparse, base64, json, re, sys
+import argparse, base64, json, re, subprocess, sys
 from pathlib import Path
 
 VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
@@ -20,6 +26,8 @@ CHANNELS = ('test', 'stable')
 KEY_ID = 'fpv-uhyliant-production-v1'
 # Which file of releases/<version>/ is the signed manifest of that version in the channel.
 HISTORY = {'test': 'release.json', 'stable': 'stable.json'}
+WITHDRAWN_FILE = Path('releases') / 'withdrawn.json'
+PUBLIC_KEY = Path(__file__).resolve().parents[1] / 'test' / 'release-public-key.pem'
 
 
 def key(version):
@@ -75,13 +83,13 @@ def promoted(manifest, stable_head=None, withdrawn=()):
     return rechannel(manifest, 'stable', withdrawn)
 
 
-def after_withdrawal(head, history, version):
+def after_withdrawal(head, history, version, known=()):
     """The channel's unsigned manifest once ``version`` is withdrawn.
 
     head = the channel's manifest now; history = {version: manifest} of the builds this channel had. The channel
     keeps its build unless that is a withdrawn one: then it goes back to the newest good build of its history; with
     none, it keeps the build and only the list tells the stations not to take it."""
-    withdrawn = withdrawn_of(head) | {version}
+    withdrawn = withdrawn_of(head) | set(known) | {version}
     build = head
     if head['version'] in withdrawn:
         good = [v for v in history if v not in withdrawn and key(v) < key(head['version'])]
@@ -126,27 +134,84 @@ def channel_history(repo, channel, public_pem):
     return found
 
 
+def listed_withdrawn(repo):
+    """The list file of the releases repository; empty when there is none yet, ValueError when it cannot be read (a
+    broken list never counts as «nothing withdrawn»)."""
+    path = Path(repo) / WITHDRAWN_FILE
+    if not path.is_file():
+        return set()
+    data = read(path)
+    listed = data.get('withdrawn') if isinstance(data, dict) else None
+    if not isinstance(listed, list) or not all(isinstance(v, str) and VERSION_RE.fullmatch(v) for v in listed):
+        raise ValueError(f'{WITHDRAWN_FILE.as_posix()} of the releases repository is not a list of versions')
+    return set(listed)
+
+
+def known_withdrawn(repo, public_pem):
+    """Every version ever withdrawn: the list file and the signed lists of the channels and of their histories."""
+    out = listed_withdrawn(repo)
+    for channel in CHANNELS:
+        out |= withdrawn_of(signed_manifest(Path(repo) / channel / 'release.json', public_pem, channel))
+        for manifest in channel_history(repo, channel, public_pem).values():
+            out |= withdrawn_of(manifest)
+    return out
+
+
+def tag_state(source_repo, version, source_sha):
+    """'absent' = no tag vX.Y.Z yet, 'same' = it is there on this very commit; ValueError when it is on another one."""
+    done = subprocess.run(
+        ['git', '-C', str(source_repo), 'rev-parse', '-q', '--verify', f'refs/tags/v{version}^{{commit}}'],
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        return 'absent'
+    if done.stdout.strip() != source_sha:
+        raise ValueError(f'the tag v{version} is on another commit ({done.stdout.strip()[:12]}): use the next version')
+    return 'same'
+
+
+def release_check(repo, version, channel, public_pem, source_repo, source_sha):
+    """May the release publish this version? Returns the tag's state; ValueError with the reason when it may not."""
+    if not VERSION_RE.fullmatch(version or ''):
+        raise ValueError('invalid release version')
+    if version in known_withdrawn(repo, public_pem):
+        raise ValueError(f'{version} is withdrawn: it is never published again, use the next version')
+    if (Path(repo) / 'releases' / version / 'release.json').is_file():
+        raise ValueError(f'{version} is already published in the releases repository: use the next version')
+    if channel in CHANNELS:
+        head = signed_manifest(Path(repo) / channel / 'release.json', public_pem, channel)
+        if head and key(version) <= key(head['version']):
+            raise ValueError(f"{version} is older than (or is) the {head['version']} the {channel} channel offers")
+    return tag_state(source_repo, version, source_sha)
+
+
 def cmd_promote(repo, version, public_pem):
     source = signed_manifest(Path(repo) / 'releases' / version / 'release.json', public_pem)
     if source is None or source['version'] != version:
         raise ValueError(f'no signed release {version} in the releases repository')
     head = signed_manifest(Path(repo) / 'stable' / 'release.json', public_pem, 'stable')
     test_head = signed_manifest(Path(repo) / 'test' / 'release.json', public_pem, 'test')
-    return [write_unsigned(repo, 'stable', promoted(source, head, withdrawn_of(test_head)))]
+    withdrawn = withdrawn_of(test_head) | known_withdrawn(repo, public_pem)
+    return [write_unsigned(repo, 'stable', promoted(source, head, withdrawn))]
 
 
 def cmd_withdraw(repo, version, public_pem):
     if not VERSION_RE.fullmatch(version or ''):
         raise ValueError('invalid release version')
+    known = known_withdrawn(repo, public_pem) | {version}
     written = []
     for channel in CHANNELS:
         head = signed_manifest(Path(repo) / channel / 'release.json', public_pem, channel)
         if head is None:
             continue  # the channel has no build yet
         history = channel_history(repo, channel, public_pem)
-        written.append(write_unsigned(repo, channel, after_withdrawal(head, history, version)))
+        written.append(write_unsigned(repo, channel, after_withdrawal(head, history, version, known)))
     if not written:
         raise ValueError('no signed channel manifest to update')
+    kept = Path(repo) / WITHDRAWN_FILE
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps({'withdrawn': sorted(known, key=key)}, indent=2) + '\n', encoding='utf-8')
     return written
 
 
@@ -175,15 +240,21 @@ def cmd_seal(repo, public_pem):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument('command', choices=['promote', 'withdraw', 'seal'])
+    ap.add_argument('command', choices=['promote', 'withdraw', 'seal', 'release-check'])
     ap.add_argument('--repo', required=True)
     ap.add_argument('--version', default='')
-    ap.add_argument(
-        '--public-key', default=str(Path(__file__).resolve().parents[1] / 'test' / 'release-public-key.pem')
-    )
+    ap.add_argument('--public-key', default=str(PUBLIC_KEY))
+    # release-check only.
+    ap.add_argument('--channel', default='test')
+    ap.add_argument('--source-repo', default='.')
+    ap.add_argument('--source-sha', default='')
     a = ap.parse_args(argv)
     public_pem = Path(a.public_key).read_bytes()
     try:
+        if a.command == 'release-check':
+            tag = release_check(a.repo, a.version, a.channel, public_pem, a.source_repo, a.source_sha)
+            print(f'{a.version} may be published; tag v{a.version}: {tag}')
+            return 0
         if a.command == 'promote':
             paths = cmd_promote(a.repo, a.version, public_pem)
         elif a.command == 'withdraw':

@@ -32,7 +32,7 @@ Item {
  component DTool: Button {
   width: 34; height: 28; padding: 0; font.pixelSize: 15
   background: Rectangle { radius: 6; color: parent.hovered || parent.checked ? "#e040566e" : "#cc132235"; border.color: "#5f7f9e" }
-  contentItem: Text { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  contentItem: PlainText { text: parent.text; font: parent.font; color: root.fg; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
  }
 
  Rectangle {
@@ -45,7 +45,7 @@ Item {
    anchors.centerIn: parent
    spacing: 4
    SidebarIcon { width: 16; height: 16; kind: root.iconKind; color: root.fg; anchors.verticalCenter: parent.verticalCenter }
-   Text { visible: root.number > 0; text: root.number; color: root.fg; font.pixelSize: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+   PlainText { visible: root.number > 0; text: root.number; color: root.fg; font.pixelSize: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
    DTool {
     objectName: root.objectPrefix + "Fit"
     visible: root.showFit && tools.running

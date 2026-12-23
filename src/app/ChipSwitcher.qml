@@ -55,7 +55,7 @@ Flow {
                     anchors.verticalCenter: parent.verticalCenter
                     color: theme.winFill(chip.modelData.level || "off")
                 }
-                Text {
+                PlainText {
                     text: chip.modelData.label
                     color: chip.active ? theme.winAccentText : theme.winText2
                     font.family: theme.font; font.pixelSize: 13

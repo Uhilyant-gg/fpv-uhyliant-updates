@@ -197,3 +197,81 @@ def test_other_drones_run_on_every_change_and_all_of_them_on_main():
     assert "fromJSON(needs.changes.outputs.drones)" in drones_job and "--drone" in drones_job
     assert "fail-fast: false" in drones_job and "test_drone_e2e.py" in drones_job and "-p no_skip" in drones_job
     assert "drones.pick_for_pr(pr)" in found["changes"] and "drones.OTHER" in found["changes"]
+
+
+# --- audit 2.1.48 part 7 ---------------------------------------------------------------------------------------------
+
+CHANNEL = (ROOT / ".github/workflows/release-channel.yml").read_text(encoding="utf-8")
+
+
+def inputs(text):
+    """{input name: its line} of a workflow_dispatch form."""
+    return dict(re.findall(r"^      (\w+): (\{.*\})$", text, flags=re.M))
+
+
+def test_the_form_offers_no_channel_that_always_fails():
+    options = re.search(r"options: \[([^\]]+)\]", inputs(OTA)["channel"]).group(1).split(", ")
+    assert "stable" not in options and "test" in options
+
+
+def test_the_version_and_the_notes_are_typed_every_time():
+    for name in ("version", "notes"):
+        line = inputs(OTA)[name]
+        assert "required: true" in line and "default" not in line, name
+
+
+def test_a_build_without_the_cloud_address_is_never_published():
+    token = jobs(OTA)["cloud-token"]
+    step = next(s for s in steps(token) if "MEET_URL" in s)
+    assert "if: ${{ inputs.publish }}" in step and "vars.MEET_URL" in step and "exit 1" in step
+
+
+def test_one_release_at_a_time_and_never_beside_a_channel_change():
+    group = re.search(r"^concurrency:\n  group: (\S+)", CHANNEL, flags=re.M).group(1)
+    assert f"concurrency: {{group: {group}, cancel-in-progress: false}}" in jobs(OTA)["sign-publish"]
+    assert re.search(r"^concurrency:\n  group: release-pipeline\n  cancel-in-progress: false", OTA, flags=re.M)
+
+
+def test_the_release_asks_the_releases_repository_before_it_builds_and_before_it_publishes():
+    found = jobs(OTA)
+    for name in ("windows", "sign-publish"):
+        assert "release_channels.py release-check" in found[name], name
+    publish = found["sign-publish"]
+    assert publish.index("release-check") < publish.index("build_release.py") < publish.index("git tag -a")
+    assert "--releases-repo" in publish
+    assert "git diff --cached --quiet" in publish, "a second run has nothing to commit"
+    assert "Tag already exists" not in OTA
+
+
+def test_the_release_and_the_short_path_compare_the_pin_with_the_published_image():
+    built = next(s for s in steps(jobs(OTA)["windows"]) if "check_release_pin.py" in s)
+    assert "check_release_pin.py --published;" in built
+    assert "check_release_pin.py --published\n" in jobs(VERIFY)["release-light"]
+    assert "check_release_pin.py --published-only" in jobs(VERIFY)["linux-tests"]
+
+
+def test_windows_tests_say_what_they_skipped_and_use_the_release_packages():
+    lock = "pip install --require-hashes --no-deps -r src/requirements-windows.lock"
+    windows = [b for b in [*jobs(VERIFY).values(), jobs(OTA)["source-checks"]] if "windows-latest" in b]
+    assert len(windows) >= 3
+    for block in windows:
+        assert block.index(lock) < block.index("-r src/requirements-dev.txt")
+        for line in (x for x in block.splitlines() if "-m pytest" in x):
+            assert " -rs " in line, line
+
+
+def test_no_stale_manifest_is_published_from_this_repository():
+    assert not (ROOT / ".github/workflows/publish-manifests.yml").exists()
+    assert not list((ROOT / "test").glob("release*.json"))
+    assert (ROOT / "test/release-public-key.pem").is_file(), "the build copies it into the station"
+    assert "verify_repository.py" not in VERIFY
+
+
+def test_the_channel_workflow_can_be_tried_without_publishing():
+    assert "type: boolean" in inputs(CHANNEL)["dry_run"] and "default: false" in inputs(CHANNEL)["dry_run"]
+    run = CHANNEL.split("run: |", 1)[1]
+    assert 'if [ "$DRY_RUN" = true ]' in run
+    real = [line.strip() for line in run.splitlines() if "git push" in line and "--dry-run" not in line]
+    assert real == ["git push origin HEAD:main"]
+    assert run.index('if [ "$DRY_RUN" = true ]') < run.index("git push origin HEAD:main")
+    assert "exit 0" in run[run.index('if [ "$DRY_RUN" = true ]') : run.index("git push origin HEAD:main")]

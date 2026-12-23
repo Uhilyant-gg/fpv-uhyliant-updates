@@ -18,7 +18,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.margins: 20
         spacing: 8
-        Text {
+        PlainText {
             objectName: "readOnlyTitle"
             width: parent.width
             text: "Лише перегляд"
@@ -27,7 +27,7 @@ Rectangle {
             font.bold: true
             horizontalAlignment: Text.AlignHCenter
         }
-        Text {
+        PlainText {
             objectName: "readOnlyPilot"
             width: parent.width
             text: root.pilot !== "" ? "Дроном керує " + root.pilot + "." : ""
@@ -37,7 +37,7 @@ Rectangle {
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
         }
-        Text {
+        PlainText {
             objectName: "readOnlyVideo"
             width: parent.width
             text: "Відео з камери йде лише станції, що керує. Тут видно стан польоту: OSD, батарею, зв’язок, стан камери."
@@ -46,7 +46,7 @@ Rectangle {
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
         }
-        Text {
+        PlainText {
             width: parent.width
             text: "Керувати звідси: попросіть ту станцію «Передати керування» або, якщо вона мовчить 10 с, натисніть «Забрати керування» вгорі."
             color: theme.overlayDim

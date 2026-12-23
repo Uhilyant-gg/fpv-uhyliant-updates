@@ -8,6 +8,7 @@ import devices as devices_module
 from camera_lost import CameraLost, access_text, position_of
 from devices_routeaware import Devices
 from test_group_server import wg_group
+import test_wireguard_hub as twh
 
 
 @pytest.fixture
@@ -208,7 +209,7 @@ def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tm
 
         def station_join(self, node, key):
             self.calls.append(("station", node, key))
-            return {"address": "10.47.0.2", "hubKey": "K"} if key == "good" else None
+            return {"address": "10.47.0.2", "hubKey": "K"} if key != BAD else None
 
         def camera_join(self, camera_id, key, has=None):
             self.calls.append(("camera", camera_id, key))
@@ -216,16 +217,20 @@ def test_group_server_puts_a_members_station_and_cameras_on_its_wireguard_hub(tm
 
     hub = Hub()
     state, _hub, _backend = wg_group(tmp_path, monkeypatch, clock=lambda: 100)
-    NODE = state.node_id
+    GOOD, BAD = twh.key(1), twh.key(2)
+    NODE, REFUSED = group_server.wg_node(GOOD), group_server.wg_node(BAD)
+    for node in (NODE, REFUSED):
+        state.data["members"][node] = {"nodeId": node, "callsign": "Орел", "role": "pilot"}
     monkeypatch.setattr(group_server, "WIREGUARD_HUB", None)
-    assert state.wireguard_station(NODE, "good")[0] == 503, "no hub on this PC yet"
+    assert state.wireguard_station(NODE, GOOD)[0] == 503, "no hub on this PC yet"
     monkeypatch.setattr(group_server, "WIREGUARD_HUB", hub)
-    assert state.wireguard_station(NODE, "good") == (200, {"address": "10.47.0.2", "hubKey": "K"})
-    assert state.wireguard_station(NODE, "bad")[0] == 503
-    assert state.wireguard_station("9999999999", "good")[0] == 403
+    assert state.wireguard_station(NODE, GOOD) == (200, {"address": "10.47.0.2", "hubKey": "K"})
+    assert state.wireguard_station(REFUSED, BAD)[0] == 503
+    assert state.wireguard_station(NODE, BAD)[0] == 403, "a station's place belongs to its key"
+    assert state.wireguard_station("9999999999", GOOD)[0] == 403
     assert state.wireguard_camera(NODE, "cam-1", "ck")[1]["address"] == "10.47.1.0"
     assert state.wireguard_camera(NODE, "", "ck")[0] == 400
-    assert hub.calls == [("station", NODE, "good"), ("station", NODE, "bad"), ("camera", "cam-1", "ck")]
+    assert hub.calls == [("station", NODE, GOOD), ("station", REFUSED, BAD), ("camera", "cam-1", "ck")]
 
 
 def test_lost_after_the_flight_keeps_the_last_position_of_that_flight(devices):

@@ -414,9 +414,11 @@ its own layout-only preview, and the flight menu always offers "Налаштув
 
 Stations read `test/release.json` from GitHub Pages. The Pages deployment was removed from the
 release pipeline on 2026-11-21, so Pages kept serving 2.0.10 and no station was offered 2.0.11 and
-later. `publish-manifests.yml` copies the signed manifests to Pages whenever they change on main.
-The station also reads the same manifest straight from the repository and takes the newest
+later. The station also reads the same manifest straight from the repository and takes the newest
 correctly signed one, so a stale page can no longer hide a release.
+
+Now (audit 2.1.48, 2026-12-23): the signed manifests live only in the public releases repository; the release commits
+none here, and the workflow that copied this repository's old `test/release.json` (2.0.31) to Pages is removed.
 
 ### Stable and test channels, withdrawn versions, rollback memory (project audit 2.1.37, 2026-12-19)
 
@@ -429,7 +431,9 @@ correctly signed one, so a stale page can no longer hide a release.
   `tools/release_channels.py`). `promote-to-stable` re-signs the released build's manifest for stable (the same
   package). `withdraw` adds the version to the signed `withdrawn` list of every channel and puts a channel that
   offered it back to its newest good build. The key and the manifest format are unchanged (`withdrawn` is one more
-  signed field; stations up to 2.1.37 ignore it and just see the older build).
+  signed field; stations up to 2.1.37 ignore it and just see the older build). The list is also kept in
+  `releases/withdrawn.json` of the releases repository: every release carries it on, so a withdrawn version is never
+  offered or promoted again. `dry_run` does everything but publish.
 - **The station** never offers, downloads or installs a withdrawn version, remembers the list (`update/withdrawn`),
   and does not offer again the version its launcher rolled back from (`failedVersion` in `launcher-state.json`) until
   a newer one appears - unless the signed minimum says it may not fly without it. A station already running a

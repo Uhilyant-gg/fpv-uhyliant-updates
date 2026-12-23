@@ -141,7 +141,7 @@ Item {
                 capacity: root.capacity
                 threshold: root.tempLimit > 0 ? root.tempLimit : NaN
             }
-            Text {
+            PlainText {
                 objectName: "streamChartsLegend"
                 text: "Зелена лінія — Кам 1, синя — Кам 2. Червоні смуги — обрив зв’язку. Пунктир: на «Швидкості» — ціль пресета кожної камери"
                       + (root.tempLimit > 0 ? ", на температурі — від " + root.tempLimit + " °C камера полегшує відео." : ".")

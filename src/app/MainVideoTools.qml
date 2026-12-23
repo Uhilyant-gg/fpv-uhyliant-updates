@@ -30,7 +30,7 @@ Item {
   hoverEnabled: true
   onHoveredChanged: if (hovered) shown.restart()
   background: Rectangle { radius: 5; color: parent.hovered || parent.lit ? "#9940566e" : "#66132235"; border.color: "#805f7f9e" }
-  contentItem: Text { text: parent.text; font: parent.font; color: "#f4f7fb"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  contentItem: PlainText { text: parent.text; font: parent.font; color: "#f4f7fb"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
  }
 
  Row {
